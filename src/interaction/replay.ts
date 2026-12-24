@@ -11,8 +11,8 @@ import {
   shownText,
   shownWeather,
 } from '../agent/request';
-import { ranTool } from '../agent/storedcall';
-import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
+import { ranTool, storedResults } from '../agent/storedcall';
+import { asAnswered, refusedAs, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
@@ -87,25 +87,13 @@ function unwrappedCall(raw: NonNullable<Message['tool_calls']>[number]): {
 }
 
 /**
- * The saved tool result of each call of the assistant message at `index`, in the order of its calls. Messages carry
- * no call ids, but the session writes one result per call, in order, so the k-th result answers the k-th call. A
- * result is taken only when every call has one and its tool name is the call's, so a conversation cut off between
- * the two (or edited) gives none rather than another call's.
- */
-function storedResults(messages: readonly Message[], index: number): (Message | undefined)[] {
-  const calls = messages[index]?.tool_calls ?? [];
-  const results = messages.slice(index + 1, index + 1 + calls.length);
-  const answered = results.length === calls.length && results.every((m) => m.role === 'tool');
-  return calls.map((call, k) => (answered && results[k].tool_name === call.function.name ? results[k] : undefined));
-}
-
-/**
  * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call that
  * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
  * its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the session gave a result when
- * it was repaired, reads as interrupted too. An edit or a write ends as its saved result says it did (replayedEdit), so
- * a reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as
- * it did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
+ * it was repaired, reads as interrupted too. A call quail refused (its arguments, a rule, a hook) ends failed, with the
+ * reason the model was given (refusedAs). An edit or a write ends as its saved result says it did (replayedEdit), so a
+ * reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as it
+ * did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
  * kept, and with the map a place result found, the sources a search found, the pictures a tool made, the forecast a
  * weather result fetched, the card a finance result carries and its display card. A call whose result is missing ends
  * as "earlier" too. A call that ends failed keeps only a card that survives a failure, as it did live.
@@ -119,6 +107,8 @@ export function replayedResults(messages: readonly Message[], index: number): To
     if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
+    const refused = result && refusedAs(result.content);
+    if (refused) return { output: asAnswered(result.content), isError: true, summary: refused, ...whenFailed };
     if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
     const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
     if (answered) return answered;
@@ -147,9 +137,8 @@ const FILE_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
  * tools' own (src/tools/edit.ts): "Edited", "Created", "Wrote" or "Appended" (write_file with append) for a call that
  * changed its file, which ends as "earlier"; "This change is already in" for an edit sent again, and "already has
  * exactly this content" for such a write, which end "already applied" as they did live; and anything else (not found,
- * no match, a refused rewrite, a failed write, a hook's refusal) for one that changed nothing, which ends failed. The
- * lines it changed are not kept: "Edited" names none, and "Created", "Wrote" and "Appended" give line counts, not what
- * changed.
+ * no match, a refused rewrite, a failed write) for one that changed nothing, which ends failed. The lines it changed
+ * are not kept: "Edited" names none, and "Created", "Wrote" and "Appended" give line counts, not what changed.
  */
 function replayedEdit(content: string): ToolResult {
   // The note ToolRunner puts first when the owner changed the call before approving it.
@@ -163,8 +152,8 @@ function replayedEdit(content: string): ToolResult {
 /**
  * How an ask_user call the user answered ends when reopened: as it ended live, with the answer for the row to show
  * after the question. Its saved result is the sentence the model read, which holds the answer whole (answerSummary),
- * so unlike what another tool printed it is kept. Undefined for a result that is no answer (a refused question),
- * which ends as any earlier call. Display only: nothing here is sent to the model.
+ * so unlike what another tool printed it is kept. Undefined for a result that is no answer, which ends as any earlier
+ * call. Display only: nothing here is sent to the model.
  */
 function replayedAnswer(content: string): ToolResult | undefined {
   const said = asAnswered(content);
@@ -191,8 +180,9 @@ const NOTICE_MAX = 160;
  * start and an end with no output (`summary: 'earlier'`), because the stored conversation doesn't keep what a tool
  * printed; what it does keep for the transcript rides on the end: a place result's map, a search's sources, the
  * pictures a tool made, the answer to a question quail asked, and that the call never ran because the owner declined
- * it or it was interrupted (see replayedResults). Tool-role messages are not replayed on their own: the calls stand for them. The owner's message
- * and quail's text carry the time their message was saved with; a message saved without one gets none, never a guess.
+ * it, it was interrupted or quail refused it (see replayedResults). Tool-role messages are not replayed on their own:
+ * the calls stand for them. The owner's message and quail's text carry the time their message was saved with; a message
+ * saved without one gets none, never a guess.
  *
  * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn says it
  * too), counted on from `turnsBefore`, the messages compaction already summarised away (the conversation's

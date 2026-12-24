@@ -1,0 +1,181 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Message } from 'ollama';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { replayFrames } from '../src/interaction/replay';
+import { readFileTool } from '../src/tools/fs';
+import { type ToolDef, type ToolResult, unreadableArguments } from '../src/tools/registry';
+import { replayItems } from '../src/ui/transcript';
+import { FakeOllama, type Reply } from './fake-ollama';
+import { realTempDir, stubHome } from './helpers';
+
+/**
+ * A call quail refused, live and in the reopened conversation (#465). Each refusal is made by a real session, so the
+ * words a reopened row is recognised by can't drift from the words the session saves.
+ */
+const fake = new FakeOllama();
+
+beforeAll(async () => {
+  const data = realTempDir('refused-data');
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  vi.stubEnv('SHELL', '/bin/sh');
+  await fake.start();
+});
+afterAll(() => {
+  fake.close();
+  vi.unstubAllEnvs();
+});
+
+let project: string;
+beforeEach(() => {
+  fake.reset();
+  const home = realTempDir('refused-home');
+  project = join(home, 'proj');
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, 'a.txt'), `${'a line long enough for the same-output guard to count it\n'.repeat(3)}`);
+  stubHome(home);
+});
+
+async function session(over: Partial<Config> = {}): Promise<Session> {
+  const { createSession } = await import('../src/modes');
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    autoApprove: true,
+    escalateAfter: 0,
+    models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small', agent: 'small' },
+    ...over,
+  };
+  return createSession({ config, mode: 'code', cwd: project, model: 'small' });
+}
+
+const call = (name: string, args: Record<string, unknown>): Reply => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
+
+/** How each call of one turn ended live. */
+async function turn(s: Session, script: Reply[], answer: ApprovalAnswer = 'yes'): Promise<ToolResult[]> {
+  fake.script = [...script, { content: 'done' }];
+  const events: AgentEvent[] = [];
+  for await (const ev of s.run('go', { signal: new AbortController().signal, approve: async () => answer }))
+    events.push(ev);
+  return events.flatMap((ev) => (ev.type === 'tool_end' ? [ev.result] : []));
+}
+
+/** How each call ends when the conversation is reopened, in quail web and the desktop app. */
+const reopened = (messages: readonly Message[], tools: ToolDef[]): ToolResult[] =>
+  replayFrames(messages, tools).flatMap((f) =>
+    'event' in f.body && f.body.event.type === 'tool_end' ? [f.body.event.result] : [],
+  );
+
+/** The same in the terminal. */
+const reopenedInTerminal = (s: Session): ToolResult[] =>
+  replayItems(s, 80).flatMap((i) => (i.kind === 'tool' ? [i.result] : []));
+
+const PLAN = '1. Change a.txt\n2. Check it';
+
+describe('a reopened call that quail refused', () => {
+  it.each<[string, Reply, { over?: Partial<Config>; set?: (s: Session) => void; answer?: ApprovalAnswer }, string]>([
+    ['its arguments are wrong', call('read_file', { offset: 3 }), {}, 'bad arguments'],
+    ['the tool does not exist', call('launch_rocket', {}), {}, 'unknown tool'],
+    [
+      'a question has too few options',
+      call('ask_user', { question: 'Which one?', options: ['This'] }),
+      {},
+      'bad arguments',
+    ],
+    [
+      'this agent has no such tool',
+      call('grep', { pattern: 'a' }),
+      { set: (s) => (s.allowedTools = new Set(['read_file'])) },
+      'not available here',
+    ],
+    [
+      'plan mode is on',
+      call('write_file', { path: 'b.txt', content: 'b' }),
+      { set: (s) => (s.planMode = true) },
+      'plan mode: read-only',
+    ],
+    [
+      'a rule denies it',
+      call('run_command', { command: 'ls' }),
+      { over: { permissions: { ...DEFAULTS.permissions, deny: ['run_command(ls*)'] } } },
+      'blocked by permissions',
+    ],
+    [
+      'a hook blocks it',
+      call('read_file', { path: 'a.txt' }),
+      { over: { hooks: [{ event: 'PreToolUse', command: 'echo "not that file" >&2; exit 2' }] } },
+      'blocked by hook',
+    ],
+    [
+      'the plan was rejected',
+      call('exit_plan', { plan: PLAN }),
+      { set: (s) => (s.planMode = true), answer: 'no' },
+      'plan rejected',
+    ],
+    [
+      'the plan was sent back',
+      call('exit_plan', { plan: PLAN }),
+      { set: (s) => (s.planMode = true), answer: { feedback: 'Test it too' } },
+      'changes requested',
+    ],
+  ])('ends failed with its reason, as it ended live, when %s', async (_why, reply, o, summary) => {
+    const s = await session(o.over);
+    o.set?.(s);
+    const [live] = await turn(s, [reply], o.answer);
+    expect(live).toMatchObject({ isError: true, summary });
+
+    const [again] = reopened(s.conversation.view.messages, s.tools);
+    expect(again).toMatchObject({ isError: true, summary });
+    // What the model was told, which says why; live, the row of an unknown tool says no more than its summary.
+    const saved = s.conversation.view.messages.find((m) => m.role === 'tool');
+    expect(again.output).toBe(saved?.content);
+    expect(reopenedInTerminal(s)[0]).toEqual(again);
+  });
+
+  it('ends failed when quail stopped it as a repeat, which live was a notice and no row', async () => {
+    const s = await session();
+    const again = call('read_file', { path: 'a.txt' });
+    await turn(s, Array(8).fill(again));
+    const summaries = reopened(s.conversation.view.messages, s.tools).map((r) => [r.isError, r.summary]);
+    expect(summaries[0]).toEqual([undefined, 'earlier']);
+    expect(summaries.at(-1)).toEqual([true, 'repeated call']);
+  });
+
+  it('ends failed when quail stopped it for the same output again', async () => {
+    const s = await session();
+    const reads = ['cat a.txt', 'cat ./a.txt', 'cat < a.txt', 'cat a.txt | cat'];
+    await turn(
+      s,
+      reads.map((command) => call('run_command', { command })),
+    );
+    const last = reopened(s.conversation.view.messages, s.tools).at(-1);
+    expect(last).toMatchObject({ isError: true, summary: 'same output again' });
+  });
+
+  const saved = (content: string, name = 'read_file'): Message[] => [
+    { role: 'user', content: 'go' },
+    { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: {} } }] },
+    { role: 'tool', content, tool_name: name },
+  ];
+
+  it('knows arguments quail could not read, and a refusal under the name another harness gives the tool', () => {
+    for (const raw of ['{"path": "a.txt"', '["a.txt"]', '{"path": "a\nb"']) {
+      const why = unreadableArguments(readFileTool as unknown as ToolDef, raw);
+      const end = { output: why, isError: true, summary: 'bad arguments' };
+      expect(reopened(saved(why), [])).toEqual([end]);
+      expect(reopened(saved(`(ran as read_file)\n${why}`, 'Read'), [])).toEqual([end]);
+    }
+  });
+
+  it('leaves a call that ran as it was, though its output holds the words further down', () => {
+    const printed = 'exit 1\nInvalid arguments for read_file — nothing was run.\n';
+    expect(reopened(saved(printed, 'run_command'), [])).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+});

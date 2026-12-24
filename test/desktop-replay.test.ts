@@ -411,9 +411,10 @@ describe('a reopened question: the answer the user gave', () => {
     });
   });
 
-  it('keeps a question that was refused, interrupted or never answered as any such call', () => {
-    const refused = 'ask_user needs at least 2 different options and got 1. Give 2 to 4 options.';
-    expect(ends(turn(refused))[0].result).toEqual(EARLIER);
+  it('ends a question that was refused, interrupted or never answered as any such call', () => {
+    const refused = readQuestion({ ...ARGS, options: ['SQLite'] });
+    const error = 'error' in refused ? refused.error : '';
+    expect(ends(turn(error))[0].result).toEqual({ output: error, isError: true, summary: 'bad arguments' });
     expect(ends(turn('Interrupted before it ran.'))[0].result).toEqual({
       output: 'Interrupted before it ran.',
       isError: true,

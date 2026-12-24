@@ -1,4 +1,4 @@
-import type { ToolCall } from 'ollama';
+import type { Message, ToolCall } from 'ollama';
 import { resolveToolName } from '../llm/toolnames';
 import { registeredTools } from '../tools/traits';
 import { unwrapCall } from './request';
@@ -26,6 +26,19 @@ export function isCompacted(content: string): boolean {
  * (see asAnswered). Undefined when it says nothing.
  */
 export const ranAs = (result: string): string | undefined => /^\(ran as (\S+)\)\n/.exec(result)?.[1];
+
+/**
+ * The saved tool result of each call of the assistant message at `index`, in the order of its calls. Messages carry
+ * no call ids, but the session writes one result per call, in order, so the k-th result answers the k-th call. A
+ * result is taken only when every call has one and its tool name is the call's, so a conversation cut off between
+ * the two (or edited) gives none rather than another call's.
+ */
+export function storedResults(messages: readonly Message[], index: number): (Message | undefined)[] {
+  const calls = messages[index]?.tool_calls ?? [];
+  const results = messages.slice(index + 1, index + 1 + calls.length);
+  const answered = results.length === calls.length && results.every((m) => m.role === 'tool');
+  return calls.map((call, k) => (answered && results[k].tool_name === call.function.name ? results[k] : undefined));
+}
 
 /**
  * The tool a stored call ran, `result` being its saved result if it has one. The call's own name, unless its result

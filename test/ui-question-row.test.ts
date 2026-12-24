@@ -5,7 +5,7 @@ import stringWidth from 'string-width';
 import { describe, expect, it } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
-import { NO_ANSWER, QUESTION_LIMITS, questionResult } from '../src/interaction/question';
+import { NO_ANSWER, QUESTION_LIMITS, questionResult, readQuestion } from '../src/interaction/question';
 import { askUserTool } from '../src/tools/ask';
 import { ToolLine } from '../src/ui/components';
 import { replayItems } from '../src/ui/transcript';
@@ -138,6 +138,14 @@ describe("a question's row in the transcript", () => {
     const raw = `  Which\u001b[31m backend\n\tshould the app\u0007 use?\u202E `;
     expect(replayedRow(`The user chose: ${ANSWER}`, raw)).toBe(`● Ask ${QUESTION} → ${ANSWER}`);
     expect(replayedRow('The user chose: SQ\u001b]0;title\u0007Lite\u202E')).toBe(`● Ask ${QUESTION} → SQLite`);
+  });
+
+  it('draws a reopened question that quail refused to ask as it drew it live: failed, with why under it', () => {
+    const read = readQuestion({ question: QUESTION, options: ['SQLite'] });
+    const refused = 'error' in read ? read.error : '';
+    const live = row({ result: { output: refused, isError: true, summary: 'bad arguments' }, compact: true });
+    expect(live.split('\n').slice(0, 2)).toEqual([`✗ Ask ${QUESTION}`, '  ⎿ bad arguments']);
+    expect(replayedRow(refused)).toBe(live);
   });
 
   it('draws a reopened question that was never answered as any earlier call', () => {
