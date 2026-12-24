@@ -26,6 +26,7 @@ import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor } from '../draft';
 import { useErrorLine } from '../errorline';
 import { pageTakesEscape } from '../escape';
+import { messageBox, type Next } from '../focus';
 import { type FollowHandle, followEnd } from '../follow';
 import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
@@ -278,6 +279,14 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   const closeMockups = useCallback(() => putAway(sessionId, 'mockups', drawn), [sessionId, drawn]);
   /** The corner's button for each pane there is one for. */
   const corner = useRef<Partial<Record<SidePane, HTMLElement | null>>>({});
+  /**
+   * What takes the keyboard when a pane goes holding it, whatever closed it: the corner's button that brings the pane
+   * back, or the message box when that went as well (the mockups were cleared).
+   */
+  const focusAfter =
+    (pane: SidePane): Next =>
+    () =>
+      corner.current[pane] ?? messageBox();
   const viewerSource = useViewerSource(connection, conversations, sessionId, viewerAway);
   // Compare goes over the transcript when the owner asks.
   const mockupSource = useMockupSource(connection, conversations, sessionId);
@@ -610,7 +619,14 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           )}
         </ChatLayout>
       </div>
-      {comparing && mockupSource && <MockupCompare source={mockupSource} set={comparing} onClose={stopComparing} />}
+      {comparing && mockupSource && (
+        <MockupCompare
+          source={mockupSource}
+          set={comparing}
+          onClose={stopComparing}
+          focusAfter={focusAfter('mockups')}
+        />
+      )}
     </div>
   );
   // The 3D viewer sits beside the transcript while the conversation has a part open, the mockups while it has a set
@@ -623,20 +639,16 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     diff: offersChanges && diffShown,
     terminal: !!shell && terminalShown && !!cwd,
   });
-  /**
-   * What a pane's own Close button does. The button goes with the pane, which would leave the keyboard at the top of
-   * the page, so the focus goes to the corner's button that brings the pane back. The terminal does the same once it
-   * has closed (onClosed below): it asks first while a command runs, and may stay.
-   */
-  const closing = (pane: SidePane, close: () => void) => () => {
-    close();
-    corner.current[pane]?.focus();
-  };
   const paneFor = (pane: SidePane): ReactNode => {
     if (pane === 'viewer')
       return (
         viewerSource && (
-          <Viewer key={`viewer:${sessionId}`} source={viewerSource} onClose={closing('viewer', closeViewer)} />
+          <Viewer
+            key={`viewer:${sessionId}`}
+            source={viewerSource}
+            onClose={closeViewer}
+            focusAfter={focusAfter('viewer')}
+          />
         )
       );
     if (pane === 'mockups')
@@ -646,7 +658,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             key={`mockups:${sessionId}`}
             source={mockupSource}
             onCompare={setComparing}
-            onClose={closing('mockups', closeMockups)}
+            onClose={closeMockups}
+            focusAfter={focusAfter('mockups')}
           />
         )
       );
@@ -657,7 +670,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           connection={connection}
           sessionId={sessionId}
           busy={state.status.busy}
-          onClose={closing('diff', closeDiff)}
+          onClose={closeDiff}
+          focusAfter={focusAfter('diff')}
         />
       );
     return (
@@ -669,7 +683,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           cwd={cwd}
           owner={sessionId}
           draftFor={sessionId}
-          onClosed={() => corner.current.terminal?.focus()}
+          focusAfter={focusAfter('terminal')}
           titleOf={(id) => conversations.get(id)?.status.title}
         />
       )

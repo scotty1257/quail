@@ -190,7 +190,7 @@ describe('the changes pane', () => {
   it('starts out reading the changes, with its controls in the bar', () => {
     const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
     const out = renderToStaticMarkup(
-      createElement(DiffPane, { connection, sessionId: 's', busy: false, onClose: () => {} }),
+      createElement(DiffPane, { connection, sessionId: 's', busy: false, onClose: () => {}, focusAfter: () => null }),
     );
     expect(out).toContain('<section class="diff-pane" aria-label="Changes">');
     expect(out).toContain('This session');

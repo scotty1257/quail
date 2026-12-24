@@ -2,11 +2,13 @@ import { join } from 'node:path';
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Letter } from '../src/mockup/limits';
 import { buildPart, type Part } from '../src/model3d/part';
 import { readModel } from '../src/model3d/read';
 import { newScene } from '../src/model3d/scene';
 import { encodePart } from '../src/model3d/wire';
 import { RequestError } from '../web/src/connection';
+import type { DesktopCommand } from '../web/src/desktop';
 import { loadPutAway } from '../web/src/putaway';
 import type { ConversationState } from '../web/src/store';
 import { type LiveTerminal, liveTerminals } from '../web/src/terminal/live';
@@ -126,7 +128,11 @@ vi.mock('@astryxdesign/core/Chat', async (original) => ({
 vi.mock('../web/src/views/Bird', () => ({ ChatCorner: (p: { children: unknown }) => p.children }));
 // Back and Forward read the tab's history, which the fake window has none of.
 vi.mock('../web/src/views/PageNav', () => ({ PageNav: () => null }));
-vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
+vi.mock('../web/src/views/Brand', () => ({
+  EmptyConversation: () => null,
+  HomeBird: () => null,
+  SuggestionChips: () => null,
+}));
 
 /** A 2D context that gives back the last '#rrggbb' it was filled with, which is all the pane asks of one. */
 const paint = () => {
@@ -141,12 +147,14 @@ const paint = () => {
 let theme: typeof import('../web/src/theme') | undefined;
 let createRoot: typeof import('react-dom/client').createRoot;
 let Conversation: typeof import('../web/src/views/Conversation').Conversation;
+let HomePage: typeof import('../web/src/views/Home').HomePage;
 let emptyConversation: typeof import('../web/src/store').emptyConversation;
 let part: Part;
 let root: Root | undefined;
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ Conversation } = await import('../web/src/views/Conversation'));
+  ({ HomePage } = await import('../web/src/views/Home'));
   ({ emptyConversation } = await import('../web/src/store'));
   theme = await import('../web/src/theme');
   part = buildPart(await readModel(join(__dirname, 'fixtures', 'model3d', 'cube.stl')));
@@ -226,14 +234,13 @@ async function page(start: Partial<ConversationState> = {}) {
     const file = { path: `/p/${meshId}.stl`, size: 1, mtimeMs: 1, openedAt };
     change({ viewer: { scene: newScene(file, part), meshId } });
   };
-  /** The engine's summary of one set with one version, changed at `changedAt`. */
-  const showMockup = (changedAt: number) =>
-    change({
-      mockups: {
-        sets: [{ name: 'home', versions: [{ letter: 'A', width: 'phone', changedAt }], pick: null }],
-        open: null,
-      },
-    });
+  /** The engine's summary of one set with a version for each letter, changed at `changedAt`. */
+  const showMockup = (changedAt: number, letters: Letter[] = ['A']) => {
+    const versions = letters.map((letter) => ({ letter, width: 'phone' as const, changedAt }));
+    change({ mockups: { sets: [{ name: 'home', versions, pick: null }], open: null } });
+  };
+  /** Every mockup removed from elsewhere: by the model, or in another window. */
+  const clearMockups = () => act(async () => change({ mockups: { sets: [], open: null } }));
   const askSnapshot = (snapshotId: string) => {
     const controller = { kind: 'viewer.snapshot.requested', snapshotId, numbers: 'faces' };
     for (const fn of events) fn({ kind: 'event', sessionId: 's', seq: 1, controller });
@@ -262,13 +269,20 @@ async function page(start: Partial<ConversationState> = {}) {
     asked
       .filter((a) => a.method === 'viewer.snapshot' && a.params.error !== undefined)
       .map(({ params }) => [params.snapshotId, params.error]);
-  /** The label of the button that has the focus. */
-  const focused = () => win.document.activeElement?.getAttribute('aria-label');
+  /** The label of the button that has the focus, or 'the message box'. */
+  const focused = () => {
+    const at = win.document.activeElement;
+    return at?.getAttribute('class') === 'composer-text' ? 'the message box' : at?.getAttribute('aria-label');
+  };
+  /** Puts the keyboard in the element `selector` finds, as a click in it does. */
+  const focusIn = (selector: string) => act(async () => (node.querySelector(selector) as FakeNode).focus());
   /** The labels of the buttons on the page that name `what`. */
   const buttons = (what: string) =>
     [...node.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? '').filter((l) => l.includes(what));
   const press = async (label: string) => {
-    const button = [...node.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label);
+    const button = [...node.querySelectorAll('button')].find(
+      (b) => (b.getAttribute('aria-label') ?? b.textContent) === label,
+    );
     if (!button) throw new Error(`No button "${label}"`);
     // As a keyboard or a mouse does: the button has the focus when it is pressed.
     await act(async () => {
@@ -286,7 +300,7 @@ async function page(start: Partial<ConversationState> = {}) {
       (b) => b.textContent === 'Fit' && !b.hasAttribute('disabled') && b.getAttribute('aria-disabled') !== 'true',
     );
   /** Whether a pane is on the page. */
-  const shows = (pane: '.view3d' | '.mockups-pane') => node.querySelector(pane) !== null;
+  const shows = (pane: '.view3d' | '.mockups-pane' | '.terminal-pane') => node.querySelector(pane) !== null;
   /** The page gone and loaded again, with what the engine and the browser remember. */
   const reload = async () => {
     await act(async () => root?.unmount());
@@ -297,6 +311,7 @@ async function page(start: Partial<ConversationState> = {}) {
   return {
     open,
     showMockup,
+    clearMockups,
     askSnapshot,
     partsArrive,
     partsFail,
@@ -305,6 +320,7 @@ async function page(start: Partial<ConversationState> = {}) {
     snapshots,
     reasons,
     focused,
+    focusIn,
     buttons,
     press,
     note,
@@ -670,6 +686,90 @@ describe('putting a pane away', () => {
     await p.press('Close the terminal');
     expect(p.focused()).toBe('Show the terminal');
     vi.stubGlobal('quailDesktop', undefined);
+  });
+
+  it('gives the keyboard to the message box when the mockups that had it are cleared, and to nothing when they had not', async () => {
+    const p = await page();
+    await act(async () => p.showMockup(5));
+    await p.focusIn('[aria-label="Close the mockups"]');
+    await p.clearMockups();
+    expect(p.shows('.mockups-pane')).toBe(false);
+    expect(p.focused()).toBe('the message box');
+
+    await act(async () => {
+      p.open('m');
+      p.showMockup(6);
+    });
+    await p.press('Hide the 3D viewer');
+    await p.clearMockups();
+    expect(p.focused()).toBe('Show the 3D viewer');
+  });
+
+  it('gives the keyboard to the message box when the mockups are cleared while Compare has it', async () => {
+    const p = await page();
+    await act(async () => p.showMockup(5, ['A', 'B']));
+    await p.press('Compare');
+    expect(p.focused()).toBe('Compare home');
+    await p.clearMockups();
+    expect(p.focused()).toBe('the message box');
+  });
+
+  describe('in the app', () => {
+    let commands: Set<(c: DesktopCommand) => void>;
+    /** A View menu command, or its shortcut typed in the page. */
+    const command = (kind: 'toggleTerminal' | 'toggleDiff') =>
+      act(async () => {
+        for (const fn of commands) fn({ kind });
+        await settle();
+      });
+    beforeEach(() => {
+      commands = new Set();
+      const onCommand = (fn: (c: DesktopCommand) => void) => {
+        commands.add(fn);
+        return () => commands.delete(fn);
+      };
+      vi.stubGlobal('quailDesktop', { terminal: {}, onCommand });
+      vi.stubGlobal('location', { origin: 'quail://app' });
+    });
+    afterEach(() => {
+      vi.stubGlobal('quailDesktop', undefined);
+      vi.stubGlobal('location', undefined);
+    });
+
+    it("gives the keyboard to the corner's button when a menu shortcut closes the pane that has it", async () => {
+      const p = await page({ status: { ...emptyConversation().status, mode: 'code', cwd: '/p' } });
+      await command('toggleDiff');
+      await p.focusIn('[aria-label="Close the changes"]');
+      await command('toggleDiff');
+      expect(p.focused()).toBe('Show the changes');
+
+      // The terminal itself has the keyboard: what is typed in it goes to the shell, except the menu's own shortcuts.
+      await command('toggleTerminal');
+      await p.focusIn('.terminal-screen');
+      await command('toggleTerminal');
+      expect(p.shows('.terminal-pane')).toBe(false);
+      expect(p.focused()).toBe('Show the terminal');
+    });
+
+    it("gives the keyboard to home's button when the Close button of its terminal closed it", async () => {
+      const node = win.document.createElement('div');
+      win.document.body.appendChild(node);
+      root = createRoot(node as unknown as Element);
+      const request = (() => new Promise(() => {})) as never;
+      await act(async () => root?.render(createElement(HomePage, { request, onStart: async () => {} })));
+      const press = (label: string) =>
+        act(async () => {
+          const button = [...node.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label);
+          button?.focus();
+          button?.dispatchEvent(new FakeEvent('click'));
+          await settle();
+        });
+      await press('Show the terminal');
+      expect(node.querySelector('.terminal-pane')).not.toBeNull();
+      await press('Close the terminal');
+      expect(node.querySelector('.terminal-pane')).toBeNull();
+      expect(win.document.activeElement?.getAttribute('aria-label')).toBe('Show the terminal');
+    });
   });
 
   it('tries once and gives the reason when the browser cannot draw or the engine refuses the part', async () => {

@@ -5,6 +5,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_PORT_MESSAGE, type TerminalBridge } from '../desktop';
 import { setDraft } from '../draft';
+import { type Next, useFocusAfter } from '../focus';
 import { Attachment, Refresh, Terminal as TerminalIcon, Xmark } from '../icons';
 import { quoted } from '../sessions';
 import { ATTACH_SCROLLBACK_LINES, attachBlock, homeOf, tildePath } from '../terminal/attach';
@@ -27,7 +28,6 @@ import {
   TERMINAL_LOST,
   TERMINAL_MODULE,
   terminalKeyAction,
-  terminalOpen,
   windowFull,
 } from '../terminal/pane';
 import { TERMINAL_FONT, TERMINAL_FONT_SIZE, type TerminalColors, terminalColors } from '../terminal/theme';
@@ -83,6 +83,9 @@ function startTerminal(
     end() {
       if (gone) return;
       gone = true;
+      // The pane goes a moment later (closeTerminal). Until then the keyboard stays in it, so that the pane hands it on
+      // (useFocusAfter) instead of finding it already dropped.
+      if (element.contains(document.activeElement)) element.closest<HTMLElement>('.terminal-pane')?.focus();
       for (const fn of undo.reverse()) fn();
       element.remove();
     },
@@ -190,7 +193,7 @@ export function TerminalPane({
   owner,
   draftFor,
   before,
-  onClosed,
+  focusAfter,
   titleOf,
 }: {
   terminal: TerminalBridge;
@@ -202,11 +205,13 @@ export function TerminalPane({
   draftFor?: string;
   /** Holds the shell back until the app will open it in its folder (home's, whenReported). */
   before?: (cwd: string) => Promise<void>;
-  /** Called once the pane's Close button has closed it, not when the owner keeps a running command. */
-  onClosed?: () => void;
+  /** What takes the keyboard when the pane goes holding it. */
+  focusAfter: Next;
   /** A conversation's title as the window knows it, to say where the other terminals are when there are too many. */
   titleOf: (sessionId: string) => string | null | undefined;
 }): ReactNode {
+  const pane = useRef<HTMLElement>(null);
+  useFocusAfter(pane, focusAfter);
   const host = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<LiveTerminal>();
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
@@ -271,7 +276,7 @@ export function TerminalPane({
     />
   );
   return (
-    <section className="terminal-pane" aria-label="Terminal">
+    <section className="terminal-pane" aria-label="Terminal" tabIndex={-1} ref={pane}>
       <div className="terminal-bar">
         <span className="terminal-where">
           <Icon icon={TerminalIcon} />
@@ -287,7 +292,7 @@ export function TerminalPane({
             icon={<Icon icon={Attachment} />}
             onClick={attach}
           />
-          <CloseButton owner={owner} onClosed={onClosed} />
+          <CloseButton owner={owner} />
         </span>
       </div>
       {phase.kind === 'failed' && (
@@ -312,11 +317,7 @@ export function TerminalPane({
   );
 }
 
-function CloseButton({ owner, onClosed }: { owner: string; onClosed?: () => void }): ReactNode {
-  const close = async () => {
-    await closeTerminal(owner);
-    if (!terminalOpen(owner)) onClosed?.();
-  };
+function CloseButton({ owner }: { owner: string }): ReactNode {
   return (
     <IconButton
       size="sm"
@@ -324,7 +325,7 @@ function CloseButton({ owner, onClosed }: { owner: string; onClosed?: () => void
       label="Close the terminal"
       tooltip="Close (⌃`)"
       icon={<Icon icon={Xmark} />}
-      onClick={() => void close()}
+      onClick={() => void closeTerminal(owner)}
     />
   );
 }
@@ -333,9 +334,20 @@ function CloseButton({ owner, onClosed }: { owner: string; onClosed?: () => void
  * The terminal pane before it knows its folder (home, while the server's folders load): the bar with Close, and the
  * sentence that says why there is no shell yet, rather than a shell in a guessed folder.
  */
-export function TerminalWaiting({ text, owner }: { text: string; owner: string }): ReactNode {
+export function TerminalWaiting({
+  text,
+  owner,
+  focusAfter,
+}: {
+  text: string;
+  owner: string;
+  /** What takes the keyboard when the pane goes holding it. */
+  focusAfter: Next;
+}): ReactNode {
+  const pane = useRef<HTMLElement>(null);
+  useFocusAfter(pane, focusAfter);
   return (
-    <section className="terminal-pane" aria-label="Terminal">
+    <section className="terminal-pane" aria-label="Terminal" ref={pane}>
       <div className="terminal-bar">
         <span className="terminal-where">
           <Icon icon={TerminalIcon} />

@@ -14,6 +14,7 @@ import type { Clip, Scene } from '../../../src/model3d/scene';
 import type { WirePart } from '../../../src/model3d/wire';
 import type { Connection } from '../connection';
 import { desktopBridge } from '../desktop';
+import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
 import type { Conversations } from '../store';
 import { getTheme, type Theme, useTheme } from '../theme';
@@ -164,8 +165,18 @@ function graphicsNote(graphics: Graphics): string | undefined {
  * none. A source with heldSnapshots asks it again once a part has loaded. `onClose` puts the pane away; the terminal's
  * viewer window, which the owner closes as a window, gives none.
  */
-export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: () => void }): ReactNode {
+export function Viewer({
+  source,
+  onClose,
+  focusAfter,
+}: {
+  source: ViewerSource;
+  onClose?: () => void;
+  /** What takes the keyboard when the pane goes holding it. */
+  focusAfter?: Next;
+}): ReactNode {
   const frame = useRef<HTMLDivElement>(null);
+  useFocusAfter(frame, () => focusAfter?.());
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<PartRenderer | undefined>(undefined);

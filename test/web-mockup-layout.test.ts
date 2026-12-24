@@ -4,7 +4,6 @@ import {
   boxSize,
   closesCompare,
   compareLayout,
-  focusBack,
   MIN_COMPARE_SCALE,
   paneScale,
   scaleLabel,
@@ -110,16 +109,5 @@ describe('Compare keys and focus', () => {
     expect(closesCompare(key('Enter'))).toBe(false);
     expect(closesCompare(key('Escape', { defaultPrevented: true }))).toBe(false);
     expect(closesCompare(key('Escape', { isComposing: true }))).toBe(false);
-  });
-
-  it('focusBack returns focus to what had it before Compare, if it is still in the page', () => {
-    const calls: string[] = [];
-    const button = { isConnected: true, focus: () => calls.push('focus') };
-    focusBack(button);
-    expect(calls).toEqual(['focus']);
-    focusBack({ ...button, isConnected: false });
-    focusBack(null);
-    focusBack({ isConnected: true });
-    expect(calls).toEqual(['focus']);
   });
 });

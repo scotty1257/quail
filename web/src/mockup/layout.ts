@@ -85,11 +85,3 @@ export function shownVersion(
 export function closesCompare(e: { key: string; defaultPrevented: boolean; isComposing: boolean }): boolean {
   return e.key === 'Escape' && !e.defaultPrevented && !e.isComposing;
 }
-
-/**
- * Gives focus back to what had it when Compare opened (its Compare button), so the keyboard carries on where it was;
- * nothing when that is gone from the page or can't take focus.
- */
-export function focusBack(previous: { isConnected?: boolean; focus?: () => void } | null): void {
-  if (previous?.isConnected && typeof previous.focus === 'function') previous.focus();
-}

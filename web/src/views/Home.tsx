@@ -194,6 +194,7 @@ export function HomePage({
   const [remembered, setRemembered] = useState(() => readPickedModel(browserStorage()));
   const [pickingModel, setPickingModel] = useState(false);
   const modelButton = useRef<HTMLButtonElement>(null);
+  const terminalButton = useRef<HTMLButtonElement>(null);
   const models = useModels(request, { open: pickingModel, eager: true });
   const pickedModel = offeredPick(remembered, models.data?.models);
   const model = chosenModel(mode, models.data?.defaults, pickedModel);
@@ -370,6 +371,7 @@ export function HomePage({
           label={terminalShown ? 'Hide the terminal' : 'Show the terminal'}
           tooltip={terminalShown ? 'Hide the terminal (⌃`)' : 'Show the terminal (⌃`)'}
           icon={<Icon icon={TerminalIcon} />}
+          ref={terminalButton}
           onClick={() => void toggleTerminal(HOME_TERMINAL)}
         />
       )}
@@ -425,6 +427,7 @@ export function HomePage({
         key="terminal"
         text={'waiting' in terminalWhere ? terminalWhere.waiting : ''}
         owner={HOME_TERMINAL}
+        focusAfter={() => terminalButton.current}
       />
     ) : (
       <TerminalPane
@@ -433,6 +436,7 @@ export function HomePage({
         cwd={paneCwd}
         owner={HOME_TERMINAL}
         before={whenReported}
+        focusAfter={() => terminalButton.current}
         titleOf={titleOf}
       />
     );

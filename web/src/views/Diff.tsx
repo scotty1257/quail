@@ -16,6 +16,7 @@ import {
   parsePatch,
   subscribeDiff,
 } from '../diffpane';
+import { type Next, useFocusAfter } from '../focus';
 import { GitCompare, Refresh, Xmark } from '../icons';
 
 /** What session.diff replied. */
@@ -167,12 +168,15 @@ export function DiffPane({
   sessionId,
   busy,
   onClose,
+  focusAfter,
 }: {
   connection: Connection;
   sessionId: string;
   /** Whether a turn is running: the pane reads the changes again when it ends. */
   busy: boolean;
   onClose: () => void;
+  /** What takes the keyboard when the pane goes holding it. */
+  focusAfter: Next;
 }): ReactNode {
   const asked = useSyncExternalStore(
     subscribeDiff,
@@ -183,6 +187,7 @@ export function DiffPane({
   const [scope, setScope] = useState<DiffScope>(() => asked?.scope ?? 'session');
   const { loaded, refresh } = useDiffReading({ connection, sessionId, scope, busy });
   const pane = useRef<HTMLElement>(null);
+  useFocusAfter(pane, focusAfter);
   const missing = useAskedFile({ sessionId, asked, loaded, scope, setScope, refresh, pane });
 
   return (

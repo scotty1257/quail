@@ -7,7 +7,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
 import type { Connection } from '../connection';
-import { useFocusAfter } from '../focus';
+import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
 import { canKeep, KEEP_PATH_LIMIT, type KeepStep, keepAfter, keepEscape, keepLine } from '../mockup/keep';
 import { paneScale, scaleLabel, shownVersion } from '../mockup/layout';
@@ -83,11 +83,16 @@ export function MockupsPane({
   source,
   onCompare,
   onClose,
+  focusAfter,
 }: {
   source: MockupSource;
   onCompare: (set: string) => void;
   onClose?: () => void;
+  /** What takes the keyboard when the pane goes holding it. */
+  focusAfter?: Next;
 }): ReactNode {
+  const pane = useRef<HTMLElement>(null);
+  useFocusAfter(pane, () => focusAfter?.());
   const summary = useMockups(source);
   const [chosen, setChosen] = useState<{ set: string; letter: Letter } | null>(null);
   const [pointing, setPointing] = useState(false);
@@ -117,7 +122,7 @@ export function MockupsPane({
   const picked = set.pick === letter;
 
   return (
-    <section className="mockups-pane" aria-label="Mockups">
+    <section className="mockups-pane" aria-label="Mockups" ref={pane}>
       <div className="mockups-bar">
         <ul className="mockups-sets" aria-label="Sets of mockups">
           {(summary?.sets ?? []).map((s) => (

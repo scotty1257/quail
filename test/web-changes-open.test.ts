@@ -130,7 +130,13 @@ describe('a change chip', () => {
 describe('the Changes pane asked for a file', () => {
   const pane = (connection: unknown) =>
     mount(
-      createElement(DiffPane, { connection: connection as never, sessionId: 's1', busy: false, onClose: () => {} }),
+      createElement(DiffPane, {
+        connection: connection as never,
+        sessionId: 's1',
+        busy: false,
+        onClose: () => {},
+        focusAfter: () => null,
+      }),
     );
   const focused = () => win.document.activeElement;
 

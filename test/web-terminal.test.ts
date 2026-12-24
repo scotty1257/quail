@@ -366,7 +366,7 @@ describe('the conversation page and the terminal', () => {
     expect(open).toMatch(/<div class="conversation-row"><div class="chat-area">/);
     expect(open).toContain('role="separator"');
     expect(open).toMatch(
-      /<div class="conversation-side" style="[^"]*"><section class="terminal-pane" aria-label="Terminal">/,
+      /<div class="conversation-side" style="[^"]*"><section class="terminal-pane" aria-label="Terminal" tabindex="-1">/,
     );
     expect(open).toContain('<bdi>~/source/quail</bdi>');
     expect(open).toContain('aria-label="Attach to message (⌘⇧A)"');

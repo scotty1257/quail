@@ -3,8 +3,9 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { WIDTHS } from '../../../src/mockup/limits';
+import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
-import { closesCompare, compareLayout, focusBack } from '../mockup/layout';
+import { closesCompare, compareLayout } from '../mockup/layout';
 import type { MockupSource } from '../mockup/link';
 import { MockupFrame } from './MockupFrame';
 import { useMockups, useWidth } from './Mockups';
@@ -18,10 +19,13 @@ export function MockupCompare({
   source,
   set: name,
   onClose,
+  focusAfter,
 }: {
   source: MockupSource;
   set: string;
   onClose: () => void;
+  /** What takes the keyboard when the Compare button that opened this has gone too: the mockups were cleared. */
+  focusAfter?: Next;
 }): ReactNode {
   const summary = useMockups(source);
   const [measure, available] = useWidth();
@@ -46,11 +50,12 @@ export function MockupCompare({
 
   // Focus moves to the dialog itself, so a waiting approval card sees Escape pressed inside a dialog and leaves it
   // to Compare (escapeIsTaken in approval.ts); on close it goes back to the Compare button that opened it.
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
+    opener.current = document.activeElement as HTMLElement | null;
     root.current?.focus();
-    return () => focusBack(opener);
   }, []);
+  useFocusAfter(root, () => (opener.current?.isConnected ? opener.current : focusAfter?.()));
 
   const widths = set?.versions.map((v) => WIDTHS[v.width]) ?? [];
   const { perRow, scale } = compareLayout(widths, available);
