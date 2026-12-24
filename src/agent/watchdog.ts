@@ -34,7 +34,7 @@ export class Watchdog {
    * A chunk of the reply arrived: restart the stall timer, and cancel a reply that keeps repeating itself. `text` is
    * the text or thinking that arrived, '' for a chunk with nothing to show, which still counts as progress. `args` is
    * tool-call argument text: it gets the stricter test of repeatsExactly, because a file the model writes may
-   * legitimately say the same thing many times where prose would not.
+   * legitimately say the same thing many times where prose would not. So may a table or a grid in the text.
    */
   progress(text: string, args = '') {
     this.arm();
@@ -42,7 +42,7 @@ export class Watchdog {
     this.args += args;
     if (this.streamed.length - this.checkedAt > 400) {
       this.checkedAt = this.streamed.length;
-      if (isLooping(this.streamed)) this.trip('loop');
+      if (saysItAgain(this.streamed)) this.trip('loop');
     }
     if (this.args.length - this.argsCheckedAt > 400) {
       this.argsCheckedAt = this.args.length;
@@ -66,6 +66,34 @@ export class Watchdog {
     this.timer = setTimeout(() => this.trip('timeout'), this.stallSec * 1000);
   }
 }
+
+/**
+ * Whether a reply keeps saying the same thing. Sentences that come back are a loop after about 1,000 characters
+ * (isLooping). Blank table rows and grids of zeros come back just as often in an answer that is fine (#350), so a
+ * stretch with hardly any words in it has to pass repeatsExactly, as a file does.
+ */
+function saysItAgain(text: string): boolean {
+  return isWordy(text.slice(-200)) ? isLooping(text) : repeatsExactly(text);
+}
+
+/**
+ * Whether a stretch of text says something: at least two different words, and letters for 40% of it or more, not
+ * counting markup tags. Repeated sentences, lists and lines of code measured 56% to 91%; blank tables, records and
+ * forms 0% to 33%. A grid of `None` is all letters, but only one word.
+ */
+function isWordy(text: string): boolean {
+  const said = text.replace(CUT_TAG, '').replace(TAGS, '');
+  const words = said.match(/\p{L}+/gu) ?? [];
+  const letters = words.reduce((n, w) => n + w.length, 0);
+  // The first and the last word may be halves of one.
+  return letters >= text.length * 0.4 && new Set(words.slice(1, -1)).size > 1;
+}
+
+/** Markup tags, and one whose end hasn't arrived. `x < 3` is not one. */
+const TAGS = /<\/?\p{L}[^<>]*(?:>|$)/gu;
+
+/** What is left of a tag at the start of a stretch cut out of the text. An arrow (`=>`, `->`) doesn't end one. */
+const CUT_TAG = /^[^<>]*(?<![=-])>/;
 
 /**
  * Whether the last `run` characters of `text` are one block of at most a quarter of that length, repeated exactly:

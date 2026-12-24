@@ -110,6 +110,59 @@ describe('the loop detector', () => {
       expect(streamArgs(content).tripped).toBeUndefined();
   });
 
+  /** `reply` streamed as answer text in 4-character deltas; how much of it had arrived when the watchdog cut it. */
+  function streamText(reply: string): number | undefined {
+    const watch = new Watchdog(0);
+    let sent = 0;
+    for (; sent < reply.length && !watch.tripped; sent += 4) watch.progress(reply.slice(sent, sent + 4));
+    watch.stop();
+    return watch.tripped && sent;
+  }
+
+  const row = (cell: string, n: number) => `[${Array(n).fill(cell).join(', ')}],\n`;
+  const BLANK: [string, string][] = [
+    ['an HTML table', `<table>\n${`<tr>${'<td></td>'.repeat(8)}</tr>\n`.repeat(20)}</table>`],
+    ['an indented one', '    <tr>\n      <td class="cell"></td>\n      <td class="cell"></td>\n    </tr>\n'.repeat(30)],
+    ['a Markdown table', '|   |   |   |   |   |\n'.repeat(60)],
+    ['a grid of zeros', `grid = [\n${row('0', 20).repeat(20)}]`],
+    ['a grid of None', `board = [\n${row('None', 20).repeat(20)}]`],
+    ['blank records', '{ "name": "", "email": "", "phone": "" },\n'.repeat(40)],
+    ['a form to print', 'Name: ____________________\n'.repeat(60)],
+  ];
+  it.each(BLANK)('lets an answer with %s through', (_what, table) => {
+    expect(streamText(`Here it is:\n\n${table}\n\nFill it in as you go.`)).toBeUndefined();
+  });
+
+  it('keeps such an answer whole, with no retry', async () => {
+    const s = await session();
+    const answer = `Here is the board:\n\n${row('0', 20).repeat(20)}\nCall print_board to draw it.`;
+    llama.script = [{ content: answer }];
+    const evs = await run(s, 'a 20 by 20 board of zeros');
+    expect(notices(evs)).toEqual([]);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: answer });
+  });
+
+  it.each([
+    ['one sentence', 'I need to check the file again to be sure about what the function returns. '],
+    ['a few words', 'Wait, no. '],
+    ['talk about code', 'Actually, `foo(bar)` returns `null` when `x < 3`, so I should call `baz()`. '],
+    ['a list item', '- **Step 1:** Run `npm test` (see `package.json`)\n'],
+    ['a line of code', '    if (value === undefined) return fallback;\n'],
+    ['an arrow function', '  items.filter((item) => item.value < limit).map((item) => item.name);\n'],
+    ['a sentence without spaces', '我需要再次检查这个文件，以确定函数的确切内容。'],
+  ])('still cuts a reply that repeats %s within 1,500 characters', (_what, text) => {
+    expect(streamText(text.repeat(2000))).toBeLessThan(1500);
+  });
+
+  it.each([
+    ['blank rows', '<tr><td></td><td></td></tr>\n'],
+    ['zeros', '0, '],
+    ['one mark', '!'],
+    ['one word', 'None, '],
+  ])('cuts a runaway of %s within 8,500 characters', (_what, text) => {
+    expect(streamText(text.repeat(9000))).toBeLessThan(8500);
+  });
+
   it('counts exact repetition, not similarity', () => {
     expect(repeatsExactly('ab'.repeat(5000))).toBe(true);
     expect(repeatsExactly(BLOCK.repeat(100))).toBe(true);
