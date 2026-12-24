@@ -1,8 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 // HOME and QUAIL_CONFIG_DIR decide where user-level commands live, so they point at this file's own temp home: the
 // tests below write user-level commands there.
@@ -750,6 +760,26 @@ describe('expanding a command', () => {
     const r = await expandCommand(user('!`printf "[%s]" "$ARGUMENTS"`'), `a; touch ${pwned}`, dir);
     expect(existsSync(pwned)).toBe(false);
     expect(r.text).toContain(`[a; touch ${pwned}]`);
+  });
+
+  it('gives a shell part up after 30 seconds, also when a program that left it keeps its output open', async () => {
+    const dir = project();
+    // In a session of its own, as a daemon is, so ending the shell part doesn't end it.
+    writeFileSync(
+      join(dir, 'daemon.cjs'),
+      `const daemon = require('node:child_process').spawn('sleep', ['20'], { detached: true, stdio: 'inherit' });
+      require('node:fs').writeFileSync('pid', String(daemon.pid));
+      daemon.unref();`,
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const expanded = expandCommand(user(`!\`"${process.execPath}" daemon.cjs; touch left\``), '', dir);
+    while (!existsSync(join(dir, 'left'))) await sleep(20);
+    const daemon = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+    onTestFinished(() => void process.kill(daemon));
+    vi.advanceTimersByTime(30_000);
+    expect((await expanded).text).toContain('(command failed: it took longer than 30 seconds)');
+    expect(() => process.kill(daemon, 0), 'the daemon still runs').not.toThrow();
   });
 
   it('fills $1…$9 with the argument words, and a missing one with nothing', async () => {

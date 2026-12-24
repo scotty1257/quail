@@ -223,7 +223,7 @@ async function runShellPart(
   }
 }
 
-/** What a started shell part prints, once it has ended. */
+/** What a started shell part prints, once it has ended, or that it took too long. */
 function output(run: SandboxedRun): Promise<string> {
   const { child } = run;
   const printed = { stdout: '', stderr: '' };
@@ -232,11 +232,16 @@ function output(run: SandboxedRun): Promise<string> {
       if (printed[name].length < SHELL_PART_CHARS) printed[name] += text;
     });
   return new Promise((resolve, reject) => {
+    const tookTooLong = () => resolve(failed(`it took longer than ${SHELL_PART_MS / 1000} seconds`));
+    // The limit doesn't wait for the output to close: a daemon that the shell part started outlives the stop and may
+    // keep it open.
+    const limit = setTimeout(tookTooLong, SHELL_PART_MS);
     child.on('error', reject);
     run.onEnded((code, endedBy) => {
+      clearTimeout(limit);
       // What it started in the background is its owner's, and runs on, as with a hook.
       run.group?.leave();
-      if (run.timedOut) resolve(failed(`it took longer than ${SHELL_PART_MS / 1000} seconds`));
+      if (run.timedOut) tookTooLong();
       else if (code !== 0) resolve(failed(endedBy ? `ended by ${endedBy}` : `exit code ${code}`));
       else resolve((printed.stdout + printed.stderr).trim().slice(0, SHELL_PART_CHARS));
     });
