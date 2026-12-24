@@ -2184,7 +2184,12 @@ export class Session {
     const runnable = cut ? calls.slice(0, -1) : calls;
     for (const call of runnable) {
       const salvage = call === calls[calls.length - 1] ? salvaged : undefined;
-      if ((yield* this.runner.run(call, state, opts, salvage)) === 'stop') return 'stop';
+      if ((yield* this.runner.run(call, state, opts, salvage)) === 'stop') {
+        // The call it stopped at has its result, so those without one never started.
+        const rest = danglingResults(this.conversation.view.messages);
+        this.add(...rest.map((result): StoredMessage => ({ ...result, unstarted: true })));
+        return 'stop';
+      }
     }
     if (cut) yield* this.runner.cutOff(calls[calls.length - 1], cutOffAt, state);
     yield* this.escalate(state, opts.signal);

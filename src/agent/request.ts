@@ -100,6 +100,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
  * write that failed. A reopened transcript goes by it once compaction has taken the words that said so.
  *
+ * `unstarted` marks the result of a call that never started, because the turn stopped at one before it in the step. A
+ * reopened transcript has no row for it, as there was none.
+ *
  * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner
  * (Today's briefing): its data, shown as a message, read as one the owner had already sent.
  *
@@ -117,6 +120,7 @@ export type StoredMessage = Message & {
   finance?: FinanceDisplay;
   card?: CardDisplay;
   failed?: true;
+  unstarted?: true;
   ownWords?: string;
   unread?: string[];
   label?: string;

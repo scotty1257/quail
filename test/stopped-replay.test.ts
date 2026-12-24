@@ -53,6 +53,8 @@ interface Stop {
   answer?: ApprovalAnswer | 'stop';
   /** Presses Stop a moment after a call of this tool starts running. */
   whileRunning?: string;
+  /** Presses Stop just as the first call of this tool has returned. */
+  whenDone?: string;
 }
 
 /** One turn on these replies: the events it sent, and the session after it. */
@@ -80,6 +82,7 @@ async function turn(script: Reply[], stop: Stop): Promise<{ events: AgentEvent[]
     for await (const ev of s.run('go', { signal: ac.signal, approve })) {
       events.push(ev);
       if (ev.type === 'tool_start' && ev.name === stop.whileRunning) setTimeout(() => ac.abort(), 300);
+      if (ev.type === 'tool_end' && ev.name === stop.whenDone) ac.abort();
     }
   } catch (e) {
     if (!ac.signal.aborted) throw e;
@@ -138,6 +141,7 @@ describe('a call that did not finish reads the same once its conversation is reo
       { whileRunning: 'run_command' },
       ['run_command failed: interrupted'],
     ],
+    ['Stop came just as a call returned', [READ, WRITE, READ], { whenDone: 'read_file' }, ['read_file done: ']],
     [
       'Stop cut off a command with a long output',
       [command(loud), READ, READ],
