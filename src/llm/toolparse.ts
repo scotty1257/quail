@@ -1,7 +1,7 @@
 import type { ToolCall } from 'ollama';
 import { CodeReader } from './markdown';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
-import { lastPossibleClose, taggedReasoning } from './thinktag';
+import { finder, lastPossibleClose, taggedReasoning } from './thinktag';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, type ValueEnds, valueEnds, xmlCall } from './xmlcall';
 
@@ -63,12 +63,8 @@ interface MadeCalls extends Read {
 function notReasoned(made: MadeCalls[], text: string, mayReason = false): MadeCalls[] {
   if (!made.length) return made;
   const close = mayReason ? lastPossibleClose(text, made) : -1;
-  const reasoning = taggedReasoning(text, made, !mayReason);
-  let passed = 0;
-  return made.filter(({ start }) => {
-    while (reasoning[passed]?.end <= start) passed++;
-    return start > close && !(reasoning[passed]?.start <= start);
-  });
+  const reasoningAt = finder(taggedReasoning(text, made, !mayReason));
+  return made.filter(({ start }) => !reasoningAt(start) && start > close);
 }
 
 /** Where a call may start: a bracket, or a tag of the XML shape. */
@@ -788,7 +784,10 @@ export function extractEditBlocks(text: string, mayReason = false): { calls: Too
     blocks.push({ start, end: offset });
   }
   if (!calls.length) return { calls, rest: text };
-  const close = mayReason ? lastPossibleClose(text, blocks) : -1;
+  const reasoningAt = finder(taggedReasoning(text, blocks, !mayReason));
+  const thoughtOf = blocks.map((b) => reasoningAt(b.start)?.end ?? -1);
+  // When a block was only thought of, nothing before the end of that reasoning is offered.
+  const close = Math.max(mayReason ? lastPossibleClose(text, blocks) : -1, thoughtOf.findLast((end) => end >= 0) ?? -1);
   if (close > blocks[0].start) {
     const answer = extractEditBlocks(text.slice(close));
     return { calls: answer.calls, rest: text.slice(0, close) + answer.rest };

@@ -171,6 +171,15 @@ export function taggedReasoning(text: string, skip: readonly Span[], isSecond: b
   return found;
 }
 
+/** Tells of places in a text, asked for in order, which of the `spans` each one is in. */
+export function finder(spans: readonly Span[]): (at: number) => Span | undefined {
+  let passed = 0;
+  return (at) => {
+    while (spans[passed]?.end <= at) passed++;
+    return spans[passed]?.start <= at ? spans[passed] : undefined;
+  };
+}
+
 /** Whether nothing else is on the line from `at` on, and more text comes below it. */
 function goesOnBelow(text: string, at: number): boolean {
   const next = nextNonSpace(text, at);
