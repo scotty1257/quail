@@ -16,6 +16,7 @@ import { displayText, splitsPair } from '../util/text';
 import { IMAGES_SCHEMA, restoreImages, saveImages, withoutImages } from './images';
 import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
+import { allowReclaim, reclaimSoon } from './reclaim';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
 const emit = process.emitWarning;
@@ -245,6 +246,7 @@ function openWithSchema(path: string, busyMs?: number): DB {
     // directOnly: only this process's own statements may call it, never a trigger or view stored in the file.
     handle.function(SEARCHABLE, { deterministic: true, directOnly: true }, searchableMessageText);
     handle.function(AROUND, { deterministic: true, directOnly: true }, textAroundWords);
+    allowReclaim(handle); // before the log, whose first write settles it
     turnOnWal(handle, openMs);
     initSchema(handle);
     handle.exec(`PRAGMA busy_timeout = ${busyMs ?? BUSY_TIMEOUT_MS}`);
@@ -255,6 +257,7 @@ function openWithSchema(path: string, busyMs?: number): DB {
     waitedToOpen = true;
     throw new LockedDatabase(e);
   }
+  reclaimSoon(handle);
   return handle;
 }
 
@@ -439,6 +442,7 @@ function updateWords(id: string, words: SavedWords): string {
     )
     .run(...wordsColumns(words), rev, Date.now(), id);
   saveImages(getDb(), id, words.messages);
+  reclaimSoon(getDb()); // a rewind or a compaction takes messages and their images out
   return rev;
 }
 
@@ -458,11 +462,11 @@ export function saveSession(
   s: Omit<SessionRow, 'created' | 'updated'>,
   messages: Message[],
   egress = '',
-  kept: SavedKept & Pick<SavedAbout, 'view3d' | 'mockups' | 'textHeldBack'> = {},
+  kept: SavedKept & Pick<SavedAbout, 'view3d' | 'mockups' | 'textHeldBack' | 'grounding'> = {},
 ): void {
-  const { checkpoints, view3d, mockups, textHeldBack, ...rest } = kept;
+  const { checkpoints, view3d, mockups, textHeldBack, grounding, ...rest } = kept;
   const { mode, model, title } = s;
-  const about = aboutColumns({ mode, model, title, egress, checkpoints, view3d, mockups, textHeldBack });
+  const about = aboutColumns({ mode, model, title, egress, checkpoints, view3d, mockups, textHeldBack, grounding });
   const words = { messages, ...rest };
   inTransaction(() => {
     if (!hasSession(s.id)) return void insertRow(s, about, words);
@@ -1120,6 +1124,7 @@ function removeSession(id: string): boolean {
   const handle = getDb();
   if (!handle.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes) return false;
   handle.prepare('DELETE FROM memory_capture WHERE session_id = ?').run(id);
+  reclaimSoon(handle);
   return true;
 }
 

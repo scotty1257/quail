@@ -1167,8 +1167,8 @@ export class Session {
 
   /**
    * Whether to summarize the history before the next request, make room without a continuation of it ('trim'), or
-   * neither. A conversation not counted yet (just cut, or saved without a count) that fits is left alone: the server has to read it
-   * once anyway, and the summary after that is a cache hit.
+   * neither. A conversation not counted yet (just cut, or saved without a count) that fits is left alone: the server
+   * has to read it once anyway, and the summary after that is a cache hit.
    */
   shouldCompact(): 'summarize' | 'trim' | false {
     const { compaction } = this.config;
