@@ -550,6 +550,18 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
+- [ ] **Quotes and companies** (2026-12-23, owner request, outside the 1.0 list below). Two keyless tools in ask and
+  chat, `quote` and `company`, on Yahoo Finance's unofficial endpoints, with a display-only `finance` payload that
+  follows the weather card's path (protocol 1.23): a card with a chart in the terminal (braille) and in quail web and
+  Quail.app (SVG, range tabs). Names resolve through a built-in table, currency pairs, then Yahoo's search, so the
+  model never needs a ticker. Spec and plan: docs/superpowers/specs/2026-12-23-finance-cards-design.md,
+  docs/superpowers/plans/2026-12-23-finance-cards.md.
+  1. [x] Payload and reader; Yahoo client and symbol lookup; engine path and protocol; the two tools and the prompts;
+     terminal card; web card (variant B of the mockups); shared wording and the market's time zone.
+  2. [ ] Tried for real on Ornith-35B in the terminal, quail web and Quail.app: it picks `quote` or `company` unprompted,
+     passes the name as said, picks a sensible range, and does not repeat the card's numbers.
+  3. [ ] Later, if Yahoo proves flaky: a keyed provider (Finnhub or FMP) for company figures.
+
 - [ ] **An iPhone app** (2026-12-23, owner request, outside the 1.0 list below). A SwiftUI shell in `ios/` around quail
   web's page, installed from Xcode with a free Apple account: the browser client's third home, not a fourth front end.
   Sign-in goes through Safari's sheet and a one-time code, because a free account can't give a web view passkeys.

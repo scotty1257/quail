@@ -55,7 +55,16 @@ Both are `risk: 'network'` with `traitsFor({})`, core tier, in ask and chat. Nei
 4. Yahoo's search; the first result of a known kind wins.
 
 The text the model reads names the symbol that was chosen, so a wrong match is visible and correctable. Nothing found
-is an error: `No market symbol found for "…". Try the ticker.`
+is an error: `No market symbol found for "…". Try the ticker.`, which adds `(tried GC=F)` when the symbol tried is not
+what was typed.
+
+Three rules the build added:
+
+- Text taken as a symbol that Yahoo does not know ("NVIDIA" in capitals) is searched once before failing. A table or
+  currency-pair hit is never retried, so "GOLD" cannot become a company with gold in its name.
+- `symbols` is split on commas, but a piece that is only a corporate suffix ("Tesla, Inc.") stays with its name. A
+  list sent as an array is joined, since a small model may send one.
+- One of several symbols failing leaves the others drawn, and the text says which was not found.
 
 **What the model reads.** A few plain lines per symbol: name, symbol, exchange, price and currency, change over the
 range, the range's low and high, and the market time. Then one closing line: "The user sees these numbers on a card
@@ -87,7 +96,8 @@ interface Quote {
   exchange: string;                // plain line, at most 40
   asset: AssetKind;
   currency: string;                // 3 or 4 letters
-  decimals: number;                // 0–6, Yahoo's priceHint
+  decimals: number;                // 0–6, Yahoo's priceHint; 0 for a share or fund in a currency with no minor unit
+  zone?: string;                   // the exchange's IANA time zone, so a daily close is dated by the market's day
   price: number;
   previousClose: number;
   marketTime: number;              // the price's own time, ms
@@ -118,7 +128,12 @@ interface CompanyDisplay {
 - Intervals **(call)**: 1d 5m, 5d 30m, 1mo/6mo/ytd/1y 1d, 5y 1wk, max 3mo. Null closes are dropped. A series over 300
   points is thinned evenly, keeping the last point. A range with fewer than two closes (before the open, a listing
   from today) is left out, and the card then shows its numbers without a chart.
-- Every number is finite; prices and closes are positive, except that a future's price may be negative.
+- Every number is finite; prices and closes are positive, except for a future, whose price, previous close, bounds
+  and closes may be zero or negative (oil in April 2020).
+- The change on `1d` reads "today" while the market is open or after hours, and "last session" before the open or
+  when it is closed: before the open the price is still yesterday's close.
+- The words for ranges, states and moves live in `src/interaction/financewords.ts`, shared by the terminal, the page
+  and the model's text, so the card and the answer cannot disagree.
 - `readFinanceDisplay` in `src/interaction/finance.ts` reads it strictly and fails closed, and the builders end by
   calling it. The zod schema in `src/engine/protocol/events.ts` applies the same rules; one test holds both to the same
   cases.
@@ -127,8 +142,8 @@ interface CompanyDisplay {
   and the tool `Block`.
 
 **Yahoo** (`src/tools/finance/yahoo.ts`): `getJson` with the abort signal and a 20 s timeout. The cookie and crumb are
-kept in memory only, fetched on first need and once more after a 401. If Yahoo rejects quail's User-Agent, this file
-alone sends a browser-like one. An error names the source and what to try: `Yahoo Finance refused the request (HTTP
+kept in memory only, fetched on first need and once more after a 401. Yahoo's crumb endpoint answers quail's own
+User-Agent with 429, so this file alone sends a browser-like one. An error names the source and what to try: `Yahoo Finance refused the request (HTTP
 429). Wait a minute and ask again.`
 
 ## What the author sees

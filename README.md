@@ -342,6 +342,21 @@ Places and routes are drawn on a map in the page (quail web and the desktop app)
 
 A forecast is drawn as a weather card. In the page, quail's pixel quail stands out in today's weather (an umbrella in the rain, snow on its head, the moon at night), over the temperature now, the wind, sunrise and sunset, and a bar from the day's low to its high, colored by temperature; a longer forecast adds a row a day, every day's range on one scale. It moves only while it's on screen and holds still under Reduce Motion. The terminal draws the same icon in half-block characters, with a row a day.
 
+### Markets: quotes and companies
+
+In `ask` and `chat` modes quail answers questions about markets and companies with live numbers, through two tools. Neither needs an API key:
+
+| Tool | What it answers | Data |
+| --- | --- | --- |
+| `quote` | How is Apple doing? The price of gold, oil or wheat, EUR/USD, bitcoin, the S&P 500; one to four at a time, over a day, 5 days, a month, 6 months, this year, a year, 5 years or all time | Yahoo Finance |
+| `company` | What a company does, its market cap, P/E, EPS, dividend yield, margin, head count, next earnings date, and revenue and earnings by year and quarter | Yahoo Finance |
+
+Say the name as you would: "apple", "gold", "euro to dollar". quail looks the symbol up, with a built-in list for commodities, the main indices and the two largest cryptocurrencies, so "gold" is the gold future and not a company with gold in its name. The answer names the symbol it used, so a wrong match is easy to spot; give the ticker ("AAPL", "7203.T") to be exact.
+
+A quote is drawn as a card: the price and its change (with ▲ or ▼, not color alone), the day's range, the 52-week range and a chart. In the page (quail web and the desktop app) the card has tabs for a day, a month, a year and five years, and the pointer or the arrow keys read a date and price off the line. Two to four symbols are drawn together as percent change from the start of the range. A company is drawn with its figures in a grid and bars for revenue and earnings. The terminal draws the same cards, with the chart in braille dots. Each card says when its prices are from and whether the market was open, and a reopened conversation shows the numbers as they were.
+
+Yahoo Finance's data is unofficial: it can be delayed, and it can stop working without notice, in which case quail says so and you can ask again or let it search the web. quail reports figures and does not give buy or sell advice. News about a company still comes from web search.
+
 ### Shell: `??`
 
 ```sh
