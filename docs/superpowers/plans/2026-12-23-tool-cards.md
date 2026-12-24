@@ -277,7 +277,7 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
     `echo '[1,2,3]'` gives a json card and `echo 42` gives none; a 5 MB JSON output gives none.
   - Consumes tasks 1 and 2.
 
-- [ ] **10. `grep` and `code_nav`.** Modify `src/tools/fs.ts` (`rgMatches` also returns each match's `submatches`;
+- [x] **10. `grep` and `code_nav`.** Modify `src/tools/fs.ts` (`rgMatches` also returns each match's `submatches`;
   `searchWithRg` builds a `matches` card from the same filtered, capped matches it prints, so a blocked file is in
   neither) and `src/tools/code.ts` (`definition`, `references` and `implementations` give a `matches` card;
   `diagnostics` gives a `problems` card; `hover` and `outline` are unchanged). Tests: `test/grep-card.test.ts` and
