@@ -78,6 +78,7 @@ async function turn(s: Session, text: string, pins: TurnPins = {}): Promise<Agen
   return events;
 }
 
+const notices = (events: AgentEvent[]) => events.flatMap((e) => (e.type === 'notice' ? [e] : []));
 /** The system prompt of the `n`th request to the local model. */
 const systemSent = (n: number) => ollama.requests[n].messages[0].content;
 
@@ -143,5 +144,48 @@ describe('the thinking of a command that names only a model (#500)', () => {
       ['gpt-oss:20b', 'medium'],
       ['small', false],
     ]);
+  });
+});
+
+describe('a command that sends the conversation to a provider (#500)', () => {
+  const TOLD =
+    'This command runs on hosted/m1, so your conversation is sent to hosted. Take `model:` out of its file to keep it on small.';
+  beforeEach(() => {
+    hosted.script = [{ content: 'One.' }, { content: 'Two.' }, { content: 'Three.' }];
+  });
+
+  it('says so and names the provider before anything is sent, the first time in a conversation', async () => {
+    const s = session();
+    const unpin = pinForTurn(s, { model: 'hosted/m1' });
+    const opts = { signal: new AbortController().signal, approve: async () => 'yes' as const };
+    let sentBefore: number | undefined;
+    for await (const event of s.run('Plan it', opts))
+      if (event.type === 'notice' && event.text === TOLD) sentBefore = hosted.requests.length;
+    unpin();
+    expect(sentBefore).toBe(0);
+    expect(notices(await turn(s, 'Plan more', { model: 'hosted/m1' }))).toEqual([]);
+    s.clear();
+    expect(notices(await turn(s, 'Plan it', { model: 'hosted/m1' }))).toMatchObject([{ text: TOLD, tone: 'info' }]);
+  });
+
+  it('says it once also when the conversation was reopened in between', async () => {
+    const s = session();
+    expect(notices(await turn(s, 'Plan it', { model: 'hosted/m1' }))).toHaveLength(1);
+    const { messages } = loadSessionById(s.id)!;
+    const again = createSession({ config: s.config, mode: 'code', cwd: s.cwd, model: 'small', messages });
+    expect(notices(await turn(again, 'Plan more', { model: 'hosted/m1' }))).toEqual([]);
+  });
+
+  it('says it for another provider than the conversation’s own, and not for the same one', async () => {
+    const s = session('hosted/m1');
+    expect(notices(await turn(s, 'Plan it', { model: 'hosted/m2' }))).toEqual([]);
+    const [told] = notices(await turn(s, 'Plan it', { model: 'elsewhere/m1' }));
+    expect(told.text).toContain('is sent to elsewhere. Take `model:` out of its file to keep it on hosted/m1.');
+  });
+
+  it('says nothing for a model on this machine, or for a turn on the conversation’s own', async () => {
+    const s = session();
+    expect(notices(await turn(s, 'Plan it', { model: 'big' }))).toEqual([]);
+    expect(notices(await turn(session('hosted/m1'), 'hello'))).toEqual([]);
   });
 });

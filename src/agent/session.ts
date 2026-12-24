@@ -15,7 +15,7 @@ import {
   routeModel,
 } from '../config';
 import { INTERRUPTED_NOTE } from '../interaction/strip';
-import type { TurnPins } from '../interaction/turnpins';
+import { readPins, type TurnPins } from '../interaction/turnpins';
 import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import {
@@ -236,6 +236,10 @@ export interface PromptHook {
 /** The notice when older tool output was compacted (digested, or removed where no digest came back) to make room. */
 export const TRIMMED_NOTICE = 'Context nearly full — compacted older tool output';
 
+/** The notice when a command's model takes the conversation to a provider it has not been to. */
+const sentToProvider = (model: string, provider: string, own: string) =>
+  `This command runs on ${model}, so your conversation is sent to ${provider}. Take \`model:\` out of its file to keep it on ${own}.`;
+
 /** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
 export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
 
@@ -252,6 +256,8 @@ export class Session {
    * one (handOver).
    */
   awayFrom?: string;
+  /** The providers a command of this conversation sent it to since it was opened (newToProvider). */
+  private toldProviders = new Set<string>();
   /** What the custom command that started the running turn names for it (pinForTurn); stored with its message. */
   pins?: TurnPins;
   /** Off, on, or a level; `true` is the provider's default. Set from the model's starting level. */
@@ -598,6 +604,7 @@ export class Session {
     this.prefix = undefined;
     this.surface = undefined;
     this.slotCache = undefined;
+    this.toldProviders.clear();
     if (!o.archiveAs) this.id = randomUUID();
     this.history.newConversation(this.id, o.archiveAs);
     this.title = null;
@@ -1199,6 +1206,9 @@ export class Session {
       if (h.context.length)
         extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
     }
+
+    const provider = this.newToProvider();
+    if (provider) yield { type: 'notice', text: sentToProvider(this.model, provider, this.ownModel), tone: 'info' };
 
     // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
     // The conversation puts the compaction summary in front when no message carries it any more.
@@ -2001,6 +2011,22 @@ export class Session {
     if (!to || hostedModel(this.model)?.provider === to.provider) return;
     const taint = this.policy.egressTaint();
     return taint ? { taint, provider: to.provider } : undefined;
+  }
+
+  /**
+   * The provider a custom command's turn sends this conversation to for the first time, or undefined: its file named the
+   * model, and nobody chose it as /model does. Not the provider of the conversation's own model, nor one an earlier
+   * command here named (its message is stored with the model, so a reopened conversation knows too).
+   */
+  private newToProvider(): string | undefined {
+    const to = this.pins?.model && hostedModel(this.model)?.provider;
+    if (!to || this.toldProviders.has(to)) return undefined;
+    this.toldProviders.add(to);
+    const commands = this.conversation.view.messages.map((m) => readPins((m as StoredMessage).pins)?.model);
+    const known = [this.ownModel, ...commands].some(
+      (model) => model && hostedModel(routeModel(this.config, model))?.provider === to,
+    );
+    return known ? undefined : to;
   }
 
   /**
