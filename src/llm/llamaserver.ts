@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Capabilities, ChatRequest } from './backend';
 import { BackendError, connectCode } from './backend';
-import { explainRouterError } from './llamalog';
+import { explainRouterError, isRouterList } from './llamalog';
 import { OpenAIBackend, toOpenAIMessages } from './openai';
 import type { RemoteModel } from './providers';
 import { LLAMA_THINK_BUDGET } from './thinklevels';
@@ -17,13 +17,6 @@ export interface LlamaProps {
   /** What the model takes besides text: `vision` when the server has a projector (`--mmproj`) for it. */
   modalities?: { vision?: boolean; audio?: boolean };
 }
-
-/**
- * Whether a /v1/models list comes from a router (`--models-dir`), which gives every entry a `status`; a server
- * started with `-m` lists its one model without. An empty list is neither.
- */
-export const isRouterList = (entries: { status?: unknown }[]): boolean =>
-  entries.length > 0 && entries.every((m) => m?.status);
 
 /** One entry of /v1/models, as much as hasVision reads. A router gives each a `status`. */
 interface ListedModel {

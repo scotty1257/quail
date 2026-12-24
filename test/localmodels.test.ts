@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { modelCapabilities } from '../src/llm/client';
-import { isRouterList } from '../src/llm/llamaserver';
+import { isRouterList } from '../src/llm/llamalog';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { ensureLlamaServer, llamaLogPath, llamaServerArgv, modelsFolderPath } from '../src/models/llamastart';
 import { hasLocalProjector, listLocalModels, loadLocalModel, scanModelsDir, warmLocalModel } from '../src/models/local';

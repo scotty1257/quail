@@ -102,3 +102,11 @@ export function explainRouterError(message: string): string {
   const id = /model name=(\S+) failed to load/.exec(message)?.[1];
   return id ? loadFailureMessage(id) : message;
 }
+
+/**
+ * Whether a /v1/models list comes from a router (`--models-dir`), which gives every entry a `status`; a server
+ * started with `-m` lists its one model without. An empty list is neither.
+ * It is here and not with the llama-server backend, because starting the server needs it before any backend is loaded.
+ */
+export const isRouterList = (entries: { status?: unknown }[]): boolean =>
+  entries.length > 0 && entries.every((m) => m?.status);
