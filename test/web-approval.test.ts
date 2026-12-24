@@ -8,6 +8,7 @@ import {
   type ApprovalActions,
   allowKeyName,
   answerError,
+  answeredAsk,
   answeredText,
   approvalActions,
   approvalButtons,
@@ -446,6 +447,11 @@ describe('the approval card’s question', () => {
     // A folder never names a file's change: the question names the file.
     expect(ask('edit_file', 'src/a.ts', 'quail')).toBe('Edit src/a.ts?');
     expect(ask('reminders', 'add "milk"')).toBe('Allow reminders?');
+  });
+
+  it('says what was asked, once answered, in the words of a row that has yet to run', () => {
+    expect(answeredAsk({ tool: 'now', label: 'Tokyo' })).toBe('Check the time in Tokyo');
+    expect(answeredAsk({ tool: 'web_search', label: 'quail' })).toBe('Search the web for quail');
   });
 
   it('shows a command in the code block, as it would run, with no prompt before it', () => {

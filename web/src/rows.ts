@@ -841,7 +841,7 @@ function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
     state: stopped ? 'stopped' : block.state,
     kind: stepKind(block.name),
     waiting: block.state === 'running' && ctx.asking.has(block.turnId),
-    verb: toolRowVerb(block.name, callPhase(block)),
+    verb: toolRowVerb(block.name, callPhase(block), block.label),
     sayName: verbHidesName(block.name),
     detail,
     time: toolTime(block.ms),

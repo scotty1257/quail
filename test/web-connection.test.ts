@@ -927,6 +927,25 @@ describe('what a page keeps for commands', () => {
     expect(Object.values(s.cardOutputs).map((output) => output.slice(0, 2))).toEqual(['c3']);
   });
 
+  it('counts an output kept again for the same call as the newest', () => {
+    const matches = { kind: 'matches', files: [{ path: 'a.ts', hits: [{ line: 1, text: 'x' }] }], total: 1 };
+    const third = 'x'.repeat(MAX_CARD_OUTPUT_CHARS / 2 - 10);
+    let s = emptyConversation();
+    let seq = 0;
+    const send = (event: object) => {
+      seq += 1;
+      s = applyFrame(s, { kind: 'event', sessionId: 's1', seq, event } as unknown as EventFrame, 0);
+    };
+    const end = (id: string, output: string) =>
+      send({ type: 'tool_end', id, name: 'grep', label: id, ms: 1, result: { output, summary: '', card: matches } });
+    for (const id of ['c1', 'c2']) {
+      send({ type: 'tool_start', id, name: 'grep', label: id });
+      end(id, `${id}${third}`);
+    }
+    end('c1', `again${third}`);
+    expect(Object.values(s.cardOutputs).map((output) => output.slice(0, 2))).toEqual(['c2', 'ag']);
+  });
+
   it("keeps a work conversation's mode from the open reply, so the page does not draw it as a chat", async () => {
     const conversations = new Conversations(connect().connection);
     const id = await conversations.open({ cwd: project(), mode: 'work' });

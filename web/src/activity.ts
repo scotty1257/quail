@@ -249,11 +249,10 @@ export function currentStep(steps: Step[], draft?: Draft): string {
   return draft ? draftWords(draft) : 'Thinking…';
 }
 
-/** A running tool's verb and what it acts on, on one line. With nothing named, the verb drops the word that led to it. */
+/** A running tool's verb and what it acts on, on one line. */
 function stepWords(name: string, label = ''): string {
-  const verb = toolRowVerb(name, 'running');
   const given = label.trim().replace(/\s+/g, ' ');
-  return `${given ? `${verb} ${given}` : verb.replace(/ (?:for|of)$/, '')}…`;
+  return `${`${toolRowVerb(name, 'running', given)} ${given}`.trim()}…`;
 }
 
 /**
@@ -310,7 +309,7 @@ const TOOL_VERBS: Record<string, Readonly<Record<CallPhase, string>>> = {
   quote: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   company: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   location: { running: 'Finding', done: 'Found', unrun: 'Find' },
-  now: { running: 'Checking the time', done: 'Checked the time', unrun: 'Check the time' },
+  now: { running: 'Checking the time in', done: 'Checked the time in', unrun: 'Check the time in' },
   plan: { running: 'Planning', done: 'Planned', unrun: 'Plan' },
 };
 
@@ -319,10 +318,13 @@ const USE: Readonly<Record<CallPhase, string>> = { running: 'Using', done: 'Used
 
 /**
  * The verb a tool row leads with, in the call's phase: a tool of quail's own by what it does, any other (an MCP
- * server's, a memory or notes action whose label is its own verb) as using it by name.
+ * server's, a memory or notes action whose label is its own verb) as using it by name. With no `label` to act on, the
+ * verb drops the word that leads into one: "Checked the time in" Tokyo, but "Checked the time".
  */
-export function toolRowVerb(name: string, phase: CallPhase): string {
-  return TOOL_VERBS[name]?.[phase] ?? `${USE[phase]} ${name}`;
+export function toolRowVerb(name: string, phase: CallPhase, label: string): string {
+  const verb = TOOL_VERBS[name]?.[phase];
+  if (verb === undefined) return `${USE[phase]} ${name}`;
+  return label.trim() ? verb : verb.replace(/ (?:for|of|in)$/, '');
 }
 
 /** Whether a tool row's verb says nothing of the tool, so its name is said beside it (see toolRowVerb). */

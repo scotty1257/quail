@@ -470,8 +470,8 @@ export function problemsView(card: ProblemsCard): ProblemsView {
  * The changed file a card's path names, as the Changes pane is asked for it (showDiffFile), or undefined when this
  * turn did not change it: a path must not open another file of the same name. A search names a file from the
  * conversation's folder, so its path is the `same` or none. A compiler may run in a folder of the project and name a
- * file from there: `any` also takes the end of a changed path, when the path given has a folder of its own and only
- * one changed file ends so.
+ * file from there: `any` also takes the end of a changed path in the project, when the path given has a folder of its
+ * own and only one changed file ends so.
  */
 export function changedFile(
   path: string,
@@ -479,11 +479,13 @@ export function changedFile(
   folder?: string,
   from: 'same' | 'any' = 'same',
 ): string | undefined {
-  const files = [...new Set(changed.map((file) => inFolder(file, folder)))];
-  const wanted = inFolder(path, folder);
+  // gcc writes `./src/a.c` for a file it was given so.
+  const plain = (file: string) => inFolder(file.replace(/^(?:\.\/)+/, ''), folder);
+  const files = [...new Set(changed.map(plain))];
+  const wanted = plain(path);
   if (files.includes(wanted)) return wanted;
   if (from === 'same' || wanted.startsWith('/') || !wanted.includes('/')) return undefined;
-  const ends = files.filter((file) => file.endsWith(`/${wanted}`));
+  const ends = files.filter((file) => !/^~?\//.test(file) && file.endsWith(`/${wanted}`));
   return ends.length === 1 ? ends[0] : undefined;
 }
 

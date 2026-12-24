@@ -4131,6 +4131,14 @@ button.row-title:disabled {
 }
 
 /*
+ * A search's count is short, so a long search gives way to it on their one line. A failed one has its error there, which
+ * can be long, and with no sidebar the count goes under the search instead (below, after the timeline).
+ */
+.astryx-app-shell:has(.astryx-app-shell-sidenav) .tool[data-tool-kind="search"]:not(.tool-error) .tool-detail {
+  flex-shrink: 0;
+}
+
+/*
  * The turn's timeline. Each step's mark is a ring in its kind's colour (the --quail-kind-* tokens) holding its kind's
  * icon: hollow once the step is done, filled while it runs or waits for an answer, its icon knocked out of the fill in
  * the page's colour. A failed step and one that left a failed check hold their cross or triangle in the status colour
@@ -6862,8 +6870,9 @@ button.row-title:disabled {
 .card-sort-name > svg {
   position: absolute;
   inset-inline: var(--card-arrow-side);
-  width: var(--spacing-3);
-  height: var(--spacing-3);
+  width: calc(var(--spacing-3) - var(--spacing-0-5));
+  height: calc(var(--spacing-3) - var(--spacing-0-5));
+  margin-inline: var(--spacing-0-5);
   opacity: var(--card-arrow);
   transform: rotate(var(--card-arrow-turn));
 }
@@ -7969,7 +7978,11 @@ button.row-title:disabled {
  */
 .route-climb-high {
   position: relative;
-  inset-block-start: clamp(0px, calc(var(--route-high-at) - 0.5em), calc(100% - 2em));
+  inset-block-start: clamp(
+    0%,
+    calc(var(--route-high-at) - var(--quail-secondary-size) / 2),
+    calc(100% - 2 * var(--quail-secondary-size))
+  );
 }
 
 .route-climb-low {
