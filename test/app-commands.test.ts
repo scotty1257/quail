@@ -161,6 +161,17 @@ describe('the terminal, for what the page has to match', { timeout: 30_000 }, ()
       a.stop();
     }
   });
+
+  it('lists its own keys in /help', async () => {
+    const a = await app();
+    try {
+      await a.type('/help');
+      await until(() => a.plain().includes('ctrl+r'), 'the shortcuts');
+      expect(a.plain()).toContain('!cmd');
+    } finally {
+      a.stop();
+    }
+  });
 });
 
 describe('a choice made while quail works, in the terminal (#409)', { timeout: 30_000 }, () => {

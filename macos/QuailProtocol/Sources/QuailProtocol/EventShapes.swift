@@ -88,10 +88,11 @@ let agentEventFields: [String: [Field]] = [
     "plan": [req("type", .literal("plan")), req("steps", .array(planStep))],
     "mode": [req("type", .literal("mode")), req("planMode", .bool), req("auto", .bool)],
     // `tone` (1.5): "info" for a notice that only reports a step quail took on its own; "accent" (1.10) for news
-    // about the conversation that is not a problem; absent, a warning.
+    // about the conversation that is not a problem; "ok" and "error" (1.25) for what a slash command did or could not
+    // do; absent, a warning.
     "notice": [
         req("type", .literal("notice")), req("text", .string), opt("discard", .bool),
-        opt("ends", .trueValue), opt("tone", .oneOf(["info", "accent"])),
+        opt("ends", .trueValue), opt("tone", .oneOf(["info", "accent", "ok", "error"])),
     ],
     "request": [req("type", .literal("request")), req("promptTokens", .count), req("newTokens", .count)],
 ]

@@ -208,7 +208,8 @@ this helper does not, and answers its methods `unavailable`.
   conversation has none, because the saved conversation does not keep it.
 - A `notice` event carries an optional `tone: "info"` when it only reports a step quail took on its own and nothing
   went wrong: the finish check, "Continue", "Try it", and keeping thinking fixed after a switch made the model re-read
-  the conversation. Without it a notice is a warning, as before; any other `tone` is refused.
+  the conversation. Without it a notice is a warning, as before. Later versions add tones; one a version does not have
+  is refused.
 - `sessions.pin` (hub only, as the other data methods) takes a `sessionId` and `pinned`, true or false, and pins that
   saved conversation to the top of the lists or unpins it; the reply is `{ pinned }`. The id must be whole, as for
   `sessions.delete`. Pinning changes nothing else about the conversation: its `updated` time stays. `sessions.list`
@@ -460,3 +461,6 @@ it is for: once the request is answered, a client need not keep showing it.
 1.25 makes one field of 1.18 optional: a day of a `tool_end` result's `weather` has no `rain` when the forecast gives no
 chance of rain or snow for it. A client leaves the chance out then, and doesn't show 0%. An app from before 1.25 refuses
 a frame with such a day.
+
+A `notice` event's optional `tone` (1.5) may also be `ok`, for what a slash command did ("Renamed to…"), and `error`,
+for what one could not do. A command's plain information has `info`. A notice without a `tone` is still a warning.

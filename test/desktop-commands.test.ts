@@ -78,8 +78,8 @@ function controllers<K extends Controller['kind']>(kind: K): Extract<Controller,
   );
 }
 
-const notices = () =>
-  frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event] : [])).map((e) => e.text);
+const noticeEvents = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event] : []));
+const notices = () => noticeEvents().map((e) => e.text);
 
 async function waitFor<T>(pick: () => T | undefined | false, what: string): Promise<T> {
   const deadline = Date.now() + TIMEOUT_MS;
@@ -541,6 +541,52 @@ describe('/auto and /plan typed while a decision waits (#414)', () => {
     expect(warned()).toBe(1);
     await call('session.setAuto', { sessionId, auto: true });
     expect(warned()).toBe(2);
+  });
+});
+
+describe("a command's notices and /help on a page (#415)", () => {
+  /** The tone of the notice a typed line is answered with; undefined for a warning. */
+  async function toneOf(sessionId: string, line: string) {
+    const before = noticeEvents().length;
+    await call('command.invoke', { sessionId, line });
+    const said = noticeEvents().slice(before);
+    expect(said, line).toHaveLength(1);
+    return said[0].tone;
+  }
+
+  it("carries the terminal's tone: good news, information, a warning and an error differ", async () => {
+    const { sessionId } = await openProject();
+    expect(await toneOf(sessionId, '/rename Birds')).toBe('ok');
+    expect(await toneOf(sessionId, '/web off')).toBe('ok');
+    expect(await toneOf(sessionId, '/rename')).toBe('info');
+    expect(await toneOf(sessionId, '/copy')).toBe('info');
+    expect(await toneOf(sessionId, '/web sometimes')).toBeUndefined();
+    expect(await toneOf(sessionId, '/jobs 9')).toBe('error');
+  });
+
+  it('does not call a job that was not stopped good news', async () => {
+    const { sessionId } = await openProject();
+    expect(await toneOf(sessionId, '/jobs kill 9')).toBeUndefined();
+    expect(notices()).toEqual(['No job #9 is running. /jobs lists them.']);
+  });
+
+  it('says a turn that failed as an error, as the terminal does', async () => {
+    const { sessionId } = await openProject();
+    fake.script = [{ error: { status: 400, message: 'no such thing' } }];
+    await call('turn.submit', { sessionId, text: 'hello' });
+    await turnsEnded(1);
+    expect(noticeEvents().at(-1)).toMatchObject({ text: expect.stringContaining('no such thing'), tone: 'error' });
+  });
+
+  it('/help lists the keys and commands that work on a page, and none that only the terminal has', async () => {
+    host = newHost({ viewers: () => [1] }); // as the hub makes it, for its pages
+    const { sessionId } = await openProject();
+    await call('command.invoke', { sessionId, line: '/help' });
+    const help = controllers('command.output')[0].markdown;
+    for (const key of ['ctrl+r', 'ctrl+g', 'ctrl+t', 'ctrl+l', 'ctrl+o', 'ctrl+c', 'PgUp', '!cmd', '`/resume`'])
+      expect(help, key).not.toContain(key);
+    for (const key of ['**Shortcuts**', '`enter`', '`shift+enter`', '`esc`', '`shift+tab`', '`@path`', '`/rewind`'])
+      expect(help, key).toContain(key);
   });
 });
 

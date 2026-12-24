@@ -3995,7 +3995,8 @@ button.row-title:disabled {
 /*
  * A line quail adds to the conversation, in the terminal's colours: a warning (a notice, a switch of model) in the
  * warning colour with its triangle; information (a notice about a routine step, a compaction) in the supporting colour;
- * news that is not a problem (a conversation reopened from its last save) in the accent.
+ * news that is not a problem (a conversation reopened from its last save) in the accent; what a command did in the
+ * colour of a done step, and what one could not do in the colour of a failed one.
  */
 .system-line-warn {
   color: var(--color-text-warning);
@@ -4007,6 +4008,14 @@ button.row-title:disabled {
 
 .system-line-accent {
   color: var(--color-text-accent);
+}
+
+.system-line-ok {
+  color: var(--color-text-success);
+}
+
+.system-line-error {
+  color: var(--color-text-error);
 }
 
 /*

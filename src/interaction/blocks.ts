@@ -79,8 +79,8 @@ export type Block =
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   /**
-   * `tone` is the notice event's: 'info' for a routine step quail took on its own, 'accent' for news; absent, a
-   * warning. `topic` and `chip` are the event's too: the icon to draw, and a short label to draw as a chip with `text`
+   * `tone` is the notice event's: 'info' for a routine step quail took on its own, 'accent' for news, 'ok' and
+   * 'error' for what a command did or could not do; absent, a warning. `topic` and `chip` are the event's too: the icon to draw, and a short label to draw as a chip with `text`
    * behind it.
    */
   | {

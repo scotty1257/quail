@@ -111,6 +111,8 @@ describe('client effects', () => {
     expect(answer.copyId).not.toBe(page.copyId);
     expect(await phone.result('copy.done', { sessionId, copyId: page.copyId })).toEqual({ accepted: true });
     expect(said(phone)).toEqual([expect.stringMatching(/^Copied answer as HTML \([\d,]+ chars\)$/)]);
+    const [copied] = phone.events().flatMap((f) => (f.event?.type === 'notice' ? [f.event] : []));
+    expect(copied.tone).toBe('ok');
     expect(said(laptop)).toEqual(said(phone));
     expect(await phone.result('copy.done', { sessionId, copyId: page.copyId })).toEqual({ accepted: false });
     expect(said(phone)).toHaveLength(1);

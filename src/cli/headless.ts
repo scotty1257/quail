@@ -51,11 +51,14 @@ export function toolCallJson(ev: Extract<AgentEvent, { type: 'tool_end' }>): Rec
   };
 }
 
+const NOTICE_MARK: Record<NoticeTone, string> = { info: '·', accent: '·', ok: '✓', error: '✗' };
+
 /**
- * A notice as text mode writes it to stderr: a dot for a routine step quail took on its own (`tone: 'info'`), the
- * warning triangle for anything else.
+ * A notice as text mode writes it to stderr, with the mark the terminal gives its tone: a dot for a routine step quail
+ * took on its own (`tone: 'info'`), the warning triangle for a notice without one.
  */
-export const noticeLine = (ev: { text: string; tone?: NoticeTone }) => `${ev.tone ? '·' : '▲'} ${ev.text}\n`;
+export const noticeLine = (ev: { text: string; tone?: NoticeTone }) =>
+  `${ev.tone ? NOTICE_MARK[ev.tone] : '▲'} ${ev.text}\n`;
 
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
 export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {

@@ -26,7 +26,7 @@ import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { type ReplayBody, replayFrames, withoutOpenCalls } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
-import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand } from '../interaction/slash';
+import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand, type Tone } from '../interaction/slash';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
@@ -776,7 +776,7 @@ export class SessionHost {
     const text = live.copies.get(copyId);
     if (text === undefined) return ok<'copy.done'>({ accepted: false });
     live.copies.delete(copyId);
-    this.emitEvent(live, live.turn?.turnId, { type: 'notice', text });
+    this.emitEvent(live, live.turn?.turnId, { type: 'notice', text, tone: 'ok' });
     return ok<'copy.done'>({ accepted: true });
   }
 
@@ -786,7 +786,9 @@ export class SessionHost {
       this.sendEvent(live, { controller: { kind: 'client.effect', ...e } }, live.turn?.turnId, undefined, requestId);
     const say = (markdown: string) =>
       this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
-    const notice = (text: string) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text });
+    // The command's own tone, as the terminal draws it; the protocol's warning is a notice without one.
+    const notice = (text: string, tone: Tone = 'info') =>
+      this.emitEvent(live, live.turn?.turnId, { type: 'notice', text, ...(tone === 'warn' ? {} : { tone }) });
     return {
       session: () => live.session,
       // A command that was waiting (for git, a list) when the conversation closed must not go on and change anything.
@@ -842,11 +844,11 @@ export class SessionHost {
       setAuto: (on) => {
         const served = this.setAuto(live, on);
         if (served.ok) served.after?.();
-        else notice(served.error.message);
+        else notice(served.error.message, 'warn');
       },
       setPlanMode: (on) => {
         const refusal = this.modeRefusal(live, 'plan mode');
-        if (refusal) return notice(refusal);
+        if (refusal) return notice(refusal, 'warn');
         live.session.planMode = on;
         // Plan mode asks before it acts, so auto going on with it would contradict the switch the page shows.
         if (on) live.session.auto = false;
@@ -860,7 +862,7 @@ export class SessionHost {
       },
       save: (name, text, mime) => {
         const refusal = tooLargeToSend({ name, text, ...optional({ mime }) });
-        if (refusal) return notice(refusal);
+        if (refusal) return notice(refusal, 'error');
         effect({ effect: 'save', name, text, ...optional({ mime }) });
       },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
@@ -1216,7 +1218,7 @@ export class SessionHost {
       // An interrupt that lands while the model answers makes the request throw. The owner stopped that turn: it
       // ends as interrupted, as one stopped at an approval does, so the queue waits for them.
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'error';
-      this.emitEvent(live, turnId, { type: 'notice', text: messageOf(e) });
+      this.emitEvent(live, turnId, { type: 'notice', text: messageOf(e), tone: 'error' });
     }
     if (live.turn === turn) live.turn = undefined;
     // The number of the message the turn stored, said only now that it is in the conversation: a message a hook

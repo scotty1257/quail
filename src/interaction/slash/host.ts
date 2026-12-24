@@ -45,6 +45,7 @@ export interface CommandHost {
   shortcuts?: readonly string[];
   /** Show Markdown in the transcript. Display only: it never enters the conversation. */
   say(markdown: string): void;
+  /** Say one line about what the command did, in its tone; without one it is information. */
   notice(text: string, tone?: Tone): void;
   /** Ask the owner to choose from a list; undefined when they cancel. */
   pick(p: { title: string; items: PickItem[] }): Promise<string | undefined>;

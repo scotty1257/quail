@@ -558,16 +558,16 @@ const agentEventSchemas = {
   mode: z.strictObject({ type: z.literal('mode'), planMode: z.boolean(), auto: z.boolean() }),
   /**
    * `tone` (1.5): 'info' for a notice that only reports a step quail took on its own; 'accent' (1.10) for news about
-   * the conversation that is not a problem (the hub reopened it from its last save); absent, a warning. `topic`
-   * (1.14) names the icon to draw in place of the tone's mark; `chip` (1.14) is a short label to draw as a chip, with
-   * `text` as its explanation.
+   * the conversation that is not a problem (the hub reopened it from its last save); 'ok' (1.25) for what a slash
+   * command did, and 'error' (1.25) for what one could not do; absent, a warning. `topic` (1.14) names the icon to
+   * draw in place of the tone's mark; `chip` (1.14) is a short label to draw as a chip, with `text` as its explanation.
    */
   notice: z.strictObject({
     type: z.literal('notice'),
     text: z.string(),
     discard: z.boolean().optional(),
     ends: z.literal(true).optional(),
-    tone: z.enum(['info', 'accent']).optional(),
+    tone: z.enum(['info', 'accent', 'ok', 'error']).optional(),
     topic: z.enum(['thinking']).optional(),
     chip: z.string().min(1).max(60).optional(),
   }),

@@ -71,6 +71,8 @@ describe('noticeTone', () => {
   it('draws a notice about a routine step as information, and any other as a warning', () => {
     expect(noticeTone({ tone: 'info' })).toBe('info');
     expect(noticeTone({ tone: 'accent' })).toBe('accent');
+    expect(noticeTone({ tone: 'ok' })).toBe('ok');
+    expect(noticeTone({ tone: 'error' })).toBe('error');
     expect(noticeTone({})).toBe('warn');
   });
 });

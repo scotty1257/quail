@@ -346,13 +346,15 @@ function addNotice(
 const isRequestThought = (state: TranscriptState, b: Block): boolean =>
   b.kind === 'thinking' && state.requestSeq !== undefined && seqOf(b) > state.requestSeq;
 
+const NOTICE_TONES: readonly NoticeTone[] = ['info', 'accent', 'ok', 'error'];
+
 /**
  * A notice's tone, topic and chip as a block keeps them. Only the values there are: an unknown tone from some other
  * engine leaves the notice a warning, an unknown topic leaves it the tone's mark, and an empty chip leaves it a line.
  */
 function noticeLook(event: { tone?: NoticeTone; topic?: NoticeTopic; chip?: string }) {
   return {
-    ...(event.tone === 'info' || event.tone === 'accent' ? { tone: event.tone } : {}),
+    ...(event.tone && NOTICE_TONES.includes(event.tone) ? { tone: event.tone } : {}),
     ...(event.topic === 'thinking' ? { topic: event.topic } : {}),
     ...(typeof event.chip === 'string' && event.chip ? { chip: event.chip } : {}),
   };

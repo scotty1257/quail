@@ -38,8 +38,11 @@ export type ApprovalAnswer =
   | { edit: Record<string, unknown> }
   | { pick: number };
 
-/** A notice's tone when it is not a warning: a routine step ('info') or good news about the conversation ('accent'). */
-export type NoticeTone = 'info' | 'accent';
+/**
+ * A notice's tone when it is not a warning: a routine step or plain information ('info'), good news about the
+ * conversation ('accent'), or, from a slash command on a page, what it did ('ok') or why it failed ('error').
+ */
+export type NoticeTone = 'info' | 'accent' | 'ok' | 'error';
 
 /** What a notice is about, when a client draws that topic's icon in place of the tone's mark: thinking (a brain). */
 export type NoticeTopic = 'thinking';
@@ -73,7 +76,8 @@ export type AgentEvent =
    * watchdog). A headless run reports it as the run's error, so scripts see a failure rather than an empty answer.
    * `tone`: 'info' marks a notice that only reports a step quail took on its own, with nothing gone wrong (the finish
    * check, keeping thinking fixed); 'accent' marks news about the conversation that is not a problem (the hub reopened
-   * it from its last save). Left out, a notice is a warning, as the terminal has always drawn it.
+   * it from its last save). 'ok' and 'error' are a slash command's, sent by the engine's host and never by a turn's
+   * agent. Left out, a notice is a warning, as the terminal has always drawn it.
    */
   /**
    * `chip`, when set, is a short label a client may draw as a small chip in place of the line, with `text` as its
