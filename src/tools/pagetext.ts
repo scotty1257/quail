@@ -41,7 +41,8 @@ function partFirst(body: DomNode[], whole: string, max: number): string {
     return `${note}\n\n${truncate(text, max)}`;
   }
   const rest = renderText(without(body, new Set(part.nodes)));
-  const first = truncate(text, Math.max(max * 0.6, max - rest.length));
+  // The article is what the page was opened for, so what follows it gets what is left, and a tenth at least.
+  const first = truncate(text, Math.max(max * 0.9, max - rest.length));
   return `${first}\n\n[The rest of the page:]\n\n${truncate(rest, max - first.length)}`;
 }
 

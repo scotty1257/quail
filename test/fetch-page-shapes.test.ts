@@ -228,3 +228,18 @@ it.each([
   const { output } = await read(page(body));
   for (const text of wanted) expect(output).toContain(text);
 });
+
+it.each([
+  [12_000, 30],
+  [3_500, 8],
+])('fetch_url in %i characters returns the whole article before comments that are as long', async (maxChars, n) => {
+  const long = (name: string) => times(n, (i) => `<p>${name} ${i}: ${'words of a sentence '.repeat(14)}</p>`);
+  const html = page(`<article><h1>Budget</h1>${long('Part')}</article><section>${long('Comment')}</section>`);
+  const { output } = await readUrl('https://news.example/page', new AbortController().signal, {
+    net: serving(html),
+    maxChars,
+  });
+  for (let i = 0; i < n; i++) expect(output).toContain(`Part ${i}: `);
+  expect(output).toContain('Comment 0: ');
+  expect(output.length).toBeLessThan(maxChars + 500);
+});
