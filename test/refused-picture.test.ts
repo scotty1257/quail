@@ -2,12 +2,19 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { leaveOutRefused, mayRefusePicture, PICTURE_LEFT_OUT } from '../src/agent/refusedpicture';
+import {
+  leaveOutAfterRefusal,
+  leaveOutUnseen,
+  leftOutNote,
+  type PictureFault,
+  pictureFault,
+} from '../src/agent/refusedpicture';
 import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
 import { type Config, DEFAULTS } from '../src/config';
-import { BackendError } from '../src/llm/backend';
+import { BackendError, isContextOverflow } from '../src/llm/backend';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { createSession } from '../src/modes';
 import { FakeOpenAI } from './fake-openai';
 
 /**
@@ -15,20 +22,34 @@ import { FakeOpenAI } from './fake-openai';
  * later request carries it: every message after it used to fail with the same error (#387).
  */
 const hosted = new FakeOpenAI('openai');
-beforeAll(() => hosted.start());
-afterAll(() => hosted.close());
+const local = new FakeOpenAI('llama');
+beforeAll(async () => {
+  await hosted.start();
+  await local.start();
+});
+afterAll(async () => {
+  await hosted.close();
+  await local.close();
+});
 afterEach(() => {
   setProviders(DEFAULT_PROVIDERS);
   hosted.reset();
+  local.reset();
 });
+
+/** These run whole turns, which takes a while on a busy machine. */
+const TURNS = { timeout: 30_000 };
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const REFUSED = { error: { status: 400, message: 'Failed to load image or audio file' } };
 
 async function session() {
-  const { createSession } = await import('../src/modes');
   const config: Config = { ...structuredClone(DEFAULTS), grounding: 'off', checkpoints: false };
-  config.providers = { ...config.providers, fake: { baseUrl: `${hosted.base}/v1`, apiKey: 'k' } };
+  config.providers = {
+    ...config.providers,
+    fake: { baseUrl: `${hosted.base}/v1`, apiKey: 'k' },
+    near: { kind: 'llama-server', baseUrl: `${local.base}/v1` },
+  };
   setProviders(config.providers);
   const s = await createSession({
     config,
@@ -40,14 +61,17 @@ async function session() {
   return s;
 }
 
+/** Runs a turn and gives the notices it showed the owner. */
 async function say(s: Awaited<ReturnType<typeof session>>, input: string, images?: string[]) {
+  const notices: string[] = [];
   const turn = s.run(input, { signal: new AbortController().signal, approve: async () => 'yes', images });
-  for await (const _ of turn);
+  for await (const ev of turn) if (ev.type === 'notice') notices.push(ev.text);
+  return notices;
 }
 
-const lastRequest = () => JSON.stringify((hosted.requests.at(-1) as { messages: unknown[] }).messages);
+const lastRequest = (server = hosted) => JSON.stringify((server.requests.at(-1) as { messages: unknown[] }).messages);
 
-describe('a picture the model server refused', () => {
+describe('a picture the model server refused', TURNS, () => {
   it('is left out of the next message, which says so to the model, and stays with the message for a retry', async () => {
     const s = await session();
     hosted.script = [REFUSED, { content: 'Four.' }, { content: 'Six.' }];
@@ -57,7 +81,7 @@ describe('a picture the model server refused', () => {
     expect(lastRequest()).toContain('base64,');
     await say(s, 'never mind, 2+2?');
     expect(lastRequest()).not.toContain('base64,');
-    expect(lastRequest()).toContain(PICTURE_LEFT_OUT);
+    expect(lastRequest()).toContain('the model server refused it');
     const second = lastRequest();
     await say(s, 'and 3+3?');
     // What was sent once stays as it was, so the server's cache holds.
@@ -65,9 +89,30 @@ describe('a picture the model server refused', () => {
     expect(userTurns(s.conversation.view.messages)[0]).toMatchObject({ text: 'what is this?', images: [PNG] });
   });
 
+  it('is left out too when the server gives no reason, and both are told just that', async () => {
+    const s = await session();
+    hosted.script = [{ error: { status: 400, message: 'Provider returned error' } }, { content: 'Four.' }];
+    await expect(say(s, 'what is this?', [PNG])).rejects.toThrow(/didn't say why.*may be the picture.*\/retry/);
+    await say(s, 'never mind, 2+2?');
+    expect(lastRequest()).not.toContain('base64,');
+    expect(lastRequest()).toContain('the model server refused the message and gave no reason');
+  });
+
+  it('keeps going when the refusal is about something else, and nothing is said of it', async () => {
+    const s = await session();
+    hosted.script = [
+      { error: { status: 400, message: "Unsupported parameter: 'top_k' is not supported with this model." } },
+      { content: 'A pixel.' },
+    ];
+    await expect(say(s, 'what is this?', [PNG])).rejects.toThrow(/^(?!.*left out)/);
+    await say(s, 'again');
+    expect(lastRequest()).toContain('base64,');
+  });
+
   it('keeps going to the model once a reply has followed it', async () => {
     const s = await session();
-    hosted.script = [{ content: 'A pixel.' }, { error: { status: 400, message: 'bad sampling' } }, { content: 'ok' }];
+    const vague = { error: { status: 400, message: 'Provider returned error' } };
+    hosted.script = [{ content: 'A pixel.' }, vague, { content: 'ok' }];
     await say(s, 'what is this?', [PNG]);
     await expect(say(s, 'and now?')).rejects.toThrow(/^(?!.*left out)/);
     await say(s, 'again');
@@ -75,22 +120,110 @@ describe('a picture the model server refused', () => {
   });
 });
 
-describe('which errors may be about a picture', () => {
-  const error = (message: string, kind: BackendError['kind'], status?: number) =>
-    new BackendError(message, kind, status);
+describe('a conversation with pictures on a model that can’t see them', TURNS, () => {
+  it('goes on without them, says so once, and has them again on a model that can', async () => {
+    const s = await session();
+    hosted.script = [{ content: 'A pixel.' }, { content: 'Red.' }];
+    await say(s, 'what is this?', [PNG]);
+    local.vision = false;
+    local.script = [{ content: 'Four.' }, { content: 'Six.' }];
+    s.model = 'near/blind';
+    expect(await say(s, '2+2?')).toEqual([
+      "near/blind can't see images, so the pictures sent earlier in this conversation are left out of what it reads.",
+    ]);
+    expect(lastRequest(local)).not.toContain('base64,');
+    expect(lastRequest(local)).toContain("this model can't take it");
+    const first = lastRequest(local);
+    expect(await say(s, '3+3?')).toEqual([]);
+    expect(lastRequest(local).startsWith(first.slice(0, -1))).toBe(true);
+    s.model = 'fake/m';
+    expect(await say(s, 'what colour was it?')).toEqual([]);
+    expect(lastRequest()).toContain('base64,');
+  });
+
+  it('goes on after a hosted model has refused them, which only trying can tell', async () => {
+    const s = await session();
+    hosted.script = [
+      { content: 'A pixel.' },
+      { error: { status: 404, message: 'No endpoints found that support image input' } },
+      { content: 'Four.' },
+      { content: 'Six.' },
+    ];
+    await say(s, 'what is this?', [PNG]);
+    s.model = 'fake/text-only';
+    await expect(say(s, '2+2?')).rejects.toThrow(/pictures sent earlier.*left out.*\/retry/);
+    await say(s, '2+2?');
+    await say(s, '3+3?');
+    expect(lastRequest()).not.toContain('base64,');
+  });
+});
+
+describe('what a refusal says about the pictures', () => {
+  const error = (message: string, status: number, kind?: BackendError['kind']) =>
+    new BackendError(
+      `x ${status}: ${message}`,
+      kind ?? (status === 404 ? 'model_not_found' : status < 500 ? 'bad_request' : 'server'),
+      status,
+    );
+
+  it.each<[message: string, status: number, fault: PictureFault | undefined]>([
+    ['Failed to load image or audio file', 400, 'refused'],
+    ['image input is not supported - hint: if this is unexpected, you may need to provide the mmproj', 500, 'refused'],
+    ['No endpoints found that support image input', 404, 'refused'],
+    ['You uploaded an unsupported image. Please make sure your image is valid.', 400, 'refused'],
+    ['messages.0.content.1.image.source.base64.data: Image does not match the provided media type', 400, 'refused'],
+    ["Invalid type for 'messages[1].content[1].image_url.url': expected a string", 400, 'refused'],
+    ['Unsupported MIME type: image/heic', 400, 'refused'],
+    ['The model `acme/flash` does not support images', 400, 'refused'],
+    ['Provider returned error', 400, 'unexplained'],
+    ['Bad Request', 400, 'unexplained'],
+    ['', 422, 'unexplained'],
+    ['Payload Too Large', 413, 'unexplained'],
+    // About something else, though some of it names an image.
+    ['acme/flash-image is not a valid model ID', 400, undefined],
+    ['The model `flash-image` does not exist', 404, undefined],
+    ['No such model: image', 404, undefined],
+    ["Invalid schema for function 'make-image': image must be an object", 400, undefined],
+    ['tools.3.input_schema: JSON schema is invalid', 400, undefined],
+    ["Unsupported parameter: 'top_k' is not supported with this model.", 400, undefined],
+    ['Extra inputs are not permitted', 400, undefined],
+    ['Request too large for model `m` on tokens per minute (TPM): Limit 6000, Requested 9000', 413, undefined],
+    ['image tokens per day: quota exceeded', 400, undefined],
+    ['exceeds the available context size', 400, undefined],
+    ['The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).', 400, undefined],
+    ['Insufficient credits', 402, undefined],
+    ['out of memory', 500, undefined],
+    ['Internal Server Error', 500, undefined],
+  ])('%s (%i)', (message, status, fault) => {
+    expect(pictureFault(error(message, status))).toBe(fault);
+  });
+
+  it('is read from the whole answer when that is a proxy’s web page, and never from a key or a stop', () => {
+    const page = (status: number) =>
+      new BackendError(
+        `x answered ${status} with an HTML error page (likely a proxy in front of http://image.host/v1).`,
+        status < 500 ? 'bad_request' : 'server',
+        status,
+      );
+    expect(pictureFault(page(413))).toBe('unexplained');
+    expect(pictureFault(page(502))).toBeUndefined();
+    expect(pictureFault(error('no image for you', 401, 'auth'))).toBeUndefined();
+    expect(pictureFault(new Error('image'))).toBeUndefined();
+  });
 
   it.each([
-    ['a 400 that says so', error('x 400: Failed to load image or audio file', 'bad_request', 400), true],
-    ['a 400 that says nothing', error('openrouter 400: Provider returned error', 'bad_request', 400), true],
-    ['no projector', error('x 500: image input is not supported - hint: mmproj', 'server', 500), true],
-    ['no such route', error('x 404: No endpoints found that support image input', 'model_not_found', 404), true],
-    ['a full context', error('x 400: exceeds the available context size', 'bad_request', 400), false],
-    ['no credit', error('x 402: Insufficient credits', 'bad_request', 402), false],
-    ['a wrong key', error('x 401: no image for you', 'auth', 401), false],
-    ['a crash', error('x 500: out of memory', 'server', 500), false],
-    ['a stop', new Error('aborted'), false],
-  ])('%s', (_what, e, may) => {
-    expect(mayRefusePicture(e)).toBe(may);
+    'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).',
+    "This model's maximum prompt length is 131072 but the request contains 537812 tokens.",
+    'input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000',
+    'Please reduce the length of the messages or completion.',
+  ])('knows a full context: %s', (message) => {
+    expect(isContextOverflow(message)).toBe(true);
+  });
+
+  it('does not take a reply limit for one', () => {
+    expect(isContextOverflow('max_tokens is too large: 5000. This model supports at most 4096 completion tokens')).toBe(
+      false,
+    );
   });
 });
 
@@ -103,17 +236,43 @@ describe('which pictures are left out', () => {
   });
   const reply = (content: string): StoredMessage => ({ role: 'assistant', content });
 
+  const stopped = reply('[Interrupted by the user — stop here unless asked to continue.]');
+
   it('only those no reply has followed; a reply that only says it was stopped is none', () => {
-    const history = [
-      owner('one', [PNG]),
-      reply('Seen.'),
-      owner('two', [PNG]),
-      reply('[Interrupted by the user — stop here unless asked to continue.]'),
-      owner('three'),
-    ];
-    const left = leaveOutRefused(history);
-    expect(left.map((m) => m.pictureRefused ?? false)).toEqual([false, false, true, false, false]);
+    const history = [owner('one', [PNG]), reply('Seen.'), owner('two', [PNG]), stopped, owner('three')];
+    const left = leaveOutAfterRefusal(history, 'refused', 'm')?.messages ?? [];
+    expect(left.map((m) => m.picturesLeftOut)).toEqual([undefined, undefined, 'refused', undefined, undefined]);
     expect(left[0]).toBe(history[0]);
     expect(left[2].images).toEqual([PNG]);
+  });
+
+  it('with advice that works: /retry sends only the last message again', () => {
+    const says = (...history: StoredMessage[]) => leaveOutAfterRefusal(history, 'refused', 'm')?.says;
+    expect(says(owner('one', [PNG]))).toBe(
+      'The picture stays in this conversation but is left out of the next messages, so you can go on without it. To send it again, use /retry.',
+    );
+    expect(says(owner('one', [PNG, PNG]))).toMatch(/^The pictures stay .* To send them again, use \/retry\.$/);
+    expect(says(owner('one', [PNG]), stopped, owner('two'))).toMatch(/To send it again, attach it to a new message\.$/);
+    expect(says(owner('one', [PNG]), stopped, owner('two', [PNG]))).toMatch(
+      /To send them again, attach them to a new message\.$/,
+    );
+  });
+
+  it('none for a refusal without a reason when each one has been answered', () => {
+    expect(
+      leaveOutAfterRefusal([owner('one', [PNG]), reply('Seen.'), owner('two')], 'unexplained', 'm'),
+    ).toBeUndefined();
+  });
+
+  it('all of them, a tool’s too, for a model that can’t see, until another model may', () => {
+    const shot: StoredMessage = { role: 'tool', tool_name: 'screen', content: 'The window.', images: [PNG] };
+    const history = [owner('one', [PNG]), reply('Seen.'), shot, owner('two')];
+    const blind = leaveOutUnseen(history, 'a', false);
+    expect(blind.map((m) => leftOutNote(m) !== undefined)).toEqual([true, false, true, false]);
+    // The same model, whether it is known not to see or can't be asked: nothing already sent changes.
+    expect(leaveOutUnseen(blind, 'a', false).every((m, i) => m === blind[i])).toBe(true);
+    expect(leaveOutUnseen(blind, 'a', undefined).every((m, i) => m === blind[i])).toBe(true);
+    expect(leaveOutUnseen(blind, 'b', undefined)).toEqual(history);
+    expect(leaveOutUnseen(blind, 'a', true)).toEqual(history);
   });
 });

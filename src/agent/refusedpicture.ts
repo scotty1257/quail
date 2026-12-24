@@ -4,31 +4,74 @@ import { BackendError, isContextOverflow } from '../llm/backend';
 import type { StoredMessage } from './request';
 
 /*
- * A picture the model server turned down. Every request carries the whole conversation, so one picture a server can't
- * read failed every message after it too. It stays in the conversation, where the owner sees it and a retry sends it
- * again (to another model, say), and later requests leave it out.
+ * Pictures a model can't be sent. Every request carries the whole conversation, so one picture a server turns down
+ * failed every message after it too. The picture stays in the conversation, where the owner sees it and a retry sends
+ * it again, and requests leave it out and say so (StoredMessage.picturesLeftOut).
  */
 
-/** What a request says to the model in place of a picture that is left out. */
-export const PICTURE_LEFT_OUT = '[the picture sent with this message is left out: the model server refused it]';
+/** What a server's refusal says: it could not take a picture, or it gives no reason, so it may be the picture. */
+export type PictureFault = 'refused' | 'unexplained';
 
-/** What the owner is told after the server's own error. */
-const LEFT_OUT_FROM_HERE =
-  'The picture stays in this conversation but is left out of the next messages, so you can go on without it. To send it again, use /retry.';
+/**
+ * Why a message's pictures are left out of requests: a refusal (PictureFault), or the model named takes none. Those go
+ * again to another model.
+ */
+export type PicturesLeftOut = PictureFault | { unseenBy: string };
+
+/** Reasons that are never about a picture, though the error may name one: a limit, a tool, a model called flash-image. */
+const ABOUT_ELSE = [
+  /rate.?limit|quota|credits?\b|billing|\bper (?:minute|hour|day)\b/i,
+  /\b(?:tools?|functions?|schema)\b/i,
+  /\bmodel\b.{0,80}\b(?:not (?:found|available)|does(?:n't| not) exist|not a valid)|\b(?:no such|unknown|valid) model\b/i,
+];
+
+/** Names in an error, which say nothing of what is wrong: a quoted word, or one joined by - / _ or :. */
+const NAMES = /(['"`“‘])\S*?['"`”’]|\S*\w[-/_:]\w\S*/g;
+
+/** A picture's own field or type, which NAMES would take for a name. */
+const PICTURE_FIELD = /\bimage_url\b|\bimage\/(?:\*|\w)/i;
+
+const PICTURE = /\b(?:images?|pictures?|photos?|vision|mime|media type|base64|mmproj)\b/i;
+
+/** The words of an error that gives no reason: "Provider returned error", "Bad Request", an empty JSON error. */
+const SAYS_NOTHING = new Set(
+  (
+    'a an the your api bad client code content entity error errors failed http invalid json large message null occurred ' +
+    'param payload please processing provider request returned server something status the too try again type ' +
+    'unexpected unknown unprocessable upstream was went while wrong'
+  ).split(' '),
+);
+
+/** fail()'s words for an error that is a web page: a proxy's, which never says what is wrong with the request. */
+const WEB_PAGE = /with an HTML error page/;
 
 /** Statuses that say the request itself was at fault. Not 402 (no credit), 401 or 403 (the key) or 429 (the rate). */
 const AT_FAULT = new Set([400, 413, 415, 422]);
 
+/** Whether an error's own words, past the "provider 400:" quail puts first, give no reason. */
+function givesNoReason(message: string): boolean {
+  if (WEB_PAGE.test(message)) return true;
+  const words = message.replace(/^\S+ \d{3}: ?/, '').match(/[a-z]+/gi) ?? [];
+  return words.every((word) => SAYS_NOTHING.has(word.toLowerCase()));
+}
+
+/** Whether an error's own words are about a picture, not only a name with "image" in it. */
+function namesPicture(message: string): boolean {
+  if (WEB_PAGE.test(message) || ABOUT_ELSE.some((reason) => reason.test(message))) return false;
+  return PICTURE_FIELD.test(message) || PICTURE.test(message.replace(NAMES, ' '));
+}
+
 /**
- * Whether a server may have turned a request down for a picture in it. llama-server says so ("Failed to load image or
- * audio file"), but a provider's 400 often gives no reason, so any refusal of the request counts, except one for a
- * full context. An error that names images counts whatever its status: llama-server answers 500 when the model has no
- * projector, and OpenRouter 404 when no endpoint takes images.
+ * What an error says about the pictures in the request; undefined when it is about something else. llama-server names
+ * them ("Failed to load image or audio file"), whatever the status: 500 when the model has no projector, and
+ * OpenRouter answers 404 when no endpoint takes images. A provider's 400 often gives no reason at all. Any reason that
+ * names no picture (a parameter, a full context) is taken at its word.
  */
-export function mayRefusePicture(e: unknown): e is BackendError {
-  if (!(e instanceof BackendError) || isContextOverflow(e.message)) return false;
-  if (e.kind === 'bad_request') return e.status !== undefined && AT_FAULT.has(e.status);
-  return (e.kind === 'server' || e.kind === 'model_not_found') && /\bimages?\b/i.test(e.message);
+export function pictureFault(e: unknown): PictureFault | undefined {
+  if (!(e instanceof BackendError) || isContextOverflow(e.message)) return undefined;
+  if (e.kind !== 'bad_request' && e.kind !== 'server' && e.kind !== 'model_not_found') return undefined;
+  if (namesPicture(e.message)) return 'refused';
+  return e.status !== undefined && AT_FAULT.has(e.status) && givesNoReason(e.message) ? 'unexplained' : undefined;
 }
 
 /** A reply the model wrote, not only the note that the turn was stopped before it wrote one. */
@@ -38,19 +81,93 @@ function isReply(m: Message): boolean {
   return !interrupted || text !== '' || !!m.tool_calls?.length;
 }
 
-/**
- * The messages with the owner's pictures that no reply has followed marked to be left out of requests; the same
- * objects where nothing changed. A picture the model has answered was read, so it stays: the error is about
- * something else.
- */
-export function leaveOutRefused(messages: readonly StoredMessage[]): StoredMessage[] {
-  const answered = messages.findLastIndex(isReply);
-  return messages.map((m, i) =>
-    i > answered && m.role === 'user' && m.images?.length && !m.pictureRefused ? { ...m, pictureRefused: true } : m,
-  );
+/** What a request says to the model in place of a message's pictures; undefined when they go with it. */
+export function leftOutNote(m: StoredMessage): string | undefined {
+  const { picturesLeftOut: why, images } = m;
+  if (!why || !images?.length) return undefined;
+  const [pictures, are, them] = images.length === 1 ? ['picture', 'is', 'it'] : ['pictures', 'are', 'them'];
+  const reason =
+    why === 'refused'
+      ? `the model server refused ${them}`
+      : why === 'unexplained'
+        ? 'the model server refused the message and gave no reason'
+        : `this model can't take ${them}`;
+  return `[the ${pictures} with this message ${are} left out: ${reason}]`;
 }
 
-/** The server's error with what became of the picture after it. */
-export function pictureRefusal(e: BackendError): BackendError {
-  return new BackendError(`${e.message.trimEnd().replace(/(?<![.!?])$/, '.')} ${LEFT_OUT_FROM_HERE}`, e.kind, e.status);
+/** The messages after a refusal, and what the owner is told after the server's own error. */
+export interface AfterRefusal {
+  messages: StoredMessage[];
+  says: string;
 }
+
+/**
+ * What a refusal leaves out of later requests: the owner's pictures no reply has followed. A picture a model has
+ * answered was read, so a refusal without a reason is not about it (undefined: nothing changes); one that names
+ * pictures, with no other to blame, means that `model` takes none, and all of them are left out for it.
+ */
+export function leaveOutAfterRefusal(
+  messages: readonly StoredMessage[],
+  fault: PictureFault,
+  model: string,
+): AfterRefusal | undefined {
+  const answered = messages.findLastIndex(isReply);
+  const goes = (m: StoredMessage) => !!m.images?.length && !m.picturesLeftOut;
+  const refused = messages.filter((m, i) => i > answered && m.role === 'user' && goes(m));
+  if (refused.length) {
+    const last = messages.findLast((m) => m.kind === 'owner');
+    return {
+      messages: messages.map((m) => (refused.includes(m) ? { ...m, picturesLeftOut: fault } : m)),
+      says: refusedSays(
+        fault,
+        refused.reduce((n, m) => n + (m.images?.length ?? 0), 0),
+        refused[0] === last,
+      ),
+    };
+  }
+  if (fault !== 'refused' || !messages.some(goes)) return undefined;
+  return { messages: leaveOutUnseen(messages, model, false), says: UNSEEN_AFTER_ALL };
+}
+
+const UNSEEN_AFTER_ALL =
+  'The pictures sent earlier in this conversation are left out of the next messages, because the server refused them. Use /retry to send your message again.';
+
+/** `inLast`: they came with the last message, the only one /retry sends again. */
+function refusedSays(fault: PictureFault, count: number, inLast: boolean): string {
+  const [pictures, they, are, stay, them] =
+    count === 1 ? ['picture', 'it', 'is', 'stays', 'it'] : ['pictures', 'they', 'are', 'stay', 'them'];
+  const kept =
+    fault === 'refused'
+      ? `The ${pictures} ${stay} in this conversation but ${are} left out of the next messages, so you can go on without ${them}.`
+      : `The server didn't say why. It may be the ${pictures}, so ${they} ${are} left out of the next messages but ${stay} in this conversation.`;
+  return `${kept} To send ${them} again, ${inLast ? 'use /retry' : `attach ${them} to a new message`}.`;
+}
+
+/** The server's error with what became of the pictures after it. */
+export function withPictureNews(e: BackendError, says: string): BackendError {
+  return new BackendError(`${e.message.trimEnd().replace(/(?<![.!?])$/, '.')} ${says}`, e.kind, e.status);
+}
+
+/**
+ * The messages as `model` can take them; the same objects where nothing changed. A model that can't see (`sees` false)
+ * gets no pictures, a tool's included, and one that can gets them back. When only trying can tell (undefined), they
+ * stay out for a model that has refused them, and go to any other.
+ */
+export function leaveOutUnseen(
+  messages: readonly StoredMessage[],
+  model: string,
+  sees: boolean | undefined,
+): StoredMessage[] {
+  return messages.map((m) => {
+    if (!m.images?.length) return m;
+    const why = m.picturesLeftOut;
+    if (sees === false) return why ? m : { ...m, picturesLeftOut: { unseenBy: model } };
+    if (typeof why !== 'object' || (sees === undefined && why.unseenBy === model)) return m;
+    const { picturesLeftOut: _, ...seen } = m;
+    return seen;
+  });
+}
+
+/** What the owner is told when a switch to `model` leaves out the pictures sent before it. */
+export const unseenNotice = (model: string): string =>
+  `${model} can't see images, so the pictures sent earlier in this conversation are left out of what it reads.`;

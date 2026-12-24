@@ -200,8 +200,13 @@ export function isBadToolCall(message: string, status?: number): boolean {
   return BAD_TOOL_CALL.test(message);
 }
 
-/** OpenAI, vLLM and OpenRouter "maximum context length is N tokens", llama-server "exceeds the available context size". */
-const CONTEXT_OVERFLOW = /context (?:length|window|size)|maximum context|prompt is too long/i;
+/**
+ * OpenAI, vLLM and OpenRouter "maximum context length is N tokens", llama-server "exceeds the available context size",
+ * Gemini "input token count (N) exceeds the maximum number of tokens allowed", xAI "maximum prompt length is N", Groq
+ * "reduce the length of the messages". Not a limit on the reply ("max_tokens is too large").
+ */
+const CONTEXT_OVERFLOW =
+  /context (?:length|window|size|limit)|maximum (?:context|prompt length)|prompt is too long|input token count|reduce the length of the messages/i;
 
 /** Whether a server's 4xx says the conversation is longer than the model's context window. */
 export const isContextOverflow = (message: string): boolean => CONTEXT_OVERFLOW.test(message);

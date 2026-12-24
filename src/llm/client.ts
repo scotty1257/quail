@@ -300,10 +300,16 @@ export async function modelCapabilities(host: string, model: string): Promise<st
  * screen. Only a llama-server with a projector and an Ollama model that lists `vision` get screenshots.
  */
 export async function modelSeesImages(host: string, model: string): Promise<boolean> {
+  return (await modelVision(host, model)) === true;
+}
+
+/** Whether `model` can see images, or undefined when only trying can tell: a hosted model, or a server that can't say. */
+export async function modelVision(host: string, model: string): Promise<boolean | undefined> {
   const { backend, id, remote } = backendFor(host, model);
-  if (backend instanceof LlamaServerBackend) return (await backend.hasVision(id)) === true;
-  if (remote) return false;
-  return (await modelCapabilities(host, model)).includes('vision');
+  if (backend instanceof LlamaServerBackend) return backend.hasVision(id);
+  if (remote) return undefined;
+  const caps = await modelCapabilities(host, model);
+  return caps.length ? caps.includes('vision') : undefined;
 }
 
 /** Ask Ollama to unload a model now (frees memory before loading a big one). */

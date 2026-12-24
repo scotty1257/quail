@@ -22,6 +22,7 @@ import {
   loadedModelsWithin,
   makeRoomFor,
   modelSeesImages,
+  modelVision,
   type Stats,
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
@@ -99,7 +100,7 @@ import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import { announcesNextStep, browserTools, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE, tryItMessage } from './finishnudges';
 import { RequestRecorder } from './recorder';
-import { leaveOutRefused, mayRefusePicture, pictureRefusal } from './refusedpicture';
+import { leaveOutAfterRefusal, leaveOutUnseen, pictureFault, unseenNotice, withPictureNews } from './refusedpicture';
 import { foreignModels, otherProgramNotice, PS_TIMEOUT_MS, type ReloadCause, reloadVerdict } from './reloadcause';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
@@ -771,6 +772,8 @@ export class Session {
    */
   async compact(signal?: AbortSignal, o: { budget?: number } = {}): Promise<CompactOutcome> {
     const c = this.config.compaction;
+    // A summary's request carries the pictures too, and /compact can be the first one after a switch of model.
+    await this.leaveOutUnseenPictures();
     const asked = this.conversation.view;
     if (!asked.messages.some((m) => m.role === 'user') || asked.messages.length < 3) return 'nothing';
     // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
@@ -1101,6 +1104,7 @@ export class Session {
     // A provider with a start command is started now, and a local/… model stops what quail started for one.
     const { prepareModelServer } = await import('../models/providerstart');
     for await (const text of prepareModelServer(this.config, this.model)) yield { type: 'notice', text };
+    if (await this.leaveOutUnseenPictures()) yield { type: 'notice', text: unseenNotice(this.model) };
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -1201,7 +1205,7 @@ export class Session {
       }
       yield { type: 'notice', text: this.stepLimitNotice(opts), ends: true };
     } catch (e) {
-      throw this.leaveOutRefusedPictures(e);
+      throw this.afterRefusal(e);
     } finally {
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.add(...danglingResults(this.conversation.view.messages));
@@ -1257,11 +1261,27 @@ export class Session {
    * The error a turn ends with. When it may be the server refusing a picture, the picture is left out of every later
    * request, and the error says so. The server read none of the request, so no cached byte changes.
    */
-  private leaveOutRefusedPictures(e: unknown): unknown {
-    if (!mayRefusePicture(e)) return e;
-    const { generation } = this.conversation.view;
-    this.conversation.apply({ kind: 'rewrite', map: leaveOutRefused });
-    return this.conversation.view.generation === generation ? e : pictureRefusal(e);
+  private afterRefusal(e: unknown): unknown {
+    const fault = pictureFault(e);
+    const after = fault && leaveOutAfterRefusal(this.conversation.view.messages, fault, this.model);
+    if (!after) return e;
+    this.conversation.apply({ kind: 'rewrite', map: () => after.messages });
+    return withPictureNews(e as BackendError, after.says);
+  }
+
+  /**
+   * Leaves the conversation's pictures out for a model that can't see them, and gives them back to one that can: a
+   * request with one fails, and each carries them all. Asks the model's server, but only when there are any. Changes
+   * sent bytes only after a switch, which has to read the conversation again anyway. True when it left some out.
+   */
+  private async leaveOutUnseenPictures(): Promise<boolean> {
+    const { messages, generation } = this.conversation.view;
+    if (!messages.some((m) => m.images?.length)) return false;
+    const { model } = this;
+    const seen = leaveOutUnseen(messages, model, await modelVision(this.config.host, model));
+    const leftOut = (list: readonly StoredMessage[]) => list.filter((m) => m.picturesLeftOut).length;
+    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
+    return applied.ok && leftOut(seen) > leftOut(messages);
   }
 
   /** Add messages to the end of the conversation (see Conversation's append). */
