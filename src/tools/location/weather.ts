@@ -92,12 +92,10 @@ export async function placeTimeZone(place: Place, signal: AbortSignal): Promise<
     longitude: String(place.lon),
     timezone: 'auto',
   });
-  const { timezone } = await getJson<Pick<Meteo, 'timezone'>>(
-    `https://api.open-meteo.com/v1/forecast?${params}`,
-    signal,
-  );
-  if (!isTimeZone(timezone)) throw new Error(`Couldn't get the time zone for ${place.label}. Try a city nearby.`);
-  return timezone;
+  const url = `https://api.open-meteo.com/v1/forecast?${params}`;
+  const timeZone = (await getJson<Pick<Meteo, 'timezone'> | null>(url, signal))?.timezone;
+  if (!isTimeZone(timeZone)) throw new Error(`Couldn't get the time zone for ${place.label}. Try a city nearby.`);
+  return timeZone;
 }
 
 /** "Thursday 2:41 PM" at a UTC offset, independent of this machine's timezone. */

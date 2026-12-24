@@ -175,6 +175,14 @@ describe('now for a place it cannot time', () => {
     );
   });
 
+  it('names the place when the reply is empty', async () => {
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      const url = new URL(String(input));
+      return url.host === 'api.open-meteo.com' ? reply(null) : service(url);
+    });
+    await expect(now({ place: 'Tokyo' })).rejects.toThrow("Couldn't get the time zone for Tokyo, Japan.");
+  });
+
   it('stops when the turn is stopped', async () => {
     const stopped = new AbortController();
     stopped.abort();
