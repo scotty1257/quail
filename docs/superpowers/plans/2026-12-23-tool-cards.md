@@ -150,7 +150,7 @@ Waves: **A** = 1 and 3 together. **B** = 2. **C** = 4, 6, 7, 9, 10 and 13 togeth
 mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`, 12 for 4's `components.tsx`), then
 11 (it edits `src/tools/personal.ts` after 8). **E** = 14.
 
-- [ ] **1. The payload.** Create `src/interaction/card.ts`; modify `src/interaction/map.ts`. Tests:
+- [x] **1. The payload.** Create `src/interaction/card.ts`; modify `src/interaction/map.ts`. Tests:
   `test/card-display.test.ts`, additions to `test/map-display.test.ts`.
   - Types exactly as "The payload" above, with the caps as exported constants (`CARD_MAX_ROWS = 200`,
     `CARD_MAX_COLUMNS = 12`, `CARD_MAX_CELL = 200`, `CARD_MAX_ITEMS = 50`, `CARD_MAX_FILES = 30`,
