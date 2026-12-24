@@ -187,7 +187,7 @@ const DANGEROUS: [RegExp, string][] = [
   [RM_FORCED, 'recursive/forced delete'],
   [/\b(sudo|doas)\b/, 'sudo'],
   [
-    /\bgit\s+(push|reset\s+--hard|clean\s+-\w*f|checkout\s+--\s|branch\s+-[DMCf]|rebase)/,
+    /\bgit\s+(push|reset\s+--hard|clean\s+-\w*f|checkout\s+(--\s|-B)|switch\s+-C|branch\s+-[DMCf]|update-ref|rebase)/,
     'destructive or outward git command',
   ],
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, 'pipes a download into a shell'],
@@ -256,6 +256,10 @@ const CHECKOUT_FORCE_FLAG = /^-[^-bB]*[fp]/;
 /** The same for `git switch`, where `-c` and `-C` take the value. */
 const SWITCH_FORCE_FLAG = /^-[^-cC]*f/;
 
+/** `git checkout -B x` and `git switch -C x`: a branch x that is there already is moved, as `git branch -f` does. */
+const CHECKOUT_MOVES_BRANCH = /^-[^-bB]*B/;
+const SWITCH_MOVES_BRANCH = /^-[^-cC]*C|^--force-c/;
+
 /**
  * Whether `git checkout` throws away uncommitted work: it forces past local changes, or it takes paths (a `--` with a
  * word after it, a `.`, two words, or one that names a path, see namesPath). `git checkout main` and
@@ -315,12 +319,14 @@ function isDestructiveGit(argv: string[], cwd: string | undefined): boolean {
   switch (subcommand) {
     case 'push':
     case 'rebase':
+    case 'update-ref': // it only moves, makes or deletes branches and tags
       return true;
     case 'reset':
       return args.includes('--hard') || args.includes('--merge');
     case 'clean':
       return args.some((a) => /^-\w*f/.test(a) || a === '--force');
     case 'checkout': {
+      if (args.some((a) => CHECKOUT_MOVES_BRANCH.test(a))) return true;
       const folder = cwd === undefined ? undefined : gitFolder(globals, cwd);
       if (folder !== null) return checkoutDiscards(args, folder);
       // A folder quail can't work out: the flags still count, and any word could be a file in it.
@@ -331,7 +337,10 @@ function isDestructiveGit(argv: string[], cwd: string | undefined): boolean {
     case 'stash':
       return args[0] === 'clear' || args[0] === 'drop';
     case 'switch':
+      if (args.some((a) => SWITCH_MOVES_BRANCH.test(a))) return true;
       return args.some((a) => SWITCH_FORCE_FLAG.test(a) || ['--force', '--discard-changes'].includes(a));
+    case 'worktree': // `add -B x` moves a branch as checkout does
+      return args[0] === 'add' && args.some((a) => CHECKOUT_MOVES_BRANCH.test(a));
     case 'branch':
       return branchDropsCommits(args);
     default:
@@ -1089,6 +1098,27 @@ const writtenWords = (line: ShellLine) => [
   ...line.commands.flatMap(({ argv }) => writtenBy(argv)),
 ];
 
+/**
+ * Programs that remove or change the files they name without writing in them. They are not WRITERS, because those also
+ * decide whether a line may have written a script it goes on to source, and `mkdir -p .venv` writes no script.
+ */
+const CHANGERS = new Map([
+  ['rm', 'removes'],
+  ['unlink', 'removes'],
+  ['chmod', 'changes'],
+  ['mkdir', 'changes'],
+  ['touch', 'changes'],
+]);
+
+/** Every file or folder a line writes, removes or changes, with that verb. chmod's mode (`+x`) is read as a path too. */
+const touchedWords = (line: ShellLine) => [
+  ...writtenWords(line).map((word) => ({ word, does: 'writes' })),
+  ...line.commands.flatMap(({ argv: [program, ...args] }) => {
+    const does = CHANGERS.get(program);
+    return does ? operandsOf(args).map((word) => ({ word, does })) : [];
+  }),
+];
+
 /** System folders and /etc, by any of macOS's names for them. The volume finds /etc for /ETC. */
 const SYSTEM_FOLDERS = ['/etc', '/usr', '/bin', '/sbin', '/opt', '/nix', '/Library', '/Applications', '/System'];
 const SYSTEM_PATH = new RegExp(`^(?:/private)?(?:${SYSTEM_FOLDERS.join('|')})(?:/|$)`, 'i');
@@ -1105,11 +1135,12 @@ function isProgramFolder(real: string, searched: string[]): boolean {
 /**
  * Why a line that writes to a system path, or puts a program where names are looked up, has to ask, or undefined.
  * `echo x > /etc/hosts` asks by its text (DANGEROUS), which quotes and `cp x /etc/hosts` get past, and after
- * `cp x ~/bin/cat` every `cat` is that file (#443). On the Mac the sandbox stops these writes; quail web has none.
+ * `cp x ~/bin/cat` every `cat` is that file (#443). Taking a file away there counts too: the name then runs another
+ * program (#458). On the Mac the sandbox stops all of this; quail web has none.
  */
 function installedWriteReason(line: ShellLine, cwd: string, root: string): string | undefined {
-  const written = writtenWords(line);
-  if (!written.length) return;
+  const touched = touchedWords(line);
+  if (!touched.length) return;
   const top = realRoot(root);
   // The project's own files are its business, unless the project is a folder around the home folder.
   const inProject = (path: string) => within(top, path) && !within(top, realRoot(homedir()));
@@ -1118,11 +1149,14 @@ function installedWriteReason(line: ShellLine, cwd: string, root: string): strin
     .filter((folder) => folder.startsWith('/'))
     .map((folder) => realTarget(folder) ?? folder)
     .filter((folder) => !inProject(folder));
-  const system = 'writes to a system path';
-  for (const word of written) {
-    const installed = `writes where your programs are installed (${word}), so it can change what a name runs`;
+  for (const { word, does } of touched) {
+    const system = does === 'writes' ? 'writes to a system path' : 'changes a system path';
+    const installed = `${does} files where your programs are installed (${word}), so it can change what a name runs`;
     for (const { path, partial, known } of destinations(word, line, cwd)) {
-      const real = realTarget(physicalPath(cwd, known)) ?? path;
+      const named = physicalPath(cwd, known);
+      // `rm` takes away a link, not what it leads to: `.venv/bin/python` is the project's, `~/bin/cat` is not.
+      const link = join(realTarget(dirname(named)) ?? dirname(named), basename(named));
+      const real = does === 'removes' ? link : (realTarget(named) ?? path);
       if (inProject(real)) continue;
       if (SYSTEM_PATH.test(path) || SYSTEM_PATH.test(real) || (partial && couldBe(path, SYSTEM_FOLDERS))) return system;
       if (isProgramFolder(real, searched) || (partial && couldBe(real, searched))) return installed;

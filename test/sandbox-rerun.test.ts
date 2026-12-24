@@ -54,7 +54,7 @@ const fakeRun = async ({ command }: { command: string }, ctx: ToolContext): Prom
 const call = (name: string, args: Record<string, unknown>): Reply => ({
   tool_calls: [{ function: { name, arguments: args } }],
 });
-const mkdirOpt = call('run_command', { command: 'mkdir -p /opt/homebrew/quail-test' });
+const mkdirHome = call('run_command', { command: 'mkdir -p ../quail-test' });
 const install = call('run_command', { command: 'npm install -g node-gyp 2>&1 | tail -8' });
 
 async function session(permissions: Partial<Config['permissions']> = {}) {
@@ -173,7 +173,7 @@ describe('a command the sandbox blocked', () => {
     async () => {
       const s = await session();
       // npm install would ask first after a taint (it uses the network); mkdir runs offline in the sandbox unasked.
-      const asked = await turn(s, [call('read_file', { path: '~/.zshrc' }), mkdirOpt], 'always');
+      const asked = await turn(s, [call('read_file', { path: '~/.zshrc' }), mkdirHome], 'always');
       const dialog = asked.find((r) => r.sandboxBlocked);
       expect(dialog?.sandboxBlocked?.network).toMatch(/read ~\/\.zshrc/);
       expect(dialog?.sandboxBlocked?.prefix).toBeUndefined();

@@ -918,13 +918,38 @@ function variableScripts(argv: string[]): string[] {
   });
 }
 
+/**
+ * The settings whose value git runs as a command, from `git help --config`. git reads the first and last part of a name
+ * in any case. The last pattern goes by the last part alone: a match only has the value judged as a command line.
+ */
+const GIT_RUN_KEYS = [
+  /^(?:alias|pager)\./i,
+  /^(?:core\.(?:pager|editor|fsmonitor|askpass|gitproxy)|sequence\.editor|diff\.external)$/i,
+  /^(?:interactive\.difffilter|imap\.tunnel|gc\.recentobjectshook|uploadpack\.packobjectshook)$/i,
+  /\.(?:\w*cmd|\w*command|helper|program|textconv|driver|clean|smudge|process|uploadpack|receivepack|update)$/i,
+];
+
+/** The code in the settings a git command is given: `git -c core.pager=CODE log`, `git clone --config KEY=CODE`. */
+function gitSettingScripts(args: string[]): string[] {
+  return args.flatMap((arg, i) => {
+    const [, option, attached] = /^(-[a-z]*?c|--config(?:-env)?)=?(.*)$/s.exec(arg) ?? [];
+    if (!option) return [];
+    const [, key = '', value = ''] = /^([^=]*)=(.*)$/s.exec(attached || (args[i + 1] ?? '')) ?? [];
+    if (!GIT_RUN_KEYS.some((pattern) => pattern.test(key))) return [];
+    if (option === '--config-env') return [`$${value}`]; // names the variable that holds the value
+    // An alias is a git command, unless it starts with the `!` that hands it to a shell.
+    const isGitCommand = /^alias\./i.test(key) && !value.startsWith('!');
+    return [isGitCommand ? `git ${value}` : value.replace(/^!/, '')];
+  });
+}
+
 /** Programs whose `-c CODE` (or `--command CODE`) a shell runs. `script -c` is Linux's; macOS's takes the words. */
 const TAKES_SCRIPT = new Set(['su', 'flock', 'script', 'emulate']);
 
 /**
  * Shell code a command runs from its own arguments: `sh -c CODE`, `eval WORDS…`, `trap CODE SIGNAL`, `env -S CODE`,
- * `su -c CODE`, `flock FILE -c CODE`, zsh's `emulate sh -c CODE`, `npx -c CODE`, the code an `alias NAME=CODE` stands
- * for, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
+ * `su -c CODE`, `flock FILE -c CODE`, zsh's `emulate sh -c CODE`, `npx -c CODE`, `git -c core.pager=CODE`, the code an
+ * `alias NAME=CODE` stands for, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
  */
 function embeddedScripts([program, ...args]: string[]): string[] {
   if (SHELLS.has(program)) {
@@ -934,6 +959,7 @@ function embeddedScripts([program, ...args]: string[]): string[] {
   if (program === 'eval') return [args.join(' ')];
   if (program === 'trap') return args.filter((a) => a !== '--').slice(0, 1);
   if (program === 'env') return envSplitString(args);
+  if (program === 'git') return gitSettingScripts(args);
   if (program === 'alias') return args.filter((a) => a.includes('=')).map((a) => a.slice(a.indexOf('=') + 1));
   if (TAKES_SCRIPT.has(program)) return commandOptionValues(args, '--command');
   const wrapped = wrapperOf([program, ...args]);
@@ -1169,7 +1195,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
  */
 const GNU_TOOLS = new Set([
   ...['rm', 'unlink', 'shred', 'chmod', 'chown', 'dd', 'kill', 'cp', 'mv', 'ln', 'install', 'tee', 'sed', 'tar'],
-  ...['find', 'xargs', 'env', 'nice', 'nohup', 'timeout', 'stdbuf'],
+  ...['mkdir', 'touch', 'truncate', 'find', 'xargs', 'env', 'nice', 'nohup', 'timeout', 'stdbuf'],
 ]);
 
 /** A program's own name: `rm` for `grm`. */

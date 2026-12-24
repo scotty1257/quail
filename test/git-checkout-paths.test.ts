@@ -66,7 +66,7 @@ describe('git checkout and switch with -f or -p in a cluster of flags asks', () 
   it.each([
     'git checkout -q main',
     'git checkout -bfix',
-    'git checkout -qBperf',
+    'git checkout -qbperf',
     'git switch -cfix',
     'git switch -q main',
   ])('%j does not', (command) => {

@@ -177,6 +177,7 @@ describe('the session hub', () => {
   it.each([
     ['hidden behind zsh syntax', 'true &!find a.txt -delete', 'recursive/forced delete'],
     ["under Homebrew's name for it", 'gfind a.txt -delete', 'recursive/forced delete'],
+    ['in a git option', "git -c core.pager='find a.txt -delete' log", 'recursive/forced delete'],
     ['whose name runs another program', 'hash -p /bin/rm cat; cat a.txt', expect.stringContaining('uses hash')],
   ])('auto mode through the hub asks before a command %s, and not before an ordinary one', async (_, line, reason) => {
     await hub.closeAll();

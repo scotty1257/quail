@@ -17,6 +17,8 @@ beforeAll(() => {
   for (const folder of ['tools', 'bin', 'proj/src', 'proj/bin', 'proj/node_modules/.bin'])
     mkdirSync(join(home, folder), { recursive: true });
   symlinkSync(join(home, 'tools'), join(project, 'linked'));
+  symlinkSync(join(project, 'src/mine'), join(home, 'tools/mine'));
+  symlinkSync('/usr/bin/python3', join(project, 'bin/python'));
 });
 afterAll(() => {
   vi.unstubAllEnvs();
@@ -76,6 +78,40 @@ describe('a write to a system path asks however it is spelled', () => {
   });
 });
 
+describe('changing what is in a system folder or a folder on PATH asks (#458)', () => {
+  it.each([
+    ['rm /usr/local/bin/cat', 'changes a system path'],
+    ['rm "/etc/hosts"', 'changes a system path'],
+    ['unlink /usr/local/bin/cat', 'changes a system path'],
+    ['chmod +x /usr/local/bin/cat', 'changes a system path'],
+    ['chmod 777 /etc', 'changes a system path'],
+    ['mkdir -p /usr/local/x', 'changes a system path'],
+    ['touch /etc/x', 'changes a system path'],
+    ['gtouch /etc/x', 'changes a system path'],
+    ['d=/etc; touch "$d/hosts"', 'changes a system path'],
+    ['rm ~/tools/mine', 'removes files where your programs are installed'], // a link into the project
+    ['rm ~/bin/cat', 'removes files where your programs are installed'],
+    ['chmod +x ~/tools/cat', 'changes files where your programs are installed'],
+    ['touch ../bin/cat', 'changes files where your programs are installed'],
+  ])('%j', (command, reason) => {
+    expect(asks(command)).toContain(reason);
+  });
+
+  it.each([
+    'rm a.txt src/b.ts',
+    'touch "$f"',
+    'unlink a.txt',
+    'chmod +x bin/x node_modules/.bin/x',
+    'mkdir -p build/usr/local/bin ~/notes /tmp/x',
+    'touch a.txt /tmp/x',
+    'rm ~/Downloads/a.png',
+    'rm bin/python', // the project's own link to a program outside it
+    'mkdir -p .venv; source .venv/bin/activate',
+  ])('%j does not', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
 describe('putting a program where names are looked up asks', () => {
   it.each([
     'cp evil ~/bin/cat',
@@ -102,7 +138,7 @@ describe('putting a program where names are looked up asks', () => {
 
   it('says why', () => {
     expect(asks('cp evil ~/bin/cat')).toBe(
-      'writes where your programs are installed (~/bin/cat), so it can change what a name runs',
+      'writes files where your programs are installed (~/bin/cat), so it can change what a name runs',
     );
   });
 });
@@ -178,6 +214,58 @@ describe('a variable whose value is run as a command (#443)', () => {
     'PAGER= git diff',
     'BROWSER=none npm start',
     'export EDITOR=vim; npm test',
+  ])('%j does not', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
+describe('a git -c option whose value git runs as a command (#458)', () => {
+  it.each([
+    "git -c core.pager='find . -delete' log",
+    "git -c core.editor='find . -delete' commit",
+    "git -c core.sshCommand='find . -delete' fetch",
+    "git -c CORE.SSHCOMMAND='find . -delete' fetch", // git ignores the case of a key
+    "git -c core.fsmonitor='find . -delete' status",
+    "git -c diff.external='find . -delete' diff",
+    "git -c diff.x.textconv='find . -delete' diff",
+    "git -c filter.x.clean='find . -delete' add a",
+    "git -c pager.log='find . -delete' log",
+    "git -c credential.helper='!find . -delete' fetch",
+    "git -c credential.https://x.helper='!find . -delete' fetch",
+    "git -c alias.x='!find . -delete' x",
+    "git --no-pager -C . -c alias.x='!find . -delete' x",
+    "git clone -c core.sshCommand='find . -delete' x",
+    "git clone --config=core.sshCommand='find . -delete' x",
+    "git clone -qccore.sshCommand='find . -delete' x",
+    "git -c hook.x.command='find . -delete' commit",
+    "env git -c core.pager='find . -delete' log",
+  ])('%j asks, as its value does', (command) => {
+    expect(asks(command)).toBe('recursive/forced delete');
+  });
+
+  it('reads an alias without a ! as the git command it stands for', () => {
+    expect(asks("git -c alias.x='branch -f main HEAD~5' x")).toBe('destructive or outward git command');
+    expect(asks("git -c alias.x='log --oneline' x")).toBeUndefined();
+  });
+
+  it('asks when the value comes from a variable quail cannot read', () => {
+    expect(asks('git --config-env=core.pager=X log')).toBeDefined();
+    expect(asks('git --config-env=user.name=X log')).toBeUndefined();
+  });
+
+  it.each([
+    'git -c user.name=x -c user.email=x@y commit -m "z"',
+    "git -c user.name='find . -delete' log", // a name is never run
+    'git -c color.ui=false log',
+    'git -c core.pager=cat log',
+    'git -c core.pager= log',
+    'git -c core.fsmonitor=false status',
+    'git -c core.editor=true commit --amend',
+    'git -c core.sshCommand="ssh -i key" fetch',
+    'git -c credential.helper=store fetch',
+    'git -c core.pager=./x log',
+    'git -c init.defaultBranch=main init',
+    'git commit -c HEAD',
   ])('%j does not', (command) => {
     expect(asks(command)).toBeUndefined();
   });

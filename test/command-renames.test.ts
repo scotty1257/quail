@@ -198,6 +198,7 @@ const ORDINARY = [
   ...['npx --yes create-vite@latest app --template react', 'npx prettier --write src', 'npm exec vitest'],
   ...['git status', 'git status --short && git diff --stat', 'git add -A && git commit -m "feat: add login"'],
   ...['git log --oneline | head -5', 'git diff HEAD~1', 'git show HEAD', 'git branch -d old', 'git branch new-thing'],
+  ...['git switch -c new', 'git -c user.name=x commit -m y', 'git -c color.ui=false log', 'chmod +x bin/x', 'touch a'],
   ...['git checkout -b feature/x', 'git checkout main', 'git stash', 'git pull', 'git merge main', 'git tag v1.0.0'],
   ...['ls -la', 'ls src/*.ts', 'ls **/*.ts', 'cat README.md', 'cat package.json | jq .scripts', 'cat a.txt > c.txt'],
   ...['head -50 src/a.ts', 'sed -n 1,50p src/a.ts', "sed -i '' 's/a/b/' src/a.ts", 'grep -rn TODO src'],

@@ -520,6 +520,43 @@ describe('git switch and checkout -p that discard work', () => {
 });
 
 // -D is short for --delete --force, and git takes the two in any order, in one cluster or cut short.
+describe('git commands that move a branch off its commits (#458)', () => {
+  it.each([
+    'git checkout -B main HEAD~5',
+    'git checkout -B main',
+    'git checkout -Bmain HEAD~5',
+    'git checkout -qB main HEAD~5',
+    'git switch -C main HEAD~5',
+    'git switch -Cmain',
+    'git switch -qC main',
+    'git switch --force-create main HEAD~5',
+    'git switch --force-create=main',
+    'git update-ref refs/heads/main HEAD~5',
+    'git update-ref -d refs/heads/main',
+    'git checkout -qBperf',
+    'git worktree add -B main ../x HEAD~5',
+    'git -C . update-ref refs/heads/main HEAD~5',
+    'git --no-pager switch -C main HEAD~5',
+  ])('%s asks', (command) => {
+    expect(classifyCommand(command).danger).toBe('destructive or outward git command');
+  });
+
+  it.each([
+    'git checkout -b new',
+    'git checkout -b B',
+    'git checkout -bB',
+    'git checkout -qb new',
+    'git switch -c new',
+    'git switch -cC',
+    'git switch --create new',
+    'git worktree add -b new ../x',
+    'git switch -',
+    'git checkout main',
+  ])('%s does not', (command) => {
+    expect(classifyCommand(command).danger).toBeUndefined();
+  });
+});
+
 describe('git branch -D however it is written, and the forms that overwrite a branch (#316, #443)', () => {
   it.each([
     'git branch -D old',
