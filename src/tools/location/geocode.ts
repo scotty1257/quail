@@ -1,4 +1,5 @@
 import type { Config } from '../../config';
+import { surface } from '../../util/surface';
 import { getJson } from './http';
 
 /** A point on the map and how quail came to know it. */
@@ -56,9 +57,17 @@ export async function geocode(query: string, signal: AbortSignal, near?: Place):
 
 let cached: { at: number; key: string; place: Place } | undefined;
 
-/** The user's location: the configured one, else an approximate IP lookup. Cached for 10 minutes. */
+/** What the location tools answer on quail web while `location` isn't set. */
+const SERVER_SIDE =
+  "quail runs on a server, so it can't tell where the user is. Ask the user which town they mean, then name that town in the call. They can also set Weather location in Settings.";
+
+/**
+ * The user's location: the configured one, else an approximate IP lookup. Cached for 10 minutes. Quail web never looks
+ * its address up: that is the server's, and the town the server is in was given as the user's (#517).
+ */
 export async function currentPlace(c: Config, signal: AbortSignal): Promise<Place> {
   const key = c.location ?? '';
+  if (!key.trim() && surface() === 'web') throw new Error(SERVER_SIDE);
   if (cached && cached.key === key && Date.now() - cached.at < 600_000) return cached.place;
   let place: Place;
   if (key.trim()) place = { ...(await geocode(key, signal)), label: key.trim(), source: 'config' };
