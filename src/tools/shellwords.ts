@@ -69,6 +69,10 @@ export interface ShellLine {
   tooDeep: boolean;
   /** A zsh glob on the line could run code from its own text: `*(e:'rm x':)` (see QUALIFIER_CODE). */
   globRunsCode: boolean;
+  /** The line defines a function, which takes its name from any program (`cat() { … }`, `function cat { … }`). */
+  definesFunction: boolean;
+  /** The variables a `for`, `select`, `foreach` or `coproc` on the line sets, with any word read as one of them. */
+  loopVariables: string[];
   /** What rules and danger patterns are matched against: the whole line, then each command as written and as words. */
   texts: string[];
 }
@@ -100,6 +104,8 @@ export function parseShellLine(line: string): ShellLine {
       redirects: [...redirects, ...aware.found.redirects.filter((r) => !seen.has(JSON.stringify(r)))],
       feedsInput: literal.found.feedsInput || aware.found.feedsInput,
       globRunsCode: literal.found.globRunsCode || aware.found.globRunsCode,
+      definesFunction: literal.found.definesFunction || aware.found.definesFunction,
+      loopVariables: [...literal.found.loopVariables, ...aware.found.loopVariables],
     },
   });
 }
@@ -138,6 +144,8 @@ function readLine(line: string, literal: boolean): Reading {
     invocations: 0,
     feedsInput: false,
     globRunsCode: false,
+    definesFunction: false,
+    loopVariables: [],
     literal,
     diverged: false,
     inert: [],
@@ -157,8 +165,9 @@ function readLine(line: string, literal: boolean): Reading {
 function shellLine(line: string, { found, ...reading }: Reading): ShellLine {
   const texts = new Set([line.trim()]);
   for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
-  const { commands, redirects, feedsInput, globRunsCode } = found;
-  return { ...reading, commands, redirects, feedsInput, globRunsCode, texts: [...texts] };
+  const { commands, redirects, feedsInput, globRunsCode, definesFunction, loopVariables } = found;
+  const seen = { commands, redirects, feedsInput, globRunsCode, definesFunction, loopVariables };
+  return { ...reading, ...seen, texts: [...texts] };
 }
 
 // ── reading a line ──────────────────────────────────────────────────────────
@@ -172,6 +181,8 @@ interface Found {
   invocations: number;
   feedsInput: boolean;
   globRunsCode: boolean;
+  definesFunction: boolean;
+  loopVariables: string[];
   /** Take `#` and here-doc bodies as ordinary text (see parseShellLine). */
   literal: boolean;
   /** This reading met a comment or a here-doc, so it differs from the literal one. */
@@ -200,8 +211,10 @@ const BEFORE_COMMENT = new Set([...BLANKS, '\n', ';', '&', '|', '(', ')', '<', '
 /** Reserved words of control flow and grouping. The command after one still runs, so the reader skips them. */
 const KEYWORDS = new Set([
   ...['if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac'],
-  ...['select', 'function', 'coproc', '!', '{', '}'],
+  ...['select', 'foreach', 'function', 'coproc', '!', '{', '}'],
 ]);
+/** Reserved words whose next words name a variable the shell sets. */
+const SETS_VARIABLE = new Set(['for', 'select', 'foreach', 'coproc']);
 const GLOB = new Set(['*', '?', '[']);
 
 /**
@@ -215,6 +228,19 @@ const QUALIFIERS = /\(((?:[^'"\\()|]|\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"
  * and a command's name. With a `$` among them the qualifier itself could be hidden.
  */
 const QUALIFIER_CODE = /e(.).*\1|e[[{<]|\+\w|\$/s;
+
+/** The `()` of a function definition. bash allows a blank between them. */
+const EMPTY_PARENS = /\([ \t]*\)/y;
+
+/**
+ * A subscript or glob (`src/[id]`), a test (`[[ -d "$x" ]]`) and a group (`(a b)`) with no `#`, `<` or nested bracket
+ * in it, so nothing in or after it can change what a later `#` or `<<` means (see Reader.ambiguous).
+ */
+const PLAIN_GROUPS = [
+  /\[[\w.-]*\]/y,
+  /\[\[ (?:[^#<()'"`\\\n]|"[^"\\\n#<]*"|'[^'\n#<]*')* \]\](?=[\s;&|]|$)/y,
+  /\([^#<()[\]'"`\\]*\)(?=[\s;&|]|$)/y,
+];
 
 /** Builtins that take `NAME=(…)` as an array, as a plain assignment does. */
 const DECLARES = new Set(['declare', 'typeset', 'local', 'readonly', 'export']);
@@ -289,6 +315,8 @@ class Reader {
   private to = -1;
   /** Where the statement's first `]]` ends: zsh runs what follows it as a command (`if [[ -n x ]] cmd`). */
   private testEnd: number | undefined;
+  /** The statement follows a SETS_VARIABLE word. */
+  private setsVariable = false;
   /** The next word is the file of this redirection operator. */
   private redirectTarget: string | undefined;
   /** The statement being read has a word with an expansion in it. */
@@ -303,9 +331,11 @@ class Reader {
   /**
    * Something read so far could make a later `#` or `<<` mean something else to the shell than a comment or a here-doc:
    * a parenthesis (`[[ x =~ (#) ]]`, a zsh glob), a `[` in a word (`$[1<<2]`, `a[1<<2]=1`), or `&!`, which bash reads
-   * another way. runnableText then keeps the text.
+   * another way. runnableText then keeps the text. PLAIN_GROUPS are the brackets that can't.
    */
   private ambiguous = false;
+  /** Where the plain group being read ends. */
+  private plainEnd = 0;
 
   constructor(src: string, start: number, depth: number, found: Found, inSubstitution = false) {
     if (depth > MAX_DEPTH) throw new TooDeep();
@@ -340,8 +370,9 @@ class Reader {
       }
       if (c === '(' || c === ')') {
         this.markOpaque(); // a subshell, a function definition, a case pattern
-        this.ambiguous = true;
+        this.meetBracket();
         if (c === '(' && this.opensCodeQualifier()) this.found.globRunsCode = true;
+        if (c === '(' && this.opensFunction()) this.found.definesFunction = true;
         this.endStatement();
         if (c === '(' && s[this.i - 1] === '(') this.arithmetic ??= this.parens - 1;
         this.parens = Math.max(0, this.parens + (c === '(' ? 1 : -1));
@@ -389,15 +420,40 @@ class Reader {
     return this.i === 0 || BEFORE_COMMENT.has(this.src[this.i - 1]) || this.src.startsWith('&!', this.i - 2);
   }
 
+  /** Notes a bracket that could change what a later `#` or `<<` means, unless it is in a plain group. */
+  private meetBracket() {
+    if (this.i < this.plainEnd) return;
+    for (const group of PLAIN_GROUPS) {
+      group.lastIndex = this.i;
+      if (!group.test(this.src)) continue;
+      this.plainEnd = group.lastIndex;
+      return;
+    }
+    this.ambiguous = true;
+  }
+
   /** Whether the `(` here starts zsh glob qualifiers that could run code: attached to a word, and not `NAME=(…)`. */
   private opensCodeQualifier(): boolean {
     const before = this.src[this.i - 1];
     if (before !== ')' && this.to !== this.i) return false; // not right after a word or another group
-    // Written plainly: `\typeset a=(…)` is an ordinary command to zsh, and its argument a glob.
-    const declares = DECLARES.has(this.argv[0]) && this.src.startsWith(this.argv[0], this.from);
-    if (before === '=' && (declares || this.argv.every((word) => ASSIGNMENT.test(word)))) return false;
+    if (this.opensArray()) return false;
     QUALIFIERS.lastIndex = this.i;
     return QUALIFIER_CODE.test(QUALIFIERS.exec(this.src)?.[1] ?? '');
+  }
+
+  /** Whether the `(` here opens an array: `NAME=(…)` on its own, after other assignments or after `declare`. */
+  private opensArray(): boolean {
+    if (this.src[this.i - 1] !== '=') return false;
+    // Written plainly: `\typeset a=(…)` is an ordinary command to zsh, and its argument a glob.
+    const declares = DECLARES.has(this.argv[0]) && this.src.startsWith(this.argv[0], this.from);
+    return declares || this.argv.every((word) => ASSIGNMENT.test(word));
+  }
+
+  /** Whether the `(` here is the `()` after a function's name. zsh's `() { … }` has no name, so it renames nothing. */
+  private opensFunction(): boolean {
+    if (!this.argv.length || this.redirectTarget !== undefined || this.opensArray()) return false;
+    EMPTY_PARENS.lastIndex = this.i;
+    return EMPTY_PARENS.test(this.src);
   }
 
   /** Notes text the shell surely takes as a comment or a here-doc body, so runnableText can leave it out. */
@@ -490,6 +546,8 @@ class Reader {
     const commandPosition = this.argv.every((word) => ASSIGNMENT.test(word));
     if (commandPosition && !w.quoted && KEYWORDS.has(w.text)) {
       this.markOpaque();
+      if (w.text === 'function') this.found.definesFunction = true;
+      this.setsVariable = SETS_VARIABLE.has(w.text);
       return;
     }
     // A glob can pick the program, or expand into options when a file is named like `-rf` or `--pre=x`.
@@ -516,8 +574,11 @@ class Reader {
       // Read again as a script of its own, so where the shell sees no test this only adds commands.
       const afterTest = this.testEnd === undefined ? '' : this.src.slice(this.testEnd, this.to);
       if (afterTest.trim()) readScript(afterTest, this.depth + 1, this.found);
+      const values = this.argv.indexOf('in');
+      if (this.setsVariable) this.found.loopVariables.push(...this.argv.slice(0, values < 0 ? undefined : values));
     }
     this.testEnd = undefined;
+    this.setsVariable = false;
     this.argv = [];
     this.from = this.to = -1;
     this.redirectTarget = undefined;
@@ -558,7 +619,7 @@ class Reader {
       else {
         if (GLOB.has(c)) {
           // `[` on its own is the test command; in a word it can be a subscript or `$[…]`.
-          if (c === '[' && (w.text || !BLANKS.has(s[this.i + 1]))) this.ambiguous = true;
+          if (c === '[' && (w.text || !BLANKS.has(s[this.i + 1]))) this.meetBracket();
           w.globAtStart ||= w.text === '';
           w.glob = true;
         }

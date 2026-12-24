@@ -459,18 +459,23 @@ function onlyMentions(argv: string[]): boolean {
   return ONLY_MENTION.has(program) && isReadOnly(argv);
 }
 
+/** Builtins that store into a variable named by an argument, so they can set PATH (`echo b | read PATH`). */
+const STORING_BUILTINS = [
+  ...['read', 'getopts', 'print', 'vared', 'zparseopts', 'sysread', 'zstat', 'strftime', 'zformat', 'zregexparse'],
+  ...['mapfile', 'readarray'],
+];
+
 /**
  * Builtins after which a name may not run what it says: an alias (bash expands one defined on an earlier line once
  * `shopt -s expand_aliases` is on), a function from a sourced file, a hashed path, the shell's options, or PATH.
- * With one on the line, `echo rm -rf src` could be `rm -rf src`, so no word on it is set aside (#207).
+ * With one on the line, `echo rm -rf src` could be `rm -rf src`, so no word on it is set aside (#207). renamesPrograms
+ * is the narrower check that makes a line ask.
  */
 const RENAMES_PROGRAMS = new Set([
   ...['alias', 'unalias', 'hash', 'unhash', 'rehash', 'enable', 'disable', 'source', '.', 'autoload', 'zmodload'],
   ...['functions', 'unfunction', 'shopt', 'set', 'setopt', 'unsetopt', 'emulate', 'export', 'declare', 'typeset'],
   ...['local', 'readonly', 'integer', 'float', 'unset', 'let'],
-  // Builtins that store into a variable named by an argument, so they can set PATH (`echo b | read PATH`).
-  ...['read', 'getopts', 'print', 'vared', 'zparseopts', 'sysread', 'zstat', 'strftime', 'zformat', 'zregexparse'],
-  ...['mapfile', 'readarray'],
+  ...STORING_BUILTINS,
 ]);
 
 /** `NAME=value` before a program, or as a statement of its own (`PATH=/tmp/x; cat x`). */
@@ -773,22 +778,242 @@ export function classifyCommand(cmd: string, cwd?: string, o: DeleteOptions = {}
 
 /**
  * Why a line runs code quail can't read as commands, or undefined: commands nested past the reader's limit, a zsh glob
- * qualifier (`ls *(e:'rm x':)`), an alias defined on the line, or `source` given a command's output. Comments and
+ * qualifier (`ls *(e:'rm x':)`), or anything that changes what a name on the line runs (renamesPrograms). Comments and
  * here-doc bodies are left out (see runnableText): a script being written is full of text that looks like these.
  */
-function unseenCodeDanger(cmd: string, line: ShellLine): string | undefined {
+function unseenCodeDanger(cmd: string, line: ShellLine, root: string | undefined): string | undefined {
   if (line.tooDeep) return "nests commands too deeply for quail to read, so it can't tell what the line runs";
   const text = runnableText(cmd);
   const runs = text === cmd ? line : parseShellLine(text);
   if (runs.globRunsCode) return "runs code from a glob's qualifiers, so quail can't tell what it does";
-  for (const { argv } of runs.commands) {
-    const [program, ...args] = argv;
-    if (program === 'alias' && args.some((a) => a.includes('=')))
-      return "defines an alias, so quail can't tell what the line runs";
-    // The reader takes the `<(…)` or zsh's `=(…)` out of the words, so no file is left. A lone `.` may be zsh's `*(.)`.
-    const noFile = args[0] === '=' || (!args.length && runs.feedsInput);
-    if ((program === 'source' || program === '.') && noFile)
-      return "loads a command's output into the shell, so quail can't tell what the line runs";
+  const renames = renamesPrograms(runs, text, root);
+  if (renames) return `${renames}, which can change what a name runs, so quail can't tell what the line does`;
+}
+
+// ── what a name runs ────────────────────────────────────────────────────────
+
+/** The tables that say what a name runs: zsh's (`commands[cat]=/bin/rm`) and bash's. */
+const NAME_TABLE = /^(?:(?:dis_)?(?:commands|functions|aliases|galiases|saliases|builtins)|BASH_(?:CMDS|ALIASES))$/;
+
+/**
+ * Variables that decide what a name runs: where programs, functions and modules are found (in zsh `path` is PATH,
+ * `fpath` is FPATH), and what a shell runs before or beside its script.
+ */
+const NAME_VARIABLES = 'PATH|path|FPATH|fpath|MODULE_PATH|module_path|BASH_ENV|ZDOTDIR|PROMPT_COMMAND|PS[0-4]';
+const NAME_VARIABLE = new RegExp(`^(?:${NAME_VARIABLES})$`);
+
+/**
+ * One of them given a value by arithmetic, which can assign: in a subscript, a test or `((…))` (`x[PATH=1]=2`), or
+ * after another assignment (`let x=PATH=1`; `((x))` also runs the text `x` holds).
+ */
+const ARITHMETIC_SETS = new RegExp(
+  `(?:\\[[^\\]]*|\\(\\([^)]*|(?<![-\\w])\\w+\\s*=\\s*)(?<![\\w$])(?:${NAME_VARIABLES})\\s*[-+*/%&|^<>]*=(?![=~])`,
+);
+
+/** `NAME=value`, `NAME+=value` or `NAME[key]=value`. */
+const SETS = /^([A-Za-z_]\w*)(\[.*\])?(\+?)=(.*)$/s;
+
+/** A word that gives a variable's name through another variable (`export $x=bin`), so quail can't tell which it is. */
+const UNREAD_NAME = /^[^=]*[$`]/;
+
+/** A function bash takes from the environment (`BASH_FUNC_cat%%=…`; Apple's bash writes `__BASH_FUNC<cat>()`). */
+const EXPORTED_FUNCTION = /^(?:__)?BASH_FUNC/;
+
+/** Builtins that declare the variables named by their words, with or without a value. */
+const DECLARES = new Set(['export', 'readonly', 'declare', 'typeset', 'local', 'private', 'integer', 'float', 'let']);
+
+/** Builtins that store into a variable named by one of their words, or empty it. */
+const STORES = new Set([...STORING_BUILTINS, 'sysopen', 'zselect', 'wait', 'unset']);
+
+/** Options of `read` whose next word is a value and not a variable's name: `read -d "$sep"`. */
+const READ_VALUE = /^-\w*[diknNptu]$/;
+
+/** Commands that give the program after them an environment of its own, by words anywhere among their options. */
+const SETS_ENVIRONMENT = new Set(['env', 'arch', 'cross-env']);
+
+/**
+ * Folders only the owner's installers fill, so PATH may lead there: macOS's and Linux's own, Homebrew's and nix's.
+ * /System/Volumes/Data is the whole disk under another name.
+ */
+const SYSTEM_FOLDER = /^\/(?:usr|bin|sbin|opt|nix|Library|Applications|System(?!\/Volumes))(?:\/|$)/;
+
+/**
+ * A word with its leading `~` or `$HOME` written out, or undefined when it may not mean that: the statement has quotes
+ * that could keep it as typed (`'$HOME/x'` is a folder called `$HOME`), or the line names HOME to change it.
+ */
+function homeWritten(word: string, raw: string, text: string): string | undefined {
+  const start = /^(?:~|\$HOME|\$\{HOME\})(?=\/)/.exec(word)?.[0];
+  if (start === undefined) return word;
+  const quotes = start === '~' ? /['"\\]/ : /['\\]/;
+  if (quotes.test(raw) || /(?<!\$|\$\{)\bHOME\b/.test(text)) return;
+  return homedir() + word.slice(start.length);
+}
+
+/** Folders in the home folder that toolchains put their programs in, which ordinary lines add to PATH. */
+const TOOLCHAIN_FOLDER = new RegExp(
+  [
+    '^(?:bin|go/bin|\\.dotnet/tools|Library/pnpm)$',
+    '^\\.(?:cargo|local|bun|deno|volta|npm-global|yarn)/bin$',
+    '^(?:\\.(?:nvm|pyenv|rbenv|asdf|sdkman|rustup)|Library/(?:Python|Android/sdk))/.+',
+    '^(?:mini|ana)(?:conda|forge)3?/bin$',
+  ].join('|'),
+);
+
+/**
+ * Whether a folder is one the owner's installers fill, by real path: a system folder, or a toolchain's in the home
+ * folder. A command can write there unasked, and what it writes runs by name whenever the folder is on PATH already, so
+ * naming the folder on the line hides nothing more. Any other folder could have been filled for this line.
+ */
+function ownersFolder(folder: string | undefined, root: string | undefined): boolean {
+  if (!folder?.startsWith('/') || !PLAIN_OPERAND.test(folder) || folder.split('/').includes('..')) return false;
+  const real = realTarget(folder);
+  if (real === undefined || (root !== undefined && within(realRoot(root), real))) return false;
+  if (SYSTEM_FOLDER.test(real)) return true;
+  return root !== undefined && TOOLCHAIN_FOLDER.test(relative(realRoot(homedir()), real));
+}
+
+/** Whether a new PATH leads only to the owner's folders (ownersFolder) and what PATH held before. */
+function pathStaysTrusted(value: string, appends: boolean, raw: string, text: string, root?: string): boolean {
+  // `PATH+=x` grows the last folder's name; `PATH+=:x` adds a folder.
+  if (appends && !value.startsWith(':')) return false;
+  return (appends ? value.slice(1) : value).split(':').every((entry) => {
+    if (entry === '$PATH' || entry === '${PATH}') return !/['\\]/.test(raw);
+    return ownersFolder(homeWritten(entry, raw, text), root);
+  });
+}
+
+/**
+ * The scripts a toolchain writes to put itself on PATH, which developers load on every line that uses it: a Python
+ * environment's `bin/activate` in the project, and cargo's and nvm's in the home folder. A line that names an
+ * `activate` twice may be writing it.
+ */
+function loadsToolchain(args: string[], raw: string, text: string, root?: string): boolean {
+  const file = args.length === 1 ? homeWritten(args[0], raw, text) : undefined;
+  if (!file || !PLAIN_OPERAND.test(file) || file.split('/').includes('..')) return false;
+  if (['.cargo/env', '.nvm/nvm.sh'].some((name) => file === join(homedir(), name))) return true;
+  if (!file.endsWith('/bin/activate') || text.split('activate').length !== 2) return false;
+  const inProject = !file.startsWith('/') || (root !== undefined && within(resolve(root), file));
+  return inProject || ownersFolder(dirname(file), root);
+}
+
+/** What a word that sets a variable does to the names on the line, or undefined when it does nothing to them. */
+function setsNames(word: string, raw: string, text: string, root?: string): string | undefined {
+  if (EXPORTED_FUNCTION.test(word)) return 'hands a function to the program it runs';
+  const [, name, key, plus, value] = SETS.exec(word) ?? [];
+  if (name === undefined) return;
+  // `commands="a b"` is an ordinary variable; the tables are changed by a key or an array.
+  if (NAME_TABLE.test(name)) return key || !value ? `sets ${name}` : undefined;
+  if (name === 'PATH' && !key && pathStaysTrusted(value, plus === '+', raw, text, root)) return;
+  if (NAME_VARIABLE.test(name)) return `sets ${name}`;
+}
+
+const UNNAMED = "sets a variable quail can't name";
+
+/** What `export`, `declare` and their kind do to the names on the line by a word that isn't a plain `NAME=value`. */
+function declareNames([program, ...args]: string[]): string | undefined {
+  const option = (letters: RegExp) => args.some((a) => /^-\w/.test(a) && letters.test(a));
+  if (args.some((a) => UNREAD_NAME.test(a))) return UNNAMED;
+  // `declare -n p=PATH` makes p another name for PATH. (`export -n` only stops exporting.)
+  if (program !== 'export' && option(/n/)) return 'makes a variable stand for another';
+  // zsh's `typeset -L3 PATH` cuts it to three characters, and -R, -Z, -l and -u change it too.
+  const name = args.find((a) => NAME_VARIABLE.test(a));
+  if (name && option(/[LRZlu]/)) return `sets ${name}`;
+}
+
+/** The variable `printf -v NAME` or zsh's `print -v NAME` stores its output in, or undefined when it only prints. */
+function printsInto([program, ...args]: string[]): string | undefined {
+  if (program !== 'print' && !setsVariable([program, ...args])) return;
+  const at = args.findIndex((a) => /^-[A-Za-z]*v/.test(a));
+  return at < 0 ? undefined : args[at].replace(/^-[A-Za-z]*?v/, '') || args[at + 1];
+}
+
+/** What a builtin that stores into variables named by its words (STORES) does to the names on the line. */
+function storesNames([program, ...args]: string[]): string | undefined {
+  const printed = printsInto([program, ...args]);
+  const array = program === 'set' && args.some((a) => /^[-+][A-Za-z]*A/.test(a)); // zsh's `set -A NAME VALUES…`
+  if (printed === undefined && (program === 'print' || (!STORES.has(program) && !array))) return;
+  const words = printed === undefined ? args : [printed];
+  const isValue = (i: number) => program === 'read' && READ_VALUE.test(args[i - 1] ?? '');
+  if (words.some((word, i) => /[$`]/.test(word) && !isValue(i))) return UNNAMED;
+  for (const word of words) {
+    // `-rPATH`, `a:=path`, `PATH?prompt`, `commands[cat]`
+    const name = word.replace(/^[-+][A-Za-z]*?(?=PATH|path|[A-Z]+_|commands)|^.*=|[?[].*$/gs, '');
+    if (NAME_VARIABLE.test(name) || NAME_TABLE.test(name)) return `sets ${name}`;
+  }
+}
+
+/** Whether a command is a shell that first runs a file HOME or ENV leads to: zsh always, another one with -i or -l. */
+const readsStartupFile = ([program, ...args]: string[]) =>
+  program === 'zsh' ||
+  (/^(?:sh|bash|dash|ksh)$/.test(program) && args.some((a) => /^-(?:[a-zA-Z]*[il]|-login$)/.test(a)));
+
+/** What a builtin does to the names on the line, by its words: `hash -p FILE NAME`, `alias a=b`, `source FILE`. */
+function builtinRenames({ argv, raw }: Command, line: ShellLine, text: string, root?: string): string | undefined {
+  const [program, ...args] = argv;
+  const defines = args.some((a) => /[=$`]/.test(a));
+  const option = (letter: string) => args.some((a) => /^-[A-Za-z]/.test(a) && a.includes(letter));
+  switch (program) {
+    case 'hash':
+      return defines || option('p') ? 'uses hash' : undefined;
+    case 'alias':
+      return defines ? 'defines an alias' : undefined;
+    case 'enable':
+      return option('f') ? 'uses enable -f' : undefined;
+    case 'functions':
+      return option('c') ? 'copies a function' : undefined;
+    case 'autoload':
+      return args.some((a) => /[/$`]/.test(a)) ? 'loads a function from a file' : undefined;
+    case 'zmodload':
+      // zsh/files brings its own rm under other names (`zf_rm`).
+      return args.some((a) => !a.startsWith('-') && !/^zsh\/(?!files$)\w+(?:\/\w+)*$|^[bcfp]:\w+$/.test(a))
+        ? 'loads a zsh module'
+        : undefined;
+    case 'source':
+    case '.':
+      // With no file it is `source <(…)`, whose words the reader takes out, or the `.` in zsh's `*(.)`.
+      if (!args.length) return line.feedsInput ? "loads a command's output into the shell" : undefined;
+      return loadsToolchain(args, raw, text, root) ? undefined : 'loads a file into the shell';
+    case 'set':
+    case 'bash':
+    case 'sh': {
+      const options = args.slice(0, args.findIndex((a) => !/^[-+]/.test(a)) >>> 0);
+      if (options.some((a) => /^--(?:rcfile|init-file)/.test(a))) return 'loads a file into the shell';
+      // bash then takes `PATH=x` anywhere in a command as an assignment.
+      const keyword = options.some((a) => /^-[A-Za-z]*k/.test(a)) || (program === 'set' && args.includes('keyword'));
+      return keyword ? 'uses set -k' : undefined;
+    }
+    case 'env': // on its own, or in the string -S splits
+      return (wrappedCommand(argv)?.own ?? args).some((a) => /(?:^|\s|S)-\w*P/.test(a)) ? 'uses env -P' : undefined;
+  }
+}
+
+/**
+ * What on a line can make a name run another program than it says (#210), or undefined. `hash -p /bin/rm cat; cat -rf
+ * src` runs rm with no dangerous word on it, so such a line asks whatever else is there. Each check names the forms
+ * that rename: `hash node`, `alias` alone, `export NODE_ENV=x` and a PATH of the owner's own folders do not.
+ * `text` is the line without the parts the shell doesn't run (runnableText).
+ */
+function renamesPrograms(line: ShellLine, text: string, root: string | undefined): string | undefined {
+  if (line.definesFunction) return 'defines a function';
+  const loop = line.loopVariables.find((name) => NAME_VARIABLE.test(name));
+  if (loop) return `sets ${loop}`;
+  // `exec {PATH}>file` stores the file's descriptor in PATH.
+  if (line.redirects.some(({ fd }) => NAME_VARIABLE.test(fd?.replace(/[{}]/g, '') ?? ''))) return 'sets PATH';
+  if (ARITHMETIC_SETS.test(text)) return 'sets PATH';
+  const startsShell = line.commands.some(({ argv }) => readsStartupFile(argv));
+  for (const command of line.commands) {
+    const { argv, raw } = command;
+    const declares = DECLARES.has(argv[0]);
+    const program = argv.findIndex((word) => !SETS.test(word) && !EXPORTED_FUNCTION.test(word));
+    const setting = declares || SETS_ENVIRONMENT.has(argv[0]) ? argv.slice(1) : argv.slice(0, program >>> 0);
+    for (const word of setting) {
+      const sets = setsNames(word, raw, text, root);
+      if (sets) return sets;
+      if (startsShell && /^(?:HOME|ENV)=/.test(word)) return `sets ${word.split('=')[0]}`;
+    }
+    const renames =
+      (declares ? declareNames(argv) : undefined) ?? storesNames(argv) ?? builtinRenames(command, line, text, root);
+    if (renames) return renames;
   }
 }
 
@@ -1108,7 +1333,7 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     // opaqueOther, not opaque: a quiet redirect (`2>&1`) hides nothing, so the word `eval` or `cd` in `npm run eval 2>&1`
     // is only a word (#271).
     (line.opaqueOther ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined) ??
-    unseenCodeDanger(cmd, line);
+    unseenCodeDanger(cmd, line, root);
   if (danger) return { safe: false, danger };
   // Every stage must only read, and the line may join them with `|` alone. A redirection only counts against the
   // line when it isn't one of the quiet forms (opaqueOther is false for `2>&1` and `>/dev/null`).

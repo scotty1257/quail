@@ -174,22 +174,25 @@ describe('the session hub', () => {
 
   // quail web and the desktop app hold their conversations here, so this covers both: the hub's run_command is judged
   // by the terminal's own classifier (src/tools/classify.ts), whichever shell $SHELL is.
-  it('auto mode through the hub asks before a command hidden behind zsh syntax, and not before an ordinary one', async () => {
+  it.each([
+    ['hidden behind zsh syntax', 'true &!find a.txt -delete', 'recursive/forced delete'],
+    ['whose name runs another program', 'hash -p /bin/rm cat; cat a.txt', expect.stringContaining('uses hash')],
+  ])('auto mode through the hub asks before a command %s, and not before an ordinary one', async (_, line, reason) => {
     await hub.closeAll();
     hub = new SessionHub({ config: { ...testConfig(), autoApprove: true }, roots: [root] });
     const cwd = projectDir();
     writeFileSync(join(cwd, 'a.txt'), 'v1\n');
-    const command = (line: string) => ({
-      tool_calls: [{ function: { name: 'run_command', arguments: { command: line } } }],
+    const command = (text: string) => ({
+      tool_calls: [{ function: { name: 'run_command', arguments: { command: text } } }],
     });
-    fake.script = [command('echo one > b.txt'), command('true &!find a.txt -delete'), { content: 'done' }];
+    fake.script = [command('echo one > b.txt'), command(line), { content: 'done' }];
     const a = client();
     const opened = await a.result('session.open', { cwd, mode: 'code' });
     expect(opened.auto).toBe(true);
     const sessionId = opened.sessionId as string;
     await a.result('turn.submit', { sessionId, text: 'tidy up' });
     const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
-    expect(asked).toMatchObject({ command: 'true &!find a.txt -delete', reason: 'recursive/forced delete' });
+    expect(asked).toMatchObject({ command: line, reason });
     expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('one\n');
     await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
     await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');

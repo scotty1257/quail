@@ -117,7 +117,12 @@ describe('runnableText', () => {
     ['cat <<A <<B\n1\nA\n2\nB\nls', 'cat <<A <<B\nA\nB\nls'],
     // Not closed, or the shell may read the << or the # as something else: the text stays.
     ['cat <<EOF\nf() {}', 'cat <<EOF\nf() {}'],
-    ['(ls) # f()', '(ls) # f()'],
+    ['((1 <<B ))\nf()\nB', '((1 <<B ))\nf()\nB'],
+    ['[[ x =~ (#) ]] # f()', '[[ x =~ (#) ]] # f()'],
+    ['[[ "a ]]" <<B ]]\nf()\nB', '[[ "a ]]" <<B ]]\nf()\nB'],
+    // A plain test, group or subscript can't do that.
+    ['(ls) # f()', '(ls) '],
+    ['x=(a b); [[ -d "$x" ]] || cat > [id]/a <<B\nf()\nB', 'x=(a b); [[ -d "$x" ]] || cat > [id]/a <<B\nB'],
     ['a[1 <<B ]=1\nf()\nB', 'a[1 <<B ]=1\nf()\nB'],
     ['a &!# f()', 'a &!# f()'],
     ["echo '# f()'", "echo '# f()'"],
