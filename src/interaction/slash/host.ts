@@ -37,7 +37,7 @@ export interface ModelChoices {
 export interface CommandHost {
   /** The session as it is when the command runs. */
   session(): Session;
-  /** Whether a turn is running. */
+  /** Whether a turn, or a command that holds the conversation, is running now, however long ago this one was typed. */
   busy(): boolean;
   /** Every command for /help: the built-ins, then custom commands and skills that don't shadow one. */
   commands(): [string, string][];
@@ -120,8 +120,9 @@ export interface CommandHost {
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
   /**
-   * Mark the front end busy while `run` works (/compact, /rewind putting files back), and pick up queued messages
-   * after. The signal is aborted when the owner stops it (Esc in the terminal, Stop on a page), as a turn's is.
+   * Mark the front end busy while `run` works (/compact, /rewind putting files back), and pick up the messages queued
+   * meanwhile after it; one a stopped turn left waiting on a page still waits for the owner. The signal is aborted when
+   * the owner stops it (Esc in the terminal, Stop on a page), as a turn's is; putting files back does not listen to it.
    */
   working<T>(phase: 'compacting' | 'rewinding', run: (signal: AbortSignal) => Promise<T>): Promise<T>;
   /** Quit (/exit). */
@@ -158,7 +159,7 @@ export type CommandHandler = (ctx: CommandContext) => void | Promise<void>;
 export function stillIdle(ctx: CommandContext): boolean {
   if (!ctx.host.busy()) return true;
   ctx.host.notice(
-    `quail started working while ${ctx.cmd} was open, so nothing was changed. Run ${ctx.cmd} again when it is done.`,
+    `quail started working before ${ctx.cmd} could finish, so nothing was changed. Run ${ctx.cmd} again when quail is done.`,
     'warn',
   );
   return false;

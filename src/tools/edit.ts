@@ -245,6 +245,8 @@ export interface UndoEntry {
   path: string;
   before: Buffer | null;
   after: Buffer;
+  /** Counts up with every change quail makes, so one that goes back on the stack goes in its old place. */
+  order: number;
 }
 
 /**
@@ -282,8 +284,18 @@ export function renameConversation(from: string, to: string): void {
   }
 }
 
-/** Keep `change` for a later /undo in its conversation: a new one, or one that could not be undone yet. */
-const remember = (change: UndoEntry) => undoStack(change.conversation).push(change);
+/** Changes quail has made so far, in every conversation. */
+let changesMade = 0;
+
+/**
+ * Keep `change` for a later /undo in its conversation: a new one, or one that could not be undone yet. A turn may have
+ * made changes since the latter was taken off; they are newer, so they stay above it and are undone first.
+ */
+function remember(change: UndoEntry): void {
+  const stack = undoStack(change.conversation);
+  const newer = stack.findIndex((entry) => entry.order > change.order);
+  stack.splice(newer === -1 ? stack.length : newer, 0, change);
+}
 
 /** An edit_file change that was made: its strings, and new_string as it went in the file (Match.written). */
 type MadeEdit = { old_string: string; new_string: string; written: string };
@@ -397,7 +409,7 @@ export async function undoOverwrite(c: UndoConflict): Promise<UndoResult> {
   return writeBack(last);
 }
 
-/** Put back a change undoLast took off the stack and nobody undid, so the next /undo asks about it again. */
+/** Put back a change undoLast took off the stack and nobody undid, so /undo asks about it again. */
 export function keepForUndo(c: UndoConflict): void {
   remember(c.change);
 }
@@ -435,7 +447,7 @@ async function commit(ctx: ToolContext, abs: string, path: string, before: Buffe
   } catch (e) {
     return { failed: writeFailure(path, e) };
   }
-  remember({ conversation: ctx.conversation ?? '', path: abs, before, after });
+  remember({ conversation: ctx.conversation ?? '', path: abs, before, after, order: ++changesMade });
   return { note: written.exists ? '' : hardLinkNote(path, written.otherNames) };
 }
 
@@ -464,7 +476,7 @@ export async function writeOwnerFile(
   if (before !== null && !o.overwrite) return { exists: true };
   if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
   if ((await writeAtomic(abs, data, before === null && !o.overwrite)).exists) return { exists: true };
-  remember({ conversation, path: abs, before, after: data });
+  remember({ conversation, path: abs, before, after: data, order: ++changesMade });
   return { created: before === null };
 }
 

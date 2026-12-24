@@ -94,10 +94,13 @@ export const noticeTone = (ev: { tone?: NoticeTone }): Tone => ev.tone ?? 'warn'
 /** Elapsed seconds as `42s` or `3m 05s`. */
 export const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
 
-/** The key that stops what is running. Putting files back can't be left halfway, so it has none. */
+/** Whether a key stops what is running: putting files back can't be left halfway. */
+export const canStop = (phase: Phase): boolean => phase !== 'rewinding';
+
+/** The key that stops what is running, when there is one. */
 function stopKey(phase: Phase): string {
   if (phase === 'remembering') return 'ctrl+c to skip';
-  return phase === 'rewinding' ? '' : 'esc to interrupt';
+  return canStop(phase) ? 'esc to interrupt' : '';
 }
 
 /** The detail after the spinner: time so far, tokens produced, tools run, and how to stop. */

@@ -73,6 +73,8 @@ export interface SlashContext {
   toggleAuto: () => void;
   setPlanMode: (on: boolean) => void;
   rerender: () => void;
+  /** What quail was doing when the command was typed. */
+  phase: Phase;
   setBusy: (busy: boolean) => void;
   setPhase: (phase: Phase) => void;
   /** What Esc and ctrl+c abort while busy: a turn's controller, or one a command that is working (/compact) sets. */

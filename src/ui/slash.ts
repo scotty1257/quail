@@ -18,6 +18,7 @@ import { renderDiff } from './diffview';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
+import { canStop } from './turn';
 
 export {
   type EditPrompt,
@@ -53,7 +54,8 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     session: () => session,
-    busy: () => h.busy,
+    // `h` is the App as it was when the command was typed; what runs now has set the controller Esc aborts.
+    busy: () => h.busy || h.abortRef.current !== null,
     commands: () => h.commands,
     say: (md) => h.md(md),
     notice: (text, tone) => h.notice(text, tone),
@@ -269,7 +271,8 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
 
   const command = findCommand(cmd);
   if (busy && command?.waitsForIdle) {
-    notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
+    const how = canStop(host.phase) ? ' — press esc to interrupt first' : '';
+    notice(`${cmd} has to wait until quail is done${how}`, 'warn');
     return;
   }
   if (!command) {

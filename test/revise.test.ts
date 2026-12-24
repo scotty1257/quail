@@ -17,6 +17,9 @@ import type { CommandHost } from '../src/interaction/slash/host';
 import * as store from '../src/store/db';
 import { FakeOllama, held } from './fake-ollama';
 
+/** A front end's `working` with nothing else to hold back: it only runs the work. */
+const working: CommandHost['working'] = (_phase, run) => run(new AbortController().signal);
+
 const user = (content: string): StoredMessage => ({ role: 'user', kind: 'owner', content });
 const harness = (content: string): StoredMessage => ({ role: 'user', kind: 'harness', content });
 const shellRun = (content: string): StoredMessage => ({ role: 'user', kind: 'shell', content });
@@ -477,6 +480,7 @@ describe('cutting a session', { timeout: 20_000 }, () => {
         busy: () => false,
         notice: () => {},
         resetTranscript: async () => {},
+        working,
         submit: async (text: string) => {
           resent = text;
         },
@@ -648,6 +652,7 @@ describe('cutting a session', { timeout: 20_000 }, () => {
           pick: async () => undefined,
           confirm: async () => undefined,
           resetTranscript: async () => {},
+          working,
           refresh: () => {},
           submit: async () => {},
           ...over,
@@ -722,6 +727,7 @@ describe('cutting a session', { timeout: 20_000 }, () => {
           pick: async () => undefined,
           confirm: async () => undefined,
           resetTranscript: async () => {},
+          working,
           refresh: () => {},
           submit: async () => {},
           ...over,

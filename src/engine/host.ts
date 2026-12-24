@@ -137,8 +137,9 @@ interface Live {
   turn?: RunningTurn;
   /**
    * Commands that are changing the conversation right now (/compact while its summary is written, /rewind while the
-   * files go back): the controller Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
-   * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
+   * files go back): the controller Stop aborts, what the command is doing, and a promise that settles when it has
+   * ended. Like a running turn they hold the conversation: a message waits or is refused, and nothing else may cut or
+   * rewrite it.
    */
   working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void> }>;
   /** What to say of each copy a client was asked to make, by its id, until the client says its clipboard took it. */
@@ -950,7 +951,12 @@ export class SessionHost {
     this.contextChanged(live);
     if (outcome.ok) return ok<'session.revise'>({ action: outcome.action, turn: outcome.turn, later: outcome.later });
     // The engine's sentence names the terminal's key; a page has a Stop button.
-    if (outcome.reason === 'busy') return busy('quail is still working. Stop it, then try again.');
+    if (outcome.reason === 'busy')
+      return busy(
+        filesGoingBack(live)
+          ? 'quail is putting the files back. Wait for it to finish, then try again.'
+          : 'quail is still working. Stop it, then try again.',
+      );
     return failure(REFUSAL_CODES[outcome.reason], outcome.message);
   }
 
@@ -1424,6 +1430,10 @@ const PHASES: Record<WorkingPhase, { command: string; doing: string; done: strin
   rewinding: { command: '/rewind', doing: 'putting the files back', done: 'put the files back' },
 };
 
+/** Whether what holds the conversation is putting files back, which can't be left halfway: Stop does not end it. */
+const filesGoingBack = (live: Live): boolean =>
+  live.turn === undefined && [...live.working.values()].some((w) => w.phase === 'rewinding');
+
 /**
  * Why `cmd` was refused for running into a turn or a command that holds the conversation. With no turn running,
  * "Stop the turn first" would point at nothing: name what is running instead.
@@ -1432,7 +1442,7 @@ function mustWait(live: Live, cmd: string): string {
   const running = [...live.working.values()][0];
   if (live.turn || !running) return `${cmd} has to wait until quail is done. Stop the turn first.`;
   const { command, doing, done } = PHASES[running.phase];
-  const wait = 'Wait for it to finish, or press Stop.';
+  const wait = filesGoingBack(live) ? 'Wait for it to finish.' : 'Wait for it to finish, or press Stop.';
   if (cmd === command) return `quail is already ${doing}. ${wait}`;
   return `${cmd} has to wait until quail has ${done}. ${wait}`;
 }

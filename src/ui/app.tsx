@@ -44,7 +44,7 @@ import { type EditPrompt, helpList, type Picker, runSlash, type SlashHost } from
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
-import { TurnStatus, TurnView, useTurn } from './turn';
+import { canStop, TurnStatus, TurnView, useTurn } from './turn';
 import { chromeLayout, transcriptKey } from './viewport';
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
@@ -343,6 +343,7 @@ export function App({
     toggleAuto,
     setPlanMode,
     rerender,
+    phase,
     setBusy,
     setPhase,
     abortRef,
@@ -666,7 +667,7 @@ export function App({
               borderColor={busy ? pulse(frame) : undefined}
               placeholder={
                 busy
-                  ? 'Type to queue a follow-up… (esc to interrupt)'
+                  ? `Type to queue a follow-up…${canStop(phase) ? ' (esc to interrupt)' : ''}`
                   : session.planMode
                     ? 'Describe the change — quail will investigate and propose a plan'
                     : session.mode === 'code'

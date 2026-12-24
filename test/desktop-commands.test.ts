@@ -159,7 +159,7 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     expect(read('a.txt')).toBe('v2');
     expect(controllers('transcript.reset')).toEqual([]);
     expect(notices().at(-1)).toBe(
-      'quail started working while /rewind was open, so nothing was changed. Run /rewind again when it is done.',
+      'quail started working before /rewind could finish, so nothing was changed. Run /rewind again when quail is done.',
     );
 
     await turnsEnded(2);
@@ -199,7 +199,7 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     await rewind.done;
     expect(read('a.txt')).toBe('mine');
     expect(controllers('transcript.reset')).toEqual([]);
-    expect(notices().at(-1)).toMatch(/^quail started working while \/rewind was open/);
+    expect(notices().at(-1)).toMatch(/^quail started working before \/rewind could finish/);
   });
 
   it('a message sent while /rewind puts the files back waits for it, and then runs on the shorter conversation', async () => {
@@ -234,7 +234,7 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     await del.answer('yes');
     await del.done;
     expect(controllers('transcript.reset')).toEqual([]);
-    expect(notices().at(-1)).toMatch(/^quail started working while \/delete was open/);
+    expect(notices().at(-1)).toMatch(/^quail started working before \/delete could finish/);
   });
 
   it('/undo leaves the file alone, and asks about the same change the next time', async () => {
@@ -249,7 +249,7 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     await undo.answer('overwrite');
     await undo.done;
     expect(read('a.txt')).toBe('mine');
-    expect(notices().at(-1)).toMatch(/^quail started working while \/undo was open/);
+    expect(notices().at(-1)).toMatch(/^quail started working before \/undo could finish/);
 
     await turnsEnded(2);
     const again = await ask(sessionId, '/undo');
@@ -257,6 +257,97 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     await again.answer('overwrite');
     await again.done;
     expect(read('a.txt')).toBe('v1');
+  });
+
+  it('/undo asks about the same change again after the conversation was cut, never about the one before it', async () => {
+    const { cwd, sessionId, read } = await openProject();
+    fake.script = [...editing('b.txt', 'bee', 'wasp'), ...editing('a.txt', 'v1', 'v2'), { content: 'Fine.' }];
+    for (const [i, text] of ['change b', 'change a', 'thanks'].entries()) {
+      await call('turn.submit', { sessionId, text });
+      await turnsEnded(i + 1);
+    }
+    writeFileSync(join(cwd, 'a.txt'), 'mine\n');
+    const undo = await ask(sessionId, '/undo');
+    await call('session.revise', { sessionId, action: 'delete', turn: 3 });
+    await undo.answer('overwrite');
+    await undo.done;
+    expect(notices().at(-1)).toMatch(/so nothing was changed\. Run \/undo again\.$/);
+
+    const again = await ask(sessionId, '/undo');
+    expect(again.asked.title).toContain("a.txt changed after quail's edit");
+    await again.answer('cancel');
+    await again.done;
+    expect([read('a.txt'), read('b.txt')]).toEqual(['mine', 'wasp']);
+  });
+
+  it('/undo puts a change it could not undo back under the ones made since', async () => {
+    const { cwd, sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    writeFileSync(join(cwd, 'a.txt'), 'mine\n');
+    const undo = await ask(sessionId, '/undo');
+    fake.script = editing('a.txt', 'mine', 'v3');
+    await call('turn.submit', { sessionId, text: 'second change' });
+    await turnsEnded(2);
+    await undo.answer('overwrite');
+    await undo.done;
+    expect(read('a.txt')).toBe('v3');
+
+    await call('command.invoke', { sessionId, line: '/undo' });
+    expect(read('a.txt')).toBe('mine');
+    const again = await ask(sessionId, '/undo');
+    expect(again.asked.title).toContain("a.txt changed after quail's edit");
+    await again.answer('overwrite');
+    await again.done;
+    expect(read('a.txt')).toBe('v1');
+  });
+
+  it.each(['/rewind', '/compact'])('%s does not send a message that Stop left waiting', async (line) => {
+    const { sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    await turnUnderWay(sessionId, 'second');
+    await call('turn.submit', { sessionId, text: 'left waiting', queue: true });
+    await call('turn.interrupt', { sessionId });
+    await turnsEnded(2);
+    fake.responder = undefined;
+    fake.script = [
+      { content: '{"task":"t","constraints":[],"decisions":[],"files":[],"progress":"p"}' },
+      { content: 'Should not be asked.' },
+    ];
+
+    if (line === '/rewind') {
+      const rewind = await ask(sessionId, line);
+      await rewind.answer(rewind.asked.items.at(-1)!.value);
+      await rewind.done;
+      expect(read('a.txt')).toBe('v1');
+    } else await call('command.invoke', { sessionId, line });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(controllers('turn.started').map((t) => t.input)).toEqual(['first change', 'second']);
+    expect(controllers('queue.updated').at(-1)?.items).toEqual(['left waiting']);
+  });
+
+  it('says to wait while the files go back, since Stop does not stop that', async () => {
+    const { sessionId } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    const rewind = await ask(sessionId, '/rewind');
+    await rewind.answer(rewind.asked.items[0].value);
+    await waitFor(() => controllers('status.changed').at(-1)?.busy, '/rewind to hold the conversation');
+    const refusals = await Promise.all([
+      call('command.invoke', { sessionId, line: '/clear' }),
+      call('command.invoke', { sessionId, line: '/rewind' }),
+      call('session.revise', { sessionId, action: 'retry' }),
+    ]);
+    await rewind.done;
+    expect(refusals.map((r) => (r.ok ? '' : r.error.message))).toEqual([
+      '/clear has to wait until quail has put the files back. Wait for it to finish.',
+      'quail is already putting the files back. Wait for it to finish.',
+      'quail is putting the files back. Wait for it to finish, then try again.',
+    ]);
   });
 
   it('/model keeps the model the running turn is on, picked from the list or typed', async () => {
@@ -279,7 +370,7 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     await picked.answer(picked.asked.items.find((i) => i.value === 'big')!.value);
     await picked.done;
     expect(await snapshot()).toMatchObject({ result: { model: 'small' } });
-    expect(notices().at(-1)).toMatch(/^quail started working while \/model was open/);
+    expect(notices().at(-1)).toMatch(/^quail started working before \/model could finish/);
     listed();
     await typed;
     expect(await snapshot()).toMatchObject({ result: { model: 'small' } });

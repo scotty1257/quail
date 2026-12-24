@@ -54,7 +54,7 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   const shown = relative(s.cwd, conflict.path);
   const path = shown.startsWith('..') || isAbsolute(shown) ? tildify(conflict.path) : shown;
   const stillSame = sameConversation(ctx);
-  const { lineage } = s.conversation.view;
+  const { conversation } = s;
   const choice = await host.confirm({
     title: `${path} changed after quail's edit, so /undo would overwrite those changes`,
     patch: conflictPatch({ ...conflict, path }),
@@ -66,8 +66,9 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   if (choice !== 'overwrite')
     return notice(`Left ${path} as it is. /undo again goes on to the change before it, if there is one.`, 'info');
   if (!stillSame()) {
-    // The next /undo asks again, unless a /clear put the change away with the conversation it belongs to.
-    if (s.conversation.view.lineage === lineage) s.history.keepForUndo(conflict);
+    // The next /undo asks again, unless a /clear put the change away with the conversation it belongs to. A cut or a
+    // summary leaves the same Conversation, whose changes to files are all still there to undo.
+    if (s.conversation === conversation) s.history.keepForUndo(conflict);
     return;
   }
   try {

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -6,15 +6,30 @@ import { render } from 'ink';
 import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
+import { LET_GO_MS } from '../src/interaction/heldkey';
+import type * as ModelList from '../src/interaction/modellist';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
 
 /*
  * Slash commands in the running terminal app, for what the page has to match (test/desktop-commands.test.ts): what a
- * stopped turn leaves behind, and what can be typed while an approval waits.
+ * stopped turn leaves behind, what can be typed while an approval waits, and what a choice made mid-turn does.
  */
 const fake = new FakeOllama();
+
+/** What /model's list waits for before it is read: nothing, unless a test holds it back as a slow catalogue would. */
+const list = vi.hoisted(() => ({ held: Promise.resolve() as Promise<void> }));
+vi.mock('../src/interaction/modellist', async (original) => {
+  const real = await original<typeof ModelList>();
+  return {
+    ...real,
+    listModelChoices: async (...args: Parameters<typeof real.listModelChoices>) => {
+      await list.held;
+      return real.listModelChoices(...args);
+    },
+  };
+});
 
 beforeAll(async () => {
   const data = mkdtempSync(join(tmpdir(), 'quail-app-commands-'));
@@ -31,7 +46,9 @@ beforeEach(async () => {
   fake.reset();
 });
 
+const ESC = '\x1b';
 const CTRL_C = '\x03';
+const DOWN = '\x1b[B';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(check: () => boolean, what: string, ms = 10_000) {
   const end = Date.now() + ms;
@@ -61,12 +78,14 @@ async function app() {
     ...structuredClone(DEFAULTS),
     host: fake.host,
     grounding: 'off',
-    checkpoints: false,
+    checkpoints: true,
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
     local: { ...DEFAULTS.local, start: false, port: 9 },
     memory: { ...DEFAULTS.memory, capture: 'off' },
     models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
   };
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-commands-cwd-'));
+  writeFileSync(join(cwd, 'a.txt'), 'v1\n');
   const session = createSession({ config, mode: 'code', cwd, model: 'small' });
   const ink = render(createElement(App, { session, version: 'test', fullscreen: true }), {
     stdin,
@@ -87,7 +106,32 @@ async function app() {
   };
   await until(() => plain().includes('›'), 'the prompt');
   await wait(200);
-  return { session, plain, send, type, stop: () => ink.unmount() };
+  const read = (file: string) => readFileSync(join(cwd, file), 'utf8').trim();
+  return { session, plain, read, send, type, stop: () => ink.unmount() };
+}
+
+type RunningApp = Awaited<ReturnType<typeof app>>;
+
+/** Something the app waits for, and the way to let it come. */
+function held() {
+  let go = () => {};
+  const until = new Promise<void>((r) => {
+    go = r;
+  });
+  return { until, go: () => go() };
+}
+
+/** A turn that changed a.txt from v1 to v2, so there is something to rewind. */
+async function edited(a: RunningApp) {
+  a.session.auto = true;
+  const calls = [
+    { name: 'read_file', arguments: { path: 'a.txt' } },
+    { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } },
+  ];
+  fake.script = [...calls.map((call) => ({ tool_calls: [{ function: call }] })), { content: 'Edited it.' }];
+  await a.type('first change');
+  await until(() => a.plain().includes('Edited it.'), 'the edit');
+  await wait(400);
 }
 
 describe('the terminal, for what the page has to match', { timeout: 30_000 }, () => {
@@ -109,6 +153,82 @@ describe('the terminal, for what the page has to match', { timeout: 30_000 }, ()
       expect(fake.requests).toHaveLength(1);
     } finally {
       await a.send(CTRL_C); // answers no, and stops the turn
+      a.stop();
+    }
+  });
+});
+
+describe('a choice made while quail works, in the terminal (#409)', { timeout: 30_000 }, () => {
+  it('/model leaves a running turn on its model', async () => {
+    const models = held();
+    list.held = models.until;
+    const a = await app();
+    try {
+      await a.type('/model');
+      fake.responder = () => ({ content: 'Working on it. '.repeat(60), delayMs: 50 });
+      await a.type('hello');
+      await until(() => fake.requests.length > 0, 'the turn');
+      models.go();
+      await until(() => a.plain().includes('Choose a model'), 'the picker');
+      await wait(200);
+      await a.send(DOWN);
+      await a.send('\r');
+      await until(() => a.plain().includes('quail started working before /model could finish'), 'the refusal');
+      expect(a.session.model).toBe('small');
+    } finally {
+      list.held = Promise.resolve();
+      await a.send(ESC);
+      a.stop();
+    }
+  });
+
+  it('/rewind leaves the files alone under a running ! command', async () => {
+    const a = await app();
+    try {
+      await edited(a);
+      const checkpoints = held();
+      const real = a.session.history.checkpoints.bind(a.session.history);
+      a.session.history.checkpoints = async () => {
+        await checkpoints.until;
+        return real();
+      };
+      await a.type('/rewind');
+      await a.type('!sleep 4');
+      checkpoints.go();
+      await until(() => a.plain().includes('Rewind to before'), 'the list');
+      await wait(LET_GO_MS); // or it would be the Enter that ran /rewind, still held down
+      await a.send('\r');
+      await until(() => a.plain().includes('quail started working before /rewind could finish'), 'the refusal');
+      expect(a.read('a.txt')).toBe('v2');
+    } finally {
+      await a.send(ESC);
+      a.stop();
+    }
+  });
+
+  it('offers no key to stop /rewind while it puts the files back', async () => {
+    const a = await app();
+    try {
+      await edited(a);
+      const files = held();
+      const real = a.session.history.restore.bind(a.session.history);
+      a.session.history.restore = async (...args) => {
+        await files.until;
+        return real(...args);
+      };
+      await a.type('/rewind');
+      await until(() => a.plain().includes('Rewind to before'), 'the list');
+      await wait(LET_GO_MS); // or it would be the Enter that ran /rewind, still held down
+      await a.send('\r');
+      await until(() => a.plain().includes('Putting the files back'), 'the files to go back');
+      expect(a.plain()).not.toContain('to interrupt');
+      await a.type('/clear');
+      await until(() => a.plain().includes('/clear has to wait until quail is done'), 'the refusal');
+      expect(a.plain()).not.toContain('to interrupt');
+      files.go();
+      await until(() => a.plain().includes('Rewound to before'), 'the end');
+      expect(a.read('a.txt')).toBe('v1');
+    } finally {
       a.stop();
     }
   });

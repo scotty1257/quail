@@ -622,6 +622,7 @@ describe('/edit and /delete in the terminal', () => {
       toggleAuto: vi.fn(),
       setPlanMode: vi.fn(),
       rerender: vi.fn(),
+      phase: 'waiting',
       setBusy: vi.fn(),
       setPhase: vi.fn(),
       abortRef: { current: null },

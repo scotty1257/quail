@@ -46,6 +46,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     toggleAuto: vi.fn(),
     setPlanMode: vi.fn(),
     rerender: vi.fn(),
+    phase: 'waiting',
     setBusy: vi.fn(),
     setPhase: vi.fn(),
     abortRef: { current: null },
