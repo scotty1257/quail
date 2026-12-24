@@ -24,7 +24,7 @@ type Osrm = {
   }[];
 };
 
-/** What to do at one OSRM step ("Turn slight left onto Main Street"), as the model reads it, without how far it goes. */
+/** What to do at one OSRM step ("Turn slight left onto Main Street"), as the model reads it, without its length. */
 function stepWords(s: OsrmStep): string {
   const { type, modifier } = s.maneuver;
   const road = s.name ? ` onto ${s.name}` : '';

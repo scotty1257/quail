@@ -24,7 +24,7 @@ export interface ClimbView {
   /** The lowest point, at the foot of the scale, and the highest, left out when the two read the same. */
   low: string;
   high?: string;
-  /** How far down the plot the highest point is drawn, in percent, for its label: flat ground does not reach the top. */
+  /** How far down the plot the highest point is drawn, in percent, for its label: flat ground stays below the top. */
   highAt: number;
   /** What the far end of the line says: the route's length. */
   length: string;
