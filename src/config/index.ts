@@ -10,7 +10,7 @@ import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { type ConfigIssue, validateConfig } from './check';
-import { checkServerVariables, exportAdvice, hideSecretValue, serverEnvAdvice } from './envvars';
+import { checkServerVariables, exportAdvice, headerAdvice, serverEnvAdvice } from './envvars';
 
 export type Mode = 'ask' | 'chat' | 'code' | 'work';
 
@@ -398,9 +398,10 @@ export const SECRETISH =
   /\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AKIA|AIza|hf)[-_][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9_-]{32,}\b/g;
 
 /**
- * smol-toml's message quotes the offending line and the ones around it. Keep only the line at fault, as any of them can
- * hold a key and this text is shown by the doctor and the app, and hide what looks like a key on it. Explain the two
- * mistakes people actually make: shell syntax (`export KEY=value`, `KEY=value`) and unquoted strings.
+ * smol-toml's message quotes the offending line and the ones around it. Any of them can hold a password, and this text
+ * is shown by the doctor and the app, so only the number of the line and the name it sets are kept. The line can be a
+ * good one, too: when something is left open, the parser stops on the next. Explain the two mistakes people actually
+ * make: shell syntax (`export KEY=value`, `KEY=value`) and unquoted strings.
  */
 export function explainTomlError(message: string): string {
   const lines = message.split('\n');
@@ -408,10 +409,13 @@ export function explainTomlError(message: string): string {
   const caret = lines.findIndex((l) => /^\s*\^\s*$/.test(l));
   const line = caret > 0 ? lines[caret - 1] : undefined;
   // A quoted line starts with its number, padded where the next one has a digit more (`9 :  code = x`).
-  const near = lines.map((l) => /^(\d+) *:/.exec(l)?.[1]).find((n) => n);
-  const where = line ? `\n\n${hideSecretValue(line)}\n${lines[caret]}` : near ? ` (near line ${near})` : '';
-  let out = `${lines[0]}${where}`.replace(SECRETISH, (m) => `${m.slice(0, 4)}…(hidden)`);
+  const number = (l: string) => /^(\d+) *:/.exec(l)?.[1];
+  const near = lines.map(number).find((n) => n);
   const code = line?.replace(/^\d+ *:\s*/, '') ?? '';
+  // A value has to follow: a line of a private key can end in =, and what is before it is no name.
+  const name = /^([\w.-]+)\s*=\s*[^\s=]/.exec(code)?.[1].replace(SECRETISH, '…');
+  const where = line ? ` (line ${number(line)}${name ? `, \`${name} = …\`` : ''})` : near ? ` (near line ${near})` : '';
+  let out = `${lines[0]}${where}`;
   if (/^(export\s+)?[A-Z][A-Z0-9_]*=/.test(code)) {
     const name = code.replace(/^export\s+/, '').split('=')[0];
     out += `\n\nThat line is shell syntax, not TOML. Environment variables don't go in this file: remove the line and put \`export ${name}=…\` in your shell profile (e.g. ~/.zshrc), or set apiKeyEnv = "${name}" on the provider.`;
@@ -456,9 +460,10 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
 /** What to do about a skipped shell-style line that sets `name`, under the table header `table`. Never its value. */
 function shellLineMessage(name: string, table: string): string {
   const skipped = `\`${name}=…\` is shell syntax, not TOML — skipped.`;
-  // The server's own table or its env table: either way the variable is meant for the server.
+  // The server's own table or its env table: either way the variable is meant for the server. Whether that one has a
+  // url isn't known yet, as the file is still being parsed.
   const server = /^\s*\[(mcp\.servers\.(?:"[^"]*"|'[^']*'|[\w-]+))(?:\.env)?\s*\]/.exec(table)?.[1];
-  if (server) return `${skipped} ${serverEnvAdvice(name, server)}`;
+  if (server) return `${skipped} ${serverEnvAdvice(name, server)} ${headerAdvice(name, server)}`;
   return `${skipped} ${exportAdvice(name)}`;
 }
 

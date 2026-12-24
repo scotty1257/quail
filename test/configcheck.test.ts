@@ -65,6 +65,46 @@ describe('validateConfig', () => {
     ]);
     expect(JSON.stringify(issues)).not.toContain('sk-fake');
   });
+  it.each([
+    ['context', { DATABASE_URL: 'postgres://u:fake-pass@h/x' }],
+    ['context', { NTFY_TOPICS: ['fake-pass'] }],
+    ['providers', { OPENROUTER: 'fake-pass' }],
+    ['lsp', { PORT: 40001 }],
+  ])('takes out a variable of any name whose value does not fit [%s]', (table, pasted) => {
+    const { issues, cleaned } = check({ [table]: { ...pasted } });
+    const [name] = Object.keys(pasted);
+    expect(cleaned).toEqual({ [table]: {} });
+    expect(issues).toEqual([{ path: `${table}.${name}`, message: expect.stringContaining(`export ${name}=…`) }]);
+    expect(issues[0].message).not.toMatch(/fake-pass|40001/);
+  });
+  it('does so in the nested tables too', () => {
+    const { issues, cleaned } = check({
+      mcp: { servers: { NTFY_TOPIC: 'fake-pass' } },
+      thinking: { models: { DB_PASS: 'fake-pass' } },
+      reasoning: { replay: { DB_PASS: 'fake-pass' } },
+    });
+    expect(cleaned).toEqual({ mcp: { servers: {} }, thinking: { models: {} }, reasoning: { replay: {} } });
+    expect(issues).toHaveLength(3);
+    expect(JSON.stringify(issues)).not.toContain('fake-pass');
+  });
+  it('keeps a model in capitals with a value that fits, whatever words are in its name', () => {
+    const kept = { context: { MONKEY_7B: 8192 }, thinking: { models: { MONKEY_7B: 'low' } } };
+    expect(check(kept)).toEqual({ issues: [], cleaned: kept });
+  });
+  it('takes a setting in capitals for the setting, not for a variable to export', () => {
+    const rules = ['run_command(git push*)'];
+    const { issues } = check({
+      HOST: 'http://h:1',
+      models: { CODE: 'fake-model' },
+      permissions: { DENY: rules, ASK: rules, ALLOW: rules },
+      ui: { NOTIFYAFTER: 5 },
+    });
+    expect(issues.map((i) => [i.path, i.message])).toEqual(
+      ['host', 'models.code', 'permissions.deny', 'permissions.ask', 'permissions.allow', 'ui.notifyAfter'].map(
+        (is) => [is.replace(/[^.]+$/, (key) => key.toUpperCase()), `unknown setting — did you mean \`${is}\`?`],
+      ),
+    );
+  });
   it('knows the finish gate, continue and stuck switches', () => {
     expect(check({ checks: { finishGate: true } }).issues).toEqual([]);
     expect(check({ checks: { finishGate: 'yes' } }).issues.map((i) => i.path)).toEqual(['checks.finishGate']);
@@ -142,21 +182,22 @@ describe('explainTomlError', () => {
     const key = 'sk-or-v1-' + 'a1b2c3d4'.repeat(8);
     const msg = explainTomlError(tomlError(`host = "x"\nOPENROUTER_API_KEY=${key}\n`));
     expect(msg).not.toContain(key);
-    expect(msg).toContain('(hidden)');
+    expect(msg).toContain('(line 2, `OPENROUTER_API_KEY = …`)');
     expect(msg).toContain('export OPENROUTER_API_KEY=…');
     expect(msg).toContain('apiKeyEnv = "OPENROUTER_API_KEY"');
   });
   it('explains unquoted strings', () => {
     expect(explainTomlError(tomlError('[models]\ncode = qwen3.5:4b\n'))).toContain('need quotes');
   });
-  it('quotes only the line at fault, not the ones around it', () => {
+  it('names the line at fault and what it sets, and no value of it or of the lines around it', () => {
     const msg = explainTomlError(tomlError('[a]\nGITHUB_TOKEN="fake-one"\nmode = quick\nDB_PASSWORD="fake-two"\n'));
-    expect(msg).toMatch(/^Invalid TOML document: invalid value\n\n3: {2}mode = quick\n +\^\n\nText values need quotes/);
-    expect(msg).not.toContain('fake-');
+    expect(msg).toBe(
+      'Invalid TOML document: invalid value (line 3, `mode = …`)\n\nText values need quotes, e.g. model = "qwen3.5:4b".',
+    );
   });
   it('reads line 9 too, whose number the parser pads', () => {
     const nine = (line: string) => explainTomlError(tomlError(`${'\n'.repeat(8)}${line}\n`));
-    expect(nine('code = qwen3.5:4b')).toContain('need quotes');
+    expect(nine('code = qwen3.5:4b')).toMatch(/\(line 9, `code = …`\)\n\nText values need quotes/);
     expect(nine('KEYS = ["fake-one",')).toBe('Invalid TOML document: invalid value (near line 9)');
   });
   it('says where to look when the line at fault is empty, so there is nothing to quote', () => {
@@ -165,20 +206,25 @@ describe('explainTomlError', () => {
     );
   });
   it.each([
-    ['DB_PASSWORD = fake-pass'],
-    ['apiKey = fake-pass'],
-    ['"Authorization" = "Bearer" fake-pass'],
-    ['env = { MODE = "x", GITHUB_TOKEN = "fake-pass" y }'],
-    ['GITHUB_TOKEN: fake-pass'],
-    ['args = ["--token", "fake-pass" "x"]'],
-  ])('hides the value of a secret on it: %s', (line) => {
-    const msg = explainTomlError(tomlError(`${line}\n`));
-    expect(msg).not.toContain('fake-pass');
-    expect(msg).toMatch(/^1: .*…\(hidden\)$/m);
+    ['DB_PASSWORD = fake-pass', 'line 1, `DB_PASSWORD = …`'],
+    ['web.searxngUrl = https://u:fake-pass@h', 'line 1, `web.searxngUrl = …`'],
+    ['env = { MODE = "x", GITHUB_TOKEN = "fake-pass" y }', 'line 1, `env = …`'],
+    ['"Authorization" = "Bearer" fake-pass', 'line 1'],
+    ['GITHUB_TOKEN: fake-pass', 'line 1'],
+    ['mode == "fake-pass"', 'line 1'],
+    // Something left open on the line before: the parser stops on the next one, which is fine in itself.
+    ['args = ["a"\n"fake-pass",\n]', 'line 2'],
+    ['mode = [1\nDATABASE_URL = "postgres://u:fake-pass@h/x"', 'line 2, `DATABASE_URL = …`'],
+    // The last line of a private key: what is before the = is the key, not a name.
+    ['pem = [\n"a"\nfakepass=\n]', 'line 3'],
+  ])('shows no value from it: %s', (text, where) => {
+    const msg = explainTomlError(tomlError(`${text}\n`));
+    expect(msg.split('\n')[0]).toMatch(new RegExp(`\\(${where.replace(/[.$]/g, '\\$&')}\\)$`));
+    expect(msg).not.toMatch(/fake-?pass/);
   });
 });
 
-import { parseConfigText } from '../src/config';
+import { type Config, parseConfigText } from '../src/config';
 
 describe('parseConfigText', () => {
   it('skips shell-style lines with a warning that never shows the value', () => {
@@ -213,10 +259,9 @@ describe('parseConfigText', () => {
     );
     expect(raw).toEqual({ mcp: { servers: { gh: { command: 'gh-mcp', env: {} } } } });
     expect(skipped).toEqual([
-      { path: 'line 4', message: expect.stringContaining('Write GITHUB_TOKEN = "…"') },
-      { path: 'line 5', message: expect.stringContaining('Write MODE = "…"') },
+      { path: 'line 4', message: expect.stringContaining('Write GITHUB_TOKEN = "…" under [mcp.servers.gh.env]') },
+      { path: 'line 5', message: expect.stringContaining('Write MODE = "…" under [mcp.servers.gh.env]') },
     ]);
-    expect(JSON.stringify(skipped)).not.toContain('shell profile');
   });
   it('gives a server text, flags and whole numbers as they are written', () => {
     const { raw, skipped } = parseConfigText(
@@ -271,14 +316,28 @@ describe('parseConfigText', () => {
       { path: 'mcp.servers.gh.DEBUG', message: expect.stringContaining('under [mcp.servers.gh.env]') },
     ]);
   });
-  it('says so for one without quotes too, which is not TOML', () => {
-    const { raw, skipped } = parseConfigText('[mcp.servers.gh]\ncommand = "gh-mcp"\nGITHUB_TOKEN=fake-one\n');
-    expect(raw).toEqual({ mcp: { servers: { gh: { command: 'gh-mcp' } } } });
-    expect(skipped.map((s) => s.path)).toEqual(['line 3']);
-    expect(skipped[0].message).toContain(
-      'Write GITHUB_TOKEN = "…" under [mcp.servers.gh.env] to give it to the server.',
+  it.each([['command = "gh-mcp"'], ['url = "http://x"']])(
+    'says both ways for one without quotes, which is read before the rest of the table: %s',
+    (line) => {
+      const { raw, skipped } = parseConfigText(`[mcp.servers.gh]\n${line}\nGITHUB_TOKEN=fake-one\n`);
+      expect(Object.keys((raw as unknown as Config).mcp.servers.gh)).toHaveLength(1);
+      expect(skipped).toEqual([
+        {
+          path: 'line 3',
+          message:
+            '`GITHUB_TOKEN=…` is shell syntax, not TOML — skipped. Write GITHUB_TOKEN = "…" under [mcp.servers.gh.env] to give it to the server. A server reached by url gets no variables: export GITHUB_TOKEN in your shell profile (e.g. ~/.zshrc) and use it under [mcp.servers.gh.headers], such as Authorization = "Bearer $GITHUB_TOKEN".',
+        },
+      ]);
+    },
+  );
+  it('takes a server’s setting in capitals for the setting, not for a variable', () => {
+    const { skipped } = parseConfigText('[mcp.servers.gh]\nCOMMAND = "gh-mcp"\nENABLED = false\nTRUST = true\n');
+    expect(skipped).toEqual(
+      ['command', 'enabled', 'trust'].map((key) => ({
+        path: `mcp.servers.gh.${key.toUpperCase()}`,
+        message: `unknown setting — did you mean \`mcp.servers.gh.${key}\`?`,
+      })),
     );
-    expect(skipped[0].message).not.toContain('shell profile');
   });
   it('names a header for a server reached by url, which gets no variables', () => {
     const { raw, skipped } = parseConfigText('[mcp.servers.gh]\nurl = "http://x"\nGITHUB_TOKEN = "fake-one"\n');

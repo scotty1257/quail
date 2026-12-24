@@ -168,11 +168,12 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       const path = prefix ? `${prefix}.${key}` : key;
       const v = obj[key];
       if (!(key in def)) {
-        if (isPastedVariable(key, v)) {
+        const near = nearest(key, Object.keys(def));
+        // `DENY` under [permissions] is that setting in capitals: exporting it would lose the rule.
+        if (isPastedVariable(key, v) && near?.toLowerCase() !== key.toLowerCase()) {
           dropVariable(obj, key, path);
           continue;
         }
-        const near = nearest(key, Object.keys(def));
         issues.push({
           path,
           message: `unknown setting${near ? ` — did you mean \`${prefix ? `${prefix}.` : ''}${near}\`?` : ''}`,
@@ -189,12 +190,14 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       const dropped = Object.hasOwn(DROP_BAD_ENUM, path) ? DROP_BAD_ENUM[path] : undefined;
       for (const [k, x] of Object.entries(v)) {
         const p = `${path}.${k}`;
-        if (isPastedKey(k, x)) {
+        const allowed = ENUMS[`${path}.*`];
+        const wrongType = mapType !== 'any' && kind(x) !== mapType;
+        // Where any text fits, only the name can tell a pasted key from an entry.
+        const fits = !wrongType && (!allowed || allowed.includes(x as string));
+        if (fits ? !allowed && isPastedKey(k, x) : isPastedVariable(k, x)) {
           dropVariable(v, k, p);
           continue;
         }
-        const allowed = ENUMS[`${path}.*`];
-        const wrongType = mapType !== 'any' && kind(x) !== mapType;
         if (dropped && (wrongType || (allowed && !allowed.includes(x as string)))) {
           issues.push({ path: p, message: `is ${shown(x)} — ${dropped}` });
           delete v[k];

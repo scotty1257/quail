@@ -1,4 +1,5 @@
 import { DEFAULT_PROVIDERS } from '../llm/providers';
+import type { McpServerConfig } from '../mcp/transport';
 import type { ConfigIssue } from './check';
 import { tomlKey } from './edit';
 
@@ -10,18 +11,32 @@ import { tomlKey } from './edit';
 /** A variable's name as a shell profile has it. No setting is written in capitals. */
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 
-/** The words that mark a name as a credential's: `apiKey`, `GITHUB_TOKEN`, `Authorization`. */
-const SECRET_WORD = 'key|token|secret|passw|passphrase|credential|auth|cookie';
-const SECRET_NAME = new RegExp(SECRET_WORD, 'i');
+/** The words that mark a name as a credential's: `OPENROUTER_API_KEY`, `GITHUB_TOKEN`. */
+const SECRET_NAME = /key|token|secret|passw|passphrase|credential|auth|cookie/i;
+
+/** The settings of an MCP server's table (McpServerConfig). */
+const SERVER_SETTINGS: (keyof McpServerConfig)[] = [
+  'command',
+  'args',
+  'cwd',
+  'env',
+  'inheritEnv',
+  'url',
+  'headers',
+  'enabled',
+  'trust',
+  'startup_timeout',
+];
 
 /** Whether an unknown setting is a pasted variable. A table is not one, whatever it is called. */
 export const isPastedVariable = (name: string, value: unknown) => ENV_NAME.test(name) && !isObj(value);
 
 /**
- * Whether an entry of a table with free names (`[context]`, `[lsp]`) is a pasted key. Capitals alone are a fine name
- * for a model, so only a credential's name counts.
+ * Whether an entry of a table with free names and any text (`[aliases]`, `[lsp]`) is a pasted key. Capitals alone are
+ * a fine name for a model, so only a credential's name counts.
  */
-export const isPastedKey = (name: string, value: unknown) => isPastedVariable(name, value) && SECRET_NAME.test(name);
+export const isPastedKey = (name: string, value: unknown) =>
+  isPastedVariable(name, value) && typeof value === 'string' && SECRET_NAME.test(name);
 
 /** What to do about a variable that is not for this file: export it where the shell sets the others. */
 export function exportAdvice(name: string): string {
@@ -38,13 +53,8 @@ export const serverEnvAdvice = (name: string, server: string) =>
   `Write ${name} = "…" under [${server}.env] to give it to the server.`;
 
 /** The same for a server reached by url, which quail doesn't start: a header is all it can be given. */
-const headerAdvice = (name: string, server: string) =>
-  `A server reached by url gets no variables. Export ${name} in your shell profile (e.g. ~/.zshrc) and use it under [${server}.headers], such as Authorization = "Bearer $${name}".`;
-
-/** A line of config.toml with everything after the first credential's name hidden: `API_KEY = …(hidden)`. */
-export function hideSecretValue(line: string): string {
-  return line.replace(new RegExp(`((?:${SECRET_WORD})[\\w"'.-]*(?:\\s*[=:,]\\s*|\\s+)).+`, 'i'), '$1…(hidden)');
-}
+export const headerAdvice = (name: string, server: string) =>
+  `A server reached by url gets no variables: export ${name} in your shell profile (e.g. ~/.zshrc) and use it under [${server}.headers], such as Authorization = "Bearer $${name}".`;
 
 /**
  * Checks the variables and headers of every MCP server in `raw`, which was parsed from `text`. What a server would not
@@ -63,15 +73,23 @@ export function checkServerVariables(raw: Record<string, unknown>, text: string)
   });
 }
 
-/** Takes out the variables written beside a server's settings, where nothing reads them, and says where they go. */
+/**
+ * Takes out the variables written beside a server's settings, where nothing reads them, and says where they go. A name
+ * that is a setting in capitals (`ENABLED = false`) is meant as the setting.
+ */
 function misplacedVariables(cfg: Record<string, unknown>, server: string): ConfigIssue[] {
   const advice = cfg.url ? headerAdvice : serverEnvAdvice;
   const names = Object.keys(cfg).filter((name) => isPastedVariable(name, cfg[name]));
   for (const name of names) delete cfg[name];
-  return names.map((name) => ({
-    path: `${server}.${name}`,
-    message: `is a variable, not a setting of the server — skipped. ${advice(name, server)}`,
-  }));
+  return names.map((name) => {
+    const setting = SERVER_SETTINGS.find((s) => s.toLowerCase() === name.toLowerCase());
+    return {
+      path: `${server}.${name}`,
+      message: setting
+        ? `unknown setting — did you mean \`${server}.${setting}\`?`
+        : `is a variable, not a setting of the server — skipped. ${advice(name, server)}`,
+    };
+  });
 }
 
 /**

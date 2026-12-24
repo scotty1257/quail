@@ -155,10 +155,10 @@ describe('a settings.toml that can’t be read', () => {
     const said = (text: string) =>
       loadSettings(structuredClone(DEFAULTS), project({ '.quail/settings.toml': text })).untrusted ?? '';
     expect(said(BROKEN)).toMatch(
-      /^couldn't parse .*settings\.toml: Invalid TOML document: invalid value\n\n9 ?: +mode = quick\n/,
+      /^couldn't parse .*settings\.toml: Invalid TOML document: invalid value \(line 9, `mode = …`\)\n/,
     );
     expect(said(BROKEN)).not.toContain('fake-');
-    expect(said('API_TOKEN = fake-one\n')).toContain('API_TOKEN = …(hidden)');
+    expect(said('API_TOKEN = fake-one\n')).toContain('(line 1, `API_TOKEN = …`)');
     expect(said('API_TOKEN = fake-one\n')).not.toContain('fake-one');
   });
 });
