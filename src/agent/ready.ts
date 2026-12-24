@@ -121,7 +121,7 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
   const unread = new Set(draft.own.unread);
   // The input's paths are also kept as unread: a second guard for a retry, which splits the stored words again.
   const notOwned = [...unread, ...(draft.input === undefined ? [] : namedPaths(draft.input))];
-  const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots) : undefined;
+  const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots, cwd) : undefined;
   const mentions = expandMentions(value, cwd, rules, refuses, unread);
   const att = sender.barePaths
     ? extractImages(value, cwd, rules, unread, refuses)

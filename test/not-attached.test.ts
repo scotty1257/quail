@@ -117,6 +117,25 @@ describe('what the owner is told of the files a message names', () => {
     expect(told('read @gone.md').notAttached).toBe('Not attached: gone.md (not found in the project)');
   });
 
+  it('is decided by name for a path outside the folders, without looking at the disk', () => {
+    const outside = realpathSync(tempDir('outside'));
+    writeFileSync(join(outside, 'here.md'), 'x');
+    const cwd = project(); // as a temp folder is written on macOS: through a link, /var for /private/var
+    const sender = { mentionRoots: [realpathSync(cwd)] };
+    const followed = vi.spyOn(realpathSync, 'native');
+    try {
+      const out = `${outside}/here.md`;
+      prepareMessage(own(`see @${out}, @${out}:2, @${outside}/gone.png and @${cwd}/../x.md`), reader(cwd), sender);
+      expect(followed).not.toHaveBeenCalled();
+      // The conversation's own folder is still followed to where it really is.
+      const inside = prepareMessage(own(`see @notes.md and @${realpathSync(cwd)}/notes.md`), reader(cwd), sender);
+      expect(inside.notAttached).toBeUndefined();
+      expect(followed).toHaveBeenCalled();
+    } finally {
+      followed.mockRestore();
+    }
+  });
+
   it('is that a path is outside the folders, also when it comes to lead there before it is read', () => {
     const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     const outside = realpathSync(tempDir('outside'));

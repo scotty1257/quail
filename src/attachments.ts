@@ -320,10 +320,13 @@ export type Refuses = (abs: string) => string | undefined;
  * Refuses what is not inside one of `roots` (real paths) once symlinks are followed, so a client that isn't at this
  * machine can't have quail read its own keys or another part of the disk by naming them. Fails closed: a path quail
  * can't follow is refused, in the same words, since others would say that there is something there.
+ *
+ * A path that isn't in them or in `cwd` (the conversation's folder, however its path is written) by name is refused
+ * without looking at the disk, so it is answered alike whatever is there.
  */
-export function outsideFolders(roots: string[]): Refuses {
+export function outsideFolders(roots: string[], cwd: string): Refuses {
   return (abs) => {
-    const real = realTarget(abs);
+    const real = [...roots, cwd].some((root) => within(root, abs)) ? realTarget(abs) : undefined;
     const inside = real !== undefined && roots.some((root) => within(root, real));
     return inside ? undefined : 'it is outside the folders quail may use here';
   };
