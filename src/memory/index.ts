@@ -245,6 +245,11 @@ export async function backfillEmbeddings(c: Config) {
  * keyword (FTS) hits so exact names still match.
  */
 export async function recall(c: Config, query: string, k = 8): Promise<store.Memory[]> {
+  return (await matching(c, query, k)).slice(0, k);
+}
+
+/** Every memory that matches, best first, for a caller that says how many there are. `k` is how many it will show. */
+export async function matching(c: Config, query: string, k: number): Promise<store.Memory[]> {
   const scored = new Map<number, { m: store.Memory; score: number }>();
   const q = query.trim() ? await embedOne(c, query) : undefined;
   if (q) {
@@ -254,13 +259,14 @@ export async function recall(c: Config, query: string, k = 8): Promise<store.Mem
       if (score !== undefined && score > 0.35) scored.set(m.id, { m, score });
     }
   }
-  store.searchMemories(query, k).forEach((m, i) => {
+  store.searchMemories(query, -1).forEach((m, i) => {
     const prev = scored.get(m.id);
-    scored.set(m.id, { m, score: Math.max(prev?.score ?? 0, 0.6 - i * 0.02) + (prev ? 0.1 : 0) });
+    // Only the first k keyword matches gain from their place, so the weak ones after them stay last.
+    if (i < k) scored.set(m.id, { m, score: Math.max(prev?.score ?? 0, 0.6 - i * 0.02) + (prev ? 0.1 : 0) });
+    else if (!prev) scored.set(m.id, { m, score: 0 });
   });
   return [...scored.values()]
     .sort((a, b) => b.score - a.score)
-    .slice(0, k)
     .map(({ m: { id, text, created } }) => ({ id, text, created }));
 }
 

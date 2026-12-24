@@ -1,8 +1,9 @@
-import { appleProblem, listReminders, todaysEvents } from './apple';
+import { appleProblem, listReminders, REMINDERS_SHOWN, todaysEvents } from './apple';
 import { nowString } from './clock';
 import type { Config } from './config';
 import { listTodos } from './store/db';
 import { imperial } from './tools/location/units';
+import { firstLines } from './util/count';
 import { USER_AGENT } from './util/http';
 
 /** wttr.in's forecast (the fields the briefing uses), each temperature in both units. */
@@ -54,7 +55,8 @@ async function weatherSection(location: string): Promise<string> {
 async function appleSection(app: string, title: string, read: Promise<string[]>, none: string): Promise<string> {
   try {
     const items = await read;
-    return `${title}:\n${items.map((item) => `- ${item}`).join('\n') || `- ${none}`}`;
+    const lines = items.length ? firstLines(items, REMINDERS_SHOWN, 'item') : [none];
+    return `${title}:\n${lines.map((line) => `- ${line}`).join('\n')}`;
   } catch (e) {
     return `${title}: not checked. ${appleProblem(app, e)}`;
   }

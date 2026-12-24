@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
 import { nowString } from '../clock';
-import { recall, saveMemory } from '../memory';
+import { matching, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
-import { countOf } from '../util/count';
+import { countOf, firstLines } from '../util/count';
 import { defineTool, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
@@ -23,6 +23,30 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
   const short = text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
   return `delete the ${kind} "${short}"`;
 }
+
+/** The first `max` notes or memories, a line each, and how many more there are. */
+function firstOf(items: store.Memory[], max: number, one: string, many?: string): string[] {
+  const lines = firstLines(
+    items.map((m) => `#${m.id} (${when(m.created)}): ${m.text}`),
+    max,
+    one,
+    many,
+  );
+  if (items.length > max) lines[max] += '. Search with other words to see them.';
+  return lines;
+}
+
+/** The answer to a search without a word the index can look up, such as "C". */
+const unsearchable = (query: string): ToolResult => ({
+  output: `"${query}" can't be searched for: use a word of two or more letters or digits, or leave out text to list the newest.`,
+  isError: true,
+});
+
+/** The answer to saving nothing but spaces. It starts like a missing argument, which is how telemetry reads it. */
+const blank = (kind: string): ToolResult => ({
+  output: `text is required: a blank ${kind} is not saved.`,
+  isError: true,
+});
 
 export const nowTool = defineTool({
   name: 'now',
@@ -51,7 +75,7 @@ export const memoryTool = defineTool({
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, id }, ctx) {
     if (action === 'save') {
-      if (!text) return { output: 'text is required to save.', isError: true };
+      if (!text?.trim()) return blank('memory');
       // Memory is resent with every conversation and synced to the cloud, so a secret never goes in it.
       if (looksSecret(text)) {
         return {
@@ -68,11 +92,15 @@ export const memoryTool = defineTool({
         ? { output: `Deleted memory #${id}.`, summary: 'deleted' }
         : { output: `No memory #${id}.`, isError: true };
     }
-    const hits = text ? await recall(ctx.config, text) : store.allMemories(20);
-    const past = text ? searchEpisodes(text, 3) : [];
-    const lines = hits.map((m) => `#${m.id} (${when(m.created)}): ${m.text}`);
+    const query = text?.trim();
+    const shown = query ? 8 : 20;
+    const hits = query ? await matching(ctx.config, query, shown) : store.allMemories(-1);
+    if (query && !hits.length && !store.ftsQuery(query)) return unsearchable(query);
+    const found = query ? searchEpisodes(query, 4) : []; // one more than is shown, to know whether these are all
+    const past = found.slice(0, 3);
+    const lines = firstOf(hits, shown, 'memory', 'memories');
     if (past.length) {
-      lines.push('Past conversations:');
+      lines.push(found.length > past.length ? 'Past conversations, the 3 closest:' : 'Past conversations:');
       for (const e of past) lines.push(`${e.sessionId.slice(0, 8)} (${when(e.at)}): ${e.title} — ${e.summary}`);
     }
     return {
@@ -84,12 +112,17 @@ export const memoryTool = defineTool({
 
 const NOTE_ID = z.number().optional();
 
-/** Finds saved notes, the recent ones when there is no text. */
+/** Finds saved notes, the newest ones when there is no text. */
 function findNotes(text = ''): ToolResult {
-  const hits = store.searchNotes(text);
+  const query = text.trim();
+  if (query && !store.ftsQuery(query)) return unsearchable(query);
+  const hits = store.searchNotes(query);
+  if (hits.length) return { output: firstOf(hits, 10, 'note').join('\n'), summary: countOf(hits.length, 'note') };
+  const all = store.searchNotes('').length;
+  if (!all) return { output: 'No notes.', summary: '0 notes' };
   return {
-    output: hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`).join('\n') || 'No notes.',
-    summary: countOf(hits.length, 'note'),
+    output: `No note matches "${query}". There ${all === 1 ? 'is' : 'are'} ${countOf(all, 'note')}; leave out text to list the newest.`,
+    summary: 'no match',
   };
 }
 
@@ -115,7 +148,7 @@ export const notesTool = defineTool({
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
   async run({ action, text, id }) {
     if (action === 'add') {
-      if (!text) return { output: 'text is required.', isError: true };
+      if (!text?.trim()) return blank('note');
       return { output: `Saved note #${store.addNote(text)}.`, summary: 'saved' };
     }
     if (action === 'delete') return removeNote(id, (n) => `Deleted note #${n}.`);
@@ -150,7 +183,7 @@ export const macNotesTool = defineTool({
       return removeNote(id, (n) => `Deleted quail's copy of note #${n}. If it is in the Notes app, it is still there.`);
     }
     if (action === 'search') return findNotes(text);
-    if (!text?.trim()) return { output: 'text is required.', isError: true };
+    if (!text?.trim()) return blank('note');
     const note = noteText(text, title);
     try {
       await addAppleNote(note);
@@ -180,7 +213,7 @@ export const todosTool = defineTool({
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, due, id }) {
     if (action === 'add') {
-      if (!text) return { output: 'text is required.', isError: true };
+      if (!text?.trim()) return blank('todo');
       const day = due?.trim();
       // Due dates are sorted and compared with today as text, so anything but a real YYYY-MM-DD would sort last and
       // could never be compared ("tomorrow" stays "tomorrow" forever).

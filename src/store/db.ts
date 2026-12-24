@@ -220,7 +220,7 @@ export function closeDb() {
   open?.close();
 }
 
-/** Turn free text into a forgiving FTS5 OR-query. */
+/** Turn free text into a forgiving FTS5 OR-query: '' when it has no word of two or more letters or digits. */
 export function ftsQuery(q: string): string {
   const words = q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   return words.map((w) => `"${w}"*`).join(' OR ');
@@ -981,12 +981,14 @@ export function deleteMemory(id: number): boolean {
   return !!r && journal.forgetRecord(r.uid);
 }
 
+/** The newest `limit` active memories, or every one of them with -1. */
 export function allMemories(limit = 200): Memory[] {
   return getDb()
     .prepare(`SELECT id, text, created FROM memories WHERE status = 'active' ORDER BY created DESC, id DESC LIMIT ?`)
     .all(limit) as unknown as Memory[];
 }
 
+/** The `limit` active memories that match best, or every match with -1. */
 export function searchMemories(q: string, limit = 8): Memory[] {
   const fq = ftsQuery(q);
   if (!fq) return [];
@@ -1006,16 +1008,14 @@ export function addNote(text: string): number {
   );
 }
 
-export function searchNotes(q: string, limit = 10): Memory[] {
+/** The notes that match, best first, or all of them, newest first, for a blank search. None when `q` has no word. */
+export function searchNotes(q: string): Memory[] {
+  if (!q.trim()) return getDb().prepare(`SELECT * FROM notes ORDER BY created DESC`).all() as unknown as Memory[];
   const fq = ftsQuery(q);
-  if (!fq) return recentNotes(limit);
+  if (!fq) return [];
   return getDb()
-    .prepare(`SELECT n.* FROM notes_fts f JOIN notes n ON n.id = f.rowid WHERE notes_fts MATCH ? ORDER BY rank LIMIT ?`)
-    .all(fq, limit) as unknown as Memory[];
-}
-
-function recentNotes(limit = 10): Memory[] {
-  return getDb().prepare(`SELECT * FROM notes ORDER BY created DESC LIMIT ?`).all(limit) as unknown as Memory[];
+    .prepare(`SELECT n.* FROM notes_fts f JOIN notes n ON n.id = f.rowid WHERE notes_fts MATCH ? ORDER BY rank`)
+    .all(fq) as unknown as Memory[];
 }
 
 export function deleteNote(id: number): boolean {

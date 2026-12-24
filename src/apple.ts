@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { defineTool, traitsFor } from './tools/registry';
+import { firstLines } from './util/count';
 
 const run = promisify(execFile);
 
@@ -55,6 +56,27 @@ export function whenProblem(s: string): string {
     : `Couldn't parse "${s}". Use YYYY-MM-DD HH:MM, in 24-hour local time (3pm is 15:00).`;
 }
 
+/** "Thu, Nov 20, 2026, 9:00 AM", with the year, so a date a year off shows. */
+const fullDate = (d: Date) =>
+  d.toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+/** Why a reminder for `when` is refused: its minute is over, so it would never ring. */
+function passedProblem(when: Date): string | undefined {
+  const now = new Date();
+  if (when.getTime() > now.getTime() - 60_000) return;
+  return [
+    `${fullDate(when)} has passed, so no reminder was added. It is now ${fullDate(now)}.`,
+    'Give a later time, or ask the user which date they mean.',
+  ].join(' ');
+}
+
 async function addReminder(title: string, when?: Date, list?: string): Promise<string> {
   const props = [`name:"${esc(title)}"`];
   const lines: string[] = [];
@@ -67,11 +89,10 @@ async function addReminder(title: string, when?: Date, list?: string): Promise<s
     `tell application "Reminders" to make new reminder at end of ${target} with properties {${props.join(', ')}}`,
   );
   await osascript(lines.join('\n'));
-  return when
-    ? `${title} — ${when.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-    : title;
+  return when ? `${title} — ${fullDate(when)}` : title;
 }
 
+/** The open reminders of the default list, as "title | due date". */
 export async function listReminders(): Promise<string[]> {
   const out = await osascript(
     `set out to ""
@@ -86,8 +107,11 @@ tell application "Reminders"
 end tell
 return out`,
   );
-  return out.split('\n').filter(Boolean).slice(0, 50);
+  return out.split('\n').filter(Boolean);
 }
+
+/** How many reminders the model is given at once. */
+export const REMINDERS_SHOWN = 50;
 
 /** How long Notes gets: the first note waits while the user answers macOS's permission question. */
 const NOTES_TIMEOUT_MS = 60_000;
@@ -195,14 +219,19 @@ export const remindersTool = defineTool({
     if (process.platform !== 'darwin') return { output: 'Reminders are only available on macOS.', isError: true };
     try {
       if (action === 'add') {
-        if (!title) return { output: 'title is required', isError: true };
+        if (!title?.trim()) return { output: 'title is required: a blank reminder is not saved.', isError: true };
         const d = when ? parseWhen(when) : undefined;
         if (when && !d) return { output: whenProblem(when), isError: true };
+        const passed = d && passedProblem(d);
+        if (passed) return { output: passed, isError: true };
         const s = await addReminder(title, d);
         return { output: `Added reminder: ${s}`, summary: s };
       }
       const items = await listReminders();
-      return { output: items.join('\n') || 'No open reminders.', summary: `${items.length} open` };
+      return {
+        output: firstLines(items, REMINDERS_SHOWN, 'reminder').join('\n') || 'No open reminders.',
+        summary: `${items.length} open`,
+      };
     } catch (e) {
       return { output: appleProblem('Reminders', e), isError: true };
     }

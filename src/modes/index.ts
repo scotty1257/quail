@@ -49,6 +49,7 @@ import { memoriesForPrompt } from '../memory';
 import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import type { CompactedCount, Memory } from '../store/db';
+import { firstLines } from '../util/count';
 import { groundTurn } from './grounding';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
@@ -358,7 +359,7 @@ export function memoryLine(m: Pick<Memory, 'text' | 'id'>): string {
 /** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
 function chatContext(s: Session, panes: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
-  const todos = listTodos().slice(0, 10);
+  const todos = listTodos().map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
   // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
   // list is all there is.
   const about = profileForPrompt('chat');
@@ -368,9 +369,7 @@ function chatContext(s: Session, panes: string[] = []): string {
     `Current time: ${nowString()}`,
     about ? `About the user:\n${about}` : '',
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
-    todos.length
-      ? `Open todos:\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}`
-      : '',
+    todos.length ? `Open todos:\n${firstLines(todos, 10, 'todo').join('\n')}` : '',
     ...panes,
     '</context>',
   ]
