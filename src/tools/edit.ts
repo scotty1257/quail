@@ -16,7 +16,8 @@ import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainf
 import { breaksBlocks } from './blocks';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
-import { isStubBody, renamedStub } from './pystub';
+import { newInPlace } from './places';
+import { stubsIn } from './pystub';
 import { defineTool, type ToolContext, traitsFor } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────
@@ -1067,7 +1068,7 @@ function isElisionText(body: string): boolean {
   );
 }
 
-/** A line that is only dots, which stands for code left out unless it is a Python body (isStubBody). */
+/** A line that is only dots, which stands for code left out unless it is a Python body (stubsIn). */
 const DOTS = /^\s*(?:\.{3}|…)\s*$/;
 
 function isPlaceholderLine(line: string): boolean {
@@ -1076,21 +1077,28 @@ function isPlaceholderLine(line: string): boolean {
   return comment !== null && isElisionText(comment[1]);
 }
 
+/** Whether the dots on line `at` are part of a doctest: Python's prompt after a `>>>`, or what a traceback leaves out. */
+function isInDoctest(lines: string[], at: number): boolean {
+  const start = lines.findLastIndex((l, i) => i < at && !/^\s*\.{3}(?:\s|$)/.test(l));
+  return start >= 0 && /^\s*(?:>>> |Traceback \(most recent call last\):)/.test(lines[start]);
+}
+
+/** The numbers of the lines that are placeholders by what they say. */
+const placeholdersIn = (lines: string[]) =>
+  [...lines.keys()].filter((at) => isPlaceholderLine(lines[at]) && !isInDoctest(lines, at));
+
 /**
- * A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). In a
- * Python `path` a `...` can be a whole body.
+ * A "// ... existing code ..." line the model wrote instead of the real code. One that stood in the same function or
+ * class before is fine, and in a Python `path` a `...` can be a whole body.
  */
 export function lazyPlaceholder(newText: string, oldText = '', path = ''): string | undefined {
-  const before = new Set(oldText.split('\n').map((l) => l.trim()));
-  return newText
-    .split('\n')
-    .find(
-      (l, i, lines) =>
-        isPlaceholderLine(l) &&
-        !before.has(l.trim()) &&
-        !(isPython(path) && l.trim() === '...' && isStubBody(lines, i, oldText)),
-    )
-    ?.trim();
+  const [lines, oldLines] = [newText, oldText].map((text) => text.split('\n'));
+  const found = placeholdersIn(lines);
+  if (!found.length) return undefined;
+  const stubs = isPython(path) ? stubsIn(newText, oldText) : undefined;
+  const isNew = newInPlace(lines, found, oldLines, placeholdersIn(oldLines));
+  const lazy = found.find((at) => (stubs?.has(at) ? stubs.get(at)?.codeLost : isNew.has(at)));
+  return lazy === undefined ? undefined : lines[lazy].trim();
 }
 
 /**
@@ -1100,9 +1108,10 @@ export function lazyPlaceholder(newText: string, oldText = '', path = ''): strin
 function placeholderError(what: string, advice: string, newText: string, oldText: string, path: string) {
   const lazy = lazyPlaceholder(newText, oldText, path);
   if (!lazy) return undefined;
-  const stub = isPython(path) ? renamedStub(newText, oldText) : undefined;
+  const stubs = isPython(path) ? [...stubsIn(newText, oldText).values()] : [];
+  const stub = stubs.find((s) => s.codeLost === 'other name');
   const ifMeant = stub
-    ? ` If "${stub}" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.`
+    ? ` If "${stub.name}" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.`
     : '';
   return `${what} contains a placeholder ("${lazy}") instead of real code. ${advice}${ifMeant}`;
 }

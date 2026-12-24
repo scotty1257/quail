@@ -3,14 +3,14 @@
  * for code the model left out. Both are a line of three dots, and the edit tools refuse the second (#369).
  */
 
+import { indentWidth } from './places';
+
 /** The start of a def or class header: what it is, and its name. */
 const HEADER = /^\s*(?:async\s+)?(def|class)\s+(\w+)/;
 /** A docstring at the start of a body. */
 const DOCSTRING = /^\s*[rRuU]?(?:("""|''')(?:(?!\1)[\s\S])*\1|(["'])(?:\\.|(?!\2)[^\\\n])*\2)/;
 /** What a body without code holds, its docstring aside, so a `...` in its place loses nothing. */
 const NO_CODE = /^\s*(?:$|\.{3}|pass\b|raise NotImplementedError\b)/;
-
-const indentWidth = (l: string) => l.length - l.trimStart().length;
 
 /** Where the def or class header that starts at line `start` ends: after its colon, on `line`, before `rest`. */
 function headerEnd(lines: string[], start: number): { line: number; rest: string } | undefined {
@@ -35,8 +35,8 @@ function hasCode(lines: string[], start: number): boolean {
   return !NO_CODE.test(body.replace(DOCSTRING, ''));
 }
 
-/** A def or class in some Python: the line it starts on, what it is, its name, and the name of the one it is in. */
-type Header = { at: number; kind: string; name: string; inside: string | undefined };
+/** A def or class in some Python: its first line, what it is, its name, the name of the one it is in, and hasCode. */
+type Header = { at: number; kind: string; name: string; inside: string | undefined; isCode: boolean };
 
 /** The defs and classes in `lines`, in order. */
 function headersIn(lines: string[]): Header[] {
@@ -47,68 +47,82 @@ function headersIn(lines: string[]): Header[] {
     if (!name) continue;
     const width = indentWidth(line);
     while (open.length && open.at(-1)!.width >= width) open.pop();
-    headers.push({ at, kind, name, inside: open.at(-1)?.name });
+    headers.push({ at, kind, name, inside: open.at(-1)?.name, isCode: hasCode(lines, at) });
     open.push({ width, name });
   }
   return headers;
 }
 
-/** Tells whether another def or class is of the same kind and has the same name. */
-const isSame = (a: Header) => (b: Header) => a.kind === b.kind && a.name === b.name;
-
-/**
- * Whether the def or class `stub` of `lines`, whose body is `...`, had code in `oldLines`. Only the kind and the name
- * count: a function that is given another parameter, a return type or `async` is still the same one. A new name is
- * taken for a new name of an old one when more of them with code are gone from the same class, or from outside any,
- * than there are new ones with code. The class can have a new name as well.
- */
-function hadCode(stub: Header, lines: string[], oldLines: string[]): boolean {
-  const [old, now] = [headersIn(oldLines), headersIn(lines)];
-  const isCode = (h: Header) => hasCode(lines, h.at);
-  const wasCode = (h: Header) => hasCode(oldLines, h.at);
-  const namesakes = old.filter(isSame(stub));
-  if (namesakes.length) return namesakes.filter(wasCode).length > now.filter(isSame(stub)).filter(isCode).length;
-  const isInBoth = (name: string) => [old, now].every((headers) => headers.some((h) => h.name === name));
-  // A class that only one of the texts has may be the other's under a new name, so all of those count as one place.
-  const placeOf = ({ inside }: Header) => (inside === undefined || isInBoth(inside) ? inside : null);
-  const isBeside = (h: Header) => h.kind === stub.kind && placeOf(h) === placeOf(stub);
-  const gone = old.filter((h) => isBeside(h) && !now.some(isSame(h)) && wasCode(h));
-  // Reading every new body for every stub would take seconds in a new file with thousands of them.
-  if (gone.length === 0) return false;
-  const added = now.filter((h) => isBeside(h) && !old.some(isSame(h)) && isCode(h));
-  return gone.length > added.length;
+/** By `keyOf`, how many more defs and classes with code there are in `old` than in `now`. */
+function codeLost(now: Header[], old: Header[], keyOf: (h: Header) => string): (h: Header) => number {
+  const lost = new Map<string, number>();
+  const add = (headers: Header[], n: number) => {
+    for (const h of headers) if (h.isCode) lost.set(keyOf(h), (lost.get(keyOf(h)) ?? 0) + n);
+  };
+  add(old, 1);
+  add(now, -1);
+  return (h) => lost.get(keyOf(h)) ?? 0;
 }
 
-/** The def or class whose whole body, a docstring aside, is the `...` on line `at`. */
-function stubAt(lines: string[], at: number): Header | undefined {
+/**
+ * Tells for a def or class of the text `now` whose body is `...` whether the dots stand for code of the `old` text,
+ * and whether that had the same name. Only the kind and the name count: a function that is given another parameter, a
+ * return type or `async` is still the same one. A new name is taken for a new name of an old one when more of them with
+ * code are gone from the same class, or from outside any, than there are new ones with code.
+ */
+function codeBehind(now: Header[], old: Header[]): (stub: Header) => Stub['codeLost'] {
+  const names = [now, old].map((headers) => new Set(headers.map((h) => h.name)));
+  const isInBoth = (name: string) => names.every((n) => n.has(name));
+  // A class that only one of the texts has may be the other's under a new name, so all of those count as one place.
+  const byPlace = ({ kind, inside }: Header) => JSON.stringify([kind, inside && isInBoth(inside) ? inside : !!inside]);
+  const byName = (h: Header) => `${h.kind} ${h.name}`;
+  const byClass = (h: Header) => `${byName(h)} in ${h.inside}`;
+  const byNameAndPlace = (h: Header) => `${byName(h)} in ${byPlace(h)}`;
+  const [lostName, lostInClass] = [byName, byClass].map((keyOf) => codeLost(now, old, keyOf));
+
+  const [here, before] = [now, old].map((headers) => new Set(headers.map(byNameAndPlace)));
+  const gone = old.filter((h) => !here.has(byNameAndPlace(h)) && lostName(h) > 0);
+  const added = now.filter((h) => !before.has(byNameAndPlace(h)) && lostName(h) < 0);
+  const lostInPlace = codeLost(added, gone, byPlace);
+
+  const wasInClass = new Set(old.map(byClass));
+  return (stub) => {
+    // Another of the same name can go with its code, or take over the code of this one.
+    if (wasInClass.has(byClass(stub))) return lostName(stub) > 0 && lostInClass(stub) > 0 ? 'same name' : undefined;
+    if (lostName(stub) > 0) return 'same name';
+    return lostInPlace(stub) > 0 ? 'other name' : undefined;
+  };
+}
+
+/** The def or class of `headers` whose whole body, a docstring aside, is the `...` on line `at`. */
+function stubAt(lines: string[], headers: Header[], at: number): Header | undefined {
   const width = indentWidth(lines[at]);
   const next = lines.slice(at + 1).find((l) => l.trim() !== '');
   if (next !== undefined && indentWidth(next) >= width) return undefined;
-  const start = lines.findLastIndex((l, i) => i < at && HEADER.test(l) && indentWidth(l) < width);
-  if (start < 0) return undefined;
-  const end = headerEnd(lines.slice(0, at), start);
+  const header = headers.findLast((h) => h.at < at && indentWidth(lines[h.at]) < width);
+  if (!header) return undefined;
+  const end = headerEnd(lines.slice(0, at), header.at);
   if (!end || end.rest) return undefined;
   const above = lines.slice(end.line + 1, at).join('\n');
-  if (above.replace(DOCSTRING, '').trim()) return undefined;
-  return headersIn(lines).find((h) => h.at === start);
+  return above.replace(DOCSTRING, '').trim() ? undefined : header;
 }
 
 /**
- * Whether the `...` on line `at` of some Python is the whole body of a def or class. Not when that def or class has
- * code in `oldText`, which `lines` replace: then the dots stand for that code.
+ * A def or class whose whole body is `...`. With `codeLost`, the dots stand for code of the old text that had this name
+ * or another one. With another one it can also be a new stub in an edit that removes the old code on purpose, which
+ * looks the same.
  */
-export function isStubBody(lines: string[], at: number, oldText: string): boolean {
-  const stub = stubAt(lines, at);
-  return stub !== undefined && !hadCode(stub, lines, oldText.split(/\r?\n/));
-}
+export type Stub = { name: string; codeLost?: 'same name' | 'other name' };
 
-/**
- * The name of a def or class in `newText` that isStubBody takes for an old one under a new name. It can also be a new
- * stub in an edit that removes the old one on purpose, which looks the same.
- */
-export function renamedStub(newText: string, oldText: string): string | undefined {
-  const [lines, oldLines] = [newText.split('\n'), oldText.split(/\r?\n/)];
-  const old = headersIn(oldLines);
-  const stubs = lines.flatMap((l, at) => (l.trim() === '...' ? (stubAt(lines, at) ?? []) : []));
-  return stubs.find((stub) => !old.some(isSame(stub)) && hadCode(stub, lines, oldLines))?.name;
+/** The stubs in the Python `newText` that is to replace `oldText`, by the line of their `...`. */
+export function stubsIn(newText: string, oldText: string): Map<number, Stub> {
+  const [lines, oldLines] = [newText, oldText].map((text) => text.split(/\r?\n/));
+  const now = headersIn(lines);
+  const codeOf = codeBehind(now, headersIn(oldLines));
+  const stubs = new Map<number, Stub>();
+  for (const [at, line] of lines.entries()) {
+    const stub = line.trim() === '...' ? stubAt(lines, now, at) : undefined;
+    if (stub) stubs.set(at, { name: stub.name, codeLost: codeOf(stub) });
+  }
+  return stubs;
 }
