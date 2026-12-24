@@ -17,6 +17,12 @@ describe('calculate carries a calc card', () => {
     });
   });
 
+  it('counts the parts past the eight it shows', async () => {
+    const r = await calculate(Array.from({ length: 10 }, (_, i) => `${i}+1`).join(';'));
+    expect(r.card).toMatchObject({ kind: 'calc', more: 2 });
+    expect(r.output.split('\n')).toHaveLength(10);
+  });
+
   it('leaves the text and the summary as they were', async () => {
     const two = await calculate(' sqrt(2) ; 3^10 ');
     expect(two.output).toBe('sqrt(2) = 1.41421356237\n3^10 = 59049');

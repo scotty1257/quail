@@ -375,6 +375,7 @@ const calcCardSchema = z.strictObject({
     .array(z.strictObject({ expression: cardText(CARD_MAX_LINE), result: cardText(CARD_MAX_LINE) }))
     .min(1)
     .max(CARD_MAX_CALC_LINES),
+  more: leftOut,
 });
 
 const pageCardSchema = z.strictObject({

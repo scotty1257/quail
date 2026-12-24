@@ -73,9 +73,11 @@ export interface CalcLine {
   result: string;
 }
 
+/** `more` counts the lines left out. */
 export interface CalcCard {
   kind: 'calc';
   lines: CalcLine[];
+  more?: number;
 }
 
 /** `published` is YYYY-MM-DD; `cut` says quail read only the start of the page. */
@@ -180,15 +182,10 @@ export interface PagesCard {
   pages: PageCard[];
 }
 
-/** Calc cards drawn as one, `more` counting the lines that did not fit. A view only, like PagesCard. */
-export interface MergedCalcCard extends CalcCard {
-  more?: number;
-}
-
 /** One card of a turn as it is drawn, under the id of the first result it came from. */
 export interface MergedCard {
   id: string;
-  card: CardDisplay | MergedCalcCard | PagesCard;
+  card: CardDisplay | PagesCard;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -262,9 +259,9 @@ function readCalcLine(v: unknown): CalcLine | undefined {
 }
 
 function readCalc(v: Record<string, unknown>): CalcCard | undefined {
-  if (!onlyKeys(v, ['kind', 'lines'])) return undefined;
+  if (!onlyKeys(v, ['kind', 'lines', 'more']) || !maybe(v.more, isPositive)) return undefined;
   const lines = readList(v.lines, 1, CARD_MAX_CALC_LINES, readCalcLine);
-  return lines && { kind: 'calc', lines };
+  return lines && defined<CalcCard>({ kind: 'calc', lines, more: v.more as number });
 }
 
 const PAGE_KEYS = ['kind', 'url', 'site', 'title', 'description', 'words', 'minutes', 'published', 'cut'];
@@ -517,13 +514,14 @@ export function buildTableCard(input: { title?: string; columns: string[]; rows:
   return checked(defined<TableCard>({ kind: 'table', title, columns, rows, more }));
 }
 
-/** Lines past the cap are dropped: a calc card has nowhere to count them. */
+/** Lines past the cap are left out and counted in `more`. */
 export function buildCalcCard(input: { lines: CalcLine[] }): CalcCard | undefined {
   const lines = input.lines.slice(0, CARD_MAX_CALC_LINES).map((line) => ({
     expression: plainLabel(line.expression, CARD_MAX_LINE),
     result: plainLabel(line.result, CARD_MAX_LINE),
   }));
-  return checked({ kind: 'calc', lines });
+  const more = leftOut(input.lines.length - lines.length);
+  return checked(defined<CalcCard>({ kind: 'calc', lines, more }));
 }
 
 /** An address as the URL parser writes it; one that is not a URL is left for the reader to refuse. */
@@ -777,10 +775,10 @@ export function keptCard(card: CardDisplay | undefined, failed: boolean | undefi
   return card && (!failed || cardSurvivesFailure(card)) ? card : undefined;
 }
 
-function joinedCalc(into: MergedCalcCard, next: CalcCard): MergedCalcCard {
+function joinedCalc(into: CalcCard, next: CalcCard): CalcCard {
   const lines = [...into.lines, ...next.lines];
-  const more = leftOut(Math.max(0, lines.length - CARD_MAX_CALC_LINES), into.more);
-  return defined<MergedCalcCard>({ kind: 'calc', lines: lines.slice(0, CARD_MAX_CALC_LINES), more });
+  const more = leftOut(Math.max(0, lines.length - CARD_MAX_CALC_LINES), (into.more ?? 0) + (next.more ?? 0));
+  return defined<CalcCard>({ kind: 'calc', lines: lines.slice(0, CARD_MAX_CALC_LINES), more });
 }
 
 /**
@@ -794,7 +792,7 @@ export function mergeCards(cards: { id: string; card: CardDisplay }[]): MergedCa
   for (const { id, card } of cards) {
     const last = merged.at(-1);
     if (card.kind === 'calc' && last?.card.kind === 'calc') {
-      last.card = joinedCalc(last.card as MergedCalcCard, card);
+      last.card = joinedCalc(last.card, card);
     } else if (card.kind !== 'page') {
       merged.push({ id, card });
     } else if (!placedPages) {

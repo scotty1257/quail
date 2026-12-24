@@ -111,6 +111,7 @@ describe('reading a card', () => {
     table,
     'a table with no rows': { kind: 'table', columns: [{ label: 'a' }], rows: [] },
     calc,
+    'calc lines with more left out': { ...calc, more: 2 } as CardDisplay,
     page,
     list,
     'an empty list': { kind: 'list', of: 'notes', items: [] },
@@ -136,7 +137,9 @@ describe('reading a card', () => {
     'an unknown kind': { kind: 'chart' },
     'the merged pages view': { kind: 'pages', pages: [page] },
     'an extra key': { ...table, href: 'https://example.com' },
-    'an extra key on a calc card': { ...calc, more: 1 },
+    'an extra key on a calc card': { ...calc, title: 'Sums' },
+    'no calc lines left out, said': { ...calc, more: 0 },
+    'a fraction of a calc line left out': { ...calc, more: 1.5 },
     [`${CARD_MAX_ROWS + 1} rows`]: {
       kind: 'table',
       columns: [{ label: 'a' }],
@@ -370,6 +373,7 @@ describe('the other builders', () => {
   it('cuts calc lines and clock zones to their caps', () => {
     const built = buildCalcCard({ lines: times(20, () => ({ expression: '1 +\n1', result: '2' })) });
     expect(built?.lines).toHaveLength(CARD_MAX_CALC_LINES);
+    expect(built?.more).toBe(12);
     expect(built?.lines[0].expression).toBe('1 + 1');
     expect(buildClockCard({ at: 5, zones: times(5, () => zone) })?.zones).toHaveLength(3);
     expect(buildCalcCard({ lines: [] })).toBeUndefined();
@@ -684,6 +688,20 @@ describe('merging the cards of a turn', () => {
     expect(merged.map((m) => m.id)).toEqual(['a', 't', 'c']);
     expect(merged[0].card).toEqual({ ...calcOf(CARD_MAX_CALC_LINES), more: 2 });
     expect(merged[2].card).toEqual(calcOf(1));
+  });
+
+  it('adds what each calc card had already left out', () => {
+    const ten = buildCalcCard({ lines: times(10, () => line) }) as CardDisplay;
+    const merged = mergeCards([
+      { id: 'a', card: ten },
+      { id: 'b', card: calcOf(3) },
+    ]);
+    expect(merged[0].card).toEqual({ ...calcOf(CARD_MAX_CALC_LINES), more: 5 });
+    const other = mergeCards([
+      { id: 'a', card: calcOf(3) },
+      { id: 'b', card: ten },
+    ]);
+    expect(other[0].card).toEqual({ ...calcOf(CARD_MAX_CALC_LINES), more: 5 });
   });
 
   it('joins calc cards that only a page lifted elsewhere kept apart', () => {

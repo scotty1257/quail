@@ -360,7 +360,7 @@ A `tool_end` event's `result` may carry a `card`, for a client to draw. It has o
 - `table`: `{ title?, columns, rows, more? }`. `columns` is 1 to 12 of `{ label, numeric? }`; `rows` is 0 to 200 lists,
   each as long as `columns`, of strings, numbers, booleans and nulls. `title` is at most 80, a `label` at most 40, a
   string cell at most 200, and all the string cells together at most 100,000.
-- `calc`: `{ lines }`, 1 to 8 of `{ expression, result }`, each at most 200.
+- `calc`: `{ lines, more? }`, 1 to 8 of `{ expression, result }`, each at most 200. `more` counts the lines left out.
 - `page`: `{ url, site, title, description?, words, minutes, published?, cut? }`. `url` is an `http` or `https`
   address with no user name or password, written as a URL parser writes it, at most 2048. `site` and `title` are at
   most 200, `description` at most 300, and `published` is a real day written `YYYY-MM-DD`.
