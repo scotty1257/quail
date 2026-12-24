@@ -297,10 +297,52 @@ describe('sending a line', () => {
       await refuse(0);
       p.c.type('one, changed');
       await refuse(1);
-      expect(p.snap().text).toBe('two\n\none, changed');
+      expect(p.snap().text).toBe('one, changed\n\ntwo');
       p.c.type('');
       await refuse(2);
       expect(p.snap().text).toBe('three');
+      expect(p.snap().images).toEqual(['ONE', 'TWO', 'THREE']);
+    });
+
+    /** Each step is the whole box, as the page tells it after each change the owner makes. */
+    it.each([
+      ['the first got more words', [0, 2], ['one!\n\nthree'], 'one!\n\ntwo\n\nthree'],
+      ['the first got other words', [0], ['', 'u', 'uno'], 'two\n\nuno'],
+      ['the first was written over', [0], ['uno'], 'uno\n\ntwo'],
+      ['the last got more words', [0, 2], ['one\n\nthree?'], 'one\n\ntwo\n\nthree?'],
+      ['the first got a second line', [0], ['one\n', 'one\nm', 'one\nmore'], 'one\nmore\n\ntwo'],
+      ['something new was begun under it', [0], ['one\n', 'one\n\n', 'one\n\nn', 'one\n\nnew'], 'one\n\ntwo\n\nnew'],
+      ['something new was pasted under it', [0], ['one\n\nnew'], 'one\n\ntwo\n\nnew'],
+      ['the words around the gap were joined', [0, 2], ['one\nthree', 'onethree'], 'onethree\n\ntwo'],
+      ['the first was deleted', [0, 2], ['three'], 'two\n\nthree'],
+      ['the last was deleted', [0, 2], ['one'], 'one\n\ntwo'],
+    ])('come back in their order after the owner changed the box: %s', async (_, back, steps, after) => {
+      const { p, refuse } = three();
+      await refuse(...back);
+      for (const text of steps) p.c.type(text);
+      await refuse(1);
+      expect(p.snap().text).toBe(after);
+    });
+
+    it('keep their order on a page the owner came back to, and around an edit, after the owner changed one', async () => {
+      const { p, refuse } = three({ unsent: unsentStore });
+      await refuse(0);
+      p.c.type('one, changed');
+      p.disconnect();
+      p.c.dispose();
+      await refuse(2, 1);
+      const back = composer({ deps: { unsent: unsentStore } });
+      expect(back.snap().text).toBe('one, changed\n\ntwo\n\nthree');
+      forgetUnsent();
+    });
+
+    it('know nothing of what was in the box before it was sent', async () => {
+      const { p, refuse } = three();
+      await refuse(0);
+      void p.c.submit();
+      p.c.fill({ text: 'typed since', images: ['MINE'] });
+      await refuse(1);
+      expect(p.snap()).toMatchObject({ text: 'two\n\ntyped since', images: ['TWO', 'MINE'] });
     });
   });
 
@@ -324,6 +366,58 @@ describe('sending a line', () => {
     p.c.closeMenu();
     p.c.type('ab');
     expect(p.log).toEqual(['draft "a" ', 'draft "ab" ']);
+  });
+});
+
+describe('a picture added while a message is edited', () => {
+  /** Conversation s1 with a draft set aside, as Edit leaves it: the box holds the message. */
+  function editing() {
+    const p = composer({ deps: { unsent: unsentStore } });
+    p.c.fill({ text: 'a draft', images: ['MINE'] });
+    const late: string[] = [];
+    p.c.divert(
+      async () => {},
+      (l) => late.push(l.text),
+    );
+    p.c.fill({ text: 'an earlier message', images: [] }, { replace: true });
+    const leave = () => {
+      p.disconnect();
+      p.c.dispose();
+    };
+    return { p, leave };
+  }
+  afterEach(() => forgetUnsent());
+
+  it('is with the draft when the owner comes back after leaving the page', async () => {
+    const { p, leave } = editing();
+    await p.c.attach([file('new.png')]);
+    leave();
+    expect(composer({ deps: { unsent: unsentStore } }).snap()).toMatchObject({
+      text: 'a draft',
+      images: ['MINE', pngNamed('new.png')],
+    });
+  });
+
+  it('is not when it was removed again, and a queued message taken back meanwhile keeps its place', async () => {
+    const { p, leave } = editing();
+    await p.c.attach([file('gone.png'), file('new.png')]);
+    p.c.detach(p.snap().attached[0].id);
+    unsentStore.arrive('s1', { text: 'back from the queue', attached: [] });
+    leave();
+    expect(composer({ deps: { unsent: unsentStore } }).snap()).toMatchObject({
+      text: 'back from the queue\n\na draft',
+      images: ['MINE', pngNamed('new.png')],
+    });
+  });
+
+  it('is there once when the edit ended before the owner left', async () => {
+    const { p, leave } = editing();
+    await p.c.attach([file('new.png')]);
+    const added = p.snap().images;
+    p.c.divert(undefined);
+    p.c.fill({ text: 'a draft', images: ['MINE', ...added] }, { replace: true });
+    leave();
+    expect(unsentStore.get('s1')?.attached.map((a) => a.data)).toEqual(['MINE', pngNamed('new.png')]);
   });
 });
 

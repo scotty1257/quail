@@ -15,7 +15,16 @@ import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from
 import { shrinkPicture } from './picturecanvas';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
-import { droppedLine, type Late, mergeLate, type Unsent, type UnsentStore, unsentStore, withoutImage } from './unsent';
+import {
+  droppedLine,
+  type Late,
+  mergeLate,
+  returnedIn,
+  type Unsent,
+  type UnsentStore,
+  unsentStore,
+  withoutImage,
+} from './unsent';
 import { sayArg } from './voice/say';
 
 /*
@@ -355,6 +364,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let ctx: ComposerContext = { held: false, queue: [] };
   let diverted: SendTo | undefined;
   let aside: ((late: Late) => void) | undefined;
+  /** The draft as it was when a message began to be edited here, and what came late to it since. */
+  let setAside: Unsent | undefined;
   /** Counts the edits opened, so an image picked before one is told from an image picked during it. */
   let edits = 0;
   let view: ComposerView | undefined;
@@ -414,13 +425,21 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     return { text, attached, ...(returned ? { returned } : {}) };
   }
 
+  /**
+   * Keeps what an owner who leaves now finds on coming back. While a message is edited the box holds that message, not
+   * a draft: what the owner had written stays kept, with the images added since, which an edit can't send.
+   */
+  function keep() {
+    const draft = setAside ? mergeLate(setAside, { text: '', attached: snap.attached, after: true }) : told;
+    deps.unsent?.keep(ctx.sessionId, draft);
+  }
+
   /** Tells the page about the change: onDraftChange first, when the box's words or images changed, then the view. */
   function notify() {
     if (snap.text !== told.text || snap.attached !== told.attached) {
       told = unsentNow();
-      // While a message is edited the box holds that message, not a draft: what the owner had written stays kept.
       // A composer that is gone keeps nothing: the box it wrote to may be another's now.
-      if (!diverted && !disposed) deps.unsent?.keep(ctx.sessionId, told);
+      if (!disposed) keep();
       deps.onDraftChange?.(snap.text, snap.images);
     }
     for (const fn of [...listeners]) fn();
@@ -450,10 +469,17 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const sections = next.sections ?? snap.sections;
     snap = {
       ...snap,
+      ...returnedAfter(next),
       ...next,
       images: attached === snap.attached ? snap.images : attached.map((a) => a.data),
       rows: sections === snap.sections ? snap.rows : sections.flatMap((s) => s.rows),
     };
+  }
+
+  /** The failed sends in the box once it shows `next`: none in an empty one, and their places in changed words. */
+  function returnedAfter({ text = snap.text, attached = snap.attached }: Partial<ComposerSnapshot>) {
+    if (!snap.returned || text === snap.text) return {};
+    return { returned: text || attached.length ? returnedIn(text, snap.text, snap.returned) : undefined };
   }
 
   function set(next: Partial<ComposerSnapshot>) {
@@ -507,8 +533,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     if (disposed && deps.unsent) return deps.unsent.arrive(ctx.sessionId, late);
     if (!diverted || !aside) return joinBox(late);
     // Kept as well: an owner who leaves without ending the edit finds the draft from there.
-    const kept = deps.unsent?.get(ctx.sessionId) ?? { text: '', attached: [] };
-    deps.unsent?.keep(ctx.sessionId, mergeLate(kept, late));
+    setAside = mergeLate(setAside ?? { text: '', attached: [] }, late);
+    keep();
     aside(late);
   }
 
@@ -904,7 +930,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     divert(send, holds) {
       // Edit names its send again after each change it hears of: only opening or ending an edit is news.
       if (send !== diverted) stopSending();
-      if (send && !diverted) edits += 1;
+      if (send && !diverted) {
+        edits += 1;
+        setAside = unsentNow();
+      }
+      if (!send) setAside = undefined;
       const ended = diverted && !send;
       diverted = send;
       aside = holds;

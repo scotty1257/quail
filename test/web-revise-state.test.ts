@@ -248,7 +248,7 @@ describe('messages that fail while an earlier one is edited', () => {
   });
 
   it('go around one that was back in the box before the edit, and the box knows them all afterwards', () => {
-    const two = { place: 2, text: 'two', images: 1 };
+    const two = { place: 2, end: 3, images: 1 };
     const { fill } = run([
       { type: 'typed', held: { text: 'two', images: ['TWO'], returned: [two] } },
       ...editOpen,
@@ -259,7 +259,11 @@ describe('messages that fail while an earlier one is edited', () => {
     expect(fill).toEqual({
       text: 'one\n\ntwo\n\nthree',
       images: ['ONE', 'TWO', 'THREE'],
-      returned: [{ place: 1, text: 'one', images: 1 }, two, { place: 3, text: 'three', images: 1 }],
+      returned: [
+        { place: 1, end: 'one'.length, images: 1 },
+        { place: 2, end: 'one\n\ntwo'.length, images: 1 },
+        { place: 3, end: 'one\n\ntwo\n\nthree'.length, images: 1 },
+      ],
     });
   });
 });

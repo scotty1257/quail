@@ -17,10 +17,13 @@ export interface Unsent<Image = Attachment> {
   returned?: Returned[];
 }
 
-/** A failed send back in a box: its place among the sends, its words and how many of its images are still there. */
+/**
+ * A failed send back in a box: its place among the sends, where its words end in the box's text (where the ones above
+ * it end, when it has none left) and how many of its images are still there.
+ */
 export interface Returned {
   place: number;
-  text: string;
+  end: number;
   images: number;
 }
 
@@ -68,28 +71,89 @@ export function mergeLate<Image>(box: Unsent<Image>, late: Late<Image>): Unsent<
 /** What failedText puts between a failed send and what follows it. */
 const GAP = '\n\n';
 
-/** The failed sends still at the head of a box as they came back; none once the owner has changed or sent them. */
-function stillReturned({ text, returned = [] }: Pick<Unsent, 'text' | 'returned'>): Returned[] {
-  const head = returned.map((r) => r.text).join(GAP);
-  return text === head || text.startsWith(head + GAP) ? returned : [];
-}
-
 /**
  * A box once a failed send is back in it: at its head, in its place among the failed sends already there. A dropped
  * connection fails every message on its way, and not always in the order they were typed.
  */
 function mergeFailed<Image>(box: Unsent<Image>, failed: Unsent<Image>, place: number): Unsent<Image> {
-  const there = stillReturned(box);
+  const there = box.returned ?? [];
   const before = there.filter((r) => r.place < place);
-  const head = before.map((r) => r.text + GAP).join('');
+  const at = before.at(-1)?.end ?? 0;
+  const text = failed.text ? putIn(box.text, at, failed.text) : box.text;
+  const end = failed.text ? (at && at + GAP.length) + failed.text.length : at;
+  const grown = text.length - box.text.length;
+  const after = there.slice(before.length).map((r) => ({ ...r, end: Math.max(end, r.end + grown) }));
   const images = before.reduce((n, r) => n + r.images, 0);
   return {
-    text: head + failedText(failed.text, box.text.slice(head.length)),
+    text,
     attached: box.attached.toSpliced(images, 0, ...failed.attached),
-    returned: [...there, { place, text: failed.text, images: failed.attached.length }].sort(
-      (a, b) => a.place - b.place,
-    ),
+    returned: [...before, { place, end, images: failed.attached.length }, ...after],
   };
+}
+
+/** `box` with `words` at `at`, a blank line on each side that has any. */
+function putIn(box: string, at: number, words: string): string {
+  const above = at > 0 ? box.slice(0, at) + GAP : '';
+  const below = box.slice(at);
+  if (below.trim() === '') return above + words;
+  return above + words + (below.startsWith(GAP) ? below : GAP + below.replace(/^\n/, ''));
+}
+
+/**
+ * The failed sends in a box whose words the owner changed from `was` to `now`. Each goes on to where its words end now,
+ * so what the owner changed in one, or added to it, stays in its place among them. A blank line ends it: what is
+ * written after that is new.
+ */
+export function returnedIn(now: string, was: string, returned: readonly Returned[]): Returned[] {
+  const change = changeOf(was, now);
+  let wasAbove = 0;
+  let above = 0;
+  return returned.map((r) => {
+    const hadWords = r.end > wasAbove;
+    wasAbove = r.end;
+    if (hadWords) above = Math.max(above, endOfWords(r.end, was, now, change));
+    return { ...r, end: above };
+  });
+}
+
+/** Where words that ended at `end` in `was` end in `now`. */
+function endOfWords(end: number, was: string, now: string, { from, to, added }: Change): number {
+  if (end < from) return end;
+  const moved = end >= to ? end + from + added - to : from + added;
+  const words = was.slice(0, end).trimEnd().length;
+  if (from >= words && from === to) {
+    const gap = now.indexOf(GAP, words);
+    return gap < 0 ? moved : Math.min(gap, moved);
+  }
+  // The owner joined them to what follows: the paragraph is theirs together.
+  if (moved > 0 && moved < now.length && now[moved] !== '\n' && now[moved - 1] !== '\n') {
+    const gap = now.indexOf(GAP, moved);
+    return gap < 0 ? now.length : gap;
+  }
+  return moved;
+}
+
+/** What the owner did to a text: the part from `from` to `to` gave way to `added` characters. */
+interface Change {
+  from: number;
+  to: number;
+  added: number;
+}
+
+function changeOf(was: string, now: string): Change {
+  const least = Math.min(was.length, now.length);
+  let from = 0;
+  while (from < least && was[from] === now[from]) from += 1;
+  let same = 0;
+  while (same < least - from && was.at(-1 - same) === now.at(-1 - same)) same += 1;
+  let to = was.length - same;
+  const added = now.length - same - from;
+  // "one two two" without a "two" reads the same whichever one went: take the first, with the space before it.
+  while (added === 0 && from > 0 && was[from - 1] === was[to - 1]) {
+    from -= 1;
+    to -= 1;
+  }
+  return { from, to, added };
 }
 
 /** The failed sends in a box once the owner removed its image at `index`: the one it came with has one fewer. */
