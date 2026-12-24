@@ -408,3 +408,7 @@ neither may pass for another argument on a card someone approves from:
 When the arguments are too long for one frame, the long values are cut and a line in the text says how many characters
 are not shown. It is not sent for a command, a plan or a question, or for a call with no arguments. The decision is what
 it is for: once the request is answered, a client need not keep showing it.
+
+1.25 makes one field of 1.18 optional: a day of a `tool_end` result's `weather` has no `rain` when the forecast gives no
+chance of rain or snow for it. A client leaves the chance out then, and doesn't show 0%. An app from before 1.25 refuses
+a frame with such a day.
