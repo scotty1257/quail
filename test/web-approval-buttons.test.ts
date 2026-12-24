@@ -3,7 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import type { Answer } from '../web/src/views/ApprovalCard';
-import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
 
 /*
  * The approval's buttons in a running page: React's client renderer on a fake document, with a composer that has the
@@ -492,6 +492,29 @@ describe('answers that need words', () => {
       // Compared by identity: a mismatch would print both nodes, fibers and all.
       expect(p.field(), label).not.toBeNull();
       expect(p.focused() === p.field(), label).toBe(true);
+    }
+  });
+
+  it('open the Edit form at the end of the command, in view when it is longer than the box, as the terminal does', async () => {
+    const command = `git log --oneline ${'path/to/file.ts '.repeat(40)}`.trim();
+    const p = await page(approval({ command, preview: command }));
+    // The page here lays nothing out, so the box is told how tall its text is.
+    Object.defineProperty(FakeNode.prototype, 'scrollHeight', { value: 180, configurable: true });
+    try {
+      // Opened again after Back too.
+      for (let opened = 0; opened < 2; opened++) {
+        await p.click(p.button(EDIT));
+        const { value, selectionStart, selectionEnd, scrollTop } = p.field() as unknown as HTMLTextAreaElement;
+        expect({ value, selectionStart, selectionEnd, scrollTop }).toEqual({
+          value: command,
+          selectionStart: command.length,
+          selectionEnd: command.length,
+          scrollTop: 180,
+        });
+        await p.click(p.button('Back'));
+      }
+    } finally {
+      Reflect.deleteProperty(FakeNode.prototype, 'scrollHeight');
     }
   });
 

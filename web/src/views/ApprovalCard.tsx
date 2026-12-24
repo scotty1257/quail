@@ -422,6 +422,14 @@ function AnswerForm({
   useFocusAfter(form, opener);
   /** Whether a key has been pressed in the form, rather than held since before it opened. */
   const pressed = useRef(false);
+  // The browser opens a box at the start of its text. The owner goes on from the end of the command, as in the
+  // terminal, so a long one is scrolled there.
+  useLayoutEffect(() => {
+    const box = form.current?.querySelector('textarea');
+    if (!box) return;
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.scrollTop = box.scrollHeight;
+  }, []);
   return (
     <form
       ref={form}
