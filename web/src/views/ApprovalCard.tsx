@@ -116,7 +116,8 @@ export function ApprovalCard({
   const waiting = block.answer === undefined;
   const mine = given?.decisionId === decisionId ? given : undefined;
   const card = useRef<HTMLElement>(null);
-  useFocusAfter(card, messageBox, mine !== undefined);
+  // Only for an answer given here: one given on another device must not send what is being typed to the message box.
+  useFocusAfter(card, () => (sentFor.current === decisionId ? messageBox() : null), mine !== undefined);
 
   const send = useCallback(
     (answer: Answer) => {

@@ -127,11 +127,22 @@ describe('an approval', () => {
     expect(focused()).toBe('Copy message #1');
   });
 
-  it('gives it to the message box when another window answers while one of its buttons has it', async () => {
-    const { become } = await open([approval()]);
-    page.controls('Always allow')[0].focus();
+  it('never moves it to the message box when another window answers: what is typed next would be sent', async () => {
+    unsentStore.keep('s', { text: 'half a thought', attached: [] });
+    const sent: string[] = [];
+    const { become } = await open([approval()], (method) => void sent.push(method));
+    page.controls('Allow once')[0].focus();
     await become([approval({ answer: 'yes' })]);
-    expect(focused()).toBe(BOX);
+    expect(focused()).not.toBe(BOX);
+    await page.key('Enter');
+    expect(sent).not.toContain('turn.submit');
+  });
+
+  it('nor while a note is being written', async () => {
+    const { become } = await open([question()]);
+    await page.press('Something else');
+    await become([{ ...question(), answer: 'no' }]);
+    expect(focused()).not.toBe(BOX);
   });
 
   it('raises no keyboard on a touch screen', async () => {

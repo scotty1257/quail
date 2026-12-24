@@ -626,6 +626,20 @@ describe('the text around a search hit', () => {
     expect(store.searchSnippet('one\n\n  two\tthree', 'two')).toBe('one two three');
   });
 
+  it.each([0, 1])('never cuts an emoji in half at either end (%i letters off)', (n) => {
+    const birds = '🪶'.repeat(150);
+    const snippet = store.searchSnippet(`${birds}${'x'.repeat(n)}needle${birds}`, 'needle');
+    expect(snippet).toMatch(/^…🪶.*needle.*🪶…$/u);
+    expect(snippet).not.toMatch(/\p{Surrogate}/u);
+  });
+
+  it('prints as one plain line under a session, whatever the saved message holds', () => {
+    const hit = { id: 's1', snippet: 'a \u001b[2J\u001b]0;title\u0007red \u202eneedle' } as store.SearchHit;
+    expect(store.lineUnder(hit)).toBe('a red needle');
+    expect(store.lineUnder({ ...hit, snippet: undefined, description: '\u001b[31mred' })).toBe('red');
+    expect(store.lineUnder({ ...hit, snippet: undefined })).toBeUndefined();
+  });
+
   it('is none when the text does not hold the words: a line without them would say they were there', () => {
     expect(store.searchSnippet('nothing to see here', 'passkey')).toBeUndefined();
     expect(store.searchSnippet('nothing to see here', '  ')).toBeUndefined();

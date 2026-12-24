@@ -9,6 +9,7 @@ import type { MockupStore } from '../mockup/store';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
+import { displayText, splitsPair } from '../util/text';
 import { matchedPart, patternsFor, searchedWords } from './match';
 import * as journal from './memory';
 
@@ -858,6 +859,8 @@ export function searchSnippet(text: string, words: string): string | undefined {
     const space = line.lastIndexOf(' ', to);
     if (space > Math.max(at + length, to - WORD_SLACK)) to = space;
   }
+  if (splitsPair(line, from)) from++;
+  if (splitsPair(line, to)) to--;
   const cut = line.slice(from, to).trim();
   return `${from > 0 ? '…' : ''}${cut}${to < line.length ? '…' : ''}`;
 }
@@ -930,9 +933,11 @@ export function describeSessions<Row extends SessionRow>(rows: Row[]): (Row & { 
 /**
  * The one line the terminal's lists have under a session (`quail sessions` and the /sessions picker): the words a
  * search found in its messages, or else its description. A session that cannot be opened says that instead.
+ * Always one plain line, since a saved message can hold anything.
  */
 export function lineUnder(row: SearchHit & { description?: string }): string | undefined {
-  return row.description === DAMAGED_DESCRIPTION ? row.description : (row.snippet ?? row.description);
+  const line = row.description === DAMAGED_DESCRIPTION ? row.description : (row.snippet ?? row.description);
+  return line === undefined ? undefined : displayText(line);
 }
 
 /**
