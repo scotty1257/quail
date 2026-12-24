@@ -273,7 +273,7 @@ let lastFocusedId: number | undefined;
 
 let quitting = false;
 const quitQuestion = new PendingQuestion();
-/** Each window's question about ending what runs in its terminals: Close and Reload never ask at the same time. */
+/** Each window's question about ending what runs in its terminals: a pane's, Close and Reload never ask at once. */
 const endQuestions = new WeakMap<BrowserWindow, PendingQuestion>();
 let quitBySignal = false;
 let lastSignalAt: number | undefined;
@@ -800,7 +800,10 @@ function listenToPages(): void {
   answer(IPC.terminalMayClose, (event, id) => {
     const terminal = asTerminalId(id);
     if (!terminal || !terminals.isBusy(event.sender.id, terminal)) return true;
-    return askToEnd(BrowserWindow.fromWebContents(event.sender), 'Close', closeQuestion('pane'));
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const question = win && endQuestions.get(win);
+    if (!question || question.asking) return false;
+    return question.ask(() => askToEnd(win, 'Close', closeQuestion('pane')));
   });
   answer(IPC.terminalCommands, (event, id) => {
     const terminal = asTerminalId(id);

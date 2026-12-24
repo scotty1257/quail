@@ -245,6 +245,13 @@ class FakePty implements PtyProcess {
   kill(signal?: string) {
     this.killed.push(signal);
   }
+  paused = false;
+  pause() {
+    this.paused = true;
+  }
+  resume() {
+    this.paused = false;
+  }
   destroyed = 0;
   destroy() {
     this.destroyed++;
@@ -462,6 +469,30 @@ describe('TerminalManager', () => {
     expect([manager.hasBusyTerminal(), manager.commands(1, 't1')]).toEqual([true, ['npm run dev', 'vim notes.md']]);
     // Another window's terminal is none of this window's business.
     expect(manager.commands(2, 't1')).toEqual([]);
+  });
+
+  it('lets a command that prints faster than the page draws wait until the page has caught up', async () => {
+    const root = temp();
+    const { manager, ptys, pages, connect } = fakeManager();
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    const page = pages.get('t1');
+    const print = async (length: number) => {
+      ptys[0].data?.('y'.repeat(length));
+      await tick();
+    };
+    await print(500_000);
+    expect(ptys[0].paused).toBe(false);
+    await print(100_000);
+    expect(ptys[0].paused).toBe(true);
+    page?.post({ taken: 'all' } as never);
+    page?.post({ taken: 400_000 } as never);
+    await tick();
+    expect(ptys[0].paused).toBe(true);
+    page?.post({ taken: 100_000 } as never);
+    await tick();
+    expect(ptys[0].paused).toBe(false);
+    // What the page has taken is never typed into the shell.
+    expect(ptys[0].written).toEqual([]);
   });
 
   it('counts a shell as busy when nobody can say what runs in it', () => {

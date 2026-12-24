@@ -128,7 +128,11 @@ function startTerminal(
     port.onmessage = (m) => {
       const message = readPortMessage(m.data);
       if (!message) return;
-      if ('output' in message) return emu.write(message.output);
+      if ('output' in message) {
+        // Said first, so output the emulator fails on doesn't hold the shell for good; the next waits for this one.
+        port.postMessage({ taken: message.output.length });
+        return emu.write(message.output);
+      }
       setPhase({ kind: 'exited', code: message.exit });
     };
     port.start();

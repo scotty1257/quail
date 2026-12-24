@@ -660,13 +660,28 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
         box.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }));
         return sent.join('|');
       };
+      // Dictation shows its words as it hears them, as an input method does, and hands them over at the end.
+      const compose = (data) => {
+        sent.length = 0;
+        box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        box.dispatchEvent(new CompositionEvent('compositionend', { data, bubbles: true }));
+        return sent.join('|');
+      };
       emu.write('\\x1b[?2004h');
-      return { lines: insert('touch a\\ntouch b\\n'), carriageReturn: insert('touch a\\rtouch b'), word: insert('é') };
+      const got = { lines: insert('touch a\\ntouch b\\n'), carriageReturn: insert('touch a\\rtouch b'), word: insert('é'),
+        composed: compose('touch a\\ntouch b'), hidden: compose('a\\x1b[201~\\x03b'), cancelled: compose('') };
+      sent.length = 0;
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', code: 'KeyX', bubbles: true, cancelable: true }));
+      return { ...got, keyAfter: sent.join('|') };
     `);
     expect(got).toEqual({
       lines: '\x1b[200~touch a\rtouch b\r\x1b[201~',
       carriageReturn: '\x1b[200~touch a\rtouch b\x1b[201~',
       word: 'é',
+      composed: '\x1b[200~touch a\rtouch b\x1b[201~',
+      hidden: 'ab',
+      cancelled: '',
+      keyAfter: 'x',
     });
   }, 60_000);
 

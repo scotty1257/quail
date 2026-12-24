@@ -199,6 +199,8 @@ function ps(by: '-p' | '-t', these: string): ProcessRow[] | undefined {
   const { status, stdout, error } = spawnSync('ps', ['-ww', '-o', columns, by, these], {
     encoding: 'utf8',
     timeout: 2000,
+    // SIGTERM can be ignored, and the app would wait for it with every window frozen.
+    killSignal: 'SIGKILL',
   });
   if (error || (status !== 0 && status !== 1)) return undefined;
   return [...stdout.matchAll(/^ *(\d+) +(\d+) +(\d+) +(\S+) +(\S+) +(.*\S)/gm)].map((m) => ({
@@ -241,6 +243,42 @@ export class OutputBatcher {
   }
 }
 
+/**
+ * How much output, in characters, may be on its way to a page before its shell has to wait, and how little must be left
+ * before it goes on. `yes` prints many times what a page can draw: with no limit the pane froze for longer than the
+ * command had run, and only then showed the ⌃C that ended it.
+ */
+const ON_ITS_WAY = { stop: 512 * 1024, goOn: 128 * 1024 };
+
+/** Lets a shell wait while its page is behind with the output, as a slow terminal does to any program. */
+export class OutputBrake {
+  private onItsWay = 0;
+  private waiting = false;
+
+  constructor(private readonly pty: Pick<PtyProcess, 'pause' | 'resume'>) {}
+
+  sent(length: number): void {
+    this.onItsWay += length;
+    if (this.waiting || this.onItsWay <= ON_ITS_WAY.stop) return;
+    this.waiting = true;
+    this.pty.pause?.();
+  }
+
+  /** The page has taken so many characters. */
+  taken(length: number): void {
+    this.onItsWay = Math.max(0, this.onItsWay - length);
+    if (!this.waiting || this.onItsWay > ON_ITS_WAY.goOn) return;
+    this.waiting = false;
+    this.pty.resume?.();
+  }
+}
+
+/** What a page says it has taken of the output (`{ taken: 4096 }`), or undefined for any other message. */
+function asTaken(data: unknown): number | undefined {
+  const taken = (data as { taken?: unknown } | null | undefined)?.taken;
+  return typeof taken === 'number' && taken > 0 ? taken : undefined;
+}
+
 /** The part of a node-pty IPty the manager uses, so tests can hand it a fake. */
 export interface PtyProcess {
   readonly pid: number;
@@ -251,6 +289,9 @@ export interface PtyProcess {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
+  /** Stops reading what the shell's programs print, so they wait; `resume` goes on. */
+  pause?(): void;
+  resume?(): void;
   /** Closes the master side (node-pty's UnixTerminal has it, though its typings don't say so). */
   destroy?(): void;
 }
@@ -424,10 +465,11 @@ export class TerminalManager {
     }
     const terminal: Terminal = { windowId, pty, port, shell: shell.file, exited: false, closed: false };
     this.terminals.set(id, terminal);
-    // No flow control yet: a command that prints without pause (`yes`) is relayed as fast as the pty reads, and the
-    // page must keep up. Pausing the pty while the page is behind is left for later.
+    const brake = new OutputBrake(pty);
     const output = new OutputBatcher((text) => {
-      if (!terminal.closed) port.post(text);
+      if (terminal.closed) return;
+      port.post(text);
+      brake.sent(text.length);
     });
     pty.onData((data) => output.push(data));
     pty.onExit(({ exitCode }) => {
@@ -442,7 +484,9 @@ export class TerminalManager {
       setTimeout(() => port.close(), EXIT_PORT_GRACE_MS).unref?.();
     });
     port.onMessage((data) => {
-      if (typeof data === 'string' && !terminal.exited && !terminal.closed) pty.write(data);
+      if (terminal.exited || terminal.closed) return;
+      if (typeof data === 'string') pty.write(data);
+      else brake.taken(asTaken(data) ?? 0);
     });
     // The page's end closed (its page unloaded): nobody can see or type into this shell any more.
     port.onClose(() => this.close(windowId, id));

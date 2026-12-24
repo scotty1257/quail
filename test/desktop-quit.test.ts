@@ -439,6 +439,14 @@ describe('closing a window or a pane whose terminal runs a command', () => {
     fake.state.quit = 0;
     expect(await fromPage(home, IPC.terminalMayClose, 't1')).toBe(true);
     expect(fake.state.questions).toEqual([closeQuestion('pane'), closeQuestion('pane')]);
+    // Reload while a pane's question is up asks nothing more, and neither does a pane while Reload's is.
+    fake.state.quit = 1;
+    const answer = fromPage(home, IPC.terminalMayClose, 't1');
+    pressReload(home);
+    expect(await answer).toBe(false);
+    pressReload(home);
+    expect(await fromPage(home, IPC.terminalMayClose, 't1')).toBe(false);
+    expect(fake.state.questions.splice(2)).toEqual([closeQuestion('pane'), closeQuestion('reload')]);
     busy.now = false;
     expect(await fromPage(home, IPC.terminalMayClose, 't1')).toBe(true);
     expect(fake.state.questions).toHaveLength(2);

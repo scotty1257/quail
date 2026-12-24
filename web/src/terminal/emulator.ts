@@ -274,18 +274,29 @@ function takeKeys(term: Terminal, parent: HTMLElement): { ownerOf: (e: KeyboardE
 }
 
 /**
- * Sends text that comes without a key: dictation, the emoji picker, a replacement. ghostty-web cancels it all. Text
- * with line breaks goes as a paste, so its lines wait for Return too. Text an input method composes comes to
- * ghostty-web when it is done (compositionend).
+ * Sends text that comes without a key: dictation, the emoji picker, a replacement, and what an input method composed.
+ * Text with line breaks goes as a paste, so in a program that asked for bracketed pastes (zsh, vim) its lines wait for
+ * Return too. ghostty-web cancels the first three, and sends composed text as typed keys, control characters and all.
  */
 function takeInsertedText(term: Terminal, parent: HTMLElement): void {
-  const insert = (e: InputEvent) => {
-    if (e.isComposing || (e.inputType !== 'insertText' && e.inputType !== 'insertReplacementText')) return;
-    const text = pastedText(e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
+  const send = (inserted: string) => {
+    const text = pastedText(inserted);
     if (text.includes('\r')) term.paste(text);
     else if (text) term.input(text, true);
   };
+  const insert = (e: InputEvent) => {
+    if (e.isComposing || (e.inputType !== 'insertText' && e.inputType !== 'insertReplacementText')) return;
+    send(e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
+  };
+  const composed = (e: CompositionEvent) => {
+    if (!e.data) return;
+    e.stopImmediatePropagation();
+    send(e.data);
+    // ghostty-web still has to hear that the composing is over, or it ignores every key from here on.
+    parent.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+  };
   parent.addEventListener('beforeinput', insert, { capture: true });
+  parent.addEventListener('compositionend', composed, { capture: true });
 }
 
 /**
