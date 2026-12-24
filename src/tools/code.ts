@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { z } from 'zod';
 import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
@@ -9,9 +10,10 @@ import { resolvePath } from '../pathutil';
 import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
-import { readPlainFile, specialFileNote, specialKindAt } from '../util/plainfile';
+import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { blockedFiles, rel, secretPathReason } from './fs';
-import { defineTool, givenNumber, type ToolContext, traitsFor, truncate } from './registry';
+import { notFoundHint } from './nearfiles';
+import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
 
 /** A file's text, or undefined when it can't be read. */
 async function readText(abs: string): Promise<string | undefined> {
@@ -24,18 +26,43 @@ async function readText(abs: string): Promise<string | undefined> {
 
 const readLines = async (abs: string): Promise<string[] | undefined> => (await readText(abs))?.split('\n');
 
+/** Go's method receiver in front of the name: `(*Server).Handle`, `func (s *Server) Handle`. */
+const RECEIVER = /^(?:func\s+)?\(\s*(?:\w+\s+)?\*?([\w.]+)(?:\[[^\]]*\])?\s*\)/;
+
+/** `symbol` without type arguments and indexes, however deep they nest: `Map<string, List<T>>.get` is `Map.get`. */
+function withoutBrackets(symbol: string): string {
+  const shorter = symbol.replace(/<[^<>]*>|\[[^[\]]*\]/g, '');
+  return shorter === symbol ? symbol : withoutBrackets(shorter);
+}
+
+/**
+ * The member a symbol names and the class it is qualified by: `Parser.parse`, `Parser::parse`, `Parser#parse()`. Models
+ * copy a symbol from the code around it, so receivers, arguments, type arguments and operators are read past. No name
+ * for a symbol that holds none (`+`).
+ */
+export function splitSymbol(symbol: string): { name?: string; container?: string } {
+  const namesIn = (text: string) => text.match(/[\p{L}\p{N}_$]+/gu) ?? [];
+  const bare = withoutBrackets(symbol.trim().replace(RECEIVER, '$1.').replace(/\(.*$/s, ''));
+  const names = namesIn(bare).length ? namesIn(bare) : namesIn(symbol); // `<Box>` is a name in brackets
+  return { name: names.at(-1), container: names.at(-2) };
+}
+
+/** Finds `name` (from splitSymbol) as a whole word. */
+const wholeWord = (name: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}_$])${name.replaceAll('$', '\\$')}(?![\\p{L}\\p{N}_$])`, 'u');
+
 /** Find where `symbol` appears in a file (near `line` when given). Small models are bad at columns, so we work them out. */
 export function locate(lines: string[], symbol: string, sentLine?: number): Position | undefined {
   const line = givenNumber(sentLine);
-  const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
-  const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
+  const { name, container } = splitSymbol(symbol);
+  if (!name) return undefined;
+  const re = wholeWord(name);
   const order: number[] = [];
   if (line) for (const d of [0, -1, 1, -2, 2, -3, 3]) order.push(line - 1 + d);
   for (let i = 0; i < lines.length; i++) order.push(i);
   // Prefer a line that also contains the qualifier (Type.member) when one was given.
-  const qualifier = symbol.includes('.') ? symbol.split('.').slice(-2)[0] : undefined;
-  if (qualifier && !line) {
-    const q = lines.findIndex((l) => re.test(l) && l.includes(qualifier));
+  if (container && !line) {
+    const q = lines.findIndex((l) => re.test(l) && l.includes(container));
     if (q >= 0) order.unshift(q);
   }
   for (const i of order) {
@@ -128,12 +155,6 @@ export async function withWarmup<T>(client: LspClient, fn: () => Promise<T>, emp
   return fn();
 }
 
-/** The member a symbol names and the class it is qualified by: `Parser.parse`, `Parser::parse`, `Parser#parse()`. */
-export function splitSymbol(symbol: string): { name: string; container?: string } {
-  const parts = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean);
-  return { name: parts[parts.length - 1] ?? symbol, container: parts.length > 1 ? parts[parts.length - 2] : undefined };
-}
-
 /**
  * The definitions that sit in `container` when there are any, otherwise all of them. `Parser.parse` means the method
  * in `Parser`; a name no class of that name defines keeps the answer it always had.
@@ -143,12 +164,22 @@ export function inContainer<T extends { container?: string }>(defs: T[], contain
   return own.length ? own : defs;
 }
 
-async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string | undefined> {
-  const idx = await prepareRepoIndex(ctx.cwd);
+/** Where the repo map defines `symbol`, without files the rules cover. A Ruby method's `?` or `!` is part of its name. */
+async function definitionsOf(ctx: ToolContext, symbol: string, blocked: Blocked) {
+  const defs = (await prepareRepoIndex(ctx.cwd))?.defs;
   const { name, container } = splitSymbol(symbol);
-  const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
-  if (!found?.length) return undefined;
-  const hits = inContainer(found, container);
+  if (!defs || !name) return [];
+  const ending = symbol.replace(/\(.*$/s, '').match(/[?!]$/)?.[0];
+  const found = (ending && defs.get(name + ending)) || defs.get(name) || [];
+  return inContainer(
+    found.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file))),
+    container,
+  );
+}
+
+async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string | undefined> {
+  const hits = await definitionsOf(ctx, symbol, blocked);
+  if (!hits.length) return undefined;
   return hits
     .slice(0, 10)
     .map((h) => `${h.file}:${h.line}: ${h.signature}`)
@@ -156,8 +187,9 @@ async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blo
 }
 
 async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string> {
-  const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
-  const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
+  const { name } = splitSymbol(symbol);
+  if (!name) return '';
+  const re = wholeWord(name);
   const out: string[] = [];
   for (const f of projectFiles(ctx.cwd)) {
     const lines = await readLines(resolvePath(ctx.cwd, f));
@@ -170,6 +202,21 @@ async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked
     if (out.length >= 60) break;
   }
   return out.join('\n');
+}
+
+/** What code_nav answers for a path it can't use, at once and with what to do instead; undefined for a file. */
+async function pathProblem(path: string, ctx: ToolContext): Promise<ToolResult | undefined> {
+  const info = await stat(resolvePath(ctx.cwd, path)).catch(() => undefined);
+  if (!info)
+    return { output: `File not found: ${path}.${notFoundHint(path, ctx)}`, isError: true, summary: 'not found' };
+  if (info.isDirectory())
+    return {
+      output: `${path} is a directory, and code_nav needs a file. Use list_dir to see the files in it.`,
+      isError: true,
+      summary: 'is a directory',
+    };
+  const special = specialKind(info);
+  return special ? { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' } : undefined;
 }
 
 export const codeNavTool = defineTool({
@@ -192,15 +239,15 @@ export const codeNavTool = defineTool({
   alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
   async run(a, ctx) {
     const overrides = ctx.config.lsp;
-    const special = a.path && (await specialKindAt(resolvePath(ctx.cwd, a.path)));
-    if (a.path && special)
-      return { output: specialFileNote(a.path, special), isError: true, summary: 'not a regular file' };
+    // Asked about a file that isn't there, a language server says nothing until the wait for it runs out.
+    const problem = a.path ? await pathProblem(a.path, ctx) : undefined;
+    if (problem) return problem;
 
     if (a.action === 'outline') {
       if (!a.path) return { output: 'outline needs a path.', isError: true };
       const abs = resolvePath(ctx.cwd, a.path);
       const text = await readText(abs);
-      if (text === undefined) return { output: `File not found: ${a.path}`, isError: true };
+      if (text === undefined) return { output: `Couldn't read ${a.path}.`, isError: true };
       const tags = await tagFile(abs, text);
       if (!tags?.defs.length) return { output: `No definitions found in ${a.path}.` };
       return {
@@ -237,16 +284,18 @@ export const codeNavTool = defineTool({
     }
 
     if (!a.symbol) return { output: `${a.action} needs a symbol.`, isError: true };
+    if (!splitSymbol(a.symbol).name)
+      return {
+        output: `"${a.symbol}" is not a name code_nav can look up. Give one like parseArgs or Session.run.`,
+        isError: true,
+      };
 
     // Find a file and position for the symbol.
     let path = a.path;
     let line = a.line;
     const blocked = blockedFiles(ctx, 'code_nav');
     if (!path) {
-      const idx = await prepareRepoIndex(ctx.cwd);
-      const { name, container } = splitSymbol(a.symbol);
-      const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file))) ?? [];
-      const hit = inContainer(found, container)[0];
+      const [hit] = await definitionsOf(ctx, a.symbol, blocked);
       if (!hit)
         return {
           output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.${blocked.note()}`,
@@ -257,7 +306,7 @@ export const codeNavTool = defineTool({
     }
     const abs = resolvePath(ctx.cwd, path);
     const lines = await readLines(abs);
-    if (!lines) return { output: `File not found: ${path}`, isError: true };
+    if (!lines) return { output: `Couldn't read ${path}.`, isError: true };
     const pos = locate(lines, a.symbol, line);
     if (!pos)
       return { output: `"${a.symbol}" doesn't appear in ${path}${line ? ` near line ${line}` : ''}.`, isError: true };

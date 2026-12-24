@@ -166,6 +166,10 @@ function signatureOf(n: Node): string {
   return text.length > 140 ? `${text.slice(0, 137)}…` : text;
 }
 
+/** The type a Go method is on, from its receiver: `Server` for `(s *Server)` and `(s Server[T])`. */
+const receiverType = (n: Node): string | undefined =>
+  n.childForFieldName('receiver')?.text.match(/(\w+)(?:\[.*\])?\s*\)$/)?.[1];
+
 function walk(n: Node, depth: number, out: Def[], refs: Set<string>, container?: string) {
   for (const c of n.namedChildren) {
     if (!c) continue;
@@ -173,7 +177,13 @@ function walk(n: Node, depth: number, out: Def[], refs: Set<string>, container?:
       const name = nameOf(c);
       // Skip locals: only top-level definitions and members of top-level types.
       if (name && depth <= 1)
-        out.push({ name, line: c.startPosition.row + 1, depth, signature: signatureOf(c), container });
+        out.push({
+          name,
+          line: c.startPosition.row + 1,
+          depth,
+          signature: signatureOf(c),
+          container: receiverType(c) ?? container,
+        });
       walk(c, depth + 1, out, refs, name ?? container);
       continue;
     }
