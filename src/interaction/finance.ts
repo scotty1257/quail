@@ -47,6 +47,10 @@ export const FINANCE_MAX_URL = 2048;
 export const FINANCE_SYMBOL_PATTERN = /^[A-Z0-9.^=-]{1,16}$/;
 /** A currency code. Small letters count: Yahoo prices London shares in GBp, which is pence. */
 export const FINANCE_CURRENCY_PATTERN = /^[A-Za-z]{3,4}$/;
+/** An IANA time zone's name: UTC, Asia/Tokyo, America/Argentina/Buenos_Aires. */
+export const FINANCE_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,2}$/;
+/** The longest time zone name; the longest real one is half of it. */
+export const FINANCE_MAX_ZONE = 64;
 
 /** Closing prices over a range: `t` in seconds since 1970 and `c`, the same length, 2 to FINANCE_MAX_POINTS. */
 export interface PriceSeries {
@@ -68,6 +72,8 @@ export interface Quote {
   previousClose: number;
   /** The price's own time, ms since 1970. */
   marketTime: number;
+  /** The exchange's IANA time zone, which its daily closes are dated in: read it with marketZone. */
+  zone?: string;
   state: MarketState;
   dayLow?: number;
   dayHigh?: number;
@@ -161,6 +167,9 @@ const isAsset = oneOf(ASSET_KINDS);
 const isState = oneOf(MARKET_STATES);
 const isSymbol = (v: unknown): v is string => typeof v === 'string' && FINANCE_SYMBOL_PATTERN.test(v);
 const isCurrency = (v: unknown): v is string => typeof v === 'string' && FINANCE_CURRENCY_PATTERN.test(v);
+/** Whether a value is written as a time zone. Intl may still not know it, and marketZone allows for that. */
+export const isFinanceZone = (v: unknown): v is string =>
+  typeof v === 'string' && v.length <= FINANCE_MAX_ZONE && FINANCE_ZONE_PATTERN.test(v);
 const isName = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_NAME) && v !== '';
 /** A company's sector, industry or country. */
 const isDetail = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_NAME);
@@ -217,6 +226,7 @@ const QUOTE_KEYS = [
   'price',
   'previousClose',
   'marketTime',
+  'zone',
   'state',
   'dayLow',
   'dayHigh',
@@ -228,10 +238,11 @@ const QUOTE_KEYS = [
 
 function readQuote(v: unknown): Quote | undefined {
   if (!isRecord(v) || !onlyKeys(v, QUOTE_KEYS)) return undefined;
-  const { symbol, name, exchange, asset, currency, decimals, price, previousClose, marketTime, state } = v;
+  const { symbol, name, exchange, asset, currency, decimals, price, previousClose, marketTime, zone, state } = v;
   const { dayLow, dayHigh, yearLow, yearHigh, volume } = v;
   if (!isSymbol(symbol) || !isName(name) || !isShortLabel(exchange) || !isAsset(asset)) return undefined;
   if (!isCurrency(currency) || !isDecimals(decimals) || !isCount(marketTime) || !isState(state)) return undefined;
+  if (!optional(isFinanceZone)(zone)) return undefined;
   const isPrice = asset === 'future' ? isNumber : isPositive;
   const isBound = optional(isPrice);
   if (!isPrice(price) || !isPrice(previousClose) || !isBound(dayLow) || !isBound(dayHigh)) return undefined;
@@ -248,6 +259,7 @@ function readQuote(v: unknown): Quote | undefined {
     price,
     previousClose,
     marketTime,
+    zone,
     state,
     dayLow,
     dayHigh,
@@ -429,6 +441,21 @@ export function rangeChange(q: Quote, range: FinanceRange): { from: number; abs:
   const abs = q.price - from;
   // Over the base's size, so a rise from a future's price below zero is still a rise.
   return { from, abs, pct: (abs / Math.abs(from)) * 100 };
+}
+
+/**
+ * The time zone a quote's daily closes are dated in: a close is stamped at its own market's open, which for Sydney is
+ * the evening before in UTC. UTC for a quote with no zone or one Intl does not know, since a name that is well formed
+ * can still be nobody's and drawing a card must not throw.
+ */
+export function marketZone(q: Pick<Quote, 'zone'>): string {
+  if (!q.zone) return 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: q.zone });
+    return q.zone;
+  } catch {
+    return 'UTC';
+  }
 }
 
 /** Written digits without the sign of a tiny fall: it rounds to "-0.00", which reads as a fall of nothing. */

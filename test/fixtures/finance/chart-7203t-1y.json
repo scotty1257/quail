@@ -7,6 +7,7 @@
           "symbol": "7203.T",
           "fullExchangeName": "Tokyo",
           "instrumentType": "EQUITY",
+          "exchangeTimezoneName": "Asia/Tokyo",
           "regularMarketPrice": 3586,
           "chartPreviousClose": 3353,
           "fulldayPrice": 3586,

@@ -7,6 +7,7 @@
           "symbol": "EURUSD=X",
           "fullExchangeName": "CCY",
           "instrumentType": "CURRENCY",
+          "exchangeTimezoneName": "Europe/London",
           "regularMarketPrice": 1.0692,
           "chartPreviousClose": 1.0908,
           "fulldayPrice": 1.0692,

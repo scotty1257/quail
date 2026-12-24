@@ -9,9 +9,11 @@ import {
   FINANCE_MAX_POINTS,
   FINANCE_MAX_QUOTES,
   FINANCE_MAX_SERIES,
+  FINANCE_MAX_ZONE,
   FINANCE_RANGES,
   formatBig,
   formatPrice,
+  marketZone,
   type Quote,
   type QuoteDisplay,
   rangeChange,
@@ -124,6 +126,16 @@ describe('reading a finance value', () => {
       yearHigh: undefined,
       volume: undefined,
     }),
+    'a time zone': withQuote({ zone: 'America/New_York' }),
+    'time zones of one, two and three parts, with their signs': {
+      ...quote,
+      quotes: ['UTC', 'Etc/GMT+10', 'America/Argentina/Buenos_Aires', 'America/Port-au-Prince'].map((zone) => ({
+        ...apple,
+        zone,
+      })),
+    },
+    'a well-formed time zone nobody has': withQuote({ zone: 'Mars/Olympus' }),
+    'the longest time zone': withQuote({ zone: 'x'.repeat(FINANCE_MAX_ZONE) }),
     'every kind of asset': { ...quote, quotes: ['etf', 'fund', 'crypto'].map((asset) => ({ ...apple, asset })) },
     'every other market state': { ...quote, quotes: ['pre', 'post', 'closed'].map((state) => ({ ...apple, state })) },
     'no decimals and six': { ...quote, quotes: [0, 6].map((decimals) => ({ ...apple, decimals })) },
@@ -189,6 +201,15 @@ describe('reading a finance value', () => {
     'no previous close': withQuote({ previousClose: undefined }),
     'a low that is not finite': withQuote({ dayLow: Number.NaN }),
     'a negative volume': withQuote({ volume: -1 }),
+    'an empty time zone': withQuote({ zone: '' }),
+    'a time zone that is an offset': withQuote({ zone: '+10:00' }),
+    'a time zone with a space': withQuote({ zone: 'America/New York' }),
+    'a time zone with a line break after it': withQuote({ zone: 'UTC\n' }),
+    'a time zone of four parts': withQuote({ zone: 'a/b/c/d' }),
+    'a time zone with an empty part': withQuote({ zone: 'America//New_York' }),
+    'a time zone over 64 characters': withQuote({ zone: 'x'.repeat(FINANCE_MAX_ZONE + 1) }),
+    'a time zone that is null': withQuote({ zone: null }),
+    'a company with a time zone': { ...company, zone: 'America/New_York' },
     'an unknown state': withQuote({ state: 'halted' }),
     'six series': withQuote({ series: Array(6).fill(day) }),
     'a series of an unknown range': withSeries({ range: '3mo' }),
@@ -356,6 +377,14 @@ describe('the change over a range', () => {
   it('keeps the sign of the move when the base is below zero', () => {
     const oil: Quote = { ...apple, asset: 'future', previousClose: -40, price: 10 };
     expect(rangeChange(oil, '1d')).toEqual({ from: -40, abs: 50, pct: 125 });
+  });
+});
+
+describe("a market's time zone", () => {
+  it("is the quote's own, and UTC when it has none or one Intl does not know", () => {
+    expect(marketZone({ zone: 'Australia/Sydney' })).toBe('Australia/Sydney');
+    expect(marketZone({})).toBe('UTC');
+    expect(marketZone({ zone: 'Mars/Olympus' })).toBe('UTC');
   });
 });
 

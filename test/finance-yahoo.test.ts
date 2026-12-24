@@ -119,6 +119,7 @@ describe('fetchChart', () => {
       price: 342.43,
       previousClose: 341.54,
       marketTime: 1_798_059_601_000,
+      zone: 'America/New_York',
       state: 'open',
       dayLow: 340.38,
       dayHigh: 343.108,
@@ -131,9 +132,14 @@ describe('fetchChart', () => {
   });
 
   it.each([
-    ['chart-gcf-1y', 'GC=F', '1y', { asset: 'future', name: 'Gold Feb 27', exchange: 'COMEX' }],
-    ['chart-7203t-1y', '7203.T', '1y', { asset: 'stock', currency: 'JPY', price: 3586 }],
-    ['chart-eurusd-1mo', 'EURUSD=X', '1mo', { asset: 'currency', decimals: 4, name: 'EUR/USD' }],
+    [
+      'chart-gcf-1y',
+      'GC=F',
+      '1y',
+      { asset: 'future', name: 'Gold Feb 27', exchange: 'COMEX', zone: 'America/New_York' },
+    ],
+    ['chart-7203t-1y', '7203.T', '1y', { asset: 'stock', currency: 'JPY', price: 3586, zone: 'Asia/Tokyo' }],
+    ['chart-eurusd-1mo', 'EURUSD=X', '1mo', { asset: 'currency', decimals: 4, name: 'EUR/USD', zone: 'Europe/London' }],
   ] as const)('reads %s, and the card accepts it', async (name, symbol, range, expected) => {
     chart = () => json(fixture(name));
     const { meta, t, c } = await fetchChart(symbol, range, signal);
@@ -141,6 +147,17 @@ describe('fetchChart', () => {
     const display = buildQuoteDisplay({ at: Date.now(), range, quotes: [{ ...meta, series: [{ range, t, c }] }] });
     expect(display).toBeDefined();
   });
+
+  it.each([undefined, 10, '', '+10:00', 'America/New York', 'x'.repeat(65)])(
+    'leaves out %j as a time zone, and keeps the card',
+    async (exchangeTimezoneName) => {
+      chartWith({ exchangeTimezoneName });
+      const { meta } = await fetchChart('AAPL', '1d', signal);
+      expect(meta.zone).toBeUndefined();
+      const display = buildQuoteDisplay({ at: Date.now(), range: '1d', quotes: [{ ...meta, series: [] }] });
+      expect(display?.quotes[0]).not.toHaveProperty('zone');
+    },
+  );
 
   it.each([
     ['chart-gcf-1y', 3618.6, 4505.7],

@@ -9,6 +9,7 @@ import {
   formatPrice,
   isFinanceWebsite,
   type MarketState,
+  marketZone,
   type PriceSeries,
   type Quote,
   type QuoteDisplay,
@@ -111,12 +112,10 @@ const spokenMove = (move: Move) => `${MOVE_WORD[move.tone]}${move.text}`;
 const isIntraday = (range: FinanceRange) => range === '1d' || range === '5d';
 
 /**
- * The time zone the points of a quote's range are dated in, and the only place that decides it. A time of day is in the
- * reader's zone. A daily close is stamped at its own market's open and the payload does not say in which zone, so it
- * is dated in UTC: right for New York, London and Tokyo, but a day early for a market far enough east to open before
- * midnight UTC (Sydney's 22 December opens at 23:00 UTC on the 21st), until the payload carries the exchange's zone.
+ * The time zone a quote's daily closes are dated in, and the only place that decides it: its market's. Each is stamped
+ * at the market's open, and Sydney's 22 December opens at 23:00 UTC on the 21st. A time of day is in the reader's zone.
  */
-const zoneOf = (_q: Quote, range: FinanceRange, clock: CardClock) => (isIntraday(range) ? clock.timeZone : 'UTC');
+const zoneOf = (q: Quote) => marketZone(q);
 
 /** How the axis under a chart names its points: hours in a day, then days, months and years. */
 const AXIS_DATE: Record<FinanceRange, Intl.DateTimeFormatOptions> = {
@@ -137,21 +136,35 @@ function pointDates(
   range: FinanceRange,
   clock: CardClock,
 ): { whens: string[]; axis: string[] } {
-  const timeZone = zoneOf(q, range, clock);
-  const when = new Intl.DateTimeFormat(clock.locale, {
-    month: 'short',
-    day: 'numeric',
-    ...(isIntraday(range) ? { hour: 'numeric', minute: '2-digit' } : { year: 'numeric' }),
-    timeZone,
-  });
+  const timeZone = isIntraday(range) ? clock.timeZone : zoneOf(q);
   const axis = new Intl.DateTimeFormat(clock.locale, { ...AXIS_DATE[range], timeZone });
-  return { whens: t.map((s) => when.format(s * 1000)), axis: t.map((s) => axis.format(s * 1000)) };
+  const when = isIntraday(range) ? timeOfDay(clock) : dailyClose(clock.locale, timeZone);
+  return { whens: t.map((s) => when(s * 1000)), axis: t.map((s) => axis.format(s * 1000)) };
 }
 
-/** Whether a moment is in another year than now on the reader's clock: a card that old has to say which. */
-function inAnotherYear(at: number, { now, timeZone }: CardClock): boolean {
+/** Writes the day of a daily close: "Dec 22, 2026". */
+function dailyClose(locale: string | undefined, timeZone: string | undefined): (at: number) => string {
+  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric', timeZone }).format;
+}
+
+/** Writes a moment on the reader's clock, "Dec 23, 3:55 PM", with the year when it is not this one. */
+function timeOfDay(clock: CardClock): (at: number) => string {
+  const { locale, timeZone } = clock;
+  const parts = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone } as const;
+  const thisYear = new Intl.DateTimeFormat(locale, parts);
+  const anotherYear = new Intl.DateTimeFormat(locale, { ...parts, year: 'numeric' });
+  const isOld = isInAnotherYear(clock);
+  return (at) => (isOld(at) ? anotherYear : thisYear).format(at);
+}
+
+/**
+ * Tells whether a moment is in another year than now on the reader's clock: a card that old has to say which. A
+ * function of the clock first, because a chart asks it of 300 points and a formatter is slow to make.
+ */
+function isInAnotherYear({ now, timeZone }: CardClock): (at: number) => boolean {
   const year = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone });
-  return year.format(at) !== year.format(now);
+  const thisYear = year.format(now);
+  return (at) => year.format(at) !== thisYear;
 }
 
 /**
@@ -163,7 +176,7 @@ function marketTime(at: number, clock: CardClock): string {
   return new Intl.DateTimeFormat(locale, {
     month: 'short',
     day: 'numeric',
-    ...(inAnotherYear(at, clock) ? { year: 'numeric' } : {}),
+    ...(isInAnotherYear(clock)(at) ? { year: 'numeric' } : {}),
     hour: 'numeric',
     minute: '2-digit',
     timeZoneName: 'short',
@@ -186,7 +199,7 @@ function asOf(quotes: readonly Quote[], clock: CardClock): string {
 
 /** When a card was fetched: "Tue 22 Dec, 4:00 PM", with the year when it is not this one. */
 const fetchedAt = (at: number, clock: CardClock) =>
-  dayAndTime(at, clock.locale, clock.timeZone, inAnotherYear(at, clock));
+  dayAndTime(at, clock.locale, clock.timeZone, isInAnotherYear(clock)(at));
 
 /** "Prices from Tue 22 Dec, 4:00 PM" for a card fetched more than STALE_MS before now, else undefined. */
 const pricesFrom = (at: number, clock: CardClock): string | undefined =>
@@ -402,7 +415,7 @@ function compareChart(d: QuoteDisplay, clock: CardClock): CompareChart | undefin
       }),
     };
   });
-  // The times are shared, so they are dated as the first symbol's are.
+  // The symbols share one row of times, which can have only one date each: the first symbol's market gives it.
   return { lines, ...pointDates(d.quotes[0], times, d.range, clock) };
 }
 

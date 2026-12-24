@@ -12,8 +12,10 @@ import {
   FINANCE_MAX_QUOTES,
   FINANCE_MAX_SERIES,
   FINANCE_MAX_SUMMARY,
+  FINANCE_MAX_ZONE,
   FINANCE_RANGES,
   FINANCE_SYMBOL_PATTERN,
+  FINANCE_ZONE_PATTERN,
   isFinanceWebsite,
   MARKET_STATES,
 } from '../../interaction/finance';
@@ -207,6 +209,7 @@ const quoteSchema = <A extends z.ZodEnum | z.ZodLiteral>(asset: A, price: z.ZodN
     price,
     previousClose: price,
     marketTime: count,
+    zone: z.string().max(FINANCE_MAX_ZONE).regex(FINANCE_ZONE_PATTERN).optional(),
     state: z.enum(MARKET_STATES),
     dayLow: price.optional(),
     dayHigh: price.optional(),

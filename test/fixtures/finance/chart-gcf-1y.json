@@ -7,6 +7,7 @@
           "symbol": "GC=F",
           "fullExchangeName": "COMEX",
           "instrumentType": "FUTURE",
+          "exchangeTimezoneName": "America/New_York",
           "regularMarketPrice": 3638.1,
           "chartPreviousClose": 4505.7,
           "fulldayPrice": 3638.1,

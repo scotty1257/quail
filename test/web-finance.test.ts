@@ -278,6 +278,43 @@ describe('a quote card', () => {
     expect(out).toContain('aria-valuetext="Dec 23, 9:00 PM, 342.43 USD"');
   });
 
+  describe('a daily close stamped at 23:00 UTC the evening before, as Sydney’s is', () => {
+    const stamps = [Date.UTC(2026, 11, 20, 23) / 1000, Date.UTC(2026, 11, 21, 23) / 1000];
+    const daily = { range: '1mo' as const, t: stamps, c: [1, 2] };
+    const reader = { now: SOON, locale: 'en-US', timeZone: 'America/New_York' };
+    const lastDay = (zone?: string) => {
+      const chart = quoteCard(one({ zone, series: [daily] }, '1mo'), reader, '1mo').chart;
+      return [chart?.whens[1], chart?.axis[1]];
+    };
+
+    it('is dated by the market’s own calendar, on the crosshair and the axis', () => {
+      expect(lastDay('Australia/Sydney')).toEqual(['Dec 22, 2026', 'Dec 22']);
+      expect(drawQuote(one({ zone: 'Australia/Sydney', series: [daily] }, '1mo'))).toContain(
+        'aria-valuetext="Dec 22, 2026, 2.00 USD"',
+      );
+    });
+
+    it('is dated in UTC when the zone is not known, without failing', () => {
+      expect(lastDay()).toEqual(['Dec 21, 2026', 'Dec 21']);
+      expect(lastDay('Mars/Olympus')).toEqual(['Dec 21, 2026', 'Dec 21']);
+    });
+
+    it('is dated by the first symbol’s market in a comparison', () => {
+      const [sydney, newYork] = [
+        other('BHP.AX', { zone: 'Australia/Sydney', series: [daily] }),
+        other('AAPL', { zone: 'America/New_York', series: [daily] }),
+      ];
+      expect(compareCard(many([sydney, newYork], '1mo'), reader).chart?.whens[1]).toBe('Dec 22, 2026');
+      expect(compareCard(many([newYork, sydney], '1mo'), reader).chart?.whens[1]).toBe('Dec 21, 2026');
+    });
+  });
+
+  it('gives a time of day in the reader’s zone, not the market’s', () => {
+    const view = quoteCard(one({ zone: 'Australia/Sydney' }), { ...clock(), timeZone: 'America/New_York' }, '1d');
+    expect(plain(view.chart?.whens.at(-1) ?? '')).toBe('Dec 23, 4:00 PM');
+    expect(plain(view.asOf)).toBe('Closed. As of Dec 23, 4:00 PM EST');
+  });
+
   it('dates a daily close by the market’s day, whatever the reader’s time zone', () => {
     const d = one({ series: [{ range: '1y', t: [Date.UTC(2026, 11, 22) / 1000, CLOSE / 1000], c: [1, 2] }] }, '1y');
     const view = quoteCard(d, { now: SOON, locale: 'en-US', timeZone: 'America/New_York' }, '1y');
@@ -302,6 +339,12 @@ describe('a card reopened in another year', () => {
     expect(plain(view.asOf)).toBe('Closed. As of Dec 23, 2026, 9:00 PM UTC');
     expect(plain(view.age ?? '')).toBe('Prices from Wed, Dec 23, 2026, 9:14 PM');
     expect(plain(companyCard(INTEL, clock(LATER)).asOf)).toBe('Fetched Wed, Dec 23, 2026, 9:14 PM');
+  });
+
+  it('dates the times of day under the crosshair with their year too', () => {
+    const last = (range: FinanceRange) => plain(quote(one(), range, LATER).chart?.whens.at(-1) ?? '');
+    expect(last('1d')).toBe('Dec 23, 2026, 9:00 PM');
+    expect(last('5d')).toBe('Dec 23, 2026, 9:00 PM');
   });
 
   it('counts the year on the reader’s own clock', () => {

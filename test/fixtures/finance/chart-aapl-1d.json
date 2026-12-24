@@ -7,6 +7,7 @@
           "symbol": "AAPL",
           "fullExchangeName": "NasdaqGS",
           "instrumentType": "EQUITY",
+          "exchangeTimezoneName": "America/New_York",
           "regularMarketPrice": 342.43,
           "chartPreviousClose": 341.54,
           "previousClose": 341.54,

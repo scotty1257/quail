@@ -16,6 +16,7 @@ import {
   FINANCE_MAX_SUMMARY,
   type FinanceRange,
   isFinanceWebsite,
+  isFinanceZone,
   type MarketState,
   type Quote,
   thinSeries,
@@ -234,6 +235,7 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
   const seconds = positive(at(meta, 'regularMarketTime'));
   const symbol = label(at(meta, 'symbol'));
   const currency = label(at(meta, 'currency'));
+  const zone = at(meta, 'exchangeTimezoneName');
   if (!asset || price === undefined || !seconds || !symbol || !currency) throw unreadable();
   return {
     symbol,
@@ -249,6 +251,7 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
     // A listing from today has no close before it, and shows as unchanged.
     previousClose: previousClose(meta, range, isPrice) ?? price,
     marketTime: Math.round(seconds * 1000),
+    ...(isFinanceZone(zone) ? { zone } : {}),
     state: marketState(at(meta, 'currentTradingPeriod'), Date.now()),
     dayLow: isPrice(at(meta, 'regularMarketDayLow')),
     dayHigh: isPrice(at(meta, 'regularMarketDayHigh')),

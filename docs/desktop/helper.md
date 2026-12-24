@@ -325,12 +325,15 @@ when a finance tool fetched prices or a company, for a client's finance card. It
 
 A quote is `{ kind: "quote", at, range, quotes }`: `at` is when it was fetched, in whole milliseconds since 1970, and
 `range` is the span that was asked for, one of `1d`, `5d`, `1mo`, `6mo`, `ytd`, `1y`, `5y` and `max`. `quotes` is 1 to 4
-of `{ symbol, name, exchange, asset, currency, decimals, price, previousClose, marketTime, state, dayLow?, dayHigh?,
-yearLow?, yearHigh?, volume?, series }`. `symbol` is 1 to 16 of `A-Z 0-9 . ^ = -`, `currency` is 3 or 4 letters, and
-`asset` is `stock`, `etf`, `fund`, `index`, `future`, `currency` or `crypto`. `decimals`, 0 to 6, is how many digits
-after the point a price is written with. `marketTime` is the price's own time, in milliseconds, and `state` is `open`,
-`pre`, `post` or `closed`. `series` is 0 to 5 of `{ range, t, c }`: times in seconds since 1970 and closing prices, two
-lists of the same length, 2 to 300. Every price is above zero, except that any price of a `future` may be zero or below.
+of `{ symbol, name, exchange, asset, currency, decimals, price, previousClose, marketTime, zone?, state, dayLow?,
+dayHigh?, yearLow?, yearHigh?, volume?, series }`. `symbol` is 1 to 16 of `A-Z 0-9 . ^ = -`, `currency` is 3 or 4
+letters, and `asset` is `stock`, `etf`, `fund`, `index`, `future`, `currency` or `crypto`. `decimals`, 0 to 6, is how
+many digits after the point a price is written with. `marketTime` is the price's own time, in milliseconds, and `state`
+is `open`, `pre`, `post` or `closed`. `zone` is the exchange's IANA time zone, such as `America/New_York`: a letter,
+then letters, digits, `_`, `+` and `-`, in one to three parts joined by `/`, at most 64 characters. Date a daily close
+in it, and in UTC when it is missing or your system does not know it. `volume` is zero or more. `series` is 0 to 5 of `{
+range, t, c }`: times in seconds since 1970 and closing prices, two lists of the same length, 2 to 300. Every price is
+above zero, except that any price of a `future` may be zero or below.
 
 A company is `{ kind: "company", at, symbol, name, exchange, currency, price, previousClose, sector?, industry?,
 country?, employees?, summary?, website?, facts, nextEarnings?, financialCurrency?, years, quarters }`. `website` is an
@@ -338,6 +341,8 @@ country?, employees?, summary?, website?, facts, nextEarnings?, financialCurrenc
 `YYYY-MM-DD`. `facts` holds any of `marketCap`, `pe`, `forwardPe`, `eps`, `dividendYield`, `beta`, `profitMargin`,
 `revenueGrowth`, `yearLow` and `yearHigh`; yields, margins and growth are fractions, so 0.27 is 27%. `years` and
 `quarters` are each 0 to 4 of `{ label, revenue, earnings }`, in `financialCurrency`.
+
+`at`, `marketTime` and `employees` are whole numbers of zero or more.
 
 Text is one line held to the map label's rules, in UTF-16 units: `name`, `sector`, `industry` and `country` at most 80,
 `exchange` and a period's `label` at most 40, `summary` at most 600. `name`, `exchange` and `label` are never empty.
