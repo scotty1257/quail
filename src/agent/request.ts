@@ -111,7 +111,8 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `sent` is what requests carry in place of the message's own text and calls once quail had to leave the middle out of
  * them, for a model whose window they don't fit (shortenMessages). It is stored so that every later request repeats the
- * same bytes; the message itself keeps every word, for the transcript, a retry and a summary. asSent reads it.
+ * same bytes, until another model than `model` gets the conversation (wholeAgain); the message itself keeps every word,
+ * for the transcript, a retry and a summary. asSent reads it.
  */
 export type StoredMessage = Message & {
   at?: number;
@@ -129,13 +130,15 @@ export type StoredMessage = Message & {
   unread?: string[];
   label?: string;
   picturesLeftOut?: PicturesLeftOut;
-  sent?: Pick<Message, 'content' | 'tool_calls'>;
+  sent?: Pick<Message, 'content' | 'tool_calls'> & { model?: string };
 };
 
 /** `m` with the text and calls that requests carry for it: its own, unless they were shortened (StoredMessage.sent). */
 export function asSent<M extends Message>(m: M): M {
   const { sent, ...whole } = m as M & StoredMessage;
-  return sent ? ({ ...whole, ...sent } as unknown as M) : m;
+  if (!sent) return m;
+  const { model: _, ...texts } = sent;
+  return { ...whole, ...texts } as unknown as M;
 }
 
 /** `m` with `change` made to its text, and to what requests carry in its place when that is shorter. */

@@ -456,7 +456,8 @@ function sizedTexts<M extends Message>(
     return '';
   });
   const fixed = sizeOf({ ...m, ...emptied });
-  const scale = (sizeOf(m) - fixed) / Math.max(1, sum(texts.map((t) => t.size)));
+  // Not below 0: with little to cut, an estimate that takes the rest for another kind of text can come out larger.
+  const scale = Math.max(0, sizeOf(m) - fixed) / Math.max(1, sum(texts.map((t) => t.size)));
   return {
     m,
     fixed,
@@ -473,6 +474,13 @@ function withoutSent<M extends Message>(m: M): M {
   const { sent: _, ...whole } = m as M & StoredMessage;
   return whole as unknown as M;
 }
+
+/**
+ * The messages with every word back in those that were shortened for another model than `model`: that one may have a
+ * larger window, and its server has none of the shorter ones cached. The same objects where nothing changed.
+ */
+export const wholeAgain = (messages: readonly StoredMessage[], model: string): StoredMessage[] =>
+  messages.map((m) => (m.sent && m.sent.model !== model ? withoutSent(m) : m));
 
 const OWNER_MESSAGE = 'your message';
 

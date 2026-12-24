@@ -164,6 +164,27 @@ describe('one text longer than the window by itself', () => {
     expect(requests().at(-1)!.messages.slice(0, before.length)).toEqual(before);
   });
 
+  it('goes out whole after a switch to a model with a larger window', async () => {
+    server.window = 32768;
+    const s = await session({ context: { default: 131072, 'fake/m': 32768 } });
+    const huge = `what went wrong? ${prose(60000)}`;
+    await run(s, huge);
+    expect(
+      requests()
+        .at(-1)!
+        .messages.some((m) => m.content.includes(huge)),
+    ).toBe(false);
+    server.window = 131072;
+    s.model = 'fake/large';
+    const evs = await run(s, 'and now?');
+    expect(notices(evs).some((t) => /left out/.test(t))).toBe(false);
+    const whole = requests().at(-1)!.messages;
+    expect(whole.some((m) => m.content.includes(huge))).toBe(true);
+    // Only at the switch: the next request goes after the bytes this server has read.
+    await run(s, 'thanks');
+    expect(requests().at(-1)!.messages.slice(0, whole.length)).toEqual(whole);
+  });
+
   it('shortens a tool result, and says so', async () => {
     server.window = 8192;
     const tools = { ...DEFAULTS.tools, maxOutputTokens: 200_000 };

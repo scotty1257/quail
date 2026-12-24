@@ -113,6 +113,7 @@ import {
   parsePinned,
   renderTurns,
   shortenMessages,
+  wholeAgain,
   withDigests,
 } from './compaction';
 import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
@@ -923,7 +924,9 @@ export class Session {
     const sizeOf = this.messageSizer();
     const cut = shortenMessages(messages, room, sizeOf, (t) => this.textTokens(t));
     if (!cut.left.length) return undefined;
-    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => cut.messages });
+    const { model } = this;
+    const shortened = cut.messages.map((m) => (m.sent ? { ...m, sent: { ...m.sent, model } } : m));
+    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => shortened });
     if (!applied.ok) return undefined;
     this.lastPromptTokens = prefix + cut.messages.reduce((a, m) => a + sizeOf(m), 0);
     return leftOutNotice(cut.left, this.model, window);
@@ -1548,6 +1551,7 @@ export class Session {
     for await (const text of prepareModelServer(this.config, this.model, { signal: opts.signal }))
       yield { type: 'notice', text };
     if (await this.leaveOutUnseenPictures(opts.signal)) yield { type: 'notice', text: unseenNotice(this.model) };
+    this.giveBackLeftOutText();
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -1733,6 +1737,20 @@ export class Session {
     const leftOut = (list: readonly StoredMessage[]) => list.filter((m) => m.picturesLeftOut).length;
     const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
     return applied.ok && leftOut(seen) > leftOut(messages);
+  }
+
+  /**
+   * Gives back the words that were left out of requests for another model's window (shortenToFit). As with pictures,
+   * sent bytes change only after a switch.
+   */
+  private giveBackLeftOutText() {
+    const { messages } = this.conversation.view;
+    if (!messages.some((m) => m.sent)) return;
+    const whole = wholeAgain(messages, this.model);
+    const sizeOf = this.messageSizer(0);
+    const size = (ms: readonly StoredMessage[]) => ms.reduce((a, m) => a + sizeOf(m), 0);
+    this.conversation.apply({ kind: 'rewrite', map: () => whole });
+    if (this.counted.tokens) this.counted.tokens += size(whole) - size(messages);
   }
 
   /** Add messages to the end of the conversation (see Conversation's append). */
