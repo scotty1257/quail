@@ -6659,6 +6659,29 @@ button.row-title:disabled {
   fill: var(--color-accent);
 }
 
+/* A loss is hatched as well as red and under the line. */
+.finance-hatch-ground {
+  fill: var(--quail-down);
+  fill-opacity: 0.22;
+}
+
+.finance-hatch {
+  stroke: var(--quail-down);
+  stroke-width: 2.5;
+}
+
+.finance-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--spacing-0-5) var(--spacing-5);
+  padding: var(--spacing-2) var(--finance-inset) var(--spacing-1);
+}
+
+.finance-card > .finance-age:last-child {
+  padding-block-start: var(--spacing-1);
+}
+
 /*
  * The tool cards (views/CardView.tsx): a table, a calculation, the pages read, a list, a search's matches, a
  * compiler's problems, JSON and clocks. One in the answer stands as a forecast does; one in an opened tool row
@@ -7649,29 +7672,6 @@ button.row-title:disabled {
   .card-tick > svg {
     forced-color-adjust: auto;
   }
-}
-
-/* A loss is hatched as well as red and under the line. */
-.finance-hatch-ground {
-  fill: var(--quail-down);
-  fill-opacity: 0.22;
-}
-
-.finance-hatch {
-  stroke: var(--quail-down);
-  stroke-width: 2.5;
-}
-
-.finance-foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--spacing-0-5) var(--spacing-5);
-  padding: var(--spacing-2) var(--finance-inset) var(--spacing-1);
-}
-
-.finance-card > .finance-age:last-child {
-  padding-block-start: var(--spacing-1);
 }
 
 .map-frame {
