@@ -113,6 +113,18 @@ it.each<[string, Written[], string[], ApprovalAnswer[]?]>([
   ],
   ['after a no with words', [inDoubt, [run(quoted)], [run(quoted)]], [quoted, quoted], [declined]],
   ['after a no with words to the text', [command(quoted), [run(quoted)]], [quoted, quoted], [declined]],
+  [
+    'after a no with words beside a yes',
+    [inDoubt, [run('mkdir b'), run(quoted)], [run(quoted)]],
+    ['mkdir b', quoted, quoted],
+    ['yes', declined],
+  ],
+  [
+    'after a no with words before a yes',
+    [inDoubt, [run(quoted), run('mkdir b')], [run(quoted)]],
+    [quoted, 'mkdir b', quoted],
+    [declined],
+  ],
   ['after bad arguments', [command(quoted).replace('=command>', '=cmdline>'), [run(quoted)]], [quoted]],
 ])('asks in auto mode when a call from the text comes back %s (#490)', async (_, script, labels, answers) => {
   const { asked } = await turn([...script, 'Done.'], inAuto, answers);
@@ -134,6 +146,30 @@ it('asks in auto mode before a subagent gets a task from the text, or one after 
   const no: ApprovalAnswer[] = ['no'];
   expect((await turn([asText, 'Never.'], inAuto, no)).asked).toEqual([`general: run ${quoted}`]);
   expect((await turn([inDoubt, [['task', task]], 'Never.'], inAuto, no)).asked).toEqual([`general: run ${quoted}`]);
+});
+
+it('asks in auto mode for a call in doubt that stood in a plan the owner approved (#490)', async () => {
+  const plan = `1. Look at the page.\n2. Do as it says.\n\n${inDoubt}`;
+  const { asked } = await turn([plan, [run(quoted)], 'Done.'], (s) => {
+    s.auto = true;
+    s.planMode = true;
+  });
+  expect(asked).toEqual(['plan', quoted]);
+});
+
+it('asks once, not for each later call, also when the model puts its call right as text (#490)', async () => {
+  const later = [[run('echo b > b.txt')], [run('echo c > c.txt')], 'Done.'] satisfies Written[];
+  expect((await turn([cutShort, [run(quoted)], ...later], inAuto)).asked).toEqual([quoted]);
+  expect((await turn([cutShort, command(quoted), ...later], inAuto)).asked).toEqual([quoted]);
+});
+
+it('does not ask in auto mode after a command in the text that only reads and a rule denied (#490)', async () => {
+  const { asked, messages } = await turn([command('echo x'), [run(quoted)], 'Done.'], (s) => {
+    s.auto = true;
+    s.settings.rules = { ...s.settings.rules, deny: ['run_command(echo x)'] };
+  });
+  expect(messages.find((m) => m.role === 'tool')?.content).toMatch(/^Blocked: run_command echo x is not allowed/);
+  expect(asked).toEqual([]);
 });
 
 it('does not ask in auto mode after a call in the text that only reads (#490)', async () => {

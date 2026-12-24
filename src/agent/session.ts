@@ -1521,7 +1521,10 @@ export class Session {
         if (ev.type === 'done') {
           const m = ev.message;
           if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
+          state.startReply();
           state.thoughtOf = ev.stats.thoughtOf ?? [];
+          // Here, since the model can hear of the reply in more ways than one: a plan in it approved, a check, a hook.
+          for (const call of state.thoughtOf) state.textNotRun(toolAsked(call, state.byName));
           for (const [i, raw] of (ev.stats.unreadArguments ?? []).entries())
             if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
           const reload = await this.reloadCause(ev.stats.metrics, step, prevUse, sentAt);
@@ -1836,8 +1839,6 @@ export class Session {
     if (state.thoughtOf.length) {
       const tool = state.thoughtOf[0].function.name;
       const notRun = `Not run: the ${tool} call in this reply may only be part of its reasoning`;
-      // Also when it isn't told: a check or a Stop hook can still send it back to work.
-      for (const call of state.thoughtOf) state.textNotRun(toolAsked(call, state.byName));
       if (state.toldThoughtOf) yield { type: 'notice', text: notRun, tone: 'info' };
       else {
         state.toldThoughtOf = true;

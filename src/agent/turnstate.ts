@@ -1,6 +1,6 @@
 import type { ToolCall } from 'ollama';
 import type { Think } from '../llm/backend';
-import type { ToolDef } from '../tools/registry';
+import type { Risk, ToolDef } from '../tools/registry';
 import { asksAsText } from './approval';
 import type { ToolOutcome } from './failures';
 import { RefusedStreak } from './refused';
@@ -77,9 +77,10 @@ export class TurnState {
   /**
    * Set when a call written as text didn't run (textNotRun). The text may be quoted from a file or a page, and what the
    * model hears of it can bring it to make the call again, as a real one. So calls ask as that one would have, whatever
-   * their tool: a command can come back as write_file. After a yes ('approved') the reply's other calls still ask.
+   * their tool: a command can come back as write_file. It holds from that reply on ('now') through the later ones
+   * ('asks'), until the owner says yes to a call in one of those: the rest of that reply still asks ('approved').
    */
-  sentBack: 'asks' | 'approved' | undefined;
+  sentBack: 'now' | 'asks' | 'approved' | undefined;
   /** The next request runs without thinking (the retry after a watchdog trip). */
   noThinkOnce = false;
   watchdogRetried = false;
@@ -127,12 +128,29 @@ export class TurnState {
   /** A step finished: one whose calls all succeeded puts the turn back on track, so only consecutive failures count. */
   endStep() {
     if (!this.stepFailed) this.strikes = 0;
-    if (this.sentBack === 'approved') this.sentBack = undefined;
   }
 
-  /** A call written as text didn't run: refused, declined or in doubt. One that only reads would not have asked. */
-  textNotRun(tool: string) {
+  /** A new reply came, and its calls are judged by what happened to those of the replies before it (sentBack). */
+  startReply() {
+    if (this.sentBack) this.sentBack = this.sentBack === 'approved' ? undefined : 'asks';
+  }
+
+  /**
+   * A call written as text didn't run: refused, declined or in doubt. One that only reads would not have asked; `risk`
+   * is the call's own, where it was worked out before the call was turned down.
+   */
+  textNotRun(tool: string, risk?: Risk) {
     const def = this.byName.get(tool);
-    if (!def || asksAsText(def)) this.sentBack = 'asks';
+    if (!def || asksAsText(def, risk)) this.sentBack = 'now';
+  }
+
+  /**
+   * The owner answered a call that asked. After a no it can come back like one from the text, also when they said yes to
+   * another in the same reply; a yes in the reply that sentBack is about says nothing of the call that didn't run.
+   */
+  answered(yes: boolean) {
+    if (!this.sentBack) return;
+    if (!yes) this.sentBack = 'now';
+    else if (this.sentBack === 'asks') this.sentBack = 'approved';
   }
 }

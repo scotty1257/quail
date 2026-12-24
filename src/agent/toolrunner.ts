@@ -231,7 +231,7 @@ export class ToolRunner {
     answer.label = admitted.label;
     const refuse = (output: string, summary: string) => {
       state.stepFailed = true;
-      if (isText) state.textNotRun(name);
+      if (isText) state.textNotRun(name, answer.risk);
       return answer.refuse(output, summary);
     };
     /** Refused by quail or the project's rules, not by the owner: such steps in a row end the turn. */
@@ -295,13 +295,13 @@ export class ToolRunner {
         const feedback =
           typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
         state.stepFailed = true;
-        if (isText) state.textNotRun(name);
+        if (isText) state.textNotRun(name, risk);
+        state.answered(false);
         yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
       }
-      // Not for a yes to a call written as text: an earlier one in the same text can still come back.
-      if (state.sentBack && !isText) state.sentBack = 'approved';
+      state.answered(true);
       if (asked.edit) {
         args = asked.edit.args;
         answer.label = tool.label?.(args as never) ?? answer.label;
