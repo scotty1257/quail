@@ -1,3 +1,4 @@
+import { controlsWrittenOut } from '../util/text';
 import { displayWidth, expandTabs, graphemes, nextBoundary, prevBoundary, TAB_STOP } from './graphemes';
 
 /**
@@ -91,18 +92,21 @@ export function verticalMove(s: string, c: number, dir: -1 | 1): number | undefi
 /**
  * The prompt as shown, split around the cursor. Tabs are expanded to the next tab stop for display only (what is
  * sent keeps them); a tab under the cursor shows its first column highlighted. A newline or the end of the text
- * under the cursor shows as a space.
+ * under the cursor shows as a space. A control character shows as its escape: drawn as it is, it would act on the
+ * terminal, and the text would hold something its box doesn't show.
  */
 export function inputDisplay(value: string, cursor: number): { before: string; at: string; after: string } {
   const head = value.slice(0, cursor);
-  const before = expandTabs(head);
+  const before = expandTabs(controlsWrittenOut(head));
   const col = displayWidth(before.slice(before.lastIndexOf('\n') + 1));
   const atEnd = nextBoundary(value, cursor);
   const g = value.slice(cursor, atEnd);
+  const rest = controlsWrittenOut(value.slice(atEnd));
   if (g === '\t') {
     const width = TAB_STOP - (col % TAB_STOP);
-    return { before, at: ' ', after: ' '.repeat(width - 1) + expandTabs(value.slice(atEnd), TAB_STOP, col + width) };
+    return { before, at: ' ', after: ' '.repeat(width - 1) + expandTabs(rest, TAB_STOP, col + width) };
   }
-  if (!g || g === '\n') return { before, at: ' ', after: expandTabs(value.slice(cursor), TAB_STOP, col) };
-  return { before, at: g, after: expandTabs(value.slice(atEnd), TAB_STOP, col + displayWidth(g)) };
+  if (!g || g === '\n') return { before, at: ' ', after: g + expandTabs(rest, TAB_STOP, col) };
+  const at = controlsWrittenOut(g);
+  return { before, at, after: expandTabs(rest, TAB_STOP, col + displayWidth(at)) };
 }

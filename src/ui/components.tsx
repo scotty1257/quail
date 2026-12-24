@@ -17,6 +17,7 @@ import { ASK_USER } from '../tools/ask';
 import { imperial } from '../tools/location/units';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
+import { displayText } from '../util/text';
 import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
@@ -63,12 +64,10 @@ export const BANNER_FULL = 90;
  */
 export function Banner({
   mode,
-  model,
-  cwd,
   version,
-  tip,
   width,
   animate = false,
+  ...words
 }: {
   mode: string;
   model: string;
@@ -79,6 +78,9 @@ export function Banner({
   animate?: boolean;
 }) {
   const modeLabel = bannerMode(mode);
+  const model = displayText(words.model);
+  const cwd = displayText(tildify(words.cwd));
+  const tip = words.tip && displayText(words.tip);
   const plain = screenReader();
   // Without colour the egg isn't drawn, so there is nothing to animate.
   const frame = useTicker(EGG_TICK_MS, animate && colourLevel() > 0 && !plain);
@@ -88,7 +90,7 @@ export function Banner({
       bannerRows({
         mode: modeLabel,
         model,
-        cwd: tildify(cwd),
+        cwd,
         version,
         tip,
         width: width - 4,
@@ -100,7 +102,7 @@ export function Banner({
     return (
       <Box flexDirection="column" marginTop={1} marginBottom={1}>
         <Text>{`quail v${version} · ${modeLabel} · ${model}`}</Text>
-        <Text>{tildify(cwd)}</Text>
+        <Text>{cwd}</Text>
         {tip ? <Text>{tip}</Text> : null}
       </Box>
     );
@@ -402,7 +404,7 @@ export function ToolLine({
       {running && detail ? (
         <Box paddingLeft={2}>
           <Text color={theme.faint} wrap="truncate-end">
-            ⎿ {detail.replace(/\s+/g, ' ')}
+            ⎿ {detab(detail).replace(/\s+/g, ' ')}
           </Text>
         </Box>
       ) : null}
@@ -508,7 +510,7 @@ function ImagesLink({ result }: { result: ToolResult }) {
     <>
       {images.map((image) => (
         <Box key={image.path} paddingLeft={2}>
-          <Text color={theme.faint}>image: {fileLink(image.path, displayPath(image.path))}</Text>
+          <Text color={theme.faint}>image: {fileLink(image.path, displayText(displayPath(image.path)))}</Text>
         </Box>
       ))}
     </>
@@ -704,7 +706,7 @@ export function StatsLine({
     <Box marginBottom={1} flexDirection="column">
       <Text color={theme.faint}>
         {'  '}
-        {model}
+        {displayText(model)}
         {parts.map((p) => (
           <Fragment key={p.kind}>
             {' · '}
@@ -954,7 +956,7 @@ export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep
         <Text key={k}>
           <Text color={k === i ? theme.accent : theme.faint}>{k === i ? '❯ ' : '  '}</Text>
           <Text color={on[k] ? theme.ok : theme.faint}>{on[k] ? '◉ ' : '○ '}</Text>
-          <Text color={on[k] ? theme.text : theme.faint}>{f}</Text>
+          <Text color={on[k] ? theme.text : theme.faint}>{displayText(f)}</Text>
         </Text>
       ))}
       <Text color={theme.faint}>space toggle · enter save selected · esc skip</Text>

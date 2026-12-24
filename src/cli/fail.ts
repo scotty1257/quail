@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { theme } from '../style';
-import { displaySafe } from '../util/text';
+import { note } from './print';
 
 /** Print an error to stderr and exit (1 by default). It can hold a server's or a model's words, so it is made safe. */
 export function fail(msg: string, code = 1): never {
@@ -17,4 +17,4 @@ export function failWhenPrinted(msg: string): void {
   process.exitCode = 1;
 }
 
-const sayFailed = (msg: string) => process.stderr.write(`${chalk.hex(theme.err)('✗')} ${displaySafe(msg)}\n`);
+const sayFailed = (msg: string) => note(`${chalk.hex(theme.err)('✗')} ${msg}`);

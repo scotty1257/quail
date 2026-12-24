@@ -16,7 +16,7 @@ import { runShell } from '../settings';
 import { planWindow } from '../tools/plan';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
 import { countOf } from '../util/count';
-import { shownOutput } from '../util/text';
+import { displayText, shownOutput } from '../util/text';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
@@ -724,7 +724,7 @@ function PlanView({ plan, rows }: { plan: PlanStep[]; rows: number }) {
             color={st.status === 'done' ? theme.faint : st.status === 'in_progress' ? theme.cream : theme.muted}
             strikethrough={st.status === 'done'}
           >
-            {codeSpans(st.text).map((s, k) => (
+            {codeSpans(displayText(st.text)).map((s, k) => (
               <Text key={k} color={s.code && st.status !== 'done' ? theme.code : undefined}>
                 {s.text}
               </Text>

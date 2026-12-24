@@ -3,7 +3,7 @@ import { Box, type Key, Text, useApp } from 'ink';
 import { type RefObject, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { expandPastes, PASTE_CHIP, pasteChip } from '../interaction/input';
 import { folded } from '../store/match';
-import { promptText } from '../util/text';
+import { controlsWrittenOut, displayText, promptText } from '../util/text';
 import type { VoiceConfig } from '../voice/dictate';
 import type { Completion } from './complete';
 import { useTicker } from './components';
@@ -493,12 +493,12 @@ export function TextInput({
     // Tabs show as spaces to the next tab stop; the text sent keeps them.
     const { before, at, after } = inputDisplay(value, cursor);
     lead = before;
-    rendered = active ? before + chalk.inverse(at) + after : expandTabs(value);
+    rendered = active ? before + chalk.inverse(at) + after : expandTabs(controlsWrittenOut(value));
     if (value.startsWith('/')) rendered = rendered.replace(/^(\/\S*)/, (m) => chalk.hex(theme.accent)(m));
     rendered = rendered.replace(PASTE_CHIP, (m) => chalk.hex(theme.accent2)(m));
   }
   if (search) {
-    const [before, typed, after] = foundParts(found ?? '', search.query);
+    const [before, typed, after] = foundParts(controlsWrittenOut(found ?? ''), search.query);
     lead = typed ? before : '';
     rendered = found
       ? before + chalk.bold.hex(theme.accent)(typed) + after
@@ -586,8 +586,8 @@ export function TextInput({
             return (
               <Text key={it.label} wrap="truncate-end">
                 <Text color={on ? theme.accent : theme.faint}>{on ? '❯ ' : '  '}</Text>
-                <Text color={on ? theme.cream : theme.accent}>{it.hint ? it.label.padEnd(14) : it.label}</Text>
-                {it.hint ? <Text color={theme.faint}>{it.hint}</Text> : null}
+                <Text color={on ? theme.cream : theme.accent}>{displayText(it.label).padEnd(it.hint ? 14 : 0)}</Text>
+                {it.hint ? <Text color={theme.faint}>{displayText(it.hint)}</Text> : null}
               </Text>
             );
           })}

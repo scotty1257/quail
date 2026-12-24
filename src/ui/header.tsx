@@ -10,8 +10,9 @@ export const UNTITLED = 'new conversation';
 
 /** The branch as the header shows it: the worktree's branch or the checkout's, and how many files have changed. */
 export function branchLabel(s: Pick<Session, 'gitBranch' | 'worktree' | 'gitChanges'>): string {
-  const name = s.worktree?.branch ?? s.gitBranch;
-  if (!name) return '';
+  const branch = s.worktree?.branch ?? s.gitBranch;
+  if (!branch) return '';
+  const name = displayText(branch);
   return s.gitChanges ? `⎇ ${name}  ±${s.gitChanges}` : `⎇ ${name}`;
 }
 

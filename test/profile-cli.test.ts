@@ -44,7 +44,7 @@ describe('quail profile llama', () => {
 
   it('says the server timed out instead of waiting forever', async () => {
     const errors: string[] = [];
-    vi.spyOn(console, 'error').mockImplementation((s: string) => void errors.push(s));
+    vi.spyOn(process.stderr, 'write').mockImplementation((s) => errors.push(String(s)) > 0);
     vi.spyOn(process, 'exit').mockImplementation(() => {
       throw new Error('exit');
     });

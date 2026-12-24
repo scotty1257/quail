@@ -1,4 +1,5 @@
 import { constants } from 'node:os';
+import { displayAlone } from './util/text';
 
 /**
  * The one way out of quail. Every exit (a normal quit, SIGINT/SIGTERM/SIGHUP, an uncaught exception, a crash in
@@ -157,7 +158,8 @@ export class Shutdown {
     proc.on('uncaughtException', (e: unknown) => {
       this.run();
       const detail = e instanceof Error ? (e.stack ?? e.message) : String(e);
-      proc.stderr.write(`✗ quail stopped on an unexpected error:\n${detail}\n`);
+      // The error can hold the words of a file, a server or a model.
+      proc.stderr.write(displayAlone(`✗ quail stopped on an unexpected error:\n${detail}\n`));
       proc.exit(1);
     });
   }

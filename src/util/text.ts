@@ -115,6 +115,11 @@ export function writtenOut(s: string, { prose = false }: { prose?: boolean } = {
   return s.replaceAll('\r\n', '\n').replace(prose ? HIDDEN_IN_PROSE : EVERY_HIDDEN, escaped);
 }
 
+/** `s` with each control character but a tab and a line break written as an escape, for a box the text is typed in. */
+export function controlsWrittenOut(s: string): string {
+  return s.replace(/(?![\t\n])\p{Cc}/gu, escaped);
+}
+
 /** The characters of `s` that can't be seen, each once, as writtenOut writes them. */
 export function unseenIn(s: string): string[] {
   return [...new Set(s.replaceAll('\r\n', '\n').match(EVERY_HIDDEN)?.map(escaped))];
@@ -163,9 +168,28 @@ const FORCED_ORDER = /[\u202D\u202E]/g;
 /** The other sequences whole (CSI, 7-bit and 8-bit, and a character set's), then any control character left over. */
 // eslint-disable-next-line no-control-regex
 const SEQUENCE_OR_CONTROL = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]+[0-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
-/** A colour or a text style (SGR), the only sequence kept. */
+/** A colour or a text style (SGR), the only sequence kept: its numbers. */
 // eslint-disable-next-line no-control-regex
-const COLOUR = /^\x1b\[[0-9;:]*m$/;
+const COLOUR = /^\x1b\[([0-9;:]*)m$/;
+/** How many numbers a colour takes when it is given by its place in the palette (`38;5;8`) or by its parts. */
+const COLOUR_NUMBERS: Record<string, number> = { '5': 3, '2': 5 };
+
+/**
+ * A sequence as it is printed: a colour or a style, without conceal (8), which is no colour but hides the words after
+ * it; nothing for any other sequence. An 8 inside a colour given by number is that colour's own.
+ */
+function colourOnly(sequence: string): string {
+  const numbers = COLOUR.exec(sequence)?.[1];
+  if (numbers === undefined) return '';
+  const rest = numbers.split(';');
+  const kept: string[] = [];
+  while (rest.length) {
+    const given = /^[345]8$/.test(rest[0]) ? COLOUR_NUMBERS[rest[1]] : undefined;
+    const setting = rest.splice(0, given ?? 1);
+    if (Number.parseInt(setting[0], 10) !== 8) kept.push(...setting);
+  }
+  return kept.length ? `\x1b[${kept.join(';')}m` : '';
+}
 
 /** What no shown text has a use for: a control character, but for a tab and a line break, and a forced order. */
 // eslint-disable-next-line no-control-regex
@@ -197,7 +221,16 @@ export function displaySafe(s: string): string {
     .replace(FORCED_ORDER, '')
     .replace(OSC, '')
     .replace(DEVICE_STRING, '')
-    .replace(SEQUENCE_OR_CONTROL, (found) => (COLOUR.test(found) ? found : ''));
+    .replace(SEQUENCE_OR_CONTROL, colourOnly);
+}
+
+/**
+ * displaySafe for a text that is printed by itself, with no Ink around it: a colour or a style it leaves on ends with
+ * it, before its last line breaks, so it can't run on into what is printed next.
+ */
+export function displayAlone(s: string): string {
+  const safe = displaySafe(s);
+  return safe.includes('\x1b') ? safe.replace(/\n*$/, (breaks) => `\x1b[0m${breaks}`) : safe;
 }
 
 /**

@@ -6,6 +6,7 @@ import { commandFor, mistypedCommand } from './cli/commands';
 import { fail } from './cli/fail';
 import { refuseContradictions, refuseUnreadFlags } from './cli/flags';
 import { HELP } from './cli/help';
+import { note } from './cli/print';
 import { gatherPrompt } from './cli/prompt';
 import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
@@ -58,8 +59,7 @@ function startupConfig({ sub, values }: CliArgs): Config {
     !!process.stdin.isTTY &&
     !!process.stdout.isTTY;
   if (config.configIssues?.length && !tui && sub !== 'doctor')
-    for (const i of config.configIssues)
-      process.stderr.write(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}\n`));
+    for (const i of config.configIssues) note(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}`));
   if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help' && sub !== 'doctor')
     fail(config.profileError);
   return config;

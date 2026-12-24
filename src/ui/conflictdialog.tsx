@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink';
 import { useMemo } from 'react';
 import wrapAnsi from 'wrap-ansi';
+import { writtenOut } from '../util/text';
 import { PREVIEW_LEAST, PREVIEW_PADDING, scrollLine } from './approvalbox';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
 import { useAnswerKeys, useKeyInput, useKeyState, useShownFor } from './keyinput';
@@ -38,10 +39,11 @@ export function ConflictDialog({
     () => wrapAnsi(detab(prompt.preview), inner, { hard: true, trim: false }).split('\n'),
     [prompt, inner],
   );
-  const labels = prompt.options.map((o, k) => `❯ ${k + 1}. ${o.label}`);
+  const title = writtenOut(prompt.title);
+  const labels = prompt.options.map((o, k) => `${k + 1}. ${writtenOut(o.label)}`);
   const { rows: room, spaced } = listFit({
     rows: maxRows,
-    around: textRows([prompt.title, LEGEND, ...labels, KEYS], width - PANEL_EDGE),
+    around: textRows([title, LEGEND, ...labels.map((label) => `❯ ${label}`), KEYS], width - PANEL_EDGE),
     blanks: 4,
     want: rows.length,
     least: PREVIEW_LEAST,
@@ -79,7 +81,7 @@ export function ConflictDialog({
       borderLeftColor={theme.warn}
     >
       <Text bold color={theme.warn}>
-        {prompt.title}
+        {title}
       </Text>
       <Text color={theme.muted}>{LEGEND}</Text>
       <Box marginY={gap} flexDirection="column" backgroundColor={theme.panel2} paddingX={1}>
@@ -93,9 +95,7 @@ export function ConflictDialog({
       {prompt.options.map((o, k) => (
         <Text key={o.value}>
           <Text color={k === state.sel ? theme.accent : theme.faint}>{k === state.sel ? '❯ ' : '  '}</Text>
-          <Text color={k === state.sel ? theme.cream : theme.muted}>
-            {k + 1}. {o.label}
-          </Text>
+          <Text color={k === state.sel ? theme.cream : theme.muted}>{labels[k]}</Text>
         </Text>
       ))}
       <Text color={theme.faint}>{KEYS}</Text>

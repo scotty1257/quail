@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink';
 import type { Readying } from './followups';
 import { displayWidth, truncateEnd } from './graphemes';
+import { detab } from './markdown';
 import { theme } from './theme';
 
 /** Why the oldest one hasn't started though quail is idle, in full and for a narrow window. */
@@ -60,6 +61,6 @@ export function queuedRow(label: string, [why, brief]: readonly [string, string]
   const keys = key && ` · ${key}`;
   const room = (words: string) => width - displayWidth(`⧗ ${words}: ${keys}`);
   const words = room(why) >= LABEL_LEAST_WIDTH ? why : brief;
-  const oneLine = label.replace(/\s*\n\s*/g, ' ⏎ ');
+  const oneLine = detab(label).replace(/\s*\n\s*/g, ' ⏎ ');
   return { lead: `⧗ ${words}: `, text: truncateEnd(oneLine, Math.max(1, room(words))), keys };
 }

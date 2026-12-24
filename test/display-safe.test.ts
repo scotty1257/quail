@@ -43,8 +43,13 @@ describe('every transcript render path is safe from untrusted text', () => {
   it('detab, Markdown and diffs', () => {
     expect(unsafe(detab(hostile))).toBe(false);
     expect(unsafe(renderMarkdown(`# Title\n\n${hostile}\n\n\`\`\`\n${hostile}\n\`\`\``, 100))).toBe(false);
-    const patch = `--- a/x${CLIPBOARD}.txt\n+++ b/x${CLIPBOARD}.txt\n@@ -1 +1 @@\n-${hostile}\n+${LINK}\n`;
-    expect(unsafe(renderDiff(patch))).toBe(false);
+    const patch = `diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-${hostile}\n+${LINK}\n`;
+    const shown = renderDiff(patch);
+    expect(shown).toContain('▍');
+    // Its characters are written out, as on the card that asks before a change: nothing a terminal acts on.
+    expect(shown.replace(/\x1b\]8;;(?:file:[^\x07\x1b]*)?(?:\x07|\x1b\\)/g, '')).not.toMatch(
+      /\x1b[\]P]|[\x07\x80-\x9f]/,
+    );
   });
 
   // AssistantBlock shows renderMarkdown's output (covered above), which carries quail's own links.

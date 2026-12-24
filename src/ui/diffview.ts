@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import { fileLink } from '../links';
+import { writtenOut } from '../util/text';
 import { theme } from './theme';
 
 export interface DiffSummary {
@@ -125,6 +126,12 @@ export function summarizeDiff(patch: string): DiffSummary {
   return { files, added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0) };
 }
 
+/**
+ * A line of a patch, or a path in it, as it is shown: what can't be seen is written out, as on the card that asks
+ * before a change is made, so it neither acts on the terminal nor goes unseen. A CRLF file's lines are shown with LF.
+ */
+const shownLine = (text: string) => writtenOut(text.replace(/\r$/, ''), { prose: true });
+
 /** A patch coloured for the terminal: a per-file summary, then hunks, cut at `maxLines`. */
 export function renderDiff(patch: string, maxLines = 400, cwd?: string): string {
   const sum = summarizeDiff(patch);
@@ -137,7 +144,9 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
       green(`+${sum.added}`) +
       ' ' +
       red(`−${sum.removed}`),
-    ...sum.files.map((f) => `  ${fileLink(f.path, f.path, cwd)} ${green(`+${f.added}`)} ${red(`−${f.removed}`)}`),
+    ...sum.files.map(
+      (f) => `  ${fileLink(f.path, writtenOut(f.path), cwd)} ${green(`+${f.added}`)} ${red(`−${f.removed}`)}`,
+    ),
     '',
   ];
   // Drop git's plumbing lines; the file header says enough.
@@ -145,10 +154,11 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
   let shown = 0;
   for (const line of body) {
     if (shown >= maxLines) break;
-    const { text } = line;
+    const text = shownLine(line.text);
     let styled: string;
     if (line.kind === 'file')
-      styled = (shown ? '\n' : '') + chalk.bold.hex(theme.accent)(`▍ ${fileLink(line.path, line.path, cwd)}`);
+      styled =
+        (shown ? '\n' : '') + chalk.bold.hex(theme.accent)(`▍ ${fileLink(line.path, writtenOut(line.path), cwd)}`);
     else if (line.kind === 'hunk')
       styled = faint(text.replace(/^(@@[^@]*@@)(.*)$/, '$1') + chalk.hex(theme.muted)(text.replace(/^@@[^@]*@@/, '')));
     else if (line.kind === 'add') styled = green(text);

@@ -4,6 +4,7 @@ import { credentialsPath, saveKey } from '../config/credentials';
 import { KEY_PAGES } from '../llm/providers';
 import { tildify } from '../util/format';
 import { TextInput } from './input';
+import { detab } from './markdown';
 import { theme } from './theme';
 import { PANEL_EDGE, textRows } from './viewport';
 
@@ -99,7 +100,8 @@ export function ConnectBox({
     const r = await submitApiKey(provider, key, realStore, closed.signal);
     if (closed.signal.aborted) return;
     setChecking(false);
-    if (r.kind === 'error') return setError(r.error);
+    // The provider's words are among them.
+    if (r.kind === 'error') return setError(detab(r.error));
     onClose(r.kind === 'saved' ? r.message : undefined);
   };
   const title = `Connect ${provider}`;

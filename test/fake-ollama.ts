@@ -154,6 +154,8 @@ export class FakeOllama {
   vision: string[] = [];
   /** Answer /api/tags once this settles, as a server that is busy does. */
   listing?: Promise<void>;
+  /** The template /api/show gives for a model. */
+  template = (model: string) => `template for ${model}`;
   private server?: Server;
   /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
   private lastPrompt = new Map<string, string>();
@@ -184,7 +186,7 @@ export class FakeOllama {
           await this.showing;
           return res.end(
             JSON.stringify({
-              template: `template for ${j.model}`,
+              template: this.template(j.model),
               capabilities: [...this.capabilities, ...(this.vision.includes(j.model) ? ['vision'] : [])],
               parameters: 'num_ctx 8192',
               details: {},

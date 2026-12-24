@@ -27,6 +27,8 @@ import { writePrivateFile } from '../privatefs';
 import { theme } from '../style';
 import { shownAddress } from '../util/http';
 import { wholeNumber } from '../util/number';
+import { writtenOut } from '../util/text';
+import { note, say } from './print';
 
 const PROFILE_HELP = `quail profile — pin a model's build, template and server settings, and refuse to run when they drift
 
@@ -59,7 +61,7 @@ const hex = (h: string) => chalk.hex(h);
 const dim = (s: string) => hex(theme.faint)(s);
 
 function fail(msg: string): never {
-  console.error(hex(theme.err)(`quail profile: ${msg}`));
+  note(hex(theme.err)(`quail profile: ${msg}`));
   process.exit(1);
 }
 
@@ -92,14 +94,14 @@ export async function enforceProfile(config: Config): Promise<void> {
   const checks = await checkProfile(p, config.host);
   const bad = failed(checks);
   if (!bad.length) return;
-  console.error(hex(theme.err).bold(`\n  The server doesn't match profile "${p.id}":\n`));
-  console.error(formatChecks(checks));
-  console.error(
+  note(hex(theme.err).bold(`\n  The server doesn't match profile "${p.id}":\n`));
+  note(formatChecks(checks));
+  note(
     dim(
       `\n  quail won't run against a mismatched server: a different context or template silently throws away the KV cache.`,
     ),
   );
-  console.error(
+  note(
     dim(
       `  Fix it, re-pin (quail profile pin), switch profiles (quail profile use none), or override once with QUAIL_PROFILE_CHECK=0.\n`,
     ),
@@ -175,7 +177,7 @@ async function pin(config: Config, a: ProfileArgs, base: string) {
       ? 'gguf'
       : 'modelfile';
   const tag = pinnedTag(base, numCtx);
-  console.log(
+  say(
     dim(
       `  pinning ${base} → ${tag} (num_ctx ${numCtx}, template from ${templateSource === 'gguf' ? 'the GGUF' : 'its Modelfile'})`,
     ),
@@ -222,13 +224,13 @@ async function pin(config: Config, a: ProfileArgs, base: string) {
     file.replace(/\.json$/, '.Modelfile'),
     modelfileText(base, parameters, templateSource === 'modelfile' ? show.template : undefined),
   );
-  console.log(`  ${hex(theme.ok)('✔')} profile ${hex(theme.accent).bold(id)} → ${dim(file)}`);
+  say(`  ${hex(theme.ok)('✔')} profile ${hex(theme.accent).bold(id)} → ${dim(file)}`);
   for (const [k, v] of Object.entries(env))
     if (proc?.env[k] !== v)
-      console.log(
+      say(
         `  ${hex(theme.warn)('▲')} the server needs ${k}=${v} (not set now) — ${process.platform === 'darwin' ? `launchctl setenv ${k} ${v} and restart Ollama` : 'set it for the Ollama service'}`,
       );
-  console.log(dim(`  activate it: quail profile use ${id}`));
+  say(dim(`  activate it: quail profile use ${id}`));
 }
 
 function modelfileText(base: string, parameters: Record<string, unknown>, template?: string) {
@@ -281,12 +283,10 @@ async function llamaProfile(a: ProfileArgs, id?: string) {
     ...(reasoning ? { reasoning } : {}),
     createdAt: new Date().toISOString(),
   };
-  console.log(
+  say(
     `  ${hex(theme.ok)('✔')} profile ${hex(theme.accent).bold(id)} (llama-server ${props.build_info ?? ''}, n_ctx ${nCtx}) → ${dim(saveProfile(profile))}`,
   );
-  console.log(
-    dim(`  use it as model "llama/${model}", or set "base" in the profile to route a configured model to it`),
-  );
+  say(dim(`  use it as model "llama/${model}", or set "base" in the profile to route a configured model to it`));
 }
 
 export async function profileCommand(config: Config, positionals: string[], a: ProfileArgs) {
@@ -295,19 +295,19 @@ export async function profileCommand(config: Config, positionals: string[], a: P
     case undefined:
     case 'list': {
       const ps = listProfiles();
-      if (!ps.length) return console.log(dim(`  no profiles yet — quail profile pin ${config.models.code}`));
+      if (!ps.length) return say(dim(`  no profiles yet — quail profile pin ${config.models.code}`));
       for (const p of ps) {
         const active = p.id === config.profile;
         const what =
           p.backend === 'ollama'
             ? `${p.model} ← ${p.base} · ctx ${p.numCtx} · KV ${p.env.OLLAMA_KV_CACHE_TYPE ?? 'f16'} · Ollama ${p.ollamaVersion}`
             : `${p.provider}/${p.model} · ${shownAddress(p.url)} · ctx ${p.nCtx}`;
-        console.log(`  ${active ? hex(theme.accent)('★') : ' '} ${chalk.bold(p.id)}  ${dim(what)}`);
+        say(`  ${active ? hex(theme.accent)('★') : ' '} ${chalk.bold(p.id)}  ${dim(what)}`);
       }
       return;
     }
     case 'help':
-      return console.log(PROFILE_HELP);
+      return say(PROFILE_HELP);
     case 'pin':
       // With a profile active, the configured model is already the pinned tag: pin its base again.
       return pin(
@@ -325,32 +325,30 @@ export async function profileCommand(config: Config, positionals: string[], a: P
       if (!id) fail('usage: quail profile use <id|none>');
       if (id === 'none') {
         setActive(undefined);
-        return console.log(`  ${hex(theme.ok)('✔')} no active profile`);
+        return say(`  ${hex(theme.ok)('✔')} no active profile`);
       }
       if (!loadProfile(id)) fail(`no profile "${id}" (${profilePath(id)})`);
       setActive(id);
-      return console.log(`  ${hex(theme.ok)('✔')} active profile: ${chalk.bold(id)} ${dim(`(${configPath()})`)}`);
+      return say(`  ${hex(theme.ok)('✔')} active profile: ${chalk.bold(id)} ${dim(`(${configPath()})`)}`);
     }
     case 'show': {
       const p = loadProfile(positionals[1] ?? config.profile);
       if (!p) fail('no such profile');
-      return console.log(JSON.stringify(p, null, 2));
+      return say(JSON.stringify(p, null, 2));
     }
     case 'check': {
       const id = positionals[1] ?? config.profile;
       const p = id ? loadProfile(id) : undefined;
       if (!p) fail(id ? `no profile "${id}"` : 'no active profile — quail profile check <id>');
-      console.log(
+      say(
         dim(
           `  checking ${p.id} against ${shownAddress(p.backend === 'ollama' ? (p.host ?? config.host) : p.url)} (loads the model)…\n`,
         ),
       );
       const checks = await checkProfile(p, config.host, { deep: true });
-      console.log(formatChecks(checks));
+      say(formatChecks(checks));
       const bad = failed(checks).length;
-      console.log(
-        bad ? hex(theme.err)(`\n  ${bad} mismatch${bad === 1 ? '' : 'es'}\n`) : hex(theme.ok)('\n  matches\n'),
-      );
+      say(bad ? hex(theme.err)(`\n  ${bad} mismatch${bad === 1 ? '' : 'es'}\n`) : hex(theme.ok)('\n  matches\n'));
       if (bad) process.exitCode = 1;
       return;
     }
@@ -360,13 +358,13 @@ export async function profileCommand(config: Config, positionals: string[], a: P
       const api = ollamaClient(p.host ?? config.host);
       const [pinned, upstream] = await Promise.all([api.show({ model: p.model }), api.show({ model: p.base })]);
       if (pinned.template === upstream.template)
-        return console.log(`  ${hex(theme.ok)('✔')} ${p.base}'s template is unchanged`);
+        return say(`  ${hex(theme.ok)('✔')} ${p.base}'s template is unchanged`);
       for (const part of diffLines(pinned.template ?? '', upstream.template ?? '')) {
         const color = part.added ? theme.ok : part.removed ? theme.err : theme.faint;
         const sign = part.added ? '+' : part.removed ? '-' : ' ';
-        process.stdout.write(hex(color)(part.value.replace(/^(?=.)/gm, sign)));
+        say(hex(color)(writtenOut(part.value.replace(/\n$/, ''), { prose: true }).replace(/^(?=.)/gm, sign)));
       }
-      return console.log(
+      return say(
         dim(`\n  re-pin to adopt it: quail profile pin ${p.base} --ctx ${p.numCtx} --id ${p.id}, then quail bench run`),
       );
     }
@@ -379,7 +377,7 @@ export async function profileCommand(config: Config, positionals: string[], a: P
         ...(p.args.includes('--port') ? [] : ['--port', port]),
         ...(p.templateFile && !p.args.includes('--chat-template-file') ? ['--chat-template-file', p.templateFile] : []),
       ];
-      console.log(dim(`  llama-server ${args.join(' ')}`));
+      say(dim(`  llama-server ${args.join(' ')}`));
       const child = spawn('llama-server', args, { stdio: 'inherit' });
       await new Promise((r) => child.on('exit', r));
       return;

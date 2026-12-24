@@ -8,6 +8,7 @@ import { planProgress } from '../tools/plan';
 import { runningJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
 import { duration, tildify } from '../util/format';
+import { displayText } from '../util/text';
 import { compactTokens, fitGroups, GROUP_GAP } from './barlayout';
 import { meter } from './components';
 import { flow } from './gradient';
@@ -122,7 +123,7 @@ export function barState(
   const branch = s.worktree?.branch ?? s.gitBranch;
   return {
     ...modeParts(s),
-    model: s.model,
+    model: displayText(s.model),
     loading: ui.modelReady ? undefined : flow(spinner(ui.frame), ui.frame),
     think: s.think,
     web: !isProjectMode(s.mode) && s.grounding !== 'off' && searchProvider(s.config) ? s.grounding : undefined,
@@ -136,7 +137,7 @@ export function barState(
     untrusted: !!s.settings.untrusted,
     settingsProblem: !!projectProblem(s.settings),
     netAsks: s.config.permissions.askNetworkAfterSecrets !== false && !!s.egress.taint,
-    branch: !ui.header && branch ? { name: branch, worktree: !!s.worktree } : undefined,
+    branch: !ui.header && branch ? { name: displayText(branch), worktree: !!s.worktree } : undefined,
   };
 }
 
