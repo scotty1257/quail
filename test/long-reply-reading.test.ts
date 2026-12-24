@@ -122,6 +122,15 @@ describe('a reply that repeats itself is read in time that grows with its length
         }
   });
 
+  it('for an ordinary answer that comes a few characters at a time', { timeout: 60_000 }, () => {
+    const answer = 'A sentence with `code`, a [link](https://example.com) and {a: 1}.\n\n'.repeat(7000);
+    const stream = () => {
+      const filter = new ToolCallFilter(tools);
+      for (let at = 0; at < answer.length; at += 17) filter.push(answer.slice(at, at + 17));
+    };
+    expect(busyFor(stream, 500)).toBeLessThan(500);
+  });
+
   it('for edit blocks that lack their end', { timeout: 60_000 }, () => {
     for (const unit of [
       '<<<<<<< SEARCH\n',
