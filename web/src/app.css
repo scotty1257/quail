@@ -1744,11 +1744,13 @@ button.context-meter[aria-expanded="true"] {
 }
 
 /*
- * A project row's three actions (open in code mode, open in work mode, remove) are wider together than a phone. The
- * row wraps there: the name keeps a share of the line, which sends the actions under it, where they wrap among
- * themselves. Unlayered, so the actions may shrink though Astryx's layered rule for a row's end says they do not.
+ * A project row's three actions (open in code mode, open in work mode, remove) and a fact's (edit, history, forget)
+ * leave a phone's row little or no room for its words. The row wraps there: the words keep a share of the line, which
+ * sends the actions under them, where they wrap among themselves. Unlayered, so the actions may shrink though Astryx's
+ * layered rule for a row's end says they do not.
  */
-.project-row {
+.project-row,
+.fact-row {
   flex-wrap: wrap;
 }
 
@@ -1756,7 +1758,13 @@ button.context-meter[aria-expanded="true"] {
   min-width: 40%;
 }
 
-.project-row > :last-child {
+/* A fact is a sentence, not a name, so it keeps more of the line: at 40% the largest phones left it 155px. */
+.fact-row > :first-child {
+  min-width: 50%;
+}
+
+.project-row > :last-child,
+.fact-row > :last-child {
   flex-shrink: 1;
   max-width: 100%;
 }
@@ -5038,10 +5046,13 @@ button.row-title:disabled {
 
 /*
  * An answered card outside the dock: one quiet line, like an activity line, of what was asked and the answer. A long
- * command is cut and the answer never is. Opened, it shows what was asked in full; the owner's own words stay under it.
+ * command is cut and the answer never is: what was asked keeps room for its start, and an answer too long to stand
+ * beside that (an option chosen on a phone, or beside a side pane) wraps under it. Opened, the card shows what was
+ * asked in full; the owner's own words stay under it.
  */
 .answered-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   min-width: 0;
   color: var(--color-text-secondary);
@@ -5053,15 +5064,20 @@ button.row-title:disabled {
   margin-inline-end: var(--spacing-1);
 }
 
+/* From room for its start (the basis) up to its own width. The line breaks by the basis, not by the whole question. */
 .answered-ask {
+  flex: 1 1 calc(var(--spacing-8) * 4);
   min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .answered-answer {
-  flex: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .answered-card {
@@ -7247,7 +7263,8 @@ button.row-title:disabled {
  *
  * The field keeps the room its placeholder needs (--quail-composer-hint-room) and the caps take at most what is left
  * past the row's gap, one line high: on a narrow phone a cap with no room wraps onto a second line, out of sight, so
- * `@ files` goes first and `/ commands` after it, and neither ever sits over the placeholder.
+ * `@ files` goes first and `/ commands` after it, and neither ever sits over the placeholder. The first item of a line
+ * never wraps, so an empty one stands there (::before), or `/ commands` would show as `mands`.
  */
 .composer-keys {
   display: flex;
@@ -7269,6 +7286,13 @@ button.row-title:disabled {
   white-space: nowrap;
   pointer-events: none;
   user-select: none;
+}
+
+/* As tall as the box, so a cap that wraps past it is out of sight. Its margin takes back the gap that follows it. */
+.composer-keys::before {
+  block-size: 100%;
+  margin-inline-end: calc(var(--spacing-3) * -1);
+  content: "";
 }
 
 .composer-key {
@@ -8209,9 +8233,12 @@ button.row-title:disabled {
  * The browser centres a dialog in the whole window, a phone's status bar and home indicator included. The viewer is
  * nearly as tall as the window (VIEWER_MAX_HEIGHT), so its title and X stood behind the clock; it centres between the
  * two insets instead. Both are 0 elsewhere, which is the browser's own rule.
+ *
+ * In a window too short for its rows and the least stage together, the dialog scrolls, so its last row can be reached.
  */
 .image-viewer {
   inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  overflow-y: auto;
 }
 
 /* A long file name cuts with an ellipsis instead of pushing the close button out of the dialog. The header insets
@@ -8303,13 +8330,14 @@ button.row-title:disabled {
 }
 
 /* The stage: the image's window. It asks for the whole height and shrinks to what the dialog has, clips a zoomed
-   image, and is the body colour so the image's own edge shows in both themes. The spinner and a failure centre. */
+   image, and is the body colour so the image's own edge shows in both themes. The spinner and a failure centre. Its
+   least height is what a phone on its side has left: taller, it pushed Cancel and Done out of the dialog. */
 .viewer-stage {
   position: relative;
   display: grid;
   flex: 1 1 100dvh;
   place-items: center;
-  min-block-size: calc(var(--spacing-8) * 5);
+  min-block-size: calc(var(--spacing-8) * 2);
   overflow: hidden;
   border-radius: var(--radius-element);
   background-color: var(--color-background-body);

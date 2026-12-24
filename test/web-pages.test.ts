@@ -772,6 +772,10 @@ describe('a fact row', () => {
     expect(badNesting(row())).toEqual([]);
   });
 
+  it('is marked as a fact, so a phone can put its buttons under it', () => {
+    expect(row()).toMatch(/<li[^>]*class="[^"]*\bfact-row\b/);
+  });
+
   it('shows the edit form in its own row, labelled, with valid nesting', () => {
     const out = row({ editing: true });
     expect(out).toMatch(/<li class="fact-more"[^>]*><form/);

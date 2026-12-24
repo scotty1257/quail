@@ -2510,6 +2510,49 @@ describe('the settings page', () => {
   });
 });
 
+describe('a narrow window: a phone, or the chat beside a side pane', () => {
+  it('puts a long answer to a question on lines of its own under it, whole, rather than off the card', () => {
+    // The question asks for a readable start and grows to its own width, never past it: what doesn't fit beside that
+    // start wraps under it, and where it fits the two share one line, the question cut with an ellipsis.
+    const start = declared('.answered-ask', 'flex')?.match(/^1 1 (.+)$/)?.[1] ?? '0';
+    expect(lengthPx(start)).toBeGreaterThanOrEqual(96);
+    expect(declared('.answered-ask', 'max-width')).toBe('max-content');
+    expect(declared('.answered-line', 'flex-wrap')).toBe('wrap');
+    expect(declared('.answered-answer', 'min-width')).toBe('0');
+    expect(declared('.answered-answer', 'white-space')).toBe('pre-wrap');
+    expect(declared('.answered-answer', 'overflow-wrap')).toBe('anywhere');
+    expect(declared('.answered-answer', 'text-overflow')).toBeUndefined();
+  });
+
+  it("puts a fact's buttons under it on a phone, as a project's are, and beside it in a wide window", () => {
+    // Edit, History and Forget are 219px together, 8px off the text. The row wraps once the text's share and they
+    // don't fit in it: its width inside its padding at 320, 375 and 430px, then on a phone's side and at 1280px.
+    const share = Number(declared('.fact-row > :first-child', 'min-width')?.replace('%', '')) / 100;
+    const wraps = (row: number) => row * share + 8 + 219 > row;
+    expect(declared('.fact-row', 'flex-wrap')).toBe('wrap');
+    expect([272, 327, 382].map(wraps)).toEqual([true, true, true]);
+    expect([619, 1136].map(wraps)).toEqual([false, false]);
+  });
+
+  it("keeps the image viewer's Done and Cancel in a phone's window on its side, and scrolls what is left over", () => {
+    // Around the stage at 667x375: the dialog's gutter and padding, its title, the tools, their options, the foot and
+    // the gaps, as measured in Chromium. The stage alone gives way, so its least height is what decides.
+    const around = 248;
+    expect(lengthPx(declared('.viewer-stage', 'min-block-size') ?? '')).toBeLessThanOrEqual(375 - around);
+    expect(declared('.image-viewer', 'overflow-y')).toBe('auto');
+  });
+
+  it('shows a key cap whole or not at all, the first as well as the rest', () => {
+    // A cap that doesn't fit wraps onto the next line, out of sight. The first item of a flex line can't wrap, so an
+    // empty one as tall as the box holds the first line, and takes no room: its margin undoes the gap after it.
+    const first = '.composer-keys::before';
+    expect(declared(first, 'content')).toBe('""');
+    expect(declared(first, 'block-size')).toBe('100%');
+    const gap = declared('.composer-keys', 'column-gap') ?? '';
+    expect(lengthPx(declared(first, 'margin-inline-end') ?? '')).toBe(-lengthPx(gap));
+  });
+});
+
 describe('touch gestures', () => {
   it("stops the browser's own touch gestures only on what a drag moves: a canvas, a handle, a crop box", () => {
     // A drag there turns the 3D part, moves a crop or resizes the side column; everywhere else a finger scrolls and

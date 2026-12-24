@@ -219,6 +219,7 @@ export function Fact({
   return (
     <>
       <ListItem
+        className="fact-row"
         label={
           <span className="row-title">
             {memory.text} {memory.sensitive && <Badge variant="warning" label="Sensitive" />}
