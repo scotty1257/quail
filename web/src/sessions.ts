@@ -4,6 +4,7 @@
  */
 import type { SessionGlance, SessionRow } from '../../src/engine/protocol/results';
 import type { Connection } from './connection';
+import { listed } from './listed';
 import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
 import { liveTerminals } from './terminal/live';
@@ -743,37 +744,35 @@ function failureReasons(failed: DeleteOutcome['failed']): string[] {
   return [...new Set(sentences)];
 }
 
-/** How many conversations a delete's question names before it counts the rest. */
+/** How many conversations, and how many commands, a delete's question names before it counts the rest. */
 const NAMES_ASKED = 3;
 
-/** A title as a delete's question quotes it: cut, so three of them still fit a dialog on a phone. */
-function quoted(session: Pick<SessionRow, 'title'>): string {
-  const name = sessionName(session);
-  return `“${name.length > 40 ? `${name.slice(0, 39)}…` : name}”`;
-}
+/** A name cut to fit a sentence: three of them still fit a dialog on a phone. */
+const cut = (name: string): string => (name.length > 40 ? `${name.slice(0, 39)}…` : name);
+
+/** A conversation's title as a sentence quotes it. */
+export const quoted = (session: Pick<SessionRow, 'title'>): string => `“${cut(sessionName(session))}”`;
 
 /**
  * The question a delete asks, once, before anything is removed. One conversation is named whole; several are named
- * by the first three and a count of the rest, so the owner can see they ticked what they meant to.
+ * by the first three and a count of the rest, so the owner can see they ticked what they meant to. `running` is what
+ * runs in their terminals (commandsRunningIn), which a delete ends.
  */
-export function confirmText(sessions: Pick<SessionRow, 'title'>[]): {
+export function confirmText(sessions: Pick<SessionRow, 'title'>[], running: string[] = []): DeleteQuestion {
+  const one = sessions.length === 1;
+  const names = one ? `“${sessionName(sessions[0])}”` : listed(sessions.map(quoted), NAMES_ASKED);
+  const ends = `Deleting ${one ? 'it' : 'them'} also ends what runs in ${one ? 'its terminal' : 'their terminals'}`;
+  const commands = running.length > 0 ? ` ${ends}: ${listed(running.map(cut), NAMES_ASKED)}.` : '';
+  return {
+    title: one ? 'Delete this conversation for good?' : `Delete ${sessions.length} conversations for good?`,
+    description: `${names} cannot be brought back.${commands}`,
+    cancel: one ? 'Keep it' : 'Keep them',
+  };
+}
+
+/** The words of a delete's dialog; `cancel` is the button that keeps the conversations. */
+export interface DeleteQuestion {
   title: string;
   description: string;
   cancel: string;
-} {
-  if (sessions.length === 1) {
-    return {
-      title: 'Delete this conversation for good?',
-      description: `“${sessionName(sessions[0])}” cannot be brought back.`,
-      cancel: 'Keep it',
-    };
-  }
-  const names = sessions.slice(0, NAMES_ASKED).map(quoted);
-  const more = sessions.length - names.length;
-  const last = more > 0 ? `${more} more` : names.pop();
-  return {
-    title: `Delete ${sessions.length} conversations for good?`,
-    description: `${names.join(', ')} and ${last} cannot be brought back.`,
-    cancel: 'Keep them',
-  };
 }

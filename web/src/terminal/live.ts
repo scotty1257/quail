@@ -14,6 +14,9 @@ export interface Owned {
   readonly cwd: string;
   /** Whether the shell may end: the app asks the owner first while a command runs in it (TerminalBridge.mayClose). */
   mayEnd(): Promise<boolean>;
+  /** What runs in the shell now (TerminalBridge.commands). */
+  commands(): Promise<string[]>;
+  readonly phase: Phase;
   /** Ends the shell and frees what draws it; a second call does nothing. */
   end(): void;
 }
@@ -21,6 +24,8 @@ export interface Owned {
 export interface TerminalRegistry<T extends Owned> {
   /** The owner's terminal, if it has one. */
   get(owner: string): T | undefined;
+  /** Everyone who has a terminal, in the order they opened it. */
+  owners(): string[];
   /**
    * The owner's terminal: the one it has, or a new one from `make`. One it has stays though its page works in another
    * folder by now: a command may be running in it, and its pane names the folder it is in.
@@ -44,6 +49,7 @@ export function terminalRegistry<T extends Owned>(): TerminalRegistry<T> {
   };
   return {
     get: (owner) => byOwner.get(owner),
+    owners: () => [...byOwner.keys()],
     acquire(owner, make) {
       const had = byOwner.get(owner);
       if (had) return had;
@@ -85,6 +91,30 @@ export interface LiveTerminal extends Owned {
 
 /** The window's terminals, by owner: a conversation's session id, or HOME_TERMINAL. */
 export const liveTerminals = terminalRegistry<LiveTerminal>();
+
+/**
+ * What still runs in these owners' terminals, for the question about deleting the conversations, which ends it. A
+ * terminal that can't be asked counts as running a command.
+ */
+export async function commandsRunningIn(
+  owners: string[],
+  registry: TerminalRegistry<Owned> = liveTerminals,
+): Promise<string[]> {
+  const found = owners.map(
+    (owner) =>
+      registry
+        .get(owner)
+        ?.commands()
+        .catch(() => ['a command']) ?? [],
+  );
+  return (await Promise.all(found)).flat();
+}
+
+/** Who else in the window has a shell, shown or not, for the owner whose own could not start because of them. */
+export function shellsElsewhere(owner: string, registry: TerminalRegistry<Owned> = liveTerminals): string[] {
+  const hasShell = (other: string) => ['starting', 'running'].includes(registry.get(other)?.phase.kind ?? '');
+  return registry.owners().filter((other) => other !== owner && hasShell(other));
+}
 
 /** The terminals the app is asking the owner about, so a second press of Close asks nothing more. */
 const asking = new Set<Owned>();

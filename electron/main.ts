@@ -273,6 +273,8 @@ let lastFocusedId: number | undefined;
 
 let quitting = false;
 const quitQuestion = new PendingQuestion();
+/** Each window's question about ending what runs in its terminals: Close and Reload never ask at the same time. */
+const endQuestions = new WeakMap<BrowserWindow, PendingQuestion>();
 let quitBySignal = false;
 let lastSignalAt: number | undefined;
 let engineClosed = false;
@@ -536,7 +538,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   });
   const contents = win.webContents;
   const id = contents.id;
-  const closing = new PendingQuestion();
+  endQuestions.set(win, new PendingQuestion());
   // WebRTC is outside every page policy, the mockup frame's included: with no UDP that does not go through a proxy,
   // a mockup's script can't reach a STUN or TURN server to carry data out. Nothing in the app uses WebRTC.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
@@ -564,14 +566,10 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   win.on('close', (event) => {
     if (quitting || !terminals.hasBusyTerminal(id)) return;
     event.preventDefault();
-    if (closing.asking) return;
-    void closing
-      .ask(() => askToEnd(win, 'Close', closeQuestion('window')))
-      .then((yes) => {
-        if (!yes || win.isDestroyed()) return;
-        terminals.closeWindow(id);
-        win.close();
-      });
+    askThen(win, 'window', () => {
+      terminals.closeWindow(id);
+      win.close();
+    });
   });
   win.on('closed', () => {
     documents.closed(id);
@@ -583,6 +581,26 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   });
   void win.loadURL(`${APP_ORIGIN}${path}`);
   return win;
+}
+
+/** Asks whether what runs in the window's terminals may end, and does `go` on a yes. One question at a time. */
+function askThen(win: BrowserWindow, what: 'window' | 'reload', go: () => void): void {
+  const question = endQuestions.get(win);
+  if (!question || question.asking) return;
+  void question
+    .ask(() => askToEnd(win, what === 'reload' ? 'Reload' : 'Close', closeQuestion(what)))
+    .then((yes) => {
+      if (yes && !win.isDestroyed()) go();
+    });
+}
+
+/** View ▸ Reload in the focused window. The new page starts with no terminal, so it asks first while a command runs. */
+function reloadFocusedWindow(): void {
+  const win = BrowserWindow.getFocusedWindow();
+  if (!win) return;
+  const { webContents } = win;
+  if (terminals.hasBusyTerminal(webContents.id)) askThen(win, 'reload', () => webContents.reload());
+  else webContents.reload();
 }
 
 /** A window's size when it has none saved. */
@@ -783,6 +801,10 @@ function listenToPages(): void {
     const terminal = asTerminalId(id);
     if (!terminal || !terminals.isBusy(event.sender.id, terminal)) return true;
     return askToEnd(BrowserWindow.fromWebContents(event.sender), 'Close', closeQuestion('pane'));
+  });
+  answer(IPC.terminalCommands, (event, id) => {
+    const terminal = asTerminalId(id);
+    return terminal ? terminals.commands(event.sender.id, terminal) : [];
   });
   listen(IPC.glass, (event, width) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -1084,7 +1106,11 @@ function askToQuit(question: string): Promise<boolean> {
 }
 
 /** Asks, on `win` when there is one, whether to end what still runs: true for `button`, false for Cancel. */
-async function askToEnd(win: BrowserWindow | null, button: 'Quit' | 'Close', question: string): Promise<boolean> {
+async function askToEnd(
+  win: BrowserWindow | null,
+  button: 'Quit' | 'Close' | 'Reload',
+  question: string,
+): Promise<boolean> {
   const options: MessageBoxOptions = {
     type: 'warning',
     message: question,
@@ -1157,6 +1183,7 @@ function runMenuCommand(command: MenuCommand): void {
   else if (command === 'settings') showSettings();
   else if (command === 'openFolderDialog') void openFolderFromDialog();
   else if (command === 'openFileDialog') void openFileFromDialog();
+  else if (command === 'reload') reloadFocusedWindow();
   else if (command.kind === 'openFolder') openInFrontWindow(command);
   else if (command.kind === 'openConversation') showConversation(command.sessionId);
   else sendToFocusedWindow(command);

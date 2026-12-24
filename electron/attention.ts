@@ -23,8 +23,8 @@ export function engineStoppedNotice(stopped: EngineStopped): { title: string; bo
 }
 
 /**
- * What Quit asks while a turn runs in any conversation, shown or not, or a command runs in a built-in terminal (its
- * shell has something in the foreground, electron/terminal.ts); undefined when neither is so.
+ * What Quit asks while a turn runs in any conversation, shown or not, or a command runs in a built-in terminal, in the
+ * background or suspended too (readJobs, electron/terminal.ts); undefined when neither is so.
  */
 export function quitQuestion(c: AttentionCounts, terminalBusy = false): string | undefined {
   const turns = `${c.running} conversation${c.running === 1 ? '' : 's'}`;
@@ -35,9 +35,10 @@ export function quitQuestion(c: AttentionCounts, terminalBusy = false): string |
   return undefined;
 }
 
-/** What closing a terminal's pane, or a window, asks while a command runs in what would close. */
-export function closeQuestion(what: 'pane' | 'window'): string {
+/** What closing a terminal's pane or a window, or reloading a window, asks while a command runs that it would end. */
+export function closeQuestion(what: 'pane' | 'window' | 'reload'): string {
   const where = what === 'pane' ? 'in this terminal' : 'in a terminal in this window';
+  if (what === 'reload') return `A command is still running ${where}. Reload anyway? Reloading ends the command.`;
   return `A command is still running ${where}. Close it anyway? Closing it ends the command.`;
 }
 
@@ -82,9 +83,9 @@ export function signalStep(s: { sinceLastMs?: number; shuttingDown: boolean }): 
 }
 
 /**
- * A question asked one at a time: Quit's, or a window's about closing. `asking` is true while the dialog is up and
- * false again however it ends: a dialog that fails counts as Cancel, so quitStep can never be left waiting on a
- * question nobody can answer.
+ * A question asked one at a time: Quit's, or a window's about closing or reloading. `asking` is true while the dialog
+ * is up and false again however it ends: a dialog that fails counts as Cancel, so quitStep can never be left waiting on
+ * a question nobody can answer.
  */
 export class PendingQuestion {
   asking = false;

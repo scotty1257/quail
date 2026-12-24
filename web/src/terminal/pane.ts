@@ -4,6 +4,8 @@
  * shows the pane and never loads the module.
  */
 
+import { listed } from '../listed';
+
 /**
  * Where the emulator's module is served: its own esbuild entry (scripts/web-build.mjs), loaded by path when a pane
  * first opens, so app.js carries none of ghostty-web and quail web never fetches it.
@@ -148,6 +150,14 @@ export function portRendezvous(self: { source: unknown; origin: string; type: st
 
 /** What the pane says when `open` succeeded but the port never came. */
 export const PORT_NEVER_CAME = 'The terminal started but its window never connected. Close the pane and open it again.';
+
+/**
+ * What the pane says when the window has as many terminals as it may: the app's sentence, and where they are, since
+ * the others' panes are out of sight.
+ */
+export function windowFull(error: string, names: string[]): string {
+  return names.length === 0 ? error : `${error} They are in ${listed(names)}.`;
+}
 
 /** What the main process posts on a terminal's port: output as a string, or once, the shell's exit. */
 export type PortMessage = { output: string } | { exit: number } | undefined;

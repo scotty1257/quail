@@ -474,7 +474,15 @@ function Body({
         </Page>
       );
     default:
-      return <HomePage request={request} onStart={open} desktop={bridge} voice={voice} />;
+      return (
+        <HomePage
+          request={request}
+          onStart={open}
+          desktop={bridge}
+          voice={voice}
+          titleOf={(id) => conversations.get(id)?.status.title}
+        />
+      );
   }
 }
 

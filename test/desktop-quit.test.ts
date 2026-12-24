@@ -50,6 +50,8 @@ const fake = await vi.hoisted(async () => {
     unregisteredAll: false,
     /* app.focus({ steal: true }) calls. */
     stole: 0,
+    /* The menu bar as it was last set. */
+    menu: [] as any[],
   };
   const nativeTheme = { themeSource: 'system', shouldUseDarkColors: false };
   const powerMonitor = new EventEmitter();
@@ -69,6 +71,10 @@ const fake = await vi.hoisted(async () => {
     }
     setWindowOpenHandler() {}
     setWebRTCIPHandlingPolicy() {}
+    reloads = 0;
+    reload() {
+      this.reloads++;
+    }
   }
   class BrowserWindow extends EventEmitter {
     webContents = new Contents();
@@ -176,7 +182,7 @@ const fake = await vi.hoisted(async () => {
       on: (c: string, fn: any) => listeners.set(c, fn),
       handle: (c: string, fn: any) => listeners.set(c, fn),
     },
-    Menu: { setApplicationMenu() {}, buildFromTemplate: (t: any[]) => t },
+    Menu: { setApplicationMenu: (menu: any[]) => (state.menu = menu), buildFromTemplate: (t: any[]) => t },
     MessageChannelMain: class {
       port1 = { close() {} };
       port2 = { close() {} };
@@ -383,6 +389,47 @@ describe('closing a window or a pane whose terminal runs a command', () => {
     await quit();
     expect(fake.state.questions).toEqual(['A command is still running in a terminal. Quit anyway? Quitting ends it.']);
     expect(fake.state.exited).toBe(true);
+  });
+
+  /* View ▸ Reload with this window in front. */
+  const pressReload = (win: any) => {
+    fake.state.focused = win;
+    const view = fake.state.menu.find((m: any) => m.label === 'View');
+    view.submenu.find((item: any) => item.label === 'Reload').click();
+  };
+
+  it('asks before View ▸ Reload, which would end every shell in the window', async () => {
+    const { home, ended } = await withTerminal();
+    fake.state.quit = 1;
+    pressReload(home);
+    // Neither pressing it again nor closing the window asks a second question over the first.
+    pressReload(home);
+    home.close();
+    await settle();
+    expect(fake.state.questions).toEqual([closeQuestion('reload')]);
+    expect([home.webContents.reloads, ended, fake.windows]).toEqual([0, [], [home]]);
+    fake.state.quit = 0;
+    pressReload(home);
+    await settle();
+    expect(fake.state.questions).toHaveLength(2);
+    expect(home.webContents.reloads).toBe(1);
+  });
+
+  it('reloads at once when no command runs in the window', async () => {
+    const { home, busy } = await withTerminal();
+    busy.now = false;
+    pressReload(home);
+    expect(home.webContents.reloads).toBe(1);
+    expect(fake.state.questions).toEqual([]);
+  });
+
+  it('tells a page what runs in its terminal, for the question about deleting the conversation', async () => {
+    const { home } = await withTerminal();
+    const { TerminalManager } = await import('../electron/terminal');
+    const commands = vi.spyOn(TerminalManager.prototype, 'commands').mockReturnValue(['npm run dev']);
+    expect(await fromPage(home, IPC.terminalCommands, 't1')).toEqual(['npm run dev']);
+    expect(commands).toHaveBeenCalledWith(home.webContents.id, 't1');
+    expect(await fromPage(home, IPC.terminalCommands, 'nonsense')).toEqual([]);
   });
 
   it('answers a page whether its terminal may close: at once when idle, else as the owner says', async () => {

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { accessSync, chmodSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
@@ -152,25 +152,63 @@ export function foregroundIsBusy(foreground: string, shell: string): boolean {
   return basename(foreground).replace(/^-/, '') !== basename(shell);
 }
 
+/** What a question says runs in a terminal when nobody can say what. */
+const UNKNOWN_COMMAND = 'a command';
+
 /**
- * The foreground process group of the tty a shell runs on, and the shell's own group, read with `ps`; undefined when
- * either can't be read (a process that is gone, a fake pty in a test). A script run by the shell's own interpreter
- * has the shell's name, so the name alone can't tell it from an idle prompt; only the groups can.
+ * The jobs of each shell, by the shell's pid, as command lines: what it runs in the foreground, in the background (`&`)
+ * and suspended (⌃Z). A job is a child of the shell on its own tty and in another process group: a prompt theme's
+ * helper shares the shell's group or has a tty of its own, and a command detached for good (`(server &)`) is no longer
+ * the shell's child and goes on after a close. A shell that is gone has no entry. Undefined when `ps` failed.
  */
-export function readProcessGroups(shellPid: number): { foreground: number; shell: number } | undefined {
-  try {
-    const out = execFileSync('ps', ['-o', 'tpgid=,pgid=', '-p', String(shellPid)], {
-      encoding: 'utf8',
-      timeout: 1000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    const [foreground, shell] = out.trim().split(/\s+/).map(Number);
-    return Number.isInteger(foreground) && Number.isInteger(shell) && foreground > 0 && shell > 0
-      ? { foreground, shell }
-      : undefined;
-  } catch {
-    return undefined;
-  }
+export function readJobs(shellPids: number[]): Map<number, string[]> | undefined {
+  const shells = ps('-p', shellPids.join(','));
+  if (!shells) return undefined;
+  if (shells.length === 0) return new Map();
+  const onTheirTtys = ps('-t', shells.map((s) => s.tty).join(','));
+  if (!onTheirTtys) return undefined;
+  return new Map(
+    shells.map((shell) => {
+      const pipelines = new Map<number, string[]>();
+      for (const p of onTheirTtys) {
+        const job = p.parent === shell.pid && p.group !== shell.group && p.tty === shell.tty && !p.ended;
+        if (job) pipelines.set(p.group, [...(pipelines.get(p.group) ?? []), p.command]);
+      }
+      return [shell.pid, [...pipelines.values()].map((commands) => commands.join(' | '))];
+    }),
+  );
+}
+
+interface ProcessRow {
+  pid: number;
+  parent: number;
+  group: number;
+  tty: string;
+  /** Exited, and only waiting for its parent to notice. */
+  ended: boolean;
+  /** The command line, without the folder of its program. */
+  command: string;
+}
+
+/**
+ * The processes with these pids (`-p`) or on these ttys (`-t`), or undefined when `ps` failed. It exits with 1 when there
+ * are none.
+ */
+function ps(by: '-p' | '-t', these: string): ProcessRow[] | undefined {
+  const columns = 'pid=,ppid=,pgid=,tty=,stat=,command=';
+  const { status, stdout, error } = spawnSync('ps', ['-ww', '-o', columns, by, these], {
+    encoding: 'utf8',
+    timeout: 2000,
+  });
+  if (error || (status !== 0 && status !== 1)) return undefined;
+  return [...stdout.matchAll(/^ *(\d+) +(\d+) +(\d+) +(\S+) +(\S+) +(.*\S)/gm)].map((m) => ({
+    pid: Number(m[1]),
+    parent: Number(m[2]),
+    group: Number(m[3]),
+    tty: m[4],
+    ended: m[5].startsWith('Z'),
+    command: m[6].replace(/^\/\S*\//, ''),
+  }));
 }
 
 /**
@@ -323,8 +361,8 @@ export class TerminalManager {
       spawn: () => SpawnPty | string;
       /** The login shell's environment, read at launch. */
       env: () => Record<string, string>;
-      /** The shell's and the tty's foreground process groups (readProcessGroups); a test may fake it. */
-      processGroups?: (shellPid: number) => { foreground: number; shell: number } | undefined;
+      /** What each shell runs (readJobs); a test may fake it. */
+      jobs?: (shellPids: number[]) => Map<number, string[]> | undefined;
       /** KILL_AFTER_MS, shorter in tests. */
       killAfterMs?: number;
     },
@@ -354,6 +392,7 @@ export class TerminalManager {
       return {
         ok: false,
         error: `This window already has ${MAX_TERMINALS_PER_WINDOW} terminals open. Close one to open another.`,
+        full: true,
       };
     const spawn = this.o.spawn();
     if (typeof spawn === 'string') return { ok: false, error: spawn };
@@ -448,15 +487,19 @@ export class TerminalManager {
 
   /** Whether a terminal, of any window or of one, is running a command: Quit's question, and closing a window's. */
   hasBusyTerminal(windowId?: number): boolean {
-    for (const terminal of this.terminals.values())
-      if ((windowId === undefined || terminal.windowId === windowId) && this.runsCommand(terminal)) return true;
-    return false;
+    const asked = [...this.terminals.values()].filter((t) => windowId === undefined || t.windowId === windowId);
+    return this.commandsIn(asked).length > 0;
   }
 
   /** Whether one of the window's terminals is running a command. False for an id it doesn't own. */
   isBusy(windowId: number, id: string): boolean {
+    return this.commands(windowId, id).length > 0;
+  }
+
+  /** What one of the window's terminals is running, for a question that names it. Nothing for an id it doesn't own. */
+  commands(windowId: number, id: string): string[] {
     const terminal = this.owned(windowId, id);
-    return terminal !== undefined && this.runsCommand(terminal);
+    return terminal ? this.commandsIn([terminal]) : [];
   }
 
   /** How many of the window's shells are still running; one that exited is forgotten as soon as it says so. */
@@ -466,20 +509,21 @@ export class TerminalManager {
     return n;
   }
 
-  /** Whether the shell is running something: its foreground process or process group isn't the shell's own. */
-  private runsCommand(terminal: Terminal): boolean {
-    if (terminal.exited) return false;
-    let foreground: string;
-    try {
-      foreground = terminal.pty.process;
-    } catch {
-      return false;
-    }
-    if (foregroundIsBusy(foreground, terminal.shell)) return true;
-    // The name says idle, but a script run by the shell's own interpreter has that name too: a foreground group
-    // other than the shell's own is a running job.
-    const groups = (this.o.processGroups ?? readProcessGroups)(terminal.pty.pid);
-    return groups !== undefined && groups.foreground !== groups.shell;
+  /**
+   * What the shells of these terminals run: their jobs, or the program that took a shell's place (`exec vim`), which
+   * is no job. A shell nobody can say anything about counts as running a command, so the owner is asked.
+   */
+  private commandsIn(terminals: Terminal[]): string[] {
+    const running = terminals.filter((t) => !t.exited);
+    if (running.length === 0) return [];
+    const jobs = (this.o.jobs ?? readJobs)(running.map((t) => t.pty.pid));
+    return running.flatMap((t) => {
+      const found = jobs?.get(t.pty.pid) ?? [];
+      if (found.length > 0) return found;
+      const foreground = foregroundOf(t.pty);
+      if (foregroundIsBusy(foreground, t.shell)) return [basename(foreground)];
+      return jobs ? [] : [UNKNOWN_COMMAND];
+    });
   }
 
   private owned(windowId: number, id: string): Terminal | undefined {
@@ -511,6 +555,15 @@ export class TerminalManager {
       if (!exited()) killNow(pty);
     }, this.o.killAfterMs ?? KILL_AFTER_MS);
     timer.unref?.();
+  }
+}
+
+/** The name of the tty's foreground process, or nothing when the pty can't say any more. */
+function foregroundOf(pty: PtyProcess): string {
+  try {
+    return pty.process;
+  } catch {
+    return '';
   }
 }
 

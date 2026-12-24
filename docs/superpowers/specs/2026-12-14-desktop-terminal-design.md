@@ -21,7 +21,7 @@ from `quail://app`. It is pre-1.0: pin the exact version and keep it behind one 
 pane (web/src/views/Terminal.tsx)                 main process (electron/terminal.ts)
   ghostty-web Terminal  ── keys ──▶ MessagePort ──▶ node-pty (login $SHELL, cwd = conversation folder)
                         ◀─ output ─  MessagePort ◀──
-  bridge: terminal.open / resize / mayClose / close  ── ipcRenderer.invoke ──▶ checks sender + cwd
+  bridge: terminal.open / resize / commands / mayClose / close  ── ipcRenderer.invoke ──▶ checks sender + cwd
 ```
 
 - **Shell:** `node-pty@1.1.0` (Node-API prebuilds for darwin-arm64; no Electron rebuild) in the main process. A login
@@ -33,12 +33,13 @@ pane (web/src/views/Terminal.tsx)                 main process (electron/termina
   input goes page → main as strings. Resize and close are bridge calls.
 - **Who may open one, and where:** main checks the sender is one of the app's windows on `quail://app`, and that the
   cwd is an absolute, existing directory the window reported (`opened` or `state.cwd`). Anything else is refused with
-  a sentence (fail closed). At most 8 terminals per window.
+  a sentence (fail closed). At most 8 terminals per window; the refusal names the conversations they are in.
 - **Lifetime:** the pty dies when its pane is closed, its conversation is deleted, its window closes or reloads, or the
   app quits. Going to another page keeps it: the page holds the shell, its port and its scrollback until its owner (home
-  or the conversation) shows again. Closing the pane, closing the window and quitting ask first when a terminal's shell
-  has a child process running (the foreground job isn't the shell); Quit's question stands alongside the running-turn
-  one. The shell exiting shows "[Process exited with code N]" and a Restart button.
+  or the conversation) shows again. Closing the pane, closing or reloading the window and quitting ask first while a
+  shell has a job (in the foreground, in the background or suspended), or when `ps` can't say; Quit's question stands
+  alongside the running-turn one, and the question about deleting a conversation names the commands it would end. The
+  shell exiting shows "[Process exited with code N]" and a Restart button.
 - **The pane:** one terminal per conversation view, beside the transcript like the 3D viewer (below it when the
   window is narrow). View ▸ Terminal (⌃`) toggles it; it remembers being open per conversation for the window's life.
   Covey colours for both themes, the app's monospace font, fit-to-pane on resize, ⌘C copies a selection, ⌘V pastes,

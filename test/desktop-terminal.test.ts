@@ -251,8 +251,8 @@ class FakePty implements PtyProcess {
   }
 }
 
-/** What the fake manager's process-group lookup answers; undefined means `ps` could not say. */
-let groups: { foreground: number; shell: number } | undefined;
+/** The jobs the fake manager finds in every shell; undefined means `ps` could not say. */
+let jobs: string[] | undefined;
 
 function fakeManager(env: Record<string, string> = { SHELL: '/bin/zsh', PATH: '/usr/bin' }, killAfterMs = 20) {
   const ptys: FakePty[] = [];
@@ -263,8 +263,13 @@ function fakeManager(env: Record<string, string> = { SHELL: '/bin/zsh', PATH: '/
     ptys.push(pty);
     return pty;
   };
-  groups = undefined;
-  const manager = new TerminalManager({ spawn: () => spawn, env: () => env, killAfterMs, processGroups: () => groups });
+  jobs = [];
+  const manager = new TerminalManager({
+    spawn: () => spawn,
+    env: () => env,
+    killAfterMs,
+    jobs: (pids) => jobs && new Map(pids.map((pid) => [pid, jobs ?? []])),
+  });
   const pages = new Map<string, TerminalPort>();
   const connect = (id: string) => {
     const pair = portPair();
@@ -335,6 +340,7 @@ describe('TerminalManager', () => {
     expect(manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect)).toEqual({
       ok: false,
       error: 'This window already has 8 terminals open. Close one to open another.',
+      full: true,
     });
     expect(manager.open(2, { cwd: root, cols: 80, rows: 24 }, [root], connect).ok).toBe(true);
     // A shell that exited no longer counts.
@@ -447,15 +453,25 @@ describe('TerminalManager', () => {
     expect(manager.running(1)).toBe(0);
   });
 
-  it('is busy when a script run by the shell is in the foreground, whatever the process is named', () => {
+  it('is busy while the shell has a job, whatever the process in front is named', () => {
     const root = temp();
     const { manager, connect } = fakeManager();
     manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
-    expect(manager.hasBusyTerminal()).toBe(false);
-    groups = { foreground: 900, shell: 100 };
+    expect([manager.hasBusyTerminal(), manager.commands(1, 't1')]).toEqual([false, []]);
+    jobs = ['npm run dev', 'vim notes.md'];
+    expect([manager.hasBusyTerminal(), manager.commands(1, 't1')]).toEqual([true, ['npm run dev', 'vim notes.md']]);
+    // Another window's terminal is none of this window's business.
+    expect(manager.commands(2, 't1')).toEqual([]);
+  });
+
+  it('counts a shell as busy when nobody can say what runs in it', () => {
+    const root = temp();
+    const { manager, connect } = fakeManager();
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    jobs = undefined;
     expect(manager.hasBusyTerminal()).toBe(true);
-    groups = { foreground: 100, shell: 100 };
-    expect(manager.hasBusyTerminal()).toBe(false);
+    expect(manager.isBusy(1, 't1')).toBe(true);
+    expect(manager.commands(1, 't1')).toEqual(['a command']);
   });
 
   it('is busy only while a shell runs something in its foreground', () => {
@@ -614,6 +630,48 @@ describe.skipIf(ptyMissing !== undefined)(`a real pty${ptyMissing ? ` (skipped: 
     manager.closeAll();
     expect(manager.hasBusyTerminal()).toBe(false);
   });
+
+  it.runIf(process.platform === 'darwin')(
+    'names what runs in the background and what is suspended',
+    async () => {
+      const root = temp();
+      const manager = new TerminalManager({
+        spawn: () => spawn,
+        env: () => ({ SHELL: '/bin/zsh', PATH: '/usr/bin:/bin', HOME: root, ZDOTDIR: root }),
+      });
+      let output = '';
+      let type: (data: unknown) => void = () => {};
+      const opened = manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], () => ({
+        post: (m) => {
+          if (typeof m === 'string') output += m;
+        },
+        onMessage: (fn) => {
+          type = fn;
+        },
+        onClose: () => {},
+        close: () => {},
+      }));
+      if (!opened.ok) throw new Error(opened.error);
+      const running = () => manager.commands(1, opened.id).sort();
+      try {
+        type('echo ready-$((1+1))\r');
+        await until(() => output.includes('ready-2'));
+        await until(() => running().length === 0);
+        expect(manager.isBusy(1, opened.id)).toBe(false);
+        type('/bin/sleep 41 | /bin/cat &\r');
+        await until(() => running().length === 1);
+        type('sleep 42\r');
+        await until(() => running().length === 2);
+        type('\x1a');
+        await until(() => output.includes('suspended'));
+        expect(running()).toEqual(['sleep 41 | cat', 'sleep 42']);
+        expect(manager.isBusy(1, opened.id)).toBe(true);
+      } finally {
+        manager.closeAll();
+      }
+    },
+    30_000,
+  );
 
   it('kills a shell that ignores SIGHUP once its pane closes', async () => {
     const root = temp();

@@ -500,6 +500,19 @@ describe('deleting', () => {
     });
   });
 
+  it('names the commands a delete would end', () => {
+    const one = row('a', { title: 'Fix the parser' });
+    expect(confirmText([one], ['npm run dev']).description).toBe(
+      '“Fix the parser” cannot be brought back. Deleting it also ends what runs in its terminal: npm run dev.',
+    );
+    const many = ['npm run dev', 'vim notes.md', 'sleep 300', 'tail -f log', 'top'];
+    expect(confirmText([one, row('b', { title: 'Lisbon' })], many).description).toBe(
+      '“Fix the parser” and “Lisbon” cannot be brought back. Deleting them also ends what runs in their terminals: npm run dev, vim notes.md, sleep 300 and 2 more.',
+    );
+    const long = `node ${'x'.repeat(80)}`;
+    expect(confirmText([one], [long]).description).toContain(`terminal: ${long.slice(0, 39)}….`);
+  });
+
   it('asks once, naming the conversation, or the first three and how many more', () => {
     expect(confirmText([row('a', { title: 'Fix the parser' })])).toEqual({
       title: 'Delete this conversation for good?',

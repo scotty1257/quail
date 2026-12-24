@@ -28,7 +28,6 @@ import { ChatBubble, ChatPlusIn, EditPencil, Eye, MoreHoriz, Pin, PinSlash, Sear
 import { type SavedStore, savedRows, useSaved } from '../saved';
 import {
   allModes,
-  confirmText,
   conversationPool,
   countLine,
   type DeleteOutcome,
@@ -77,6 +76,7 @@ import {
   writeGroupBy,
 } from '../sessions';
 import { browserStorage } from '../theme';
+import { useDeleteQuestion } from './deleteQuestion';
 import { NothingYet } from './Nest';
 import {
   Dismiss,
@@ -938,7 +938,7 @@ export function SessionsPage({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   // The row whose checkbox was touched last: where a Shift-click's range starts.
   const anchor = useRef<string>(undefined);
-  const [asking, setAsking] = useState<ShownSession[]>();
+  const { asking, question, ask, close: stopAsking } = useDeleteQuestion<ShownSession>();
   const [deleting, setDeleting] = useState<{ done: number; total: number }>();
   // One delete at a time: a second press while one runs does nothing (guardPending).
   const [, runDelete] = usePending();
@@ -1028,7 +1028,7 @@ export function SessionsPage({
     setSelected(toggleSelected(selection, order, id, { checked, range, anchor: anchor.current }));
     anchor.current = id;
   }, []);
-  const askToDelete = useCallback((session: ShownSession) => setAsking([session]), []);
+  const askToDelete = useCallback((session: ShownSession) => void ask([session]), [ask]);
 
   // Preview's panel takes the focus as it opens, so its keys and its close button are where the keyboard is.
   const previewOpen = inspecting !== undefined;
@@ -1095,7 +1095,7 @@ export function SessionsPage({
   );
 
   const remove = async (rows: ShownSession[]) => {
-    setAsking(undefined);
+    stopAsking();
     const outcome = await runDelete(async () => {
       setError(undefined);
       setDone(undefined);
@@ -1118,10 +1118,6 @@ export function SessionsPage({
     setInspecting((open) => (open && gone.has(open.id) ? undefined : open));
   };
 
-  // The question stays worded while its dialog closes, after `asking` is cleared.
-  const asked = useRef<ReturnType<typeof confirmText>>(undefined);
-  if (asking) asked.current = confirmText(asking);
-  const confirm = asked.current;
   const state = pageState(loadedRows);
   const rows = loadedRows ?? [];
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
@@ -1168,7 +1164,7 @@ export function SessionsPage({
               deleting={deleting}
               narrow={isMobile}
               onSelectAll={(checked) => setSelected(checked ? new Set(order) : new Set())}
-              onDelete={() => setAsking(shown.filter((s) => selection.has(s.id)))}
+              onDelete={() => void ask(shown.filter((s) => selection.has(s.id)))}
             />
             <SessionList
               groups={groups}
@@ -1198,11 +1194,11 @@ export function SessionsPage({
         <AlertDialog
           isOpen={asking !== undefined}
           onOpenChange={(isOpen) => {
-            if (!isOpen) setAsking(undefined);
+            if (!isOpen) stopAsking();
           }}
-          title={confirm?.title ?? ''}
-          description={confirm?.description ?? ''}
-          cancelLabel={confirm?.cancel}
+          title={question?.title ?? ''}
+          description={question?.description ?? ''}
+          cancelLabel={question?.cancel}
           actionLabel="Delete"
           actionVariant="destructive"
           isActionLoading={deleting !== undefined}

@@ -12,8 +12,15 @@ import {
   setHomeFolder,
   whenReported,
 } from '../web/src/terminal/home';
-import { closeTerminal, type Owned, terminalRegistry, toggleTerminal } from '../web/src/terminal/live';
-import { setTerminalOpen, terminalOpen } from '../web/src/terminal/pane';
+import {
+  closeTerminal,
+  commandsRunningIn,
+  type Owned,
+  shellsElsewhere,
+  terminalRegistry,
+  toggleTerminal,
+} from '../web/src/terminal/live';
+import { setTerminalOpen, terminalOpen, windowFull } from '../web/src/terminal/pane';
 import { HomePage, startConversation } from '../web/src/views/Home';
 
 /** A terminal that only records whether it was ended. */
@@ -21,7 +28,9 @@ function fake(cwd: string): Owned & { ended: boolean } {
   const t = {
     cwd,
     ended: false,
+    phase: { kind: 'running' as const },
     mayEnd: async () => true,
+    commands: async () => [],
     end() {
       t.ended = true;
     },
@@ -221,6 +230,43 @@ describe('closing a terminal (the X, the toolbar button, View ▸ Terminal)', ()
   });
 });
 
+describe('what a page knows of its terminals', () => {
+  const running = (commands: () => Promise<string[]>) => Object.assign(fake('/w'), { commands });
+
+  it('names every command that runs in the conversations about to be deleted, and in no other', async () => {
+    const r = terminalRegistry<Owned>();
+    r.acquire('a', () => running(async () => ['npm run dev']));
+    r.acquire('b', () => running(async () => []));
+    r.acquire('c', () => running(async () => ['vim notes.md', 'sleep 9']));
+    r.acquire('d', () => running(async () => ['top']));
+    expect(await commandsRunningIn(['a', 'b', 'c', 'none'], r)).toEqual(['npm run dev', 'vim notes.md', 'sleep 9']);
+  });
+
+  it('says a command runs when the app could not be asked', async () => {
+    const r = terminalRegistry<Owned>();
+    r.acquire('a', () => running(() => Promise.reject(new Error('no answer'))));
+    expect(await commandsRunningIn(['a'], r)).toEqual(['a command']);
+  });
+
+  it('lists whose shells run, but not the one asking or a shell that ended', () => {
+    const r = terminalRegistry<Owned>();
+    r.acquire(HOME_TERMINAL, () => fake('/w'));
+    r.acquire('a', () => fake('/w'));
+    r.acquire('ended', () => Object.assign(fake('/w'), { phase: { kind: 'exited', code: 0 } }));
+    r.acquire('asking', () => Object.assign(fake('/w'), { phase: { kind: 'starting' } }));
+    expect(shellsElsewhere('asking', r)).toEqual([HOME_TERMINAL, 'a']);
+  });
+
+  it('says where the shells are when the window has as many as it may', () => {
+    const error = 'This window already has 8 terminals open. Close one to open another.';
+    expect(windowFull(error, ['“Fix the parser”', '“Lisbon”', 'Home'])).toBe(
+      `${error} They are in “Fix the parser”, “Lisbon” and Home.`,
+    );
+    expect(windowFull(error, ['Home'])).toBe(`${error} They are in Home.`);
+    expect(windowFull(error, [])).toBe(error);
+  });
+});
+
 describe('the folder a window reports, which the app lets a terminal open in', () => {
   it("is the conversation's on a conversation, home's on home, and none elsewhere", () => {
     expect(windowCwd('conversation', '/c', '/h')).toBe('/c');
@@ -264,6 +310,7 @@ describe('the home page and the terminal', () => {
     resize: () => {},
     close: () => {},
     mayClose: async () => true,
+    commands: async () => [],
   };
   const bridge = (o: Partial<DesktopBridge> = {}) =>
     ({ onCommand: (_fn: (c: DesktopCommand) => void) => () => {}, ...o }) as DesktopBridge;

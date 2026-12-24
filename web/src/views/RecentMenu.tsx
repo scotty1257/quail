@@ -1,8 +1,9 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import type { RecentItem } from '../recent';
 import type { SavedStore } from '../saved';
-import { confirmText, type DeleteOutcome } from '../sessions';
+import type { DeleteOutcome } from '../sessions';
+import { useDeleteQuestion } from './deleteQuestion';
 import type { Request } from './page';
 import { SessionInspect } from './Sessions';
 import type { RecentMenu } from './Shell';
@@ -30,27 +31,23 @@ export function useRecentMenu({
   request: Request;
   onError: (message: string | undefined) => void;
 }): { menu: RecentMenu; dialogs: ReactNode } {
-  const [asking, setAsking] = useState<RecentItem>();
+  const { asking, question, ask, close } = useDeleteQuestion<RecentItem>();
   const [deleting, setDeleting] = useState(false);
   const [previewing, setPreviewing] = useState<RecentItem>();
-  // The question stays worded while its dialog closes, after `asking` is cleared.
-  const asked = useRef<ReturnType<typeof confirmText>>(undefined);
-  if (asking) asked.current = confirmText([asking]);
-  const confirm = asked.current;
 
   const menu = useMemo<RecentMenu>(
     () => ({
       rename: (id, title) => saved.rename(id, title),
       pin: (id, pinned) => void saved.pin(id, pinned).catch((e: Error) => onError(e.message)),
-      remove: setAsking,
+      remove: (item) => void ask([item]),
       preview: setPreviewing,
       deleting,
     }),
-    [saved, onError, deleting],
+    [saved, onError, deleting, ask],
   );
 
   const remove = async (item: RecentItem) => {
-    setAsking(undefined);
+    close();
     setDeleting(true);
     onError(undefined);
     try {
@@ -68,16 +65,16 @@ export function useRecentMenu({
       <AlertDialog
         isOpen={asking !== undefined}
         onOpenChange={(isOpen) => {
-          if (!isOpen) setAsking(undefined);
+          if (!isOpen) close();
         }}
-        title={confirm?.title ?? ''}
-        description={confirm?.description ?? ''}
-        cancelLabel={confirm?.cancel}
+        title={question?.title ?? ''}
+        description={question?.description ?? ''}
+        cancelLabel={question?.cancel}
         actionLabel="Delete"
         actionVariant="destructive"
         isActionLoading={deleting}
         onAction={() => {
-          if (asking) void remove(asking);
+          if (asking) void remove(asking[0]);
         }}
       />
       <SessionInspect request={request} session={previewing} onClose={() => setPreviewing(undefined)} />

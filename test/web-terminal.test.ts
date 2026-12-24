@@ -331,6 +331,7 @@ describe('the conversation page and the terminal', () => {
     resize: () => {},
     close: () => {},
     mayClose: async () => true,
+    commands: async () => [],
   };
   const bridge = (o: Partial<DesktopBridge> = {}) =>
     ({ onCommand: (_fn: (c: DesktopCommand) => void) => () => {}, ...o }) as DesktopBridge;

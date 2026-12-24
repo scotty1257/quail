@@ -52,6 +52,7 @@ const bridge: DesktopBridge = {
     resize: (id, cols, rows) => ipcRenderer.send(IPC.terminalResize, id, cols, rows),
     close: (id) => ipcRenderer.send(IPC.terminalClose, id),
     mayClose: async (id) => (await ipcRenderer.invoke(IPC.terminalMayClose, id)) === true,
+    commands: (id) => ipcRenderer.invoke(IPC.terminalCommands, id) as Promise<string[]>,
   },
   // A sandboxed preload still has the process's arguments, where the main process put this window's (titleBarFor).
   titleBarHidden: process.argv.includes(HIDDEN_TITLE_BAR_ARG),

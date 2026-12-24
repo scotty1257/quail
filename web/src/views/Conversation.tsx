@@ -661,6 +661,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           owner={sessionId}
           draftFor={sessionId}
           onClosed={() => corner.current.terminal?.focus()}
+          titleOf={(id) => conversations.get(id)?.status.title}
         />
       )
     );

@@ -6,9 +6,11 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { TERMINAL_PORT_MESSAGE, type TerminalBridge } from '../desktop';
 import { setDraft } from '../draft';
 import { Attachment, Refresh, Terminal as TerminalIcon, Xmark } from '../icons';
+import { quoted } from '../sessions';
 import { attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
-import { closeTerminal, type LiveTerminal, liveTerminals, type Phase } from '../terminal/live';
+import { HOME_TERMINAL } from '../terminal/home';
+import { closeTerminal, type LiveTerminal, liveTerminals, type Phase, shellsElsewhere } from '../terminal/live';
 import {
   coalescedResize,
   exitLine,
@@ -18,6 +20,7 @@ import {
   TERMINAL_MODULE,
   terminalKeyAction,
   terminalOpen,
+  windowFull,
 } from '../terminal/pane';
 import { TERMINAL_FONT, TERMINAL_FONT_SIZE, type TerminalColors, terminalColors } from '../terminal/theme';
 import { useTheme } from '../theme';
@@ -39,20 +42,21 @@ function codeFont(el: Element): string {
 /**
  * Starts a shell in `cwd` and the emulator that draws it, in an element of its own that the pane showing it puts in
  * its box (liveTerminals keeps it, so it can move from home's pane to a conversation's). `before` holds the shell
- * back until the app will let it open there. The element must be in the page before the first await is over, which
+ * back until the app will let it open there; `others` names where the window's other shells are. The element must be in the page before the first await is over, which
  * the pane sees to by placing it straight away.
  */
 function startTerminal(
   terminal: TerminalBridge,
   cwd: string,
   colors: () => TerminalColors,
+  others: () => string[],
   before?: (cwd: string) => Promise<void>,
 ): LiveTerminal {
   const element = document.createElement('div');
   element.className = 'terminal-screen';
   let gone = false;
   let emulator: Emulator | undefined;
-  let mayEnd = () => Promise.resolve(true);
+  let id: string | undefined;
   const undo: (() => void)[] = [];
   const watchers = new Set<(phase: Phase) => void>();
   const live: LiveTerminal = {
@@ -61,7 +65,8 @@ function startTerminal(
     phase: { kind: 'starting' },
     onAttach: () => {},
     emulator: () => emulator,
-    mayEnd: () => mayEnd(),
+    mayEnd: async () => id === undefined || terminal.mayClose(id),
+    commands: async () => (id === undefined ? [] : terminal.commands(id)),
     watch(fn) {
       watchers.add(fn);
       fn(live.phase);
@@ -108,9 +113,10 @@ function startTerminal(
       if (opened.ok) terminal.close(opened.id);
       return;
     }
-    if (!opened.ok) return setPhase({ kind: 'failed', error: opened.error });
+    if (!opened.ok)
+      return setPhase({ kind: 'failed', error: opened.full ? windowFull(opened.error, others()) : opened.error });
     undo.push(() => terminal.close(opened.id));
-    mayEnd = () => terminal.mayClose(opened.id);
+    id = opened.id;
     const port = await rendezvous.portFor(opened.id);
     if (gone) return port?.close();
     if (!port) {
@@ -168,6 +174,7 @@ export function TerminalPane({
   draftFor,
   before,
   onClosed,
+  titleOf,
 }: {
   terminal: TerminalBridge;
   /** The folder the shell starts in. */
@@ -180,6 +187,8 @@ export function TerminalPane({
   before?: (cwd: string) => Promise<void>;
   /** Called once the pane's Close button has closed it, not when the owner keeps a running command. */
   onClosed?: () => void;
+  /** A conversation's title as the window knows it, to say where the other terminals are when there are too many. */
+  titleOf: (sessionId: string) => string | null | undefined;
 }): ReactNode {
   const host = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<LiveTerminal>();
@@ -193,6 +202,8 @@ export function TerminalPane({
   cwdNow.current = cwd;
   const beforeNow = useRef(before);
   beforeNow.current = before;
+  const titleNow = useRef(titleOf);
+  titleNow.current = titleOf;
   const where = live?.cwd ?? cwd;
 
   const attach = useCallback(() => {
@@ -210,7 +221,12 @@ export function TerminalPane({
     const el = host.current;
     if (!el) return;
     const colors = () => terminalColors(themeNow.current);
-    const t = liveTerminals.acquire(owner, () => startTerminal(terminal, cwdNow.current, colors, beforeNow.current));
+    const nameOf = (other: string) =>
+      other === HOME_TERMINAL ? 'Home' : quoted({ title: titleNow.current(other) ?? null });
+    const others = () => shellsElsewhere(owner).map(nameOf);
+    const t = liveTerminals.acquire(owner, () =>
+      startTerminal(terminal, cwdNow.current, colors, others, beforeNow.current),
+    );
     el.appendChild(t.element);
     t.emulator()?.setColors(colors());
     t.onAttach = () => attachNow.current();

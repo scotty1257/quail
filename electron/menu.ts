@@ -8,7 +8,7 @@ import type { DesktopCommand, RecentFolder, WindowState } from '../web/src/deskt
  */
 
 /** What a menu item asks for: a command for a window's page, or one the main process carries out itself. */
-export type MenuCommand = DesktopCommand | 'openFolderDialog' | 'openFileDialog' | 'newWindow' | 'settings';
+export type MenuCommand = DesktopCommand | 'openFolderDialog' | 'openFileDialog' | 'newWindow' | 'settings' | 'reload';
 
 export interface MenuState {
   recent: RecentFolder[];
@@ -174,7 +174,8 @@ function conversationMenu(
 /**
  * View: Terminal (⌃`, as VS Code's) shows or hides the terminal pane, enabled when the focused window shows a folder
  * (a conversation's, or on home the one its terminal opens in), and Changes (⌃⇧G, as VS Code's Source Control) the
- * Changes pane, enabled only for a conversation in a folder. Then reload, zoom and full screen.
+ * Changes pane, enabled only for a conversation in a folder. Then reload, zoom and full screen. Reload is not
+ * Electron's role, which would end the window's shells without asking.
  */
 function viewMenu(
   focused: WindowState | undefined,
@@ -197,7 +198,7 @@ function viewMenu(
         click: () => send({ kind: 'toggleDiff' }),
       },
       separator,
-      { role: 'reload' },
+      { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => send('reload') },
       ...(development ? [{ role: 'toggleDevTools' } as const] : []),
       separator,
       { role: 'resetZoom' },

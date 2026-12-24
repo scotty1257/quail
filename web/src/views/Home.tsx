@@ -171,6 +171,7 @@ export function HomePage({
   desktop,
   startMode,
   voice = false,
+  titleOf = () => undefined,
 }: {
   request: Request;
   onStart: (o: StartOptions, handover?: Handover) => Promise<void>;
@@ -180,6 +181,8 @@ export function HomePage({
   startMode?: Mode;
   /** The engine offers voice: the composer has its mic button, and a Talk button that opens a conversation in Talk. */
   voice?: boolean;
+  /** The title of a conversation this window opened, for home's terminal to say where the others are. */
+  titleOf?: (sessionId: string) => string | null | undefined;
 }): ReactNode {
   const [last] = useState(() => (startMode ? { mode: startMode } : readHomeStart(browserStorage())));
   const [mode, setMode] = useState<Mode>(last.mode);
@@ -424,7 +427,14 @@ export function HomePage({
         owner={HOME_TERMINAL}
       />
     ) : (
-      <TerminalPane key="terminal" terminal={shell} cwd={paneCwd} owner={HOME_TERMINAL} before={whenReported} />
+      <TerminalPane
+        key="terminal"
+        terminal={shell}
+        cwd={paneCwd}
+        owner={HOME_TERMINAL}
+        before={whenReported}
+        titleOf={titleOf}
+      />
     );
   return <SideRow chat={page} side={terminalShown ? pane : undefined} />;
 }

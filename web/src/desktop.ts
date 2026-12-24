@@ -200,8 +200,11 @@ export type CaptureList = { ok: true; sources: CaptureSource[] } | { ok: false; 
 /** A screenshot taken, or the sentence that says why not. */
 export type Captured = { ok: true; file: ImageFile } | { ok: false; error: string };
 
-/** Why a terminal couldn't start, in a sentence for the pane, or its id once it did. */
-export type TerminalOpened = { ok: true; id: string } | { ok: false; error: string };
+/**
+ * A terminal's id once it started, or why it couldn't, in a sentence for the pane. `full` means the window has as many
+ * as it may: only the page knows which conversations they are in, and adds that.
+ */
+export type TerminalOpened = { ok: true; id: string } | { ok: false; error: string; full?: true };
 
 /**
  * The built-in terminal's controls. A shell runs in the main process (node-pty), never in the engine; the page only
@@ -215,6 +218,8 @@ export interface TerminalBridge {
   resize(id: string, cols: number, rows: number): void;
   /** Whether the shell may be ended: true when nothing runs in it, else what the owner answers the app's question. */
   mayClose(id: string): Promise<boolean>;
+  /** The commands that run in the shell, in the background and suspended ones too, for a question that names them. */
+  commands(id: string): Promise<string[]>;
   /** Ends the shell (SIGHUP) and closes its port. Closing an id that is already gone does nothing. */
   close(id: string): void;
 }
