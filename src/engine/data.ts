@@ -618,6 +618,9 @@ function saveSwitch({ kind, id, enabled }: EnableParams): DataResult {
     if (!discoverPlugins().plugins.some((p) => p.id === id)) {
       return failure('notFound', `No installed Claude Code plugin is called ${id}.`);
     }
+    // The servers are brought in line from config.toml right after the save. When it can't be read this throws first,
+    // so the switch isn't saved by a request that is answered with an error.
+    loadConfig();
     return save(() => setPluginEnabled(id, enabled));
   }
   const server = effectiveMcpServers(loadConfig()).find((s) => s.name === id);

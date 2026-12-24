@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS, loadConfig } from '../src/config';
+import { mcpChecks } from '../src/doctor/mcp';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import type { ExtensionsList } from '../src/engine/protocol/results';
@@ -83,12 +84,18 @@ function appWindow() {
   }
   const enable = (kind: 'server' | 'plugin' | 'skill', id: string, enabled: boolean) =>
     result('extensions.enable', { kind, id, enabled });
-  const server = async (name: string) =>
-    ((await result('extensions.list', {})) as unknown as ExtensionsList).servers.find((s) => s.name === name);
-  return { result, open, turn, enable, server };
+  const list = async () => (await result('extensions.list', {})) as unknown as ExtensionsList;
+  const server = async (name: string) => (await list()).servers.find((s) => s.name === name);
+  return { result, open, turn, enable, list, server };
 }
 
 const client = (name: string) => mcpClients().find((c) => c.name === name) as McpClient;
+/** The model's call of the fake server alpha's echo tool. */
+const echo = (text: string) => ({
+  function: { name: 'call_tool', arguments: { name: 'alpha_echo', arguments: { text } } },
+});
+/** The last message of the newest request: a tool's result, once the model has called one. */
+const lastMessage = () => (fake.requests.at(-1)?.messages as { role: string; content: string }[] | undefined)?.at(-1);
 
 describe('turning an MCP server off', () => {
   it('takes its tools from the next conversation, and leaves a running one its tools and the server', async () => {
@@ -104,10 +111,8 @@ describe('turning an MCP server off', () => {
     expect(await app.turn(await app.open())).not.toContain('alpha_echo');
 
     // The running conversation: the same tool list to the byte (the cached prefix), and the tool still works.
-    const call = { function: { name: 'call_tool', arguments: { name: 'alpha_echo', arguments: { text: 'pong!' } } } };
-    expect(await app.turn(running, { tool_calls: [call] }, { content: 'done' })).toBe(tools);
-    const last = fake.requests.at(-1)?.messages as { role: string; content: string }[];
-    expect(last.at(-1)).toMatchObject({ role: 'tool', content: 'pong!' });
+    expect(await app.turn(running, { tool_calls: [echo('pong!')] }, { content: 'done' })).toBe(tools);
+    expect(lastMessage()).toMatchObject({ role: 'tool', content: 'pong!' });
 
     // Nobody has its tools once that conversation closes.
     expect(alpha.alive).toBe(true);
@@ -142,6 +147,68 @@ describe('turning an MCP server off', () => {
     expect(alpha.alive).toBe(true);
     await app.result('extensions.restart', {});
     expect(alpha.alive).toBe(false);
+  });
+});
+
+describe('a conversation that changes mode', () => {
+  it('lets go of the servers switched off, which it has no tools of any more', async () => {
+    const app = appWindow();
+    const sessionId = await app.open();
+    const alpha = client('alpha');
+    await app.enable('server', 'alpha', false);
+    expect(alpha.alive).toBe(true);
+    await app.result('command.invoke', { sessionId, line: '/work' });
+    await vi.waitFor(() => expect(alpha.alive).toBe(false));
+    expect(await app.turn(sessionId)).not.toContain('alpha_echo');
+  });
+
+  it('but not while another conversation has their tools', async () => {
+    const app = appWindow();
+    const [sessionId, other] = [await app.open(), await app.open()];
+    const alpha = client('alpha');
+    await app.enable('server', 'alpha', false);
+    await app.result('command.invoke', { sessionId, line: '/work' });
+    await app.turn(other, { tool_calls: [echo('still')] }, { content: 'done' });
+    expect(lastMessage()).toMatchObject({ role: 'tool', content: 'still' });
+    expect(alpha.alive).toBe(true);
+  });
+});
+
+describe('the doctor’s MCP check in the app (Health and /doctor)', () => {
+  it('neither starts a server that is off nor stops one a conversation still uses', async () => {
+    const app = appWindow();
+    const running = await app.open();
+    // The engine's config is the one it started with, where alpha is on.
+    const config = loadConfig();
+    const alpha = client('alpha');
+    await app.enable('server', 'alpha', false);
+    expect(await mcpChecks(config)).toEqual([]);
+    expect(mcp.status()).toEqual([]);
+    expect(alpha.alive).toBe(true);
+    await app.turn(running, { tool_calls: [echo('still')] }, { content: 'done' });
+    expect(lastMessage()).toMatchObject({ role: 'tool', content: 'still' });
+  });
+
+  it('says how the servers run now: up, still starting, or failed and why', async () => {
+    const app = appWindow();
+    await mcp.ready;
+    const extra = (name: string, body: string) => `\n[mcp.servers.${name}]\nenabled = false\n${body}\n`;
+    const slow = `command = ${JSON.stringify(fakeServer.command)}\nargs = ${JSON.stringify(fakeServer.args)}\nenv = { FAKE_MCP_INIT_DELAY_MS = "60000" }`;
+    const before = readFileSync(configPath(), 'utf8');
+    writeFileSync(configPath(), before + extra('slow', slow) + extra('gone', 'command = "/no/such/quail-mcp"'));
+    await app.enable('server', 'gone', true);
+    void app.enable('server', 'slow', true).catch(() => {});
+    await vi.waitFor(() => expect(client('slow')).toBeDefined());
+    const checks = await mcpChecks(loadConfig());
+    expect(checks.map((c) => [c.name, c.status])).toEqual([
+      ['MCP alpha', 'ok'],
+      ['MCP gone', 'warn'],
+      ['MCP slow', 'warn'],
+    ]);
+    expect(checks[0].detail).toMatch(/^2 tools/);
+    expect(checks[1]).toMatchObject({ detail: expect.stringContaining('/no/such/quail-mcp') });
+    expect(checks[1].fix).toBe('Check [mcp.servers.gone] command and args');
+    expect(checks[2]).toMatchObject({ detail: 'still starting' });
   });
 });
 
@@ -184,6 +251,18 @@ describe('turning an MCP server or its plugin on', () => {
     expect(client('alpha')).toMatchObject({ alive: true, hasPrompts: false });
     expect(alpha.alive).toBe(false);
   });
+});
+
+it('a plugin’s switch is refused, not half saved, while config.toml can’t be read', async () => {
+  const app = appWindow();
+  await mcp.ready;
+  const good = readFileSync(configPath(), 'utf8');
+  writeFileSync(configPath(), `${good}\nfoo = bar\n`);
+  await expect(app.enable('plugin', 'pl@market', true)).rejects.toThrow('Could not parse');
+  writeFileSync(configPath(), good);
+  expect((await app.list()).plugins.find((p) => p.id === 'pl@market')).toMatchObject({ enabled: false });
+  await app.enable('plugin', 'pl@market', true);
+  expect((await app.list()).plugins.find((p) => p.id === 'pl@market')).toMatchObject({ enabled: true });
 });
 
 it('a skill’s switch leaves the servers alone', async () => {

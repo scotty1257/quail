@@ -467,6 +467,11 @@ export class SessionHub {
   private unregister(sessionId: string, conversation: Conversation): void {
     this.conversations.delete(sessionId);
     this.tellActivity(conversation);
+    this.stopUnusedServers();
+  }
+
+  /** Stops the MCP servers that are switched off and that no open conversation has tools of any more. */
+  private stopUnusedServers(): void {
     this.mcp?.stopUnused(this.toolsInUse());
   }
 
@@ -535,6 +540,7 @@ export class SessionHub {
       config: this.config,
       ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       viewers: () => conversation?.clients.size ?? 0,
+      toolsReplaced: () => this.stopUnusedServers(),
       send: (frame) => {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {

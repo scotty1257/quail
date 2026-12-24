@@ -84,6 +84,11 @@ export interface HostOptions {
    */
   viewers?: () => number;
   /**
+   * Called when the conversation goes on with other tools (a mode change builds it a new session). The hub passes it
+   * to stop the MCP servers that only the old tools needed.
+   */
+  toolsReplaced?: () => void;
+  /**
    * The ids of the models this engine offers, for checking the model a session.open names (`wanted`: that model and
    * the name a profile routes it to). Defaults to the shared list (src/interaction/modellist.ts); the tests pass
    * their own.
@@ -247,6 +252,8 @@ export class SessionHost {
   private readonly config: Config;
   private readonly send: (frame: Frame) => void;
   private readonly sendEffect?: (frame: Frame, requestId: string) => void;
+  /** See HostOptions.toolsReplaced. */
+  private readonly toolsReplaced?: () => void;
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
@@ -265,6 +272,7 @@ export class SessionHost {
     this.config = o.config;
     this.send = o.send;
     if (o.sendEffect) this.sendEffect = o.sendEffect;
+    if (o.toolsReplaced) this.toolsReplaced = o.toolsReplaced;
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
     this.hubServed = viewers !== undefined;
@@ -764,6 +772,7 @@ export class SessionHost {
         this.viewer?.follow(next.viewer3d);
         this.mockups?.follow(next.mockups);
         this.statusChanged(live);
+        this.toolsReplaced?.();
       },
       clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {

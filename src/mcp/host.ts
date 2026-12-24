@@ -39,14 +39,26 @@ export interface McpHost {
    * stopUnused stops it. Reads the settings from disk and takes its turn as reload does.
    */
   applySwitches(inUse: () => ToolDef[]): Promise<void>;
-  /** Stops the servers switched off that no tool in `inUse` needs any more: for when a conversation has closed. */
+  /** Stops the servers switched off that no tool in `inUse` needs any more: for when a conversation let go of some. */
   stopUnused(inUse: ToolDef[]): void;
   /** Stops every server. */
   stop(): void;
 }
 
+/** Whether an McpHost holds this process's servers (see mcpHostRuns). */
+let hosted = false;
+
+/**
+ * Whether this process's servers belong to an McpHost, which alone may start and stop them: anything else that did
+ * (the doctor) would take them from under the open conversations.
+ */
+export function mcpHostRuns(): boolean {
+  return hosted;
+}
+
 /** Starts the servers `config` and the enabled plugins define, and returns the host that holds them. */
 export function createMcpHost(config: Config, capMs = MCP_READY_CAP_MS): McpHost {
+  hosted = true;
   let last = withinCap(startMcp(config), capMs);
   /** Runs `change` with the servers that are on now, after every change before it, and waits for it up to the cap. */
   const inTurn = (change: (servers: Record<string, McpServerConfig>) => Promise<unknown>): Promise<void> => {
@@ -62,7 +74,10 @@ export function createMcpHost(config: Config, capMs = MCP_READY_CAP_MS): McpHost
     reload: () => inTurn(reloadMcp).then(mcpStatus),
     applySwitches: (inUse) => inTurn((servers) => switchMcp(servers, inUse())),
     stopUnused: stopUnusedMcp,
-    stop: stopMcp,
+    stop: () => {
+      hosted = false;
+      stopMcp();
+    },
   };
 }
 
