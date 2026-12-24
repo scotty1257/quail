@@ -145,15 +145,12 @@ const statsSchema = z.looseObject({
 const latitude = z.number().min(-90).max(90);
 const longitude = z.number().min(-180).max(180);
 /**
- * One line of plain text: no control characters, so nothing a tool found can steer a terminal or break a row, and
- * none of the marks that turn the reading direction round (see BIDI in src/interaction/map.ts), so a name reads as it
- * is written. zod's `.max()` counts code points, which would let 41 to 80 emoji through; the cap is in UTF-16 units,
- * as readMapDisplay and the Swift decoder measure it, so the three never disagree about one label.
+ * One line of plain text (isPlainLine): no control characters, so nothing a tool found can steer a terminal or break a
+ * row, and none of the marks that turn the reading direction round, so a name reads as it is written. zod's `.max()`
+ * counts code points, which would let 41 to 80 emoji through; the cap is in UTF-16 units, as the Swift decoder measures
+ * it too.
  */
-const mapLabel = z
-  .string()
-  .refine((text) => text.length <= MAP_MAX_LABEL)
-  .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/);
+const mapLabel = z.string().refine((text) => isPlainLine(text, MAP_MAX_LABEL));
 /** A route's length in metres or its time in seconds. */
 const mapMeasure = z.number().min(0).max(MAP_MAX_MEASURE);
 const mapPoint = { lat: latitude, lon: longitude, label: mapLabel };
