@@ -12,10 +12,10 @@ afterEach(() => {
 
 /** Run a command the way run_command does and return what it printed. */
 function output(command: string): Promise<string> {
-  const { child } = spawnSandboxed(command, { cwd: process.cwd(), sandbox: false });
+  const { child, onEnded } = spawnSandboxed(command, { cwd: process.cwd(), sandbox: false });
   let out = '';
   child.stdout.on('data', (d: Buffer) => (out += d));
-  return new Promise((resolve) => child.on('close', () => resolve(out.trim())));
+  return new Promise((resolve) => onEnded(() => resolve(out.trim())));
 }
 
 describe('childEnv', () => {

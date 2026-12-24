@@ -1120,15 +1120,17 @@ export function runShell(
     child.on('error', (e) =>
       resolve({ code: 127, stdout, stderr: e.message, timedOut: run.timedOut, startFailed: true }),
     );
-    child.on('close', (code, signal) =>
+    run.onEnded((code, signal) => {
+      // What a hook started in the background is its owner's, and runs on.
+      run.group?.leave();
       resolve({
         code: run.timedOut ? 124 : (code ?? 1),
         stdout,
         stderr,
         timedOut: run.timedOut,
         ...(signal ? { signal } : {}),
-      }),
-    );
+      });
+    });
     child.stdin?.on('error', () => {});
     child.stdin?.end(o.input ?? '');
   });

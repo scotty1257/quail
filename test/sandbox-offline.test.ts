@@ -25,11 +25,11 @@ function sandboxed(
   offline: Pick<Offline, 'localPorts'> | undefined,
 ): Promise<{ out: string; code: number | null }> {
   return new Promise((resolve) => {
-    const { child } = spawnSandboxed(command, { cwd, sandbox: true, offline, timeoutMs: 10_000 });
+    const { child, onEnded } = spawnSandboxed(command, { cwd, sandbox: true, offline, timeoutMs: 10_000 });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
-    child.on('close', (code) => resolve({ out, code }));
+    onEnded((code) => resolve({ out, code }));
   });
 }
 

@@ -50,14 +50,14 @@ describe('timeoutSeconds', () => {
 // Hooks and automatic checks take their timeout from the config and start their commands here too.
 it("spawnSandboxed doesn't stop a command at once for a timeout past the timer's limit", async () => {
   const run = spawnSandboxed('sleep 0.3', { cwd: realTempDir('timeout'), timeoutMs: MAX_TIMER_MS + 1 });
-  await new Promise((resolve) => run.child.on('close', resolve));
+  await new Promise<void>((resolve) => run.onEnded(() => resolve()));
   expect(run.stoppedFor).toBeUndefined();
 });
 
 // Adding a listener to a signal that has fired already hears nothing, so the command used to run to its end.
 it('spawnSandboxed stops a command at once when its signal was aborted before it started', async () => {
   const run = spawnSandboxed('sleep 2', { cwd: realTempDir('aborted'), signal: AbortSignal.abort() });
-  const signal = await new Promise((resolve) => run.child.on('close', (_code, by) => resolve(by)));
+  const signal = await new Promise((resolve) => run.onEnded((_code, by) => resolve(by)));
   expect(run.stoppedFor).toBe('abort');
   expect(signal).toBe('SIGTERM');
 });

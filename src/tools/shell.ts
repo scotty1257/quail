@@ -1,15 +1,13 @@
 import { z } from 'zod';
 import {
+  type CommandGroup,
   canSandbox,
   MAX_TIMER_MS,
   type Offline,
+  reapPendingKills,
   sandboxBlocksWrite,
   sandboxRootProblem,
-  signalGroup,
-  spawnReaper,
   spawnSandboxed,
-  stopProcessGroup,
-  takePendingKills,
 } from '../sandbox';
 import { countOf } from '../util/count';
 import { tailText } from '../util/text';
@@ -23,10 +21,8 @@ import { summarizeTestOutput } from './testoutput';
 
 // ── stopping commands ───────────────────────────────────────────────────────
 
-/** Groups already handed to an exit reaper. */
-const reaped = new Set<number>();
-/** Process groups of foreground run_command calls still running. */
-const foregroundGroups = new Set<number>();
+/** The processes of foreground run_command calls still running. */
+const foregroundGroups = new Set<CommandGroup>();
 
 /**
  * The environment every run_command and background job gets: no colour, no pager, CI mode. CDPATH is cleared because
@@ -73,6 +69,8 @@ export interface Job {
   command: string;
   cwd: string;
   pid?: number;
+  /** Its processes; undefined when it failed to start. */
+  group?: CommandGroup;
   out: string;
   /** Output already returned to the model by `jobs output`. */
   readTo: number;
@@ -80,8 +78,6 @@ export interface Job {
   exitCode?: number | null;
   /** The model has been told that the job ended. */
   reported: boolean;
-  /** The job's process group was seen empty once: its pgid may be reused by an unrelated process, so never look again. */
-  groupGone?: boolean;
   sandboxed: boolean;
   /** Ran with the network off after a taint: the note a failed job's output gets. */
   offline?: string;
@@ -98,42 +94,24 @@ let nextJobId = 1;
 export const listJobs = (cwd?: string) => [...jobs.values()].filter((j) => cwd === undefined || j.cwd === cwd);
 
 /**
- * Whether a process group still has a live process. EPERM means one exists that quail may not signal, so it is alive
- * too; ESRCH means the group is empty.
- */
-function groupAlive(pgid: number): boolean {
-  try {
-    process.kill(-pgid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/**
  * A job runs until its process group is gone, not until its shell exits: `server > log 2>&1 &` closes the job's pipes
- * at once, and the close event (exitCode) fires while the server keeps running. Spawned detached, so the group is the
- * job's own.
+ * at once, and the job has its exitCode while the server keeps running.
  */
-function isRunning(j: Job): boolean {
-  if (j.exitCode === undefined) return true;
-  if (!j.pid || j.groupGone) return false;
-  if (groupAlive(j.pid)) return true;
-  j.groupGone = true;
-  return false;
-}
+const isRunning = (j: Job): boolean => j.exitCode === undefined || !!j.group?.alive();
 /** The jobs still running, in `cwd` or everywhere (see listJobs). */
 export const runningJobs = (cwd?: string) => listJobs(cwd).filter(isRunning);
 
 /** Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off. */
 export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: Offline): Job {
   const cutOff = sandboxed ? offline : undefined;
-  const { child } = spawnSandboxed(command, { cwd, sandbox: sandboxed, offline: cutOff, env: COMMAND_ENV });
+  const run = spawnSandboxed(command, { cwd, sandbox: sandboxed, offline: cutOff, env: COMMAND_ENV });
+  const { child, group } = run;
   const job: Job = {
     id: nextJobId++,
     command,
     cwd,
     pid: child.pid,
+    group,
     out: '',
     readTo: 0,
     started: Date.now(),
@@ -157,8 +135,10 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
     job.out += `\nFailed to start: ${e.message}`;
     job.exitCode = 127;
   });
-  child.on('close', (code, sig) => {
+  run.onEnded((code, sig) => {
     job.exitCode = code ?? (sig ? 128 : 1);
+    // Its guard goes now, not when somebody next asks for the job, unless the command left a process behind.
+    group?.alive();
   });
   jobs.set(job.id, job);
   return job;
@@ -170,8 +150,8 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
  */
 export function killJob(id: number, cwd?: string): boolean {
   const j = jobs.get(id);
-  if (!j || (cwd !== undefined && j.cwd !== cwd) || !isRunning(j) || !j.pid) return false;
-  return stopProcessGroup(j.pid);
+  if (!j || (cwd !== undefined && j.cwd !== cwd) || !isRunning(j)) return false;
+  return !!j.group?.stop();
 }
 
 /**
@@ -181,25 +161,20 @@ export function killJob(id: number, cwd?: string): boolean {
 export function killJobsIn(cwd: string) {
   for (const j of listJobs())
     if (j.cwd === cwd) {
-      if (isRunning(j) && j.pid) stopProcessGroup(j.pid);
+      j.group?.stop();
       jobs.delete(j.id);
     }
 }
 
 /**
  * Stop every running job and foreground command because quail is leaving. Safe to call from an `exit` handler: the
- * SIGKILL that follows the grace period comes from a detached reaper, since quail's own timers never fire once it
- * exits. Calling it twice doesn't start a second reaper for the same groups.
+ * SIGKILL that follows the grace period comes from each command's guard, since quail's own timers never fire once it
+ * exits. A command that is stopped twice gets one SIGTERM.
  */
 export function killAllJobs() {
-  const groups = new Set<number>(takePendingKills());
-  const live = [...runningJobs().map((j) => j.pid), ...foregroundGroups];
-  for (const pgid of live)
-    if (pgid && !reaped.has(pgid) && signalGroup(pgid, 'SIGTERM')) {
-      reaped.add(pgid);
-      groups.add(pgid);
-    }
-  if (groups.size) spawnReaper([...groups]);
+  for (const j of jobs.values()) j.group?.stop();
+  for (const group of foregroundGroups) group.stop();
+  reapPendingKills();
 }
 process.once('exit', killAllJobs);
 
@@ -357,7 +332,7 @@ export const runCommandTool = defineTool({
         signal: ctx.signal,
         timeoutMs: limit * 1000,
       });
-      const { child } = run;
+      const { child, group } = run;
       const stopLabel = { timeout: `timed out after ${limit}s`, abort: 'interrupted' };
       let out = '';
       let lastProgress = 0;
@@ -383,18 +358,17 @@ export const runCommandTool = defineTool({
       };
       child.stdout.on('data', onData);
       child.stderr.on('data', onData);
-      const pgid = child.pid;
-      if (pgid) foregroundGroups.add(pgid);
+      if (group) foregroundGroups.add(group);
       child.on('error', (e) => {
-        if (pgid) foregroundGroups.delete(pgid);
+        if (group) foregroundGroups.delete(group);
         resolve({ output: `Failed to start: ${e.message}`, isError: true });
       });
-      child.on('close', (code) => {
-        if (pgid) foregroundGroups.delete(pgid);
+      run.onEnded((code) => {
+        if (group) foregroundGroups.delete(group);
         // A process the script started with `&` partway through is still in the command's group: stop it, or it
         // outlives the command and quail, holding a port the next turn's server needs (#109). A real server belongs
         // in background=true, which runs as a job instead.
-        const leftover = !run.stoppedFor && !!pgid && stopProcessGroup(pgid);
+        const leftover = !run.stoppedFor && !!group?.stop();
         const stopped = run.stoppedFor ? stopLabel[run.stoppedFor] : '';
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         const full = out.trim() || '(no output)';

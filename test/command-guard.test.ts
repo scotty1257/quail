@@ -1,0 +1,189 @@
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { build } from 'esbuild';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { canSandbox, KILL_GRACE_MS } from '../src/sandbox';
+import { runHooks } from '../src/settings';
+import { jobsTool, killAllJobs, killJob, runCommandTool, runningJobs, startJob } from '../src/tools/shell';
+import { realTempDir, tempDir, toolCtx } from './helpers';
+
+/*
+ * What becomes of a command's processes when quail ends (#518), and of the guard that sees to them. quail stops its
+ * commands as it leaves; an engine that is stuck, or killed, stops nothing.
+ */
+
+/** Whether a process, or with a negative number a process group, is there. */
+const there = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (done: () => boolean, ms: number) => {
+  const end = Date.now() + ms;
+  while (!done() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  return done();
+};
+/** The number a command has written to a file. */
+const numberIn = async (file: string) => {
+  expect(await until(() => existsSync(file) && readFileSync(file, 'utf8').endsWith('\n'), 10_000)).toBe(true);
+  return Number(readFileSync(file, 'utf8'));
+};
+/** The process ids of a process group's guards. */
+const guardsOf = (pgid: number) => {
+  const { stdout } = spawnSync('pgrep', ['-f', `quail-guard ${pgid}$`], { encoding: 'utf8' });
+  return stdout.split('\n').filter(Boolean).map(Number);
+};
+
+beforeEach(() => vi.stubEnv('SHELL', '/bin/sh'));
+afterEach(() => {
+  vi.restoreAllMocks();
+  killAllJobs();
+  vi.unstubAllEnvs();
+});
+
+describe('when quail ends', () => {
+  let quail: string;
+  beforeAll(async () => {
+    quail = join(tempDir('command-quail'), 'quail.mjs');
+    await build({
+      entryPoints: [join(__dirname, 'fixtures', 'command-quail.ts')],
+      outfile: quail,
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      logLevel: 'error',
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+    });
+  }, 60_000);
+
+  const started: ChildProcess[] = [];
+  const groups: number[] = [];
+  afterEach(() => {
+    for (const child of started.splice(0)) child.kill('SIGKILL');
+    for (const pgid of groups.splice(0)) if (there(-pgid)) process.kill(-pgid, 'SIGKILL');
+  });
+  /** Starts a quail with one command, which writes its process group's number to the file `pgid`. */
+  const quailWith = async (command: string, o: { background: boolean; sandbox?: boolean; ready?: string }) => {
+    const cwd = realTempDir('command-guard');
+    const ready = o.ready && join(cwd, o.ready);
+    const child = spawn(process.execPath, [quail, JSON.stringify({ sandbox: false, ...o, cwd, command, ready })], {
+      stdio: 'ignore',
+    });
+    started.push(child);
+    const pgid = await numberIn(join(cwd, 'pgid'));
+    groups.push(pgid);
+    return { child, cwd, pgid };
+  };
+
+  /** It ignores SIGTERM, and so does its `sleep`. */
+  const STUBBORN = 'trap "" TERM; echo $$ > pgid; sleep 30';
+  /** Its shell ends at once and leaves the server. */
+  const LEFT_BEHIND = 'sleep 30 > out.txt 2>&1 & echo $$ > pgid';
+
+  const cases: [string, string, { background: boolean; sandbox?: boolean; shell?: string }][] = [
+    ['a background command', STUBBORN, { background: true }],
+    ['a server a background command left behind', LEFT_BEHIND, { background: true }],
+    ['a command quail waits for', STUBBORN, { background: false }],
+  ];
+  if (canSandbox) cases.push(['a sandboxed background command', STUBBORN, { background: true, sandbox: true }]);
+  if (existsSync('/bin/dash')) cases.push(['a command of dash', STUBBORN, { background: true, shell: '/bin/dash' }]);
+
+  it.each(cases)(
+    'stuck and then killed, %s ends too',
+    async (_, command, { shell, ...o }) => {
+      if (shell) vi.stubEnv('SHELL', shell);
+      const { child, pgid } = await quailWith(command, o);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(there(-pgid)).toBe(true);
+      child.kill('SIGKILL');
+      expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+    },
+    25_000,
+  );
+
+  it('by itself, a command is told once to stop', async () => {
+    const command = 'trap "echo stop >> told" TERM; echo $$ > pgid; sleep 1 & wait; sleep 1 & wait';
+    const { cwd, pgid } = await quailWith(command, { background: true, ready: 'pgid' });
+    expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+    expect(readFileSync(join(cwd, 'told'), 'utf8')).toBe('stop\n');
+  }, 25_000);
+});
+
+describe('the guard of a command', () => {
+  const list = async (cwd: string) =>
+    ((await jobsTool.run({ action: 'list' } as never, toolCtx(cwd) as never)) as { output: string }).output;
+
+  it('is not one of the command’s processes, and goes when they have ended', async () => {
+    const cwd = tempDir('guard-ended');
+    const job = startJob('echo out; sleep 0.5; echo err >&2; exit 3', cwd, false);
+    const pgid = job.pid!;
+    expect(await until(() => guardsOf(pgid).length === 1, 5000)).toBe(true);
+    expect(await list(cwd)).toMatch(/^#\d+ running /);
+    expect(await until(() => job.exitCode !== undefined, 5000)).toBe(true);
+    expect(await list(cwd)).toMatch(/^#\d+ exited 3 /);
+    expect(job.out).toBe('out\nerr\n');
+    expect(await until(() => guardsOf(pgid).length === 0, 1000)).toBe(true);
+  }, 20_000);
+
+  it('goes with a command quail waited for', async () => {
+    const cwd = tempDir('guard-waited');
+    const { output } = (await runCommandTool.run({ command: 'echo $$; exit 4' } as never, toolCtx(cwd) as never)) as {
+      output: string;
+    };
+    expect(output).toMatch(/^\d+\n\[exit 4\]$/);
+    expect(await until(() => guardsOf(Number.parseInt(output, 10)).length === 0, 1000)).toBe(true);
+  }, 20_000);
+
+  // A guard that were its child would keep such a program waiting until quail ends.
+  it('is no child of the command, which may wait for all the children it has', async () => {
+    const command = "exec perl -e '1 while wait() != -1; print qq(waited\\n)'";
+    const ctx = toolCtx(tempDir('guard-child'));
+    const { output } = (await runCommandTool.run({ command, timeout_sec: 5 } as never, ctx as never)) as {
+      output: string;
+    };
+    expect(output).toBe('waited\n[exit 0]');
+  }, 20_000);
+
+  it('does not name the command, so that a command which stops others by name leaves it alone', async () => {
+    const job = startJob('sleep 30; echo some-dev-server', tempDir('guard-name'), false);
+    expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
+    const args = execFileSync('ps', ['-o', 'args=', '-p', String(guardsOf(job.pid!)[0])], { encoding: 'utf8' });
+    expect(args).toContain('quail-guard');
+    expect(args).not.toContain('some-dev-server');
+  }, 20_000);
+
+  it('takes the command with it when it is killed: a command is never without one', async () => {
+    const job = startJob('sleep 30', tempDir('guard-killed'), false);
+    expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
+    process.kill(guardsOf(job.pid!)[0]!, 'SIGKILL');
+    expect(await until(() => job.exitCode !== undefined && !there(-job.pid!), 5000)).toBe(true);
+    expect(runningJobs()).not.toContain(job);
+  }, 20_000);
+
+  it('leaves nothing for quail to signal once a command has ended, when its number may be another program’s', async () => {
+    const job = startJob('exit 0', tempDir('guard-number'), false);
+    expect(await until(() => job.exitCode !== undefined && !runningJobs().includes(job), 5000)).toBe(true);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    expect(killJob(job.id)).toBe(false);
+    killAllJobs();
+    expect(kill.mock.calls.filter(([pid]) => pid === -job.pid!)).toEqual([]);
+  });
+
+  it('lets what a hook left running go on', async () => {
+    const cwd = tempDir('guard-hook');
+    const command = 'sleep 30 > /dev/null 2>&1 & echo $! > left; echo $$ > pgid';
+    await runHooks([{ event: 'PostToolUse', command }], 'PostToolUse', { cwd, sessionId: 's1', tool: 'read_file' });
+    const left = await numberIn(join(cwd, 'left'));
+    const pgid = await numberIn(join(cwd, 'pgid'));
+    try {
+      expect(await until(() => guardsOf(pgid).length === 0, 1000)).toBe(true);
+      expect(there(left)).toBe(true);
+    } finally {
+      process.kill(left, 'SIGKILL');
+    }
+  }, 20_000);
+});
