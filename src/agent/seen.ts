@@ -1,27 +1,182 @@
+import { basename } from 'node:path';
+import type { ToolCall } from 'ollama';
 import { realTarget, resolvePath } from '../pathutil';
-import { builtinTool, type ToolDef, traitsOf } from '../tools/registry';
+import { builtinTool, savedArgs, type ToolDef, traitsOf } from '../tools/registry';
 import { normalizeText } from '../util/text';
 import { canonicalArguments, type StoredMessage, unwrapCall } from './request';
-import { ranTool, storedResults } from './storedcall';
+import { isCompacted, ranTool } from './storedcall';
+import { asAnswered } from './toolcall';
 
-/** The number a tool puts before a line: read_file's `12│`, edit_file's `   12  ` and the tab of `cat -n`. */
-const LINE_NUMBER = /^\s*\d+(?:│| {2}|\t)/;
+/**
+ * What the conversation says stands on each line of a file, by line number; a line it says nothing certain about has
+ * no entry. Going by the number as well as the text keeps rows apart that read the same: twenty of forty rows of
+ * `0,0`, shown twice, are still twenty (#446).
+ */
+export type KnownLines = ReadonlyMap<number, string>;
 
-/** A command that only prints the file its last word names; what any other prints may be from anywhere. */
-const PRINTS_FILE = /^\s*(?:cat|head|tail|nl|sed\s+-n)\s(?:[^;|&<>()$`\n]*\s)?(['"]?)([^\s'"]+)\1\s*$/;
+const NOTHING: KnownLines = new Map();
 
-/** The texts in a tool call's arguments: what the model wrote itself counts as seen. */
-function textsIn(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  return value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : [];
+/** How each tool numbers a line: read_file, the edit tools' answers, and `cat -n`. */
+const NUMBERED = { read: /^\s*(\d+)│(.*)$/s, answer: /^ *(\d+) {2}(.*)$/s, command: /^\s*(\d+)\t(.*)$/s };
+
+/** The note where the middle of a long text was cut out (capOutput, truncate, a big attachment). */
+const CUT = /^(?:\[…|… \[)/;
+
+/** What run_command writes after a command's own output. */
+const AFTER_OUTPUT = /^\[(?:exit|note:|hint:) /;
+
+/**
+ * A command that does nothing but print one file, from its first line or from the one it names. What any other prints
+ * may be from anywhere.
+ */
+const PRINTS_FILE =
+  /^(?:cat|head(?: -n ?\d+| -\d+)?|tail (?:-n ?)?\+(?<tail>\d+)|sed -n (?<q>['"]?)(?<sed>\d+)(?:,(?:\d+|\$))?p\k<q>|(?<numbered>cat -n|nl -ba)) (?<p>['"]?)(?<path>[^\s'"]+)\k<p>$/;
+
+/** A command that changes a file it names, other than by a redirect. */
+const CHANGES_FILE =
+  /\b(?:sed|perl)\b.*\s-\w*i|--(?:in-place|write|fix)\b|\b(?:mv|cp|tee|dd|truncate|patch|git (?:checkout|restore|apply))\s/;
+
+/** The lines of `text` as the model is shown them. One with a lone \r keeps it: shown, it would look like two. */
+const linesOf = (text: string) =>
+  text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.split('\r').map(normalizeText).join('\r'));
+
+/** `lines` by number, the first of them being line `from` of the file. */
+const numbered = (lines: readonly string[], from: number): KnownLines =>
+  new Map(lines.map((line, k) => [from + k, line]));
+
+/** Whether two lines are the same but for spaces at the end, which a command's last line loses. */
+const isSame = (a: string, b: string) => a.trimEnd() === b.trimEnd();
+
+/** The lines of a text that starts at line `from` of the file, up to a cut or to what a tool wrote after it. */
+function plainLines(text: string, from: number): KnownLines {
+  const lines = linesOf(text);
+  const end = lines.findIndex((line) => CUT.test(line) || AFTER_OUTPUT.test(line));
+  if (end < 0) return numbered(lines, from);
+  // The line before a cut may be only the start of one.
+  return numbered(lines.slice(0, CUT.test(lines[end]) ? Math.max(0, end - 1) : end), from);
 }
 
-/** The path a call read or wrote, as its tool took it: its `path`, or the file its command prints. */
-function pathOf(tool: ToolDef | undefined, args: Record<string, unknown>): string | undefined {
-  if (traitsOf(tool).runsCommand) return PRINTS_FILE.exec(String(args.command ?? ''))?.[2];
-  if (typeof args.path !== 'string') return;
-  const { path } = tool?.fixArgs ? tool.fixArgs(args as never) : args;
-  return typeof path === 'string' ? path : undefined;
+/** The lines that `text` shows with their numbers, but not the two beside a cut: either may be a part of one. */
+function numberedLines(text: string, form: RegExp): KnownLines {
+  const known = new Map<number, string>();
+  let last = 0;
+  let afterCut = false;
+  for (const line of linesOf(text)) {
+    if (CUT.test(line)) {
+      known.delete(last);
+      afterCut = true;
+      continue;
+    }
+    const [, number, rest] = (!afterCut && form.exec(line)) || [];
+    if (line) afterCut = false;
+    if (number === undefined) continue;
+    last = Number(number);
+    known.set(last, rest);
+  }
+  return known;
+}
+
+/** The part of the file that an answer of the edit tools shows, after an edit or when they refuse one. */
+function linesInAnswer(answer: string): KnownLines {
+  const shown = /(?:now read|The whole file is|The closest text in the file is):\n((?: *\d+ {2}[^\n]*(?:\n|$))+)/;
+  return numberedLines(shown.exec(answer)?.[1] ?? '', NUMBERED.answer);
+}
+
+/** `known` with `shown` added, or only `shown` when they disagree: the file has changed in between. */
+function withShown(known: KnownLines, shown: KnownLines): KnownLines {
+  const agrees = [...shown].every(([n, line]) => isSame(known.get(n) ?? line, line));
+  return agrees ? new Map([...known, ...shown]) : shown;
+}
+
+/** The parts of a file that are known without a gap, in order. */
+function partsOf(known: KnownLines): { start: number; lines: string[] }[] {
+  const parts: { start: number; lines: string[] }[] = [];
+  for (const [n, line] of [...known].sort(([a], [b]) => a - b)) {
+    const part = parts.at(-1);
+    if (part && part.start + part.lines.length === n) part.lines.push(line);
+    else parts.push({ start: n, lines: [line] });
+  }
+  return parts;
+}
+
+/**
+ * `known` after an edit put `to` in place of `from`, with the lines below moved to their new numbers. An edit matches
+ * one place in the file. When that isn't in a part that is known, no line's number is certain any more.
+ */
+function withEdit(known: KnownLines, from: string, to: string): KnownLines {
+  const old = linesOf(from).join('\n');
+  const places = partsOf(known).filter(({ lines }) => lines.join('\n').includes(old));
+  const before = places[0]?.lines.join('\n') ?? '';
+  if (!old || places.length !== 1 || before.indexOf(old) !== before.lastIndexOf(old)) return NOTHING;
+  const { start, lines } = places[0];
+  const after = before.replace(old, () => linesOf(to).join('\n')).split('\n');
+  const moved = after.length - lines.length;
+  const others = [...known].filter(([n]) => n < start || n >= start + lines.length);
+  return new Map([
+    ...others.map(([n, line]): [number, string] => [n < start ? n : n + moved, line]),
+    ...numbered(after, start),
+  ]);
+}
+
+/** What is known after a call of an edit tool, going by its answer: one that was refused or failed changed nothing. */
+function withChange(known: KnownLines, args: Record<string, unknown>, answer: string): KnownLines {
+  if (isCompacted(answer)) return NOTHING;
+  const content = linesOf(String(args.content ?? ''));
+  if (/^(?:Created|Wrote) /.test(answer)) return numbered(content, 1);
+  const [, added, total] = /^Appended (\d+) lines? to .* \(now (\d+) lines?\)/s.exec(answer) ?? [];
+  if (total)
+    return new Map([...known, ...numbered(content.slice(0, Number(added)), Number(total) - Number(added) + 1)]);
+  // The answer to an edit of several places, or one matched without its spaces, goes on before the full stop.
+  if (answer.startsWith(`Edited ${args.path}.`))
+    return withEdit(known, String(args.old_string ?? ''), String(args.new_string ?? ''));
+  return answer.startsWith('Edited ') ? NOTHING : known;
+}
+
+/** Whether a command may change the file called `name`: what was known of its lines then isn't certain any more. */
+function mayChange(command: string, name: string): boolean {
+  const written = [...command.matchAll(/>\s*(['"]?)([^\s'";|&]+)\1/g)].some(([, , path]) => path.endsWith(name));
+  return written || (command.includes(name) && CHANGES_FILE.test(command));
+}
+
+/** What an answered call makes of what is known of the file; `seen` when the model has read the answer. */
+type Effect = (known: KnownLines, answer: string, seen: boolean) => KnownLines;
+
+/** The effect of a command on what is known of the file at `abs`, which `isIt` tells by its path. */
+function commandEffect(command: string, abs: string, isIt: (path: unknown) => boolean): Effect {
+  const print = PRINTS_FILE.exec(command.trim().replace(/[ \t]+/g, ' '))?.groups;
+  if (!print || !isIt(print.path)) return (known) => (mayChange(command, basename(abs)) ? NOTHING : known);
+  return (known, answer, seen) => {
+    if (!seen || isCompacted(answer)) return known;
+    const from = Number(print.tail ?? print.sed ?? 1);
+    return withShown(known, print.numbered ? numberedLines(answer, NUMBERED.command) : plainLines(answer, from));
+  };
+}
+
+/** The effect of a call on what is known of the file at `abs`, undefined when it is about something else. */
+function effectOf(
+  tool: ToolDef | undefined,
+  args: Record<string, unknown>,
+  abs: string,
+  isIt: (path: unknown) => boolean,
+): Effect | undefined {
+  if (traitsOf(tool).runsCommand) return commandEffect(String(args.command ?? ''), abs, isIt);
+  if (!isIt(args.path)) return;
+  return (known, answer, seen) => {
+    const now = traitsOf(tool).writesPath ? withChange(known, args, answer) : known;
+    if (!seen) return now;
+    return withShown(now, traitsOf(tool).writesPath ? linesInAnswer(answer) : numberedLines(answer, NUMBERED.read));
+  };
+}
+
+/** The tool that ran a stored call, going by its answer, and the arguments as that tool was given them. */
+function asItRan(call: ToolCall, answer: string, tools: ReadonlyMap<string, ToolDef>) {
+  const name = ranTool(call, answer);
+  const tool = tools.get(name) ?? builtinTool(name);
+  const args = canonicalArguments(unwrapCall(call.function.name, call.function.arguments).args);
+  return { tool, args: (tool && savedArgs(tool, args).at(-1)) ?? args };
 }
 
 /** The files attached to a user's message (expandMentions), each with its text. */
@@ -29,52 +184,41 @@ const attachedFiles = (content: string) =>
   [...content.matchAll(/<file path="([^"\n]*)">\n([\s\S]*?)\n<\/file>/g)].map(([, path, text]) => ({ path, text }));
 
 /**
- * What `messages` hold of the file at real path `abs`: attached by the user, answered by a tool that was given its
- * path, or written there by the model. The same lines from another file or a script say nothing about this one: the
- * model doesn't know that they are in it (#489).
+ * What `messages` say of the file at real path `abs`: attached by the user, answered by a tool that was given its path,
+ * or written there by the model. The same lines from another file or a script say nothing about this one: the model
+ * doesn't know that they are in it (#489). It goes by what is in the conversation now, so a line cut short, a result
+ * capped on its way there and a part lost to compaction are not known.
  */
-export function textsOfFile(
+export function knownLines(
   abs: string,
   messages: readonly StoredMessage[],
   cwd: string,
   tools: ReadonlyMap<string, ToolDef>,
-): string[] {
-  const isIt = (path: string | undefined) => path !== undefined && realTarget(resolvePath(cwd, path)) === abs;
-  const texts: string[] = [];
+): KnownLines {
+  const isIt = (path: unknown) => typeof path === 'string' && realTarget(resolvePath(cwd, path)) === abs;
+  // The model hadn't read the answers to its last reply when it wrote it, though those calls may have changed the file.
+  const lastReply = messages.findLastIndex((m) => m.role === 'assistant');
+  let known = NOTHING;
+  // The calls still without an answer: answers follow a reply in the order of its calls.
+  let owed: ToolCall[] = [];
   for (const [i, m] of messages.entries()) {
-    if (m.role === 'user') texts.push(...attachedFiles(m.content).flatMap((f) => (isIt(f.path) ? [f.text] : [])));
-    else if (m.role === 'assistant') {
-      const results = storedResults(messages, i);
-      for (const [k, call] of (m.tool_calls ?? []).entries()) {
-        const args = canonicalArguments(unwrapCall(call.function.name, call.function.arguments).args);
-        const result = results[k]?.content;
-        const name = ranTool(call, result);
-        if (isIt(pathOf(tools.get(name) ?? builtinTool(name), args))) texts.push(...textsIn(args), result ?? '');
-      }
-    }
+    if (m.role === 'assistant') owed = [...(m.tool_calls ?? [])];
+    else if (m.role === 'tool') {
+      const call = owed.shift();
+      if (!call) continue;
+      const { tool, args } = asItRan(call, m.content, tools);
+      known = effectOf(tool, args, abs, isIt)?.(known, asAnswered(m.content), i < lastReply) ?? known;
+    } else if (m.role === 'user')
+      for (const f of attachedFiles(m.content)) if (isIt(f.path)) known = withShown(known, plainLines(f.text, 1));
   }
-  return texts;
+  return known;
 }
 
 /**
- * The first line (1-based) of a file's `text` that `shown` doesn't hold in full, or undefined when it holds them all.
- * It goes by what is in the conversation now, so a line cut short, a result capped on its way there and a part lost to
- * compaction are not seen. A line that repeats has to be there as often as in the file; blank lines don't count.
+ * The first line (1-based) of a file's `text` that isn't known to stand there, or undefined when all are. In doubt a
+ * line counts as unseen: one read too many costs a call, one too few the owner's text. Blank lines don't count.
  */
-export function firstUnseenLine(text: string, shown: readonly string[]): number | undefined {
-  const seen = new Map<string, number>();
-  const note = (line: string) => seen.set(line, (seen.get(line) ?? 0) + 1);
-  for (const line of normalizeText(shown.join('\n')).split('\n')) {
-    note(line.trimEnd());
-    if (LINE_NUMBER.test(line)) note(line.replace(LINE_NUMBER, '').trimEnd());
-  }
-  const lines = normalizeText(text).split('\n');
-  const at = lines.findIndex((raw) => {
-    const line = raw.trimEnd();
-    if (!line) return false;
-    const left = seen.get(line) ?? 0;
-    seen.set(line, left - 1);
-    return left <= 0;
-  });
+export function firstUnseenLine(text: string, known: KnownLines): number | undefined {
+  const at = linesOf(text).findIndex((line, k) => line.trim() !== '' && !isSame(known.get(k + 1) ?? '', line));
   return at < 0 ? undefined : at + 1;
 }

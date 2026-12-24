@@ -1455,14 +1455,17 @@ function appended(before: string, added: string): string {
   return before + (before.endsWith('\n') ? '' : eol) + asLineEnds(added, eol);
 }
 
-/** How the model gets to see line `line`, the first it hasn't been shown, which has `length` characters. */
-function howToRead(line: number, length: number): string {
+/**
+ * How the model gets to see line `line`, the first it hasn't been shown, which has `length` characters. Where that is
+ * tells which lines before it the model has right, so it isn't said of a file that isn't `open` (mayShow).
+ */
+function howToRead(line: number, length: number, open: boolean): string {
   const instead = 'first, or change only the parts that need it with edit_file.';
   if (length > SHORT_FILE_CHARS)
     return `Line ${line} is too long to show whole (${length.toLocaleString('en-US')} characters): change it with edit_file or a command.`;
   if (length > LONG_LINE_CHARS)
     return `Read line ${line} by itself with read_file (offset ${line}, limit 1) ${instead}`;
-  return `Read ${line === 1 ? 'it with read_file' : `the rest with read_file (offset ${line})`} ${instead}`;
+  return `Read ${line === 1 || !open ? 'it with read_file' : `the rest with read_file (offset ${line})`} ${instead}`;
 }
 
 /**
@@ -1485,10 +1488,11 @@ function unseenProblem(path: string, abs: string, text: string, ctx: ToolContext
   // Without a conversation to ask, nothing is known to have been shown.
   const line = ctx.firstUnseenLine ? ctx.firstUnseenLine(abs, text) : 1;
   if (line === undefined) return;
-  const whole = mayShow(path, ctx) ? shortFile(text) : undefined;
+  const open = mayShow(path, ctx);
+  const whole = open ? shortFile(text) : undefined;
   const next =
     whole === undefined
-      ? howToRead(line, (text.split(/\r\n?|\n/)[line - 1] ?? '').length)
+      ? howToRead(line, (text.split('\n')[line - 1] ?? '').length, open)
       : `The whole file is:\n${whole}\nChange only the parts that need it with edit_file, or, to replace all of it, call write_file again with the complete new content.`;
   return {
     output: `${path} already exists, and you have not been shown all of it, so replacing it would lose the rest. ${next}`,
@@ -1564,7 +1568,8 @@ export const writeFileTool = defineTool({
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
-    const refused = writeProblem(a, abs, file, ctx);
+    // The owner's yes to this write is not one to showing the file, which may have changed while they were asked.
+    const refused = writeProblem(a, abs, file, { ...ctx, readBlocked: undefined });
     if (refused) return refused;
     if (a.append) return appendTo(ctx, abs, a.path, a.content, file);
     const before = file.state === 'text' ? file.text : null;

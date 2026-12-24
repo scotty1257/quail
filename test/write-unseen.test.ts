@@ -3,11 +3,14 @@ import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { firstUnseenLine } from '../src/agent/seen';
+import type { StoredMessage } from '../src/agent/request';
+import { firstUnseenLine, knownLines } from '../src/agent/seen';
 import type { ApprovalAnswer, Session } from '../src/agent/session';
 import { expandMentions } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
-import { editFileTool } from '../src/tools/edit';
+import { editFileTool, writeFileTool } from '../src/tools/edit';
+import { readFileTool } from '../src/tools/fs';
+import type { ToolContext, ToolDef } from '../src/tools/registry';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir, toolCtx } from './helpers';
 
@@ -95,6 +98,52 @@ describe('write_file over a file that is there', () => {
     expect(answers[1]).toContain(
       'Read the rest with read_file (offset 9) first, or change only the parts that need it with edit_file.',
     );
+  });
+
+  const edit = (old_string: string, new_string: string): Call => [
+    'edit_file',
+    { path: 'data.txt', old_string, new_string },
+  ];
+  const zeros = (n: number) => '0,0\n'.repeat(n);
+
+  it.each([
+    ['the lines read', 35, [read({ limit: 16 })]],
+    ['the same lines read twice', 35, [read({ limit: 18 }), read({ limit: 18 })]],
+    ['a peek and the same lines again', 35, [run('head -n 17 data.txt'), run('head -n 18 data.txt')]],
+    ['rows added with edit_file and shown in its answer', 25, [read({ limit: 16 }), edit('t,v', `t,v\n${zeros(12)}`)]],
+    [
+      'rows that an edit further up moved',
+      25,
+      [read({ limit: 13 }), edit('t,v', `t,v\n${'1,1\n'.repeat(11)}1,1`), read({ offset: 14, limit: 12 })],
+    ],
+    ['rows that an edit took out', 55, [read({ limit: 21 }), edit(`t,v\n${zeros(20)}`, 't,v\n')]],
+    ['rows from before a command took some out', 50, [read({ limit: 36 }), run("sed -i '' 2,15d data.txt")]],
+  ])('refuses to write back %s in a file whose lines repeat, however often it tries', async (_what, length, shown) => {
+    const tries = [1, 2, 3].map((n) => reply(write(`t,v\n${zeros(12)}try ${n}\n`)));
+    const { after, answers } = await turn(`t,v\n${zeros(length - 1)}`, [...shown.map((c) => reply(c)), ...tries]);
+    for (const answer of answers.slice(-3)) expect(answer).toContain('you have not been shown all of it');
+    expect(after).not.toContain('try');
+  });
+
+  it('counts what an edit in the same reply moved, though its answer was not read yet', async () => {
+    const { after } = await turn(`t,v\n${zeros(34)}`, [
+      reply(read({ limit: 21 })),
+      reply(edit(`t,v\n${zeros(20)}`, 't,v\n'), write('t,v\n')),
+    ]);
+    expect(after).toBe(`t,v\n${zeros(14)}`);
+  });
+
+  it('does not say which lines of a secret file the model has right', async () => {
+    const secret = (content: string): Call => ['write_file', { path: '.env', content }];
+    // The command doesn't name the file, so all that quail knows is that the model wrote its first line.
+    const { answers } = await turn(
+      '',
+      [reply(secret('A=1\n')), reply(run('echo B=2 | tee -a .en?')), reply(secret('x'))],
+      {
+        file: '.env',
+      },
+    );
+    expect(answers[2]).toContain('Read it with read_file first, or');
   });
 
   it('shows a short file it refuses to replace, and then lets the same write through', async () => {
@@ -210,19 +259,128 @@ describe('write_file over a file that is there', () => {
       },
     });
     expect(changed.after).toBe('changed while you were asked\n');
+    expect(changed.answers.join('\n')).not.toContain('changed while');
   });
 });
 
 describe('firstUnseenLine', () => {
-  it('counts lines that repeat, so three seen of five are not all of them', () => {
-    expect(firstUnseenLine('x\nx\nx\nx\nx\n', ['1│x\n2│x\n3│x'])).toBe(4);
-    expect(firstUnseenLine('x\nx\nx\n', ['1│x\n2│x', '3│x'])).toBeUndefined();
+  const known = (...lines: string[]) => new Map(lines.map((line, k) => [k + 1, line]));
+
+  it('goes by the number of a line, so three known of five that are the same are not all of them', () => {
+    expect(firstUnseenLine('x\nx\nx\nx\nx\n', known('x', 'x', 'x'))).toBe(4);
+    expect(firstUnseenLine('x\nx\nx\n', known('x', 'x', 'x'))).toBeUndefined();
+    expect(firstUnseenLine('y\nx\n', known('x', 'y'))).toBe(1);
   });
 
-  it('reads past blank lines and Windows line ends', () => {
-    expect(firstUnseenLine('a\r\n\r\nb  \r\n', ['1│a\n2│\n3│b'])).toBeUndefined();
-    expect(firstUnseenLine('a\n\nb\n', ['1│a'])).toBe(3);
+  it('reads past blank lines, Windows line ends and spaces at the end of a line', () => {
+    expect(firstUnseenLine('a\r\n\r\nb  \r\n', known('a', '', 'b'))).toBeUndefined();
+    expect(firstUnseenLine('a\n\nb\n', known('a'))).toBe(3);
   });
+});
+
+/** A small repeatable source of random numbers (mulberry32): whole numbers from 0 up to, not including, `n`. */
+function randomFrom(seed: number): (n: number) => number {
+  let state = seed;
+  return (n) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+}
+
+describe('a file of few different lines, read, edited, appended to and written at random', () => {
+  /** A line of the file as this test follows it: `shown` once the model was given this very line, or wrote it. */
+  interface Row {
+    text: string;
+    shown: boolean;
+  }
+
+  /** Runs one conversation. Returns how many writes went through, and any that lost a line the model never saw. */
+  async function converse(seed: number) {
+    const random = randomFrom(seed);
+    const cwd = realTempDir('unseen-random');
+    const file = join(cwd, 'data.txt');
+    const row = (shown: boolean): Row => ({ text: ['0,0', '0,0', '1,0', '  0,0', ''][random(5)], shown });
+    const some = (most: number, shown: boolean) => Array.from({ length: 1 + random(most) }, () => row(shown));
+    const textOf = (rows: Row[]) => rows.map((r) => `${r.text}\n`).join('');
+    let rows = some(38, false);
+    writeFileSync(file, textOf(rows));
+
+    const messages: StoredMessage[] = [];
+    const ctx: ToolContext = {
+      ...toolCtx(cwd),
+      readBlocked: () => false,
+      firstUnseenLine: (abs, text) => firstUnseenLine(text, knownLines(abs, messages, cwd, new Map())),
+    };
+    /** Marks the lines an answer shows by their numbers, which were right when it was given. */
+    const markShown = (answer: string, at: Row[]) => {
+      for (const [, n] of answer.matchAll(/^ *(\d+)(?:│| {2})/gm))
+        if (at[Number(n) - 1]) at[Number(n) - 1].shown = true;
+    };
+    const lost: string[] = [];
+    let written = 0;
+    for (let step = 0; step < 14; step++) {
+      // Up to three calls in a reply: none of them has seen what the others answered.
+      const calls = Array.from({ length: 1 + (random(4) ? 0 : random(3)) }, () => {
+        const from = random(rows.length);
+        const picked = rows.slice(from, from + 1 + random(12));
+        const kind = random(10);
+        const path = 'data.txt';
+        if (kind < 4) return { tool: readFileTool, args: { path, offset: 1 + from, limit: 1 + random(30) } };
+        if (kind < 7)
+          return { tool: editFileTool, args: { path, old_string: textOf(picked), new_string: textOf(some(6, true)) } };
+        if (kind < 8) return { tool: writeFileTool, args: { path, content: textOf(some(4, true)), append: true } };
+        return { tool: writeFileTool, args: { path, content: textOf(some(20, true)) } };
+      });
+      messages.push({
+        role: 'assistant',
+        content: '',
+        tool_calls: calls.map(({ tool, args }) => ({ function: { name: tool.name, arguments: args } })),
+      });
+      const answered: [string, Row[]][] = [];
+      for (const { tool, args } of calls) {
+        const before = readFileSync(file, 'utf8');
+        const result = await (tool as ToolDef).run(args as never, ctx);
+        const answer = typeof result === 'string' ? result : result.output;
+        messages.push({ role: 'tool', tool_name: tool.name, content: answer });
+        const mine = (text = '') =>
+          text
+            .split('\n')
+            .slice(0, -1)
+            .map((line) => ({ text: line, shown: true }));
+        const given = args as { content?: string; old_string?: string; new_string?: string };
+        if (answer.startsWith('Wrote ')) {
+          written++;
+          if (rows.some((r) => r.text.trim() && !r.shown)) lost.push(`seed ${seed}, step ${step}: ${before}`);
+          rows = mine(given.content);
+        } else if (answer.startsWith('Appended ')) rows = [...rows, ...mine(given.content)];
+        else if (answer.startsWith('Edited ')) {
+          const old = mine(given.old_string).map((r) => r.text.trim());
+          const at = rows.findIndex((_, i) => old.every((line, k) => rows[i + k]?.text.trim() === line));
+          const exact = before.indexOf(given.old_string ?? '');
+          const first = exact < 0 ? at : before.slice(0, exact).split('\n').length - 1;
+          const now = readFileSync(file, 'utf8').split('\n').slice(0, -1);
+          const added = now.length - rows.length + old.length;
+          const changed = now.slice(first, first + added).map((text) => ({ text, shown: true }));
+          rows = [...rows.slice(0, first), ...changed, ...rows.slice(first + old.length)];
+        }
+        expect(textOf(rows)).toBe(readFileSync(file, 'utf8'));
+        answered.push([answer, rows]);
+      }
+      for (const [answer, at] of answered) markShown(answer, at);
+      if (!rows.length) break;
+    }
+    return { written, lost };
+  }
+
+  it('is never replaced while it holds a line the model was not shown', async () => {
+    const runs = [];
+    for (let seed = 1; seed <= 120; seed++) runs.push(await converse(seed));
+    expect(runs.flatMap((r) => r.lost)).toEqual([]);
+    // Refusing every write would pass the line above.
+    expect(runs.reduce((n, r) => n + r.written, 0)).toBeGreaterThan(60);
+  }, 30_000);
 });
 
 describe('edit_file when old_string is not found', () => {
