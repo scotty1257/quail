@@ -706,9 +706,13 @@ describe('screen in a session', () => {
     /**
      * Runs a turn of these calls, in which TextEdit's window is `shownAfter(n)` once n steps have run (a look needs no
      * approval, so it is none). Which calls, by position, were refused as repeats, what the model was told of each, and
-     * the turn's events.
+     * the turn's events. `answersAt(n)`: what else the helper answers from the nth step on.
      */
-    async function refused(calls: Record<string, unknown>[], shownAfter: (n: number) => Tree) {
+    async function refused(
+      calls: Record<string, unknown>[],
+      shownAfter: (n: number) => Tree,
+      answersAt: (n: number) => Record<string, unknown> = () => ({}),
+    ) {
       const h = fakeHelper({ tree: shownAfter(0) });
       const s = await session('chat');
       let steps = 0;
@@ -718,6 +722,7 @@ describe('screen in a session', () => {
         h.set({
           tree: shownAfter(steps),
           screenshot: { width: 640, height: 400, scale: 0.5, origin: { x: 0, y: 0 }, png },
+          ...answersAt(steps),
         });
         return 'yes' as const;
       };
@@ -792,6 +797,16 @@ describe('screen in a session', () => {
         );
         // Opened again later, the conversation still knows it for a call that never ran.
         expect(refusalIn(told[0])).toEqual({ summary: 'repeated call' });
+      });
+
+      // The scroll that worked may have moved something; the two that failed after it did not.
+      it.each([
+        ['from the start', 1, [4, 5, 6]],
+        ['after one that worked', 2, [6, 7, 8]],
+      ])('stops a scroll that fails %s after two failures', async (_, from, at) => {
+        const failing = (n: number) =>
+          n >= from ? { scroll: { error: 'TextEdit is not in front', code: 'focus' } } : {};
+        expect((await refused(looking(8, scroll), () => cut(TREE), failing)).at).toEqual(at);
       });
 
       // The click and the look are refused in different words, by turns: still one model stuck on one thing.

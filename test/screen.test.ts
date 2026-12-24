@@ -181,16 +181,7 @@ describe('helperArgs', () => {
 
 describe('onlyMoves', () => {
   const MOVING = ['tab', 'left', 'right', 'up', 'down', 'pageup', 'pagedown', 'home', 'end'];
-  const farther = [
-    'shift+tab',
-    'option+left',
-    'alt+right',
-    'opt+left',
-    'cmd+right',
-    'command+left',
-    'fn+up',
-    'fn+left',
-  ];
+  const farther = ['shift+tab', 'option+left', 'alt+right', 'opt+left', 'fn+up', 'fn+left'];
 
   it.each([...MOVING, ...farther, ' Shift+Tab '])('knows that %s only moves', (combo) => {
     expect(onlyMoves(combo)).toBe(true);
@@ -200,13 +191,20 @@ describe('onlyMoves', () => {
     for (const combo of [key, `shift+${key}`, `cmd+${key}`]) expect(onlyMoves(combo)).toBe(false);
   });
 
-  // They switch apps, tabs or Spaces, open a file in Finder, or move a line of code.
-  it.each(['cmd+tab', 'ctrl+tab', 'ctrl+left', 'cmd+down', 'option+up', 'cmd+option+left', 'cmd+end'])(
-    'takes %s for one that may do more, though its key moves',
-    (combo) => {
-      expect(onlyMoves(combo)).toBe(false);
-    },
-  );
+  // They switch apps, tabs or Spaces, leave a page and what was typed there, open a file in Finder, or move a line.
+  it.each([
+    'cmd+tab',
+    'ctrl+tab',
+    'ctrl+left',
+    'cmd+left',
+    'command+right',
+    'cmd+down',
+    'option+up',
+    'cmd+option+left',
+    'cmd+end',
+  ])('takes %s for one that may do more, though its key moves', (combo) => {
+    expect(onlyMoves(combo)).toBe(false);
+  });
 });
 
 describe('parseKeyCombo', () => {

@@ -38,7 +38,7 @@ export class RepeatedCalls {
   private rereaders = new Set<string>();
   /** Per exact look (see `looked`): hashes of what it showed last, and of all it showed this turn without timings. */
   private shown = new Map<string, { last: string; seen: string; all: Set<string> }>();
-  /** The exact steps that do little harm when made once too often (ToolDef.safeToRepeat). */
+  /** The exact steps that do no harm when made once too often, and worked when they last ran (ToolDef.safeToRepeat). */
   private safe = new Set<string>();
   /** The tools whose last look showed only the first part of what there is (ToolResult.showsPart). */
   private cutLooks = new Set<string>();
@@ -197,9 +197,13 @@ export class RepeatedCalls {
     for (const call of this.totals.keys()) if (isStep(call) && (isNew || mayHaveWorked(call))) this.totals.delete(call);
   }
 
-  /** This exact step does little harm when made once too often (ToolDef.safeToRepeat); see `looked`. */
-  safeToRepeat(name: string, args: unknown) {
-    this.safe.add(key(name, args));
+  /**
+   * Whether this exact step, as it last ran, does no harm when made once too often (ToolDef.safeToRepeat); see `looked`.
+   * One that worked and now fails moves nothing any more, so it loses the benefit of the doubt.
+   */
+  safeToRepeat(name: string, args: unknown, safe: boolean) {
+    if (safe) this.safe.add(key(name, args));
+    else this.safe.delete(key(name, args));
   }
 
   /**

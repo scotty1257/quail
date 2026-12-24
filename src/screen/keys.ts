@@ -60,8 +60,8 @@ export function parseKeyCombo(combo: string): KeyCombo {
   return { modifiers: parts, key };
 }
 
-/** Option moves by a word, Command to the end of the line, fn makes the arrow Home or End. */
-const SIDEWAYS = ['alt', 'option', 'opt', 'cmd', 'command', 'fn'];
+/** Option moves by a word, fn makes the arrow Home or End. Not Command: in a browser that goes a page back or forward. */
+const SIDEWAYS = ['alt', 'option', 'opt', 'fn'];
 
 /** The keys that only move the cursor, the focus or the page, each with the modifiers it still only moves with. */
 const MOVING_KEYS = new Map<string, readonly string[]>([
