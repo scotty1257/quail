@@ -1087,33 +1087,42 @@ function isInDoctest(lines: string[], at: number): boolean {
 const placeholdersIn = (lines: string[]) =>
   [...lines.keys()].filter((at) => isPlaceholderLine(lines[at]) && !isInDoctest(lines, at));
 
-/**
- * A "// ... existing code ..." line the model wrote instead of the real code. One that stood in the same function or
- * class before is fine, and in a Python `path` a `...` can be a whole body.
- */
-export function lazyPlaceholder(newText: string, oldText = '', path = ''): string | undefined {
-  const [lines, oldLines] = [newText, oldText].map((text) => text.split('\n'));
-  const found = placeholdersIn(lines);
-  if (!found.length) return undefined;
-  const stubs = isPython(path) ? stubsIn(newText, oldText) : undefined;
-  const isNew = newInPlace(lines, found, oldLines, placeholdersIn(oldLines));
-  const lazy = found.find((at) => (stubs?.has(at) ? stubs.get(at)?.codeLost : isNew.has(at)));
-  return lazy === undefined ? undefined : lines[lazy].trim();
-}
+/** A line that stands for code the model left out, and the new name when it is the body of a renamed Python function. */
+type LeftOut = { line: string; newName?: string };
 
 /**
- * Why `newText` is refused when it has a placeholder (lazyPlaceholder): `what` it is, and `advice` on what to write.
- * Only a stub under a new name can be meant, so only then does it say how to add one where code goes.
+ * The "// ... existing code ..." lines the model wrote instead of the real code. One that stood in the same function or
+ * class before is fine, and in a Python `path` a `...` can be a whole body.
+ */
+function leftOut(newText: string, oldText: string, path: string): LeftOut[] {
+  const [lines, oldLines] = [newText, oldText].map((text) => text.split('\n'));
+  const found = placeholdersIn(lines);
+  if (!found.length) return [];
+  const stubs = isPython(path) ? stubsIn(newText, oldText) : undefined;
+  const isNew = newInPlace(lines, found, oldLines, placeholdersIn(oldLines));
+  return found.flatMap((at) => {
+    const stub = stubs?.get(at);
+    if (stub ? !stub.codeLost : !isNew.has(at)) return [];
+    return [{ line: lines[at].trim(), newName: stub?.codeLost === 'other name' ? stub.name : undefined }];
+  });
+}
+
+/** The first line of `newText` that stands for code left out (leftOut). */
+export const lazyPlaceholder = (newText: string, oldText = '', path = ''): string | undefined =>
+  leftOut(newText, oldText, path)[0]?.line;
+
+/**
+ * Why `newText` is refused when it leaves code out: `what` it is, and `advice` on what to write. A stub under a new
+ * name can be meant, so then it says how to add one where code goes. Not when any other code is left out as well: the
+ * same two edits would lose that.
  */
 function placeholderError(what: string, advice: string, newText: string, oldText: string, path: string) {
-  const lazy = lazyPlaceholder(newText, oldText, path);
-  if (!lazy) return undefined;
-  const stubs = isPython(path) ? [...stubsIn(newText, oldText).values()] : [];
-  const stub = stubs.find((s) => s.codeLost === 'other name');
-  const ifMeant = stub
-    ? ` If "${stub.name}" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.`
+  const all = leftOut(newText, oldText, path);
+  if (!all.length) return undefined;
+  const ifMeant = all.every((l) => l.newName)
+    ? ` If "${all[0].newName}" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.`
     : '';
-  return `${what} contains a placeholder ("${lazy}") instead of real code. ${advice}${ifMeant}`;
+  return `${what} contains a placeholder ("${all[0].line}") instead of real code. ${advice}${ifMeant}`;
 }
 
 /** Show the edited region with line numbers, so the next edit can be made without another read. */

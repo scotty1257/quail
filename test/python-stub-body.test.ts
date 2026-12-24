@@ -86,6 +86,26 @@ describe('"..." as the body of a Python function or class (#369)', () => {
       'class F(A):\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n',
       'class G(A):\n    def a(self):\n        return 1\n\n    async def c(self):\n        ...\n',
     ],
+    [
+      'a function beside a new one with other code',
+      'def a(self):\n    return 1\n',
+      'def b(self):\n    ...\n\ndef helper(self):\n    return 2\n',
+    ],
+    [
+      'a method beside a new one with less than half of its lines',
+      'class F:\n    def a(self):\n        x = 1\n        y = 2\n        return x + y\n',
+      'class F:\n    def b(self):\n        ...\n\n    def helper(self):\n        x = 1\n        return x\n',
+    ],
+    [
+      'a method of a class beside a new class with other code',
+      'class F:\n    def a(self):\n        return 1\n',
+      'class G:\n    def b(self):\n        ...\n\nclass H:\n    def c(self):\n        return 2\n',
+    ],
+    [
+      'a method of a renamed class beside one with the same code',
+      'class F:\n    def a(self):\n        return 1\n\n    def c(self):\n        return 1\n',
+      'class G:\n    def b(self):\n        ...\n\n    def c(self):\n        return 1\n',
+    ],
   ])('is a placeholder in %s that gets another name in the same edit', async (_, before, after) => {
     const dir = tempDir('stub-renamed');
     writeFileSync(join(dir, 'a.py'), before);
@@ -108,6 +128,21 @@ describe('"..." as the body of a Python function or class (#369)', () => {
       'in a new class, where another class is renamed with its method and keeps its code',
       'class F:\n    def a(self):\n        return 1\n',
       `${PROTOCOL}\nclass G:\n    def b(self):\n        return 1\n`,
+    ],
+    [
+      'beside one that is renamed and keeps half of its lines',
+      'def f(x):\n    y = x * 2\n    return y\n',
+      'def h(x):\n    y = x * 2\n    return y + 1\n\ndef g(x):\n    ...\n',
+    ],
+    [
+      'where its code moves to a function of another class',
+      'class A:\n    def a(self):\n        return 1\n\nclass B:\n    x = 1\n',
+      'class A:\n    def s(self):\n        ...\n\nclass B:\n    x = 1\n\n    def b(self):\n        return 1\n',
+    ],
+    [
+      'beside a property whose setter becomes a method',
+      'class F:\n    def x(self):\n        return self.y\n\n    def x(self, v):\n        self.y = v\n',
+      'class F:\n    def x(self):\n        return self.y\n\n    def set_x(self, v):\n        self.y = v\n\n    def z(self):\n        ...\n',
     ],
     ['where a function without code goes', 'def f(x):\n    pass\n', 'def g(x):\n    ...\n'],
   ])('is code in a function with a new name %s', (_, before, after) => {
@@ -138,7 +173,29 @@ describe('"..." as the body of a Python function or class (#369)', () => {
     expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(after);
   });
 
+  it('is a placeholder in a method, where another class gets one of that name with other code', () => {
+    const before = 'class A:\n    def a(self):\n        return 1\n\nclass B:\n    x = 1\n';
+    const after =
+      'class A:\n    def a(self):\n        ...\n\nclass B:\n    x = 1\n\n    def a(self):\n        return 2\n';
+    expect(lazyPlaceholder(after, before, 'a.py')).toBe('...');
+  });
+
   it.each([
+    [
+      'a function under a new name while another loses its body under its own',
+      'def a(x):\n    return 1\n\ndef b(x):\n    return 2\n',
+      'def a(x):\n    ...\n\ndef c(x):\n    ...\n',
+    ],
+    [
+      'the same the other way round',
+      'def b(x):\n    return 2\n\ndef a(x):\n    return 1\n',
+      'def c(x):\n    ...\n\ndef a(x):\n    ...\n',
+    ],
+    [
+      'a function under a new name while a comment stands for the code of another',
+      'def a(x):\n    return 1\n\ndef b(x):\n    return 2\n',
+      'def c(x):\n    ...\n\ndef a(x):\n    # ... existing code ...\n',
+    ],
     ['a function that keeps its name', 'def b(x):\n    return x\n', 'def b(x):\n    ...\n'],
     ['part of a function', 'def a(x):\n    y = x\n    return y\n', 'def b(x):\n    ...\n    return y\n'],
     ['a comment', 'def a(x):\n    return x\n', 'def b(x):\n    # ... existing code ...\n'],

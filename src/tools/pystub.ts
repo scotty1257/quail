@@ -24,19 +24,22 @@ function headerEnd(lines: string[], start: number): { line: number; rest: string
   }
 }
 
-/** Whether the def or class whose header starts at line `start` has code in its body: more than a docstring or `...`. */
-function hasCode(lines: string[], start: number): boolean {
+/**
+ * The lines of code, without their indents, in the body of the def or class whose header starts at line `start`: none
+ * when it holds no more than a docstring or `...`.
+ */
+function codeIn(lines: string[], start: number): string[] {
   const end = headerEnd(lines, start);
-  if (!end) return false;
-  if (end.rest) return !NO_CODE.test(end.rest);
+  if (!end) return [];
   const after = lines.slice(end.line + 1);
   const out = after.findIndex((l) => l.trim() !== '' && indentWidth(l) <= indentWidth(lines[start]));
-  const body = after.slice(0, out < 0 ? undefined : out).join('\n');
-  return !NO_CODE.test(body.replace(DOCSTRING, ''));
+  const block = after.slice(0, out < 0 ? undefined : out).join('\n');
+  const body = end.rest || block.replace(DOCSTRING, '');
+  return NO_CODE.test(body) ? [] : body.split('\n').flatMap((l) => l.trim() || []);
 }
 
-/** A def or class in some Python: its first line, what it is, its name, the name of the one it is in, and hasCode. */
-type Header = { at: number; kind: string; name: string; inside: string | undefined; isCode: boolean };
+/** A def or class in some Python: its first line, what it is, its name, the name of the one it is in, and its codeIn. */
+type Header = { at: number; kind: string; name: string; inside: string | undefined; code: string[] };
 
 /** The defs and classes in `lines`, in order. */
 function headersIn(lines: string[]): Header[] {
@@ -47,50 +50,59 @@ function headersIn(lines: string[]): Header[] {
     if (!name) continue;
     const width = indentWidth(line);
     while (open.length && open.at(-1)!.width >= width) open.pop();
-    headers.push({ at, kind, name, inside: open.at(-1)?.name, isCode: hasCode(lines, at) });
+    headers.push({ at, kind, name, inside: open.at(-1)?.name, code: codeIn(lines, at) });
     open.push({ width, name });
   }
   return headers;
 }
 
-/** By `keyOf`, how many more defs and classes with code there are in `old` than in `now`. */
-function codeLost(now: Header[], old: Header[], keyOf: (h: Header) => string): (h: Header) => number {
-  const lost = new Map<string, number>();
-  const add = (headers: Header[], n: number) => {
-    for (const h of headers) if (h.isCode) lost.set(keyOf(h), (lost.get(keyOf(h)) ?? 0) + n);
-  };
-  add(old, 1);
-  add(now, -1);
-  return (h) => lost.get(keyOf(h)) ?? 0;
+/** How many of `headers` have code, by what they are, their name and the class they are in. */
+function countCode(headers: Header[]): (h: Header) => number {
+  const counts = new Map<string, number>();
+  for (const h of headers) if (h.code.length) counts.set(inClass(h), (counts.get(inClass(h)) ?? 0) + 1);
+  return (h) => counts.get(inClass(h)) ?? 0;
+}
+
+const inClass = (h: Header) => JSON.stringify([h.kind, h.name, h.inside]);
+
+/**
+ * The defs and classes of the `old` text whose code is gone from the text `now`. One that was moved or renamed still has
+ * its code when a new one has at least half of its lines. Each new one counts for one old one: with two alike, the
+ * code of the first would otherwise hide that the second lost its own.
+ */
+function withoutTheirCode(now: Header[], old: Header[]): Header[] {
+  const [has, had] = [countCode(now), countCode(old)];
+  const gone = new Set(old.filter((h) => h.code.length && has(h) < had(h)));
+  for (const { kind, name, code } of now.filter((h) => h.code.length && has(h) !== had(h))) {
+    const lines = new Set(code);
+    const isFrom = (h: Header) => h.kind === kind && h.code.filter((l) => lines.has(l)).length * 2 >= h.code.length;
+    const candidates = [...gone];
+    const from = candidates.find((h) => h.name === name && isFrom(h)) ?? candidates.find(isFrom);
+    if (from) gone.delete(from);
+  }
+  return [...gone];
 }
 
 /**
  * Tells for a def or class of the text `now` whose body is `...` whether the dots stand for code of the `old` text,
  * and whether that had the same name. Only the kind and the name count: a function that is given another parameter, a
- * return type or `async` is still the same one. A new name is taken for a new name of an old one when more of them with
- * code are gone from the same class, or from outside any, than there are new ones with code.
+ * return type or `async` is still the same one. A new name is taken for a new name of any that lost its code in the
+ * same class, or outside any.
  */
 function codeBehind(now: Header[], old: Header[]): (stub: Header) => Stub['codeLost'] {
   const names = [now, old].map((headers) => new Set(headers.map((h) => h.name)));
   const isInBoth = (name: string) => names.every((n) => n.has(name));
   // A class that only one of the texts has may be the other's under a new name, so all of those count as one place.
-  const byPlace = ({ kind, inside }: Header) => JSON.stringify([kind, inside && isInBoth(inside) ? inside : !!inside]);
+  const inPlace = ({ kind, inside }: Header) => JSON.stringify([kind, inside && isInBoth(inside) ? inside : !!inside]);
   const byName = (h: Header) => `${h.kind} ${h.name}`;
-  const byClass = (h: Header) => `${byName(h)} in ${h.inside}`;
-  const byNameAndPlace = (h: Header) => `${byName(h)} in ${byPlace(h)}`;
-  const [lostName, lostInClass] = [byName, byClass].map((keyOf) => codeLost(now, old, keyOf));
-
-  const [here, before] = [now, old].map((headers) => new Set(headers.map(byNameAndPlace)));
-  const gone = old.filter((h) => !here.has(byNameAndPlace(h)) && lostName(h) > 0);
-  const added = now.filter((h) => !before.has(byNameAndPlace(h)) && lostName(h) < 0);
-  const lostInPlace = codeLost(added, gone, byPlace);
-
-  const wasInClass = new Set(old.map(byClass));
+  const lost = withoutTheirCode(now, old);
+  const [lostInClass, lostNames, lostInPlace] = [inClass, byName, inPlace].map((keyOf) => new Set(lost.map(keyOf)));
+  const wasInClass = new Set(old.map(inClass));
   return (stub) => {
-    // Another of the same name can go with its code, or take over the code of this one.
-    if (wasInClass.has(byClass(stub))) return lostName(stub) > 0 && lostInClass(stub) > 0 ? 'same name' : undefined;
-    if (lostName(stub) > 0) return 'same name';
-    return lostInPlace(stub) > 0 ? 'other name' : undefined;
+    // One that was there before is only asked about its own code: another of the same name can go with its code.
+    if (wasInClass.has(inClass(stub))) return lostInClass.has(inClass(stub)) ? 'same name' : undefined;
+    if (lostNames.has(byName(stub))) return 'same name';
+    return lostInPlace.has(inPlace(stub)) ? 'other name' : undefined;
   };
 }
 
