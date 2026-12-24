@@ -60,6 +60,13 @@ export interface ToolTraits {
   touchesPlan: boolean;
   /** Its label starts with the file it touches, so the transcript can make that path a link. */
   labelPath: boolean;
+  /**
+   * Whether a call with these arguments shows the model only what anyone can look up or work out: a web page, a sum,
+   * the weather in a town that was named. The answers after any other call may repeat something of the owner's, so the
+   * model that plans an automatic web search isn't shown them (saidSoFar in src/modes/grounding.ts). Absent for a tool
+   * whose result may be theirs, and for one nobody thought about (fails closed).
+   */
+  publicResult?: (args: Record<string, unknown>) => boolean;
 }
 
 /**

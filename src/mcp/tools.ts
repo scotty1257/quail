@@ -41,6 +41,17 @@ export function mayReadFiles(name: string): boolean {
   return readsFiles(name, name) || name.length >= NAME_LENGTH;
 }
 
+/** Services whose servers search the web and nothing else, by the names their servers go by. */
+const WEB_SEARCH_SERVICE = /(?:^|[_-])(?:brave|duckduckgo|exa|kagi|searxng|serpapi|tavily)[_-]/i;
+
+/**
+ * Whether an MCP tool, by the name the model called it by, searches the web: its name says so, or names a service that
+ * does nothing else. Any other search (mail, a drive, a chat) may find something of the owner's.
+ */
+export function searchesWeb(name: string): boolean {
+  return /web[_-]?search|search[_-]web/i.test(name) || (WEB_SEARCH_SERVICE.test(name) && /search/i.test(name));
+}
+
 type Json = Record<string, unknown>;
 
 const DEFINITIONS_REF = '#/definitions/';

@@ -21,6 +21,8 @@ vi.mock('../src/tools/web', async (orig) => ({
   fetchReadable: vi.fn(async () => ({ title: 'Good', text: 'page text that says more', cut: false })),
 }));
 
+// Every built-in tool is registered, as in any conversation.
+await import('../src/modes');
 const { groundTurn, searchPlanPrompt } = await import('../src/modes/grounding');
 const { fetchReadable } = await import('../src/tools/web');
 const { DEFAULTS } = await import('../src/config');
@@ -182,6 +184,81 @@ describe('what a search is planned from', () => {
         `Conversation so far:\nuser: ${message.typedLine}\n\nLatest message: any news today?`,
       );
     }
+  });
+
+  it('is never an answer about a picture', async () => {
+    const picture = { ...typed('what does it say?'), images: ['aGk='] };
+    const plan = await shown('any news today?', [typed('hi'), said('Hello.'), picture, said('Clara, room 12.')]);
+    expect(plan).toBe(
+      'Conversation so far:\nuser: hi\nassistant: Hello.\nuser: what does it say?\n\nLatest message: any news today?',
+    );
+  });
+
+  describe('after a tool call', () => {
+    const calls = (name: string, args: object = {}, content = '') => ({
+      role: 'assistant',
+      content,
+      tool_calls: [{ function: { name, arguments: args } }],
+    });
+    const result = (tool_name: string, content = 'ok') => ({ role: 'tool', tool_name, content });
+    const before = [typed('who runs Acme?'), said('Jane Doe.'), typed('and what now?')];
+    const PLAN = 'Conversation so far:\nuser: who runs Acme?\nassistant: Jane Doe.\nuser: and what now?';
+
+    it.each([
+      ['reminders', { action: 'list' }],
+      ['notes', { action: 'search', text: 'dentist' }],
+      ['todos', { action: 'list' }],
+      ['memory', { action: 'search', text: 'wife' }],
+      ['screen', { action: 'read' }],
+      ['read_file', { path: 'letter.md' }],
+      ['run_command', { command: 'cat letter.md' }],
+      ['location', {}],
+      ['weather', {}],
+      ['places', { what: 'pharmacy' }],
+      ['fetch_url', { url: 'http://localhost:3000/orders' }],
+      ['fetch_url', { url: 'http://192.168.1.4/' }],
+      ['fetch_url', { url: 'not a url' }],
+      ['calendar_list_events', {}],
+      ['gmail_search_messages', { query: 'dentist' }],
+      ['google_drive_search', { query: 'plan' }],
+      ['a_tool_nobody_knows', {}],
+      ['call_tool', { name: 'gmail_search_messages', arguments: { query: 'dentist' } }],
+      ['ReadFile', { path: 'letter.md' }],
+    ])('leaves out what follows %s %j, which may be about the owner', async (name, args) => {
+      const turn = [calls(name, args), result(name), said('Dentist at 9.'), typed('thanks'), said('Bye, dentist!')];
+      const plan = await shown('any news today?', [...before, ...turn]);
+      expect(plan).not.toMatch(/dentist/i);
+      expect(plan).toContain('user: thanks');
+      // What was said before the call can't repeat it.
+      expect(await shown('x', [...before, calls(name, args, 'Let me look.'), result(name)])).toBe(
+        `${PLAN}\nassistant: Let me look.\n\nLatest message: x`,
+      );
+    });
+
+    it.each([
+      ['web_search', { query: 'Acme' }],
+      ['WebSearch', { query: 'Acme' }],
+      ['fetch_url', { url: 'https://acme.example/about' }],
+      ['quote', { symbols: ['ACME'] }],
+      ['company', { symbol: 'ACME' }],
+      ['calculate', { expression: '2+2' }],
+      ['now', {}],
+      ['weather', { place: 'Lisbon' }],
+      ['places', { what: 'museums', near: 'Lisbon' }],
+      ['brave_brave_web_search', { query: 'Acme' }],
+      ['tavily_tavily-search', { query: 'Acme' }],
+    ])('keeps the answer after %s %j, which only holds what anyone can look up', async (name, args) => {
+      const history = [typed('who runs Acme?'), calls(name, args), result(name), said('Jane Doe.')];
+      expect(await shown('how old is she?', history)).toBe(
+        'Conversation so far:\nuser: who runs Acme?\nassistant: Jane Doe.\n\nLatest message: how old is she?',
+      );
+    });
+
+    it('keeps the answer after a call of a tool that does not exist', async () => {
+      const refused = result('search_mail', 'Unknown tool "search_mail". Available: web_search, now.');
+      const history = [typed('who runs Acme?'), calls('search_mail'), refused, said('Jane Doe.')];
+      expect(await shown('how old is she?', history)).toContain('assistant: Jane Doe.');
+    });
   });
 
   it('is nothing at all when nothing was typed', async () => {

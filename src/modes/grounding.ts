@@ -1,11 +1,15 @@
-import type { Message } from 'ollama';
+import type { Message, ToolCall } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
-import type { StoredMessage } from '../agent/request';
+import { canonicalArguments, type StoredMessage, unwrapCall } from '../agent/request';
 import type { AgentEvent } from '../agent/session';
+import { ranTool, storedResults } from '../agent/storedcall';
+import { wasUnknownTool } from '../agent/toolcall';
 import { LEADING_SUMMARY, splitInput, typedWords } from '../attachments';
 import type { Config } from '../config';
 import { buildSources } from '../interaction/citations';
 import { jsonObjectIn } from '../llm/nearjson';
+import { searchesWeb } from '../mcp/tools';
+import { builtinTool, savedArgs } from '../tools/registry';
 import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
 import { countOf } from '../util/count';
 import { completeFast } from '../util/llm';
@@ -39,30 +43,58 @@ export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string
 
 /**
  * What a search may be planned from: what the owner typed, and the answers. A query leaves the machine, so it must not
- * carry a letter or a log that was piped in or attached, nor the calendar in a briefing. An answer can repeat those, so
- * the answers after the first such message are left out too. Those before it stay: a follow-up often needs a name from
- * one.
+ * carry a letter or a log that was piped in or attached, nor the calendar that a tool or a briefing read. An answer can
+ * repeat those, so the answers after the first of them are left out too. Those before it stay: a follow-up often needs a
+ * name from one.
  */
 function saidSoFar(history: readonly Message[]): { role: string; content: string }[] {
-  const messages = history.filter((m) => m.role === 'user' || m.role === 'assistant');
-  const firstPrivate = messages.findIndex((m) => m.role === 'user' && holdsMore(m));
-  const typed = (m: Message) => typedWords(m as StoredMessage).trim();
-  return messages
-    .filter((m, at) => m.role === 'user' || firstPrivate < 0 || at < firstPrivate)
-    .map((m) => ({ role: m.role, content: m.role === 'user' ? typed(m) : m.content }))
+  const first = history.findIndex((m, at) => (m.role === 'user' ? holdsMore(m) : readsPrivately(history, at)));
+  const before = first < 0 ? history : history.slice(0, first + 1);
+  const answers = new Set(before.filter((m) => m.role === 'assistant'));
+  return history
+    .filter((m) => m.role === 'user' || answers.has(m))
+    .map((m) => ({ role: m.role, content: m.role === 'user' ? typedWords(m as StoredMessage).trim() : m.content }))
     .filter((m) => m.content);
 }
 
 /**
- * Whether a message in the user's role holds more than the owner's typing: text that was piped in, a file, what a
- * command file or a briefing wrote, or the summary of a compaction, which stands for turns that may have held those.
+ * Whether a message in the user's role holds more than the owner's typing: text that was piped in, a file, a picture,
+ * what a command file or a briefing wrote, or the summary of a compaction, which stands for turns that may have held
+ * those.
  */
 function holdsMore(m: Message): boolean {
-  if (LEADING_SUMMARY.test(m.content)) return true;
+  if (LEADING_SUMMARY.test(m.content) || m.images?.length) return true;
   if (isHarnessMessage(m)) return false;
   const { ownWords, typedLine } = m as StoredMessage;
   if (typeof ownWords !== 'string' || typedLine !== undefined || splitInput(ownWords).input) return true;
   return m.content.includes('\n\n<attached_files>\n');
+}
+
+/**
+ * Whether the message at `index` called a tool that may have shown the model something of the owner's: a calendar, a
+ * file, the screen, a server quail can't see into. Decided by the tool and its arguments, never by what was answered.
+ */
+function readsPrivately(history: readonly Message[], index: number): boolean {
+  const results = storedResults(history, index);
+  return (history[index].tool_calls ?? []).some((call, k) => {
+    const result = results[k]?.content;
+    // A name no tool has read nothing, and small models make one up now and then.
+    return !(result !== undefined && wasUnknownTool(result)) && !isPublicCall(call, result);
+  });
+}
+
+/** Tools that only ever look up what a market publishes, named here instead of by the trait in their own files. */
+const MARKET_TOOLS = new Set(['quote', 'company']);
+
+/** Whether a stored call can only have read what anyone can look up (ToolTraits.publicResult). */
+function isPublicCall(call: ToolCall, result: string | undefined): boolean {
+  const name = ranTool(call, result);
+  const tool = builtinTool(name);
+  if (!tool) return searchesWeb(name);
+  if (MARKET_TOOLS.has(tool.name)) return true;
+  const isPublic = tool.traits?.publicResult;
+  const args = canonicalArguments(unwrapCall(call.function.name, call.function.arguments).args);
+  return !!isPublic && savedArgs(tool, args).every((given) => isPublic(given));
 }
 
 /**

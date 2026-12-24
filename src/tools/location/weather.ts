@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { isTimeZone } from '../../interaction/card';
 import { buildWeatherDisplay } from '../../interaction/weather';
 import { defineTool, traitsFor } from '../registry';
-import { type Place, resolvePlace, sourceNote } from './geocode';
+import { namesPlace, type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
 import { imperial } from './units';
 
@@ -129,7 +129,7 @@ export const weatherTool = defineTool({
       .describe('Days from today: 1 today (default), 2 tomorrow, 3 next couple of days, 4 next few days, 7 next week'),
   }),
   risk: 'network',
-  traits: traitsFor({}),
+  traits: traitsFor({ publicResult: (a) => namesPlace(a.place) }),
   label: (a) => `${a.place || 'here'}${a.days && a.days > 1 ? ` · ${a.days} days` : ''}`,
   async run({ place, days = 1 }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);

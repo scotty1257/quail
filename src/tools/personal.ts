@@ -122,7 +122,7 @@ export const nowTool = defineTool({
     place: z.string().optional().describe("City or place to get the time for; leave out for the user's own time"),
   }),
   risk: (a) => (placeAsked(a.place) ? 'network' : 'safe'),
-  traits: traitsFor({}),
+  traits: traitsFor({ publicResult: () => true }),
   label: (a) => placeAsked(a.place) ?? '',
   async run({ place }, ctx) {
     const query = placeAsked(place);

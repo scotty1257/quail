@@ -285,7 +285,7 @@ export const calculateTool = defineTool({
     'Several expressions can be separated by ";".',
   schema: z.object({ expression: z.string().describe('e.g. "(1200 * 0.15) + 42" or "sqrt(2); 3^10"') }),
   risk: 'safe',
-  traits: traitsFor({}),
+  traits: traitsFor({ publicResult: () => true }),
   label: (a) => a.expression,
   async run({ expression }) {
     const parts = expression

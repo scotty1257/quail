@@ -249,7 +249,7 @@ export const webSearchTool = defineTool({
     max_results: z.number().optional().describe('Default 5'),
   }),
   risk: 'network',
-  traits: traitsFor({}),
+  traits: traitsFor({ publicResult: () => true }),
   label: (a) => a.query,
   async run({ query, max_results }, ctx) {
     // Rounded up to a whole number, because some providers get it as it is.
@@ -647,12 +647,16 @@ function privateTargetReason(url: string): string | undefined {
   }
 }
 
+/** Whether a URL the model wrote is a page of the open web, and not one on this machine or its network. */
+const isPublicPage = (url: unknown) =>
+  typeof url === 'string' && URL.canParse(targetUrl(url)) && !privateTargetReason(url);
+
 export const fetchUrlTool = defineTool({
   name: 'fetch_url',
   description: 'Fetch a web page and return its readable text.',
   schema: z.object({ url: z.string().describe('Full http(s) URL') }),
   risk: 'network',
-  traits: traitsFor({}),
+  traits: traitsFor({ publicResult: (a) => isPublicPage(a.url) }),
   label: (a) => a.url,
   alwaysAsk: (a) => privateTargetReason(a.url),
   async run({ url }, ctx) {

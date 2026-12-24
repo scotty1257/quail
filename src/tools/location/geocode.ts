@@ -110,6 +110,9 @@ export function isHere(place: string): boolean {
   return HERE.test(place.replace(/’/g, "'").replace(/\s+/g, ' ').trim().replace(/\.$/, ''));
 }
 
+/** Whether an argument names a place, so that the answer doesn't say where the user is. */
+export const namesPlace = (place: unknown): boolean => typeof place === 'string' && !isHere(place);
+
 /** A place the model named, or the user's location when it named none ("here"). */
 export async function resolvePlace(c: Config, query: string | undefined, signal: AbortSignal): Promise<Place> {
   if (!query || isHere(query)) return currentPlace(c, signal);
