@@ -469,6 +469,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Switching an MCP server or a plugin on or off on the Extensions page now reaches your next conversation without Restart servers. Open conversations keep their tools.
 - Health and `/doctor` in the app no longer stop an MCP server that an open conversation is still using, or start one you switched off. A conversation that changes mode lets go of switched-off servers at once.
 - When two commands ask something at once, from one device or two, both questions are kept: the page shows them one after the other, a reload brings them back, and "Waiting for you" clears once they are answered.
+- Text dragged into the message box goes in where you drop it.
+- Files dragged into the terminal attach whatever characters are in their names, an image named twice is attached once, and HEIC and BMP pictures are converted on a Mac.
+- When the model opens a 3D part and takes a snapshot of it straight away, it gets the picture instead of "The 3D viewer did not answer".
+- The 3D viewer's background and selection colours follow a change between light and dark while a part is open.
 
 ## [0.4.0] - 2026-12-11
 
