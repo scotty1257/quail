@@ -315,7 +315,7 @@ export function App({
   const slashHost = (): SlashHost => ({
     s: sessionRef.current,
     showViewer,
-    busy,
+    busy: () => abortRef.current !== null,
     commands,
     notice,
     md,

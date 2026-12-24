@@ -390,7 +390,7 @@ describe('typing an MCP prompt command', () => {
     const s = { cwd: mkdtempSync(join(tmpdir(), 'quail-mcp-slash-proj-')), mode: 'code', messages: [] };
     return {
       s: s as unknown as Session,
-      busy: false,
+      busy: () => false,
       commands: [],
       notice: vi.fn(),
       md: vi.fn(),

@@ -50,7 +50,7 @@ function fakeHost(over: Partial<SlashHost> = {}): SlashHost {
   const s = { cwd: temp('quail-skillslash-proj-'), think: false, mode: 'code', messages: [] } as unknown as Session;
   return {
     s,
-    busy: false,
+    busy: () => false,
     commands: helpList([], []),
     notice: vi.fn(),
     md: vi.fn(),
@@ -130,7 +130,7 @@ describe('typing /<skill-name>', () => {
 
   it('queues the skill while busy', async () => {
     userSkill('release', 'Cut a release');
-    const host = fakeHost({ busy: true });
+    const host = fakeHost({ busy: () => true });
     await runSlash('/release', host);
     expect(host.enqueue).toHaveBeenCalledWith(expect.objectContaining({ display: '/release' }));
     expect(host.runTurn).not.toHaveBeenCalled();

@@ -30,7 +30,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
   } as unknown as Session;
   const host: SlashHost = {
     s,
-    busy: false,
+    busy: () => false,
     commands: helpList([]),
     notice: vi.fn(),
     md: vi.fn(),
@@ -89,7 +89,6 @@ describe('the slash-command registry', () => {
     expect(findCommand('/quit')?.name).toBe('/exit');
     expect(findCommand('/hooks')?.name).toBe('/permissions');
     expect(findCommand('/memories')?.name).toBe('/memory');
-    expect(findCommand('/sessions')?.run).toBe(findCommand('/resume')?.run);
   });
 
   it('answers an unknown command as before', async () => {
@@ -128,7 +127,7 @@ describe('the slash-command registry', () => {
         '/mockup',
       ].sort(),
     );
-    const host = fakeHost({ busy: true });
+    const host = fakeHost({ busy: () => true });
     await runSlash('/clear', host);
     expect(host.notice).toHaveBeenCalledWith(
       '/clear has to wait until quail is done — press esc to interrupt first',
@@ -192,7 +191,7 @@ describe('custom commands', () => {
   });
 
   it('queues a custom command while busy', async () => {
-    const host = fakeHost({ busy: true });
+    const host = fakeHost({ busy: () => true });
     mkdirSync(join(host.s.cwd, '.quail', 'commands'), { recursive: true });
     writeFileSync(join(host.s.cwd, '.quail', 'commands', 'greet.md'), 'Say hello');
     await runSlash('/greet', host);

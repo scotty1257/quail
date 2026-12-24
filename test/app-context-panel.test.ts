@@ -8,6 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { type Config, DEFAULTS } from '../src/config';
 import type * as ModelList from '../src/interaction/modellist';
 import { createSession } from '../src/modes';
+import type * as Store from '../src/store/db';
+import { saveSession } from '../src/store/db';
 import { App } from '../src/ui/app';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { FakeOllama, held } from './fake-ollama';
@@ -15,11 +17,12 @@ import { NO_LOCAL_SERVER, watchWrites } from './helpers';
 
 /*
  * /context in the running terminal app: the panel takes the keys where the /model picker does, in place of the prompt
- * box, prints nothing into the transcript, and leaves a running turn and a waiting approval alone.
+ * box, prints nothing into the transcript, and leaves a running turn and a waiting approval alone. Then the lists that
+ * take a while to come (/model's, a search's), which must not open over a turn that started meanwhile.
  */
 const fake = new FakeOllama();
 
-/** What /model's list waits for before it is read: nothing, unless a test holds it back as a slow catalogue would. */
+/** What /model's list and a search wait for: nothing, unless a test holds them back, as a slow catalogue would. */
 const list = vi.hoisted(() => ({ held: Promise.resolve() as Promise<void> }));
 vi.mock('../src/interaction/modellist', async (original) => {
   const real = await original<typeof ModelList>();
@@ -28,6 +31,16 @@ vi.mock('../src/interaction/modellist', async (original) => {
     listModelChoices: async (...args: Parameters<typeof real.listModelChoices>) => {
       await list.held;
       return real.listModelChoices(...args);
+    },
+  };
+});
+vi.mock('../src/store/db', async (original) => {
+  const real = await original<typeof Store>();
+  return {
+    ...real,
+    searchSessions: async (...args: Parameters<typeof real.searchSessions>) => {
+      await list.held;
+      return real.searchSessions(...args);
     },
   };
 });
@@ -258,6 +271,41 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
       await a.send(ESC);
       await until(() => !a.plain().includes('Choose a model'), 'the picker to close');
       expect(a.plain()).not.toContain(FOOTER);
+    } finally {
+      list.held = Promise.resolve();
+      a.stop();
+    }
+  });
+});
+
+describe('a list that comes after the owner went on', { timeout: 30_000 }, () => {
+  it.each([
+    ['/sessions kitchen', 'Sessions mentioning'],
+    ['/model', 'Choose a model'],
+  ])('%s opens nothing over the turn of a message sent meanwhile, and says how to ask again', async (line, title) => {
+    saveSession({ id: 'old', mode: 'chat', model: 'small', title: 'The kitchen', cwd: '/x' }, [
+      { role: 'user', content: 'hello' },
+    ]);
+    const slow = held();
+    list.held = slow.until;
+    const { until: read, release: answer } = held();
+    fake.responder = (req) =>
+      req.messages.at(-1)?.content.includes('and the garden')
+        ? { first: 'Digging', content: ' now.', until: read }
+        : { content: 'T' };
+    const a = app();
+    try {
+      await a.ready('Message quail');
+      await a.type(line);
+      await a.type('and the garden');
+      await until(() => a.plain().includes('Digging'), 'the turn to run');
+      slow.release();
+      await until(() => a.plain().includes(`so ${line} stopped`), 'the sentence');
+      expect(a.plain()).not.toContain(title);
+      answer();
+      await until(() => a.plain().includes('Message quail'), 'the turn to end');
+      await a.type(line);
+      await until(() => a.plain().includes(title), 'the list, asked for again');
     } finally {
       list.held = Promise.resolve();
       a.stop();

@@ -37,7 +37,7 @@ export interface ModelChoices {
 export interface CommandHost {
   /** The session as it is when the command runs. */
   session(): Session;
-  /** Whether a turn is running. */
+  /** Whether a turn, a `!` run or a command that works is running now, not when this command was typed. */
   busy(): boolean;
   /** Every command for /help: the built-ins, then custom commands and skills that don't shadow one. */
   commands(): [string, string][];

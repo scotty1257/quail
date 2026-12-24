@@ -53,7 +53,7 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     session: () => session,
-    busy: () => h.busy,
+    busy: h.busy,
     commands: () => h.commands,
     say: (md) => h.md(md),
     notice: (text, tone) => h.notice(text, tone),
@@ -172,27 +172,21 @@ export function commandHostFor(
   return { host, settle };
 }
 
-/** One wrapper per neutral handler, so commands that share a handler (/resume and /sessions) share a `run`. */
-const wrappers = new Map<CommandHandler, SlashCommand['run']>();
-function inkRun(handler: CommandHandler): SlashCommand['run'] {
-  let run = wrappers.get(handler);
-  if (!run) {
-    run = async (ctx: SlashContext) => {
-      let blocked = () => {};
-      const asked = new Promise<void>((r) => {
-        blocked = r;
-      });
-      const { host, settle } = commandHostFor(ctx, () => blocked());
-      const done = Promise.resolve(handler({ host, cmd: ctx.cmd, args: ctx.args, arg: ctx.arg, rest: ctx.rest }));
-      // Past the first question the command carries on without a caller to report to: an error becomes a notice.
-      const finished = done.finally(settle);
-      await Promise.race([finished, asked]);
-      finished.catch((e: Error) => ctx.notice(e.message, 'error'));
-    };
-    wrappers.set(handler, run);
-  }
-  return run;
-}
+/** A neutral handler as a command of this app: run against the Ink host, and done for its caller once it asks. */
+const inkRun =
+  (handler: CommandHandler): SlashCommand['run'] =>
+  async (ctx: SlashContext) => {
+    let blocked = () => {};
+    const asked = new Promise<void>((r) => {
+      blocked = r;
+    });
+    const { host, settle } = commandHostFor(ctx, () => blocked());
+    const done = Promise.resolve(handler({ host, cmd: ctx.cmd, args: ctx.args, arg: ctx.arg, rest: ctx.rest }));
+    // Past the first question the command carries on without a caller to report to: an error becomes a notice.
+    const finished = done.finally(settle);
+    await Promise.race([finished, asked]);
+    finished.catch((e: Error) => ctx.notice(e.message, 'error'));
+  };
 
 /** The built-in commands, in the order /help lists them: the catalogue's metadata paired with each handler. */
 export const SLASH_COMMANDS: SlashCommand[] = BUILTIN_COMMANDS.map(({ descriptor: d, run }) => ({
@@ -236,7 +230,7 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   // Keyword commands compare a trimmed word; free text (custom commands, /rename) gets `args` as typed.
   const arg = args.trim();
   const rest = arg ? arg.split(/\s+/) : [];
-  const { s, busy, notice } = host;
+  const { s, notice } = host;
 
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
@@ -244,14 +238,14 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     const expanded = await expandCommand(customCmd, args, s.cwd);
     if (expanded.notice) notice(expanded.notice, 'warn');
     const run = { text: expanded.text, display: line, typed: line, model: customCmd.model, think: customCmd.think };
-    if (busy) host.enqueue(run);
+    if (host.busy()) host.enqueue(run);
     else void host.runTurn(run.text, run);
     return;
   }
   const skill = slashSkill(cmd, s.cwd);
   if (skill) {
     const run = { text: skillMessage(skill, args), display: line, typed: line };
-    if (busy) host.enqueue(run);
+    if (host.busy()) host.enqueue(run);
     else void host.runTurn(run.text, run);
     return;
   }
@@ -262,13 +256,13 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
       return;
     }
     const run = { text: prompt.text, display: line, typed: line };
-    if (busy) host.enqueue(run);
+    if (host.busy()) host.enqueue(run);
     else void host.runTurn(run.text, run);
     return;
   }
 
   const command = findCommand(cmd);
-  if (busy && command?.waitsForIdle) {
+  if (host.busy() && command?.waitsForIdle) {
     notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
     return;
   }

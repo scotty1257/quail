@@ -21,7 +21,7 @@ import {
   cmdWeb,
 } from './general';
 import { cmdCompact, cmdDelete, cmdDiff, cmdEdit, cmdRetry, cmdRewind, cmdUndo } from './history';
-import type { CommandHandler, CommandHost } from './host';
+import type { CommandHandler, CommandHost, ModelChoices } from './host';
 import { cmdMockup } from './mockup';
 import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmdTodos } from './session';
@@ -89,10 +89,38 @@ export interface BuiltinCommand {
   run: CommandHandler;
 }
 
+/**
+ * `run` for a command that waits until quail is idle. What it reads before it asks (a search, a model list, the
+ * checkpoints) leaves the owner time to send a message, and its answer would then change the conversation under that
+ * turn. So it asks nothing while something else runs, drops an answer given meanwhile, and says so.
+ */
+function whileIdle(run: CommandHandler): CommandHandler {
+  return (ctx) => {
+    const { host, cmd, arg } = ctx;
+    const idle = () => {
+      if (!host.busy()) return true;
+      const line = `${cmd} ${arg}`.trim();
+      host.notice(`Quail started on something else, so ${line} stopped. Type it again once quail is done.`, 'warn');
+      return false;
+    };
+    const asking =
+      <P>(ask: (p: P) => Promise<string | undefined>) =>
+      async (p: P) => {
+        const answer = idle() ? await ask(p) : undefined;
+        return answer !== undefined && idle() ? answer : undefined;
+      };
+    const browse = host.browseModels;
+    const browseModels = (choices: ModelChoices) =>
+      idle() && browse?.({ ...choices, select: (value) => idle() && choices.select(value) });
+    const asks = { pick: asking(host.pick), confirm: asking(host.confirm), ...(browse ? { browseModels } : {}) };
+    return run({ ...ctx, host: { ...host, ...asks } });
+  };
+}
+
 /** The built-in commands in /help order. */
 export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = COMMAND_DESCRIPTORS.map((d) => ({
   descriptor: d,
-  run: handlerFor(d.name),
+  run: d.waitsForIdle ? whileIdle(handlerFor(d.name)) : handlerFor(d.name),
 }));
 
 /** The built-in a typed word names (by name or alias, case as typed), if any. */

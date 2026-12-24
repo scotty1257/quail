@@ -36,7 +36,8 @@ export interface SlashContext {
   arg: string;
   /** The trimmed arguments split on whitespace. */
   rest: string[];
-  busy: boolean;
+  /** Whether a turn, a `!` run or a command that works is running, asked anew each time. */
+  busy: () => boolean;
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
   notice: Transcript['notice'];

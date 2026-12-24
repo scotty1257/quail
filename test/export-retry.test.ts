@@ -40,7 +40,7 @@ async function edited({ before, during }: { before?: (cwd: string) => void; duri
   const notice = vi.fn();
   const screen = { reset: vi.fn(), clear: vi.fn(), clearScreen: vi.fn(), replay: vi.fn(), rerender: vi.fn() };
   const turn = { setBusy: vi.fn(), setPhase: vi.fn(), drainQueue: vi.fn(), prepareSend: vi.fn(async () => ({ send })) };
-  const host = { s, busy: false, commands: [], abortRef: { current: null }, notice, ...screen, ...turn };
+  const host = { s, busy: () => false, commands: [], abortRef: { current: null }, notice, ...screen, ...turn };
   return { s, at, send, notice, type: (line: string) => runSlash(line, host as unknown as SlashHost) };
 }
 
