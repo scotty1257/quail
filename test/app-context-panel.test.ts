@@ -172,6 +172,25 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
     }
   });
 
+  // Ink listens for a paste in the same kind of effect. The prompt box has no hook of its own for it: the one its keys
+  // go through makes React run every waiting effect, the paste's too.
+  it('keeps a paste out of the prompt behind it from the moment it shows', async () => {
+    const a = app({ press: { on: FOOTER, keys: '\x1b[200~pasted text\x1b[201~' } });
+    try {
+      await a.ready('Message quail');
+      await a.type('/context');
+      await until(() => a.plain().includes(FOOTER), 'the panel');
+      await a.send(ESC);
+      await until(() => !a.plain().includes(FOOTER), 'the panel to close');
+      expect(a.plain()).not.toContain('pasted text');
+      // The prompt takes a paste again.
+      await a.send('\x1b[200~second paste\x1b[201~');
+      await until(() => a.plain().includes('second paste'), 'the paste in the prompt');
+    } finally {
+      a.stop();
+    }
+  });
+
   it('closes on ctrl+c without arming the exit, and keeps typed keys from the prompt while open', async () => {
     const a = app();
     try {

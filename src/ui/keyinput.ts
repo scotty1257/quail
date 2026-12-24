@@ -9,6 +9,8 @@ import { useLayoutEffect, useState } from 'react';
  * arrows were lost and text was typed into the prompt behind a panel (#345). Setting state in a layout effect makes
  * React update once more before it lets go of the event loop, and it runs every waiting passive effect first: the new
  * box is listening, and the old one has stopped, before another key can be read.
+ *
+ * Ink's usePaste listens in the same way, and is covered as long as its box also takes keys through this hook.
  */
 export function useKeyInput(handler: (input: string, key: Key) => void, o: { isActive?: boolean } = {}): void {
   const active = o.isActive ?? true;
