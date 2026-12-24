@@ -40,8 +40,8 @@ function leadsToFolder(entry: Dirent, path: string): boolean {
 export interface Listing {
   paths: string[];
   /**
-   * Whether `path` would be listed if it were there. False past the end of a list that was cut, and in a folder that
-   * was read in part or not at all: a path missing there may still be on the disk.
+   * Whether `path` would be listed if it were there. False for what the list leaves out, past the end of a list that
+   * was cut, and in a folder that was read in part or not at all: a path missing there may still be on the disk.
    */
   covers: (path: string) => boolean;
 }
@@ -65,6 +65,7 @@ export function listTree(root: string, limit: number, skip: ReadonlySet<string> 
   const paths: string[] = [];
   const notWhole: string[] = []; // folders read in part or not at all, each as the start of the paths in it
   const covers = (path: string) =>
+    !path.split('/').some((name) => skip.has(name)) &&
     !(paths.length >= limit && comesAfter(path, paths[paths.length - 1])) &&
     !notWhole.some((start) => path.startsWith(start));
   const folders = ['']; // grows while it is walked: each level adds the next

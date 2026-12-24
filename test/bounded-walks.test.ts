@@ -150,7 +150,7 @@ describe('the project file list outside a repository', () => {
     }
   });
 
-  it('speaks for no path in a folder it read in part or not at all', () => {
+  it('speaks for no path it leaves out, or in a folder it read in part or not at all', () => {
     const root = tempDir('walk');
     writeTree(root, ['src/a.ts', 'private/b.ts']);
     opendir.mockImplementation((path) => {
@@ -164,6 +164,7 @@ describe('the project file list outside a repository', () => {
       'src/new.ts',
       'private.ts',
     ]);
+    expect(listTree(root, 1000, new Set(['dist'])).covers('src/dist/out.js')).toBe(false);
     everyFolderHolds(Number.POSITIVE_INFINITY, (i) => `${i}.log`, false);
     expect(listTree(root, 100_000).covers('new.log')).toBe(false);
   });

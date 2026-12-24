@@ -60,8 +60,8 @@ const NOT_PROJECT_FILES = new Set(['node_modules', '.git', 'dist', 'build', '.ve
 /**
  * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
  * failed or timed out inside a repository, or a folder outside one could not be read. A caller comparing two lists
- * (code mode's "Files changed this session") must not read a failed listing as every file deleted, nor a path outside
- * what a list `covers` as created or deleted.
+ * (code mode's "Files changed this session") must not read a failed listing as every file deleted, nor a path only one
+ * of them has as created or deleted (see filesChanged).
  */
 export function listProjectFiles(cwd: string): Listing | undefined {
   const listed = run(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false);

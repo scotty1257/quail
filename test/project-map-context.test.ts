@@ -249,6 +249,32 @@ describe('the project map in the first message', () => {
     expect(lastSent()).not.toContain('Files changed this session');
   });
 
+  // Outside git the list names folders and files a .gitignore would hide; git's list has files only, those in dist too.
+  it('reports only what really changed when the folder becomes a git repository', async () => {
+    const s = await session({
+      'src/a.js': 'a\n',
+      'old.txt': 'o\n',
+      '.env': 'K=1\n',
+      'dist/out.js': 'd\n',
+      'lib/b.js': 'b\n',
+    });
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd });
+    // A repository inside the project: git lists it as `lib/`.
+    git(join(s.cwd, 'lib'), 'init', '-q');
+    git(join(s.cwd, 'lib'), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+    await go(s, 'one');
+    git(s.cwd, 'init', '-q');
+    await go(s, 'two');
+    expect(lastSent()).not.toContain('Files changed this session');
+    writeFileSync(join(s.cwd, '.gitignore'), '.env\n');
+    writeFileSync(join(s.cwd, 'src', 'new.js'), 'n\n');
+    unlinkSync(join(s.cwd, 'old.txt'));
+    await go(s, 'three');
+    expect(lastSent()).toContain(
+      'Files changed this session:\n+ .gitignore\n+ src/new.js\n- old.txt\n</project_files>',
+    );
+  });
+
   it("starts a subagent's first message with the parent's block, so it shares the parent's cached prefix", async () => {
     const s = await session();
     s.auto = true;

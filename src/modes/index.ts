@@ -592,20 +592,22 @@ const CHANGED_FILES_SHOWN = 20;
  * The files created (`+`) and deleted (`-`) in `now` since the list `before` was sent, one per line, or '' when
  * none were. A build that writes hundreds of untracked files is cut to CHANGED_FILES_SHOWN lines and a count.
  *
- * Outside git a list can stop early or lack a folder's files, so a path in only one of them may have been there all
- * along (#341). One `before` didn't cover is not called created, and one `now` doesn't cover is called deleted only
- * when `gone` finds nothing there.
+ * A path in only one of them may have been there all along. Outside git a list can stop early or lack a folder's
+ * files (#341), and `git init` turns a list with folders and ignored files into git's, which has neither (#381). So a
+ * path is called deleted only when `gone` finds nothing there, and created only when `before` covered it.
  */
-export function filesChanged(before: Listing, now: Listing, gone: (file: string) => boolean): string {
+export function filesChanged(before: Listing, now: readonly string[], gone: (file: string) => boolean): string {
   const old = new Set(before.paths);
-  const current = new Set(now.paths);
+  const current = new Set(now);
+  // Git names a repository inside the project `lib/`; outside git the same folder is `lib`.
+  const wasListed = (f: string) => old.has(f) || (f.endsWith('/') && old.has(f.slice(0, -1)));
   const lines = [
     ...[...current]
-      .filter((f) => !old.has(f) && before.covers(f))
+      .filter((f) => !wasListed(f) && before.covers(f))
       .sort()
       .map((f) => `+ ${f}`),
     ...[...old]
-      .filter((f) => !current.has(f) && (now.covers(f) || gone(f)))
+      .filter((f) => !current.has(f) && gone(f))
       .sort()
       .map((f) => `- ${f}`),
   ];
@@ -784,8 +786,8 @@ export function createSession(o: {
     const sent = shownProject.listing;
     if (!sent || !listed) return;
     // Measured against the list as the rules show it now, so a file a newly added deny rule hides is not "deleted".
-    const visible = (l: Listing): Listing => ({ ...l, paths: visibleFiles(s, l.paths) });
-    const changes = filesChanged(visible(sent), visible(listed), (f) => isGone(join(s.cwd, f)));
+    const before = { ...sent, paths: visibleFiles(s, sent.paths) };
+    const changes = filesChanged(before, visibleFiles(s, listed.paths), (f) => isGone(join(s.cwd, f)));
     if (changes === (told.projectChanges?.text ?? '')) return;
     s.turnTells.projectChanges = changes;
     const list = changes ? `\n${changes}` : ' none, the file list sent before is current again';
