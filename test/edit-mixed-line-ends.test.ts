@@ -1,0 +1,104 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { editFileTool, undoLast, writeFileTool } from '../src/tools/edit';
+import type { ToolResult } from '../src/tools/registry';
+import { tempDir, toolCtx } from './helpers';
+
+/** A project holding a.txt with `text`, and calls on that file in a conversation of its own. */
+function project(text: string) {
+  const dir = tempDir('line-ends');
+  const file = join(dir, 'a.txt');
+  writeFileSync(file, text);
+  const ctx = { ...toolCtx(dir), conversation: dir } as never;
+  return {
+    edit: async (args: Record<string, unknown>) =>
+      (await editFileTool.run({ path: 'a.txt', ...args } as never, ctx)) as ToolResult,
+    write: async (args: Record<string, unknown>) =>
+      (await writeFileTool.run({ path: 'a.txt', ...args } as never, ctx)) as ToolResult,
+    undo: () => undoLast(dir),
+    text: () => readFileSync(file, 'utf8'),
+  };
+}
+
+describe('a file with both LF and CRLF lines (#320)', () => {
+  it('edit_file adds LF lines to a mostly-LF file and leaves its CRLF line alone', async () => {
+    const p = project('one\ntwo\r\nthree\nfour\n');
+    await p.edit({ old_string: 'three', new_string: 'X\nY' });
+    expect(p.text()).toBe('one\ntwo\r\nX\nY\nfour\n');
+  });
+
+  it('edit_file adds CRLF lines to a mostly-CRLF file and leaves its LF line alone', async () => {
+    const p = project('one\r\ntwo\nthree\r\nfour\r\n');
+    await p.edit({ old_string: 'three', new_string: 'X\nY' });
+    expect(p.text()).toBe('one\r\ntwo\nX\r\nY\r\nfour\r\n');
+  });
+
+  it('counts a tie as LF', async () => {
+    const p = project('one\r\ntwo\n');
+    await p.edit({ old_string: 'two', new_string: 'X\nY' });
+    expect(p.text()).toBe('one\r\nX\nY\n');
+  });
+
+  it('edit_file keeps the line ends of the unchanged lines around a change', async () => {
+    const p = project('one\ntwo\r\nthree\nfour\r\nfive\nsix\n');
+    await p.edit({ old_string: 'two\nthree\nfour\nfive', new_string: 'two\nTHREE\nnew\nfour\nfive' });
+    expect(p.text()).toBe('one\ntwo\r\nTHREE\nnew\nfour\r\nfive\nsix\n');
+  });
+
+  it('edit_file keeps them when old_string matches only ignoring whitespace', async () => {
+    const p = project('one\n  two\r\n  three\n  four\r\nfive\nsix\n');
+    const r = await p.edit({ old_string: 'two\nthree\nfour', new_string: 'two\nTHREE\nfour' });
+    expect(r.output).toContain('matched ignoring whitespace');
+    expect(p.text()).toBe('one\n  two\r\n  THREE\n  four\r\nfive\nsix\n');
+  });
+
+  it('replace_all finds the copies with either line end', async () => {
+    const p = project('a\r\nb\nx\na\nb\nx\n');
+    const r = await p.edit({ old_string: 'a\nb', new_string: 'c\nd', replace_all: true });
+    expect(r.output).toContain('2 replacements');
+    expect(p.text()).toBe('c\nd\nx\nc\nd\nx\n');
+  });
+
+  it('write_file writes a mostly-LF file with LF', async () => {
+    const p = project('one\ntwo\r\nthree\n');
+    await p.write({ content: 'one\ntwo\nTHREE\n' });
+    expect(p.text()).toBe('one\ntwo\nTHREE\n');
+  });
+
+  it('write_file with append adds LF lines to a mostly-LF file', async () => {
+    const p = project('one\ntwo\r\nthree');
+    await p.write({ content: 'four\nfive\n', append: true });
+    expect(p.text()).toBe('one\ntwo\r\nthree\nfour\nfive\n');
+  });
+});
+
+describe('edit_file on a CRLF file', () => {
+  it('does not leave a stray carriage return when old_string starts with a line break', async () => {
+    const p = project('a\r\nb\r\nc\r\n');
+    await p.edit({ old_string: '\nb', new_string: '' });
+    expect(p.text()).toBe('a\r\nc\r\n');
+  });
+});
+
+describe('edit_file when old_string and new_string are the same (#320)', () => {
+  it.each([
+    ['one copy', 'one\ntwo\n', 'two'],
+    ['two copies', 'two\ntwo\n', 'two'],
+    ['a line that differs in trailing spaces', 'one\ntwo  \nthree\n', 'two\nthree'],
+  ])('says nothing changed and has nothing to undo: %s', async (_, text, same) => {
+    const p = project(text);
+    const r = await p.edit({ old_string: same, new_string: same });
+    expect(r.output).toMatch(/^Nothing changed in a\.txt/);
+    expect(r.isError).toBe(true);
+    expect(p.text()).toBe(text);
+    expect(await p.undo()).toBeUndefined();
+  });
+
+  it('says the same for a change that leaves the text as it was', async () => {
+    const p = project('one\r\ntwo\r\n');
+    const r = await p.edit({ old_string: 'one\ntwo', new_string: 'one\r\ntwo' });
+    expect(r.output).toMatch(/^Nothing changed in a\.txt/);
+    expect(await p.undo()).toBeUndefined();
+  });
+});

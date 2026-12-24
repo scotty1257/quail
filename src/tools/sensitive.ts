@@ -77,7 +77,8 @@ const SECRET_MARKERS = [
   ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
 ];
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** `s` with the characters a regular expression reads specially escaped, so it matches itself. */
+export const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * The SECRET_MARKERS as patterns that stop at the end of a name: `environ` is `/proc/1/environ` but not `environment`,

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
 import { MAX_STARTUP_TIMEOUT_S, type McpServerConfig } from '../mcp/transport';
 import { writePrivateFile } from '../privatefs';
+import { lineEnd } from '../util/lineend';
 import { headerName, isHeader, tomlKey } from './edit';
 
 /**
@@ -142,8 +143,7 @@ export function removeMcpServerFromFile(path: string, name: string): void {
  * otherwise leave `\r` on every line, so no header would be recognised; the edit keeps the file's own ending.
  */
 function splitLines(text: string): { lines: string[]; eol: string } {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  return { lines: text.replace(/\r\n/g, '\n').split('\n'), eol };
+  return { lines: text.replace(/\r\n/g, '\n').split('\n'), eol: lineEnd(text) };
 }
 
 const readConfigText = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');

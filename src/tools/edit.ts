@@ -8,9 +8,11 @@ import { z } from 'zod';
 import { type Conflict, type FileSide, readSide, sameSide } from '../git/fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { countOf } from '../util/count';
+import { type LineEnd, lineEnd } from '../util/lineend';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, type ToolContext, traitsFor } from './registry';
+import { escapeRegex } from './sensitive';
 
 // ── reading and writing files ───────────────────────────────────────────────
 
@@ -65,14 +67,8 @@ const encode = (text: string, bom: boolean) => {
   return bom ? Buffer.concat([BOM, body]) : body;
 };
 
-/**
- * The line ending a file uses: CRLF when its text has one, else LF. The model only writes \n, so without this an edit
- * to a CRLF file adds LF lines and the file ends up mixed (every line shows as changed in git).
- */
-const lineEnd = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
-
 /** `text` with each line end (a \n, or a \r\n already there) written as `eol`, so a CRLF is never doubled. */
-const asLineEnds = (text: string, eol: string) => (eol === '\n' ? text : text.replace(/\r?\n/g, eol));
+const asLineEnds = (text: string, eol: LineEnd) => text.replace(/\r?\n/g, eol);
 
 /** The path the edit tools read and write: the symlink-free one that writeAskReason checked. */
 export const targetPath = (cwd: string, path: string) => {
@@ -471,29 +467,47 @@ export function renderDiff(
 
 type Match = { ok: true; result: string; fuzzy: boolean; count: number } | { ok: false; error: string };
 
+/**
+ * Matches every copy of `oldStr`, whichever line ends the file has there: the model writes \n, while a file can hold
+ * \r\n (#300) or a mix of the two (#320).
+ */
+const copiesOf = (oldStr: string) => new RegExp(oldStr.split(/\r?\n/).map(escapeRegex).join('\\r?\\n'), 'g');
+
+/**
+ * The text that goes in the file in place of `found`. The lines `newStr` repeats from the start and end of `found` are
+ * context the model copied, so they keep the line ends they have; every other line gets `eol`, the file's own. Neither
+ * text's last line has its line end here: that follows the match in the file, and stays.
+ */
+function replacementFor(found: string, newStr: string, eol: LineEnd): string {
+  const now = found.split('\n');
+  const next = newStr.split(/\r?\n/);
+  const same = (i: number, j: number) => now[i].replace(/\r$/, '') === next[j];
+  const shorter = Math.min(now.length, next.length);
+  let head = 0;
+  while (head < shorter - 1 && same(head, head)) head++;
+  let tail = 0;
+  while (tail < shorter - head && same(now.length - 1 - tail, next.length - 1 - tail)) tail++;
+  const lines = next.map((line, j) => {
+    if (j < head) return now[j];
+    if (j >= next.length - tail) return now[now.length - next.length + j];
+    return j < next.length - 1 && eol === '\r\n' ? `${line}\r` : line;
+  });
+  return lines.join('\n');
+}
+
 /** Exact match first; then a whitespace-tolerant line match (small models drift on indentation). */
 export function applyEdit(text: string, oldStr: string, newStr: string, replaceAll = false): Match {
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
-  let count = text.split(oldStr).length - 1;
-  // The model writes \n; a CRLF file holds \r\n, so a multi-line old_string finds nothing exactly. Look for it with the
-  // file's own line ends before falling to the line matcher, which can't replace every copy (#300).
-  if (count === 0 && oldStr.includes('\n') && lineEnd(text) === '\r\n') {
-    const crlf = asLineEnds(oldStr, '\r\n');
-    const crlfCount = text.split(crlf).length - 1;
-    if (crlfCount > 0) {
-      oldStr = crlf;
-      count = crlfCount;
-    }
-  }
-  if (count === 1 || (count > 1 && replaceAll)) {
-    const insert = asLineEnds(newStr, lineEnd(text));
+  const eol = lineEnd(text);
+  const copies = copiesOf(oldStr);
+  const count = text.match(copies)?.length ?? 0;
+  if (count === 1 || (count > 1 && replaceAll))
     return {
       ok: true,
-      result: replaceAll ? text.split(oldStr).join(insert) : text.replace(oldStr, () => insert),
+      result: text.replace(copies, (found) => replacementFor(found, newStr, eol)),
       fuzzy: false,
       count,
     };
-  }
   if (count > 1)
     return {
       ok: false,
@@ -522,18 +536,16 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const i = hits[0];
   const actualIndent = lines[i].match(/^\s*/)![0];
   const givenIndent = oldStr.split('\n')[0].match(/^\s*/)![0];
-  // The lines are joined with \n, so a CRLF file needs only the \r on each inserted line.
-  const cr = lineEnd(text) === '\r\n' ? '\r' : '';
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
-  const newLines = (body === '' ? [] : indentLines(actualIndent, givenIndent, oldStr, body.split(/\r?\n/))).map(
-    (l) => l + cr,
-  );
-  // The file's last line has no \r when the file doesn't end in a newline; the line replacing it mustn't gain one.
-  const last = newLines.length - 1;
-  if (cr && i + want.length === lines.length && !lines[lines.length - 1].endsWith('\r') && last >= 0)
-    newLines[last] = newLines[last].replace(/\r$/, '');
-  lines.splice(i, want.length, ...newLines);
+  if (body === '') lines.splice(i, want.length);
+  else {
+    const indented = indentLines(actualIndent, givenIndent, oldStr, body.split(/\r?\n/)).join('\n');
+    const found = lines.slice(i, i + want.length).join('\n');
+    // The \r of the last matched line belongs to its line end, which stays (a file's last line may have neither).
+    const cr = found.endsWith('\r') ? '\r' : '';
+    lines.splice(i, want.length, replacementFor(found.slice(0, found.length - cr.length), indented, eol) + cr);
+  }
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
 }
 
@@ -828,6 +840,7 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
   let fuzzy = false;
   let count = 0;
   for (const [i, e] of edits.entries()) {
+    if (e.old_string !== '' && e.old_string === e.new_string) continue; // nothing to change, wherever it is
     const lazy = lazyPlaceholder(e.new_string, e.old_string);
     if (lazy)
       return {
@@ -906,6 +919,12 @@ export const editFileTool = defineTool({
         isError: true,
         summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
       };
+    if (m.result === before)
+      return {
+        output: `Nothing changed in ${a.path}: the edit leaves the text as it is. Send the text you want there as new_string, or continue with the next step if the file is already right.`,
+        isError: true,
+        summary: 'nothing changed',
+      };
     const failed = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
     if (failed) return failed;
     noteWritten(ctx.conversation, abs, m.lastNew);
@@ -977,8 +996,8 @@ export const writeFileTool = defineTool({
       };
     // The model doesn't see the BOM, so one it writes at the start would end up doubled.
     const bomless = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
-    // An existing CRLF file keeps its line endings; a new file is written as given.
-    const content = before !== null ? asLineEnds(bomless, lineEnd(before)) : bomless;
+    // An existing CRLF file keeps its line endings; an LF or a new file is written as given.
+    const content = before !== null && lineEnd(before) === '\r\n' ? asLineEnds(bomless, '\r\n') : bomless;
     const failed =
       file.state === 'text'
         ? await commit(ctx, abs, a.path, file.bytes, encode(content, file.bom))

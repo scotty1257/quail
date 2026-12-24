@@ -280,6 +280,11 @@ describe('review follow-ups', () => {
     expect(removeMcpServer(text, 'fs')).toBe('# notes for later\n');
   });
 
+  it('keeps a mostly-LF file LF when one line ends in CRLF (#320)', () => {
+    const text = 'host = "x"\r\n\n[mcp.servers.fs]\ncommand = "a"\n\n[ui]\nmouse = true\n';
+    expect(removeMcpServer(text, 'fs')).toBe('host = "x"\n\n[ui]\nmouse = true\n');
+  });
+
   it('edits a CRLF file and keeps its line endings', () => {
     const text = 'host = "x"\r\n\r\n[mcp.servers.fs] # c\r\ncommand = "a"\r\n\r\n[ui]\r\nmouse = true\r\n';
     const set = setMcpServer(text, 'fs', { command: 'b' });
