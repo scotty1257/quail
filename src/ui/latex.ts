@@ -508,28 +508,30 @@ function term(s: string): string {
   return OPERATOR.test(t.replace(/^[-−]/, '')) ? `(${t})` : t;
 }
 
-/** The raised characters a root's argument can end in; the prime and the asterisk are marks, not powers. */
+/** The raised characters a root's argument can hold; the prime and the asterisk are marks, not powers. */
 const RAISED = new Set(Object.values(SUPERSCRIPT).filter((c) => c !== '*' && c !== '′'));
 
-/** Whether text ends in a power: a raised character, `^x`, or the `^(…)` a power with no raised form is drawn as. */
-function endsInPower(t: string): boolean {
-  if (RAISED.has(t.at(-1) ?? '') || /\^.$/u.test(t)) return true;
-  if (!t.endsWith(')')) return false;
-  let depth = 0;
-  for (let i = t.length - 1; i >= 0; i--) {
-    if (t[i] === ')') depth++;
-    else if (t[i] === '(' && --depth === 0) return t[i - 1] === '^';
+/** A raised root index, as in ³√: a mark of the root's, not a power of anything. */
+const ROOT_INDEX = new RegExp(`(?<![\\p{L}\\p{N})])[${[...RAISED].join('')}]+(?=√)`, 'gu');
+
+/** Whether text has a factorial or a power of its own, outside any parentheses in it. */
+function hasFactorialOrPower(t: string): boolean {
+  let outside = t.replace(ROOT_INDEX, '');
+  // Innermost first, until no group is left: what a group holds is already kept together by it.
+  for (let last = ''; last !== outside; ) {
+    last = outside;
+    outside = outside.replace(/\([^()]*\)/g, '');
   }
-  return false;
+  return [...outside].some((c) => c === '!' || c === '^' || RAISED.has(c));
 }
 
 /**
- * A root's argument. One ending in a factorial or a power takes parentheses too: √4! is the root of 4 then its
- * factorial, and √2³ the root of 2 then cubed, so the root of the whole has to say so.
+ * A root's argument. One with a factorial or a power in it takes parentheses too: √4! is the root of 4 then its
+ * factorial, and √x²y could be the root of x alone, so the root of the whole has to say so.
  */
 function radicand(s: string): string {
   const t = term(s);
-  return t.endsWith('!') || endsInPower(t) ? `(${t})` : t;
+  return hasFactorialOrPower(t) ? `(${t})` : t;
 }
 
 /** A command, the reader just past its backslash. `spacing` applies LaTeX's rule for the space that ends its name. */

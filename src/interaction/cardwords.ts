@@ -5,6 +5,28 @@
 
 import type { Cell } from './card';
 
+/** What a zone's clock reads at `at`, to the minute, as minutes ahead of UTC. */
+function utcOffset(at: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+  }).formatToParts(at);
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+  const wall = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'));
+  // The parts have no seconds, so the moment must lose its own too, or half a minute rounds a whole one away.
+  return (wall - Math.floor(at / 60_000) * 60_000) / 60_000;
+}
+
+/** How many minutes a clock in `timeZone` is ahead of one in `than` at `at`; behind is negative. */
+export function minutesAhead(at: number, timeZone: string, than: string): number {
+  return utcOffset(at, timeZone) - utcOffset(at, than);
+}
+
 /** A column labelled with one of these holds names that happen to be numbers. */
 const NAMING_WORDS = new Set(['id', 'year', 'no', 'number', 'port', 'code', 'zip']);
 

@@ -18,15 +18,15 @@ import {
   readCardDisplay,
   type TableCard,
 } from '../interaction/card';
-import { isPlainNumberColumn } from '../interaction/cardwords';
+import { isPlainNumberColumn, minutesAhead } from '../interaction/cardwords';
 import { isWeatherDate } from '../interaction/weather';
 import type { ToolResult } from '../tools/registry';
-import { displayText, splitsPair } from '../util/text';
-import { displayWidth, truncateEnd, truncateStart } from './graphemes';
+import { displayText } from '../util/text';
+import { displayWidth, graphemes, truncateEnd, truncateStart } from './graphemes';
 import { latexToUnicode } from './latex';
 import { boxTable, COLUMN_MIN, columnWidths } from './markdown';
 import { wrappedLines } from './questionbox';
-import { dayName, fetchedAt } from './weatherlines';
+import { dayName, fetchedAt, STALE_MS } from './weatherlines';
 
 /**
  * The tool cards as the terminal draws them under a tool row: a table, a calculation, a page, a list, search matches,
@@ -61,8 +61,6 @@ const DESCRIPTION_ROWS = 2;
 const TITLE_ROWS = 2;
 /** The most lines one todo, problem or message wraps to. */
 const ITEM_ROWS = 3;
-/** A clock older than this says what time it is showing, by the weather card's rule. */
-const STALE_MS = 60 * 60_000;
 
 // A card from an old save is not to be trusted: nothing reaches the terminal that could act on it.
 const seg = (text: string, tone: CardTone = 'text'): CardSeg => ({ text: displayText(text), tone });
@@ -94,6 +92,11 @@ function cutLine(line: CardLine, width: number): CardLine {
   }
   return out;
 }
+
+/** A full stop, question or exclamation mark or colon at the end, closing quotes and brackets after it allowed. */
+const ENDS_SENTENCE = /[.!?…:;。！？]["'”’)\]]*$/;
+/** `text` read aloud as a sentence: a full stop is added only where none ends it. */
+const sentence = (text: string) => (ENDS_SENTENCE.test(text) ? text : `${text}.`);
 
 // ── table ───────────────────────────────────────────────────────────────────
 
@@ -169,7 +172,7 @@ function boxed(card: TableCard, rows: string[][], width: number): { lines: CardL
 function spokenRows(card: TableCard, rows: string[][], width: number): CardLine[] {
   return rows.flatMap((row) => {
     const cells = card.columns.map(({ label }, i) => `${label}: ${row[i] || 'empty'}`);
-    return block(`${cells.join('; ')}.`, width);
+    return block(sentence(cells.join('; ')), width);
   });
 }
 
@@ -181,7 +184,7 @@ function tableLines(card: TableCard, o: CardOptions): CardLine[] {
   const box = o.plain ? undefined : boxed(card, shown, o.width);
   if (!box) {
     const size = `Table with ${total} ${total === 1 ? 'row' : 'rows'}.`;
-    const heading = card.title ? `${card.title}. ${size}` : size;
+    const heading = card.title ? `${sentence(card.title)} ${size}` : size;
     return [...block(heading, o.width, 'muted'), ...spokenRows(card, shown, o.width), ...rest];
   }
   const title = card.title ? block(card.title, o.width) : [];
@@ -246,7 +249,9 @@ function spokenItem(card: ListCard, item: ListItem, o: CardOptions): CardLine[] 
   const due = dueOf(item, o.now);
   const state = card.of === 'todos' ? (item.done ? 'Done: ' : 'To do: ') : '';
   const tail = due ? `, ${due.words}${due.late ? ', overdue' : ''}` : '';
-  return block(`${state}${item.text}${tail}.`, o.width);
+  // The due date carries the sentence on, so the text's own full stop goes before it.
+  const text = tail ? item.text.replace(/\.$/, '') : item.text;
+  return block(sentence(`${state}${text}${tail}`), o.width);
 }
 
 /** A todo's checkbox, or a dot for a note or a memory, which cannot be ticked; then the text and when it is due. */
@@ -275,12 +280,56 @@ function listLines(card: ListCard, o: CardOptions): CardLine[] {
 
 // ── matches ─────────────────────────────────────────────────────────────────
 
-/** A matched line with its matches apart, for the accent. A match that would split a letter in two is not marked. */
+/** The columns of text kept in front of a match that a long line has to be started late for. */
+const MATCH_LEAD = 10;
+
+/** The matches that cover whole visible characters, in order: marking part of one would split it apart. */
+function wholeSpans({ text, spans = [] }: MatchHit): [number, number][] {
+  const bounds = new Set([text.length]);
+  let index = 0;
+  for (const character of graphemes(text)) {
+    bounds.add(index);
+    index += character.length;
+  }
+  let from = 0;
+  return spans.filter(([start, end]) => {
+    const whole = start >= from && bounds.has(start) && bounds.has(end);
+    if (whole) from = end;
+    return whole;
+  });
+}
+
+/** As much of the end of `text` as `columns` holds. */
+function tailOf(text: string, columns: number): string {
+  let out = '';
+  for (const character of graphemes(text).reverse()) {
+    if (displayWidth(character + out) > columns) break;
+    out = character + out;
+  }
+  return out;
+}
+
+/**
+ * The line as `room` columns should show it: from shortly before its first match, after a `…`, when the cut at the
+ * right would otherwise take the match.
+ */
+function inView(hit: MatchHit, room: number): MatchHit {
+  const spans = wholeSpans(hit);
+  if (spans.length === 0 || displayWidth(hit.text) <= room) return { ...hit, spans };
+  const [start, end] = spans[0];
+  // One column is the ellipsis the cut leaves.
+  if (displayWidth(hit.text.slice(0, end)) < room) return { ...hit, spans };
+  const spare = room - displayWidth(hit.text.slice(start, end)) - 2;
+  const from = start - tailOf(hit.text.slice(0, start), Math.max(0, Math.min(MATCH_LEAD, spare))).length;
+  const moved = spans.map(([s, e]): [number, number] => [s - from + 1, e - from + 1]);
+  return { ...hit, text: `…${hit.text.slice(from)}`, spans: moved };
+}
+
+/** A matched line with its matches apart, for the accent. */
 function highlighted(hit: MatchHit): CardLine {
   const out: CardLine = [];
   let at = 0;
   for (const [start, end] of hit.spans ?? []) {
-    if (start < at || splitsPair(hit.text, start) || splitsPair(hit.text, end)) continue;
     out.push(seg(hit.text.slice(at, start)), seg(hit.text.slice(start, end), 'accent'));
     at = end;
   }
@@ -288,11 +337,17 @@ function highlighted(hit: MatchHit): CardLine {
   return out.filter((s) => s.text !== '');
 }
 
+/** `  12: text`, the matches in accent. */
+function drawnHit(hit: MatchHit, width: number): CardLine {
+  const number = `  ${hit.line}: `;
+  return [seg(number, 'faint'), ...highlighted(inView(hit, width - displayWidth(number)))];
+}
+
 function matchesLines(card: MatchesCard, o: CardOptions): CardLine[] {
   const files = card.files.flatMap(({ path, hits }): CardLine[] => {
     if (o.plain) return hits.flatMap((hit) => block(`${path}, line ${hit.line}: ${hit.text}`, o.width));
     const name = linked(truncateStart(displayText(path), o.width), path, 'muted', o.links);
-    return [[name], ...hits.map((hit) => [seg(`  ${hit.line}: `, 'faint'), ...highlighted(hit)])];
+    return [[name], ...hits.map((hit) => drawnHit(hit, o.width))];
   });
   return [...files, ...leftOut(card.more ?? 0, o, 'match', 'matches')];
 }
@@ -389,27 +444,18 @@ function jsonLines(card: JsonCard, o: CardOptions): CardLine[] {
 
 // ── clock ───────────────────────────────────────────────────────────────────
 
-/** The weekday, time and minutes ahead of UTC that `timeZone` reads at `at`. */
-function zoneTime(at: number, timeZone: string) {
+/** The weekday and time `timeZone` reads at `at`, "Thu 9:41 AM". */
+function zoneTime(at: number, timeZone: string): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
     weekday: 'short',
     hour: 'numeric',
     minute: 'numeric',
   }).formatToParts(at);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
   const hour = Number(part('hour'));
-  const minute = Number(part('minute'));
-  const wall = Date.UTC(Number(part('year')), Number(part('month')) - 1, Number(part('day')), hour, minute);
-  return {
-    day: part('weekday'),
-    time: `${hour % 12 || 12}:${pad2(minute)} ${hour < 12 ? 'AM' : 'PM'}`,
-    offset: Math.round((wall - at) / 60_000),
-  };
+  return `${part('weekday')} ${hour % 12 || 12}:${pad2(Number(part('minute')))} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
 /** How far a place is from the viewer, "+5 h 30 min", or in words for a screen reader. */
@@ -425,11 +471,12 @@ function difference(minutes: number, plain: boolean): string {
 }
 
 function clockLines(card: ClockCard, o: CardOptions): CardLine[] {
-  const here = -new Date(card.at).getTimezoneOffset();
-  const rows = card.zones.map(({ label, timeZone }) => {
-    const { day, time, offset } = zoneTime(card.at, timeZone);
-    return { label: displayText(label), when: `${day} ${time}`, ahead: difference(offset - here, o.plain) };
-  });
+  const here = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const rows = card.zones.map(({ label, timeZone }) => ({
+    label: displayText(label),
+    when: zoneTime(card.at, timeZone),
+    ahead: difference(minutesAhead(card.at, timeZone, here), o.plain),
+  }));
   const labelMax = Math.max(...rows.map((r) => displayWidth(r.label)));
   const restMax = Math.max(...rows.map((r) => displayWidth(`  ${r.when}  ${r.ahead}`)));
   // The place's name gives way first: the time is what was asked.
@@ -441,7 +488,7 @@ function clockLines(card: ClockCard, o: CardOptions): CardLine[] {
     return [[seg(name), seg(`${gap}${when}  `), seg(ahead, 'muted')]];
   });
   if (o.now - card.at <= STALE_MS) return drawn;
-  return [...drawn, ...block(`Time as of ${fetchedAt(card.at, o.now)}`, o.width, 'faint')];
+  return [...drawn, ...block(`Times from ${fetchedAt(card.at, o.now)}`, o.width, 'faint')];
 }
 
 // ── the card ────────────────────────────────────────────────────────────────

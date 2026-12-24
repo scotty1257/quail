@@ -137,6 +137,20 @@ describe('stacking a division', () => {
     expect(latexToUnicode(calcTex(inner))).toBe(innerLine);
   });
 
+  it.each([
+    ['\\sqrt{x^2y}', '√(x²y)'],
+    ['\\sqrt{n!m}', '√(n!m)'],
+    ['\\sqrt{x^{1/2}y}', '√(x^(1/2)y)'],
+    ['\\sqrt{x^qy}', '√(x^qy)'],
+    ['\\sqrt{y\\sqrt{2}x^2z}', '√(y√2x²z)'],
+    ['\\sqrt{x^2}', '√(x²)'],
+    ['\\sqrt{(x^2)}', '√(x²)'],
+    ['\\sqrt{\\sqrt[3]{2}}', '√³√2'],
+    ['\\sqrt{xy}', '√xy'],
+  ])('keeps under the root all of %s', (tex, line) => {
+    expect(latexToUnicode(tex)).toBe(line);
+  });
+
   /** The terminal's line back in the calculator's notation, so both can be worked out and compared. */
   const workedOut = (line: string) => {
     let sum = line

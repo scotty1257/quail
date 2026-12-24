@@ -2,7 +2,7 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CardDisplay, ListCard, TableCard } from '../src/interaction/card';
+import type { CardDisplay, ClockCard, ListCard, TableCard } from '../src/interaction/card';
 import { setLinks } from '../src/links';
 import { type CardLine, cardLines, terminalCard } from '../src/ui/cardlines';
 import { ToolLine } from '../src/ui/components';
@@ -175,6 +175,11 @@ describe('a table', () => {
     ]);
   });
 
+  it('does not double a full stop when read aloud', () => {
+    const dotted: TableCard = { kind: 'table', title: 'Why?', columns: [{ label: 'Note' }], rows: [['Done.']] };
+    expect(lines(dotted, { plain: true })).toEqual(['Why? Table with 1 row.', 'Note: Done.']);
+  });
+
   it('draws the same box for markdown as before', () => {
     const out = boxTable(['a', 'b'], [['1', '2']], [false, true], 40).map((l) => l.replace(/\x1b\[[0-9;]*m/g, ''));
     expect(out).toEqual(['╭───┬───╮', '│ a │ b │', '├───┼───┤', '│ 1 │ 2 │', '╰───┴───╯']);
@@ -243,6 +248,27 @@ describe('a list', () => {
     ]);
   });
 
+  it('does not put a full stop after one that is there', () => {
+    const said: ListCard = {
+      kind: 'list',
+      of: 'todos',
+      items: [
+        { id: 1, text: 'Buy milk.' },
+        { id: 2, text: 'Really?' },
+        { id: 3, text: 'He said "go."' },
+        { id: 4, text: 'Call (mum)' },
+        { id: 5, text: 'Water the plants.', due: '2027-01-04' },
+      ],
+    };
+    expect(lines(said, { plain: true })).toEqual([
+      'To do: Buy milk.',
+      'To do: Really?',
+      'To do: He said "go."',
+      'To do: Call (mum).',
+      'To do: Water the plants, due 4 Jan 2027.',
+    ]);
+  });
+
   it('marks notes and memories with a dot, and says an empty list is empty', () => {
     expect(lines({ kind: 'list', of: 'notes', items: [{ id: 1, text: 'Milk' }] })).toEqual(['· Milk']);
     expect(lines({ kind: 'list', of: 'todos', items: [] })).toEqual(['No open todos.']);
@@ -279,6 +305,47 @@ describe('search matches', () => {
     };
     expect(draw(split)[1].some((s) => s.tone === 'accent')).toBe(false);
     expect(lines(split)[1]).toBe('  1: 🎴x');
+  });
+
+  const found = (text: string, spans: [number, number][]): CardDisplay => ({
+    kind: 'matches',
+    files: [{ path: 'a', hits: [{ line: 1, text, spans }] }],
+    total: 1,
+  });
+  const accented = (card: CardLine[]) =>
+    card
+      .flat()
+      .filter((s) => s.tone === 'accent')
+      .map((s) => s.text);
+
+  it.each([
+    ['a keycap', 'step 1️⃣ of the plan and more words', [5, 6] as [number, number]],
+    ['a decomposed accent', 'the cafe\u0301 on the corner of the street', [4, 8] as [number, number]],
+  ])('does not mark part of %s', (_name, text, span) => {
+    const card = found(text, [span]);
+    expect(accented(draw(card, { width: 24 }))).toEqual([]);
+    for (const line of lines(card, { width: 24 })) expect(stringWidth(line)).toBeLessThanOrEqual(24);
+  });
+
+  it('starts a long line shortly before a match that would be cut off', () => {
+    const text = `${'a'.repeat(100)}needle and ${'b'.repeat(40)}`;
+    const card = found(text, [[100, 106]]);
+    const line = lines(card, { width: 40 })[1];
+    expect(line).toBe(`  1: …${'a'.repeat(10)}needle and ${'b'.repeat(12)}…`);
+    expect(accented(draw(card, { width: 40 }))).toEqual(['needle']);
+  });
+
+  it('keeps a match in view on a narrow line, after wide letters too', () => {
+    const card = found(`${'漢'.repeat(50)}needle`, [[50, 56]]);
+    for (const width of [14, 20, 33]) {
+      expect(accented(draw(card, { width }))).toEqual(['needle']);
+      expect(stringWidth(lines(card, { width })[1])).toBeLessThanOrEqual(width);
+    }
+  });
+
+  it('leaves a line alone when its match already shows', () => {
+    const card = found(`needle ${'b'.repeat(80)}`, [[0, 6]]);
+    expect(lines(card, { width: 40 })[1].startsWith('  1: needle b')).toBe(true);
   });
 
   it('keeps the end of a path too long for the line', () => {
@@ -357,10 +424,15 @@ describe('the clock', () => {
     ]);
   });
 
+  it('does not lose a minute to the seconds past one', () => {
+    const late: CardDisplay = { ...(clock as ClockCard), at: AT + 45_000 };
+    expect(lines(late, { now: AT + 45_000 })).toEqual(lines(clock));
+  });
+
   it('says its age once it is over an hour old', () => {
     expect(lines(clock, { now: AT + 60 * 60_000 })).toHaveLength(3);
-    expect(lines(clock, { now: AT + 61 * 60_000 }).at(-1)).toBe('Time as of Wed 23 Dec, 12:14 PM');
-    expect(lines(clock, { now: AT + 400 * 24 * 3_600_000 }).at(-1)).toBe('Time as of Wed 23 Dec 2026, 12:14 PM');
+    expect(lines(clock, { now: AT + 61 * 60_000 }).at(-1)).toBe('Times from Wed 23 Dec, 12:14 PM');
+    expect(lines(clock, { now: AT + 400 * 24 * 3_600_000 }).at(-1)).toBe('Times from Wed 23 Dec 2026, 12:14 PM');
   });
 
   it('says it in words', () => {
