@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createComposer } from '../web/src/composing';
 import type { Draft } from '../web/src/draft';
 import { createErrorLine } from '../web/src/errorline';
+import { catchDroppedFiles } from '../web/src/filedrop';
 import { leave } from '../web/src/foot';
 import { forgetUnsent, forgetUnsentIn, forgetUnsentOnSignOut, MAX_UNSENT_CHARS, unsentStore } from '../web/src/unsent';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
@@ -585,31 +586,88 @@ describe('the message box on the page', () => {
     expect(p.stops()).toBe(0);
   });
 
-  it('leaves dropped text to the box, which puts it in at the drop point, and attaches dropped images', async () => {
-    vi.stubGlobal(
-      'FileReader',
-      class {
-        result = 'data:image/png;base64,iVBORw0KGgo=';
-        onload = () => {};
-        readAsDataURL = () => queueMicrotask(() => this.onload());
-      },
-    );
-    const p = await mount({});
-    const box = p.node.querySelector('.composer-text') as FakeNode;
-    const drag = async (type: string, types: string[], files: unknown[] = []) => {
-      const e = Object.assign(new FakeEvent(type), { dataTransfer: { types, files } });
-      await act(async () => void box.dispatchEvent(e));
-      return e.defaultPrevented;
-    };
-    for (const type of ['dragover', 'drop']) {
-      expect(await drag(type, ['text/plain', 'text/html'])).toBe(false);
-      expect(await drag(type, ['text/uri-list', 'text/plain'])).toBe(false);
-      // Taken from the browser, which would open the file in place of the page.
-      expect(await drag(type, ['Files'], [new File(['%PDF'], 'notes.pdf', { type: 'application/pdf' })])).toBe(true);
+  describe('dropped on', () => {
+    /** The box with "first last" in it, and what a drop on it or beside it does. */
+    async function dropping() {
+      vi.stubGlobal(
+        'FileReader',
+        class {
+          result = 'data:image/png;base64,iVBORw0KGgo=';
+          onload = () => {};
+          readAsDataURL = () => queueMicrotask(() => this.onload());
+        },
+      );
+      const errors: string[] = [];
+      const p = await mount({ onError: (m: string) => errors.push(m) });
+      const box = p.node.querySelector('.composer-text') as FakeNode;
+      // The browser's own editing is not here, so the composer takes the words; it finds the drop point.
+      Object.assign(win.document, {
+        execCommand: () => false,
+        caretPositionFromPoint: () => ({ offsetNode: box, offset: 6 }),
+      });
+      await act(async () => {
+        box.focus();
+        box.value = 'first last';
+        box.setSelectionRange(10, 10);
+        box.dispatchEvent(new FakeEvent('input'));
+      });
+      const drag = async (type: string, types: string[], files: unknown[] = [], text = '') => {
+        const dataTransfer = { types, files, getData: (t: string) => (t === 'text/plain' ? text : '') };
+        const e = Object.assign(new FakeEvent(type), { dataTransfer });
+        await act(async () => void box.dispatchEvent(e));
+        return e.defaultPrevented;
+      };
+      const pictures = () => p.node.querySelectorAll('.attachment').length;
+      return { box, drag, errors, pictures };
     }
-    expect(p.node.querySelector('.attachment')).toBeNull();
-    expect(await drag('drop', ['Files'], [new File(['png'], 'shot.png', { type: 'image/png' })])).toBe(true);
-    expect(p.node.querySelector('.attachment')).not.toBeNull();
+    const png = () => new File(['png'], 'shot.png', { type: 'image/png' });
+    const csv = () => new File(['a,b'], 'data.csv', { type: 'text/csv' });
+
+    it('leaves text to the browser, which puts it in at the drop point, and takes files from it', async () => {
+      const p = await dropping();
+      for (const type of ['dragover', 'drop']) {
+        expect(await p.drag(type, ['text/plain', 'text/html'])).toBe(false);
+        expect(await p.drag(type, ['text/uri-list', 'text/plain'])).toBe(false);
+        // Taken from the browser, which would open the file in place of the page.
+        expect(await p.drag(type, ['Files'], [csv()])).toBe(true);
+      }
+      expect(p.pictures()).toBe(0);
+      expect(await p.drag('drop', ['Files'], [png()])).toBe(true);
+      expect(p.pictures()).toBe(1);
+      expect(p.box.value).toBe('first last');
+    });
+
+    it('says which file is no picture, and puts the text that came with it in at the drop point', async () => {
+      const p = await dropping();
+      await p.drag('drop', ['Files', 'text/plain'], [csv()], 'and\r\n');
+      expect(p.box.value).toBe('first and\nlast');
+      expect(p.errors[0]).toContain('“data.csv” was not attached, because only pictures can be.');
+    });
+
+    it('keeps the words that came with a picture, but not the address of one dragged from a page', async () => {
+      const p = await dropping();
+      await p.drag('drop', ['Files', 'text/plain'], [png()], 'https://example.com/shot.png');
+      expect(p.box.value).toBe('first last');
+      await p.drag('drop', ['Files', 'text/plain'], [png()], 'its caption ');
+      expect(p.box.value).toBe('first its caption last');
+      expect(p.pictures()).toBe(2);
+    });
+
+    it('takes a picture dropped beside the box, for as long as it is on the page', async () => {
+      const p = await dropping();
+      const page = Object.assign(new EventTarget(), { document: { querySelector: () => null } });
+      catchDroppedFiles(page as unknown as Window);
+      const drop = async () => {
+        const dataTransfer = { types: ['Files'], items: [], files: [png()], getData: () => '' };
+        const e = Object.assign(new Event('drop', { cancelable: true }), { dataTransfer });
+        await act(async () => void page.dispatchEvent(e));
+        return (dataTransfer as { dropEffect?: string }).dropEffect;
+      };
+      expect(await drop()).toBe('copy');
+      expect(p.pictures()).toBe(1);
+      for (const { root } of mounted) await act(async () => root.render(null));
+      expect(await drop()).toBe('none');
+    });
   });
 
   describe('with a message that waits for its pictures', () => {
@@ -634,7 +692,9 @@ describe('the message box on the page', () => {
       const drop = () =>
         act(async () => {
           const files = [new File(['png'], 'shot.png', { type: 'image/png' })];
-          box.dispatchEvent(Object.assign(new FakeEvent('drop'), { dataTransfer: { types: ['Files'], files } }));
+          box.dispatchEvent(
+            Object.assign(new FakeEvent('drop'), { dataTransfer: { types: ['Files'], files, getData: () => '' } }),
+          );
         });
       await drop();
       await read();

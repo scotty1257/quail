@@ -13,10 +13,10 @@ import { type Attachment, base64Bytes, base64Length, modelsRead, shareRoom, shar
  */
 export type Shrink = (file: Blob, mime: string, room: number) => Promise<Pick<Attachment, 'mime' | 'data'> | undefined>;
 
-/** A picture that was not attached, and why: the message is full, or the browser cannot read it. */
+/** A file that was not attached, and why: the message is full, the browser cannot read it, or it is no picture. */
 export interface Refused {
   name: string;
-  why: 'full' | 'unreadable';
+  why: 'full' | 'unreadable' | 'other';
 }
 
 /**
@@ -119,9 +119,9 @@ async function encodedAgain(a: Attachment, room: number, shrink: Shrink): Promis
   return made && { ...a, ...made, whole: { ...whole, room } };
 }
 
-/** What the page says about pictures that were not attached; undefined when all were. */
+/** What the page says about files that were not attached; undefined when all were. */
 export function refusalLine(refused: Refused[]): string | undefined {
-  const lines = (['unreadable', 'full'] as const).flatMap((why) => {
+  const lines = (['unreadable', 'full', 'other'] as const).flatMap((why) => {
     const names = refused.filter((r) => r.why === why).map((r) => r.name);
     return names.length ? [NOT_ATTACHED[why](names)] : [];
   });
@@ -137,4 +137,8 @@ const NOT_ATTACHED: Record<Refused['why'], (names: string[]) => string> = {
     names.length === 1
       ? `“${names[0]}” was not attached, because this message has no room for another picture. Send it in the next one.`
       : `${names.length} pictures were not attached, because this message has no room for more. Send them in the next one.`,
+  other: (names) =>
+    names.length === 1
+      ? `“${names[0]}” was not attached, because only pictures can be. Paste its text, or name its path in your message.`
+      : `${names.length} files were not attached, because only pictures can be. Paste their text, or name their paths in your message.`,
 };

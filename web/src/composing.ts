@@ -11,7 +11,7 @@ import {
 } from './composer';
 import { type Connection, untilAnswered } from './connection';
 import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
-import { type Fitted, fitTogether, refusalLine, type Shrink } from './fitpictures';
+import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from './fitpictures';
 import { shrinkPicture } from './picturecanvas';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
@@ -170,8 +170,8 @@ export interface ComposerController {
   /** The queued message at `index`, left waiting by a turn that was stopped, goes now. */
   sendQueued: (index: number) => Promise<void>;
   /**
-   * Image files pasted, dropped or picked; anything else is ignored. A picture too large for the message beside the
-   * others is made smaller, and one that cannot be is left out and named in the error line.
+   * Files pasted, dropped or picked. The pictures are attached, one too large for the message beside the others made
+   * smaller; one that cannot be, and a file that is no picture, is left out and named in the error line.
    */
   attach: (files: Iterable<File>) => Promise<void>;
   detach: (id: string) => void;
@@ -465,8 +465,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     }
   }
 
-  /** Reads the files and adds them to the box they were picked for; false when one was left out. */
-  async function bringIn(pictures: File[]): Promise<boolean> {
+  /** Reads the pictures and adds them to the box they were picked for; false when one was left out, or `others` were. */
+  async function bringIn(pictures: File[], others: Refused[]): Promise<boolean> {
     const edit = diverted && edits;
     const first = snap.attached.length;
     const read = await Promise.all(pictures.map((file) => readFile(file).catch(() => '')));
@@ -477,7 +477,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       messageRoom(),
     );
     const { added } = room;
-    const refused = [...unread, ...room.refused];
+    const refused = [...unread, ...room.refused, ...others];
     const late = { text: '', attached: added, after: true };
     if (diverted && edit === edits && !disposed) joinBox(late);
     else join(late);
@@ -620,10 +620,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     },
 
     async attach(files) {
-      const pictures = [...files].filter(isPicture);
-      if (!pictures.length || ctx.held) return;
+      const all = [...files];
+      if (!all.length || ctx.held) return;
       stopSending();
-      const coming = bringIn(pictures);
+      const others = all.filter((f) => !isPicture(f)).map(({ name }) => ({ name, why: 'other' as const }));
+      const coming = bringIn(all.filter(isPicture), others);
       arriving.add(coming);
       await coming.finally(() => arriving.delete(coming));
     },

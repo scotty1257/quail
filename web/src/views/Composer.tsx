@@ -20,7 +20,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { type Attachment, dataUrl, imageRoom, openedPicture, type Picture } from '../attachment';
+import { type Attachment, dataUrl, imageRoom, isPicture, openedPicture, type Picture } from '../attachment';
 import { attachItems, canCapture, imageFiles, pastedText, pasteSource } from '../capture';
 import {
   codeSegments,
@@ -52,7 +52,7 @@ import { desktopBridge } from '../desktop';
 import { blankIn } from '../draft';
 import { insertUndoable } from '../editinsert';
 import { watchEscape } from '../escape';
-import { carriesFiles } from '../filedrop';
+import { carriesFiles, takeDroppedFiles } from '../filedrop';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
 import { showCaret } from '../showcaret';
@@ -507,6 +507,16 @@ function editBox(box: HTMLTextAreaElement, next: Indented, fallback: () => void)
   box.setSelectionRange(next.start, next.end);
 }
 
+/** Whether dragged text is only an address: what a picture dragged from a page brings with it. */
+const isAddress = (text: string): boolean => /^(?:https?|data|blob|file):\S*$/i.test(text.trim());
+
+/** The place in the box's text under the pointer, or undefined where the browser can't tell. */
+function offsetUnder(e: { currentTarget: HTMLTextAreaElement; clientX: number; clientY: number }): number | undefined {
+  const box = e.currentTarget;
+  const under = box.ownerDocument.caretPositionFromPoint?.(e.clientX, e.clientY);
+  return under?.offsetNode === box ? under.offset : undefined;
+}
+
 /**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
@@ -701,6 +711,28 @@ export function Composer({
       });
     })();
   }
+
+  /**
+   * Files dropped on the box, or beside it: the composer attaches the pictures and names the rest. The browser would
+   * have opened them, so the text that came with them is put in here, at `place` (offsetUnder) or the caret; but not
+   * the address of a picture dragged from a page.
+   */
+  function onFiles(data: DataTransfer, place?: number) {
+    const files = [...data.files];
+    // A field keeps every line break as \n.
+    const words = data.getData('text/plain').replace(/\r\n?/g, '\n');
+    void composer.attach(files);
+    const box = area.current;
+    if (!box || held || !words || (files.some(isPicture) && isAddress(words))) return;
+    box.focus();
+    const selection = { start: place ?? box.selectionStart, end: place ?? box.selectionEnd };
+    const next = pastedText(box.value, selection, words);
+    const at = { value: next.value, start: next.caret, end: next.caret };
+    editBox(box, at, () => composer.type(next.value, next.caret));
+  }
+  const dropped = useRef(onFiles);
+  dropped.current = onFiles;
+  useEffect(() => takeDroppedFiles((data) => dropped.current(data)), []);
 
   /** A screenshot picked goes on the message like a pasted image, and the keyboard back to the box. */
   function attachShot(file: File) {
@@ -977,11 +1009,11 @@ export function Composer({
               onDragOver={(e: DragEvent) => {
                 if (carriesFiles(e.dataTransfer)) e.preventDefault();
               }}
-              onDrop={(e: DragEvent) => {
+              onDrop={(e: DragEvent<HTMLTextAreaElement>) => {
                 // Dropped text is the box's own to put in, at the drop point and with its undo.
                 if (!carriesFiles(e.dataTransfer)) return;
                 e.preventDefault();
-                void composer.attach(e.dataTransfer.files);
+                onFiles(e.dataTransfer, offsetUnder(e));
               }}
               onPaste={onPaste}
               onScroll={(e) => {

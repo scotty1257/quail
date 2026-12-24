@@ -751,11 +751,22 @@ describe('pictures of a type models do not read', () => {
     const p = composer({
       deps: { readFile: async () => btoa('ftypheic'), shrink: () => Promise.reject(new Error('no')) },
     });
-    await p.c.attach([file('IMG_1.HEIC', ''), file('notes.txt', 'text/plain')]);
+    await p.c.attach([file('IMG_1.HEIC', '')]);
     expect(p.errors).toEqual([
       '“IMG_1.HEIC” was not attached, because this browser could not read it. Save it as a JPEG or PNG and attach that.',
     ]);
     expect(p.snap().attached).toEqual([]);
+  });
+
+  it('are attached without the files beside them that are no pictures, which are named', async () => {
+    const p = composer();
+    await p.c.attach([file('data.csv', 'text/csv')]);
+    await p.c.attach([file('shot.png'), file('data.csv', 'text/csv'), file('src', '')]);
+    expect(p.errors).toEqual([
+      '“data.csv” was not attached, because only pictures can be. Paste its text, or name its path in your message.',
+      '2 files were not attached, because only pictures can be. Paste their text, or name their paths in your message.',
+    ]);
+    expect(p.snap().attached.map((a) => a.name)).toEqual(['shot.png']);
   });
 });
 
