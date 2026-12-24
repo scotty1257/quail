@@ -108,6 +108,25 @@ describe('a conversation told that its surface draws cards', () => {
   });
 });
 
+describe('the open todos sent with each chat message', () => {
+  /** The open todos and what follows them in the context of the first message the model read. */
+  const sent = () =>
+    fake.requests
+      .at(-1)
+      ?.messages.find((m) => m.role === 'user')
+      ?.content.match(/^Open todos:\n([\s\S]*?)\n<\/context>/m)?.[1];
+
+  it('ask for the tool where a card is drawn, or the model answers from them and no card comes', async () => {
+    await listTodos(open({ drawsCards: true }));
+    expect(sent()).toMatch(/^- #1 Order seed\nIf the user asks what is on this list .* call todos with action "list" /);
+  });
+
+  it('are a plain list where none is', async () => {
+    await listTodos(open());
+    expect(sent()).toBe('- #1 Order seed');
+  });
+});
+
 describe('who draws cards', () => {
   const request = (method: string, params: object) =>
     ({ kind: 'request', requestId: method, method, params }) as unknown as RequestFrame;

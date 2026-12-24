@@ -30,7 +30,14 @@ function townOf(address: Record<string, string> = {}): string | undefined {
 
 /** The best Nominatim match for `query`, preferring ones around `near`. Throws when nothing matches. */
 export async function geocode(query: string, signal: AbortSignal, near?: Place): Promise<Place & { kind?: string }> {
-  const params = new URLSearchParams({ q: query, format: 'jsonv2', limit: '1', addressdetails: '1' });
+  const params = new URLSearchParams({
+    q: query,
+    format: 'jsonv2',
+    limit: '1',
+    addressdetails: '1',
+    // Without it Nominatim names a place in the place's own language: Tokyo comes back as 東京都, 日本.
+    'accept-language': 'en',
+  });
   // Prefer matches around the user ("Main Street" means the nearby one), without excluding the rest of the world.
   if (near) params.set('viewbox', `${near.lon - 0.5},${near.lat + 0.5},${near.lon + 0.5},${near.lat - 0.5}`);
   const hits = await getJson<Nominatim[]>(`https://nominatim.openstreetmap.org/search?${params}`, signal);

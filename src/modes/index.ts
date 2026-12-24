@@ -354,10 +354,25 @@ export function memoryLine(m: Pick<Memory, 'text' | 'id'>): string {
   return `- ${text} (#${m.id})`;
 }
 
+/**
+ * Follows the open todos where cards are drawn: with the list in front of it the model answers from it and calls
+ * nothing, so no card comes. Measured on Ornith-1.5-35B (2026-12-24), four tries each: without it no request for the
+ * list called the tool, with it all did, and questions about something else still called nothing.
+ */
+const TODOS_CARD_LINE =
+  'If the user asks what is on this list or what they have to do, call todos with action "list" instead of writing it out: it shows them a card they can tick.';
+
+/** The open todos as chat's per-message context has them, or nothing when there are none. */
+function openTodos(drawsCards: boolean): string {
+  const todos = listTodos().slice(0, 10);
+  if (!todos.length) return '';
+  const lines = todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
+  return ['Open todos:', ...lines, ...(drawsCards ? [TODOS_CARD_LINE] : [])].join('\n');
+}
+
 /** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
 function chatContext(s: Session, panes: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
-  const todos = listTodos().slice(0, 10);
   // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
   // list is all there is.
   const about = profileForPrompt('chat');
@@ -367,9 +382,7 @@ function chatContext(s: Session, panes: string[] = []): string {
     `Current time: ${nowString()}`,
     about ? `About the user:\n${about}` : '',
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
-    todos.length
-      ? `Open todos:\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}`
-      : '',
+    openTodos(s.drawsCards),
     ...panes,
     '</context>',
   ]

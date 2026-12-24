@@ -91,6 +91,13 @@ describe('now for a place', () => {
     expect(r.isError).toBeUndefined();
   });
 
+  it('asks for the name in English, not in the language of the place', async () => {
+    await now({ place: 'Tokyo' });
+    const names = asked.filter((url) => url.host === 'nominatim.openstreetmap.org');
+    expect(names.map((url) => url.searchParams.get('accept-language'))).toEqual(names.map(() => 'en'));
+    expect(names).not.toEqual([]);
+  });
+
   it("carries a clock card with the user's zone first", async () => {
     const { card } = await now({ place: 'Tokyo' });
     expect(card).toEqual({
