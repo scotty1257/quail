@@ -32,6 +32,26 @@ let db: DB | undefined;
  */
 const BUSY_TIMEOUT_MS = 5000;
 
+/**
+ * How long to wait for it while opening: the other process may be the first of a new version, which brings every row
+ * up to date in one transaction (5 s for a database of 512 MB).
+ */
+const OPEN_TIMEOUT_MS = 30_000;
+
+/** Whether the last open waited all of it in vain: the next one waits no longer than any write does. */
+let waitedToOpen = false;
+
+/** Another process held the database for longer than an open waits. Its message is ready to show. */
+export class LockedDatabase extends Error {
+  constructor(cause: unknown) {
+    super(
+      "quail's database is locked: another quail may still be updating it. Wait a minute, then start quail again. If it stays locked, close every other quail window first.",
+      { cause },
+    );
+    this.name = 'LockedDatabase';
+  }
+}
+
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, mode TEXT NOT NULL, model TEXT NOT NULL, title TEXT,
@@ -58,6 +78,9 @@ const SCHEMA = `
   CREATE TRIGGER IF NOT EXISTS todos_ad AFTER DELETE ON todos BEGIN
     INSERT OR IGNORE INTO deleted_todos(id) VALUES (old.id); END;
 `;
+
+/** Gives a row that has none a `uid` and a `rev` (SavedAt). */
+const NAMED = 'uid = coalesce(uid, lower(hex(randomblob(16)))), rev = coalesce(rev, lower(hex(randomblob(16))))';
 
 /**
  * Add a column unless it exists. Another quail process can add it between the check and the ALTER, so SQLite's
@@ -124,10 +147,9 @@ function initSchema(handle: DB): void {
     // the conversations nor the pictures that wait in them.
     handle.exec(`CREATE INDEX IF NOT EXISTS sessions_queued ON sessions(id, ${QUEUED_COUNT}) WHERE queued IS NOT NULL`);
     // Which conversation the row is, and which state of its words it holds (see SavedAt); rows from before get them here.
-    for (const column of ['uid', 'rev']) {
-      addColumn(handle, 'sessions', column, 'TEXT');
-      handle.exec(`UPDATE sessions SET ${column} = lower(hex(randomblob(16))) WHERE ${column} IS NULL`);
-    }
+    for (const column of ['uid', 'rev']) addColumn(handle, 'sessions', column, 'TEXT');
+    // Both in one pass: a pass rewrites every row, messages and all.
+    handle.exec(`UPDATE sessions SET ${NAMED} WHERE uid IS NULL OR rev IS NULL`);
     handle.exec('CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(uid)');
     // The conversations whose every message was cut, by their uid: their row went, but nobody deleted them.
     handle.exec('CREATE TABLE IF NOT EXISTS emptied_sessions (uid TEXT PRIMARY KEY)');
@@ -153,13 +175,13 @@ const QUEUED_COUNT = 'CASE WHEN json_valid(queued) THEN json_array_length(queued
 
 /**
  * The shared database handle, opened and initialised on first use. The handle is kept only once its schema is in
- * place: a failed open (another process held the lock past `busyMs`) is closed, and the next call tries again. A
+ * place: a failed open (another process held the lock too long) is closed, and the next call tries again. A
  * file SQLite says is not a database, or is malformed, is set aside as `quail.db.corrupt-<time>` (with its -wal and
  * -shm) and a fresh one is made, so a damaged file costs its contents but never every later session; takeDbRecovery
  * holds the notice. Writes use WAL with synchronous=NORMAL, SQLite's default: a power cut can lose the last
- * transactions, never corrupt the file.
+ * transactions, never corrupt the file. `busyMs` replaces both waits for another process's lock, for a test.
  */
-export function getDb(path = dbPath(), busyMs = BUSY_TIMEOUT_MS): DB {
+export function getDb(path = dbPath(), busyMs?: number): DB {
   if (db) return db;
   if (path !== ':memory:') {
     // SQLite creates the database 0644 but gives the -wal and -shm files the database's own mode, so creating it
@@ -192,17 +214,22 @@ export function takeDbRecovery(): string | undefined {
   return r;
 }
 
-function openWithSchema(path: string, busyMs: number): DB {
-  const handle = new DatabaseSync(path, { timeout: busyMs });
+function openWithSchema(path: string, busyMs?: number): DB {
+  const openMs = busyMs ?? (waitedToOpen ? BUSY_TIMEOUT_MS : OPEN_TIMEOUT_MS);
+  const handle = new DatabaseSync(path, { timeout: openMs });
   try {
     // directOnly: only this process's own statements may call it, never a trigger or view stored in the file.
     handle.function(SEARCHABLE, { deterministic: true, directOnly: true }, searchableMessageText);
     handle.function(AROUND, { deterministic: true, directOnly: true }, textAroundWords);
-    turnOnWal(handle, busyMs);
+    turnOnWal(handle, openMs);
     initSchema(handle);
+    handle.exec(`PRAGMA busy_timeout = ${busyMs ?? BUSY_TIMEOUT_MS}`);
+    waitedToOpen = false;
   } catch (e) {
     handle.close();
-    throw e;
+    if (!/database is locked/i.test((e as Error).message)) throw e;
+    waitedToOpen = true;
+    throw new LockedDatabase(e);
   }
   return handle;
 }
@@ -567,8 +594,8 @@ type StoredSession = SessionRow & {
   mockups?: string | null;
   text_held_back?: unknown;
   queued?: string | null;
-  uid: string;
-  rev: string;
+  uid: string | null;
+  rev: string | null;
 };
 
 /** A saved session as loadSession and latestSession return it, with its messages read. */
@@ -690,9 +717,15 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     mockups: row.mockups || null,
     textHeldBack: readHeldBack(row.text_held_back),
     queued: row.queued || null,
-    uid: row.uid,
-    rev: row.rev,
+    ...(row.uid && row.rev ? { uid: row.uid, rev: row.rev } : named(row.id)),
   };
+}
+
+/** Names a row that a quail from before rows had names (SavedAt) saved while this one was running already. */
+function named(id: string): Pick<SavedAt, 'uid' | 'rev'> {
+  const row = getDb().prepare(`UPDATE sessions SET ${NAMED} WHERE id = ? RETURNING uid, rev`).get(id);
+  // Deleted this moment: a name that no row has says so.
+  return row ? { uid: String(row.uid), rev: String(row.rev) } : { uid: randomUUID(), rev: randomUUID() };
 }
 
 /**

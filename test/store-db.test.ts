@@ -16,7 +16,7 @@ describe('getDb with a second quail process', () => {
     const path = tempDb();
     const other = new DatabaseSync(path);
     other.exec('PRAGMA journal_mode = WAL; CREATE TABLE other (x); BEGIN IMMEDIATE; INSERT INTO other VALUES (1);');
-    expect(() => store.getDb(path, 50)).toThrow(/locked|busy/i);
+    expect(() => store.getDb(path, 50)).toThrow(/locked: another quail.*wait a minute, then start quail again/i);
     other.exec('COMMIT');
     other.close();
     // The failed attempt must not be cached: this call initialises a fresh handle with every table.
@@ -67,6 +67,39 @@ describe('getDb with a second quail process', () => {
     expect(() => store.getDb(path, 50)).toThrow(/locked/);
     expect(store.getDb(path).prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
     await new Promise((resolve) => holder.once('exit', resolve));
+  });
+
+  it('waits longer while it opens than for a write later on', () => {
+    const waits: number[] = [];
+    const exec = DatabaseSync.prototype.exec;
+    // What is in force when the schema is brought up to date, which another process may be doing just now.
+    vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql === 'BEGIN IMMEDIATE') waits.push(Number(this.prepare('PRAGMA busy_timeout').get()?.timeout));
+      return exec.call(this, sql);
+    });
+    const db = store.getDb(tempDb());
+    vi.restoreAllMocks();
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThanOrEqual(30_000);
+    expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+  });
+
+  it('names the conversations of an older version, each differently, and leaves the names there are', () => {
+    const path = tempDb();
+    const older = new DatabaseSync(path);
+    older.exec(`CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, mode TEXT NOT NULL, model TEXT NOT NULL, title TEXT, cwd TEXT NOT NULL,
+      created INTEGER NOT NULL, updated INTEGER NOT NULL, messages TEXT NOT NULL DEFAULT '[]', uid TEXT)`);
+    const add = older.prepare("INSERT INTO sessions VALUES (?, 'chat', 'm', NULL, '/', 1, 1, '[]', ?)");
+    add.run('a', null);
+    add.run('b', null);
+    add.run('c', 'named');
+    older.close();
+    const rows = store.getDb(path).prepare('SELECT uid, rev FROM sessions ORDER BY id').all();
+    expect(rows[2].uid).toBe('named');
+    const names = rows.flatMap(({ uid, rev }) => [uid, rev]);
+    expect(names).not.toContain(null);
+    expect(new Set(names).size).toBe(6);
   });
 
   it('tolerates a column another process added first', () => {

@@ -558,6 +558,15 @@ describe('a conversation deleted elsewhere', () => {
     expect(rows()).toEqual([]);
   });
 
+  it('is not what one is that an older quail saved while this one runs', async () => {
+    const id = await chat();
+    store.getDb().prepare('UPDATE sessions SET uid = NULL, rev = NULL WHERE id = ?').run(id);
+    const s = terminal(id);
+    expect(await say(s, 'second')).toEqual([]);
+    expect(saved(id)).toEqual(['first', 'second']);
+    expect(rows()).toHaveLength(1);
+  });
+
   it('is not what emptying a conversation of its messages here does: the next one is saved', async () => {
     const id = await chat();
     const s = terminal(id);

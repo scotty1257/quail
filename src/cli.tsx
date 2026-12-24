@@ -11,6 +11,7 @@ import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
 import { setLinks } from './links';
 import { dropColours } from './nocolor';
+import { LockedDatabase } from './store/db';
 import { theme } from './style';
 
 /** quail's entry point: parse the arguments once, load the config, then run a subcommand or a session. */
@@ -64,5 +65,9 @@ function startupConfig({ sub, values }: CliArgs): Config {
   return config;
 }
 
-// A command line that could not be read is the user's to fix, so one sentence and exit 1 (exit 2 means an approval was skipped, in headless); a real crash keeps its stack.
-main().catch((e) => (e instanceof UsageError ? fail(e.message) : fail((e as Error)?.stack ?? String(e))));
+// A command line that could not be read, or a locked database, is no crash: its message says what to do, so one sentence
+// and exit 1 (exit 2 means an approval was skipped, in headless). A real crash keeps its stack.
+main().catch((e) => {
+  const expected = e instanceof UsageError || e instanceof LockedDatabase;
+  fail(expected ? e.message : ((e as Error)?.stack ?? String(e)));
+});
