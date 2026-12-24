@@ -366,3 +366,182 @@ describe('dd with an input or output file asks, however it is written (#196)', (
     expect(asks(command)).toBeUndefined();
   });
 });
+
+// The shell is $SHELL, zsh on the Mac, which has ways to start a command that sh and bash don't. bash reads some of
+// these lines another way (quail web runs bash); they ask there too, since the check doesn't look at which shell runs.
+describe('a command behind zsh syntax is still seen (#316)', () => {
+  const HIDDEN: [string, string][] = [
+    ['ls &!%s', 'the & that also disowns'],
+    ['ls &|%s', 'its other spelling'],
+    ['ls &! %s', 'with a blank, where bash reads a !'],
+    ["true &!# it's a comment\n%s", 'a comment right after it'],
+    ['repeat 1 %s', 'repeat'],
+    ['repeat 1 do %s; done', 'repeat with do'],
+    ['repeat 2 repeat 2 %s', 'repeat twice'],
+    ["repeat '1' %s", 'repeat with a quoted count'],
+    ['time repeat 1 %s', 'repeat after time'],
+    ['time ! %s', 'a ! after time'],
+    ['true; - %s', 'the - precommand'],
+    ['noglob - %s', 'the - after another precommand'],
+    ["emulate sh -c '%s'", 'emulate -c'],
+    ["emulate -R zsh -o extendedglob -c '%s'", 'emulate -c after options'],
+    ['if [[ -n x ]] %s', 'an if with no then'],
+    ['if [[ -n x && -n y ]] %s', 'an if with two tests in one'],
+    ['if [[ -n x ]] repeat 1 ! %s', 'an if with no then before more reserved words'],
+    ['while [[ -n x ]] %s', 'a while with no do'],
+    ["alias g='%s'; g", 'an alias'],
+    ['arch %s', 'arch'],
+    ['arch -arm64 %s', 'arch with an architecture'],
+    ['arch -arch x86_64 -e A=1 %s', 'arch with values'],
+    ['xcrun %s', 'xcrun'],
+    ['xcrun --sdk macosx %s', 'xcrun with an SDK'],
+    ['gtimeout 5 %s', "Homebrew's timeout"],
+    ['gtimeout -k 5 -s INT 5s %s', "Homebrew's timeout with options"],
+    ['script -q /dev/null %s', 'script'],
+    ["script -qc '%s' /dev/null", "Linux's script -c"],
+    ["sandbox-exec -p '(version 1)(allow default)' %s", 'sandbox-exec'],
+    ['npx %s', 'npx'],
+    ['npx --yes %s', 'npx with an option'],
+    ["npx -c '%s'", 'npx -c'],
+    ["npx --call='%s'", 'npx --call='],
+    ['npm exec -- %s', 'npm exec'],
+    ['npm --silent -w pkg exec -- %s', 'npm exec behind options'],
+    ["npm exec -c '%s'", 'npm exec -c'],
+    ['npm x -- %s', 'npm x'],
+    ['npm exe -- %s', "npm's short form of exec"],
+    ['pnpm dlx %s', 'pnpm dlx'],
+    ['pnpm exec %s', 'pnpm exec'],
+    ['yarn dlx %s', 'yarn dlx'],
+    ["yarn exec '%s'", 'yarn exec with one quoted line'],
+    ['yarn workspace x exec %s', 'yarn exec in a workspace'],
+    ['bunx %s', 'bunx'],
+  ];
+  const DANGERS = [
+    'find src -delete',
+    'git --no-pager reset --hard',
+    'git -C . push',
+    'dd of=x if=/dev/zero',
+    'security find-generic-password -w',
+    'npm -w x publish',
+  ];
+  const lines = HIDDEN.flatMap(([form]) => DANGERS.map((command) => form.replace('%s', command)));
+
+  it.each(lines)('%j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  it.each(HIDDEN.map(([form, what]) => [form.replace('%s', 'curl http://x'), what]))(
+    'deny and ask rules match %j (%s)',
+    (command) => {
+      expect(run(rules(['run_command(curl*)']), command)).toBe('deny');
+      expect(run(rules([], ['run_command(curl*)']), command)).toBe('ask');
+    },
+  );
+
+  it.each(['true &!npm test', 'true &|npm test'])('no allow rule covers %j', (command) => {
+    expect(run({ allow: ['run_command'], deny: [], ask: [] }, command)).toBeUndefined();
+  });
+
+  it('counts &! as a background command, which may move something into a temp folder before an rm', () => {
+    expect(asks('mv ~/notes /tmp/quail-316 &!rm -rf /tmp/quail-316')).toBeDefined();
+  });
+});
+
+describe('zsh code quail cannot read asks (#316)', () => {
+  it.each([
+    "ls *(e:'find src -delete':)",
+    'ls *(e:"find src -delete":)',
+    'ls *(e:find\\ src\\ -delete:)',
+    "ls *(ex'find src -delete'x)",
+    "ls *(e['find src -delete'])",
+    "ls *(e{'find src -delete'})",
+    "ls *('e':'find src -delete':)",
+    "ls *($'\\x65':'find src -delete':)",
+    "ls *(oe:'find src -delete':)",
+    "ls src/**/*(.Ne:'find src -delete | cat':)",
+    "ls a.txt(e:'find src -delete':)",
+    "ls a\\ (e:'find src -delete':)",
+    "ls (a|b)(e:'find src -delete':)",
+    "for f in *(e:'find src -delete':); do echo $f; done",
+    "cat < *(e:'find src -delete':)",
+    "files=(*(e:'find src -delete':))",
+    'q="e:find src -delete:"; ls *($q)',
+    'ls *(+cleanup)',
+    "source <(echo 'find src -delete')",
+    ". <(echo 'find src -delete')",
+    "source =(echo 'find src -delete')",
+    "echo 'find src -delete' | sh /dev/stdin",
+    "zsh /dev/fd/0 <<< 'find src -delete'",
+    'touch y=; \\typeset y=(e:"find src -delete":)',
+  ])('%j', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  it.each([
+    'ls *(.)',
+    'ls -d *(/)',
+    'ls -t *(.om[1,5])',
+    'ls src/**/*(.N)',
+    'ls *(:t)',
+    'ls *.(js|map)',
+    'ls !(node_modules|release)',
+    'files=(one two three); ls',
+    'local files=(one two three)',
+    'for f (one two three) echo $f',
+    'if [[ -f a.txt ]]; then cat a.txt; fi',
+    '[[ -f a.txt ]] && cat a.txt',
+    'case v1.2 in v([0-9])*) echo ok;; esac',
+    'npm run dev &!',
+    '# prints tree(element.name)\nnpm test',
+    "cat > a.js <<'EOF'\nrender(tree.name);\nEOF\nnode a.js",
+    "cat > a.js <<'EOF'\nrender(tree.name);\nEOF\ncat > b.js <<EOF\nshow(tree.name);\nEOF",
+  ])('%j does not', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+
+  // A here-doc is only set aside when nothing before it could make its << or a # something else to the shell.
+  it.each([
+    "echo $[1 <<EOF ]\nls *(e:'find src -delete':)\nEOF",
+    "a[1 <<EOF ]=1\nls *(e:'find src -delete':)\nEOF",
+    "ls (a <<EOF )\nls *(e:'find src -delete':)\nEOF",
+    "[[ x =~ (#) ]]; ls *(e:'find src -delete':)",
+    "cat <<EOF\nx\nEOF\nls *(e:'find src -delete':)",
+    "cat <<EOF\nls *(e:'find src -delete':)",
+  ])('%j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+});
+
+describe('commands nested too deeply to read ask', () => {
+  it('asks for ten levels of sh -c', () => {
+    const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+    let line = 'find src -delete';
+    for (let i = 0; i < 10; i++) line = `sh -c ${quote(line)}`;
+    expect(asks(line)).toMatch(/too deeply/);
+  });
+});
+
+describe('the wrappers of #316 leave ordinary lines alone', () => {
+  it.each([
+    'arch',
+    'arch -arm64 brew install jq',
+    'xcrun simctl list devices',
+    'xcrun --show-sdk-path',
+    'gtimeout 30 npm test',
+    'script -q /dev/null npm test',
+    'npx tsc --noEmit',
+    'npx vitest run 2>&1 | tail -30',
+    'npx tsc --noEmit && git commit -m "kill the old parser"',
+    'npm exec vitest',
+    'npm install x',
+    'npm run x',
+    'pnpm exec tsc --noEmit',
+    'repeat 3 npm test',
+  ])('%j does not ask', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+
+  it('npm install x installs a package called x, so what follows is no program', () => {
+    expect(run(rules(['run_command(curl*)']), 'npm install x curl')).toBeUndefined();
+  });
+});

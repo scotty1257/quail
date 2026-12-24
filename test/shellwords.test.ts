@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expandBraces, parseShellLine, unwrapCommand } from '../src/tools/shellwords';
+import { expandBraces, parseShellLine, runnableText, unwrapCommand } from '../src/tools/shellwords';
 
 const argvs = (line: string) => parseShellLine(line).statements.map((s) => s.argv);
 const raws = (line: string) => parseShellLine(line).statements.map((s) => s.raw);
@@ -77,6 +77,52 @@ describe('parseShellLine: statements', () => {
   });
   it('does not split on quoted or escaped operators', () => {
     expect(argvs(`echo 'a;b' "c&&d" e\\|f`)).toEqual([['echo', 'a;b', 'c&&d', 'e|f']]);
+  });
+});
+
+describe('parseShellLine: zsh syntax (#316)', () => {
+  it.each(['a &!b', 'a &|b', 'a &! b'])('splits %j in two, calls it & and marks the line opaque', (line) => {
+    expect(argvs(line)).toEqual([['a'], ['b']]);
+    expect(parseShellLine(line).connectors).toEqual(['&']);
+    expect(opaque(line)).toBe(true);
+  });
+  it('still reads &&! as && and a word', () => {
+    expect(argvs('a &&!b')).toEqual([['a'], ['!b']]);
+    expect(opaque('a &&!b')).toBe(false);
+  });
+  it.each([
+    'repeat 2 rm x',
+    "repeat '2' do rm x; done",
+    'time repeat 2 rm x',
+    'time ! rm x',
+    'if [[ a == b ]] rm x',
+    'if [[ -n a && -n b ]] rm x',
+    'if [[ -n a ]] if [[ -n b ]] ! rm x',
+  ])('finds the command in %j', (line) => {
+    expect(commands(line)).toContain('rm x');
+  });
+  it('only adds to what it finds when ]] is an ordinary word', () => {
+    expect(commands('find a ]] -delete')).toEqual(expect.arrayContaining(['find a ]] -delete', '-delete']));
+  });
+  it('adds nothing for a test that ends its statement', () => {
+    expect(commands('[[ -f a ]] && ls')).toEqual(['[[ -f a ]]', 'ls']);
+  });
+});
+
+describe('runnableText', () => {
+  it.each([
+    ['ls', 'ls'],
+    ['ls # all of it()', 'ls '],
+    ["cat <<'EOF' > a\nf() {}\nEOF\nls", "cat <<'EOF' > a\nEOF\nls"],
+    ['cat <<A <<B\n1\nA\n2\nB\nls', 'cat <<A <<B\nA\nB\nls'],
+    // Not closed, or the shell may read the << or the # as something else: the text stays.
+    ['cat <<EOF\nf() {}', 'cat <<EOF\nf() {}'],
+    ['(ls) # f()', '(ls) # f()'],
+    ['a[1 <<B ]=1\nf()\nB', 'a[1 <<B ]=1\nf()\nB'],
+    ['a &!# f()', 'a &!# f()'],
+    ["echo '# f()'", "echo '# f()'"],
+  ])('%j gives %j', (line, text) => {
+    expect(runnableText(line)).toBe(text);
   });
 });
 

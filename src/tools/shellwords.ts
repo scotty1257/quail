@@ -65,6 +65,10 @@ export interface ShellLine {
    * its own, so this is the only way an interpreter with no script gets code to run. True when the line can't be read.
    */
   feedsInput: boolean;
+  /** Commands are nested deeper than MAX_DEPTH, so some are missing from `commands`. */
+  tooDeep: boolean;
+  /** A zsh glob on the line could run code from its own text: `*(e:'rm x':)` (see QUALIFIER_CODE). */
+  globRunsCode: boolean;
   /** What rules and danger patterns are matched against: the whole line, then each command as written and as words. */
   texts: string[];
 }
@@ -89,13 +93,31 @@ export function parseShellLine(line: string): ShellLine {
     ...literal,
     opaque: literal.opaque || aware.opaque,
     opaqueOther: literal.opaqueOther || aware.opaqueOther,
+    tooDeep: literal.tooDeep || aware.tooDeep,
     found: {
       ...literal.found,
       commands: [...commands, ...aware.found.commands.map((c) => ({ ...c, invocation: c.invocation + invocations }))],
       redirects: [...redirects, ...aware.found.redirects.filter((r) => !seen.has(JSON.stringify(r)))],
       feedsInput: literal.found.feedsInput || aware.found.feedsInput,
+      globRunsCode: literal.found.globRunsCode || aware.found.globRunsCode,
     },
   });
+}
+
+/**
+ * The line without its comments and the bodies of its here-docs, for checks that would take prose or another
+ * language's code for shell: `render(tree.name)` in a script being written looks like a zsh glob that runs code. A
+ * shell given a here-doc as its input asks for that alone, so nothing that runs goes unseen. Text stays when it might
+ * not be a comment or a body to the shell (see Reader.ambiguous), or is inside a nested script.
+ */
+export function runnableText(line: string): string {
+  let text = '';
+  let from = 0;
+  for (const [start, end] of readLine(line, false).found.inert) {
+    text += line.slice(from, start);
+    from = end;
+  }
+  return text + line.slice(from);
 }
 
 /** What one reading of a line gives. */
@@ -103,30 +125,40 @@ interface Reading {
   statements: Statement[];
   opaque: boolean;
   opaqueOther: boolean;
+  tooDeep: boolean;
   connectors: string[];
   found: Found;
 }
 
 /** One reading of a line; `literal` takes `#` and here-doc bodies as ordinary text. */
 function readLine(line: string, literal: boolean): Reading {
-  const found: Found = { commands: [], redirects: [], invocations: 0, feedsInput: false, literal, diverged: false };
+  const found: Found = {
+    commands: [],
+    redirects: [],
+    invocations: 0,
+    feedsInput: false,
+    globRunsCode: false,
+    literal,
+    diverged: false,
+    inert: [],
+  };
   try {
     const reader = new Reader(line, 0, 0, found);
     reader.read();
     const { statements, opaque, opaqueOther, connectors } = reader;
-    return { statements, opaque, opaqueOther, connectors: [...connectors], found };
+    return { statements, opaque, opaqueOther, tooDeep: false, connectors: [...connectors], found };
   } catch (e) {
     if (!(e instanceof TooDeep)) throw e;
     found.feedsInput = true;
-    return { statements: [], opaque: true, opaqueOther: true, connectors: [], found };
+    return { statements: [], opaque: true, opaqueOther: true, tooDeep: true, connectors: [], found };
   }
 }
 
 function shellLine(line: string, { found, ...reading }: Reading): ShellLine {
   const texts = new Set([line.trim()]);
   for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
-  const { commands, redirects, feedsInput } = found;
-  return { ...reading, commands, redirects, feedsInput, texts: [...texts] };
+  const { commands, redirects, feedsInput, globRunsCode } = found;
+  return { ...reading, commands, redirects, feedsInput, globRunsCode, texts: [...texts] };
 }
 
 // ── reading a line ──────────────────────────────────────────────────────────
@@ -139,10 +171,13 @@ interface Found {
   redirects: Redirect[];
   invocations: number;
   feedsInput: boolean;
+  globRunsCode: boolean;
   /** Take `#` and here-doc bodies as ordinary text (see parseShellLine). */
   literal: boolean;
   /** This reading met a comment or a here-doc, so it differs from the literal one. */
   diverged: boolean;
+  /** Where the line's own comments and here-doc bodies start and end, in order (see runnableText). */
+  inert: [number, number][];
 }
 
 /** Operators whose next word is a here-doc delimiter or a here-string, not a file. */
@@ -150,7 +185,9 @@ const HERE_DOCS = new Set(['<<', '<<-', '<<<']);
 
 const BLANKS = new Set([' ', '\t']);
 /** Operators that end a statement, longest first so `&&` wins over `&`. */
-const SEPARATORS = ['&&', '||', ';;', '|&', ';', '|', '&', '\n', '\r'];
+const SEPARATORS = ['&&', '||', ';;', '|&', '&!', '&|', ';', '|', '&', '\n', '\r'];
+/** zsh's `&` that also disowns the command. bash reads `&!x` as `&` and a program called `!x`. */
+const DISOWNS = new Set(['&!', '&|']);
 /** Redirection operators, longest first. The word after one is a file or a here-doc delimiter, not an argument. */
 const REDIRECTIONS = ['&>>', '<<<', '<<-', '&>', '<<', '>>', '<&', '>&', '<>', '>|', '<', '>'];
 /** Characters that end a word. Each one is handled by Reader.read as a blank, a parenthesis or an operator. */
@@ -166,6 +203,21 @@ const KEYWORDS = new Set([
   ...['select', 'function', 'coproc', '!', '{', '}'],
 ]);
 const GLOB = new Set(['*', '?', '[']);
+
+/**
+ * A parenthesised group attached to a word, which zsh reads as glob qualifiers (`*(.om[1,5])`) unless an unquoted `|`
+ * or parenthesis is in it.
+ */
+const QUALIFIERS = /\(((?:[^'"\\()|]|\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*")*)\)/sy;
+
+/**
+ * Qualifiers that run code: `e` and a string between two of the same character or in brackets (`e:'rm x':`), or `+`
+ * and a command's name. With a `$` among them the qualifier itself could be hidden.
+ */
+const QUALIFIER_CODE = /e(.).*\1|e[[{<]|\+\w|\$/s;
+
+/** Builtins that take `NAME=(…)` as an array, as a plain assignment does. */
+const DECLARES = new Set(['declare', 'typeset', 'local', 'readonly', 'export']);
 
 /** A here-doc whose body starts after the line being read. */
 interface HereDoc {
@@ -235,6 +287,8 @@ class Reader {
   /** Where the current statement's text starts and ends. */
   private from = -1;
   private to = -1;
+  /** Where the statement's first `]]` ends: zsh runs what follows it as a command (`if [[ -n x ]] cmd`). */
+  private testEnd: number | undefined;
   /** The next word is the file of this redirection operator. */
   private redirectTarget: string | undefined;
   /** The statement being read has a word with an expansion in it. */
@@ -246,6 +300,12 @@ class Reader {
   private arithmetic: number | undefined;
   /** The here-docs opened on this line, in order. */
   private hereDocs: HereDoc[] = [];
+  /**
+   * Something read so far could make a later `#` or `<<` mean something else to the shell than a comment or a here-doc:
+   * a parenthesis (`[[ x =~ (#) ]]`, a zsh glob), a `[` in a word (`$[1<<2]`, `a[1<<2]=1`), or `&!`, which bash reads
+   * another way. runnableText then keeps the text.
+   */
+  private ambiguous = false;
 
   constructor(src: string, start: number, depth: number, found: Found, inSubstitution = false) {
     if (depth > MAX_DEPTH) throw new TooDeep();
@@ -280,6 +340,8 @@ class Reader {
       }
       if (c === '(' || c === ')') {
         this.markOpaque(); // a subshell, a function definition, a case pattern
+        this.ambiguous = true;
+        if (c === '(' && this.opensCodeQualifier()) this.found.globRunsCode = true;
         this.endStatement();
         if (c === '(' && s[this.i - 1] === '(') this.arithmetic ??= this.parens - 1;
         this.parens = Math.max(0, this.parens + (c === '(' ? 1 : -1));
@@ -305,6 +367,11 @@ class Reader {
         if (separator === '|' || separator === '|&') this.found.feedsInput = true;
         this.endStatement();
         this.pending = separator;
+        if (DISOWNS.has(separator)) {
+          this.markOpaque(); // only zsh reads it this way
+          this.ambiguous = true;
+          this.pending = '&';
+        }
         this.i += separator.length;
         if (separator === '\n') this.readHereDocs();
         continue;
@@ -319,7 +386,23 @@ class Reader {
   /** Whether the `#` here starts a comment. Not in `((…))`, where it can be a number's base. */
   private startsComment(): boolean {
     if (this.found.literal || this.arithmetic !== undefined) return false;
-    return this.i === 0 || BEFORE_COMMENT.has(this.src[this.i - 1]);
+    return this.i === 0 || BEFORE_COMMENT.has(this.src[this.i - 1]) || this.src.startsWith('&!', this.i - 2);
+  }
+
+  /** Whether the `(` here starts zsh glob qualifiers that could run code: attached to a word, and not `NAME=(…)`. */
+  private opensCodeQualifier(): boolean {
+    const before = this.src[this.i - 1];
+    if (before !== ')' && this.to !== this.i) return false; // not right after a word or another group
+    // Written plainly: `\typeset a=(…)` is an ordinary command to zsh, and its argument a glob.
+    const declares = DECLARES.has(this.argv[0]) && this.src.startsWith(this.argv[0], this.from);
+    if (before === '=' && (declares || this.argv.every((word) => ASSIGNMENT.test(word)))) return false;
+    QUALIFIERS.lastIndex = this.i;
+    return QUALIFIER_CODE.test(QUALIFIERS.exec(this.src)?.[1] ?? '');
+  }
+
+  /** Notes text the shell surely takes as a comment or a here-doc body, so runnableText can leave it out. */
+  private markInert(start: number, end: number) {
+    if (this.depth === 0 && !this.ambiguous) this.found.inert.push([start, end]);
   }
 
   /**
@@ -329,8 +412,10 @@ class Reader {
   private skipComment() {
     this.markOpaque();
     this.found.diverged = true;
-    const newline = this.src.indexOf('\n', this.i);
+    const start = this.i;
+    const newline = this.src.indexOf('\n', start);
     this.i = newline < 0 ? this.src.length : newline;
+    this.markInert(start, this.i);
   }
 
   /**
@@ -342,6 +427,7 @@ class Reader {
     for (const doc of this.hereDocs.splice(0)) {
       const found = hereDocBody(this.src, this.i, doc);
       if (!found) return;
+      this.markInert(this.i, this.i + found.body.length);
       this.i = found.next;
       readScript(found.body, this.depth + 1, this.found);
       // A quote in the body is plain text to the shell, so it can't hide a `$(…)` from this second pass.
@@ -411,6 +497,7 @@ class Reader {
     this.touch(w.start, w.end);
     this.argv.push(w.text);
     if (w.expands) this.unresolved = true;
+    if (w.text === ']]' && !w.quoted) this.testEnd ??= w.end;
   }
 
   private touch(start: number, end: number) {
@@ -426,7 +513,11 @@ class Reader {
       if (this.pending !== undefined) this.connectors.push(this.pending);
       this.pending = undefined;
       collect(statement, this.depth, this.found);
+      // Read again as a script of its own, so where the shell sees no test this only adds commands.
+      const afterTest = this.testEnd === undefined ? '' : this.src.slice(this.testEnd, this.to);
+      if (afterTest.trim()) readScript(afterTest, this.depth + 1, this.found);
     }
+    this.testEnd = undefined;
     this.argv = [];
     this.from = this.to = -1;
     this.redirectTarget = undefined;
@@ -466,6 +557,8 @@ class Reader {
       } else if (c === '$') w.text += this.readDollar();
       else {
         if (GLOB.has(c)) {
+          // `[` on its own is the test command; in a word it can be a subscript or `$[…]`.
+          if (c === '[' && (w.text || !BLANKS.has(s[this.i + 1]))) this.ambiguous = true;
           w.globAtStart ||= w.text === '';
           w.glob = true;
         }
@@ -727,9 +820,13 @@ function firstBraceGroup(word: string): { start: number; end: number; alternativ
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'busybox']);
 
+/** Programs whose `-c CODE` (or `--command CODE`) a shell runs. `script -c` is Linux's; macOS's takes the words. */
+const TAKES_SCRIPT = new Set(['su', 'flock', 'script', 'emulate']);
+
 /**
  * Shell code a command runs from its own arguments: `sh -c CODE`, `eval WORDS…`, `trap CODE SIGNAL`, `env -S CODE`,
- * `su -c CODE`, `flock FILE -c CODE`, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
+ * `su -c CODE`, `flock FILE -c CODE`, zsh's `emulate sh -c CODE`, `npx -c CODE`, the code an `alias NAME=CODE` stands
+ * for, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
  */
 function embeddedScripts([program, ...args]: string[]): string[] {
   if (SHELLS.has(program)) {
@@ -739,19 +836,26 @@ function embeddedScripts([program, ...args]: string[]): string[] {
   if (program === 'eval') return [args.join(' ')];
   if (program === 'trap') return args.filter((a) => a !== '--').slice(0, 1);
   if (program === 'env') return envSplitString(args);
-  if (program === 'su' || program === 'flock') return commandOptionValues(args);
-  const wrapper = WRAPPERS.get(program);
-  if (!wrapper?.runsScript) return [];
-  const { rest, certain } = skipWrapper(wrapper, args);
+  if (program === 'alias') return args.filter((a) => a.includes('=')).map((a) => a.slice(a.indexOf('=') + 1));
+  if (TAKES_SCRIPT.has(program)) return commandOptionValues(args, '--command');
+  const wrapped = wrapperOf([program, ...args]);
+  if (!wrapped) return [];
+  const { rest, certain } = skipWrapper(wrapped.wrapper, wrapped.args);
+  if (wrapped.wrapper === PACKAGE_RUNNER) {
+    // `yarn exec 'a b'` gives a shell its words, and no program has a blank in its name.
+    const line = /\s/.test(rest[0] ?? '') ? [rest.join(' ')] : [];
+    return [...commandOptionValues(wrapped.args, '--call'), ...line];
+  }
+  if (!wrapped.wrapper.runsScript) return [];
   return certain ? [rest.join(' ')] : suffixes(rest).map((words) => words.join(' '));
 }
 
-/** The values of `-c CODE`, `-lc CODE`, `--command CODE` and `--command=CODE`. */
-function commandOptionValues(args: string[]): string[] {
+/** The values of `-c CODE`, `-lc CODE`, and with `long` as `--command`, `--command CODE` and `--command=CODE`. */
+function commandOptionValues(args: string[], long: string): string[] {
   const values: string[] = [];
   args.forEach((arg, i) => {
-    if (/^-[a-zA-Z]*c$/.test(arg) || arg === '--command') values.push(args[i + 1] ?? '');
-    else if (arg.startsWith('--command=')) values.push(arg.slice('--command='.length));
+    if (/^-[a-zA-Z]*c$/.test(arg) || arg === long) values.push(args[i + 1] ?? '');
+    else if (arg.startsWith(`${long}=`)) values.push(arg.slice(long.length + 1));
   });
   return values;
 }
@@ -818,6 +922,26 @@ const wrapper = (valueOptions: string[], flags: string[], extra: Partial<Wrapper
   ...extra,
 });
 
+/** `npx cmd`, and the other package managers' ways to run a package's program (see PACKAGE_SUBCOMMANDS). */
+const PACKAGE_RUNNER = wrapper(
+  ['-p', '--package', '-c', '--call', '-w', '--workspace'],
+  ['-y', '--yes', '--no', '--no-install', '-q', '--quiet', '--silent', '--workspaces', '--bun'],
+);
+
+/** The subcommands that run what follows them as npx does: `npm exec cmd`, `pnpm dlx cmd`. */
+const PACKAGE_SUBCOMMANDS = new Map([
+  ['npm', ['exec', 'exe', 'x']],
+  ['pnpm', ['exec', 'dlx']],
+  ['yarn', ['exec', 'dlx']],
+  ['bun', ['x']],
+]);
+
+const TIMEOUT = wrapper(
+  ['-s', '--signal', '-k', '--kill-after'],
+  ['--preserve-status', '--foreground', '-v', '--verbose'],
+  { positionals: 1 },
+);
+
 /** Commands that run the rest of their arguments as another command. */
 const WRAPPERS = new Map<string, Wrapper>([
   [
@@ -866,15 +990,13 @@ const WRAPPERS = new Map<string, Wrapper>([
       ],
     ),
   ],
-  [
-    'timeout',
-    wrapper(['-s', '--signal', '-k', '--kill-after'], ['--preserve-status', '--foreground', '-v', '--verbose'], {
-      positionals: 1,
-    }),
-  ],
+  ['timeout', TIMEOUT],
+  ['gtimeout', TIMEOUT], // Homebrew's coreutils
   ['stdbuf', wrapper(['-i', '--input', '-o', '--output', '-e', '--error'], [])],
   ['noglob', wrapper([], [])], // zsh precommand modifiers
   ['nocorrect', wrapper([], [])],
+  ['-', wrapper([], [])],
+  ['repeat', wrapper([], [], { positionals: 1 })], // zsh's loop: `repeat 3 cmd`
   ['busybox', wrapper([], [])], // `busybox rm x` runs its applet rm
   ['setsid', wrapper([], ['-c', '--ctty', '-f', '--fork', '-w', '--wait'])],
   ['doas', wrapper(['-u', '-C'], ['-n', '-s', '-L'])],
@@ -883,6 +1005,18 @@ const WRAPPERS = new Map<string, Wrapper>([
     wrapper(['-c', '--class', '-n', '--classdata', '-p', '--pid', '-P', '--pgid', '-u', '--uid'], ['-t', '--ignore']),
   ],
   ['caffeinate', wrapper(['-t', '-w'], ['-d', '-i', '-m', '-s', '-u'])],
+  // An architecture is an option of its own (`arch -arm64 cmd`); one not listed makes every later word a program.
+  ['arch', wrapper(['-arch', '-d', '-e'], ['-32', '-64', '-c', '-arm64', '-arm64e', '-x86_64', '-i386'])],
+  [
+    'xcrun',
+    wrapper(
+      ['--sdk', '-sdk', '--toolchain', '-toolchain'],
+      ['-v', '--verbose', '-l', '--log', '-f', '--find', '-r', '--run', '-n', '--no-cache', '-k', '--kill-cache'],
+    ),
+  ],
+  ['script', wrapper(['-t', '-T', '-c', '--command'], ['-a', '-d', '-e', '-F', '-k', '-q', '-r'], { positionals: 1 })],
+  ['sandbox-exec', wrapper(['-f', '-n', '-p', '-D', '-t'], [])],
+  ...['npx', 'bunx', 'pnpx'].map((name): [string, Wrapper] => [name, PACKAGE_RUNNER]),
   [
     'watch',
     wrapper(
@@ -933,6 +1067,20 @@ const WRAPPERS = new Map<string, Wrapper>([
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 
+/** The wrapper a command starts with and the wrapper's arguments, or undefined when it is no wrapper. */
+function wrapperOf([program, ...args]: string[]): { wrapper: Wrapper; args: string[] } | undefined {
+  const wrapper = WRAPPERS.get(program);
+  if (wrapper) return { wrapper, args };
+  const at = args.findIndex((word) => PACKAGE_SUBCOMMANDS.get(program)?.includes(word));
+  // Only npm's own options and their values may come first: `npm install x` installs a package called x.
+  const leads = (word = '') => word.startsWith('-') || word === 'workspace';
+  if (at < 0 || !args.slice(0, at).every((word, i) => leads(word) || leads(args[i - 1]))) return;
+  return { wrapper: PACKAGE_RUNNER, args: args.slice(at + 1) };
+}
+
+/** Whether a command runs a package's program (`npx cat`, `npm exec cat`), which needn't be the program of that name. */
+export const runsPackage = (argv: string[]) => wrapperOf(argv)?.wrapper === PACKAGE_RUNNER;
+
 /**
  * The forms a command takes on its way to the program that really runs: `sudo FOO=1 /bin/rm x` gives
  * `sudo FOO=1 /bin/rm x`, `FOO=1 /bin/rm x` and `rm x`. Each step strips leading `NAME=value` assignments,
@@ -947,9 +1095,9 @@ export function unwrapCommand(argv: string[]): string[][] {
   for (let rounds = argv.join(' ').length + 1; rounds > 0 && rest.length; rounds--) {
     rest = programFirst(rest);
     addForm(forms, rest);
-    const wrapper = WRAPPERS.get(rest[0]);
-    if (!wrapper) break;
-    const skipped = skipWrapper(wrapper, rest.slice(1));
+    const wrapped = wrapperOf(rest);
+    if (!wrapped) break;
+    const skipped = skipWrapper(wrapped.wrapper, wrapped.args);
     if (!skipped.certain) {
       for (const suffix of suffixes(skipped.rest)) addForm(forms, programFirst(suffix));
       break;
@@ -967,9 +1115,9 @@ export function unwrapCommand(argv: string[]): string[][] {
  * follows.
  */
 export function wrappedCommand(argv: string[]): { own: string[]; command: string[] } | undefined {
-  const wrapper = WRAPPERS.get(argv[0]);
-  if (!wrapper) return undefined;
-  const { rest, certain } = skipWrapper(wrapper, argv.slice(1));
+  const wrapped = wrapperOf(argv);
+  if (!wrapped) return undefined;
+  const { rest, certain } = skipWrapper(wrapped.wrapper, wrapped.args);
   if (!certain || !rest.length) return undefined;
   return { own: argv.slice(1, argv.length - rest.length), command: rest };
 }
@@ -981,9 +1129,12 @@ function addForm(forms: string[][], form: string[]) {
   if (!forms.some((f) => f.join('\0') === form.join('\0'))) forms.push(form);
 }
 
-/** Drops leading assignments, expands braces in the program name and reduces it to its basename. */
+/**
+ * Drops leading assignments and reserved words (`time ! rm x`, `repeat 2 do rm x`), expands braces in the program name
+ * and reduces it to its basename.
+ */
 function programFirst(argv: string[]): string[] {
-  const start = argv.findIndex((word) => !ASSIGNMENT.test(word));
+  const start = argv.findIndex((word) => !ASSIGNMENT.test(word) && !KEYWORDS.has(word));
   if (start < 0) return [];
   const [program, ...args] = argv.slice(start);
   const [first, ...extra] = expandBraces(program) ?? [program];

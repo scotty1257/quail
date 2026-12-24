@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -170,6 +170,30 @@ describe('the session hub', () => {
     expect((await b.call('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'yes' })).ok).toBe(true);
     await waitFor(() => controllerOf(b.events(), 'turn.ended'), 'the turn to end');
     expect(fake.requests.length).toBe(2);
+  });
+
+  // quail web and the desktop app hold their conversations here, so this covers both: the hub's run_command is judged
+  // by the terminal's own classifier (src/tools/classify.ts), whichever shell $SHELL is.
+  it('auto mode through the hub asks before a command hidden behind zsh syntax, and not before an ordinary one', async () => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: { ...testConfig(), autoApprove: true }, roots: [root] });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    const command = (line: string) => ({
+      tool_calls: [{ function: { name: 'run_command', arguments: { command: line } } }],
+    });
+    fake.script = [command('echo one > b.txt'), command('true &!find a.txt -delete'), { content: 'done' }];
+    const a = client();
+    const opened = await a.result('session.open', { cwd, mode: 'code' });
+    expect(opened.auto).toBe(true);
+    const sessionId = opened.sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'tidy up' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
+    expect(asked).toMatchObject({ command: 'true &!find a.txt -delete', reason: 'recursive/forced delete' });
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('one\n');
+    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
   });
 
   it("passes a spoken message on to its conversation, which asks for a spoken answer in the message's <context>", async () => {

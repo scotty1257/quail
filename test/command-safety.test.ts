@@ -518,3 +518,35 @@ describe('git switch and checkout -p that discard work', () => {
     expect(classifyCommand(c).danger).toBeUndefined(),
   );
 });
+
+// -D is short for --delete --force, and git takes the two in any order, in one cluster or cut short.
+describe('git branch -D however it is written (#316)', () => {
+  it.each([
+    'git branch -D old',
+    'git branch -d -f old',
+    'git branch -f -d old',
+    'git branch -df old',
+    'git branch -fd old',
+    'git branch --delete --force old',
+    'git branch --force --delete old',
+    'git branch --del --forc old',
+    'git branch -d --force old',
+    'git branch old -d -f',
+    'git branch -vD old',
+    'git branch -Dr origin/old',
+    'git --no-pager branch --delete --force old',
+  ])('%s asks', (command) => {
+    expect(classifyCommand(command).danger).toBe('destructive or outward git command');
+  });
+
+  it.each([
+    'git branch -d old',
+    'git branch --delete old',
+    'git branch -dr origin/old',
+    'git branch -a',
+    'git branch --format=%(refname) -a',
+    'git branch new-feature',
+  ])('%s does not', (command) => {
+    expect(classifyCommand(command).danger).toBeUndefined();
+  });
+});

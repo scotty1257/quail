@@ -20,7 +20,15 @@ import {
   secretPathReason,
   secretTextReason,
 } from './sensitive';
-import { type Command, parseShellLine, type Redirect, type ShellLine, wrappedCommand } from './shellwords';
+import {
+  type Command,
+  parseShellLine,
+  type Redirect,
+  runnableText,
+  runsPackage,
+  type ShellLine,
+  wrappedCommand,
+} from './shellwords';
 
 // ── read-only commands ──────────────────────────────────────────────────────
 
@@ -291,6 +299,12 @@ function gitFolder(globals: string[], cwd: string): string | null {
 const restoreDiscards = (args: string[]) =>
   !(args.some((a) => a === '--staged' || a === '-S') && !args.some((a) => a === '--worktree' || a === '-W'));
 
+/** Whether `git branch` deletes by force: `-D`, or its long form `--delete --force` in any order and spelling. */
+function branchForcesDelete(args: string[]): boolean {
+  const has = (...options: string[]) => args.some((arg) => options.some((option) => isOption(arg, option)));
+  return has('-D') || (has('-d', '--delete') && has('-f', '--force'));
+}
+
 /** Whether a git command is one of the DANGEROUS git subcommands, with the same flags, however its global options sit. */
 function isDestructiveGit(argv: string[], cwd: string | undefined): boolean {
   const git = gitSubcommand(argv);
@@ -317,7 +331,7 @@ function isDestructiveGit(argv: string[], cwd: string | undefined): boolean {
     case 'switch':
       return args.some((a) => SWITCH_FORCE_FLAG.test(a) || ['--force', '--discard-changes'].includes(a));
     case 'branch':
-      return args.includes('-D');
+      return branchForcesDelete(args);
     default:
       return false;
   }
@@ -656,6 +670,9 @@ const CODE_RUNNERS = new Map<string, CodeRunner>([
   ['ruby', { code: /^-[a-zA-Z]*e$/, takesValue: ['-I', '-r'], versionQuery }],
 ]);
 
+/** The names a program's own input has as a file: `sh /dev/stdin` runs its input as `sh` does. */
+const INPUT_FILE = /^\/dev\/(?:stdin|fd\/\d+)$/;
+
 /**
  * `… | sh`, `… | bash -s`, `node < x.js`: a program that runs its input as code, because it was given no script.
  * Only a line that feeds the command input can give it code this way (ShellLine.feedsInput), since run_command starts
@@ -669,6 +686,7 @@ function runsItsInput([program, ...args]: string[]): boolean {
     const arg = args[i];
     if (runner.code.test(arg)) return false;
     if (runner.takesValue.includes(arg)) i++;
+    else if (INPUT_FILE.test(arg)) return true;
     else if (!/^[-+]/.test(arg)) return false; // a script or a file
   }
   return true;
@@ -740,7 +758,8 @@ const SHELL_WRAPPED = /^[ \t]*(?:sh|bash)[ \t]+-c[ \t]+'([^'\\\n\x00-\x1f\x7f]*)
  * - with `cwd`, the paths its words name (commandPathReason);
  * - a textual backstop: the line names a secret or a file that runs later (sensitiveTextReason), a command runs its
  *   input as code (`| sh`, `node < x.js`), a command changes folder, or an opaque line has something in it that can
- *   hide a path or a command (HIDING).
+ *   hide a path or a command (HIDING);
+ * - code the line runs that is not on it as commands (unseenCodeDanger).
  *
  * With `cwd`, a leading plain `cd` into the project (`cd sub && npm test`) is read as where the rest runs, and the
  * rest goes through every layer from that folder, with path rules still judged against the project at `cwd`.
@@ -750,6 +769,27 @@ export function classifyCommand(cmd: string, cwd?: string, o: DeleteOptions = {}
   if (inner !== undefined && cwd !== undefined && leadingCd(inner, cwd)) return classifyCommand(inner, cwd, o);
   const start = cwd === undefined ? undefined : leadingCd(cmd, cwd);
   return start ? classifyLine(start.rest, start.cwd, cwd, o) : classifyLine(cmd, cwd, cwd, o);
+}
+
+/**
+ * Why a line runs code quail can't read as commands, or undefined: commands nested past the reader's limit, a zsh glob
+ * qualifier (`ls *(e:'rm x':)`), an alias defined on the line, or `source` given a command's output. Comments and
+ * here-doc bodies are left out (see runnableText): a script being written is full of text that looks like these.
+ */
+function unseenCodeDanger(cmd: string, line: ShellLine): string | undefined {
+  if (line.tooDeep) return "nests commands too deeply for quail to read, so it can't tell what the line runs";
+  const text = runnableText(cmd);
+  const runs = text === cmd ? line : parseShellLine(text);
+  if (runs.globRunsCode) return "runs code from a glob's qualifiers, so quail can't tell what it does";
+  for (const { argv } of runs.commands) {
+    const [program, ...args] = argv;
+    if (program === 'alias' && args.some((a) => a.includes('=')))
+      return "defines an alias, so quail can't tell what the line runs";
+    // The reader takes the `<(…)` or zsh's `=(…)` out of the words, so no file is left. A lone `.` may be zsh's `*(.)`.
+    const noFile = args[0] === '=' || (!args.length && runs.feedsInput);
+    if ((program === 'source' || program === '.') && noFile)
+      return "loads a command's output into the shell, so quail can't tell what the line runs";
+  }
 }
 
 /** What classifyCommand needs to know about checkpoints: whether a delete can be undone (see ToolContext). */
@@ -1067,7 +1107,8 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
       : undefined) ??
     // opaqueOther, not opaque: a quiet redirect (`2>&1`) hides nothing, so the word `eval` or `cd` in `npm run eval 2>&1`
     // is only a word (#271).
-    (line.opaqueOther ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined);
+    (line.opaqueOther ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined) ??
+    unseenCodeDanger(cmd, line);
   if (danger) return { safe: false, danger };
   // Every stage must only read, and the line may join them with `|` alone. A redirection only counts against the
   // line when it isn't one of the quiet forms (opaqueOther is false for `2>&1` and `>/dev/null`).
@@ -1228,8 +1269,10 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = 
   for (const forms of invocations(line.commands)) {
     const program = forms[forms.length - 1];
     if (writesGitConfig(program)) return "changes git's config, which can make git run programs (hooksPath, aliases)";
-    if (isReadOnly(program)) continue;
-    for (const word of forms.flat()) {
+    // A package named `cat` isn't the read-only cat, and a wrapper may write a file it names (`script FILE cat x`).
+    const onlyReads = isReadOnly(program) && !forms.some(runsPackage);
+    const wrapperWords = forms.flatMap((form) => form.slice(0, Math.max(0, form.length - program.length)));
+    for (const word of onlyReads ? wrapperWords : forms.flat()) {
       const reason = writeReason(word);
       if (reason) return reason;
     }

@@ -240,3 +240,16 @@ describe('run_command: reading a tool picture in .quail/images', () => {
     expect(classifyCommand('cp .quail/images/a.png assets/').danger).toBeTruthy();
   });
 });
+
+// `h` links to .git/hooks, so only the path check sees where these write.
+describe('run_command: a wrapper around a command that only reads (#316)', () => {
+  it.each(['script h/pre-commit cat a', 'time -o h/pre-commit ls', 'npx cat h/pre-commit', 'npm exec -- ls h/x'])(
+    '%j asks: the wrapper or the package may write that file',
+    (command) => {
+      expect(reason(command)).toBeDefined();
+    },
+  );
+  it.each(['timeout 5 cat h/pre-commit', 'time ls h'])('%j does not', (command) => {
+    expect(reason(command)).toBeUndefined();
+  });
+});
