@@ -1,5 +1,6 @@
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from '../voice/tts';
 import { exportAdvice, isPastedKey, isPastedVariable } from './envvars';
+import { RANGES } from './ranges';
 
 /**
  * Config validation: unknown keys (with a "did you mean"), wrong types and bad enum values. Problems are
@@ -35,22 +36,6 @@ const ENUMS: Record<string, string[]> = {
   'reasoning.replay.*': ['preserve', 'drop'],
   'thinking.models.*': ['off', 'low', 'medium', 'high'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
-};
-
-/** The lowest and highest value of each limited number. src/config/fields.ts holds the settings panel to the same ones. */
-export const RANGES: Record<string, [number, number]> = {
-  'compaction.trigger': [0.05, 1],
-  'compaction.target': [0.05, 1],
-  'compaction.cooldownSteps': [0, 1000],
-  'ui.notifyAfter': [0, 86_400],
-  'voice.maxSeconds': [1, 600],
-  'voice.threads': [1, 16],
-  'voice.rate': [0, 500],
-  maxSteps: [1, 10_000],
-  escalateAfter: [0, 20],
-  telemetryDays: [0, 3650],
-  checkpointDays: [0, 3650],
-  'local.port': [1, 65_535],
 };
 
 /**

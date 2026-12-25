@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { RANGES, validateConfig } from '../src/config/check';
+import { validateConfig } from '../src/config/check';
 import { CONFIG_FIELDS } from '../src/config/fields';
+import { RANGES } from '../src/config/ranges';
 
 const check = (raw: Record<string, unknown>) => {
   const copy = structuredClone(raw);

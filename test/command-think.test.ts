@@ -62,7 +62,7 @@ describe('what think: takes in a file', () => {
       const planner = agent(`think: ${word}`);
       expect(planner.think).toBeUndefined();
       const say = vi.fn();
-      cmdAgents({ host: { session: () => ({ cwd }), say }, arg: '' } as unknown as CommandContext);
+      cmdAgents({ host: { session: () => ({ cwd, tools: [] }), say }, arg: '' } as unknown as CommandContext);
       expect(say.mock.calls[0][0]).toContain(
         `\`think: ${word}\` in its file is ignored: write off, low, medium, high, true or false.`,
       );

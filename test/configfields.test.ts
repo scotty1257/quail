@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS, readConfig } from '../src/config';
-import { RANGES } from '../src/config/check';
 import {
   CONFIG_FIELDS,
   type ConfigField,
@@ -12,6 +11,7 @@ import {
   parseFieldInput,
   saveField,
 } from '../src/config/fields';
+import { RANGES } from '../src/config/ranges';
 
 function field(key: string): ConfigField {
   const found = CONFIG_FIELDS.find((f) => f.key === key);

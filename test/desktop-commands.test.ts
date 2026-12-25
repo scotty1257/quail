@@ -99,8 +99,8 @@ async function waitFor<T>(pick: () => T | undefined | false, what: string): Prom
 const turnsEnded = (count: number) => waitFor(() => controllers('turn.ended').length >= count, `turn ${count} to end`);
 
 /** Opens a code conversation in `cwd` and resolves with its id. */
-async function open(cwd: string): Promise<string> {
-  const opened = await call('session.open', { cwd, mode: 'code' });
+async function open(cwd: string, mode: 'chat' | 'code' = 'code'): Promise<string> {
+  const opened = await call('session.open', { cwd, mode });
   if (!opened.ok) throw new Error(opened.error.message);
   return (opened.result as { sessionId: string }).sessionId;
 }
@@ -823,7 +823,7 @@ describe("a command's notices and /help on a page (#415)", () => {
   }
 
   it("carries the terminal's tone: good news, information, a warning and an error differ", async () => {
-    const { sessionId } = await openProject();
+    const sessionId = await open(mkdtempSync(join(tmpdir(), 'quail-commands-chat-')), 'chat'); // /web is for ask and chat
     expect(await toneOf(sessionId, '/rename Birds')).toBe('ok');
     expect(await toneOf(sessionId, '/web off')).toBe('ok');
     expect(await toneOf(sessionId, '/rename')).toBe('info');

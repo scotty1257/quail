@@ -1,6 +1,6 @@
-import { RANGES } from './check';
 import { saveConfigValue, type TomlScalar } from './edit';
 import type { Config } from './index';
+import { RANGES } from './ranges';
 import { droppedAtStart, putOutOfUse, type Unused } from './startcheck';
 
 export type FieldKind = 'bool' | 'choice' | 'number' | 'text';

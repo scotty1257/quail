@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import * as client from '../src/llm/client';
 import * as remotecontext from '../src/llm/remotecontext';
+import { resetEmbedState } from '../src/memory';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { memoryTool } from '../src/tools/personal';
@@ -39,7 +40,10 @@ afterAll(async () => {
   store.closeDb();
   vi.unstubAllEnvs();
 });
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  resetEmbedState(); // the fake has no embedding model, and quail stops asking for one it found missing
+});
 
 const config = (): Config => ({
   ...structuredClone(DEFAULTS),
