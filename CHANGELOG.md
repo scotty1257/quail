@@ -750,6 +750,17 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - An edit with a forgotten backslash goes through more often, and you still see it before it is made.
 - `??` no longer offers half a command when the answer was cut off, or a command that is only part of the data another command sends.
 - A command you change with "Edit first" that quail can't run as changed is not run at all; before, the original ran. quail says why, and the model goes on with the task.
+- On the web, a change pressed while the connection is away (a rename, a pin, forgetting a fact, a todo, a setting, auto mode and others) is sent only if the connection is back within a minute. After that quail says what it did not do and what to press, so it no longer overwrites something newer from another device. Nothing asked for after a sign-out is sent at the next sign-in.
+- A message no longer runs without the change you made before it, such as turning auto off, when the connection was away too long for that change. A command and a message that come back to the message box are sent one at a time.
+- An undo in Memory whose reply was lost says what it undid, and a flag lost with the connection opens again with its words.
+- Auto mode asks before a command adds, replaces or removes scheduled jobs (`crontab`, `at`, `brew services`), and says which. Where no sandbox limits commands (quail web, or `sandbox` turned off), it asks before installing for the whole machine, such as `npm i -g` or `make install`.
+- Auto mode asks before `yq -i`, `sd`, `sponge`, `openssl -keyout`, `curl --trace`, `git worktree move` or `git submodule add` changes a system folder, before `find` gets `-delete` from a variable, and before `git worktree remove --force`.
+- Auto mode follows every variable in a file name, a list such as `a=(…)`, and the folder in `env -C DIR sh -c '…'` when it checks what a command writes. It asks when a file name read by a loop can lead out of the folder with `..`.
+- Auto mode no longer asks about a variable that is only set (`OUT=$PWD/out; mkdir -p out`), a system file that is only read, a cleanup function in a `trap`, a here-doc after `source .env`, or copies into the project such as `cp /usr/share/dict/$f "$PWD/out/$f"` in a loop.
+- Commands that load a long file with `source` are checked with far fewer file lookups.
+- Holding a key down no longer allows more than one call when the terminal is slow to send its repeats, in terminals with the kitty keyboard protocol (kitty, Ghostty, VS Code and others).
+- Holding Enter a moment too long on `/rewind`, `/delete`, `/resume` or `/model` no longer picks the first entry of the list it opened, and a held key no longer answers "Remember these".
+- Holding Command+Return with the focus in a mockup allows one call, however slow the app is at that moment.
 
 ## [0.4.0] - 2026-12-11
 
