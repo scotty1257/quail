@@ -32,11 +32,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-/** A page whose connection is away: `back(ms)` brings it back after that long. No request gets an answer. */
+/** A page whose connection is away: `back(ms)` brings it back after that long. No request is answered by itself. */
 function away() {
   const sockets: WebSocketLike[] = [];
   const retries: (() => void)[] = [];
-  const asked: { method: string; params: unknown }[] = [];
+  const asked: { requestId: string; method: string; params: unknown }[] = [];
   const connection = new Connection({
     url: 'wss://quail.example/ws',
     socket: () => {
@@ -47,7 +47,7 @@ function away() {
         onerror: null,
         send: (text) => {
           const frame = JSON.parse(text);
-          if (frame.kind === 'request') asked.push({ method: frame.method, params: frame.params });
+          if (frame.kind === 'request') asked.push({ requestId: frame.requestId, method: frame.method, params: frame.params });
         },
         close() {},
       };
@@ -70,6 +70,11 @@ function away() {
     connection,
     signIn,
     methods: () => asked.map((a) => a.method),
+    /** The engine answers the first request it was sent. */
+    answer: (result: unknown) =>
+      sockets.at(-1)?.onmessage?.({
+        data: JSON.stringify({ kind: 'reply', requestId: asked[0].requestId, ok: true, result }),
+      }),
     back: (ms: number) => {
       slept += ms;
       retries.pop()?.();
@@ -271,6 +276,22 @@ describe('a request made while the connection is away', () => {
     ask(page, 'turn.submit', { sessionId: 's1', text: 'make the handle longer' }).catch(() => {});
     page.back(HOUR);
     expect(page.methods()).toEqual(['turn.submit']);
+  });
+
+  it('a message pressed just as the connection is back stays behind the change that waits for its conversation', async () => {
+    const page = away();
+    page.connection.follow('s1', { lastSeq: () => 0, attached: () => {} });
+    const off = ask(page, 'session.setAuto', { sessionId: 's1', auto: false });
+    page.back(HOUR);
+    const message = ask(page, 'turn.submit', { sessionId: 's1', text: 'delete the old logs' });
+    ask(page, 'turn.submit', { sessionId: 's2', text: 'hello' }).catch(() => {});
+    expect(page.methods()).toEqual(['session.attach', 'turn.submit']);
+    page.answer({ replay: 0 });
+    expect(await failedWith(off)).toMatchObject({ code: 'late' });
+    expect(await failedWith(message)).toMatchObject({ code: 'late' });
+    expect(page.methods()).toEqual(['session.attach', 'turn.submit']);
+    ask(page, 'turn.submit', { sessionId: 's1', text: 'and now' }).catch(() => {});
+    expect(page.methods()).toEqual(['session.attach', 'turn.submit', 'turn.submit']);
   });
 
   it('is too late as well when the clock was set back meanwhile', async () => {

@@ -235,6 +235,8 @@ export class Connection {
   private readonly attachDrops = new Map<string, number>();
   /** Requests made before the socket was ready, sent once it is. */
   private readonly queued: Outgoing[] = [];
+  /** Requests for conversations this socket is still attaching to, sent once it has (ready). */
+  private behindAttach: Outgoing[] = [];
   /**
    * requestBinary calls whose reply came and whose binary message is next, oldest first. The engine sends the reply
    * and its binary back to back on one ordered channel, so each binary message belongs to the oldest one waiting.
@@ -391,11 +393,14 @@ export class Connection {
       press: pressOf(method, params),
       asked: Date.now(),
     };
-    if (this.state === 'ready') {
+    const { sessionId } = request;
+    // What was asked of a conversation while offline still waits for its attach: this was pressed after it.
+    const behind = sessionId !== undefined && this.behindAttach.some((r) => r.sessionId === sessionId);
+    if (this.state === 'ready' && !behind) {
       this.transmit(request);
       return;
     }
-    this.queued.push(request);
+    (behind ? this.behindAttach : this.queued).push(request);
     const told = this.pending.get(requestId)?.told;
     if (told) this.setUnsure(told.sessionId, requestId, { ...told.said, sent: false });
   }
@@ -626,9 +631,11 @@ export class Connection {
       ),
     );
     if (waiting.length === 0) return;
+    this.behindAttach = waiting;
     // A socket that dropped meanwhile failed these with the rest (failWaiting), so only the same, open socket sends.
     void Promise.allSettled(attaches).then(() => {
       if (this.socket !== socket || this.state !== 'ready') return;
+      this.behindAttach = [];
       for (const request of waiting) this.transmit(request, notDone);
     });
   }
@@ -671,6 +678,7 @@ export class Connection {
     this.pending.clear();
     this.binaryReplies.clear();
     this.queued.length = 0;
+    this.behindAttach = [];
   }
 
   /** Asks the probe; a probe that fails to answer at all lets the socket try, since the server checks it anyway. */
