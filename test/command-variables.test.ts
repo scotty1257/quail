@@ -156,7 +156,16 @@ describe('a file named by a variable is where the variable leads', () => {
     'a=src; b=/../../bin; cp x $a$b/cat',
     'echo ../bin/cat | while read -r f; do cp a "$PWD/$f"; done',
     'HOME=$PWD/out cp a $HOME/bin/cat', // the shell fills in the words before it sets HOME
+    // Only a `..` leads out of the folder written before the variable, so that is what counts there.
+    'echo ../../bin/cat | while read -r f; do cp a src/$f; done',
+    'D=src; echo ../../bin/cat | while read -r f; do cp a "$D/$f"; done',
+    'echo /../../bin/cat | while read -r f; do cp a src$f; done',
+    'echo .. ../bin/cat | while read -r a b; do cp x src/$a/$b; done',
+    'set -- ../../bin/cat; cp a src/$1',
+    'set -- ../../bin/cat; cp a "src/$@"',
+    'a=(../../bin/cat); cp x src/$a',
     'IFS=,; d=a,/etc/hosts; touch $d',
+    'IFS=x; d=ax/etc/hosts; touch $d',
     'IFS=$SEP; d=a,/etc/hosts; touch $d',
     'cp a $commands[cat]; ls /usr/bin', // zsh's own table: the path of a program
     'touch $module_path/x; ls /usr/lib',
@@ -201,8 +210,14 @@ describe('a file named by a variable is where the variable leads', () => {
     expect(asks(command)).toBeUndefined();
   });
 
-  it('and a system file that is only read does not make the copies of it ask', () => {
-    expect(asks('S=/usr/share/dict; T=out; for f in a b; do cp "$S/$f" "$T/$f"; done')).toBeUndefined();
+  it.each([
+    'S=/usr/share/dict; T=out; for f in a b; do cp "$S/$f" "$T/$f"; done',
+    'while read -r f; do cp "/usr/share/dict/$f" "$PWD/out/$f"; done < list',
+    'T=out; ls /usr/share/dict | while read -r f; do cp "/usr/share/dict/$f" "$T/$f"; done',
+    'T=out; ls ../other | while read -r f; do cp "../other/$f" "$T/$f"; done',
+    'echo /etc/hosts | while read -r f; do touch "$PWD/$f"; done', // $PWD//etc/hosts
+  ])('and a system file that is only read does not make the copies of it ask: %s', (command) => {
+    expect(asks(command)).toBeUndefined();
   });
 
   it('so a secret split over two variables is one', () => {

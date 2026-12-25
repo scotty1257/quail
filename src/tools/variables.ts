@@ -40,14 +40,14 @@ export function printsInto([program, ...args]: string[]): string | undefined {
 }
 
 /** The first variable in a word, when it is a plain one, and what is around it: `$OUT/a`, `src/${OUT}`, `$1bin`. */
-const PLAIN_VARIABLE = /^([^$`]*)\$(?:([A-Za-z_]\w*|\d)|\{(\w+)\})(.*)$/s;
+const PLAIN_VARIABLE = /^([^$`]*)\$(?:([A-Za-z_]\w*|[\d@*])|\{(\w+)\})(.*)$/s;
 
 /** Whether a word starts with something the shell fills in, other than `$HOME`, so where it leads isn't written. */
-export const startsUnwritten = (word: string): boolean => /^[$`](?!HOME\b|\{HOME\})/.test(word);
+const startsUnwritten = (word: string): boolean => /^[$`](?!HOME\b|\{HOME\})/.test(word);
 
-/** Variables the shell sets by itself, and a function's own arguments (`$1`). */
+/** Variables the shell sets by itself, and a function's own arguments (`$1`, `$@`). */
 const SET_BY_SHELL =
-  /^(?:\d+|_|argv|reply|match|mbegin|mend|oldpwd|optarg|optind|dirstack|funcname|funcstack|mapfile|pipestatus|coproc|bash|(?:bash|comp|zsh)_\w*)$/i;
+  /^(?:\d+|[@*_]|argv|reply|match|mbegin|mend|oldpwd|optarg|optind|dirstack|funcname|funcstack|mapfile|pipestatus|coproc|bash|(?:bash|comp|zsh)_\w*)$/i;
 
 /** Tables zsh fills in itself, with the folders on PATH and the programs in them. In bash they are ordinary names. */
 const SET_BY_ZSH = /^(?:path|fpath|cdpath|manpath|module_path|commands|nameddirs|userdirs)$/;
@@ -58,9 +58,13 @@ const MAX_WORDS = 64;
 /** The most times a line's variables are filled in: each can have many values, which hold others with many more. */
 const MAX_FILLED = 20_000;
 
+/** A path with a `..` in it, which can lead out of the folder it is put after. */
+const CLIMBS = /(?:^|\/)\.\.(?:\/|$)/;
+
 /**
  * What a word can turn into once its variables are filled in, or undefined when its start can't be told, or when it can
  * turn into more than quail lists. A variable further on that can't be told stays as it is, like a glob does (`/etc/$x`).
+ * In `src/$x` only a `..` leads out of src, so such an `x` also counts as each word of the line that has one.
  */
 export type FillIn = (word: string) => string[] | undefined;
 
@@ -73,7 +77,9 @@ export type FillIn = (word: string) => string[] | undefined;
 export function fillsIn(line: ShellLine, cwd: string, environment?: NodeJS.ProcessEnv): FillIn {
   const { values, unknown } = settings(line);
   // bash splits a value at its spaces, or at what IFS says: then at anything that is not part of a path.
-  const apart = values.has('ifs') || unknown.has('ifs') ? /[^\w./~${}-]+/ : /\s+/;
+  const apart = [values.has('ifs') || unknown.has('ifs') ? /[^\w./~${}-]+/ : /\s+/];
+  const letters = [...(values.get('ifs') ?? [])].join('').replace(/[^\w.~]/g, '');
+  if (letters) apart.push(new RegExp(`[${letters}]`)); // `IFS=x`
   const loadsMore = line.commands.some(({ argv }) => loadsFile(argv));
   const valuesOf = (name: string): Iterable<string> | undefined => {
     const key = name.toLowerCase();
@@ -84,15 +90,17 @@ export function fillsIn(line: ShellLine, cwd: string, environment?: NodeJS.Proce
     if (name === 'HOME' || name === 'PWD') return [before ?? ''];
     return loadsMore || !environment || SET_BY_ZSH.test(name) ? undefined : [before ?? ''];
   };
+  let climbing: string[] = [];
   let left = MAX_FILLED;
   const fillIn = (word: string, steps: number): string[] | undefined => {
     const [, before = '', bare, braced, rest = ''] = PLAIN_VARIABLE.exec(word) ?? [];
     const name = bare ?? braced;
     const found = name === undefined ? undefined : valuesOf(name);
-    if (!found) return startsUnwritten(word) ? undefined : [word];
+    if (!found && startsUnwritten(word)) return;
+    if (!found && (name === undefined || !climbing.length)) return [word];
     if (!steps || left-- <= 0) return;
-    const words = new Set<string>();
-    for (const value of found)
+    const words = new Set<string>(found ? [] : [word]);
+    for (const value of found ?? climbing)
       for (const part of pieces(before, value, rest, apart)) {
         const filled = fillIn(part, steps - 1);
         if (!filled || words.size > MAX_WORDS) return;
@@ -100,6 +108,12 @@ export function fillsIn(line: ShellLine, cwd: string, environment?: NodeJS.Proce
       }
     return [...words];
   };
+  if (line.texts[0].includes('..')) {
+    const words = line.commands.flatMap(({ argv }) => argv.flatMap((word) => fillIn(word, MAX_STEPS) ?? []));
+    // Of `NAME=../x` and `--from=../x/$f` the path, as far as it is written.
+    const paths = words.map((word) => word.slice(word.indexOf('=') + 1).replace(/[$`].*$/s, ''));
+    climbing = [...new Set(paths.filter((path) => CLIMBS.test(path)))];
+  }
   const filled = new Map<string, string[] | undefined>();
   return (word) => {
     if (!filled.has(word)) filled.set(word, fillIn(word, MAX_STEPS));
@@ -108,10 +122,12 @@ export function fillsIn(line: ShellLine, cwd: string, environment?: NodeJS.Proce
 }
 
 /** The words a value makes of the one it stands in, whole and split: `FILES='a /etc/hosts'; touch $FILES`. */
-function pieces(before: string, value: string, rest: string, apart: RegExp): Set<string> {
-  const parts = value.split(apart);
-  const last = parts.length - 1;
-  const split = parts.map((part, i) => (i === 0 ? before : '') + part + (i === last ? rest : ''));
+function pieces(before: string, value: string, rest: string, apart: RegExp[]): Set<string> {
+  const split = apart.flatMap((at) => {
+    const parts = value.split(at);
+    const last = parts.length - 1;
+    return parts.map((part, i) => (i === 0 ? before : '') + part + (i === last ? rest : ''));
+  });
   return new Set([before + value + rest, ...split.filter((word) => word !== '')]);
 }
 

@@ -24,6 +24,8 @@ interface Installer {
   widely?: (args: string[]) => boolean;
   /** The folders it is told to use instead. */
   folders?: (args: string[]) => string[];
+  /** The variable in front of it that names one too: `GOBIN=out go install`. */
+  inFront?: RegExp;
   /** The options with which it only says what it would do, or what is there. Without this they are ONLY_SAYS. */
   says?: RegExp;
 }
@@ -87,15 +89,19 @@ const systemPackages: Installer = {
   changes: some(/^(?:install|reinstall|remove|purge|autoremove|upgrade|full-upgrade|dist-upgrade|add|del)$/),
 };
 
+/** The folder a build is staged in, by the name Makefiles, ninja, cmake and meson all know it by. */
+const STAGED = /^DESTDIR=(.+)$/;
+
 /** `make install` by a Makefile's usual variables: DESTDIR comes before whatever PREFIX says. */
 function makeFolders(args: string[]): string[] {
-  const staged = valuesOf(args, /^DESTDIR=(.+)$/);
+  const staged = valuesOf(args, STAGED);
   return staged.length ? staged : valuesOf(args, /^(?:PREFIX|prefix)=(.+)$/);
 }
 
 const make: Installer = {
   changes: (words, args) => some(/^(?:un)?install(?:-strip)?$/)(words) && !args.some((a) => /^-[^-CfIoW]*n/.test(a)),
   folders: makeFolders,
+  inFront: STAGED,
   says: /^--(?:help|dry-run|just-print|recon)$/,
 };
 
@@ -130,7 +136,7 @@ const INSTALLERS = new Map<string, Installer>([
       says: /^--(?:help|dry-run|list)$/,
     },
   ],
-  ['go', { changes: first(/^install$/) }],
+  ['go', { changes: first(/^install$/), inFront: /^GOBIN=(.+)$/ }],
   [
     'gem',
     { changes: first(/^(?:install|uninstall|update|cleanup)$/), folders: folder(/^(?:-i|--install-dir(?:=|$))(.*)$/) },
@@ -152,9 +158,10 @@ const INSTALLERS = new Map<string, Installer>([
     {
       changes: (words, args) => args.includes('--install') || (args.includes('--build') && make.changes(words, [])),
       folders: folder(/^--prefix(?:=|$)(.*)$/),
+      inFront: STAGED,
     },
   ],
-  ['meson', { changes: first(/^install$/), folders: folder(/^--destdir(?:=|$)(.*)$/) }],
+  ['meson', { changes: first(/^install$/), folders: folder(/^--destdir(?:=|$)(.*)$/), inFront: STAGED }],
 ]);
 
 /** Options with which an installer only says what it would do. An option that only another one has doesn't count. */
@@ -171,20 +178,26 @@ function installerNamed([program = '', ...args]: string[]): [string, string[]] {
   return args[0]?.endsWith('setup.py') ? ['setup.py', args.slice(1)] : ['', []];
 }
 
+/** npm takes its options from the environment too: `npm_config_global=true npm i x`. */
+const GLOBAL_IN_FRONT = /^npm_config_(?:global=(?!false$).|location=global$)/i;
+
 /**
  * The folders a command is told to install programs in, or undefined when it installs none, or only the project's.
  * The list is empty when no folder is named, as in `npm i -g x`: then the programs are the machine's. `before` holds
  * the words in front of the command too, where go is told its folder (`GOBIN=out go install`).
  */
 export function installFolders(argv: string[], before: string[] = []): string[] | undefined {
-  const [name, args] = installerNamed(argv);
+  const [name, own] = installerNamed(argv);
   const installer = INSTALLERS.get(name);
+  const isGlobalInFront = installer === nodePackages && before.some((word) => GLOBAL_IN_FRONT.test(word));
+  const args = isGlobalInFront ? ['--global', ...own] : own;
   // `cargo +nightly install`: a word with a `+` picks the toolchain.
   const words = args.filter((word) => !/^[-+]/.test(word));
   if (!installer?.changes(words, args)) return;
-  const own = args.slice(0, args.indexOf('--') >>> 0); // what follows `--` is for another program, or a name
-  if (own.some((a) => (installer.says ?? ONLY_SAYS).test(a))) return;
-  const named = name === 'go' ? valuesOf(before, /^GOBIN=(.+)$/) : (installer.folders?.(args) ?? []);
+  const options = args.slice(0, args.indexOf('--') >>> 0); // what follows `--` is for another program, or a name
+  if (options.some((a) => (installer.says ?? ONLY_SAYS).test(a))) return;
+  const inFront = installer.inFront ? valuesOf(before, installer.inFront) : [];
+  const named = [...inFront, ...(installer.folders?.(args) ?? [])];
   if (named.length) return named;
   return installer.widely?.(args) === false ? undefined : [];
 }

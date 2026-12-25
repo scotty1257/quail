@@ -35,16 +35,7 @@ import {
   unwrapCommand,
   wrappedCommand,
 } from './shellwords';
-import {
-  type FillIn,
-  fillsIn,
-  printsInto,
-  SETS,
-  STORES,
-  STORING_BUILTINS,
-  setsVariable,
-  startsUnwritten,
-} from './variables';
+import { type FillIn, fillsIn, printsInto, SETS, STORES, STORING_BUILTINS, setsVariable } from './variables';
 
 // ── read-only commands ──────────────────────────────────────────────────────
 
@@ -1700,8 +1691,6 @@ function leadsOf({ word, folder }: Touched, cwd: string, fillIn: FillIn): Lead[]
   if (word.startsWith(FED)) return;
   const words = fillIn(word);
   const starts = folder === undefined ? [cwd] : foldersNamed(folder, cwd, fillIn);
-  // `$PWD/$x`: an `x` quail can't tell may hold a `..`, so this could be any path on the line.
-  if (startsUnwritten(word) && words?.some((filled) => /.[$`]/s.test(filled))) return;
   // find's `{}` is any file it finds.
   if (!words || words.some((filled) => filled.startsWith('{')) || (!starts && !words.every(isWhole))) return;
   return words.flatMap((filled) =>
