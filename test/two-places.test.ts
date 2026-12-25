@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { shellRunMessages } from '../src/attachments';
 import { parseCliArgs } from '../src/cli/args';
 import { sessionsCommand } from '../src/cli/sessions';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
@@ -170,6 +171,62 @@ async function chat(): Promise<string> {
   await say(s, 'first');
   return s.id;
 }
+
+describe('the output of a ! command that is still being checked for secrets', () => {
+  /** Adds output to `s` as `!` does, saved before it is judged; `judged` ends the look with what it found. */
+  function command(s: Session) {
+    let found: (taint: string | undefined) => void = () => {};
+    const noted = s.egress.noteLater(new Promise((done) => (found = done)));
+    s.conversation.apply({ kind: 'append', messages: shellRunMessages('./show', 'printed', 0) });
+    s.save();
+    return async (taint?: string) => {
+      found(taint);
+      await noted;
+      s.save();
+    };
+  }
+  const egress = (id = '') => store.loadSessionById(id)?.egress;
+
+  it.each([[undefined, ''] as const, ['read .env', 'read .env'] as const])(
+    'counts as a secret in the second copy it is saved in, until the look found %s',
+    async (found, after) => {
+      const id = await chat();
+      const s = terminal(id);
+      await say(terminal(id), 'elsewhere');
+      const judged = command(s);
+      expect(s.savedId).not.toBe(id);
+      expect(egress(s.savedId)).toMatch(/not checked/);
+      await judged(found);
+      expect(egress(s.savedId)).toBe(after);
+      expect(egress(id)).toBe('');
+    },
+  );
+
+  it('counts as one in a window that took it in meanwhile, and its save is not undone by the look', async () => {
+    const id = await chat();
+    const [s, other] = [terminal(id), terminal(id)];
+    const judged = command(s);
+    expect(await type(other, 'on the other side')).toEqual([]);
+    expect(other.egress.taint).toMatch(/not checked/);
+    await judged();
+    expect(saved(id).at(-1)).toBe('on the other side');
+    expect(egress(id)).toMatch(/not checked/);
+  });
+
+  it('counts in every later save of a window that took in turns with a secret during the look', async () => {
+    const id = await chat();
+    const [s, other] = [terminal(id), terminal(id)];
+    const judged = command(s);
+    other.catchUp();
+    await say(other, 'on the other side');
+    store.getDb().prepare("UPDATE sessions SET egress = 'read .env' WHERE id = ?").run(id);
+    expect(s.catchUp()).toBeDefined();
+    expect(s.egress.taint).toBe('read .env');
+    await judged();
+    await say(s, 'after that');
+    expect(egress(id)).toBe('read .env');
+  });
+});
 
 describe('closing a conversation nothing was said in', () => {
   it('writes nothing, so its date stays', async () => {
@@ -819,6 +876,32 @@ describe('a queued message, with two engines on the conversation', () => {
     expect(saved(id)).toEqual(['a new start']);
     expect(rows().flatMap((r) => waitingIn(r.id))).toEqual([]);
     expect(rows()).toHaveLength(1);
+  });
+
+  it('dropped from an empty conversation leaves it to a message that another window put in it just then', async () => {
+    const { id, hub, first } = await both('and the hotel');
+    await hubs.find((h) => h !== hub)?.closeAll();
+    await first.result('session.revise', { sessionId: id, action: 'delete', turn: 1 });
+    await hub.closeAll();
+    const last = newHub();
+    const again = client(last);
+    await again.result('session.open', { cwd: root, resume: id });
+    const [entry] = JSON.parse(queued(id) ?? '[]');
+    const uid = store.loadSessionById(id)?.uid ?? '';
+    // Between the page hearing that nothing waits and the row being removed.
+    let put = false;
+    const page = last.attach({
+      send: (f) => {
+        if (put || f.kind !== 'event' || f.controller?.kind !== 'queue.updated' || f.controller.items.length) return;
+        put = store.changeQueue(uid, () => JSON.stringify([{ ...entry, id: 'other', text: 'and the train' }]));
+      },
+    });
+    const params = { sessionId: id, afterSeq: again.seq() };
+    await page.handle({ kind: 'request', requestId: 'watch', method: 'session.attach', params } as never);
+    await again.result('queue.recall', { sessionId: id });
+    expect(put).toBe(true);
+    expect(waitingIn(id)).toEqual(['and the train']);
+    expect(waiting(again)).toMatchObject({ items: ['and the train'] });
   });
 
   it('dropped from an empty conversation leaves one that can be deleted while it is open', async () => {

@@ -324,6 +324,26 @@ describe('an engine killed while it sends a message that waited', () => {
     expect(runsOf('written')).toBe(1);
   }, 60_000);
 
+  it.each(['writes its message', 'has a hook read it'])(
+    'while a command that is the first thing said in a new conversation %s: it waits there',
+    async (step) => {
+      const isWriting = step === 'writes its message';
+      const slowPart = isWriting ? held('writing') : 'true';
+      writeFileSync(join(home, 'commands', 'trip.md'), `Trip $ARGUMENTS !\`${slowPart}; echo opened\``);
+      if (!isWriting) slowHook();
+      const engine = await newEngine().open();
+      // While the command is being written the reply is still to come, and the engine is gone by then.
+      void engine.ask('command.invoke', { line: '/trip one' }).catch(() => {});
+      await runs(isWriting ? 'writing' : 'hooked');
+      await engine.kill();
+
+      const { again, places } = await placesOf(engine.sessionId, 'Trip one', '/trip one');
+      expect(places).toEqual({ waits: 1, said: 0 });
+      await goesOnce(again, '/trip one', 'Trip one');
+    },
+    60_000,
+  );
+
   it('with the conversation open in another window: that one has the message only once the engine is gone', async () => {
     const id = await waitingIn('and the hotel');
     slowHook();

@@ -2,10 +2,11 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { EgressGuard } from '../src/agent/egress';
-import { loadSessionById } from '../src/store/db';
+import { loadSessionById, saveSession } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 import { fullscreenApp, until } from './fullscreen-app';
 import { realTempDir, tempDir } from './helpers';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 // What a command typed after `!` in the terminal app read counts for the conversation, also when the command removed the
 // file (#550). The project is a temp folder and its secret is made up.
@@ -74,6 +75,32 @@ it.each([
     expect(saves.at(-1)?.egress).toMatch(result);
     expect(s.egress.taint ?? '').toMatch(result);
   } finally {
+    a.stop();
+  }
+});
+
+it('says that it went on as a second copy, also in a conversation that had read a secret', {
+  timeout: 30_000,
+}, async () => {
+  const project = realTempDir('typed-command-project');
+  const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
+  try {
+    const s = a.session;
+    s.cwd = project;
+    await a.press('!echo printed\r');
+    await until(() => loadSessionById(s.id)?.egress === '', 'the first command to be saved');
+    // Its output needs no look then, so there is one save.
+    s.egress.note('read .env');
+    await a.press(`!${WAITS_FOR_GATE}\r`);
+    await until(() => existsSync(join(project, 'started')), 'the command to run');
+    const row = loadSessionById(s.id);
+    if (!row) throw new Error('not saved');
+    saveSession(row, [...row.messages, { role: 'user', content: 'elsewhere' }]);
+    writeFileSync(join(project, 'gate'), '');
+    await until(() => a.has('also went on in another window'), 'the notice');
+    expect(loadSessionById(s.savedId ?? '')?.egress).toBe('read .env');
+  } finally {
+    writeFileSync(join(project, 'gate'), '');
     a.stop();
   }
 });
