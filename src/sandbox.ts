@@ -428,7 +428,7 @@ export interface GuardedProcess {
   child: ChildProcessByStdio<Writable | null, Readable, Readable>;
   /** Its processes; undefined when it failed to start. The caller stops or leaves them once it has ended. */
   group: CommandGroup | undefined;
-  /** Calls `then` with the exit code or signal once it has ended and its output is closed. */
+  /** Calls `then` with the exit code or signal once it has ended and its output has been read (whenEnded). */
   onEnded: (then: (code: number | null, signal: NodeJS.Signals | null) => void) => void;
 }
 
@@ -464,16 +464,80 @@ export function spawnGuarded(
   }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
   const pipe = child.stdio[GUARD_FD] as unknown as Socket;
   const group = child.pid ? new CommandGroup(child.pid, pipe, o.leaderFirst) : undefined;
-  const onEnded: GuardedProcess['onEnded'] = (then) => {
-    let open = 3;
-    const ended = () => {
-      if (--open === 0) then(child.exitCode, child.signalCode);
-    };
-    child.on('exit', ended);
-    child.stdout.on('close', ended);
-    child.stderr.on('close', ended);
+  return { child, group, onEnded: whenEnded(child, group) };
+}
+
+/** How often quail looks whether a command that has ended left a process of its own, in ms. */
+const LOOK_MS = 50;
+/** How often quail reads on when there still was something to read, before it takes the rest for a daemon's. */
+const LAST_READS = 10;
+
+/**
+ * GuardedProcess.onEnded. A command has ended when its program has and its output is closed. A daemon it started may
+ * keep the output open for as long as it lives. It has a session of its own, so no stop reaches it either: once none of
+ * the command's own processes is left, quail reads what is in the pipes and waits no longer.
+ */
+function whenEnded(child: GuardedProcess['child'], group: CommandGroup | undefined): GuardedProcess['onEnded'] {
+  const outputs = [child.stdout, child.stderr];
+  const waiting: Parameters<GuardedProcess['onEnded']>[0][] = [];
+  let open = 1 + outputs.length;
+  let over = false;
+  const end = () => {
+    if (over) return;
+    over = true;
+    for (const then of waiting) then(child.exitCode, child.signalCode);
   };
-  return { child, group, onEnded };
+  const closed = () => {
+    if (--open === 0) end();
+  };
+  const look = () => {
+    setTimeout(() => {
+      if (over) return;
+      if (group?.alive()) return look();
+      void readRest(outputs).then(() => {
+        if (!over) for (const output of outputs) leaveOpen(output);
+        end();
+      });
+    }, LOOK_MS);
+  };
+  return (then) => {
+    // An MCP server's end is its owner's to see: only a command that is waited for is looked after.
+    if (waiting.push(then) > 1) return;
+    child.on('exit', () => {
+      closed();
+      if (!over) look();
+    });
+    for (const output of outputs) output.on('close', closed);
+  };
+}
+
+/**
+ * Waits until what is in the pipes has gone to their readers. Node reads a pipe empty each time it comes to it, also
+ * after quail was busy, so once it has come to them and found nothing, all that was written before has been read. A
+ * daemon that writes all the time ends the wait too.
+ */
+async function readRest(outputs: Readable[]): Promise<void> {
+  for (let n = 0; n < LAST_READS; n++) {
+    let read = false;
+    const heard = () => {
+      read = true;
+    };
+    for (const output of outputs) output.on('data', heard);
+    // Timers run before the pipes are read, and setImmediate after.
+    await new Promise<void>((resolve) => setTimeout(() => setImmediate(resolve), 20));
+    for (const output of outputs) output.off('data', heard);
+    if (!read) return;
+  }
+}
+
+/**
+ * Lets a daemon keep the output it was given: a closed pipe would end it at its next word. What it writes is thrown
+ * away, and quail can quit.
+ */
+function leaveOpen(output: Readable) {
+  output.removeAllListeners('data');
+  output.resume();
+  (output as Socket).unref();
 }
 
 // ── spawning ────────────────────────────────────────────────────────────────
