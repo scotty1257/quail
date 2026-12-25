@@ -190,8 +190,8 @@ export interface ToolResult {
    */
   shownImages?: ShownImage[];
   /**
-   * The forecast the weather tool fetched, for the clients' weather card, built with buildWeatherDisplay. Like `map`,
-   * the model never sees it.
+   * The forecast the weather tool fetched, with its hours when it was asked about part of a day, for the clients'
+   * weather card, built with buildWeatherDisplay. Like `map`, the model never sees it.
    */
   weather?: WeatherDisplay;
   /**
@@ -365,16 +365,20 @@ export function singleQuoted(word: string): string {
 
 /**
  * The repair's name when a value stands for "I left this out": null, or "" (or only whitespace) where the argument
- * isn't a string. Models that fill in every parameter of a tool send these for the ones they don't use. parseArgs
- * drops such a value only for an optional argument whose schema rejects it, so the tool's default applies: read as a
- * value, `timeout_sec: ""` became 0 (as `Number(" ")` does) and stopped the command at once. "" stays a real value
- * for a string argument (`new_string: ""`).
+ * isn't free text: a number, a flag, or one of a list of words (`choice`). Models that fill in every parameter of a
+ * tool send these for the ones they don't use. parseArgs drops such a value only for an optional argument whose schema
+ * rejects it, so the tool's default applies: read as a value, `timeout_sec: ""` became 0 (as `Number(" ")` does) and
+ * stopped the command at once. "" stays a real value for a string argument (`new_string: ""`).
  */
-function blankRepair(v: unknown, type: string | undefined): string | undefined {
+function blankRepair(v: unknown, type: string | undefined, choice: boolean): string | undefined {
   if (v === null) return 'null→omitted';
-  if (typeof v === 'string' && v.trim() === '' && type !== undefined && type !== 'string') return '""→omitted';
+  const freeText = type === undefined || (type === 'string' && !choice);
+  if (typeof v === 'string' && v.trim() === '' && !freeText) return '""→omitted';
   return undefined;
 }
+
+/** Whether an argument takes one of a list of words, as a forecast's `part` does. */
+const isChoice = (field: z.ZodType) => Array.isArray((z.toJSONSchema(field) as { enum?: unknown[] }).enum);
 
 /**
  * An optional number as the call meant it: 0 or less counts as left out. Models that fill in every parameter of a
@@ -485,7 +489,7 @@ export function parseArgs(
     const field = shape[k];
     if (!field) continue;
     const type = typeToRead(field);
-    const omitted = blankRepair(v, type) ?? zeroRepair(t, field, v, type);
+    const omitted = blankRepair(v, type, isChoice(field)) ?? zeroRepair(t, field, v, type);
     if (omitted && !required.has(k) && !field.safeParse(v).success) {
       delete coerced[k];
       if (!repairs.includes(omitted)) repairs.push(omitted);

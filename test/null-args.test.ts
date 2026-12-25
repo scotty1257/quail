@@ -61,6 +61,25 @@ describe('parseArgs: an optional argument sent as null is treated as left out', 
   });
 });
 
+describe('parseArgs: an optional choice from a list sent as null or "" is treated as left out', () => {
+  it.each([
+    { sent: { part: null }, args: {}, repair: 'null→omitted' },
+    { sent: { part: '' }, args: {}, repair: '""→omitted' },
+    { sent: { place: 'Leeds', days: 2, part: ' ' }, args: { place: 'Leeds', days: 2 }, repair: '""→omitted' },
+  ])('weather $sent', ({ sent, args, repair }) => {
+    expect(parseArgs(weatherTool, sent)).toEqual({ ok: true, args, repairs: [repair] });
+  });
+
+  it('still refuses a word that is not one of the choices, and names them', () => {
+    const r = parseArgs(weatherTool, { part: 'noon' });
+    expect(r.ok ? '' : r.error).toContain('part?: "rest"|"morning"|"afternoon"|"evening"|"night"');
+  });
+
+  it('still refuses a required one', () => {
+    expect(parseArgs(jobsTool, { action: '' }).ok).toBe(false);
+  });
+});
+
 describe('parseArgs: an optional number or flag sent as "" is treated as left out', () => {
   it('runs a command with the default timeout, not a timeout of 0 seconds', () => {
     const r = parseArgs(runCommandTool, { command: 'npm test', timeout_sec: '', background: '' });

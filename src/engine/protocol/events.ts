@@ -59,13 +59,16 @@ import { type PlaceDetails, readPlaceDetails } from '../../interaction/placedeta
 import { isPlainLine } from '../../interaction/plainline';
 import { QUESTION_LIMITS } from '../../interaction/question';
 import {
+  hoursInOrder,
   isWeatherDate,
   SUN_TIME_PATTERN,
   WEATHER_MAX_CODE,
   WEATHER_MAX_DAYS,
+  WEATHER_MAX_HOURS,
   WEATHER_MAX_LABEL,
   WEATHER_MAX_TEMP,
   WEATHER_MAX_WIND,
+  WEATHER_PARTS,
 } from '../../interaction/weather';
 import { LETTERS, mockupSummarySchema } from '../../mockup/store';
 import { sceneSchema } from '../../model3d/scene';
@@ -199,40 +202,63 @@ const weatherTemp = z.number().min(-WEATHER_MAX_TEMP).max(WEATHER_MAX_TEMP);
 /** A WMO weather code. */
 const weatherCode = z.number().int().min(0).max(WEATHER_MAX_CODE);
 
-/**
- * The forecast a weather result carries for the clients' weather card (1.18, `sunrise` 1.21; src/interaction/weather.ts
- * WeatherDisplay, whose readWeatherDisplay applies the same rules by hand for the page). Strict like the map: a client
- * draws this, so an unknown key, a number out of range or a date that is not a real day refuses the frame.
- */
-const weatherDisplaySchema = z.strictObject({
-  kind: z.literal('weather'),
-  place: mapLabel.refine((text) => text.length <= WEATHER_MAX_LABEL),
-  imperial: z.boolean(),
-  at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-  now: z
-    .strictObject({
-      temp: weatherTemp,
-      feels: weatherTemp,
-      code: weatherCode,
-      wind: z.number().min(0).max(WEATHER_MAX_WIND),
-      day: z.boolean(),
-    })
-    .optional(),
-  days: z
+/** The hours of a part of one day on a weather card, in order. */
+const weatherHours = z.strictObject({
+  date: z.string().refine(isWeatherDate),
+  part: z.enum(WEATHER_PARTS),
+  list: z
     .array(
       z.strictObject({
-        date: z.string().refine(isWeatherDate),
+        hour: z.number().int().min(0).max(23),
+        temp: weatherTemp,
         code: weatherCode,
-        hi: weatherTemp,
-        lo: weatherTemp,
         rain: z.number().min(0).max(100).optional(),
-        sunrise: z.string().regex(SUN_TIME_PATTERN).optional(),
-        sunset: z.string().regex(SUN_TIME_PATTERN),
+        day: z.boolean(),
       }),
     )
     .min(1)
-    .max(WEATHER_MAX_DAYS),
+    .max(WEATHER_MAX_HOURS)
+    .refine(hoursInOrder),
 });
+
+/**
+ * The forecast a weather result carries for the clients' weather card (1.18, `sunrise` 1.21, `hours` 1.26;
+ * src/interaction/weather.ts WeatherDisplay, whose readWeatherDisplay applies the same rules by hand for the page).
+ * Strict like the map: a client draws this, so an unknown key, a number out of range, a date that is not a real day or
+ * hours of a day it doesn't have refuses the frame.
+ */
+const weatherDisplaySchema = z
+  .strictObject({
+    kind: z.literal('weather'),
+    place: mapLabel.refine((text) => text.length <= WEATHER_MAX_LABEL),
+    imperial: z.boolean(),
+    at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    now: z
+      .strictObject({
+        temp: weatherTemp,
+        feels: weatherTemp,
+        code: weatherCode,
+        wind: z.number().min(0).max(WEATHER_MAX_WIND),
+        day: z.boolean(),
+      })
+      .optional(),
+    days: z
+      .array(
+        z.strictObject({
+          date: z.string().refine(isWeatherDate),
+          code: weatherCode,
+          hi: weatherTemp,
+          lo: weatherTemp,
+          rain: z.number().min(0).max(100).optional(),
+          sunrise: z.string().regex(SUN_TIME_PATTERN).optional(),
+          sunset: z.string().regex(SUN_TIME_PATTERN),
+        }),
+      )
+      .min(1)
+      .max(WEATHER_MAX_DAYS),
+    hours: weatherHours.optional(),
+  })
+  .refine(({ hours, days }) => hours === undefined || days.some((day) => day.date === hours.date));
 
 /** One line of plain text on a finance card, by the check its reader uses. */
 const financeText = (max: number) => z.string().refine((text) => isPlainLine(text, max));

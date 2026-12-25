@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { isTimeZone } from '../../interaction/card';
-import { buildWeatherDisplay } from '../../interaction/weather';
+import {
+  buildWeatherDisplay,
+  buildWeatherHours,
+  partHeading,
+  WEATHER_PARTS,
+  type WeatherHours,
+  type WeatherPart,
+  type WeatherReply,
+} from '../../interaction/weather';
 import { defineTool, traitsFor } from '../registry';
 import { namesPlace, type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
@@ -64,10 +72,15 @@ export type Meteo = {
     sunrise: string[];
     sunset: string[];
   };
+  /** Sent only when asked for (see meteo). */
+  hourly?: WeatherReply['hourly'];
 };
 
-/** Current conditions and `days` of daily forecast at a place, in the locale's units. */
-export async function meteo(p: Place, days: number, signal: AbortSignal): Promise<Meteo> {
+/**
+ * Current conditions and `days` of daily forecast at a place, in the locale's units, and with `byHour` every hour of
+ * those days. The hours are asked for only when a question needs them: seven days hold 168.
+ */
+export async function meteo(p: Place, days: number, signal: AbortSignal, byHour = false): Promise<Meteo> {
   const imp = imperial();
   const params = new URLSearchParams({
     latitude: String(p.lat),
@@ -77,6 +90,7 @@ export async function meteo(p: Place, days: number, signal: AbortSignal): Promis
     current:
       'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,relative_humidity_2m,is_day',
     daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
+    ...(byHour ? { hourly: 'temperature_2m,weather_code,precipitation_probability,is_day' } : {}),
     ...(imp ? { temperature_unit: 'fahrenheit', wind_speed_unit: 'mph', precipitation_unit: 'inch' } : {}),
   });
   return getJson<Meteo>(`https://api.open-meteo.com/v1/forecast?${params}`, signal);
@@ -106,6 +120,49 @@ export function localTime(offsetSec: number, now = Date.now()): string {
 
 const hhmm = (iso: string) => iso.slice(11, 16);
 
+/** A forecast date as the text names it: "Mon, Dec 21". */
+const dayName = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+
+/** The chance of rain as the text says it after a day or an hour, or nothing when the forecast gives none. */
+const rainText = (chance: number | null | undefined) => (typeof chance === 'number' ? `, rain chance ${chance}%` : '');
+
+/** What the call was for on its row, after the place: "4 days", "this morning", "tomorrow night", "in 3 days". */
+function spanLabel(days: number, part: WeatherPart | undefined): string | undefined {
+  if (!part) return days > 1 ? `${days} days` : undefined;
+  if (days === 1) return partHeading(part, true, '').toLowerCase();
+  if (days === 2) return part === 'rest' ? 'tomorrow' : `tomorrow ${part}`;
+  const later = `in ${days - 1} days`;
+  return part === 'rest' ? later : `${part} ${later}`;
+}
+
+/**
+ * The hours of `part` of the last of the `days` asked for. The hours already past are left out only when that is today
+ * at the place, by its own clock when the forecast was fetched (`at`): this machine may be a day behind it. Without
+ * the place's offset nobody can tell which are past, so there are none, as for a broken hourly block.
+ */
+function hoursOfPart(m: Meteo, part: WeatherPart, days: number, at: number): WeatherHours | undefined {
+  const date = m.daily?.time[days - 1];
+  if (!date || !Number.isFinite(m.utc_offset_seconds)) return undefined;
+  const there = new Date(at + m.utc_offset_seconds * 1000);
+  const today = there.toISOString().slice(0, 10) === date;
+  return buildWeatherHours(m.hourly, { date, part, ...(today ? { nowHour: there.getUTCHours() } : {}) });
+}
+
+/** The hours as the model reads them: a line that names the day, then one an hour. */
+function hourLines({ date, list }: WeatherHours, deg: string): string[] {
+  const lines = list.map(
+    ({ hour, code, temp, rain }) =>
+      `${String(hour).padStart(2, '0')}:00: ${weatherText(code)}, ${temp}${deg}${rainText(rain)}`,
+  );
+  return [`${dayName(date)}, hour by hour:`, ...lines];
+}
+
 /**
  * The text's closing line when the result carries a card: the numbers are already on screen, so the answer should say
  * what they mean rather than read them out again.
@@ -113,7 +170,7 @@ const hhmm = (iso: string) => iso.slice(11, 16);
 export const WEATHER_CARD_LINE =
   "The user sees these numbers on a weather card: answer in a sentence or two about what they mean for the user's plans, without repeating them.";
 
-/** `weather`: current conditions and a daily forecast. */
+/** `weather`: current conditions, a daily forecast and, for a question about part of a day, its hours. */
 export const weatherTool = defineTool({
   name: 'weather',
   description:
@@ -127,13 +184,20 @@ export const weatherTool = defineTool({
       .max(7)
       .optional()
       .describe('Days from today: 1 today (default), 2 tomorrow, 3 next couple of days, 4 next few days, 7 next week'),
+    part: z
+      .enum(WEATHER_PARTS)
+      .optional()
+      .describe(
+        'Only for a question about part of a day, to show it hour by hour: rest (the rest of the day), morning, afternoon, evening, night (tonight). It is the part of the last of the days',
+      ),
   }),
   risk: 'network',
   traits: traitsFor({ publicResult: (a) => namesPlace(a.place) }),
-  label: (a) => `${a.place || 'here'}${a.days && a.days > 1 ? ` · ${a.days} days` : ''}`,
-  async run({ place, days = 1 }, ctx) {
+  label: (a) => [a.place || 'here', spanLabel(a.days ?? 1, a.part)].filter(Boolean).join(' · '),
+  async run({ place, days = 1, part }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);
-    const m = await meteo(p, days, ctx.signal);
+    const m = await meteo(p, days, ctx.signal, part !== undefined);
+    const at = Date.now();
     const imp = imperial();
     const deg = imp ? '°F' : '°C';
     const lines = [`Weather for ${p.label}${sourceNote(p)} — local time ${localTime(m.utc_offset_seconds)}`];
@@ -145,19 +209,14 @@ export const weatherTool = defineTool({
     const d = m.daily;
     if (d)
       for (let i = 0; i < d.time.length; i++) {
-        const day = new Date(`${d.time[i]}T12:00:00Z`).toLocaleDateString(undefined, {
-          timeZone: 'UTC',
-          weekday: 'short',
-          month: 'short',
-          day: 'numeric',
-        });
-        const chance = d.precipitation_probability_max[i];
-        const rain = typeof chance === 'number' ? `, rain chance ${chance}%` : '';
+        const rain = rainText(d.precipitation_probability_max[i]);
         lines.push(
-          `${day}: ${weatherText(d.weather_code[i])}, ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}${deg}${rain}, sunrise ${hhmm(d.sunrise[i])}, sunset ${hhmm(d.sunset[i])}`,
+          `${dayName(d.time[i])}: ${weatherText(d.weather_code[i])}, ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}${deg}${rain}, sunrise ${hhmm(d.sunrise[i])}, sunset ${hhmm(d.sunset[i])}`,
         );
       }
-    const weather = buildWeatherDisplay({ place: p.town ?? p.label, reply: m, imperial: imp, at: Date.now() });
+    const hours = part && hoursOfPart(m, part, days, at);
+    if (hours) lines.push(...hourLines(hours, deg));
+    const weather = buildWeatherDisplay({ place: p.town ?? p.label, reply: m, imperial: imp, at, hours });
     if (weather) lines.push(WEATHER_CARD_LINE);
     return {
       output: lines.join('\n'),

@@ -5,6 +5,7 @@ import {
   readWeatherDisplay,
   WEATHER_MAX_DAYS,
   type WeatherDisplay,
+  type WeatherHours,
   type WeatherReply,
   weatherKind,
 } from '../src/interaction/weather';
@@ -23,6 +24,14 @@ const toolEnd = (weather: unknown) => ({
   ms: 12,
   result: { output: 'text', summary: 'light rain, 45°F', weather },
 });
+
+const hour = { hour: 9, temp: 42, code: 61, rain: 60, day: true };
+/** The forecast with these hours, or with this morning's one when none are given. */
+const withHours = (hours: Record<string, unknown> = {}) => ({
+  ...one,
+  hours: { date: day.date, part: 'morning', list: [hour], ...hours },
+});
+const wholeDay = Array.from({ length: 24 }, (_, i) => ({ ...hour, hour: i }));
 
 const week = Array.from({ length: WEATHER_MAX_DAYS }, (_, i) => ({ ...day, date: `2026-12-${21 + i}` }));
 
@@ -46,6 +55,12 @@ describe('reading a weather value', () => {
     'a place of 40 emoji': { ...one, place: '😀'.repeat(40) },
     'a place written right to left': { ...one, place: 'القدس' },
     'fetched at the epoch': { ...one, at: 0 },
+    'one hour of today': withHours(),
+    'several hours, with a gap between them': withHours({ list: [hour, { ...hour, hour: 11 }] }),
+    'a whole day of hours': withHours({ part: 'rest', list: wholeDay }),
+    'hours of a later day': { ...withHours({ date: '2026-12-23', part: 'night' }), days: week },
+    'an hour without a chance of rain': withHours({ list: [{ ...hour, rain: undefined }] }),
+    'hours left out': { ...one, hours: undefined },
   };
 
   const INVALID: Record<string, unknown> = {
@@ -92,6 +107,27 @@ describe('reading a weather value', () => {
     'a sunset at 24:00': { ...one, days: [{ ...day, sunset: '24:00' }] },
     'a sunset at minute 60': { ...one, days: [{ ...day, sunset: '16:60' }] },
     'a sunset as a whole timestamp': { ...one, days: [{ ...day, sunset: '2026-12-21T16:31' }] },
+    'hours that are null': { ...one, hours: null },
+    'hours that are a list': { ...one, hours: [hour] },
+    'an unknown key in the hours': withHours({ heading: 'This morning' }),
+    'an unknown key in an hour': withHours({ list: [{ ...hour, wind: 9 }] }),
+    'an unknown part of the day': withHours({ part: 'noon' }),
+    'hours of no part': withHours({ part: undefined }),
+    'no hours in the list': withHours({ list: [] }),
+    'more hours than a day has': withHours({ list: [...wholeDay, { ...hour, hour: 24 }] }),
+    'hours that are not a list': withHours({ list: hour }),
+    'hour 24': withHours({ list: [{ ...hour, hour: 24 }] }),
+    'hour -1': withHours({ list: [{ ...hour, hour: -1 }] }),
+    'an hour with a fraction': withHours({ list: [{ ...hour, hour: 1.5 }] }),
+    'hours out of order': withHours({ list: [{ ...hour, hour: 10 }, hour] }),
+    'an hour twice': withHours({ list: [hour, hour] }),
+    'hours of a day the card does not have': withHours({ date: '2026-12-22' }),
+    'hours of no day': withHours({ date: undefined }),
+    'an hour with day or night as a number': withHours({ list: [{ ...hour, day: 1 }] }),
+    'an hour with a chance of rain over 100': withHours({ list: [{ ...hour, rain: 101 }] }),
+    'an hour with a chance of rain that is null': withHours({ list: [{ ...hour, rain: null }] }),
+    'an hour too hot': withHours({ list: [{ ...hour, temp: 201 }] }),
+    'an hour with a code past 99': withHours({ list: [{ ...hour, code: 100 }] }),
   };
 
   it.each(Object.entries(VALID))('accepts %s, and so does the hub frame', (_name, value) => {
@@ -113,6 +149,14 @@ describe('reading a weather value', () => {
     expect(read?.now).not.toBe(value.now);
     expect(read?.days).not.toBe(value.days);
     expect(read?.days[0]).not.toBe(value.days[0]);
+  });
+
+  it('returns a copy of the hours too', () => {
+    const value = withHours();
+    const read = readWeatherDisplay(value);
+    expect(read?.hours).toEqual(value.hours);
+    expect(read?.hours).not.toBe(value.hours);
+    expect(read?.hours?.list[0]).not.toBe(hour);
   });
 
   it('lets a tool result without a forecast through the hub frame as before', () => {
@@ -153,6 +197,13 @@ describe('building a weather value from an Open-Meteo reply', () => {
         { date: '2026-12-22', code: 2, hi: 53, lo: 38, rain: 20, sunrise: '07:51', sunset: '16:32' },
       ],
     });
+  });
+
+  it('carries the hours it is given, and has no hours otherwise', () => {
+    const input = { place: 'x', reply: REPLY, imperial: true, at: AT };
+    const hours: WeatherHours = { date: '2026-12-22', part: 'morning', list: [hour] };
+    expect(buildWeatherDisplay({ ...input, hours })?.hours).toEqual(hours);
+    expect(buildWeatherDisplay(input)).not.toHaveProperty('hours');
   });
 
   it('reads night from is_day 0', () => {

@@ -52,6 +52,14 @@ const METEO = {
     sunset: ['2026-12-21T16:31'],
   },
 };
+/** What Open-Meteo adds when it is asked for the hours: the whole day, 1 °C warmer an hour, raining until 11. */
+const HOURLY = {
+  time: Array.from({ length: 24 }, (_, hour) => `2026-12-21T${String(hour).padStart(2, '0')}:00`),
+  temperature_2m: Array.from({ length: 24 }, (_, hour) => hour - 2.4),
+  weather_code: Array.from({ length: 24 }, (_, hour) => (hour < 11 ? 61 : 3)),
+  precipitation_probability: Array.from({ length: 24 }, (_, hour) => (hour < 11 ? 60 : null)),
+  is_day: Array.from({ length: 24 }, (_, hour) => (hour >= 8 && hour <= 16 ? 1 : 0)),
+};
 const AT = Date.UTC(2026, 11, 21, 17, 15);
 const WEATHER: WeatherDisplay = {
   kind: 'weather',
@@ -60,6 +68,19 @@ const WEATHER: WeatherDisplay = {
   at: AT,
   now: { temp: 7, feels: 5, code: 61, wind: 14, day: true },
   days: [{ date: '2026-12-21', code: 61, hi: 9, lo: 6, rain: 80, sunrise: '07:50', sunset: '16:31' }],
+};
+/** The same forecast for a question about this morning, asked at 9:15. */
+const THIS_MORNING: WeatherDisplay = {
+  ...WEATHER,
+  hours: {
+    date: '2026-12-21',
+    part: 'morning',
+    list: [
+      { hour: 9, temp: 7, code: 61, rain: 60, day: true },
+      { hour: 10, temp: 8, code: 61, rain: 60, day: true },
+      { hour: 11, temp: 9, code: 3, day: true },
+    ],
+  },
 };
 
 beforeAll(async () => {
@@ -71,7 +92,8 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return realFetch(input, init);
-    if (url.host === 'api.open-meteo.com') return new Response(JSON.stringify(METEO), { status: 200 });
+    if (url.host === 'api.open-meteo.com')
+      return Response.json(url.searchParams.has('hourly') ? { ...METEO, hourly: HOURLY } : METEO);
     if (url.host === 'nominatim.openstreetmap.org') return new Response(JSON.stringify([PORTLAND]), { status: 200 });
     return new Response('unavailable', { status: 503 });
   });
@@ -97,9 +119,12 @@ async function chat(): Promise<Session> {
   return createSession({ config, mode: 'chat', cwd: mkdtempSync(join(tmpdir(), 'quail-weather-')), model: 'small' });
 }
 
-async function askForWeather() {
+async function askForWeather(args: Record<string, unknown> = {}) {
   const s = await chat();
-  fake.script = [{ tool_calls: [{ function: { name: 'weather', arguments: {} } }] }, { content: 'Take an umbrella.' }];
+  fake.script = [
+    { tool_calls: [{ function: { name: 'weather', arguments: args } }] },
+    { content: 'Take an umbrella.' },
+  ];
   const events: AgentEvent[] = [];
   for await (const ev of s.run('weather?', { signal: new AbortController().signal, approve: async () => 'yes' }))
     events.push(ev);
@@ -175,6 +200,39 @@ describe('a weather result in a conversation', () => {
       80,
     ).find((i) => i.kind === 'tool');
     expect(item).toMatchObject({ kind: 'tool', name: 'weather', result: { summary: 'earlier', weather: WEATHER } });
+  });
+});
+
+describe('the hours of a part of a day in a conversation', () => {
+  it('reach the model as lines of text, never as data', async () => {
+    await askForWeather({ part: 'morning' });
+    const sent = fake.requests[1].messages.at(-1);
+    expect(Object.keys(sent ?? {})).toEqual(['role', 'content', 'tool_name']);
+    expect(sent?.content).toContain(
+      '09:00: light rain, 7°C, rain chance 60%\n10:00: light rain, 8°C, rain chance 60%\n11:00: overcast, 9°C\n',
+    );
+    expect(sent?.content).not.toContain('08:00');
+    expect(JSON.stringify(fake.requests[1])).not.toContain('"hours":');
+  });
+
+  it('cross the hub in the tool_end frame', async () => {
+    const { events } = await askForWeather({ part: 'morning' });
+    expect(toolEnd(events).label).toBe('here · this morning');
+    expect(toolEnd(events).result.weather).toEqual(THIS_MORNING);
+    const event = projectEvent(toolEnd(events));
+    const line = JSON.stringify({ kind: 'event', sessionId: 's1', seq: 3, turnId: 't1', at: 1, event });
+    const decoded = decodeFrame(line);
+    expect(decoded.ok, JSON.stringify(decoded)).toBe(true);
+    expect(JSON.parse(line).event.result.weather).toEqual(THIS_MORNING);
+  });
+
+  it('are saved with the conversation and shown again when it is reopened', async () => {
+    const { s } = await askForWeather({ part: 'morning' });
+    s.save();
+    const saved = store.loadSession(s.id);
+    if (!saved) throw new Error('the conversation was not saved');
+    const row = blocksOf(saved.messages, s.tools).find((b) => b.kind === 'tool');
+    expect(row).toMatchObject({ kind: 'tool', name: 'weather', label: 'here · this morning', weather: THIS_MORNING });
   });
 });
 
