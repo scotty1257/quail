@@ -786,6 +786,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - When you switch to a model with a smaller context window, or a turn is handed to one, a message too long for it is shortened to what it has room for instead of being summarized away; switching back gives the larger model the whole message again. The notice about it appears once a turn.
 - A screen reader now says when the change to a message was not sent, and names each kept change by its message.
 - `/rewind` also asks before it takes away the words of an ignored note that quail merged into another file and then emptied or replaced. When a file and a folder of the same name can't both come back, it says so.
+- After a command reads a secret file through a wildcard (`cat .e*`), or prints a secret from one of the project's `.env` files whatever way it named the file, quail now asks before network calls, as it does after `cat .env`, even if the command then deletes the file. This also goes for background commands and those you type after `!`. Ordinary settings such as `NODE_ENV=development` or a plain API URL don't count, and neither does `cat .*` in a folder without a secret file.
 
 ## [0.4.0] - 2026-12-11
 
