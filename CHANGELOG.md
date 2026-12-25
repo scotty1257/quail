@@ -689,6 +689,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/rewind` and `/retry` no longer take copies quail made with their dates kept (`cp -p`, an unpacked archive) for yours.
 - `/rewind` and the first checkpoint no longer freeze quail in a project with thousands of generated files or accented names, and quail pauses less before each tool call in projects with very many ignored files.
 - Editing an ignored file inside a nested git repository, or in a folder that later becomes a link or a repository, no longer stops checkpoints for the rest of the session.
+- MCP servers started with `npx`, `npm exec` or `uv run` get their two seconds to save too when quail stops them. Before, they were told to stop twice and could end at once.
 
 ## [0.4.0] - 2026-12-11
 
