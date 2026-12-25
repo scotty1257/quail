@@ -36,7 +36,10 @@ export interface SlashContext {
   arg: string;
   /** The trimmed arguments split on whitespace. */
   rest: string[];
+  /** Whether quail was busy when the command was typed. */
   busy: boolean;
+  /** Whether quail is busy now: a turn can start or end while a command waits for its shell part or MCP server. */
+  isBusy: () => boolean;
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
   /** The conversation on screen now; `s` is the one the command was typed in. */

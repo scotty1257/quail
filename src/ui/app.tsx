@@ -153,6 +153,7 @@ export function App({
 
   const {
     busy,
+    isBusy,
     setBusy,
     phase,
     setPhase,
@@ -318,6 +319,7 @@ export function App({
     current: () => sessionRef.current,
     showViewer,
     busy,
+    isBusy,
     commands,
     notice,
     md,

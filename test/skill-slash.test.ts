@@ -55,6 +55,7 @@ function fakeHost(over: Partial<SlashHost> = {}): SlashHost {
     s,
     current: () => s,
     busy: false,
+    isBusy: () => over.busy ?? false,
     commands: helpList([], []),
     notice: vi.fn(),
     md: vi.fn(),

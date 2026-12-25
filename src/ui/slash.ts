@@ -15,6 +15,7 @@ import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
 import type { ConflictChoice, ConflictOption } from './conflict';
 import { renderDiff } from './diffview';
+import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
@@ -256,15 +257,13 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     if (read) host.current().egress.note(read);
     if (leftOut) notice(leftOut, 'warn');
     const run = { text, display: line, typed: line, label: line, ...pins };
-    if (busy) host.enqueue(run);
-    else void host.runTurn(run.text, run);
+    sendOrQueue(run, host);
     return;
   }
   const skill = slashSkill(cmd, s.cwd);
   if (skill) {
     const run = { text: skillMessage(skill, args), display: line, typed: line, label: line };
-    if (busy) host.enqueue(run);
-    else void host.runTurn(run.text, run);
+    sendOrQueue(run, host);
     return;
   }
   const prompt = await expandPromptCommand(line, mcpPromptCommands());
@@ -274,8 +273,7 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
       return;
     }
     const run = { text: prompt.text, display: line, typed: line, label: line };
-    if (busy) host.enqueue(run);
-    else void host.runTurn(run.text, run);
+    sendOrQueue(run, host);
     return;
   }
 
@@ -290,6 +288,12 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     return;
   }
   await command.run({ ...host, cmd, args, arg, rest });
+}
+
+/** Sends what a command became, or queues it behind what quail is doing by now. */
+function sendOrQueue(run: Followup, host: SlashHost): void {
+  if (host.isBusy()) host.enqueue(run);
+  else void host.runTurn(run.text, run);
 }
 
 /** The skill a typed word runs, unless a built-in or custom command takes its name. */

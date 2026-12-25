@@ -26,6 +26,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     s,
     current: () => s,
     busy: false,
+    isBusy: () => false,
     commands: helpList([]),
     notice: vi.fn(),
     md: vi.fn(),

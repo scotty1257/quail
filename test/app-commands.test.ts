@@ -324,6 +324,33 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     },
   );
 
+  it.each(['before', 'during'])(
+    'a slow command typed %s a turn neither runs beside it nor waits for ever',
+    async (typed) => {
+      vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
+      mkdirSync(commandsDir(), { recursive: true });
+      writeFileSync(join(commandsDir(), 'slow.md'), 'Check this: !`while [ ! -e go ]; do sleep 0.05; done; echo done`');
+      const a = await app();
+      try {
+        fake.responder = () => ({ content: `${'Working on it. '.repeat(60)}All done.`, delayMs: 50 });
+        if (typed === 'before') await a.type('/slow');
+        await a.type('a message meanwhile');
+        await until(() => fake.requests.length === 1, 'the message to be sent');
+        if (typed === 'during') {
+          await a.type('/slow');
+          await until(() => a.plain().includes('Ask quail to build'), 'the end of its turn');
+        }
+        writeFileSync(join(a.session.cwd, 'go'), '');
+        await until(() => fake.requests.length === 2, 'the command to be sent');
+        const sent = JSON.stringify(fake.requests[1].messages);
+        expect(sent).toMatch(/a message meanwhile.*All done\..*Check this: /);
+      } finally {
+        a.stop();
+        vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
+      }
+    },
+  );
+
   it('sends nothing to the model a project’s command names until the project is trusted, and says so', async () => {
     const a = await app();
     try {

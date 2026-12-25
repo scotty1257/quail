@@ -159,6 +159,7 @@ export function useTurn({
 }) {
   const { push, notice } = transcript;
   const [busy, setBusyState] = useState(false);
+  const busyNow = useRef(false); // `busy` for what outlives a drawing: a command that waited for its shell part
   const [liveText, setLiveText] = useState('');
   // What the turn's answer cites: the latest search's sources so far (sourcesForItems' rule, a turn at a time).
   const [liveSources, setLiveSources] = useState<readonly Source[] | undefined>();
@@ -181,6 +182,7 @@ export function useTurn({
       setTurnStart(Date.now());
       setTurnOut({ tokens: 0, tools: 0 });
     }
+    busyNow.current = on;
     setBusyState(on);
   }
 
@@ -451,6 +453,7 @@ export function useTurn({
 
   return {
     busy,
+    isBusy: () => busyNow.current,
     setBusy,
     phase,
     setPhase,
