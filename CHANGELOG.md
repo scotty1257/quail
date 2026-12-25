@@ -736,6 +736,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/memory`, `quail memory list`, `/todos` and the file you export from Memory show your words as you saved them, with every `*`, `#`, `$` and line break.
 - Memory and Projects clear an old error when you try something else, and a screen reader hears a second "Nothing to undo."
 - While you compose a word with an input method, Enter and Escape no longer send a command, close a form or an edit, decline an approval, or stop quail reading aloud.
+- Changing the width of the app's terminal no longer removes output above a long command or leaves copies of the command behind.
+- Very long coloured output no longer keeps hundreds of megabytes in the app's terminal, and a new width no longer drops most of its scrollback.
+- Line-drawing characters still work after the terminal's width changes just as they reach the edge.
 
 ## [0.4.0] - 2026-12-11
 
