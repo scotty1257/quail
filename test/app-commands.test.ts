@@ -477,6 +477,32 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     }
   });
 
+  it('a command that is sent again waits for its hook under the line that was typed, not under its whole prompt', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
+    mkdirSync(commandsDir(), { recursive: true });
+    writeFileSync(join(commandsDir(), 'recipe.md'), 'Long house rules for $ARGUMENTS');
+    const gate = mkdtempSync(join(tmpdir(), 'quail-app-commands-gate-'));
+    const a = await app();
+    try {
+      fake.responder = () => ({ content: 'Answered.' });
+      await a.type('/recipe crepes');
+      await until(() => a.plain().includes('Answered.'), 'the first answer');
+      await until(() => a.plain().includes('Ask quail to build'), 'its end');
+      a.session.settings.hooks.push({ event: 'UserPromptSubmit', command: `cd '${gate}'; ${WAIT_FOR_GO}` });
+      await a.type('/retry');
+      await until(() => a.plain().includes('running your hooks'), 'the retry to wait on screen');
+      expect(a.plain()).toContain('running your hooks: /recipe crepes');
+      expect(a.plain()).not.toContain('Long house rules');
+      writeFileSync(join(gate, 'go'), '');
+      await until(() => fake.requests.length === 2, 'it to be sent');
+      expect(userTexts(1)).toEqual(['Long house rules for crepes']);
+    } finally {
+      writeFileSync(join(gate, 'go'), '');
+      a.stop();
+      vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
+    }
+  });
+
   it('a slow command ready just as a turn ends does not run beside the message that waited', async () => {
     vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
     mkdirSync(commandsDir(), { recursive: true });

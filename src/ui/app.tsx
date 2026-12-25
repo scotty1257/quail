@@ -512,7 +512,9 @@ export function App({
     const { label, typedLine, unread, pins } = o;
     const readying: Readying = { waitsFor: undefined, stop: new AbortController(), again: true };
     const { signal } = readying.stop;
-    const place: Followup = { text: v, readying };
+    // A command waits under the line that was typed for it. An edited one is the owner's text and stands for itself.
+    const display = shownInstead({ label, typedLine, ownWords: o.own ? v : undefined });
+    const place: Followup = { text: v, display, readying };
     queue.current.push(place);
     const waitFor = <T,>(waitsFor: Readying['waitsFor'], work: () => Promise<T>) => {
       readying.waitsFor = waitsFor;
