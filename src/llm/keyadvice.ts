@@ -1,5 +1,6 @@
 import { connectAdvice } from '../advice';
 import { isLocalHost } from '../util/http';
+import { nameInOneLine } from '../util/text';
 import { keyVariable, providerNamed } from './providers';
 
 /**
@@ -10,13 +11,14 @@ import { keyVariable, providerNamed } from './providers';
  */
 export function keyAdvice(provider: string): string {
   const p = providerNamed(provider);
-  if (!p) return `No provider is called ${provider}.`;
+  const name = nameInOneLine(provider);
+  if (!p) return `No provider is called ${name}.`;
   if (!p.apiKeyEnv && (p.kind === 'llama-server' || isLocalHost(p.baseUrl)))
-    return `${provider} needs no key: it is a model server of your own.`;
+    return `${name} needs no key: it is a model server of your own.`;
   if (!process.env.FLY_APP_NAME)
-    return `Set the ${provider} key on the computer that runs quail web: quail setup ${provider}. Your next message uses it.`;
+    return `Set the ${name} key on the computer that runs quail web: quail setup ${name}. Your next message uses it.`;
   if (keyVariable(p)) return `${connectAdvice(provider, 'web')}, which restarts Quail.`;
   return p.apiKeyEnv
-    ? `In the server's config.toml, apiKeyEnv under [providers.${provider}] doesn't look like a variable's name (such as MY_API_KEY), so it isn't shown here. If it is the key itself, put the name of a variable there. Then set that variable with fly secrets set.`
-    : `The ${provider} key has no variable yet. In the server's config.toml, add apiKeyEnv under [providers.${provider}], then set that variable with fly secrets set.`;
+    ? `In the server's config.toml, apiKeyEnv under [providers.${name}] doesn't look like a variable's name (such as MY_API_KEY), so it isn't shown here. If it is the key itself, put the name of a variable there. Then set that variable with fly secrets set.`
+    : `The ${name} key has no variable yet. In the server's config.toml, add apiKeyEnv under [providers.${name}], then set that variable with fly secrets set.`;
 }

@@ -6,6 +6,7 @@ import { startingLevel, thinkOf } from '../../llm/thinklevels';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
 import { isLocalHost } from '../../util/http';
+import { nameInOneLine } from '../../util/text';
 import { within } from '../../util/within';
 import { listModelChoices, type OfferedModels, offeredModels, PICKER_CATALOGUE_MAX_AGE_MS } from '../modellist';
 import { type ModelChoice, modelHint } from '../models';
@@ -59,17 +60,16 @@ function sayMoved(host: CommandContext['host'], model: string, { here = '', more
   egress.fromElsewhere = false; // the owner chose who gets the conversation, with what another window read in it
   const routed = routeModel(config, model);
   const r = remoteModel(routed);
+  const name = nameInOneLine(model);
   if (r && missingKey(r)) {
-    host.notice(
-      `Model → ${model}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`,
-      'warn',
-    );
+    const provider = nameInOneLine(r.provider);
+    host.notice(`Model → ${name}, but ${provider} isn't connected yet — /connect ${provider} to add your key`, 'warn');
     return;
   }
   let to: string | undefined;
   if (isOllamaCloud(routed)) to = "Ollama's cloud";
-  else if (!isLocalHost(r?.baseUrl ?? config.host)) to = r ? 'the provider' : `Ollama at ${config.host}`;
-  host.notice(`Model → ${model}${to ? ` (hosted: your messages go to ${to})` : here}${more}`, 'ok');
+  else if (!isLocalHost(r?.baseUrl ?? config.host)) to = r ? 'the provider' : `Ollama at ${nameInOneLine(config.host)}`;
+  host.notice(`Model → ${name}${to ? ` (hosted: your messages go to ${to})` : here}${more}`, 'ok');
 }
 
 /** How long a typed name waits for the model list before it goes through unchecked, as the engine's open check does. */

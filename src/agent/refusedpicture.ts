@@ -2,6 +2,7 @@ import type { Message } from 'ollama';
 import { INTERRUPTED, replyShown } from '../interaction/strip';
 import { BackendError, contextOverflow } from '../llm/backend';
 import { isHosted } from '../llm/providers';
+import { nameInOneLine } from '../util/text';
 import type { StoredMessage } from './request';
 
 /*
@@ -244,12 +245,13 @@ export function leftOutNotice(
   const left = after.filter((m, i) => m.picturesLeftOut && m !== before[i]);
   if (left.some((m) => m.picturesLeftOut?.kept)) return keptNotice(to);
   if (!left.length) return undefined;
-  return `${to.model} can't see images, so the pictures sent earlier in this conversation are left out of what it reads.`;
+  return `${nameInOneLine(to.model)} can't see images, so the pictures sent earlier in this conversation are left out of what it reads.`;
 }
 
 /** Why a tool's pictures stay here: the model is hosted or may run elsewhere, or its server can't say if it sees. */
 function keptNotice({ model, here }: PictureReader): string {
-  const unsure = here ? `whether ${model} can see images` : `that ${model} runs on this computer`;
-  const why = isHosted(model) ? `${model} is a hosted model` : `quail can't tell ${unsure}`;
+  const name = nameInOneLine(model);
+  const unsure = here ? `whether ${name} can see images` : `that ${name} runs on this computer`;
+  const why = isHosted(model) ? `${name} is a hosted model` : `quail can't tell ${unsure}`;
   return `${why}, so the pictures that tools took in this conversation, such as screenshots, are not sent to it. To show it one, attach the picture to a message.`;
 }

@@ -101,6 +101,10 @@ describe('/connect in a conversation on quail web', () => {
     };
   };
 
+  it('names a provider on one line, as it was typed', () => {
+    expect(keyAdvice('no\nsuch\u202eone')).toBe('No provider is called no\\nsuch\\u202eone.');
+  });
+
   it('answers with the server’s own step', async () => {
     expect(await run({ keyAdvice })).toEqual({ notices: [keyAdvice('groq')], opens: [] });
   });
