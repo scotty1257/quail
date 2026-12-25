@@ -16,7 +16,7 @@ import { runShell } from '../settings';
 import { planWindow } from '../tools/plan';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
 import { countOf } from '../util/count';
-import { displayText, shownOutput } from '../util/text';
+import { displayText, lastLine, shownOutput } from '../util/text';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
@@ -78,16 +78,6 @@ export function toolRisk(tools: Session['tools'], name: string, finished: boolea
   const builtin = builtinTool(name);
   if (!tool && typeof builtin?.risk === 'string' && builtin.risk === 'network') return 'network';
   return finished && !traitsOf(tool ?? builtin).runsCommand ? 'safe' : 'exec';
-}
-
-/** The last non-empty line of a command's output so far, without colour codes: its live progress line. */
-export function lastLine(tail: string): string | undefined {
-  return tail
-    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
-    .split(/[\r\n]+/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .at(-1);
 }
 
 /** The spinner's label: what the phase is, or the turn's verb while the server reads the prompt. */

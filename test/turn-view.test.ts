@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
 import { traitsFor } from '../src/tools/registry';
-import { busyDetail, clock, lastLine, noticeTone, spinnerLabel, thinkingTail, toolRisk } from '../src/ui/turn';
+import { busyDetail, clock, noticeTone, spinnerLabel, thinkingTail, toolRisk } from '../src/ui/turn';
+import { lastLine } from '../src/util/text';
 // The built-in tools register their traits as their modules load; these tests name them only.
 import '../src/modes';
 

@@ -167,6 +167,18 @@ export function displayText(s: string): string {
 }
 
 /**
+ * The last line that isn't empty in a command's output so far: what is shown of it while it runs. Taking only the colours
+ * out would not do, as what stands on both sides of one can be a sequence together.
+ */
+export function lastLine(output: string): string | undefined {
+  return output
+    .split(/[\r\n]+/)
+    .map((line) => displayText(line).trim())
+    .filter(Boolean)
+    .at(-1);
+}
+
+/**
  * Every control character, line breaks and the 8-bit ones (U+0085, U+009B) among them, the line and paragraph
  * separators, and every character that nobody sees or that turns the reading direction round. Variation selectors are
  * among them: a run of those after one letter can carry a whole sentence. JSON.stringify leaves most as they are.

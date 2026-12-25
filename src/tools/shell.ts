@@ -9,7 +9,7 @@ import {
   spawnSandboxed,
 } from '../sandbox';
 import { countOf } from '../util/count';
-import { shownOutput, tailText } from '../util/text';
+import { lastLine, shownOutput, tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
 import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
@@ -362,14 +362,7 @@ export const runCommandTool = defineTool({
         // Show the latest output line while it runs (at most a few times a second).
         const now = Date.now();
         if (ctx.progress && now - lastProgress > 200) {
-          // eslint-disable-next-line no-control-regex
-          const line = out
-            .slice(-2000)
-            .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
-            .split(/[\r\n]+/)
-            .map((l) => l.trim())
-            .filter(Boolean)
-            .at(-1);
+          const line = lastLine(out.slice(-2000));
           if (line) {
             lastProgress = now;
             ctx.progress(line.slice(0, 200));
