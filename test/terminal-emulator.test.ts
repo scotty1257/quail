@@ -1493,6 +1493,8 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     zsh: "(line, was) => up(line, was) + '\\r\\r\\x1b[0m\\x1b[27m\\x1b[24m\\x1b[J' + line",
     'zsh, below another line of its prompt,':
       "(line, was) => up(line, was) + '\\r\\r\\x1b[A\\x1b[0m\\x1b[27m\\x1b[24m\\x1b[Jout 39\\r\\n' + line",
+    'zsh, setting the cursor and the keys first,':
+      "(line, was) => '\\x1b[6 q\\x1b[<u\\x1b[>5u' + up(line, was) + '\\r\\r\\x1b[J' + line",
     bash: "(line, was, cols) => '\\r\\x1b[K' + up(line, was) + line.replace(new RegExp('(?<=^(?:.{' + cols + '})+)(.)', 'g'), '$1\\r$1')",
     'a shell that first goes to the end of the line':
       "(line, was, cols) => '\\n'.repeat(rows(line, was)) + '\\r\\x1b[K' + up(line, was) + line + home(line, cols)",
@@ -1531,6 +1533,26 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     },
     60_000,
   );
+
+  it('keeps a line that takes more rows at a new width when only a line break follows, and a title that comes in two halves', async () => {
+    const got = await inTerminal(`
+      ${richPage(RICH['a link a line'])}
+      const question = 'Enter the passphrase for the key /Users/someone/.ssh/id_ed25519: ';
+      const seen = [];
+      for (const start of ['', link('x', 'rich') + '\\r\\n']) for (const above of [3, 60]) {
+        emu.write('\\x1b[2J\\x1b[3J\\x1b[H' + start);
+        toCols(80);
+        emu.write('above\\r\\n'.repeat(above) + question);
+        toCols(48);
+        emu.write('\\r\\nthanks\\r\\n$ \\x1b]0;a ti');
+        toCols(80);
+        emu.write('tle\\x07ls');
+        seen.push(emu.text().screen.filter(Boolean).slice(-3));
+      }
+      return { seen, right: [question.trim(), 'thanks', '$ ls'] };
+    `);
+    expect(got.seen).toEqual(Array(4).fill(got.right));
+  }, 60_000);
 
   it('leaves the cursor on its character at a new width', async () => {
     const got = await inTerminal(`
@@ -1694,12 +1716,14 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     const got = await inTerminal(`
       ${log(120_000)}
       const { emu: still, box: stillAt } = await another();
-      const { cols } = still.fit();
+      const { cols, rows: height } = still.fit();
       const full = '$ ' + 'x'.repeat(cols - 2);
       const screens = {
         'a full row, with the cursor waiting at its end': full,
         'a full row, with the cursor in the empty one it goes on in': full + ' \\r\\x1b[K',
         'a wide character that did not fit, erased': 'x'.repeat(cols - 1) + '漢\\r\\x1b[K',
+        'the rest of a line that started above, and empty rows below': 'x'.repeat(cols + 9) + '\\r\\nrow'.repeat(height - 1) + '\\x1b[2A\\x1b[J',
+        'the same, with wide characters that left a cell empty': 'x'.repeat(1 + (cols % 2)) + '漢'.repeat(Math.floor(cols / 2) + 4) + '\\r\\nrow'.repeat(height - 1) + '\\x1b[2A\\x1b[J',
         'rows coloured to their end': '\\x1b[44mblue\\x1b[K\\x1b[0m\\r\\n\\x1b[41m\\x1b[K\\x1b[0m\\r\\nplain',
       };
       const seen = {};
@@ -1722,6 +1746,8 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       'a full row, with the cursor waiting at its end': same,
       'a full row, with the cursor in the empty one it goes on in': same,
       'a wide character that did not fit, erased': same,
+      'the rest of a line that started above, and empty rows below': same,
+      'the same, with wide characters that left a cell empty': same,
       'rows coloured to their end': same,
     });
   }, 60_000);

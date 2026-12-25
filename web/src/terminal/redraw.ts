@@ -13,6 +13,12 @@ interface Place {
   row: number;
 }
 
+/** Where a row of the program's is on the screen now: its first character, and the end of the line it is in. */
+interface Rows {
+  first: number;
+  last: number;
+}
+
 export interface Redraw {
   /** Does `change`, which gives the grid a new size: the program goes on in the rows of before. */
   resized(change: () => void): void;
@@ -28,6 +34,8 @@ const STEP = new RegExp(
     /\x1b\[[\d;:]*[CDJKm]/,
     // Bracketed pastes, the arrows' codes, the cursor's look, a frame drawn at once.
     /\x1b\[\?(?:1|12|25|2004|2026)[hl]/,
+    // The cursor's shape, and how keys are sent (kitty's way).
+    /\x1b\[\d* q|\x1b\[[<>=][\d;]*u/,
     /\x1b[=>]/,
     // A title, or a mark for the prompt.
     /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/,
@@ -43,15 +51,15 @@ type RowsGrid = Grid & { getCursor(): { y: number } };
 export function followRedraw(grid: RowsGrid): Redraw {
   /** The rows the program knows, from the top of the screen, and the cursor's, while it hasn't written since. */
   let known: { places: Place[]; cols: number; cursor: number } | undefined;
-  /** Where the first character of each is now, if it is on the screen. */
-  let now: (number | undefined)[] = [];
+  /** Where each of them is now, if it is on the screen. */
+  let now: (Rows | undefined)[] = [];
   /** The cursor's row as the program counts, and on the screen. */
   let counted = 0;
   let row = 0;
 
   /** Sends the cursor to the row the program means, or undefined when that isn't one it knows. */
   const move = (by: number, down = '\x1b[B'): string | undefined => {
-    const to = now[counted + by];
+    const to = now[counted + by]?.first;
     if (to === undefined) return undefined;
     const code = to < row ? `\x1b[${row - to}A` : down.repeat(to - row);
     counted += by;
@@ -80,14 +88,18 @@ export function followRedraw(grid: RowsGrid): Redraw {
         let code = step?.[0];
         if (up) code = move(-rows);
         if (down) code = move(rows);
-        // At the last row this one scrolls.
+        // At the last row of the screen this one scrolls.
         if (lineFeed) code = move(1, '\n');
         // The left edge of a row that is two rows now is that of the first.
         if (toLeft) code = `${move(0) ?? ''}\r`;
         if (step && code !== undefined) {
           followed += code;
           start = STEP.lastIndex;
-        } else known = undefined;
+        } else {
+          known = undefined;
+          // The program knows no row below this one, so the line feed has to come after all that its line takes now.
+          if (lineFeed) followed += '\x1b[B'.repeat((now[counted]?.last ?? row) - row);
+        }
       }
       return followed + output.slice(start);
     },
@@ -105,12 +117,13 @@ function placesOn(grid: RowsGrid): Place[] {
   return places.map(({ line, row }) => ({ line: line - cursors, row }));
 }
 
-function rowsNow(before: { places: Place[]; cols: number }, grid: RowsGrid): (number | undefined)[] {
+function rowsNow(before: { places: Place[]; cols: number }, grid: RowsGrid): (Rows | undefined)[] {
   const lines = placesOn(grid).map(({ line }) => line);
   return before.places.map(({ line, row }) => {
-    const first = lines.indexOf(line);
+    const start = lines.indexOf(line);
     // A line above the cursor's that isn't there went off the top.
-    if (first < 0) return line < 0 ? 0 : undefined;
-    return Math.min(first + Math.floor((row * before.cols) / grid.cols), lines.lastIndexOf(line));
+    if (start < 0) return line < 0 ? { first: 0, last: 0 } : undefined;
+    const last = lines.lastIndexOf(line);
+    return { first: Math.min(start + Math.floor((row * before.cols) / grid.cols), last), last };
   });
 }

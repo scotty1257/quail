@@ -213,7 +213,7 @@ function ownGrid(makeLibrary: () => Library, clusters: Clusters, colors: Termina
       redraw.resized(() => {
         if (cols === core.grid.cols) core.grid.resize(cols, rows);
         else if (outgrown) rewrite({ cols, rows }, core.memory() > MOVED_AT.newWidth);
-        else reflow(core.grid, core.history, { cols, rows });
+        else reflow(core.grid, core.history, { cols, rows }, standIns.unfinished());
       });
     },
     // Both answer cells of their own each time, so changing them changes nothing the grid keeps.

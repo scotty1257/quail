@@ -296,7 +296,9 @@ function putScreen(grid: StyledGrid, history: History, screen: Screen, layout?: 
   /** The cursor's row, counted from one that stays the same when the screen moves up. */
   const row = () => history.added() + grid.getCursor().y;
   grid.write(screen.above);
-  const top = row();
+  // A screen can start in the middle of a line. The cursor is then still at the end of the row above, which is full or
+  // has a last cell that was too narrow for a wide character.
+  const top = row() + (grid.getCursor().x === grid.cols - 1 ? 1 : 0);
   grid.write(screen.before);
   const cursor = { x: grid.getCursor().x, row: row() };
   const cells = grid.getLine(grid.getCursor().y) ?? [];

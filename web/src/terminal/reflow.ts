@@ -7,13 +7,21 @@
 import { changedModes, endOf, isWaiting, moveTo, type StyledGrid, shellRows, styleSet, waitAfter } from './cells';
 import type { History } from './history';
 
-/** Gives the grid a new size. */
-export function reflow(grid: StyledGrid, history: History, size: { cols: number; rows: number }): void {
+/** Gives the grid a new size. `unfinished` is the escape code that the output ends in the middle of, if it does. */
+export function reflow(
+  grid: StyledGrid,
+  history: History,
+  size: { cols: number; rows: number },
+  unfinished: string,
+): void {
   // A full-screen program's rows don't wrap, and one that has changed where text goes counts its rows another way.
   const lost = !grid.isAlternateScreen() && changedModes(grid).length === 0;
   const line = lost ? cursorsLine(grid, history) : undefined;
   grid.resize(size.cols, size.rows);
-  if (line) placeCursor(grid, line);
+  if (!line) return;
+  placeCursor(grid, line);
+  // The codes that sent the cursor there have ended it.
+  if (unfinished) grid.write(unfinished);
 }
 
 /** The line that the cursor is in: how wide its characters are, and how many of them come before the cursor. */
