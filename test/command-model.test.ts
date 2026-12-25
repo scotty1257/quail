@@ -221,6 +221,21 @@ describe('a command that names a hosted model once the conversation has read a s
     expect(readyOn(s, { model }).model).toBe('small');
   });
 
+  it('its message is held to the rules that the session just brought back', () => {
+    const older = { rules: 'older' };
+    const back = { rules: 'back' };
+    const s = {
+      settings: older,
+      retrySettings() {
+        this.settings = back;
+      },
+      sendsOutTo: () => undefined,
+    };
+    const ready = readyOn(s as never, { model: 'big' });
+    ready.retrySettings();
+    expect(ready.settings).toBe(back);
+  });
+
   it('runs on it at the provider the conversation uses already, or when the owner allows it', async () => {
     const same = tainted('hosted/m2');
     const allowed = tainted('small', { permissions: { ...DEFAULTS.permissions, askNetworkAfterSecrets: false } });
