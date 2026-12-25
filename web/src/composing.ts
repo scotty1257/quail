@@ -283,6 +283,13 @@ const UNTOLD: Readonly<Record<string, string>> = {
   [QUEUED_LEFT]: 'Quail can’t tell whether a message in another conversation was taken out of its queue.',
 };
 
+/**
+ * What is said of a queued message taken back when the page can't tell whether it left the queue. It may be nowhere but
+ * in the page's own copy of the queue, so its words are said in full.
+ */
+const maybeTaken = (words: string, ofWhich = '') =>
+  `Quail can’t tell whether this message was taken out of the queue${ofWhich}: “${words}”. Look for it in the conversation before you write it again.`;
+
 /** What is said of the lines that a command kept in the box (nextSend), and where the owner is once New has gone. */
 const REST_HERE = 'A command goes on its own, so the rest is still here. Press Enter to send it.';
 const REST_ON_NEW = 'A command goes on its own, so the rest is still in the message box on New.';
@@ -554,11 +561,16 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     setText(text, { attached, returned });
   }
 
-  /** Says what went wrong where the owner is; `what` names what failed, for a page that shows something else. */
+  /** Says what went wrong where the owner is: `message` on this conversation's page, or `elsewhere` on another. */
+  function say(message: string, elsewhere: string) {
+    if (!disposed || !deps.unsent) onError(message);
+    else deps.unsent.fail(ctx.sessionId, message, elsewhere);
+  }
+
+  /** Says why a request failed; `what` names it, for a page that shows something else. */
   function complain(e: unknown, what: string) {
     const { message } = e as Error;
-    if (!disposed || !deps.unsent) return onError(message);
-    deps.unsent.fail(ctx.sessionId, message, saidElsewhere(deps.unsent, ctx.sessionId, e, what));
+    say(message, deps.unsent ? saidElsewhere(deps.unsent, ctx.sessionId, e, what) : message);
   }
 
   /** Says that files were not attached. The box that says it, this one or the one drawn since, holds a hasty Enter. */
@@ -780,10 +792,14 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     return fits;
   }
 
-  /** What a recall brought back, or undefined when nothing was queued or the request failed, and the page said why. */
-  async function recalled(params: { sessionId: string; index?: number; text?: string }) {
+  /**
+   * What a recall brought back, or undefined when nothing was queued or the request failed, and the page said why.
+   * `words` are the message's, when they are to come back here.
+   */
+  async function recalled(params: { sessionId: string; index?: number; text?: string }, words?: string) {
     const reply = await connection.request('queue.recall', params).catch((e) => {
-      complain(e, QUEUED_LEFT);
+      if (words && mayHaveArrived(e)) say(maybeTaken(words), maybeTaken(words, ' of another conversation'));
+      else complain(e, QUEUED_LEFT);
       return undefined;
     });
     const back = recalledFrom(reply);
@@ -868,7 +884,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async recall() {
       const { sessionId } = ctx;
       if (!sessionId || ctx.held) return;
-      const back = await recalled({ sessionId });
+      const back = await recalled({ sessionId }, ctx.queue.at(-1));
       if (!back) return;
       join({ text: back.text, attached: made(back.images, 0) });
     },
@@ -877,7 +893,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       const { sessionId } = ctx;
       const params = sessionId ? queuedRecall(sessionId, ctx.queue, index, ctx.queueIds) : undefined;
       if (!params || ctx.held) return;
-      const back = await recalled(params);
+      const back = await recalled(params, o.drop ? undefined : params.text);
       // The pressed row leaves the page, so the keyboard goes on in the box.
       view?.focus();
       if (!back || o.drop) return;

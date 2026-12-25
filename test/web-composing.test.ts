@@ -1026,6 +1026,51 @@ describe('a queued message', () => {
     expect(p.snap().text).toBe('');
   });
 
+  describe('taken back when the page can’t tell whether it left the queue', () => {
+    const untold = 'Quail can’t tell whether that went through. Look in the conversation before you do it again.';
+    const lost = () => {
+      throw new RequestError('offline', untold, true);
+    };
+    const named = (words: string) =>
+      `Quail can’t tell whether this message was taken out of the queue: “${words}”. Look for it in the conversation before you write it again.`;
+
+    it('is named by its words, as they may be nowhere else', async () => {
+      const p = composer({ answer: lost, ctx: { queue: ['first', 'fix the tests'] } });
+      await p.c.takeQueued(0);
+      await p.c.recall();
+      expect(p.errors).toEqual([named('first'), named('fix the tests')]);
+    });
+
+    it('is not when it was to go away anyway, or never left the queue', async () => {
+      const p = composer({ answer: lost, ctx: { queue: ['first'] } });
+      await p.c.takeQueued(0, { drop: true });
+      const q = composer({
+        answer: () => {
+          throw new RequestError('offline', 'The connection dropped.');
+        },
+        ctx: { queue: ['first'] },
+      });
+      await q.c.takeQueued(0);
+      expect([...p.errors, ...q.errors]).toEqual([untold, 'The connection dropped.']);
+    });
+
+    it('is named in the conversation the owner is in by then', async () => {
+      const said: string[] = [];
+      const engine = later();
+      const p = composer({ answer: engine.answer, ctx: { queue: ['first'] }, deps: { unsent: unsentStore } });
+      const taking = p.c.takeQueued(0);
+      p.disconnect();
+      p.c.dispose();
+      const leave = unsentStore.live('s2', { add: () => {}, error: (m) => said.push(m) });
+      engine.waiting[0].reject(new RequestError('offline', untold, true));
+      await taking;
+      leave();
+      expect(said).toEqual([
+        'Quail can’t tell whether this message was taken out of the queue of another conversation: “first”. Look for it in the conversation before you write it again.',
+      ]);
+    });
+  });
+
   it('joins what is already in the box rather than replacing it', async () => {
     const p = composer({ ctx: { queue: ['first'] }, answer: queueEngine(['first']) });
     p.c.type('a note');
