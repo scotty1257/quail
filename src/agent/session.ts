@@ -1026,12 +1026,7 @@ export class Session {
   /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
   private promptEstimate(model: string): number {
     const tokensOf = messageTokens(model, reasoningReplay(this.config, model));
-    return this.prefixTokens(model) + this.conversation.view.messages.reduce((a, m) => a + tokensOf(m), 0);
-  }
-
-  /** Estimated tokens of the frozen prefix, which every request on `model` starts with. */
-  private prefixTokens(model: string): number {
-    return estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), { model });
+    return this.prefixTokens(undefined, model) + this.conversation.view.messages.reduce((a, m) => a + tokensOf(m), 0);
   }
 
   /** Whether a tool's result can hold `text` uncut, with a tenth to spare for line numbers. */
@@ -1046,7 +1041,7 @@ export class Session {
    */
   private fitsAfterCompaction(text: string): boolean {
     const { trigger, target } = this.config.compaction;
-    const kept = Math.max(this.contextBudget * target, this.prefixTokens(this.model));
+    const kept = Math.max(this.contextBudget * target, this.prefixTokens());
     return estimateTokens(text, { model: this.model }) * 1.2 <= this.contextBudget * trigger - kept;
   }
 
@@ -1429,9 +1424,13 @@ export class Session {
     return this.needsApproval(judged, { action: 'info' }, 'safe').deny !== undefined;
   }
 
-  /** What the conversation, with `next` after it, says stands on each line of the file at real path `abs`. */
+  /**
+   * What the conversation, with `next` after it, says stands on each line of the file at real path `abs`, as this model
+   * gets it: a long message can have parts left out for its window.
+   */
   private knownLines(abs: string, next: StoredMessage[] = []): KnownLines {
-    return knownLines(abs, [...this.conversation.view.messages, ...next], this.cwd, this.callable());
+    const sent = this.conversation.view.messages.map((m) => asSent(m, this.model));
+    return knownLines(abs, [...sent, ...next], this.cwd, this.callable());
   }
 
   /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */

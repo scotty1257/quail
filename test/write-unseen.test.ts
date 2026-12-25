@@ -374,6 +374,27 @@ describe('write_file over a file that is there', () => {
     expect(after).toBe(lines(1, 35));
   });
 
+  it('does not count lines of an attached file that were left out for the model', async () => {
+    const attached = (text: string) => `rewrite it\n\n<file path="data.txt">\n${text}</file>`;
+    const cut = `${lines(1, 5)}[… left out …]\n${lines(31, 35)}`;
+    const setup = (s: Session) =>
+      s.conversation.apply({
+        kind: 'append',
+        messages: [
+          {
+            role: 'user',
+            kind: 'owner',
+            content: attached(lines(1, 35)),
+            sentTo: { small: { content: attached(cut) } },
+          },
+          { role: 'assistant', content: 'ok' },
+        ],
+      });
+    const { after, answers } = await turn(lines(1, 35), [reply(write('new\n'))], { setup });
+    expect(after).toBe(lines(1, 35));
+    expect(answers[0]).toContain('you have not been shown all of it');
+  });
+
   it('replaces a file the user attached, one it wrote itself, and an empty one', async () => {
     const prompt = (cwd: string) => expandMentions('rewrite @data.txt', cwd, { allow: [], deny: [], ask: [] }).text;
     expect((await turn(lines(1, 35), [reply(write('new\n'))], { prompt })).after).toBe('new\n');
