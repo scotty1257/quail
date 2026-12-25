@@ -125,7 +125,8 @@ export function parseShellLine(line: string): ShellLine {
   const aware = readLine(line, false);
   if (!aware.found.diverged) return shellLine(line, literal);
   const { commands, redirects, invocations } = literal.found;
-  const seen = new Set(redirects.map((r) => JSON.stringify(r)));
+  // One in a command's words can start in another folder in each reading, so it is no repeat.
+  const seen = new Set(redirects.filter(({ heldBy }) => heldBy === undefined).map((r) => JSON.stringify(r)));
   const later = <T extends { heldBy?: number }>(item: T): T =>
     item.heldBy === undefined ? item : { ...item, heldBy: item.heldBy + invocations };
   const both = shellLine(line, {

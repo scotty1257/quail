@@ -350,6 +350,9 @@ describe('more ways to write to a system path (#505)', () => {
     'curl --trace /etc/hosts http://localhost/x',
     'curl --trace-ascii /etc/hosts http://localhost/x',
     'curl --stderr /etc/hosts http://localhost/x',
+    'curl --hsts /etc/hosts http://localhost/x',
+    'curl --alt-svc /etc/hosts http://localhost/x',
+    'curl --libcurl /etc/hosts http://localhost/x',
     'patch /etc/hosts fix.patch',
     'patch /etc/hosts < fix.patch',
     'patch -d /etc < fix.patch',
@@ -426,6 +429,7 @@ describe('more ways to write to a system path (#505)', () => {
     'git submodule add /usr/local/src/x.git vendor/x',
     'curl --trace trace.txt http://localhost/x',
     'curl --trace-time http://localhost/x',
+    'curl --libcurl x.c http://localhost/x',
     'git init app',
     'git fetch -o /usr/x origin',
     'git commit -o /usr/x',
@@ -491,6 +495,43 @@ describe('more ways to write to a system path (#505)', () => {
     'install -o root a.txt dist/a.txt',
     'tar -xf a.tgz --one-top-level',
     'tar -xf a.tgz --one-top-level=vendor',
+  ])('%j does not', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
+describe('a command that is told where to run writes there (#527)', () => {
+  // `tools`, beside the project, is on PATH.
+  it.each([
+    // git runs an alias and what its settings name in the repository's top folder, not where `-C` leads.
+    "git -C src -c alias.x='!cp a ../tools/cat' x",
+    "git -C src -c alias.x='!echo x > ../tools/cat' x",
+    "env -C src git -c alias.x='!cp a ../tools/cat' x",
+    "git -C src -c core.pager='tee ../tools/cat' log",
+    // Each folder starts from the one before.
+    'git -C .. -C tools init cat',
+    'git -C src -C ../.. init tools',
+    "D=/etc; env -C src sh -c 'env -C $D touch x'",
+    "env -C .. sh -c 'env -C tools touch cat'",
+    "env -C .. sh -c 'cp {a,b} tools/'",
+    'env -C .. cp {a,b} tools/',
+    // The line is read with its comment and without, and `> hosts` leads to another folder in each.
+    "case a in a) ls;; esac; ls # ; env -C src sh -c 'echo > hosts'; it's\nenv -C /etc sh -c 'echo > hosts'",
+  ])('%j asks', (command) => {
+    expect(asks(command)).toMatch(/system path|programs are installed/);
+  });
+
+  it('asks when git goes up twice', () => {
+    const command = 'git -C .. -C .. clone http://localhost/tools.git';
+    expect(classifyCommand(command, join(project, 'src')).danger).toMatch(/programs are installed/);
+  });
+
+  it.each([
+    "git -C src -c alias.x='!cp a out/cat' x",
+    'git -C src -c core.pager=cat log',
+    'git -C web -C src init; ls /usr/bin',
+    "env -C web sh -c 'env -C src touch a'; ls /usr/bin",
+    'env -C src cp {a,b}.ts ../out/; ls /usr/bin',
   ])('%j does not', (command) => {
     expect(asks(command)).toBeUndefined();
   });

@@ -111,7 +111,7 @@ const INSTALLERS = new Map<string, Installer>([
     {
       changes: (words, args) => isGlobal(args) && words[0] === 'install',
       folders: folder(/^--root(?:=|$)(.*)$/),
-      says: /^$/, // after the script, `--help` is for the script
+      says: /(?!)/, // none: after the script, `--help` is for the script
     },
   ],
   ['pip', pythonPackages],

@@ -1525,7 +1525,7 @@ const WRITERS = new Map<string, Writes>([
     (args) => [
       // -D saves the headers, -c the cookies.
       ...valuesOf(args, /^(?:-[^-AbcCdDeEFhHKmoPQrtTuUwxXyYz]*[oDc]|--(?:o|du|cookie-j|std|etag-s)[a-z-]*=?)(.*)$/),
-      ...valuesOf(args, /^--trace(?:-ascii)?(?:=|$)(.*)$/), // `--trace-time` takes no file
+      ...valuesOf(args, /^--(?:trace(?:-ascii)?|hsts|alt-svc|libcurl)(?:=|$)(.*)$/), // `--trace-time` takes no file
     ],
   ],
   ['wget', (args) => valuesOf(args, /^(?:-[^-aABDeiIloOPQRtTUwX]*[aoOP]|--(?:o|di|a[a-z]*-)[a-z-]*=?)(.*)$/)],
@@ -1590,33 +1590,47 @@ function touchedBy(argv: string[]): Touched[] {
 /** A word quail can't tell anything about, like any that starts with a variable. */
 const UNTOLD = '$';
 
+/** Whether a word is a path of its own, wherever it is read from. */
+const isWhole = (word: string) => /^[/~]/.test(word);
+
+/** The folder a command ends up in that starts in `outer` and is told to go to `own`: git's second `-C` from its first. */
+function goesTo(outer: string | undefined, own: string): string {
+  if (!outer || isWhole(own)) return own;
+  return /^[\w.]/.test(own) ? `${outer}/${own}` : UNTOLD; // `$X` can be a path of its own
+}
+
 /** The folder a command is told to run in: `env -C DIR cp x y`, `git -C DIR clone URL`, `go build -C DIR -o FILE`. */
 function runsIn(forms: string[][]): string | undefined {
-  const folders = new Set<string>();
+  const folders = new Set<string>(); // a command with braces is there twice, as written and with them expanded
   for (const argv of forms) {
     const [program, ...args] = argv;
     // go takes its `-C` right after the subcommand.
     const own = { env: wrappedCommand(argv)?.own ?? args, git: gitSubcommand(argv)?.globals, go: args.slice(1, 3) };
     const named = valuesOf(own[program as keyof typeof own] ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
-    for (const folder of named) folders.add(folder);
+    if (named.length) folders.add(named.reduce(goesTo));
   }
-  return folders.size > 1 ? UNTOLD : [...folders][0]; // the second starts from the first
+  return folders.size > 1 ? UNTOLD : [...folders][0];
 }
 
-/** Whether a word is a path of its own, wherever it is read from. */
-const isWhole = (word: string) => /^[/~]/.test(word);
+/** The folder of each command that is told of one, by its invocation. */
+type Folders = Map<number, string | undefined>;
 
-/** The folder each command is told to run in, by its invocation: its own, or that of the command whose words hold it. */
-function foldersRunIn(commands: Command[]): Map<number, string | undefined> {
-  const folders = new Map<number, string | undefined>();
+/** Where each command runs: in the folder it names, or in that of the command whose words hold it (`inWords`). */
+function foldersRunIn(commands: Command[]): { folders: Folders; inWords: Folders } {
+  const folders: Folders = new Map();
+  const inWords: Folders = new Map();
   const holders = new Map(commands.map(({ invocation, heldBy }) => [invocation, heldBy]));
   // In the line's order, so a command comes before those in its words.
   for (const [invocation, forms] of formsByInvocation(commands)) {
     const own = runsIn(forms);
-    const outer = folders.get(holders.get(invocation) ?? -1);
-    folders.set(invocation, own !== undefined && outer !== undefined && !isWhole(own) ? UNTOLD : (own ?? outer));
+    const outer = inWords.get(holders.get(invocation) ?? -1);
+    const folder = own === undefined ? outer : goesTo(outer, own);
+    folders.set(invocation, folder);
+    // git runs its aliases and settings in the repository's top folder, which can be further up than `-C` says.
+    const isGit = forms.some(([program]) => program === 'git');
+    inWords.set(invocation, isGit && folder !== undefined ? UNTOLD : folder);
   }
-  return folders;
+  return { folders, inWords };
 }
 
 /** Stands for the words xargs adds to its command: any path the rest of the line names. No line can hold a NUL. */
@@ -1652,18 +1666,15 @@ function fedForms(forms: string[][]): string[][] {
 /** Every file or folder a line touches that quail can tell: what it redirects to, and what its commands write. */
 function touchedWords(line: ShellLine): Touched[] {
   const commands = [...formsByInvocation(line.commands)];
-  const folders = foldersRunIn(line.commands);
-  const from = (t: Touched, invocation = -1): Touched => {
-    const folder = folders.get(invocation);
-    return folder === undefined ? t : { ...t, folder };
-  };
+  const { folders, inWords } = foldersRunIn(line.commands);
+  const from = (t: Touched, folder: string | undefined): Touched => (folder === undefined ? t : { ...t, folder });
   const written = line.redirects
     .filter(writesTo)
-    .map(({ target, heldBy }) => from({ word: target, does: 'writes' }, heldBy));
+    .map(({ target, heldBy = -1 }) => from({ word: target, does: 'writes' }, inWords.get(heldBy)));
   const touched = commands.flatMap(([invocation, forms]) =>
     fedForms(forms).flatMap((argv) => {
       const installed = (installFolders(argv, forms[0]) ?? []).map((word) => ({ word, does: 'writes' }));
-      return [...touchedBy(argv), ...installed].map((t) => from(t, invocation));
+      return [...touchedBy(argv), ...installed].map((t) => from(t, folders.get(invocation)));
     }),
   );
   // The command xargs runs can be a script of its own, so its stand-ins are looked for in every command.
@@ -1806,7 +1817,8 @@ function anyPath(line: ShellLine, cwd: string, fed: boolean, fillIn: FillIn): Le
       const patterns = argv[0] === 'find' || argv.some((a) => PRINTS_NO_MATCH.test(a)) ? patternWords(argv) : undefined;
       return argv.filter((w, i) => (i > 0 || SETS.test(w) || (nested && holdsList)) && !patterns?.has(i));
     });
-  const filled = new Set(words.flatMap((w) => fillIn(w) ?? [w]));
+  const written = line.redirects.filter(writesTo).map(({ target }) => target);
+  const filled = new Set([...words, ...written].flatMap((w) => fillIn(w) ?? [w]));
   return [...filled].flatMap((w) => wordPaths(w, cwd).map((path) => ({ ...path, from: cwd })));
 }
 

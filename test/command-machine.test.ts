@@ -134,6 +134,7 @@ describe('an install for the whole machine asks where nothing else stops it', ()
     'npm i -g typescript --simulate',
     'gem install nokogiri -- --help',
     'deno install -g jsr:@std/http --help',
+    "deno install -g jsr:@std/http ''",
     'yarn global add tsx --dry-run',
     // A folder named by a variable with nothing in it is no folder.
     'make install DESTDIR=$UNSET',
