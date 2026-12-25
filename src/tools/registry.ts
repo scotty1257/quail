@@ -99,6 +99,8 @@ export interface ToolContext {
 
 /** What was at the real path `abs` when a question about changing it opened: the diff the owner saw was made from it. */
 export interface AskedAbout {
+  /** The path the question named. By the time of the yes a link there can lead to another file than `abs`. */
+  named: string;
   abs: string;
   side: FileSide;
 }

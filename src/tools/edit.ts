@@ -128,16 +128,23 @@ export async function fileAskedAbout(cwd: string, path: string): Promise<AskedAb
   const abs = targetPath(cwd, path);
   // One that can't be read has no diff to show: whatever can be read there later is something else.
   const side = await readSide(abs, Number.POSITIVE_INFINITY).catch((): FileSide => ({ kind: 'other' }));
-  return { abs, side };
+  return { named: resolvePath(cwd, path), abs, side };
 }
 
-/** What was at `abs` when the owner was asked. Undefined when nobody was, or about another path (they changed it). */
-const sideAsked = (ctx: ToolContext, abs: string): FileSide | undefined =>
-  ctx.askedAbout?.abs === abs ? ctx.askedAbout.side : undefined;
+/**
+ * What was at `path`, now the real path `abs`, when the owner was asked. Undefined when nobody was, or about another
+ * path (they changed it). A path that leads to another file by now (a link that was replaced) has nothing in common
+ * with the one they were shown, so it is `other`, which no file is the same as.
+ */
+function sideAsked(ctx: ToolContext, path: string, abs: string): FileSide | undefined {
+  const asked = ctx.askedAbout;
+  if (asked?.abs === abs) return asked.side;
+  return asked?.named === resolvePath(ctx.cwd, path) ? { kind: 'other' } : undefined;
+}
 
 /** The file a preview is made from: the one the call is held to afterwards, when there is one. */
 async function loadShown(ctx: ToolContext, abs: string, path: string): Promise<Loaded> {
-  const asked = sideAsked(ctx, abs);
+  const asked = sideAsked(ctx, path, abs);
   if (asked?.kind === 'missing') return { state: 'missing' };
   return asked?.kind === 'file' ? decoded(asked.bytes, path) : load(abs, path);
 }
@@ -1487,7 +1494,7 @@ function editedLines(a: EditArgs & { path: string }, file: Loaded, made: MadeEdi
  * only the lines the edit itself takes out and puts in have to be the same.
  */
 function makesShownEdit(a: EditArgs & { path: string }, ctx: ToolContext, abs: string, file: Loaded): boolean {
-  const asked = sideAsked(ctx, abs);
+  const asked = sideAsked(ctx, a.path, abs);
   if (!asked || isSide(file, asked)) return true;
   const made = madeIn(ctx.conversation, abs);
   const shown = asked.kind === 'file' ? editedLines(a, decoded(asked.bytes, a.path), made) : undefined;
@@ -1757,7 +1764,7 @@ export const writeFileTool = defineTool({
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
-    const asked = sideAsked(ctx, abs);
+    const asked = sideAsked(ctx, a.path, abs);
     if (asked && !isSide(file, asked)) return changedWhileAsked(abs, a.path);
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     // The owner's yes to this write is not one to showing the file, which may have changed while they were asked.

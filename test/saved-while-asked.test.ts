@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalAnswer, Session } from '../src/agent/session';
@@ -102,6 +102,34 @@ describe('a file saved while the question about it is open', () => {
     const { told } = await turn([WRITE], save('mine\n'));
     expect(now()).toBe('mine\n');
     expect(told).toContain('Read it again');
+  });
+
+  it.each([
+    ['write_file', [READ, WRITE]],
+    ['edit_file', [EDIT]],
+  ])('%s counts a link that leads to another file by then', async (_, script) => {
+    const [first, second] = [join(project, 'first.txt'), join(project, 'second.txt')];
+    renameSync(file, first);
+    symlinkSync(first, file);
+    writeFileSync(second, 'two\nmine\n');
+    const { told, notices } = await turn(script, () => {
+      unlinkSync(file);
+      symlinkSync(second, file);
+    });
+    expect([readFileSync(first, 'utf8'), now()]).toEqual(['one\ntwo\nthree\n', 'two\nmine\n']);
+    expect(told).toContain('while the user was asked');
+    expect(notices).toContain('Nothing was written: a.txt changed while quail was asking you.');
+  });
+
+  it('counts a save that puts a file in the place of the link it was asked about', async () => {
+    const first = join(project, 'first.txt');
+    renameSync(file, first);
+    symlinkSync(first, file);
+    await turn([READ, WRITE], () => {
+      writeFileSync(join(project, 'new'), 'mine\n');
+      renameSync(join(project, 'new'), file);
+    });
+    expect([readFileSync(first, 'utf8'), now()]).toEqual(['one\ntwo\nthree\n', 'mine\n']);
   });
 
   it('a file saved again with the same bytes is no change', async () => {
