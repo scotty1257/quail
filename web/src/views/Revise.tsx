@@ -381,7 +381,8 @@ export function useRevisions({
   };
   const discardKept = (edit: KeptEdit) => {
     dropEdit(sessionId, edit);
-    takeOver(messageBox);
+    // The button pressed still has the focus: it goes with the next draw.
+    takeOver(messageBox, document.activeElement ?? undefined);
   };
 
   /**

@@ -457,6 +457,19 @@ describe('Edit through the composer', () => {
       await p.close();
     });
 
+    it('hand the keyboard to the message box when their Discard button goes', async () => {
+      const p = await refused();
+      const [button, area] = [win.document.createElement('button'), win.document.createElement('textarea')];
+      area.className = 'composer-text';
+      win.document.body.append(button, area);
+      button.focus();
+      await p.discard();
+      expect(win.document.activeElement).toBe(area);
+      button.remove();
+      area.remove();
+      await p.close();
+    });
+
     it('are the ones whose button was pressed, when two are kept for one message', async () => {
       const p = await refused();
       await p.show([user('Another', 2)]);
