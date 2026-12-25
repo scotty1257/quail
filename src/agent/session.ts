@@ -1741,8 +1741,8 @@ export class Session {
 
   /**
    * Gives back the words that were left out of requests for another model's window (shortenToFit), if this model has
-   * room for them. If not, they stay out for this one too: making room for all of it would take whole turns out of the
-   * conversation. As with pictures, sent bytes change only after a switch.
+   * room for them before compaction starts. If not, they stay out for this one too: making room for all of it would
+   * take whole turns out of the conversation. As with pictures, sent bytes change only after a switch.
    */
   private giveBackLeftOutText() {
     const { messages } = this.conversation.view;
@@ -1752,7 +1752,7 @@ export class Session {
     const sizeOf = this.messageSizer(0);
     const size = (ms: readonly StoredMessage[]) => ms.reduce((a, m) => a + sizeOf(m), 0);
     const added = size(whole) - size(messages);
-    if (this.promptTokens() + added > this.numCtx - this.replyRoom(this.numCtx)) {
+    if (this.promptTokens() + added > this.contextBudget * this.config.compaction.trigger) {
       const kept = messages.map((m) => (m.sent ? { ...m, sent: { ...m.sent, model } } : m));
       this.conversation.apply({ kind: 'rewrite', map: () => kept });
       return;
