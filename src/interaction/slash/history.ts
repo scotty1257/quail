@@ -14,6 +14,7 @@ import { type Checkpoint, FilesChanged, RestoreError, rewindReport } from '../..
 import type { Conflict } from '../../git/fileside';
 import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
+import { inOneLine } from '../../util/text';
 import { type Changes, readChanges } from '../changes';
 import { conflictEffects, conflictPatch } from '../conflictpatch';
 import { caughtUp, cutConversation, reviseConversation } from '../revise';
@@ -43,19 +44,22 @@ export async function cmdCompact(ctx: CommandContext) {
   });
 }
 
+/** A file's path among quail's own words: a project chose its name, which may not start a line of its own. */
+const shownPath = (path: string): string => inOneLine(tildify(path));
+
 export async function cmdUndo(ctx: CommandContext) {
   const { notice } = ctx.host;
   const { history } = ctx.host.session();
   try {
     const r = await history.undo();
     if (!r) notice('Nothing to undo', 'info');
-    else if ('asking' in r) notice(`/undo is still asking about ${tildify(r.asking)}. Answer that first.`, 'warn');
+    else if ('asking' in r) notice(`/undo is still asking about ${shownPath(r.asking)}. Answer that first.`, 'warn');
     else if (r.ok) undone(ctx, r.path);
     else if (r.conflict) {
       const { conflict } = r;
       // However the question ended: one nobody answered is asked again by the next /undo.
       await askUndoOverwrite(ctx, conflict).finally(() => history.keepForUndo(conflict));
-    } else notice(`Didn't undo ${tildify(r.path)}: ${r.reason}`, 'warn');
+    } else notice(`Didn't undo ${shownPath(r.path)}: ${r.reason}`, 'warn');
   } catch (e) {
     notice(`Undo failed: ${(e as Error).message}`, 'error');
   }
@@ -63,7 +67,7 @@ export async function cmdUndo(ctx: CommandContext) {
 
 /** Report a revert (the file history has settled that one path, so a later /rewind needn't ask about it). */
 function undone(ctx: CommandContext, path: string) {
-  ctx.host.notice(`Reverted last change to ${tildify(path)}`, 'ok');
+  ctx.host.notice(`Reverted last change to ${shownPath(path)}`, 'ok');
 }
 
 /** The file changed after quail's edit: show what undoing would lose, and undo only if the user says overwrite. */
@@ -72,7 +76,7 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   const s = host.session();
   const notice = host.notice;
   const shown = relative(s.cwd, conflict.path);
-  const path = shown.startsWith('..') || isAbsolute(shown) ? tildify(conflict.path) : shown;
+  const path = shown.startsWith('..') || isAbsolute(shown) ? shownPath(conflict.path) : inOneLine(shown);
   // Comparing the file took a moment. The change stays the next one to undo (cmdUndo).
   if (!stillIdle(ctx)) return;
   const stillSame = sameConversation(ctx);

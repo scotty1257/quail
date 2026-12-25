@@ -15,6 +15,7 @@ import {
   truncate,
   unreadableArguments,
 } from '../tools/registry';
+import { inOneLine } from '../util/text';
 import type { Approval } from './approval';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
@@ -231,7 +232,7 @@ export function toolAsked(call: ToolCall, byName: Map<string, ToolDef>): string 
 export function repeatedCall(name: string, unseen = false): Refusal {
   return {
     history: unseen ? REPEATED_UNSEEN : REPEATED,
-    shown: { notice: `Stopped a repeated ${name} call`, summary: 'the same call again and again' },
+    shown: { notice: `Stopped a repeated ${inOneLine(name)} call`, summary: 'the same call again and again' },
     refused: 'repeated',
     strike: 'kept repeating the same call',
     escalate: true,
@@ -307,7 +308,7 @@ export function admitCall(
           ...(error ? [readTheError(error, canRead)] : []),
         ].join(' '),
         shown: {
-          notice: `Stopped a ${name} call that kept giving the same output`,
+          notice: `Stopped a ${inOneLine(name)} call that kept giving the same output`,
           summary: 'the same output again and again',
         },
         refused: 'repeated',

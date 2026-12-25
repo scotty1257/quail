@@ -9,7 +9,7 @@ import { DEFAULTS } from '../src/config';
 import { setLinks } from '../src/links';
 import { saveProfile } from '../src/models/profile';
 import { Shutdown } from '../src/shutdown';
-import { Banner, MemoryReview, ToolLine } from '../src/ui/components';
+import { Banner, MemoryReview, Select, ToolLine } from '../src/ui/components';
 import { renderConflicts } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
 import { renderDiff } from '../src/ui/diffview';
@@ -89,6 +89,16 @@ describe('in the app', () => {
       onChoose: () => {},
     };
     expect(acts(drawn(createElement(ConflictDialog, { prompt, onChoose: () => {}, width: 150 })))).toEqual([]);
+  });
+
+  it('a list to pick from, each row on the lines it has', () => {
+    const name = `a\n❯ 1. b${HOSTILE}`;
+    const list = { title: name, items: [{ label: name, hint: name, detail: name, value: 'a' }], onSelect: () => {} };
+    const shown = drawn(createElement(Select<string>, { ...list, onCancel: () => {} }));
+    expect(acts(shown)).toEqual([]);
+    const rows = words(shown).split('\n');
+    expect(rows.filter((row) => row.includes('a ❯ 1. bone two three'))).toHaveLength(3);
+    expect(rows.filter((row) => /^┃ ❯/.test(row))).toHaveLength(1);
   });
 
   it('a step of the plan', () => {

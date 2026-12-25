@@ -885,7 +885,7 @@ export function Select<T>({
   return (
     <Panel bar={theme.accent} paddingY={fit.spaced ? 1 : 0}>
       <Text bold color={theme.cream} wrap="truncate-end">
-        {detab(title)}
+        {displayText(title)}
       </Text>
       {filter ? (
         <Text wrap="truncate-end">
@@ -904,13 +904,13 @@ export function Select<T>({
             <Text wrap="truncate-end">
               <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
               <Text color={theme.faint}>{prefix}</Text>
-              <Text color={sel ? theme.cream : theme.text}>{detab(it.label)}</Text>
-              {it.hint ? <Text color={theme.faint}> {detab(it.hint)}</Text> : null}
+              <Text color={sel ? theme.cream : theme.text}>{displayText(it.label)}</Text>
+              {it.hint ? <Text color={theme.faint}> {displayText(it.hint)}</Text> : null}
             </Text>
             {it.detail ? (
               <Text color={theme.faint} wrap="truncate-end">
                 {' '.repeat(2 + prefix.length)}
-                {detab(it.detail)}
+                {displayText(it.detail)}
               </Text>
             ) : null}
           </Box>

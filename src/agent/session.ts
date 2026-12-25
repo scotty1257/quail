@@ -86,7 +86,7 @@ import {
 import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
-import { normalizeText } from '../util/text';
+import { inOneLine, normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { untilStopped, within } from '../util/within';
 import { type Approval, approvalFor } from './approval';
@@ -2655,7 +2655,7 @@ export class Session {
     // Nothing else says that the call didn't run: the model would wait for a result, and the owner see only markup.
     if (state.thoughtOf.length) {
       const tool = state.thoughtOf[0].function.name;
-      const notRun = `Not run: the ${tool} call in this reply may only be part of its reasoning`;
+      const notRun = `Not run: the ${inOneLine(tool)} call in this reply may only be part of its reasoning`;
       if (state.toldThoughtOf) yield { type: 'notice', text: notRun, tone: 'info' };
       else {
         state.toldThoughtOf = true;

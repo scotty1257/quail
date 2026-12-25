@@ -105,6 +105,26 @@ describe('/undo with a conflict', () => {
     await promptOf(host).onChoose('overwrite');
     expect(readFileSync(file, 'utf8')).toBe('one\n');
   });
+
+  it('keeps a file’s name on one line, in the question, the diff and the notice', async () => {
+    const proj = tempDir('proj');
+    const [path, shown] = ['a\n✓ b.txt', 'a\\n✓ b.txt'];
+    writeFileSync(join(proj, path), 'one\n');
+    const edit = (from: string, to: string) =>
+      editFileTool.run({ path, old_string: from, new_string: to } as never, toolCtx(proj) as never);
+    await edit('one', 'two');
+    writeFileSync(join(proj, path), 'mine\n');
+    const host = fakeHost(proj);
+    await runSlash('/undo', host);
+    expect(promptOf(host).title).toContain(`${shown} changed after`);
+    expect(promptOf(host).preview).not.toContain('✓ b.txt\n---');
+    expect(promptOf(host).preview).toContain(shown);
+    await promptOf(host).onChoose('cancel');
+    expect(host.notice).toHaveBeenLastCalledWith(expect.stringContaining(`Left ${shown} as it is.`), 'info');
+    await edit('mine', 'yours');
+    await runSlash('/undo', host);
+    expect(host.notice).toHaveBeenLastCalledWith(expect.stringContaining(shown), 'ok');
+  });
 });
 
 describe('/rewind with a conflict', () => {

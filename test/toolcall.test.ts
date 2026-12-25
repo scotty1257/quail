@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/events';
 import type { ToolOutcome } from '../src/agent/failures';
 import { RepeatedCalls } from '../src/agent/repeats';
-import { admitCall, approvedPathFor, CallAnswer, editedCall, runWithProgress } from '../src/agent/toolcall';
+import {
+  admitCall,
+  approvedPathFor,
+  CallAnswer,
+  editedCall,
+  repeatedCall,
+  runWithProgress,
+} from '../src/agent/toolcall';
 import { acceptedAnswers } from '../src/interaction/approvals';
 import type { McpClient } from '../src/mcp/client';
 import { mcpToolDefs } from '../src/mcp/tools';
@@ -243,4 +250,8 @@ describe('approvedPathFor', () => {
     expect(approvedPathFor('read_file', { path: 'a.txt' }, '/p', false)).toBeUndefined();
     expect(approvedPathFor('run_command', { command: 'ls' }, '/p', true)).toBeUndefined();
   });
+});
+
+it('names a stopped call on one line of its notice, whatever name the model gave it', () => {
+  expect(repeatedCall('a\n✓ b').shown).toMatchObject({ notice: 'Stopped a repeated a\\n✓ b call' });
 });
