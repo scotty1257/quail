@@ -17,10 +17,12 @@ declare module 'vitest' {
  *
  * The folder is in /tmp, not in the Mac's own temp folder: quail clears scratch files unasked in /tmp and right in the
  * Mac's folder, but not in a folder below that one, so the tests of that rule would fail there.
+ * It is named by its real path, because /tmp is a link to /private/tmp on a Mac: quail resolves the paths it writes,
+ * so a test that compares one with its own folder would see two names for one place.
  */
 export function ownTempFolder(env: NodeJS.ProcessEnv = process.env): () => void {
   const before = env.TMPDIR;
-  const own = mkdtempSync(join(insideTmp(before) ?? '/tmp', 'quail-run-'));
+  const own = realpathSync(mkdtempSync(join(insideTmp(before) ?? '/tmp', 'quail-run-')));
   env.TMPDIR = own;
   return () => {
     if (before === undefined) delete env.TMPDIR;

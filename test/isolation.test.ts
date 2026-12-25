@@ -56,7 +56,7 @@ describe("the run's temp folder", () => {
     for (const TMPDIR of [undefined, '/var/folders/ab/cd/T/', '/tmp/quail-no-such-folder', process.cwd()]) {
       const env: NodeJS.ProcessEnv = { TMPDIR };
       const remove = ownTempFolder(env);
-      expect(dirname(env.TMPDIR ?? ''), `${TMPDIR}`).toBe('/tmp');
+      expect(dirname(env.TMPDIR ?? ''), `${TMPDIR}`).toBe(realpathSync('/tmp'));
       remove();
       expect(env.TMPDIR).toBe(TMPDIR);
     }
@@ -66,7 +66,7 @@ describe("the run's temp folder", () => {
     const mine = mkdtempSync('/tmp/quail-own-');
     const env: NodeJS.ProcessEnv = { TMPDIR: mine };
     const remove = ownTempFolder(env);
-    expect(realpathSync(dirname(env.TMPDIR ?? ''))).toBe(realpathSync(mine));
+    expect(dirname(env.TMPDIR ?? '')).toBe(realpathSync(mine));
     remove();
     rmSync(mine, { recursive: true, force: true });
   });
