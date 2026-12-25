@@ -59,11 +59,14 @@ const ESC = '\x1b';
  * "late enough" are exact however slow the machine running them is. Timers stay real: Ink needs them.
  */
 let now = 0;
+const uptime = process.uptime();
 beforeEach(() => {
   // Never back: the last key of one test must not look like it is still held in the next.
   now += 1_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   vi.spyOn(performance, 'now').mockImplementation(() => now);
+  // What quail stood still is taken off that time (awake.ts), by a clock of its own: a busy machine must not count here.
+  vi.spyOn(process, 'uptime').mockReturnValue(uptime);
 });
 afterEach(() => vi.restoreAllMocks());
 
