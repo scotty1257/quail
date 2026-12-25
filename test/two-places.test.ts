@@ -1264,6 +1264,18 @@ describe('changes that shorten a conversation on purpose', () => {
     },
   );
 
+  it('a call written as text that did not run in one window asks in the other too', async () => {
+    const id = await chat();
+    const [here, there] = [terminal(id), terminal(id)];
+    await say(there, 'second');
+    there.textHeldBack = 2;
+    there.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'third' }] });
+    there.save();
+    expect(here.textHeldBack).toBeUndefined();
+    here.catchUp();
+    expect(here.textHeldBack).toBe(2);
+  });
+
   it('/compact is saved at once, so the other side takes it in and nothing splits', async () => {
     const id = await chat();
     // Long enough that /compact has something to take out.

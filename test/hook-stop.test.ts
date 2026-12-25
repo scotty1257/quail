@@ -7,7 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import { FollowupQueue, unsentNote } from '../src/interaction/followups';
 import { createSession } from '../src/modes';
-import { listSessions, loadSession } from '../src/store/db';
+import { getDb, listSessions, loadSession } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 import { fullscreenApp, until } from './fullscreen-app';
 import { realTempDir } from './helpers';
@@ -160,8 +160,8 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
   afterEach(async () => {
     for (const hub of hubs.splice(0)) await hub.closeAll();
   });
-  function engine() {
-    const hub = new SessionHub({ config: config(), roots: [root] });
+  function engine(hook?: string) {
+    const hub = new SessionHub({ config: config(hook), roots: [root] });
     hubs.push(hub);
     const frames: Frame[] = [];
     const conn = hub.attach({ send: (f) => frames.push(f) });
@@ -248,6 +248,19 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     expect(b.queue()).toMatchObject(WAITS);
   });
 
+  it('goes along after /clear once something is said, and leaves no empty conversation behind then either', async () => {
+    const a = await stopped();
+    const { sessionId } = a;
+    const before = listSessions(undefined, 100).length;
+    await a.ask('command.invoke', { sessionId, line: '/clear' });
+    letThrough();
+    await a.ask('turn.submit', { sessionId, text: NEXT });
+    await vi.waitFor(() => expect(a.ended()).toHaveLength(2), 5000);
+    expect(listSessions(undefined, 100)).toHaveLength(before);
+    expect(loadSession(sessionId)?.title).toBe(NEXT);
+    expect(a.queue()).toMatchObject(WAITS);
+  });
+
   it('leaves no empty conversation behind when the owner takes it back', async () => {
     const a = await stopped();
     const { sessionId } = a;
@@ -298,6 +311,28 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     const b = engine();
     await b.ask('session.attach', { sessionId: a.sessionId });
     expect(b.queue()).toMatchObject(WAITS);
+  });
+
+  it('does not come back after a restart when it is refused on a later Send', async () => {
+    const a = await stopped();
+    fake.capabilities = ['completion', 'tools']; // the model sees no pictures any more
+    await a.ask('queue.send', { sessionId: a.sessionId, index: 0, text: SECRET });
+    await vi.waitFor(() => expect(a.ended()).toHaveLength(2), 5000);
+    expect(asked()).toEqual([SECRET]);
+    expect(getDb().prepare('SELECT id FROM sending_messages').all()).toEqual([]);
+  });
+
+  it('waits again when its hook refuses it only as quail quits, which nobody sees', async () => {
+    const a = await stopped();
+    await a.hub.closeAll();
+    const b = engine(`trap 'exit 2' TERM; ${heldHook()}`);
+    await b.ask('session.attach', { sessionId: a.sessionId });
+    await b.ask('queue.send', { sessionId: a.sessionId, index: 0, text: SECRET });
+    await vi.waitFor(() => expect(asked()).toEqual([SECRET, SECRET]), 5000);
+    await b.hub.closeAll();
+    const c = engine();
+    await c.ask('session.attach', { sessionId: a.sessionId });
+    expect(c.queue()).toMatchObject(WAITS);
   });
 
   it('has it waiting, too, when the engine stops while the hook runs', async () => {

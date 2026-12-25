@@ -856,7 +856,7 @@ export class SessionHost {
   private dropUnsaid(live: Live): void {
     const { session } = live;
     if (session.savedUid === undefined || !session.unsaid || held(live)) return;
-    this.refreshQueue(live); // one that was refused as quail closes waits again, in the row alone (neverSent)
+    this.refreshQueue(live); // another window may have left one in it
     if (live.queue.length || this.openInAnother(live)) return;
     session.keepUnsaid(undefined);
     this.syncQueue(live);
