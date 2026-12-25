@@ -502,6 +502,30 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     }
   });
 
+  it('counts the time and the tools of each turn, and of a `!` command, from its own start', async () => {
+    const a = await app();
+    try {
+      /** What the line above the prompt says of the work that runs. */
+      const detail = () => /([^\n(]*)· esc to interrupt/.exec(a.plain())?.[1] ?? '';
+      const slow = { content: `${'Working on it. '.repeat(20)}All done.`, delayMs: 50 };
+      fake.script = [{ tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] }, slow, slow];
+      await a.type('the first message');
+      await until(() => detail().includes('1 tool'), 'the tool to be counted');
+      expect(detail()).toMatch(/\b\ds ·/);
+      expect(detail()).not.toMatch(/\dm /);
+      await until(() => a.plain().includes('Ask quail to build'), 'the end of the first turn');
+      await a.type('the second message');
+      await until(() => detail().includes('tokens'), 'the second answer');
+      expect(detail()).not.toContain('tool');
+      await until(() => a.plain().includes('Ask quail to build'), 'the end of the second turn');
+      await a.type('!sleep 1');
+      await until(() => detail() !== '', 'the command to run');
+      expect(detail()).toMatch(/\b[01]s $/);
+    } finally {
+      a.stop();
+    }
+  });
+
   it('sends nothing to the model a project’s command names until the project is trusted, and says so', async () => {
     const a = await app();
     try {

@@ -202,7 +202,7 @@ export function useTurn({
   const [turnStart, setTurnStart] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  /** Quail starts or ends work that is no turn (/compact): the clock starts from now. */
+  /** Quail starts or ends work, a turn or not (/compact): the clock and the counts beside it start from now. */
   function setWorking(on: boolean) {
     if (on) {
       setTurnStart(Date.now());
@@ -226,7 +226,7 @@ export function useTurn({
     onStart(opts.typed ?? opts.display ?? text);
     const ac = new AbortController();
     abortRef.current = ac;
-    setBusy(true);
+    setWorking(true);
     await showNews(s);
     if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
     if (opts.notAttached) notice(opts.notAttached, 'warn');
@@ -453,7 +453,7 @@ export function useTurn({
   async function runBang(cmd: string) {
     const s = sessionRef.current;
     if (!cmd) return;
-    setBusy(true);
+    setWorking(true);
     await showNews(s);
     push({ kind: 'user', text: `! ${cmd}` });
     setPhase('tool');
