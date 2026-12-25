@@ -18,6 +18,7 @@ import { messageBox, type Next, takeOver } from '../focus';
 import { EditPencil, Restart, Trash } from '../icons';
 import {
   deleteQuestion,
+  editArrived,
   editingLine,
   editPlan,
   type Held,
@@ -262,6 +263,11 @@ export function useRevisions({
   const store = useRef<Revising>(revising(sessionId));
   const waiting = () => keptEdits(sessionId);
   const kept = useSyncExternalStore(subscribeUnsent, waiting, waiting);
+  // Sent after all: it is in the conversation, and the page may not go on offering to send it.
+  useEffect(() => {
+    if (!caughtUp) return;
+    for (const edit of kept) if (editArrived(edit, blocks)) dropEdit(sessionId, edit);
+  }, [kept, blocks, caughtUp, sessionId]);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   // The handlers outlive the render that made them (the composer keeps the divert), so they read these.
   const latest = useRef({ connection, blocks, onError, composer, sendEdit: async (_t: string, _i: string[]) => {} });
@@ -356,10 +362,10 @@ export function useRevisions({
     if (message?.kind === 'user') openEdit(message);
   };
 
-  /** Edit under a message, with the words kept for it if there are any. */
-  const openEdit = (message: Extract<Block, { kind: 'user' }>) => {
+  /** Edit under a message, with the words kept for it if there are any: the last ones, when none are named. */
+  const openEdit = (message: Extract<Block, { kind: 'user' }>, named?: KeptEdit) => {
     const { blocks } = latest.current;
-    const edit = keptEdits(sessionId).findLast((e) => messageOf(e, blocks)?.id === message.id);
+    const edit = named ?? keptEdits(sessionId).findLast((e) => messageOf(e, blocks)?.id === message.id);
     step({ type: 'edit', message, blocks, ...(edit ? { words: edit.text } : {}) });
     if (edit) dropOnceInBox(edit);
   };
@@ -369,7 +375,7 @@ export function useRevisions({
   };
   const goOnWith = (edit: KeptEdit) => {
     const message = messageOf(edit, latest.current.blocks);
-    if (message) return openEdit(message);
+    if (message) return openEdit(message, edit);
     latest.current.composer.fill({ text: edit.text, images: [] }, { append: true });
     dropOnceInBox(edit);
   };

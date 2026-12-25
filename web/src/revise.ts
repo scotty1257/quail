@@ -239,6 +239,19 @@ export function messageOf(edit: KeptEdit, blocks: Block[]): Extract<Block, { kin
 }
 
 /**
+ * Whether an edit that seemed not to be sent is in the conversation after all: the engine was started again before it
+ * could say what became of it. A message has no number until its turn ends, but an edit takes everything after its
+ * message along, so until then it stands below the messages with smaller numbers only.
+ */
+export function editArrived({ turn, text }: KeptEdit, blocks: Block[]): boolean {
+  const newest = blocks.findLast((b) => b.kind === 'user' && b.turn !== undefined);
+  const running = newest?.kind !== 'user' || (newest.turn ?? 0) < turn;
+  return blocks.some(
+    (b) => b.kind === 'user' && b.text.trim() === text.trim() && (b.turn === turn || (running && b.turn === undefined)),
+  );
+}
+
+/**
  * Where Edit, Retry and Delete stand for one conversation: the message being edited, the message whose Delete
  * question is open, whether a change this page asked for is unanswered, and what the composer holds. The page's hook
  * keeps one of these and passes every change through reviseStep, so each transition can be tested without a browser.

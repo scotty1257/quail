@@ -446,7 +446,8 @@ export function dropEdit(sessionId: string, edit: KeptEdit): void {
 
 /**
  * What is unsent in a conversation that is gone: the messages queued there, then its draft, then the words of the
- * edits that were not sent and of the message being edited, which have nothing left to change. The images added during the edit are kept with the draft.
+ * edits that were not sent and of the message being edited, which have nothing left to change. The images added during
+ * the edit are kept with the draft.
  * Undefined when there is nothing.
  */
 export function leftIn({

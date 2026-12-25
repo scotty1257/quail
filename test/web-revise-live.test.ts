@@ -457,6 +457,45 @@ describe('Edit through the composer', () => {
       await p.close();
     });
 
+    it('are the ones whose button was pressed, when two are kept for one message', async () => {
+      const p = await refused();
+      await p.show([user('Another', 2)]);
+      await p.edit();
+      await type(p, 'Fix the scanner');
+      await p.show(BLOCKS);
+      await p.edit();
+      await p.leave();
+      const back = await page();
+      expect(back.kept()).toEqual([
+        ['Fix the lexer', true],
+        ['Fix the scanner', true],
+      ]);
+      await back.use();
+      expect(back.box().text).toBe('Fix the lexer');
+      expect(keptEdits('s1').map((e) => e.text)).toEqual(['Fix the scanner']);
+      await back.close();
+    });
+
+    it.each([
+      ['once its turn has ended', user('Fix the lexer')],
+      ['while Quail answers it', { ...user('Fix the lexer'), turn: undefined } as Block],
+    ])('go when the edit was sent after all, %s', async (_when, message) => {
+      const p = await refused();
+      expect(p.kept()).toHaveLength(1);
+      await p.show([message]);
+      expect(p.kept()).toEqual([]);
+      expect(keptEdits('s1')).toEqual([]);
+      expect(p.box().text).toBe('my note');
+      await p.close();
+    });
+
+    it('stay beside an older message with the same words that never got a number', async () => {
+      const p = await refused();
+      await p.show([{ ...user('Fix the lexer'), turn: undefined } as Block, ...BLOCKS]);
+      expect(p.kept()).toEqual([['Fix the lexer', true]]);
+      await p.close();
+    });
+
     it('go to New with the draft when the conversation is deleted, and with nothing after a sign-out', async () => {
       await (await refused()).leave();
       expect(draftsIn(['s1'])).toBe(1);
