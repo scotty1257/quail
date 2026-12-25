@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHost } from '../src/engine/host';
@@ -493,6 +494,19 @@ describe('a command being prepared, with two engines on the conversation', () =>
     await page.ask('turn.interrupt');
     await vi.waitFor(() => expect(command.reply()).toMatchObject({ ok: true }), WAIT);
     await vi.waitFor(() => expect(page.forOwner()).toEqual(['after']), WAIT);
+    expect(page.turns()).toEqual(['first']);
+  });
+
+  it('is not sent when the other one had taken it, also while the database is locked', async () => {
+    const { page, command, other } = await both();
+    expect(await other.press('queue.recall', '/slow one')).toMatchObject({ result: { text: '/slow one' } });
+    store.getDb().exec('PRAGMA busy_timeout = 0');
+    const writer = new DatabaseSync(join(data, 't.db'));
+    writer.exec('BEGIN IMMEDIATE');
+    openGate();
+    await vi.waitFor(() => expect(command.reply()).toBeDefined(), { ...WAIT, timeout: 3000 });
+    writer.exec('ROLLBACK');
+    writer.close();
     expect(page.turns()).toEqual(['first']);
   });
 

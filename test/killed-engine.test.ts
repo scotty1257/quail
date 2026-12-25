@@ -398,6 +398,20 @@ describe('a message that waited and was sent', () => {
     expect((await placesOf(id, 'and the hotel')).places).toEqual({ waits: 1, said: 0 });
   }, 60_000);
 
+  it('waits again then also after /clear, in the conversation it came from', async () => {
+    const id = await waitingIn('and the hotel');
+    hook(`trap 'exit 2' TERM; ${held('hooked')}`);
+    const engine = await newEngine().open(id);
+    await vi.waitFor(() => expect(engine.waiting()).toEqual(['and the hotel']), WAIT);
+    await engine.ask('command.invoke', { line: '/clear' });
+    await engine.press('and the hotel');
+    await runs('hooked');
+    await engine.quit();
+    // The conversation it came from has an id of its own since /clear.
+    const rows = getDb().prepare('SELECT queued FROM sessions').all() as { queued: string | null }[];
+    expect(rows.flatMap(({ queued }) => savedQueue(queued)).map(queueLabel)).toEqual(['and the hotel']);
+  }, 60_000);
+
   it('waits again then also when it is a command that had just been written', async () => {
     const id = await waitingIn();
     hook(`trap 'exit 2' TERM; ${held('hooked')}`);

@@ -536,8 +536,9 @@ export function inTransaction<T>(work: () => T): T {
  * none wait). `change` gets what is there now, since another engine may have queued or sent one, and may be called
  * twice: with nothing to change nothing is written, so a busy database holds nobody up. Whether it is saved: nothing
  * there keeps nothing. A save of the conversation leaves the queue as it is, since a terminal knows nothing of it.
+ * `also` writes something together with the change, and is not called when there is none.
  */
-export function changeQueue(uid: string, change: (queued: string | null) => string | null): boolean {
+export function changeQueue(uid: string, change: (queued: string | null) => string | null, also?: () => void): boolean {
   if (unsent(getDb(), uid).length) inTransaction(() => returnUnsent(getDb(), uid));
   const find = getDb().prepare('SELECT queued FROM sessions WHERE uid = ?');
   const saved = () => find.get(uid) as { queued: string | null } | undefined;
@@ -545,8 +546,10 @@ export function changeQueue(uid: string, change: (queued: string | null) => stri
   if (!before || change(before.queued) === before.queued) return before !== undefined;
   return inTransaction(() => {
     const now = saved();
-    if (now) getDb().prepare('UPDATE sessions SET queued = ? WHERE uid = ?').run(change(now.queued), uid);
-    return now !== undefined;
+    if (!now) return false;
+    getDb().prepare('UPDATE sessions SET queued = ? WHERE uid = ?').run(change(now.queued), uid);
+    also?.();
+    return true;
   });
 }
 

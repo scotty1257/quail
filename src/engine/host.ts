@@ -957,18 +957,23 @@ export class SessionHost {
     if (!uid || !id || !ids.has(id)) return true;
     let there = true;
     try {
-      store.inTransaction(() => {
-        const found = store.changeQueue(uid, (kept) => {
+      const found = store.changeQueue(
+        uid,
+        (kept) => {
           const waiting = keptQueue(kept);
           const rest = waiting.filter((other) => other.id !== id);
           there = rest.length < waiting.length;
           return queueToSave(rest);
-        });
-        // Noted while the row is there too: it may be gone before the other engine looks again.
-        there &&= store.claimMessage(uid, id) || found;
-        if (found && there) note({ uid, id });
-      });
-      // Neither side has it now. Should it wait there again (waitsAgain), it is new here, not one that was dropped.
+        },
+        () => {
+          if (!there) return;
+          // Noted while the row is there too: it may be gone before the other engine looks again.
+          store.claimMessage(uid, id);
+          note({ uid, id });
+        },
+      );
+      if (!found) there = store.claimMessage(uid, id);
+      // Neither side has it now. Should it wait there again (waitsAgain, neverSent), it is new here, not one that was dropped.
       live.queueSaved = { uid, ids: new Set([...ids].filter((known) => known !== id)) };
     } catch {
       // As in syncQueue: the queue goes on without the database.
