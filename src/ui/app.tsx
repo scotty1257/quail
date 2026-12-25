@@ -450,11 +450,6 @@ export function App({
     rerender();
   }
 
-  /** Under the message, which runTurn puts in the transcript as it starts: what it names that did not go with it. */
-  function sayNotAttached({ notAttached }: PreparedMessage) {
-    if (notAttached) notice(notAttached, 'warn');
-  }
-
   /**
    * The command line's message, readied as a typed one is: only the owner's typed words are read, never piped input
    * or quail's briefing. A one-shot run that can't send it says why and exits with an error.
@@ -489,8 +484,12 @@ export function App({
       if (settle(place)) notice(ready.refused, 'warn');
       return false;
     }
-    const { text, display, images, ownWords, unread } = ready;
-    if (settle(place, { text, display, typed, images, ownWords, unread })) sayNotAttached(ready);
+    const { text, display, images, ownWords, unread, notAttached } = ready;
+    // What did not go with it is said under the message as it starts, or at once when it has to wait its turn.
+    const waits = isBusy() || queue.current.readying !== place.readying;
+    const message = { text, display, typed, images, ownWords, unread };
+    const isKept = settle(place, waits ? message : { ...message, notAttached });
+    if (isKept && waits && notAttached) notice(notAttached, 'warn');
     return true;
   }
   const submitMessage = async (v: string, typed?: string) => void (await send({ text: v, typed, own: {} }));
@@ -535,9 +534,8 @@ export function App({
     const { ready, hooked } = checked;
     const send = () => {
       queue.current.settle(place, undefined);
-      const { text, display, images, ownWords } = ready;
-      void runTurn(text, { display, images, hooked, ownWords, unread: o.unread });
-      sayNotAttached(ready);
+      const { text, display, images, ownWords, notAttached } = ready;
+      void runTurn(text, { display, images, hooked, ownWords, unread: o.unread, notAttached });
     };
     return { send, giveUp: () => void settle(place) };
   }

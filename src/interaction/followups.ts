@@ -32,6 +32,8 @@ export interface Followup {
   line?: string;
   /** Paths in those words that aren't the owner's (StoredMessage.unread). */
   unread?: string[];
+  /** What those words name that did not go with it (PreparedMessage), to say under the message once it starts. */
+  notAttached?: string;
   model?: string;
   think?: boolean;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
@@ -42,8 +44,8 @@ export interface Followup {
 
 /** The run options a follow-up carries into `runTurn`. */
 function turnOptions(f: Followup) {
-  const { display, typed, images, ownWords, unread, line, model, think } = f;
-  return { display, typed, images, ownWords, unread, line, model, think };
+  const { display, typed, images, ownWords, unread, notAttached, line, model, think } = f;
+  return { display, typed, images, ownWords, unread, notAttached, line, model, think };
 }
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;

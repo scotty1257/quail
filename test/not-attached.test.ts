@@ -7,8 +7,10 @@ import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Draft, prepareMessage, type Sender } from '../src/agent/ready';
 import { type Config, DEFAULTS } from '../src/config';
+import { savedConversation } from '../src/interaction/lifecycle';
 import { untypedBlock } from '../src/interaction/pipedtext';
 import { createSession } from '../src/modes';
+import { loadSessionById } from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
 import { tempDir, watchWrites } from './helpers';
@@ -255,7 +257,7 @@ describe('the terminal', { timeout: 30_000 }, () => {
       stdin.push('\r');
     };
     await until(() => last !== '', 'the first frame');
-    return { app, type, screen: () => last };
+    return { app, type, session, screen: () => last };
   }
 
   it('says under the message which file was not attached, and asks the model all the same', async () => {
@@ -271,6 +273,32 @@ describe('the terminal', { timeout: 30_000 }, () => {
     await type('/retry');
     await until(() => screen().includes('Still only the notes.'), 'the second answer');
     expect(screen()).toContain(said);
+    app.unmount();
+  });
+
+  it('says so under the message too when another window had gone on with the conversation', async () => {
+    const { app, type, screen, session } = await open();
+    fake.script = [{ content: 'Hello.' }, { content: 'Only the notes.' }];
+    await type('hi there');
+    await until(() => loadSessionById(session.id)?.messages.length === 2, 'the first answer');
+    const { config, cwd } = session;
+    const saved = savedConversation(loadSessionById(session.id));
+    const other = createSession({ config, mode: 'chat', cwd, model: 'small', ...saved });
+    other.conversation.apply({
+      kind: 'append',
+      messages: [
+        { role: 'user', kind: 'owner', content: 'said elsewhere' },
+        { role: 'assistant', content: 'Answered elsewhere.' },
+      ],
+    });
+    other.save();
+    await type('compare @notes.md with @gone.md');
+    await until(() => screen().includes('Only the notes.'), 'the answer');
+    const shown = ['Answered elsewhere.', 'compare @notes.md with @gone.md', 'Not attached: gone.md'];
+    const places = shown.map((text) => screen().indexOf(text));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(screen().split('Not attached: gone.md')).toHaveLength(2);
     app.unmount();
   });
 

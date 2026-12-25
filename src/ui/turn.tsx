@@ -50,6 +50,8 @@ export interface TurnOptions {
   /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */
   ownWords?: string;
   unread?: string[];
+  /** What those words name that did not go with the message, said under it. */
+  notAttached?: string;
   /** The slash command the owner typed, when a command file, a skill or a server's prompt is the message. */
   line?: string;
 }
@@ -213,6 +215,7 @@ export function useTurn({
     setBusy(true);
     await showNews(s);
     if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
+    if (opts.notAttached) notice(opts.notAttached, 'warn');
     setPhase('waiting');
     setVerbSeed(Math.floor(Math.random() * VERBS.length));
     setVerbNote(undefined);
