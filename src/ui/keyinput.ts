@@ -22,8 +22,11 @@ let screenSince = Number.NEGATIVE_INFINITY;
  * unseen, or sent a half-written message. A box that opens meanwhile leaves that program's keyboard alone.
  */
 export async function whileAway(away: () => Promise<void>): Promise<void> {
+  // A held ctrl+z comes again while the terminal is still being handed over.
+  if (screenSince === Number.POSITIVE_INFINITY) return;
   screenSince = Number.POSITIVE_INFINITY;
-  handOver();
+  const handingOver = handOver();
+  if (handingOver) await handingOver;
   try {
     await away();
   } finally {

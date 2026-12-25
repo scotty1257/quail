@@ -195,6 +195,28 @@ describe('a terminal that can mark repeats', () => {
     }
   });
 
+  it('gives the terminal away once it has stopped reporting keys, so the shell reads no key let go', async () => {
+    const t = new KittyTerminal();
+    const box = BOXES['a command'].draw(() => {});
+    const { rerender } = await mount(t, h(Screen, { box }));
+    let given = false;
+    const away = async () => {
+      given = true;
+    };
+    // A slow line: the terminal hears later that quail goes, and still reports the ctrl+z that is let go.
+    t.standStill();
+    rerender(h(Screen, { box, away }));
+    await wait(30);
+    t.send({ code: 122 }, 'release');
+    await wait(30);
+    expect(given).toBe(false);
+    expect(t.stdin.read()).toBeNull();
+    t.goOn();
+    await wait(30);
+    expect(given).toBe(true);
+    expect(t.flags).toBe(ANSWERS);
+  });
+
   it('marks them again after ctrl+g in the text of a box', async () => {
     vi.stubEnv('VISUAL', 'true');
     vi.stubEnv('EDITOR', 'true');
@@ -388,5 +410,12 @@ describe('a terminal that cannot mark repeats', () => {
     expect(answers).toEqual([]);
     await later(OWED_MS, () => t.send(letter('y'), 'press'));
     expect(answers).toEqual(['yes']);
+    // The next box doesn't wait for it again.
+    app?.rerender(h(Text, null, 'thinking'));
+    await wait(30);
+    app?.rerender(approval(2)((a) => answers.push(a)));
+    await wait(30);
+    await later(2 * LET_GO_MS, () => t.send(letter('y'), 'press'));
+    expect(answers).toHaveLength(2);
   });
 });

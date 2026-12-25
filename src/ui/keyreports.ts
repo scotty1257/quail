@@ -28,6 +28,10 @@ let told = PLAIN;
 let owed = 0;
 /** Since when keys have come from it though it owes an answer. */
 let owedSince: number | undefined;
+/** Whether it let an answer go by unsaid: another terminal than at the start (dtach). No box waits for it again. */
+let silent = false;
+/** Called when the terminal owes nothing more. */
+let settled: (() => void) | undefined;
 /** Until when keys may still come as codes, though the last box has closed. */
 let codesUntil = Number.NEGATIVE_INFINITY;
 
@@ -64,7 +68,7 @@ function tellTerminal(): void {
   const box = boxes.at(-1);
   const flags = !box ? PLAIN : box.typing ? FOR_TEXT : FOR_KEYS;
   if (!terminal || handedOver || flags === told) return;
-  const asks = told === PLAIN;
+  const asks = told === PLAIN && !silent;
   told = flags;
   if (asks) owed++;
   if (!box) codesUntil = performance.now() + OWED_MS;
@@ -72,16 +76,36 @@ function tellTerminal(): void {
   terminal.write(`\x1b[=${flags}u${asks ? '\x1b[?u' : ''}`);
 }
 
-/** Another program gets the terminal. Ink takes the flags away first, and nothing is written until takeBack. */
-export function handOver(): void {
+/** How long another program waits for the terminal to say that it reports no more keys, in ms. */
+const HAND_OVER_MS = 1000;
+
+/**
+ * Another program gets the terminal. Ink takes the flags away first, and nothing is written until takeBack.
+ *
+ * With a box open it waits until the terminal has stopped reporting keys. Over a slow line the ctrl+z that is let go
+ * was still reported, and the shell read it as typed: "5:3u". Undefined when there is nothing to wait for.
+ */
+export function handOver(): Promise<void> | undefined {
   handedOver = true;
-  forget();
+  if (!terminal || told === PLAIN || silent) return void forget();
+  owed++;
+  terminal.write(`\x1b[=${PLAIN}u\x1b[?u`);
+  return new Promise((resolve) => {
+    settled = () => {
+      clearTimeout(timer);
+      settled = undefined;
+      forget();
+      resolve();
+    };
+    const timer = setTimeout(settled, HAND_OVER_MS);
+  });
 }
 
 /** What the terminal was told and what it owes no longer count: it starts again with Ink's flags. */
 function forget(): void {
   told = PLAIN;
   owed = 0;
+  silent = false;
   codesUntil = Number.NEGATIVE_INFINITY;
 }
 
@@ -101,6 +125,7 @@ export function mayBeRepeat(now: number): boolean {
   if (now - owedSince < OWED_MS) return true;
   // Keys come and the answer doesn't: another terminal than at the start (dtach). From here on the time decides.
   owed = 0;
+  silent = true;
   return false;
 }
 
@@ -186,6 +211,13 @@ export function plainKeys(read: string): string {
 /** The terminal's answer to the question which flags are on. */
 const ANSWER = /^\x1b\[\?\d+u/;
 
+/** The terminal has said which flags are on. */
+function answered(): void {
+  silent = false;
+  owed = Math.max(0, owed - 1);
+  if (!owed) settled?.();
+}
+
 /** A report or an answer cut off at the end of a read. A lone Escape may be the key, so it doesn't wait. */
 const CUT_OFF = /\x1b\[(?:\?\d*|\d[\d:;]*)?$/;
 
@@ -207,9 +239,10 @@ function readReports(stdin: NodeJS.ReadStream): void {
       pieces = all.slice(0, all.length - cutOff.length).split(/(?=\x1b\[\?\d+u)/);
     }
     const piece = pieces.shift() ?? '';
-    if (ANSWER.test(piece)) owed = Math.max(0, owed - 1);
+    const reported = mayHoldCodes();
+    if (ANSWER.test(piece)) answered();
     const keys = piece.replace(ANSWER, '');
-    return mayHoldCodes() ? plainKeys(keys) : keys;
+    return reported ? plainKeys(keys) : keys;
   }) as typeof stdin.read;
 }
 
