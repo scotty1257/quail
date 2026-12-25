@@ -348,6 +348,11 @@ export class Session {
   hostedRetryMs = 2000;
   /** The model that last replied here since the conversation was opened: it has read the pictures it was sent. */
   private answeredBy: string | undefined;
+  /**
+   * Set while the session's model goes on with a conversation that another one answered in before it, and whether what
+   * it gets of the long messages was cut since it took over: that is done once, and after it a summary makes room.
+   */
+  private takenOver?: 'uncut' | 'cut';
   tools: ToolDef[];
   /**
    * The history, its summary and pinned facts, positions and memos (see conversation.ts). Read it through `view`;
@@ -962,8 +967,15 @@ export class Session {
     // The latest turn doesn't count: a server that refuses is asked first whether that fits.
     const { messages } = this.conversation.view;
     const earlier = messages.slice(0, latestTurn(messages));
-    const switched = need && this.answeredBy !== this.model;
-    if (switched && (this.shortenedBefore || this.tooLongFor(this.model, earlier).length)) {
+    const switched = this.answeredBy !== this.model;
+    if (switched) this.takenOver = earlier.length ? 'uncut' : undefined;
+    if (need && this.takenOver && this.keepsTexts(this.model, this.promptTokens())) return;
+    const shortens = () =>
+      switched
+        ? this.shortenedBefore || this.tooLongFor(this.model, earlier).length > 0
+        : this.takenOver === 'uncut' && this.isShortFor(this.model) && this.roomForLong(this.model) !== undefined;
+    if (need && shortens()) {
+      if (this.takenOver) this.takenOver = 'cut';
       yield* this.shortenForNext(this.model, state);
       if (!this.overWindow) return; // whatever else there is to compact can wait for the next step
     }
@@ -1001,21 +1013,21 @@ export class Session {
    * Shorten what requests to `model` carry of the conversation until it fits (shortenMessages), and return what to tell
    * the user; undefined when there was nothing to do, or they were told of it this turn. The conversation itself keeps
    * every word, and other models get what they got. Cut down to where compaction starts, not to the last token, so the
-   * next steps don't have to cut again. Only `first` are cut when that leaves them half the room: the rest then stays
-   * as the model may have got it.
+   * next steps don't have to cut again. With `long`, only those are cut when they alone can make the room
+   * (roomForLong): the rest then stays as the model may have got it.
    */
-  private shortenFor(model: string, state: TurnState, first: readonly StoredMessage[] = []): string | undefined {
+  private shortenFor(
+    model: string,
+    state: TurnState,
+    long?: { messages: readonly StoredMessage[]; room: number },
+  ): string | undefined {
     const { messages, generation } = this.conversation.view;
     const window = this.windowOf(model);
     const prefix = this.prefixTokens(undefined, model);
-    const target = Math.floor(this.budgetFor(model) * this.config.compaction.trigger) - prefix;
-    // In a small window the prefix can fill most of that: the messages then get half of what it leaves.
-    const room = Math.max(target, Math.floor((window - prefix) / 2));
+    const { messages: some, room } = long ?? { messages, room: this.roomForMessages(model) };
     if (room <= 0) return undefined;
     const sizeOf = this.messageSizer(undefined, model);
-    const forFirst = room - messages.reduce((a, m) => a + (first.includes(m) ? 0 : sizeOf(m)), 0);
-    const [some, roomFor] = first.length && forFirst >= room / 2 ? [first, forFirst] : [messages, room];
-    const cut = shortenMessages(some, roomFor, sizeOf, (t) => this.textTokens(t, undefined, model), model);
+    const cut = shortenMessages(some, room, sizeOf, (t) => this.textTokens(t, undefined, model), model);
     if (!cut.left.length) return undefined;
     const shortened = new Map(some.map((m, i) => [m, cut.messages[i]]));
     const next = messages.map((m) => shortened.get(m) ?? m);
@@ -1024,6 +1036,42 @@ export class Session {
       return undefined;
     if (model === this.model) this.lastPromptTokens = prefix + next.reduce((a, m) => a + sizeOf(m), 0);
     return changed && state.leavesOut(cut.left) ? leftOutNotice(cut.left, model, window) : undefined;
+  }
+
+  /** The tokens that messages cut for `model` may take: to where compaction starts, and less when they are cut again. */
+  private roomForMessages(model: string): number {
+    const prefix = this.prefixTokens(undefined, model);
+    const target = Math.floor(this.budgetFor(model) * this.config.compaction.trigger) - prefix;
+    // In a small window the prefix can fill most of that: the messages then get half of what it leaves.
+    const room = Math.max(target, Math.floor((this.windowOf(model) - prefix) / 2));
+    return this.isShortFor(model) ? Math.floor(room * CUT_AGAIN) : room;
+  }
+
+  /**
+   * The messages that are too long for `model` alone (tooLongFor), with the room they have when all others stay as they
+   * are; undefined when there are none, or that is less than half the room.
+   */
+  private roomForLong(model: string): { messages: StoredMessage[]; room: number } | undefined {
+    const { messages } = this.conversation.view;
+    const long = this.tooLongFor(model, messages);
+    const all = this.roomForMessages(model);
+    const sizeOf = this.messageSizer(undefined, model);
+    const room = all - messages.reduce((a, m) => a + (long.includes(m) ? 0 : sizeOf(m)), 0);
+    return long.length && room >= all / 2 ? { messages: long, room } : undefined;
+  }
+
+  /** Whether something was left out of a message for `model`'s own window. */
+  private isShortFor(model: string): boolean {
+    return this.conversation.view.messages.some((m) => m.sentTo?.[model]);
+  }
+
+  /**
+   * Whether `model`, which takes over a conversation of `tokens` again, goes on with the short texts it has, up to all
+   * the room but a reply's. Cut down to where compaction starts on each return, they were cut again after a reply or
+   * two, and the model read everything from them on once more.
+   */
+  private keepsTexts(model: string, tokens: number): boolean {
+    return this.isShortFor(model) && tokens <= this.budgetFor(model);
   }
 
   /** The owner's messages among `messages` that fill `model`'s window alone: sent there first, they are shortened. */
@@ -1053,7 +1101,7 @@ export class Session {
       this.conversation.apply({ kind: 'rewrite', map: () => same });
       if (model === this.model ? !this.shouldCompact() : this.fitsModel(model)) return;
     }
-    const leftOut = this.shortenFor(model, state, this.tooLongFor(model, this.conversation.view.messages));
+    const leftOut = this.shortenFor(model, state, this.roomForLong(model));
     if (leftOut) yield { type: 'notice', text: leftOut };
   }
 
@@ -2774,7 +2822,7 @@ export class Session {
     state: TurnState,
     signal?: AbortSignal,
   ): AsyncGenerator<AgentEvent, boolean> {
-    if (this.fitsModel(model)) return true;
+    if (this.fitsModel(model) || this.keepsTexts(model, this.promptEstimate(model))) return true;
     if (this.shortenedBefore || this.tooLongFor(model, this.conversation.view.messages).length) {
       yield* this.shortenForNext(model, state);
       if (this.fitsModel(model)) return true;
@@ -2938,6 +2986,13 @@ const INSTALLED_LIMIT_MS = 5000;
 
 /** The most of a window kept free for the reply (see replyRoom): the decode cap's default before it rose to 32768. */
 const REPLY_ROOM = 8192;
+
+/**
+ * The share of the usual room that messages get when they are cut again for the same model, so the next cut is further
+ * off. Measured over ten visits to a small model, with and without tool steps: at 0.9 it sees as much of a long message
+ * as before and reads the fewest tokens in all; a deeper cut shows it less for little more.
+ */
+const CUT_AGAIN = 0.9;
 
 /**
  * The decode cap for a turn step to `model` thinking at `think` (the level sent for that step), 0 for none.

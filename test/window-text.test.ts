@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -196,6 +196,96 @@ describe('a long message that went to a large model first', () => {
   });
 });
 
+describe('a small and a large model taking turns after a long message', () => {
+  /** A text of about `tokens` tokens that doesn't repeat itself, as a reply or a file. */
+  const facts = (tokens: number, seed: number) =>
+    Array.from({ length: Math.ceil(tokens / 6.5) }, (_, i) => `Fact ${(i + seed) * 7919} is ${i * i + seed}.`).join(
+      '\n',
+    );
+  let made = 0;
+  /** A turn in which the model reads `reads` files of `size` tokens and answers in `reply` tokens. */
+  async function visit(
+    s: Session,
+    name: 'small' | 'large',
+    text: string,
+    o: { reply: number; reads?: number; size?: number },
+  ) {
+    const steps = Array.from({ length: o.reads ?? 0 }, () => {
+      const path = `f${++made}.txt`;
+      writeFileSync(join(s.cwd, path), facts(o.size ?? 0, made * 100));
+      return { tool_calls: [{ function: { name: 'read_file', arguments: { path } } }] };
+    });
+    servers[name].script = [...steps, { content: facts(o.reply, ++made) }];
+    const from = servers[name].requests.length;
+    const evs = await run(s, text, `${name}/m`);
+    return {
+      evs,
+      sent: (servers[name].requests as unknown[])
+        .slice(from)
+        .filter((r) => !isSummary(r))
+        .map(sentIn),
+    };
+  }
+  const startsWith = (sent: Sent, before: Sent) =>
+    JSON.stringify(sent.slice(0, before.length)) === JSON.stringify(before);
+
+  it.each([
+    ['800', 800, 2],
+    ['2,500', 2500, 1],
+  ])(
+    'keeps what the small one got for some visits, also after a cut, with replies of %s tokens',
+    async (_, reply, least) => {
+      const s = open();
+      await visit(s, 'large', LONG, { reply });
+      let before: Sent | undefined;
+      const kept: boolean[] = [];
+      const seen: number[] = [];
+      let notices = 0;
+      for (let i = 0; i < 9; i++) {
+        const { evs, sent } = await visit(s, 'small', `more ${i}`, { reply });
+        if (before) kept.push(startsWith(sent[0], before));
+        if (before) notices += leftOut(evs).length;
+        seen.push(partOf(sent[0]).length);
+        before = sent[0];
+        await visit(s, 'large', `and ${i}`, { reply });
+      }
+      const runs = kept
+        .map((k) => (k ? 'k' : '|'))
+        .join('')
+        .split('|');
+      for (const visits of runs.slice(0, -1)) expect(visits.length, kept.join()).toBeGreaterThanOrEqual(least);
+      expect(notices).toBe(kept.filter((k) => !k).length);
+      expect(Math.min(...seen)).toBeGreaterThan(35_000);
+      expect(small.refused).toBe(0);
+      expect(summaries()).toEqual([]);
+    },
+  );
+
+  it('keeps the message through visits with tool steps', async () => {
+    const s = open({}, { mode: 'code' });
+    const o = { reply: 300, reads: 2, size: 300 };
+    await visit(s, 'large', LONG, o);
+    for (let i = 0; i < 5; i++) {
+      await visit(s, 'small', `more ${i}`, o);
+      await visit(s, 'large', `and ${i}`, o);
+    }
+    expect(summaries()).toEqual([]);
+    expect(partOf(lastTo(small)).length).toBeGreaterThan(35_000);
+  });
+
+  it('cuts no result of the turn that runs, however much the small one reads', async () => {
+    const s = open({}, { mode: 'code' });
+    await visit(s, 'large', LONG, { reply: 300 });
+    for (const [i, size] of [1500, 3000].entries()) {
+      for (const step of (await visit(s, 'small', `more ${i}`, { reply: 300, reads: 3, size })).sent) {
+        const turn = step.slice(step.findLastIndex((m) => m.role === 'user' && m.content.includes(`more ${i}`)));
+        expect(turn.filter((m) => /characters left out …\]/.test(m.content ?? ''))).toEqual([]);
+      }
+      await visit(s, 'large', `and ${i}`, { reply: 300 });
+    }
+  });
+});
+
 describe('a turn handed to a heavy model', () => {
   const heavyIs = (heavy: string): Partial<Config> => ({
     escalateAfter: 3,
@@ -248,6 +338,23 @@ describe('a turn handed to a heavy model', () => {
     const before = lastTo(servers[name]);
     await run(s, 'thanks', `${name}/m`);
     expect(lastTo(servers[name]).slice(0, before.length)).toEqual(before);
+    expect(summaries()).toEqual([]);
+  });
+
+  it('goes on with what the heavy one got in an earlier turn while that fits', async () => {
+    const s = open(heavyIs('small/heavy'), { mode: 'code', model: 'large/m' });
+    await run(s, LONG);
+    const byHeavy: Sent[] = [];
+    const answer = Array.from({ length: 900 }, (_, i) => `Fact ${i * 7919} is ${i * i}.`).join('\n');
+    for (const input of ['look into it', 'and again']) {
+      large.script = [{ content: answer }, ...failures];
+      await run(s, 'tell me more', 'large/m');
+      const evs = await run(s, input, 'large/m');
+      expect(evs.some((e) => e.type === 'escalated')).toBe(true);
+      expect(leftOut(evs)).toHaveLength(byHeavy.length ? 0 : 1);
+      byHeavy.push(lastTo(small));
+    }
+    for (const [i, sent] of byHeavy.slice(1).entries()) expect(sent.slice(0, byHeavy[i].length)).toEqual(byHeavy[i]);
     expect(summaries()).toEqual([]);
   });
 });
