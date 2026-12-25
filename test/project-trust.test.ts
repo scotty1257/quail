@@ -844,6 +844,15 @@ describe('expanding a command', () => {
     expect(() => process.kill(daemon, 0), 'the daemon still runs').not.toThrow();
   });
 
+  it('leaves no timer behind when the shell can’t start', async () => {
+    vi.stubEnv('SHELL', '/nonexistent/sh');
+    onTestFinished(() => void vi.stubEnv('SHELL', '/bin/sh'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    expect((await expandCommand(user('!`true`'), '', project())).text).toContain('(command failed: ');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('fills $1…$9 with the argument words, and a missing one with nothing', async () => {
     const dir = project();
     const r = await expandCommand(user('From $1 to $2 via $3.'), 'main  feature', dir);

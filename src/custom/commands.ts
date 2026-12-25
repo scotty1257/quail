@@ -242,7 +242,10 @@ function output(run: SandboxedRun): Promise<string> {
     // The limit doesn't wait for the output to close: a daemon that the shell part started outlives the stop and may
     // keep it open.
     const limit = setTimeout(tookTooLong, SHELL_PART_MS);
-    child.on('error', reject);
+    child.on('error', (e) => {
+      clearTimeout(limit);
+      reject(e);
+    });
     run.onEnded((code, endedBy) => {
       clearTimeout(limit);
       // What it started in the background is its owner's, and runs on, as with a hook.
