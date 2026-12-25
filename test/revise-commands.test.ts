@@ -604,6 +604,7 @@ describe('/edit and /delete in the terminal', () => {
     const host: SlashHost & { send: typeof send } = {
       send,
       s,
+      current: () => s,
       busy: false,
       commands: helpList([]),
       notice: vi.fn(),

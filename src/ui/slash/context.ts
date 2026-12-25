@@ -39,6 +39,8 @@ export interface SlashContext {
   busy: boolean;
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
+  /** The conversation on screen now; `s` is the one the command was typed in. */
+  current: () => Session;
   notice: Transcript['notice'];
   md: Transcript['md'];
   push: Transcript['push'];

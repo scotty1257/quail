@@ -53,6 +53,7 @@ function fakeHost(over: Partial<SlashHost> = {}): SlashHost {
   const s = { cwd: temp('quail-skillslash-proj-'), think: false, mode: 'code', messages: [] } as unknown as Session;
   return {
     s,
+    current: () => s,
     busy: false,
     commands: helpList([], []),
     notice: vi.fn(),

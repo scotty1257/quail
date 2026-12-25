@@ -30,6 +30,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
   } as unknown as Session;
   const host: SlashHost = {
     s,
+    current: () => s,
     busy: false,
     commands: helpList([]),
     notice: vi.fn(),

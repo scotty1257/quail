@@ -252,7 +252,8 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
   if (customCmd && !findCommand(cmd)) {
     const { text, pins, notice: leftOut, read } = await expandCommand(customCmd, args, s.cwd);
-    if (read) s.egress.note(read);
+    // On the conversation the text goes to: /resume may have put another here while the shell part ran.
+    if (read) host.current().egress.note(read);
     if (leftOut) notice(leftOut, 'warn');
     const run = { text, display: line, typed: line, label: line, ...pins };
     if (busy) host.enqueue(run);

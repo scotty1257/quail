@@ -315,6 +315,7 @@ export function App({
   // ── slash commands ────────────────────────────────────────────────────────
   const slashHost = (): SlashHost => ({
     s: sessionRef.current,
+    current: () => sessionRef.current,
     showViewer,
     busy,
     commands,

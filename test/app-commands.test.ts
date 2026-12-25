@@ -91,7 +91,11 @@ async function app() {
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-commands-cwd-'));
   writeFileSync(join(cwd, 'a.txt'), 'v1\n');
   const session = createSession({ config, mode: 'code', cwd, model: 'small' });
-  const ink = render(createElement(App, { session, version: 'test', fullscreen: true }), {
+  let current = session;
+  const onSession = (next: typeof session) => {
+    current = next;
+  };
+  const ink = render(createElement(App, { session, version: 'test', fullscreen: true, onSession }), {
     stdin,
     stdout,
     debug: true,
@@ -111,7 +115,9 @@ async function app() {
   await until(() => plain().includes('›'), 'the prompt');
   await wait(200);
   const read = (file: string) => readFileSync(join(cwd, file), 'utf8').trim();
-  return { session, plain, read, send, type, stop: () => ink.unmount() };
+  /** The conversation on screen, which a switch of mode or /resume replaces. */
+  const now = () => current;
+  return { session, now, plain, read, send, type, stop: () => ink.unmount() };
 }
 
 type RunningApp = Awaited<ReturnType<typeof app>>;
@@ -283,6 +289,40 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
       setProviders(DEFAULT_PROVIDERS);
     }
   });
+
+  it.each(['/clear', '/chat', '/resume'])(
+    'counts what a slow shell part read where its text goes, after %s meanwhile (#546)',
+    async (line) => {
+      vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
+      mkdirSync(commandsDir(), { recursive: true });
+      writeFileSync(join(commandsDir(), 'slow.md'), 'Check this: !`while [ ! -e go ]; do sleep 0.05; done; cat .env`');
+      const a = await app();
+      try {
+        writeFileSync(join(a.session.cwd, '.env'), 'KEY=abc\n');
+        fake.responder = () => ({ content: 'Checked.' });
+        const { id } = a.session;
+        if (line === '/resume') {
+          await a.type('an earlier one');
+          await until(() => fake.requests.length === 1, 'the first message');
+          await until(() => a.plain().includes('Ask quail to build'), 'its end');
+          await a.type('/clear');
+          await until(() => a.session.id !== id, 'the new conversation');
+          fake.requests = [];
+        }
+        const before = a.session.id;
+        await a.type('/slow');
+        await a.type(line === '/resume' ? `/resume ${id}` : line);
+        await until(() => a.now() !== a.session || a.session.id !== before, 'the switch');
+        writeFileSync(join(a.session.cwd, 'go'), '');
+        await until(() => fake.requests.length === 1, 'the command to ask the model');
+        expect(JSON.stringify(fake.requests[0].messages)).toContain('KEY=abc');
+        expect(a.now().egress.taint).toBe('ran a command that reads .env (an environment file)');
+      } finally {
+        a.stop();
+        vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
+      }
+    },
+  );
 
   it('sends nothing to the model a project’s command names until the project is trusted, and says so', async () => {
     const a = await app();
