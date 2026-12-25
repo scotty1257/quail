@@ -14,6 +14,7 @@ import { commandsDir, skillsDir } from '../src/paths';
 import { serverAddress, startServer } from '../src/serve';
 import * as store from '../src/store/db';
 import { App } from '../src/ui/app';
+import { loadHistory } from '../src/ui/history';
 import { FakeOllama, type FakeRequest } from './fake-ollama';
 import { tempDir, watchWrites } from './helpers';
 
@@ -93,6 +94,13 @@ function terminal() {
       const under = () => screen.split('the answer').slice(1).at(-1);
       await vi.waitFor(() => expect(under()).not.toMatch(/esc to interrupt/i), { timeout: 10_000 });
     },
+    /** Takes the newest line of the history into the prompt box and sends it. */
+    async sendNewestAgain() {
+      stdin.push('\x1b[A');
+      await new Promise((r) => setTimeout(r, 100));
+      stdin.push('\r');
+    },
+    shown: () => screen,
     close: () => app.unmount(),
   };
 }
@@ -198,6 +206,25 @@ describe('a search for a command that is sent again or edited is planned from th
     expect(planned()).toEqual(AGAIN);
   }, 60_000);
 });
+
+it('an edited command’s output is not offered by ↑, where Enter would send it as typed', async () => {
+  const t = terminal();
+  try {
+    await t.type('/news quails');
+    await t.idle(1);
+    await t.type('/edit');
+    await t.shows('Editing message 1');
+    await t.type(' and cranes');
+    await t.idle(2);
+    await t.sendNewestAgain();
+    // Before /edit there is nothing newer to offer, so its box opens again; the edit itself would be planned from.
+    await vi.waitFor(() => expect(planned().length > 2 || t.shown().includes('Editing message 1')).toBe(true));
+  } finally {
+    t.close();
+  }
+  expect(planned().join('\n')).not.toContain('build-key-7');
+  expect(loadHistory()).toEqual(['/news quails', '/edit']);
+}, 30_000);
 
 it('a search for an API client’s message is planned from that message, which memory does not take for yours', async () => {
   const root = realpathSync(tempDir('command-search-api'));

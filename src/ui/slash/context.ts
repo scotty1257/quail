@@ -22,6 +22,8 @@ export type EditPrompt = {
   id: number;
   title: string;
   text: string;
+  /** Whether what is sent is all the owner's words, and may be offered again by ↑ (isTypedAsItStands). */
+  isTyped: (text: string) => boolean;
   onDone: (text: string | undefined) => void;
 };
 

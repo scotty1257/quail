@@ -150,7 +150,7 @@ export function App({
       setEditRedraws((n) => n + 1);
       return setEditing({ ...e, text });
     }
-    remember(text.trim());
+    if (e.isTyped(text)) remember(text.trim());
     finishEdit(e, text);
   };
   // /connect <provider>: asking for an API key.

@@ -120,7 +120,7 @@ export interface CommandHost {
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined
    * when they pressed Esc. Only a front end that can hand its prompt box over has it; without it /edit says so.
    */
-  compose?(p: { title: string; text: string }): Promise<string | undefined>;
+  compose?(p: { title: string; text: string; isTyped: (text: string) => boolean }): Promise<string | undefined>;
   /** Something the status line shows changed (mode, grounding). */
   refresh(): void;
   /** Send text as the owner's message, through the normal path (so @mentions are attached). */

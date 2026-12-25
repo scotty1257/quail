@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { prepareMessage } from '../src/agent/ready';
 import type { StoredMessage } from '../src/agent/request';
-import { planRevision } from '../src/agent/revise';
-import { typedWords } from '../src/attachments';
+import { isTypedAsItStands, planRevision, userTurns } from '../src/agent/revise';
+import { inputBlock, typedWords } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { suggestMemories } from '../src/memory';
 import { summariseEpisode } from '../src/memory/episodes';
@@ -147,6 +147,25 @@ describe('what counts as typed of a message a command wrote', () => {
     expect(resent(old)).toEqual({ role: 'user', kind: 'owner', content: WROTE });
     expect(typedWords(resent(old, `${WROTE}\nand cranes`))).toBe('and cranes');
     expect(typedWords(resent(old, 'How tall is a heron?'))).toBe('How tall is a heron?');
+  });
+});
+
+describe('whether an edit may be offered again as something the owner typed', () => {
+  const LETTER = 'Dear Ann,\nBob is moving to Lisbon in May.\nYours, Bob';
+
+  it.each([
+    ['their own message', typedMessage('what is a quail'), 'what is a quail, and a heron?', true],
+    ['a command with words added', wrote(), `${WROTE}\nand cranes`, false],
+    ['a command replaced by a question', wrote(), 'How tall is a heron?', true],
+    [
+      'a letter still marked as piped',
+      typedMessage(`sum up${inputBlock(LETTER)}`),
+      `sum up now${inputBlock(LETTER)}`,
+      true,
+    ],
+    ['a letter without its tags', typedMessage(`sum up${inputBlock(LETTER)}`), `sum up\n${LETTER}`, false],
+  ])('%s', (_what, message, edit, typed) => {
+    expect(isTypedAsItStands(userTurns([message])[0], edit)).toBe(typed);
   });
 });
 

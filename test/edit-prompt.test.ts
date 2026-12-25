@@ -15,7 +15,7 @@ import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
-import { watchWrites } from './helpers';
+import { typedMessage, watchWrites } from './helpers';
 
 const fake = new FakeOllama();
 const saved = { QUAIL_DATA_DIR: process.env.QUAIL_DATA_DIR, QUAIL_DB: process.env.QUAIL_DB };
@@ -68,9 +68,9 @@ const keyRead = () => new Promise((r) => setTimeout(r, 30));
 const letGo = () => new Promise((r) => setTimeout(r, LET_GO_MS));
 
 const TWO_TURNS: Message[] = [
-  { role: 'user', content: 'what is a quail' },
+  typedMessage('what is a quail'),
   { role: 'assistant', content: 'A small bird.' },
-  { role: 'user', content: 'and a partridge' },
+  typedMessage('and a partridge'),
   { role: 'assistant', content: 'A bigger one.' },
 ];
 

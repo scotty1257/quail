@@ -222,9 +222,23 @@ export function planRevision(
     const { typedLine } = turn;
     return { ok: true, action: ask.action, turn, later, text: turn.piped ?? turn.text, own, unread, typedLine };
   }
-  const text = editedText(turn, (ask.text ?? '').trim());
-  const typedLine = typedAfterEdit(turn, text);
-  return { ok: true, action: ask.action, turn, later, text, own: true, unread: notAdded(turn, text), typedLine };
+  return { ok: true, action: ask.action, turn, later, own: true, ...edited(turn, ask.text ?? '') };
+}
+
+/** What an edit of `turn` sends: the new text, with what in it is not the owner's. */
+function edited(turn: UserTurn, typed: string): Pick<Revision, 'text' | 'unread' | 'typedLine'> {
+  const text = editedText(turn, typed.trim());
+  return { text, unread: notAdded(turn, text), typedLine: typedAfterEdit(turn, text) };
+}
+
+/**
+ * Whether an edit is the owner's words as it stands, so that they may be offered it again as something they typed. The
+ * prompt's history keeps no more than the text: from there a command's output, piped text that lost its tags and a
+ * path that is not to be read would be sent as theirs.
+ */
+export function isTypedAsItStands(turn: UserTurn, typed: string): boolean {
+  const { text, unread, typedLine } = edited(turn, typed);
+  return text === typed.trim() && !unread.length && typedLine === undefined;
 }
 
 /**

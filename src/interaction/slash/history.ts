@@ -1,6 +1,14 @@
 import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
-import { findTurn, planRevision, type Refusal, type Revision, type UserTurn, userTurns } from '../../agent/revise';
+import {
+  findTurn,
+  isTypedAsItStands,
+  planRevision,
+  type Refusal,
+  type Revision,
+  type UserTurn,
+  userTurns,
+} from '../../agent/revise';
 import { isProjectMode } from '../../config';
 import { type Checkpoint, FilesChanged, RestoreError, rewindReport } from '../../git/checkpoints';
 import type { Conflict } from '../../git/fileside';
@@ -130,7 +138,8 @@ export async function cmdEdit(ctx: CommandContext) {
   const title = `Editing message ${n}${kept ? ` (its image${kept === 1 ? ' stays' : 's stay'} attached)` : ''}`;
   let text = found.turn.text;
   for (;;) {
-    const typed = await host.compose({ title, text });
+    const isTyped = (edit: string) => isTypedAsItStands(found.turn, edit);
+    const typed = await host.compose({ title, text, isTyped });
     // Esc: the conversation was never touched.
     if (typed === undefined) return host.notice(`Left message ${n} as it was.`, 'info');
     if (!stillSame()) return;

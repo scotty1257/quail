@@ -574,7 +574,11 @@ describe('/retry, /edit and /delete in any front end', () => {
     const compose = vi.fn(async () => 'write the file instead');
     const host = commandHost(s, { compose });
     await runCommand(host, '/edit 2');
-    expect(compose).toHaveBeenCalledWith({ title: 'Editing message 2', text: 'edit the file' });
+    expect(compose).toHaveBeenCalledWith({
+      title: 'Editing message 2',
+      text: 'edit the file',
+      isTyped: expect.any(Function),
+    });
     expect(texts(s)).toEqual(['first question']);
     expect(host.submit).toHaveBeenCalledWith('write the file instead', undefined);
   });
@@ -584,7 +588,11 @@ describe('/retry, /edit and /delete in any front end', () => {
     const compose = vi.fn(async () => undefined);
     const host = commandHost(s, { compose });
     await runCommand(host, '/edit');
-    expect(compose).toHaveBeenCalledWith({ title: 'Editing message 3', text: 'third question' });
+    expect(compose).toHaveBeenCalledWith({
+      title: 'Editing message 3',
+      text: 'third question',
+      isTyped: expect.any(Function),
+    });
     expect(s.conversation.view.messages).toHaveLength(11);
     expect(host.resetTranscript).not.toHaveBeenCalled();
     expect(host.submit).not.toHaveBeenCalled();
