@@ -2,7 +2,7 @@ import { suggestRule } from '../settings';
 import { runCommandTool } from '../tools/shell';
 import type { Approval } from './approval';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
-import { deniedEdit, editedCall } from './toolcall';
+import { deniedEdit, editedCall, hookedEdit } from './toolcall';
 
 /** Why quail asks before running a build command it found on its own. */
 const REASON =
@@ -22,14 +22,15 @@ export class AutoCheckGate {
   /**
    * What to run for the detected `command`: itself, or what the user changed it to, which then stands for it all
    * session. Nothing when it may not run; `notice` says why when that is not what the user chose. `approval` is the
-   * session's decision for a run_command call; `allowForProject` saves the rule when the user answers "always for this
-   * project".
+   * session's decision for a run_command call; `hookBlock` is what a PreToolUse hook says against a command, asked only
+   * of a changed one; `allowForProject` saves the rule when the user answers "always for this project".
    */
   async allow(
     command: string,
     o: {
       cwd: string;
       approval: (args: { command: string }) => Approval;
+      hookBlock: (args: { command: string }) => Promise<string | undefined>;
       approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
       allowForProject: (rule: string) => void;
     },
@@ -43,7 +44,7 @@ export class AutoCheckGate {
     const rule = suggestRule('run_command', args, o.cwd);
     const answer = await o.approve({ tool: runCommandTool, label: command, args, risk: 'exec', reason: REASON, rule });
     if (typeof answer === 'object' && 'edit' in answer) {
-      const changed = changedCheck(args, answer.edit, o.approval);
+      const changed = await changedCheck(args, answer.edit, o);
       // Not decided: they want a check, so quail asks again rather than leave it off for the session.
       if ('problem' in changed)
         return {
@@ -69,17 +70,25 @@ export class AutoCheckGate {
   }
 }
 
-/** The check as the user changed it, or why it can't run: a deny rule covers it, or more than its command changed. */
-function changedCheck(
+/**
+ * The check as the user changed it, or why it can't run: a deny rule or a hook is against it, or more than its command
+ * changed.
+ */
+async function changedCheck(
   args: { command: string },
   edit: Record<string, unknown>,
-  approval: (args: { command: string }) => Approval,
-): { command: string } | { problem: string } {
+  o: {
+    approval: (args: { command: string }) => Approval;
+    hookBlock: (args: { command: string }) => Promise<string | undefined>;
+  },
+): Promise<{ command: string } | { problem: string }> {
   const edited = editedCall(runCommandTool, args, edit);
   if ('problem' in edited) return edited;
   if (Object.keys(edit).some((key) => key !== 'command')) return { problem: 'only its command can be changed' };
   const command = String(edited.args.command);
   if (!command.trim()) return { problem: 'the command is empty' };
-  const need = approval({ command });
-  return need.deny ? { problem: deniedEdit(need) } : { command };
+  const need = o.approval({ command });
+  if (need.deny) return { problem: deniedEdit(need) };
+  const block = command === args.command ? undefined : await o.hookBlock({ command });
+  return block === undefined ? { command } : { problem: hookedEdit(block) };
 }

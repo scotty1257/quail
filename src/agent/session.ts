@@ -2413,12 +2413,21 @@ export class Session {
       verify = autoVerify(this.cwd, this.settings.checks.auto ?? 'build');
       detected = !!verify;
       if (detected) {
+        const warnings: string[] = [];
         const { run, notice } = await this.autoChecks.allow(verify, {
           cwd: this.cwd,
           approval: (args) => this.needsApproval(runCommandTool, args, 'exec'),
+          hookBlock: async (args) => {
+            const pre = await this.runHook('PreToolUse', opts.signal, { tool: runCommandTool.name, args });
+            warnings.push(...(pre?.warnings ?? []));
+            // A stop kills the hook, so it said nothing of the command, which must not be remembered as allowed.
+            return opts.signal.aborted ? 'the turn was stopped' : pre?.block;
+          },
           approve: opts.approve,
           allowForProject: (rule) => this.allowForProject(rule),
         });
+        if (opts.signal.aborted) return 'done';
+        for (const text of warnings) yield { type: 'notice', text };
         if (notice) yield { type: 'notice', text: notice };
         verify = run ?? '';
       }

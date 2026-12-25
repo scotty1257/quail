@@ -7,6 +7,7 @@ function options(need: Approval, answer: ApprovalAnswer = 'yes') {
   return {
     cwd: '/project',
     approval: vi.fn(() => need),
+    hookBlock: vi.fn(async (): Promise<string | undefined> => undefined),
     approve: vi.fn(async () => answer),
     allowForProject: vi.fn(),
   };

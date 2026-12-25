@@ -75,6 +75,9 @@ export function editedCall(
 export const deniedEdit = (need: Approval): string =>
   `it is not allowed by ${need.deny}${need.denyRule ? `: ${need.denyRule}` : ''}`;
 
+/** Why the owner's change to a call can't run when a PreToolUse hook blocks what they made of it. */
+export const hookedEdit = (block: string): string => `a PreToolUse hook blocked it: ${block}`;
+
 /** How much of a change that can't be used the model is shown: enough to see what the owner meant. */
 const CHANGE_SHOWN = 1500;
 

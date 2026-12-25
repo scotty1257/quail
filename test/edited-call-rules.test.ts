@@ -170,4 +170,33 @@ describe('the build check quail offers, changed before it is allowed (#544)', ()
     expect(kept()).toBe(true);
     expect(notices).toContain('run_command(rm*)');
   });
+
+  it('is not run when a PreToolUse hook blocks it, and quail says what the hook said', async () => {
+    const s = await building();
+    const block = 'case "$QUAIL_COMMAND" in rm*) echo "no removing" >&2; exit 2;; esac';
+    s.settings.hooks = [{ event: 'PreToolUse', command: block }];
+    const { events, notices } = await turn(s, [write('a.txt')], ['yes', edited('rm keep.txt')]);
+    expect(checks(events)).toEqual([]);
+    expect(kept()).toBe(true);
+    expect(notices).toContain('no removing');
+  });
+
+  it('is not remembered as allowed when the turn is stopped while a hook judges it', async () => {
+    const s = await building();
+    const judging = join(project, 'judging');
+    const slow = `case "$QUAIL_COMMAND" in *checked*) touch ${judging}; sleep 20;; esac`;
+    s.settings.hooks = [{ event: 'PreToolUse', command: slow }];
+    fake.script = [write('a.txt'), { content: 'done' }];
+    const stop = new AbortController();
+    const poll = setInterval(() => existsSync(judging) && stop.abort(), 20);
+    const answers: ApprovalAnswer[] = ['yes', edited('echo checked >> check.log')];
+    const events: AgentEvent[] = [];
+    const approve = async () => answers.shift() ?? 'no';
+    for await (const ev of s.run('go', { signal: stop.signal, approve, interactive: true })) events.push(ev);
+    clearInterval(poll);
+    expect(stop.signal.aborted).toBe(true);
+    expect(checks(events)).toEqual([]);
+    expect((await turn(s, [write('b.txt')], ['yes', 'no'])).asked).toHaveLength(2);
+    expect(existsSync(join(project, 'check.log'))).toBe(false);
+  });
 });

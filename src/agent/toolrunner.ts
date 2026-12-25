@@ -38,6 +38,7 @@ import {
   editedCall,
   editedNote,
   HOOK_FEEDBACK,
+  hookedEdit,
   INTERRUPTED_BEFORE_RUN,
   INTERRUPTED_BY_USER,
   type Refusal,
@@ -571,7 +572,7 @@ export class ToolRunner {
     if (judged.need.deny) return { problem: deniedEdit(judged.need), stopped: true };
     const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: tool.name, args: edited.args });
     for (const text of pre?.warnings ?? []) yield { type: 'notice', text };
-    if (pre?.block) return { problem: `a PreToolUse hook blocked it: ${pre.block}`, stopped: true };
+    if (pre?.block) return { problem: hookedEdit(pre.block), stopped: true };
     return { args: edited.args, judged };
   }
 
