@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SavedCopy, type Snapshot } from '../src/agent/savedcopy';
 import * as store from '../src/store/db';
@@ -117,6 +118,24 @@ describe('a message noted as being sent', () => {
     expect(store.queuedCounts().get('chat')).toBe(1);
     look(uid);
     expect(store.queuedCounts().get('chat')).toBe(1);
+  });
+
+  it('counts once beside those in the queue, not while a living process sends it, and with the database locked', () => {
+    const uid = waitingIn();
+    for (const id of ['a', 'c']) store.noteSending({ uid, id }, HOTEL);
+    notedBy(process.ppid);
+    expect(store.queuedCounts().get('chat')).toBe(1);
+    notedBy(endedPid());
+    const writer = new DatabaseSync(join(folder, 't.db'));
+    writer.exec('BEGIN IMMEDIATE');
+    const asked = performance.now();
+    expect(store.queuedCounts().get('chat')).toBe(3);
+    // The wait for the lock is seconds long.
+    expect(performance.now() - asked).toBeLessThan(500);
+    writer.exec('ROLLBACK');
+    writer.close();
+    look(uid);
+    expect(store.queuedCounts().get('chat')).toBe(3);
   });
 
   it('is gone with a conversation that was deleted', () => {
