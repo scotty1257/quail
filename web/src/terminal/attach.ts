@@ -3,6 +3,8 @@
  * Pure, so a test can call it without an emulator. The agent never reads the terminal any other way.
  */
 
+import { fenceFor } from '../../../src/util/mdtext';
+
 /** How many lines of scrollback go above the visible screen when nothing is selected. */
 export const ATTACH_SCROLLBACK_LINES = 200;
 
@@ -42,7 +44,7 @@ export function attachBlock(text: TerminalText, where: { cwd: string; home?: str
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   if (lines.length === 0) return undefined;
   const body = capFromStart(lines, ATTACH_MAX_BYTES);
-  const fence = fenceFor(body);
+  const fence = fenceFor(body.join('\n'));
   return [`Terminal (${tildePath(where.cwd, where.home)}):`, `${fence}text`, ...body, fence].join('\n');
 }
 
@@ -105,10 +107,4 @@ function tailWithin(line: string, max: number): string {
     used += bytes(chars[start]);
   }
   return chars.slice(start).join('');
-}
-
-/** A fence longer than any run of backticks in the body, so output that holds a fence can't close the block early. */
-function fenceFor(lines: string[]): string {
-  const longest = Math.max(0, ...lines.flatMap((l) => (l.match(/`+/g) ?? []).map((run) => run.length)));
-  return '`'.repeat(Math.max(3, longest + 1));
 }

@@ -11,6 +11,8 @@ import { renderPlan } from '../../tools/plan';
 import { jobState, killJob, listJobs } from '../../tools/shell';
 import { searchProvider } from '../../tools/web';
 import { tildify } from '../../util/format';
+import { codeSpan, fenceFor } from '../../util/mdtext';
+import { inOneLine } from '../../util/text';
 import { prepareSpeech, stopSpeaking } from '../../voice';
 import { resolveSpeech } from '../../voice/tts';
 import { BLANK_TITLE, sessionTitle } from '../text';
@@ -222,6 +224,9 @@ export function cmdAgents(ctx: CommandContext) {
   );
 }
 
+/** A job's command as Markdown shows it, on one line and with what can't be seen in it written out. */
+const commandAsCode = (command: string): string => codeSpan(inOneLine(command));
+
 export function cmdJobs(ctx: CommandContext) {
   const { rest, host } = ctx;
   const notice = host.notice;
@@ -238,15 +243,15 @@ export function cmdJobs(ctx: CommandContext) {
   if (sub && /^#?\d+$/.test(sub)) {
     const j = all.find((x) => x.id === Number(sub.replace('#', '')));
     if (!j) return notice(`No job ${sub}`, 'error');
-    md(
-      `**#${j.id}** \`${j.command}\` — ${jobState(j)}\n\n\`\`\`\n${j.out.trim().split('\n').slice(-40).join('\n') || '(no output)'}\n\`\`\``,
-    );
+    const out = j.out.trim().split('\n').slice(-40).join('\n') || '(no output)';
+    const fence = fenceFor(out);
+    md(`**#${j.id}** ${commandAsCode(j.command)} — ${jobState(j)}\n\n${fence}\n${out}\n${fence}`);
     return;
   }
   if (sub) return notice('Usage: /jobs [<n>|kill <n>]', 'warn');
   md(
     all.length
-      ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${jobState(j) === 'running' ? '● running' : jobState(j)} · \`${j.command}\``).join('\n')}`
+      ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${jobState(j) === 'running' ? '● running' : jobState(j)} · ${commandAsCode(j.command)}`).join('\n')}`
       : '_No background jobs. The model starts them with `run_command background=true`._',
   );
 }

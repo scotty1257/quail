@@ -22,6 +22,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { codeSpan } from '../util/mdtext';
 import { displayText } from '../util/text';
 import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide, sameConflicts } from './fileside';
 import { hasAllWords, linesTakenOut, tookOneOf } from './words';
@@ -2863,19 +2864,6 @@ export function rewindReport(
   // The lines are rendered as markdown: without a blank line a heading or a sentence joins the bullet before it.
   const lines = blocks.flatMap((block, i) => (i ? ['', ...block] : block));
   return { summary: parts.filter(Boolean).join(', '), lines };
-}
-
-/**
- * A file or folder name as a markdown code span, made safe to print (see displayText). The fence is one backtick
- * longer than any run of them in the name, so a name with a backtick does not end the span early.
- */
-function codeSpan(name: string): string {
-  const text = displayText(name);
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = '`'.repeat(longest + 1);
-  // A span's content may not start or end on a backtick; one space each side is dropped by the renderer.
-  const pad = /^`|`$|^ .* $/.test(text) ? ' ' : '';
-  return `${fence}${pad}${text}${pad}${fence}`;
 }
 
 /**

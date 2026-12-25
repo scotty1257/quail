@@ -8,7 +8,7 @@
 
 import type { Links, Marked, Token, Tokens } from 'marked';
 import { isMathToken } from './mathsyntax';
-import { plainBreaks, writtenOut } from './text';
+import { displayText, plainBreaks, writtenOut } from './text';
 
 const ENTITIES: Record<string, string> = {
   '&amp;': '&',
@@ -208,3 +208,22 @@ function hasMoreCells(table: Tokens.Table): boolean {
   const cells = [table.header, ...table.rows].flat().map((cell) => cell.text);
   return words([head, ...rows].join('')) !== words(cells.join(''));
 }
+
+/** How many backticks the longest run of them in `text` has. */
+const longestRun = (text: string): number =>
+  (text.match(/`+/g) ?? []).reduce((longest, run) => Math.max(longest, run.length), 0);
+
+/**
+ * A name, a command or other words from outside as a Markdown code span, made safe to print (see displayText). The
+ * fence is one backtick longer than any run of them in the words, so a backtick does not end the span early.
+ */
+export function codeSpan(words: string): string {
+  const text = displayText(words);
+  const fence = '`'.repeat(longestRun(text) + 1);
+  // A span's content may not start or end on a backtick; one space each side is dropped by the renderer.
+  const pad = /^`|`$|^ .* $/.test(text) ? ' ' : '';
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/** The fence for a code block that holds `text`: longer than any run of backticks in it, which would close it early. */
+export const fenceFor = (text: string): string => '`'.repeat(Math.max(3, longestRun(text) + 1));
