@@ -4,12 +4,15 @@ import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StoredMessage } from '../src/agent/request';
+import { typedWords } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import { createSession } from '../src/modes';
 import { commandsDir, skillsDir } from '../src/paths';
 import { serverAddress, startServer } from '../src/serve';
+import * as store from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama, type FakeRequest } from './fake-ollama';
 import { tempDir, watchWrites } from './helpers';
@@ -196,7 +199,7 @@ describe('a search for a command that is sent again or edited is planned from th
   }, 60_000);
 });
 
-it('a search for an API client’s message is planned from that message', async () => {
+it('a search for an API client’s message is planned from that message, which memory does not take for yours', async () => {
   const root = realpathSync(tempDir('command-search-api'));
   const server = await startServer(config(), { port: 0, token: 'test-token', root });
   const post = (path: string, body: object) =>
@@ -208,6 +211,10 @@ it('a search for an API client’s message is planned from that message', async 
   try {
     const { id } = await (await post('/sessions', { mode: 'chat', cwd: root })).json();
     await (await post(`/sessions/${id}/messages`, { input: 'any news about quails?' })).text();
+    // The conversation can go on in the terminal, where memory reads what was typed in it.
+    const sent = store.loadSessionById(id)?.messages.find((m) => m.role === 'user');
+    expect(sent?.content).toContain('any news about quails?');
+    expect(typedWords(sent as StoredMessage)).toBe('');
   } finally {
     server.close();
   }

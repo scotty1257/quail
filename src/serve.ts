@@ -331,8 +331,8 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
         try {
           for await (const ev of s.run(b.input, {
             signal: ac.signal,
-            // The client asked for this text, so a search may be planned from it.
-            typedLine: b.input,
+            // A program sent this text: a search may be planned from it, but it is not kept as the owner's words.
+            searchFor: b.input,
             approve: async (r) => (s.auto && !r.reason ? 'yes' : 'no'),
           }))
             send(ev);

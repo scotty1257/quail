@@ -281,6 +281,8 @@ type MessageOptions = TurnOptions & {
   label?: string;
   /** What the owner typed for text they didn't write, or did not write all of (StoredMessage.typedLine). */
   typedLine?: string;
+  /** What a search may be planned from, for a message nobody typed that asks for one all the same. Not kept with it. */
+  searchFor?: string;
   /** Where the message waited until this turn, noted as being sent until the conversation is saved with it. */
   waited?: Waited;
 };
@@ -299,11 +301,13 @@ export interface TurnWords {
   shown: string;
 }
 
-function turnWords(input: string, words: Pick<MessageOptions, 'ownWords' | 'typedLine' | 'label'>): TurnWords {
-  const { ownWords } = words;
+type SaidWith = Pick<MessageOptions, 'ownWords' | 'typedLine' | 'label' | 'searchFor'>;
+
+function turnWords(input: string, words: SaidWith): TurnWords {
+  const { ownWords, searchFor } = words;
   return {
     typed: ownWords === undefined ? input : typedWords({ ownWords }),
-    searchable: typedWords(words),
+    searchable: searchFor ?? typedWords(words),
     shown: shownInstead(words) ?? input,
   };
 }
