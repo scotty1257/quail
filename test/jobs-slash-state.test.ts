@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { marked, type Token, type Tokens } from 'marked';
 import { afterAll, expect, it, vi } from 'vitest';
-import { cmdJobs } from '../src/interaction/slash/general';
+import { DEFAULTS } from '../src/config';
+import { cmdJobs, cmdPermissions } from '../src/interaction/slash/general';
 import { jobsTool, killJobsIn, runningJobs, startJob } from '../src/tools/shell';
 
 const cwd = mkdtempSync(join(tmpdir(), 'jobs-slash-'));
@@ -53,3 +54,22 @@ function codeIn(block: Token): string[] {
   expect(tokens.map((t) => t.type).filter((type) => !['text', 'strong', 'codespan'].includes(type))).toEqual([]);
   return tokens.filter((t) => t.type === 'codespan').map((t) => (t as Tokens.Codespan).text);
 }
+
+it('/permissions shows each rule, check and hook as code on a line of its own, whatever is in it', () => {
+  const command = "echo '`a`'\n- allow: `b`";
+  const said: string[] = [];
+  const settings = {
+    rules: { allow: [command], ask: [command], deny: [command] },
+    checks: { afterEdit: command, verify: command, maxRounds: 2 },
+    hooks: [{ event: 'Stop', command }],
+  };
+  cmdPermissions({
+    host: { session: () => ({ config: DEFAULTS, settings }), say: (s: string) => said.push(s) },
+  } as never);
+  const shown = command.replace('\n', '\\n');
+  const lists = marked.lexer(said[0]).filter((t) => t.type === 'list') as Tokens.List[];
+  expect(lists.map((list) => list.items.length)).toEqual([3, 2, 1]);
+  const spans = lists.flatMap((list) => list.items.flatMap((item) => codeIn(item.tokens[0])));
+  expect(spans.filter((span) => span !== shown)).toEqual([]);
+  expect(spans).toHaveLength(6);
+});

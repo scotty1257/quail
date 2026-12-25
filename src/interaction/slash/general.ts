@@ -224,8 +224,8 @@ export function cmdAgents(ctx: CommandContext) {
   );
 }
 
-/** A job's command as Markdown shows it, on one line and with what can't be seen in it written out. */
-const commandAsCode = (command: string): string => codeSpan(inOneLine(command));
+/** A command or a rule as Markdown shows it, on one line and with what can't be seen in it written out. */
+const asCode = (command: string): string => codeSpan(inOneLine(command));
 
 export function cmdJobs(ctx: CommandContext) {
   const { rest, host } = ctx;
@@ -245,13 +245,13 @@ export function cmdJobs(ctx: CommandContext) {
     if (!j) return notice(`No job ${sub}`, 'error');
     const out = j.out.trim().split('\n').slice(-40).join('\n') || '(no output)';
     const fence = fenceFor(out);
-    md(`**#${j.id}** ${commandAsCode(j.command)} — ${jobState(j)}\n\n${fence}\n${out}\n${fence}`);
+    md(`**#${j.id}** ${asCode(j.command)} — ${jobState(j)}\n\n${fence}\n${out}\n${fence}`);
     return;
   }
   if (sub) return notice('Usage: /jobs [<n>|kill <n>]', 'warn');
   md(
     all.length
-      ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${jobState(j) === 'running' ? '● running' : jobState(j)} · ${commandAsCode(j.command)}`).join('\n')}`
+      ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${jobState(j) === 'running' ? '● running' : jobState(j)} · ${asCode(j.command)}`).join('\n')}`
       : '_No background jobs. The model starts them with `run_command background=true`._',
   );
 }
@@ -268,7 +268,7 @@ export function cmdPermissions(ctx: CommandContext) {
   const s = ctx.host.session();
   const md = ctx.host.say;
   const st = s.settings;
-  const list = (xs: string[]) => (xs.length ? xs.map((x) => `\`${x}\``).join(', ') : '_none_');
+  const list = (xs: string[]) => (xs.length ? xs.map(asCode).join(', ') : '_none_');
   md(
     [
       '**Permissions** _(deny > ask > allow; dangerous commands always ask)_',
@@ -278,12 +278,12 @@ export function cmdPermissions(ctx: CommandContext) {
       `- deny: ${list(st.rules.deny)}`,
       '',
       '**Checks**',
-      `- after each edit: ${st.checks.afterEdit ? `\`${st.checks.afterEdit}\`` : '_off_'}`,
-      `- before finishing: ${st.checks.verify ? `\`${st.checks.verify}\` (up to ${st.checks.maxRounds} fix rounds)` : '_off_'}`,
+      `- after each edit: ${st.checks.afterEdit ? asCode(st.checks.afterEdit) : '_off_'}`,
+      `- before finishing: ${st.checks.verify ? `${asCode(st.checks.verify)} (up to ${st.checks.maxRounds} fix rounds)` : '_off_'}`,
       '',
       '**Hooks**',
       ...(st.hooks.length
-        ? st.hooks.map((h) => `- ${h.event}${h.match ? ` (${h.match})` : ''}: \`${h.command}\``)
+        ? st.hooks.map((h) => `- ${h.event}${h.match ? ` (${h.match})` : ''}: ${asCode(h.command)}`)
         : ['- _none_']),
       '',
       `_Edit \`${tildify(configPath())}\` or \`.quail/settings.toml\`${st.untrusted ? ` — ${st.untrusted}` : ''}. “Always allow in this project” answers are saved for you too._`,
