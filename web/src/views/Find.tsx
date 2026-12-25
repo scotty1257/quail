@@ -8,6 +8,7 @@ import {
   countText,
   type FindPlace,
   findMatches,
+  onOpenFind,
   paintMatches,
   placeOf,
   revealMatch,
@@ -115,6 +116,7 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
       }),
     [desktop, show, step],
   );
+  useEffect(() => onOpenFind(show), [show]);
 
   useEffect(() => {
     if (!open) return;

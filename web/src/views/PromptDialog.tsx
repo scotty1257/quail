@@ -86,7 +86,10 @@ export function PromptDialog({
     () =>
       watchDismiss({
         target: window,
-        inside: (node) => node instanceof Node && (card.current?.contains(node) ?? false),
+        // A press in a dialog over the page (the action search) is for that dialog, and leaves the question.
+        inside: (node) =>
+          node instanceof Node &&
+          (card.current?.contains(node) === true || (node as Partial<Element>).closest?.('dialog') != null),
         presses,
         onDismiss: () => answer.current(null),
       }),

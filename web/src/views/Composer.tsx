@@ -68,7 +68,6 @@ import {
   type MenuSection,
   menuPlacement,
   roomAround,
-  scrollToShow,
 } from '../slashmenu';
 import { type StopTarget, sendStop } from '../stop';
 import { isKeyboardFold, watchKeyboardFold } from '../viewport';
@@ -76,6 +75,7 @@ import { sayHere } from '../voice/say';
 import { stopSpeaking } from '../voice/speaker';
 import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
+import { menuList, optionId, showSelected } from './menulist';
 import { RisingBanner } from './page';
 import { ScreenshotPicker } from './ScreenshotPicker';
 import { MicButton, VoiceAnnouncer } from './Voice';
@@ -304,13 +304,6 @@ export const DICTATION_ANNOUNCEMENT: Record<DictationPhase, string> = {
  */
 export const sendDip = (sends: number): 'a' | 'b' | undefined => (sends === 0 ? undefined : sends % 2 ? 'a' : 'b');
 
-/** The id of the menu's row `i`, which the message box names as the highlighted one. */
-const optionId = (menuId: string, i: number) => `${menuId}-${i}`;
-
-/** Where each section's rows start in the whole list, which the highlight and the ids count through. */
-const sectionStarts = (sections: MenuSection[]) =>
-  sections.map((_, s) => sections.slice(0, s).reduce((n, section) => n + section.rows.length, 0));
-
 /**
  * The composer's menu, of commands or of paths. It floats over the page beside the message box, on the side and in
  * the room menuPlacement gave it, so opening it moves nothing on the page. It is a listbox the box drives: the keys
@@ -330,7 +323,7 @@ export function ComposerMenu({
   onHover,
   onPick,
 }: {
-  /** The listbox's id; a row's is this, a dash and its place in the whole list, and a heading's has an h. */
+  /** The listbox's id, which its rows' ids are made from (menuList). */
   id: string;
   label: string;
   sections: MenuSection[];
@@ -343,42 +336,18 @@ export function ComposerMenu({
   onPick: (row: MenuRow) => void;
 }): ReactNode {
   const room = placement ? ({ '--menu-room': `${placement.room}px` } as CSSProperties) : undefined;
-  const starts = sectionStarts(sections);
-  const option = (row: MenuRow, i: number) => (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are the message box's, which names this row with aria-activedescendant.
-    <div
-      key={row.label}
-      id={optionId(id, i)}
-      role="option"
-      tabIndex={-1}
-      aria-selected={i === selected}
-      className={i === selected ? 'menu-option menu-selected' : 'menu-option'}
-      onClick={() => onPick(row)}
-      onMouseMove={() => i !== selected && onHover(i)}
-    >
-      <span className="menu-name">{row.label}</span>
-      {row.hint && <span className="menu-hint">{row.hint}</span>}
-    </div>
-  );
   return (
     <div className="menu-lift" data-side={placement?.side ?? 'above'} style={room}>
       <Card ref={menuRef} className="menu" padding={1} onMouseDown={holdFocus}>
-        <div role="listbox" id={id} aria-label={label}>
-          {sections.map((section, s) => {
-            const rows = section.rows.map((row, r) => option(row, starts[s] + r));
-            if (!section.heading) return rows;
-            // The heading names its group, and is hidden so it is not read again as a row of the list.
-            return (
-              // biome-ignore lint/a11y/useSemanticElements: a group of a listbox's options, which a fieldset is not.
-              <div key={section.heading} role="group" aria-labelledby={`${id}-h${s}`}>
-                <div id={`${id}-h${s}`} className="menu-heading" aria-hidden="true">
-                  {section.heading}
-                </div>
-                {rows}
-              </div>
-            );
-          })}
-        </div>
+        {menuList({
+          id,
+          label,
+          sections,
+          selected,
+          words: (row) => ({ name: row.label, hint: row.hint }),
+          onHover,
+          onPick,
+        })}
       </Card>
     </div>
   );
@@ -813,6 +782,10 @@ export function Composer({
       composer.stopSending();
       return true;
     }
+    if (typeof step === 'object') {
+      void composer.run(step.run);
+      return true;
+    }
     area.current?.focus();
     if (step === 'dictate') dictation.toggle();
     return step !== 'wait';
@@ -828,23 +801,10 @@ export function Composer({
   // The box's edge turns the mode's colour only when Tab put the focus in it (markKeyboardFocus), not on open or a press.
   useEffect(() => (area.current ? markKeyboardFocus(area.current) : undefined), []);
 
-  // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view, with its group's
-  // heading when it is the group's first row. The menu scrolls itself (scrollToShow): scrollIntoView would scroll the
-  // page under the floating menu as well.
+  // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves with the selection, the list or the room.
   useEffect(() => {
-    const list = menuRef.current;
-    const row = list?.querySelector<HTMLElement>('.menu-selected');
-    if (!list || !row) return;
-    const group = row.closest<HTMLElement>('[role="group"]');
-    const from = group?.querySelector('[role="option"]') === row ? group : row;
-    const origin = list.getBoundingClientRect().top - list.scrollTop;
-    const span = {
-      top: from.getBoundingClientRect().top - origin,
-      bottom: row.getBoundingClientRect().bottom - origin,
-    };
-    const pad = Number.parseFloat(window.getComputedStyle(list).paddingTop) || 0;
-    list.scrollTop = scrollToShow(span, { scrollTop: list.scrollTop, height: list.clientHeight }, pad);
+    showSelected(menuRef.current);
   }, [selected, rows, placement]);
 
   // The menu floats over the page, so it is placed where it fits in the window before it shows, and again when the

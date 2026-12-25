@@ -9,6 +9,26 @@ import { coarsePointer } from './viewport';
  * back.
  */
 
+/** When an action was last picked in the action search, on the page's clock, and whether nothing was pressed since. */
+const picked = { at: Number.NEGATIVE_INFINITY, latest: false };
+
+/** Notes that the owner picks an action in the action search, here and now. */
+export function notePick(): void {
+  picked.at = performance.now();
+  picked.latest = true;
+}
+
+/** When the action search last took an Escape or a press for itself without a pick, on the page's clock. */
+const taken = { Escape: Number.NEGATIVE_INFINITY, pointer: Number.NEGATIVE_INFINITY };
+
+/**
+ * Notes that an Escape or a press, here and now, was the action search's: it closed the search or changed what is under
+ * the pointer, so the second of a double press would land on something else.
+ */
+export function noteTaken(by: keyof typeof taken): void {
+  taken[by] = performance.now();
+}
+
 /** Whether nothing on the page has the focus, as after the control that had it went away. */
 const nothingFocused = (): boolean => !document.activeElement || document.activeElement === document.body;
 
@@ -21,10 +41,11 @@ function emptyBoxFocused(): boolean {
 /**
  * Gives `card`, a question as it appears, the focus if this page asked for it (`asked`) and the owner is not busy
  * elsewhere: its search box, else the card itself. Never an answer, so an Enter pressed for something else, or still
- * held down from the command, picks none.
+ * held down from the command, picks none. A command picked in the action search leaves a message half written in the
+ * box, which is not being busy with it: the question it asks still takes the focus, until another press.
  */
 export function focusQuestion(card: HTMLElement | null, asked: boolean): void {
-  if (!card || !asked || coarsePointer() || !(nothingFocused() || emptyBoxFocused())) return;
+  if (!card || !asked || coarsePointer() || !(nothingFocused() || emptyBoxFocused() || picked.latest)) return;
   (card.querySelector<HTMLElement>('input') ?? card).focus({ preventScroll: true });
 }
 
@@ -65,6 +86,51 @@ export function noteAnswer(): void {
  * already typed in it.
  */
 export const justAnswered = (at: number): boolean => at - answeredAt < DOUBLE_PRESS_MS;
+
+/**
+ * Keeps the second press of a double press that picked an action (notePick), or that the action search took for itself
+ * (noteTaken), from the page under the search, which has the keyboard and the pointer again by then: an Enter would send
+ * what the message box holds or press the button that had the focus, an Escape would decline an approval or stop the
+ * answer, and a click would land on whatever is there, an approval's Allow included. A press is dropped or let through
+ * whole, by when it began. A click with no press behind it (`detail` 0) is the page's own, as when a command
+ * saves a file. Returns the stop.
+ */
+export function dropSecondPress(page: Pick<Window, 'addEventListener' | 'removeEventListener'>): () => void {
+  const dropped = { enter: false, escape: false, pointer: false };
+  const soonAfter = (e: Event, at: number): boolean => e.timeStamp - at < DOUBLE_PRESS_MS;
+  const begins = (e: Event): boolean => {
+    const second = soonAfter(e, picked.at);
+    if (!second) picked.latest = false;
+    return second;
+  };
+  const drop = (e: Event) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter') picked.latest = false;
+    else {
+      if (!e.repeat) dropped.enter = begins(e);
+      if (dropped.enter) drop(e);
+    }
+    if (e.key === 'Escape') {
+      if (!e.repeat) dropped.escape = soonAfter(e, taken.Escape);
+      if (dropped.escape) drop(e);
+    }
+  };
+  const onPointer = (e: MouseEvent) => {
+    if (e.type === 'pointerdown') dropped.pointer = begins(e) || soonAfter(e, taken.pointer);
+    if (dropped.pointer && !(e.type === 'click' && e.detail === 0)) drop(e);
+  };
+  const pointer = ['pointerdown', 'pointerup', 'click'] as const;
+  const capture = { capture: true };
+  page.addEventListener('keydown', onKey, capture);
+  for (const type of pointer) page.addEventListener(type, onPointer, capture);
+  return () => {
+    page.removeEventListener('keydown', onKey, capture);
+    for (const type of pointer) page.removeEventListener(type, onPointer, capture);
+  };
+}
 
 /**
  * Whether the question `promptId` has only just taken another's place, asked as an answer to it comes in. The second

@@ -1113,6 +1113,19 @@ describe('menuTemplate', () => {
     expect(m.sent).toEqual([{ kind: 'toggleDiff' }]);
   });
 
+  it('finds an action from View with ⌘P, in any window of the app, but never in a document’s', () => {
+    const m = menu();
+    expect(m.find('Find Action…').accelerator).toBe('CmdOrCtrl+P');
+    expect(m.find('Find Action…').enabled).not.toBe(false);
+    m.click('Find Action…');
+    expect(m.sent).toEqual([{ kind: 'findAction' }]);
+    // The page opens the search itself, and a document window has none: the app window comes forward instead.
+    expect(commandAction({ kind: 'findAction' }, { page: 'home' })).toBeUndefined();
+    expect(isForDocuments({ kind: 'findAction' })).toBe(false);
+    const view = m.template.find((i) => i.label === 'View')?.submenu as MenuItemConstructorOptions[];
+    expect(view[0].label).toBe('Find Action…');
+  });
+
   it("toggles home's terminal from View in its folder, where Changes and Reveal, which need a conversation, stay off", () => {
     const m = menu({ focused: state({ cwd: '/w' }) });
     expect(m.find('Terminal').enabled).toBe(true);

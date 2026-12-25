@@ -22,10 +22,10 @@ const isButtonAnswer = (answer: string): answer is ButtonAnswer =>
   ['yes', 'always', 'project', 'edit', 'feedback', 'no'].includes(answer);
 
 /**
- * A label in the web app's spelling of the name: the terminal writes "quail", the web app "Quail". Only the decline
- * label passes through here, since a grant's label can quote a command or rule, which must show exactly as it is.
+ * A label in the web app's spelling of the name: the terminal writes "quail", the web app "Quail". Of an approval's
+ * labels only the decline one passes through here: a grant's can quote a command or rule, which must show as it is.
  */
-const webName = (label: string): string => label.replace(/\bquail\b/g, 'Quail');
+export const webName = (label: string): string => label.replace(/\bquail\b/g, 'Quail');
 
 /**
  * How the terminal words each answer, for one whose label the page can't rebuild: the detail the frame doesn't carry
@@ -276,13 +276,16 @@ export function subscribeAllowHeld(listener: () => void): () => void {
 export const isAllowKey = (e: { key: string; ctrlKey: boolean; metaKey: boolean }): boolean =>
   e.key === 'Enter' && (e.ctrlKey || e.metaKey);
 
+/** Whether the page runs on an Apple device, whose shortcuts are on ⌘: `platform` is navigator.platform. */
+export const isApple = (platform: string): boolean => /^(Mac|iPhone|iPad|iPod)/.test(platform);
+
 /**
  * The name of the key that allows once, as the keyboard prints it: ⌘↩ on an Apple keyboard, Ctrl+Enter elsewhere. The
  * card shows it inside its Allow once button. approvalKey takes either on any keyboard, so the hint never names a key
  * that doesn't work. `platform` is navigator.platform ("MacIntel" on a Mac, in a browser and in the desktop app alike).
  */
 export function allowKeyName(platform: string): string {
-  return /^(Mac|iPhone|iPad|iPod)/.test(platform) ? '⌘↩' : 'Ctrl+Enter';
+  return isApple(platform) ? '⌘↩' : 'Ctrl+Enter';
 }
 
 /** The tools whose question names what they act on, after a verb: `Edit src/a.ts?`. */

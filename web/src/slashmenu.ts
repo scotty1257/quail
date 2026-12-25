@@ -4,6 +4,8 @@
  * Composer.tsx draws it.
  */
 
+import { COMMAND_DESCRIPTORS, descriptorFor } from '../../src/interaction/commands';
+import { webName } from './approval';
 import { type CommandEntry, commandMatches } from './composer';
 
 /** Where the composer is: on home, before a conversation exists, or in one. */
@@ -32,17 +34,30 @@ const NEEDS_A_CONVERSATION = new Set([
   '/exit',
 ]);
 
-/** The built-ins that only say how they are used when nothing follows their name. */
-const NEEDS_WORDS = new Set(['/rename']);
-
 /** The commands the web engine never runs: it answers them by pointing at the Conversations page. */
 const NOT_ON_THE_WEB = new Set(['/resume', '/sessions']);
+
+/** The built-ins as the engine lists them, for what must show before it answers, or when it doesn't. */
+export const BUILT_IN_COMMANDS: readonly CommandEntry[] = COMMAND_DESCRIPTORS.map(({ name, aliases, help }) => ({
+  name,
+  aliases: [...aliases],
+  help,
+}));
+
+/**
+ * What to ask for before running a command that does nothing without words after its name; undefined for one that runs
+ * as it is.
+ */
+export function wordsNeeded(c: CommandEntry): string | undefined {
+  if (!c.source) return descriptorFor(c.name)?.needsWords;
+  return c.needsWords === false ? undefined : `Words to send with ${c.name}`;
+}
 
 /**
  * The commands the menu offers in `place`, in the order the engine lists them: none the web can't run, and on home
  * none that need a conversation to act on. A command this does not know (one the engine added since) is offered.
  */
-export function offeredCommands(list: CommandEntry[], place: MenuPlace): CommandEntry[] {
+export function offeredCommands(list: readonly CommandEntry[], place: MenuPlace): CommandEntry[] {
   return list.filter(
     (c) => !NOT_ON_THE_WEB.has(c.name) && (place === 'conversation' || !NEEDS_A_CONVERSATION.has(c.name)),
   );
@@ -75,6 +90,8 @@ type Group = (typeof GROUPS)[number];
  */
 interface WebCommand {
   group: Group;
+  /** Its name in the action search, where the web's differs from the one the surfaces share (CommandDescriptor.title). */
+  title?: string;
   here: string;
   home?: string;
 }
@@ -134,7 +151,11 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
   },
   '/perf': { group: 'This conversation', here: 'Show cache reuse, prefill and decode speed for this conversation.' },
   '/jobs': { group: 'This conversation', here: 'Show the background commands and their output.' },
-  '/exit': { group: 'This conversation', here: 'Leave this conversation and go home.' },
+  '/exit': {
+    group: 'This conversation',
+    title: 'Leave this conversation',
+    here: 'Leave this conversation and go home.',
+  },
   '/auto': { group: 'Approvals', here: 'Turn auto mode on or off: edits and commands run without asking.' },
   '/plan': { group: 'Approvals', here: 'Turn plan mode on or off: read-only until you approve a plan.' },
   '/permissions': { group: 'Approvals', here: 'Show the permission rules, hooks and checks.' },
@@ -160,6 +181,12 @@ export function commandHint(c: CommandEntry, place: MenuPlace): string {
   const web = c.source ? undefined : WEB_COMMANDS[c.name];
   if (!web) return c.help;
   return (place === 'home' && web.home) || web.here;
+}
+
+/** A command's name in the action search: what it does, or for the user's own its `/name`. */
+export function commandTitle(c: CommandEntry): string {
+  if (c.source) return c.name;
+  return WEB_COMMANDS[c.name]?.title ?? webName(descriptorFor(c.name)?.title ?? c.name);
 }
 
 /** A run of the menu's rows, under a heading or under none. */
@@ -191,30 +218,39 @@ const ORDER = new Map(Object.keys(WEB_COMMANDS).map((name, i) => [name, i]));
 const placeOf = (c: CommandEntry) => (c.source ? undefined : ORDER.get(c.name)) ?? ORDER.size;
 
 /**
+ * Commands offered in `place`, each under its heading (Modes, Model, This conversation, … Skills, Your commands, Help;
+ * see headingIn) in the web's order, the user's own in the engine's. A heading with nothing under it is left out.
+ */
+export function commandGroups(
+  offered: readonly CommandEntry[],
+  place: MenuPlace,
+): { heading: string; commands: CommandEntry[] }[] {
+  const ordered = [...offered].sort((a, b) => placeOf(a) - placeOf(b));
+  return GROUPS.map((group) => ({
+    heading: headingIn(group, place),
+    commands: ordered.filter((c) => groupOf(c) === group),
+  })).filter((g) => g.commands.length > 0);
+}
+
+/**
  * The slash menu for what has been typed, in `place`. With only `/`, every command offered there, under its heading
- * (Modes, Model, This conversation, … Skills, Your commands, Help; see headingIn) in the web's order, the user's own in
- * the engine's, a heading with nothing under it left out. Once a name is being typed, the matches alone, with no
- * headings, in the engine's order after the one typed in full; nothing when none match.
+ * (commandGroups). Once a name is being typed, the matches alone, with no headings, in the engine's order after the one
+ * typed in full; nothing when none match.
  */
 export function commandMenu(list: CommandEntry[], typed: string, place: MenuPlace): MenuSection[] {
   const matches = commandMatches(offeredCommands(list, place), typed);
   const inFull = (c: CommandEntry) => c.name === typed || c.aliases.includes(typed);
-  const needsWords = (c: CommandEntry) => (c.source ? c.needsWords !== false : NEEDS_WORDS.has(c.name));
   const row = (c: CommandEntry): MenuRow => ({
     value: `${c.name} `,
     label: c.name,
     hint: commandHint(c, place),
-    ...(inFull(c) && !needsWords(c) ? { complete: true } : {}),
+    ...(inFull(c) && !wordsNeeded(c) ? { complete: true } : {}),
   });
   if (typed !== '/') {
     const rows = [...matches].sort((a, b) => Number(inFull(b)) - Number(inFull(a))).map(row);
     return rows.length ? [{ rows }] : [];
   }
-  const ordered = [...matches].sort((a, b) => placeOf(a) - placeOf(b));
-  return GROUPS.map((group) => ({
-    heading: headingIn(group, place),
-    rows: ordered.filter((c) => groupOf(c) === group).map(row),
-  })).filter((s) => s.rows.length > 0);
+  return commandGroups(matches, place).map(({ heading, commands }) => ({ heading, rows: commands.map(row) }));
 }
 
 /** A row of the composer's menu: what choosing it puts in the box, the name it shows, and the words after the name. */

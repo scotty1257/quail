@@ -107,8 +107,11 @@ interface ConversationProps {
   onGo?: (route: Route) => void;
 }
 
-/** What a message sent to a conversation that could not be opened gets; the line above it says why it could not. */
-const NOT_OPEN = 'Not sent, because this conversation is not open. Press Try again first; your message stays here.';
+/** What a message or a command for a conversation that could not be opened gets; the line above says why it could not. */
+const NOT_OPEN = {
+  message: 'Not sent, because this conversation is not open. Press Try again first; your message stays here.',
+  command: 'The command did not run, because this conversation is not open. Press Try again first.',
+};
 
 function ConversationView({
   connection,
@@ -202,7 +205,7 @@ function ConversationView({
     connection,
     onError: setError,
     onSending: leaving,
-    refusal: () => (stopped ? NOT_OPEN : undefined),
+    refusal: (what) => (stopped ? NOT_OPEN[what] : undefined),
     say: (arg) => sayHere(arg, { voice, hush }),
   });
   const revisions = useRevisions({

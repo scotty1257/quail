@@ -174,10 +174,11 @@ function conversationMenu(
 }
 
 /**
- * View: Terminal (⌃`, as VS Code's) shows or hides the terminal pane, enabled when the focused window shows a folder
- * (a conversation's, or on home the one its terminal opens in), and Changes (⌃⇧G, as VS Code's Source Control) the
- * Changes pane, enabled only for a conversation in a folder. Then reload, zoom and full screen. Reload is not
- * Electron's role, which would end the window's shells without asking.
+ * View: Find Action… (⌘P) opens the page's action search. It is an item of the menu, not a key of the page's own, so
+ * that it works while the terminal pane has the keyboard. Terminal (⌃`, as VS Code's) shows or hides the terminal pane,
+ * enabled when the focused window shows a folder (a conversation's, or on home the one its terminal opens in), and
+ * Changes (⌃⇧G, as VS Code's Source Control) the Changes pane, enabled only for a conversation in a folder. Then reload,
+ * zoom and full screen. Reload is not Electron's role, which would end the window's shells without asking.
  */
 function viewMenu(
   focused: WindowState | undefined,
@@ -187,6 +188,8 @@ function viewMenu(
   return {
     label: 'View',
     submenu: [
+      { label: 'Find Action…', accelerator: 'CmdOrCtrl+P', click: () => send({ kind: 'findAction' }) },
+      separator,
       {
         label: 'Terminal',
         accelerator: 'Ctrl+`',

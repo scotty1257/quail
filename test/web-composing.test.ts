@@ -541,6 +541,153 @@ describe('sending a line', () => {
   });
 });
 
+describe('a command run from the action search', () => {
+  /** A composer with a message half written: words and a picture. */
+  const writing = (o: Parameters<typeof composer>[0] = {}) => {
+    const p = composer(o);
+    p.c.fill({ text: 'half a thought', images: ['A'] });
+    p.log.length = 0;
+    return p;
+  };
+  const untouched = (p: ReturnType<typeof composer>) => {
+    expect(p.snap()).toMatchObject({ text: 'half a thought', images: ['A'], sends: 0 });
+    expect(p.snap().note).toBeUndefined();
+    expect(p.log.filter((l) => l.startsWith('draft'))).toEqual([]);
+  };
+
+  it('goes the way a typed one does, and leaves the box as it is', async () => {
+    const taken: string[] = [];
+    const p = writing({ deps: { onSending: () => () => void taken.push('taken') } });
+    await p.c.run('/model');
+    expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: '/model' }]);
+    expect(taken).toEqual(['taken']);
+    untouched(p);
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'half a thought', images: ['A'], queue: true }]);
+  });
+
+  it('goes to the conversation while a message there is edited, not into the edit', async () => {
+    const p = writing();
+    const edits: string[] = [];
+    p.c.divert(async (text) => void edits.push(text));
+    await p.c.run('/compact');
+    expect(edits).toEqual([]);
+    expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: '/compact' }]);
+  });
+
+  it('leaves the slash menu open under it alone', async () => {
+    const p = composer();
+    p.c.focused(1);
+    p.c.type('/');
+    await tick();
+    await p.c.run('/compact');
+    expect(p.snap()).toMatchObject({ text: '/', menu: 'commands' });
+  });
+
+  it('says why when it is refused, and is not put in the box', async () => {
+    const refuse: Answer = (method) => {
+      if (method === 'command.invoke') throw new Error('Wait for quail to finish.');
+      return {};
+    };
+    const p = writing({ answer: refuse });
+    await p.c.run('/compact');
+    expect(p.errors).toEqual(['Wait for quail to finish.']);
+    untouched(p);
+  });
+
+  it('is not sent to a conversation the page does not follow, and says so with no word of the box', async () => {
+    const p = writing({ deps: { refusal: (what) => `Not open for a ${what}.` } });
+    await p.c.run('/compact');
+    expect(p.calls).toEqual([]);
+    expect(p.errors).toEqual(['Not open for a command.']);
+    untouched(p);
+  });
+
+  it('is said where the owner is once they have left, as a command that did not run and is in no box', async () => {
+    const { answer, waiting } = later();
+    const p = writing({ answer, deps: { unsent: unsentStore } });
+    const sending = p.c.run('/compact');
+    const said: string[] = [];
+    p.disconnect();
+    p.c.dispose();
+    const stop = unsentStore.live('s2', { add: () => {}, error: (m) => said.push(m) });
+    waiting[0].reject(new Error('Wait for quail to finish.'));
+    await sending;
+    expect(said).toEqual(['A command in another conversation did not run. Wait for quail to finish.']);
+    expect(unsentStore.get('s1')?.text).toBe('half a thought');
+    stop();
+    forgetUnsent();
+  });
+
+  it('is not said to be in New’s box when its conversation has gone', async () => {
+    const { answer, waiting } = later();
+    const p = composer({ answer, ctx: { sessionId: 'went' }, deps: { unsent: unsentStore } });
+    const sending = p.c.run('/compact');
+    const said: string[] = [];
+    p.disconnect();
+    p.c.dispose();
+    moveHome('went', leftIn({ queue: [] }));
+    const stop = unsentStore.live(undefined, { add: () => {}, error: (m) => said.push(m) });
+    waiting[0].reject(new Error('It was deleted.'));
+    await sending;
+    expect(said).toEqual(['A command in another conversation did not run. It was deleted.']);
+    expect(unsentStore.get()?.text ?? '').toBe('');
+    stop();
+    forgetUnsent();
+  });
+
+  it('turns reading aloud on or off here, with /say', async () => {
+    const p = writing({ deps: { say: (arg) => `Said with "${arg}".` } });
+    await p.c.run('/say');
+    expect(p.calls).toEqual([]);
+    expect(p.snap()).toMatchObject({ text: 'half a thought', images: ['A'], note: 'Said with "".' });
+  });
+
+  describe('on home', () => {
+    it('opens a conversation with it, and leaves what was being written on New, which it says', async () => {
+      const opened: [string, string[]][] = [];
+      const said: string[] = [];
+      const p = writing({
+        ctx: {
+          sessionId: undefined,
+          onSend: async (text, images) => {
+            opened.push([text, images]);
+            p.disconnect();
+            p.c.dispose();
+            unsentStore.live('opened', { add: () => {}, error: (m) => said.push(m) });
+          },
+        },
+        deps: { unsent: unsentStore },
+      });
+      await p.c.run('/model');
+      expect(opened).toEqual([['/model', []]]);
+      expect(said).toEqual(['What you were writing is still in the message box on New.']);
+      expect(unsentStore.get()).toMatchObject({ text: 'half a thought' });
+      forgetUnsent();
+    });
+
+    it('says why no conversation opened, with the box as it was', async () => {
+      const onSend = async () => {
+        throw new Error('Quail is still loading.');
+      };
+      const p = writing({ ctx: { sessionId: undefined, onSend } });
+      await p.c.run('/model');
+      expect(p.errors).toEqual(['Quail is still loading.']);
+      untouched(p);
+    });
+
+    it('does not open a second one while the first still opens, and says so', async () => {
+      const opened: string[] = [];
+      const p = composer({
+        ctx: { sessionId: undefined, held: true, onSend: async (text) => void opened.push(text) },
+      });
+      await p.c.run('/model');
+      expect(opened).toEqual([]);
+      expect(p.errors).toEqual(['The command did not run, because a conversation is opening. Try again there.']);
+    });
+  });
+});
+
 describe('a picture added while a message is edited', () => {
   /** Conversation s1 with a draft set aside, as Edit leaves it: the box holds the message. */
   function editing() {

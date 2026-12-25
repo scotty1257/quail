@@ -14,6 +14,21 @@ export const MAX_MATCHES = 2000;
 const ALL = 'quail-find';
 const CURRENT = 'quail-find-current';
 
+const openers = new Set<() => void>();
+
+/** Opens the find bar from the page, as the menu's Find… does: the action search lists it. */
+export function openFind(): void {
+  for (const open of openers) open();
+}
+
+/** Listens for openFind; the returned function stops listening. */
+export function onOpenFind(open: () => void): () => void {
+  openers.add(open);
+  return () => {
+    openers.delete(open);
+  };
+}
+
 /** Text the page holds and never shows as words to read: form fields, drawings, and what only a screen reader gets. */
 const UNSEEN = 'script, style, noscript, template, textarea, select, svg, canvas, .sr-only, [aria-hidden="true"]';
 

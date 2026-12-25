@@ -14,6 +14,7 @@ import { composerAsks } from './composerask';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import {
   type CommandView,
+  type DesktopCommand,
   desktopBridge,
   markTitleBar,
   menuPressTime,
@@ -44,6 +45,7 @@ import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { browserStorage, startTheme } from './theme';
 import { forgetUnsentOnSignOut } from './unsent';
 import { trackViewport } from './viewport';
+import { ActionSearch } from './views/ActionSearch';
 import { Announcements } from './views/Announcements';
 import { ApprovePage } from './views/Approve';
 import { AppSignInPage } from './views/AppSignIn';
@@ -311,7 +313,7 @@ function App() {
       ),
     [go],
   );
-  useDesktopWindow(route, go, open, setError);
+  const menu = useDesktopWindow(route, go, open, setError);
   const signedIn = () => {
     connection.connect();
     go(appChallenge.current ? { page: 'app-signin' } : { page: 'home' });
@@ -360,6 +362,15 @@ function App() {
     >
       <Body route={route} open={open} go={go} search={search} appChallenge={appChallenge.current} />
       {recentMenu.dialogs}
+      <ActionSearch
+        route={route}
+        connection={connection}
+        conversations={conversations}
+        desktop={bridge}
+        go={go}
+        menu={menu}
+        fail={setError}
+      />
     </Shell>
   );
 }
@@ -396,14 +407,15 @@ const menuMayAllow = allowFromMenu();
 
 /**
  * The desktop app's window: tells the app what this window shows (for its menus, Dock and notifications) and carries
- * out the menu commands, showing through `fail` what the engine refused. Does nothing in a browser.
+ * out the menu commands, showing through `fail` what the engine refused. Returns what carries one out, for the action
+ * search, which is all it does in a browser.
  */
 function useDesktopWindow(
   route: Route,
   go: (route: Route) => void,
   open: (o: StartOptions) => Promise<void>,
   fail: (message: string) => void,
-): void {
+): (command: DesktopCommand) => void {
   const sessionId = route.page === 'conversation' ? route.id : undefined;
   // Select primitives and the approval's own reference, so a streamed frame doesn't re-render the page. A browser
   // subscribes to nothing.
@@ -431,33 +443,33 @@ function useDesktopWindow(
   view.current = { page: route.page, sessionId, cwd, pending: waiting, questionWaiting };
   const latest = useRef({ go, open, fail });
   latest.current = { go, open, fail };
-  useEffect(
-    () =>
-      bridge?.onCommand((command) =>
-        runCommand(
-          command,
-          {
-            ...commandView(view.current),
-            tooSoon:
-              command.kind === 'allowOnce' &&
-              !menuMayAllow(
-                view.current.pending?.decisionId,
-                menuPressTime(command.at, { page: performance.now(), wall: Date.now() }),
-              ),
-          },
-          {
-            request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,
-            go: (next) => latest.current.go(next),
-            reveal: (path) => bridge.reveal(path),
-            open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
-            composer: (ask) => composerAsks.ask(ask),
-            fail: (message) => latest.current.fail(message),
-            stopNow: () => commandView(view.current).stop,
-          },
-        ),
+  const run = useCallback(
+    (command: DesktopCommand) =>
+      runCommand(
+        command,
+        {
+          ...commandView(view.current),
+          tooSoon:
+            command.kind === 'allowOnce' &&
+            !menuMayAllow(
+              view.current.pending?.decisionId,
+              menuPressTime(command.at, { page: performance.now(), wall: Date.now() }),
+            ),
+        },
+        {
+          request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,
+          go: (next) => latest.current.go(next),
+          reveal: (path) => bridge?.reveal(path),
+          open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
+          composer: (ask) => composerAsks.ask(ask),
+          fail: (message) => latest.current.fail(message),
+          stopNow: () => commandView(view.current).stop,
+        },
       ),
     [],
   );
+  useEffect(() => bridge?.onCommand(run), [run]);
+  return run;
 }
 
 /** The view with what is read as a command arrives (CommandView says why). */

@@ -20,6 +20,8 @@ interface PageRun {
   css?: string;
   /** The page's own width and height, 800 by 600 when it doesn't matter. */
   size?: PageSize;
+  /** The page acts as the window in front does, though it is hidden: a change of focus sends its events. */
+  focused?: boolean;
   /** Runs in the page with `T` and `wait()`; returns a JSON value. A throw fails the test with its message. */
   script: string;
 }
@@ -29,7 +31,7 @@ interface PageRun {
  * document can't do (a canvas, ranges, highlights, scrolling), and only on macOS, where the app runs: tests using it
  * are `describe.runIf(process.platform === 'darwin')`.
  */
-export async function inPage({ entry, body, css = '', size = PAGE_SIZE, script }: PageRun): Promise<any> {
+export async function inPage({ entry, body, css = '', size = PAGE_SIZE, focused, script }: PageRun): Promise<any> {
   const dir = mkdtempSync(join(tmpdir(), 'q-page-'));
   await build({
     ...entry,
@@ -46,7 +48,7 @@ export async function inPage({ entry, body, css = '', size = PAGE_SIZE, script }
     join(dir, 'index.html'),
     `<!doctype html><meta charset="utf-8"><style>${css}</style>${body}<script src="page.js"></script>`,
   );
-  writeFileSync(join(dir, 'main.cjs'), pageMain(dir, script, size));
+  writeFileSync(join(dir, 'main.cjs'), pageMain(dir, script, size, focused));
   const { stdout } = await promisify(execFile)(electronBinary(), [join(dir, 'main.cjs')], {
     // macOS finds the home folder by CFFIXED_USER_HOME; with HOME alone Electron would use the owner's own.
     env: { HOME: dir, CFFIXED_USER_HOME: dir, PATH: '/usr/bin:/bin' },
@@ -70,7 +72,7 @@ export function electronBinary(): string {
  * The main process of `inPage`'s Electron: loads `dir`'s index.html, runs `script` in it and prints its answer. When the
  * test run is killed first, printing fails with EPIPE; unhandled, Electron would show that in an error dialog.
  */
-export function pageMain(dir: string, script: string, size: PageSize = PAGE_SIZE): string {
+export function pageMain(dir: string, script: string, size: PageSize = PAGE_SIZE, focused = false): string {
   return `const { app, BrowserWindow } = require('electron');
 process.stdout.on('error', () => app.exit(1));
 app.setPath('userData', ${JSON.stringify(join(dir, 'ud'))});
@@ -80,6 +82,10 @@ app.commandLine.appendSwitch('js-flags', '--expose-gc');
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, useContentSize: true, width: ${size.width}, height: ${size.height} });
   await win.loadFile(${JSON.stringify(join(dir, 'index.html'))});
+  if (${focused}) {
+    win.webContents.debugger.attach();
+    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+  }
   const out = await win.webContents.executeJavaScript(${JSON.stringify(`(async () => {
     const wait = () => new Promise((r) => setTimeout(r, 200));
     ${script}

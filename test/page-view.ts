@@ -10,7 +10,8 @@ import { inPage } from './terminal-harness';
  */
 
 const RESET = readFileSync(join(ROOT, 'node_modules', '@astryxdesign', 'core', 'src', 'reset.css'), 'utf8');
-const STYLES = [RESET, ASTRYX_CORE, NEUTRAL_THEME_CSS, ASTRYX.replace(/@import[^;]*;/g, ''), CSS].join('\n');
+/** The page's stylesheets, in the order it loads them, for a test that draws a view with an entry of its own. */
+export const STYLES = [RESET, ASTRYX_CORE, NEUTRAL_THEME_CSS, ASTRYX.replace(/@import[^;]*;/g, ''), CSS].join('\n');
 
 /** `draw(name, props)` puts a view on the page and returns its box. */
 const VIEWS = `

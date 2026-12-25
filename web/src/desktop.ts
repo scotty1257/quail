@@ -5,7 +5,7 @@
  * saves only the Markdown documents the main process opened in the asking window (electron/documents.ts).
  */
 
-import type { ComposerAsk } from './composerask';
+import type { MenuAsk } from './composerask';
 import type { Connection } from './connection';
 import { stopWorks } from './phase';
 import type { Mode } from './pickers';
@@ -42,6 +42,8 @@ export type DesktopCommand =
   | { kind: 'find' }
   | { kind: 'findNext' }
   | { kind: 'findPrevious' }
+  /** View ▸ Find Action…: open the action search, or close it (views/ActionSearch.tsx). */
+  | { kind: 'findAction' }
   /** Control+Option+Space, from anywhere on the Mac: put the keyboard in the message box (composerask.ts). */
   | { kind: 'focusComposer' }
   /** Control+Option+D, from anywhere on the Mac: start or stop dictation in the message box, as the mic button does. */
@@ -310,7 +312,7 @@ export interface CommandAction {
   go?: Route;
   reveal?: string;
   open?: { cwd: string; mode: string };
-  composer?: ComposerAsk;
+  composer?: MenuAsk;
 }
 
 /**
@@ -365,6 +367,9 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
     case 'findPrevious':
       // The find bar listens for these itself.
       return undefined;
+    case 'findAction':
+      // The action search listens for it itself.
+      return undefined;
     case 'toggleTerminal':
     case 'toggleDiff':
       // The conversation view toggles its pane itself; there is no request to send.
@@ -383,7 +388,7 @@ const COMPOSER_PAGES = new Set<Route['page']>(['home', 'conversation']);
  * A global shortcut's ask of the message box. A page without one (Settings, Projects…) goes home first, where the box
  * takes the ask once it mounts: the shortcut means "let me write to Quail", which is what Home is for.
  */
-function composerAction(ask: ComposerAsk, page: Route['page'] | undefined): CommandAction {
+function composerAction(ask: MenuAsk, page: Route['page'] | undefined): CommandAction {
   return page && COMPOSER_PAGES.has(page) ? { composer: ask } : { go: { page: 'home' }, composer: ask };
 }
 
@@ -394,7 +399,7 @@ export interface CommandHandlers {
   reveal(path: string): void;
   open(o: { cwd: string; mode: string }): Promise<void>;
   /** Hands an ask to the page's message box, or keeps it for the next one to mount (composerask.ts). */
-  composer(ask: ComposerAsk): void;
+  composer(ask: MenuAsk): void;
   /** Shows an error on the page. */
   fail(message: string): void;
   /** What a Stop pressed now would be for (sendStop). */

@@ -68,7 +68,10 @@ function mergedCommands(r: CommandListReply): CommandEntry[] {
  * longer follows), the list without one, so the built-ins always show. Rejects only when that fails too. A dropped
  * connection is no refusal: the same list is asked for again, or the menu would lack the conversation's own skills.
  */
-async function askForCommands(connection: Pick<Connection, 'request'>, sessionId?: string): Promise<CommandEntry[]> {
+export async function askForCommands(
+  connection: Pick<Connection, 'request'>,
+  sessionId?: string,
+): Promise<CommandEntry[]> {
   const ask = (params: { sessionId?: string }) => untilAnswered(() => connection.request('command.list', params));
   const reply = sessionId ? await ask({ sessionId }).catch(() => ask({})) : await ask({});
   return mergedCommands(reply);
@@ -103,8 +106,11 @@ export interface ComposerDeps {
   connection: Pick<Connection, 'request'>;
   /** Says why a send failed; the text is already back in the box. */
   onError: (message: string) => void;
-  /** Why nothing can be sent to the conversation now, or undefined when it can: what is sent stays in the box. */
-  refusal?: () => string | undefined;
+  /**
+   * Why nothing can be sent to the conversation now, or undefined when it can. A `message` stays in the box, which the
+   * reason may say; a `command` run from the action search was never in it.
+   */
+  refusal?: (what: 'message' | 'command') => string | undefined;
   /** A send is leaving. What it returns is called once the engine has taken it: a page clears its old error then. */
   onSending?: () => () => void;
   /** Carries out /say with this argument and returns what to say of it (voice/say.ts); without it the line is sent. */
@@ -181,6 +187,12 @@ export interface ComposerController {
    * message whose picture was refused only a moment ago, once.
    */
   submit: () => Promise<void>;
+  /**
+   * Runs a slash command picked in the action search, the way a typed one goes: to the conversation, to a new one from
+   * home, or here (/say). What is in the box, the edit that is open and the menu stay as they are, and a command that
+   * fails is said, not put in the box.
+   */
+  run: (line: string) => Promise<void>;
   /**
    * Stops an Enter that still waits for pictures: the message stays in the box. The composer does this itself when
    * the owner changes what the box holds or what it sends to, since they pressed Enter on something else.
@@ -274,6 +286,10 @@ const HOME_UNSENT = 'Your message from New was not sent. It is back in the messa
 const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
 const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
 const QUEUED_LEFT = 'A message in another conversation is still in its queue.';
+const COMMAND_UNRUN = 'A command in another conversation did not run.';
+const HOME_COMMAND_UNRUN = 'The command you picked on New did not run.';
+/** What was in no message box when it failed, so it is in none now. */
+const IN_NO_BOX = new Set([QUEUED_UNSENT, QUEUED_LEFT, COMMAND_UNRUN]);
 
 const MOVED_UNTOLD =
   'Quail can’t tell whether your last message arrived, and its conversation is gone. It is in the message box on New.';
@@ -284,6 +300,7 @@ const UNTOLD: Readonly<Record<string, string>> = {
   [EDIT_UNSENT]: 'Quail can’t tell whether an edit in another conversation went through.',
   [QUEUED_UNSENT]: 'Quail can’t tell whether a queued message in another conversation was sent.',
   [QUEUED_LEFT]: 'Quail can’t tell whether a message in another conversation was taken out of its queue.',
+  [COMMAND_UNRUN]: 'Quail can’t tell whether a command in another conversation ran.',
 };
 
 /**
@@ -296,6 +313,11 @@ const maybeTaken = (words: string, ofWhich = '') =>
 /** What is said of the lines that a command kept in the box (nextSend), and where the owner is once New has gone. */
 const REST_HERE = 'A command goes on its own, so the rest is still here. Press Enter to send it.';
 const REST_ON_NEW = 'A command goes on its own, so the rest is still in the message box on New.';
+
+/** What is said of a command run from New while something is in the box, once the conversation it opens shows. */
+const DRAFT_ON_NEW = 'What you were writing is still in the message box on New.';
+/** What is said of a command picked while home opens a conversation, which would have opened another. */
+const OPENING = 'The command did not run, because a conversation is opening. Try again there.';
 
 /** What is said of an Enter that was still waiting for pictures when the owner left (UnsentStore.fail). */
 const LEFT_WAITING = {
@@ -344,7 +366,7 @@ function inTime<T>(reading: Promise<T>): Promise<T | undefined> {
 
 /** What another conversation's box, or New's, says of a send that failed; `what` names it (UnsentStore.fail). */
 function saidElsewhere(unsent: UnsentStore, sessionId: string | undefined, e: unknown, what: string): string {
-  const followed = what !== QUEUED_UNSENT && what !== QUEUED_LEFT && unsent.moved(sessionId);
+  const followed = !IN_NO_BOX.has(what) && unsent.moved(sessionId);
   const [said, untold] = followed ? [MOVED_UNSENT, MOVED_UNTOLD] : [`${what} ${(e as Error).message}`, UNTOLD[what]];
   return mayHaveArrived(e) && untold ? untold : said;
 }
@@ -592,8 +614,21 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   }
 
   /**
+   * Hands a line on: to `to` when there is one, else to the conversation (a `/` line as a command), whose reply it
+   * returns. Rejects with why it went nowhere. It starts before this returns its promise, which submit relies on.
+   */
+  async function handOver(line: string, images: string[], to: SendTo | undefined, what: 'message' | 'command') {
+    if (to) return void (await to(line, images));
+    const { sessionId } = ctx;
+    if (!sessionId) throw new Error('There is no conversation to send this to. Start one from New.');
+    const refusal = deps.refusal?.(what);
+    if (refusal) throw new Error(refusal);
+    return sendLine(connection, sessionId, line, { images });
+  }
+
+  /**
    * Sends a line and its images: through a divert or the page's own send when there is one, else to the
-   * conversation (a `/` line as a command). A message's images are remembered beside its conversation (sent.ts) so
+   * conversation. A message's images are remembered beside its conversation (sent.ts) so
    * the transcript can show them under it: before the request, so they are known when the message shows; bound to
    * the turn the reply names; and let go when the send fails, since they are back in the box. On a failure the line
    * and images go back in the box and onError says why. `was` is the line's place among the sends when it had come
@@ -607,18 +642,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
     const remembered = sessionId && !to && images.length > 0 ? sent.remember(sessionId, line, images) : undefined;
-    let reply: Record<string, unknown>;
+    let reply: Record<string, unknown> | undefined;
     try {
-      if (to) {
-        const going = to(line, images);
-        if (editing && !diverted) draftBack = Date.now();
-        await going;
-        return taken?.();
-      }
-      if (!sessionId) throw new Error('There is no conversation to send this to. Start one from New.');
-      const refusal = deps.refusal?.();
-      if (refusal) throw new Error(refusal);
-      reply = await sendLine(connection, sessionId, line, { images });
+      const going = handOver(line, images, to, 'message');
+      if (editing && !diverted) draftBack = Date.now();
+      reply = await going;
     } catch (e) {
       remembered?.failed();
       const back = { text: line, attached: made(images, 0) };
@@ -628,8 +656,26 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       complain(e, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
       return;
     }
-    remembered?.answered(reply);
+    if (reply) remembered?.answered(reply);
     taken?.();
+  }
+
+  /** ComposerController.run's work. Only what is said of the command touches this composer's state. */
+  async function runCommand(line: string) {
+    if (ctx.held) return onError(OPENING);
+    const arg = sayArg(line);
+    if (arg !== undefined && deps.say) return set({ note: deps.say(arg) });
+    const { sessionId } = ctx;
+    const taken = deps.onSending?.();
+    try {
+      await handOver(line, [], ctx.onSend, 'command');
+    } catch (e) {
+      return complain(e, sessionId ? COMMAND_UNRUN : HOME_COMMAND_UNRUN);
+    }
+    taken?.();
+    // New's box went as its conversation opened, with a message half written in it.
+    const writing = snap.text.trim() !== '' || snap.attached.length > 0;
+    if (writing && disposed && !sessionId) deps.unsent?.fail(undefined, DRAFT_ON_NEW, DRAFT_ON_NEW);
   }
 
   /** Whether the pictures stay in the box when its line goes. Home and Edit take the line themselves, pictures too. */
@@ -894,6 +940,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       await sendBox();
     },
 
+    run: runCommand,
+
     stopSending,
 
     async recall() {
@@ -1125,7 +1173,7 @@ export function useComposerController(deps: ComposerDeps, given?: ComposerContro
           },
           onError: (message) => latest.current.onError(message),
           onSending: () => latest.current.onSending?.() ?? (() => {}),
-          refusal: () => latest.current.refusal?.(),
+          refusal: (what) => latest.current.refusal?.(what),
           say: deps.say && ((arg) => latest.current.say?.(arg)),
           unsent: deps.unsent ?? unsentStore,
           onDraftChange: (text, images) => latest.current.onDraftChange?.(text, images),

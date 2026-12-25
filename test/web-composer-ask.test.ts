@@ -20,13 +20,21 @@ describe('composerAskStep', () => {
     expect(composerAskStep('dictate', { voice: true, held: true })).toBe('focus');
   });
 
+  it('runs a command from the action search with no word to the keyboard, whatever voice and home do', () => {
+    for (const o of [
+      { voice: true, held: false },
+      { voice: false, held: true },
+    ])
+      expect(composerAskStep({ run: '/compact' }, o)).toEqual({ run: '/compact' });
+  });
+
   it('waits for voice when the engine has not offered it yet, as in a window whose engine is still starting', () => {
     expect(composerAskStep('dictate', { voice: false, held: false })).toBe('wait');
   });
 });
 
 /** A listener that records each ask and finishes it. */
-const taking = (seen: string[]) => (ask: ComposerAsk) => {
+const taking = (seen: ComposerAsk[]) => (ask: ComposerAsk) => {
   seen.push(ask);
   return true;
 };
@@ -65,6 +73,21 @@ describe('ComposerAsks', () => {
     const seen: ComposerAsk[] = [];
     asks.listen(taking(seen));
     expect(seen).toEqual(['focus']);
+  });
+
+  it('never keeps a command, which would run later in another conversation, and says that no box took it', () => {
+    const asks = new ComposerAsks(clock().now);
+    expect(asks.ask({ run: '/clear' })).toBe(false);
+    const seen: ComposerAsk[] = [];
+    const off = asks.listen(taking(seen));
+    expect(seen).toEqual([]);
+    expect(asks.ask({ run: '/compact' })).toBe(true);
+    expect(seen).toEqual([{ run: '/compact' }]);
+    off();
+    asks.listen(() => false);
+    expect(asks.ask({ run: '/clear' })).toBe(false);
+    asks.listen(taking(seen));
+    expect(seen).toEqual([{ run: '/compact' }]);
   });
 
   it("drops a kept ask once it is stale, so a later page doesn't start dictating out of nowhere", () => {
