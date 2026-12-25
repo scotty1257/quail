@@ -791,6 +791,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Stop ends a turn at once while Ollama frees the GPU for the heavy model, and an Ollama that doesn't answer holds it up for 10 seconds at most. After Stop, quail no longer tells Ollama to unload the model your next message uses.
 - A message you stop while a `UserPromptSubmit` hook still checks it is no longer sent with your next one. It is back in the input box, or waits above it on the page, also after quail is killed, and no longer shows as sent as well. The hooks now run before the web search is planned.
 - Removing or editing a first message that waits no longer leaves an empty conversation in the list, and `/clear` keeps a waiting message saved.
+- `/rewind` also asks before it takes away lines that quail moved out of an ignored note into another file, when most of the note is still there.
 
 ## [0.4.0] - 2026-12-11
 
