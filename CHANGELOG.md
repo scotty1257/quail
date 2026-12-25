@@ -765,6 +765,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Each model now gets as much of a long message as it has room for. A larger model reads all of it even when it was shortened for a small one, and switching models no longer makes quail summarize it away.
 - `??` no longer offers a command from data right after an option such as `-d'`. Commands for MCP tools are checked as strictly as quail's own under more argument names.
 - In auto mode, quail also asks before a call that the model wrote as text and that didn't run comes back after `/chat`, `/work` or `/code`. `/clear` ends that.
+- A reopened conversation keeps its earlier checkpoints when it goes on in a folder without checkpoints or without git, or when quail quits right after opening it.
+- `/rewind` offers to put back a file you wrote that quail deleted in a later turn, instead of losing it without a word.
+- `/rewind` asks before it takes away the words of an ignored file that quail merged into another file and then deleted.
 
 ## [0.4.0] - 2026-12-11
 
