@@ -50,13 +50,24 @@ export function reclaimSoon(handle: DatabaseSync, delay = SETTLE_MS): void {
   }, delay).unref();
 }
 
+/** Runs `write`, which fails at once when another quail is writing: waiting for it would hold up a turn for seconds. */
+function withoutWaiting(handle: DatabaseSync, write: () => void): void {
+  const { timeout } = handle.prepare('PRAGMA busy_timeout').get() as { timeout: number };
+  handle.exec('PRAGMA busy_timeout = 0');
+  try {
+    write();
+  } finally {
+    handle.exec(`PRAGMA busy_timeout = ${timeout}`);
+  }
+}
+
 /** Gives one slice back; whether there is more to give. */
 function reclaimSlice(handle: DatabaseSync): boolean {
   try {
     if (!canReclaim(handle)) return false;
     const { freelist_count: free } = handle.prepare('PRAGMA freelist_count').get() as { freelist_count: number };
     if (free <= KEPT_PAGES) return false;
-    handle.exec(`PRAGMA incremental_vacuum(${SLICE_PAGES})`);
+    withoutWaiting(handle, () => handle.exec(`PRAGMA incremental_vacuum(${SLICE_PAGES})`));
     if (free - SLICE_PAGES > KEPT_PAGES) return true;
     // The file itself gets smaller when the log is written into it. PASSIVE never waits for another quail.
     handle.exec('PRAGMA wal_checkpoint(PASSIVE)');

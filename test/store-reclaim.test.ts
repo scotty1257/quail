@@ -100,6 +100,22 @@ describe('the space deleted pictures took', { timeout: 40_000 }, () => {
     await new Promise((resolve) => other.once('exit', resolve));
   });
 
+  it('waits for the next save while another quail is writing, and holds nothing up', async () => {
+    store.getDb(path);
+    save('gone', Array.from({ length: 12 }, picture));
+    store.deleteSessionsById(['gone']);
+    const other = new DatabaseSync(path);
+    other.exec('BEGIN IMMEDIATE');
+    const started = Date.now();
+    await new Promise((r) => setTimeout(r, 400)); // past the moment it is tried
+    expect(Date.now() - started).toBeLessThan(2000);
+    other.exec('ROLLBACK');
+    other.close();
+    expect(store.getDb().prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+    save('next', []);
+    await shrinksBelow(12 * MB);
+  });
+
   // Rewriting 1 GB took 19 seconds, in which no other quail could open the database or save to it.
   it('stays in a database from before, which is not rewritten, for its later pictures to use', () => {
     const old = new DatabaseSync(path);
