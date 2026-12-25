@@ -17,7 +17,7 @@ import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
-import { callTaint, type EgressGuard, egressReason, outputTaint } from './egress';
+import { callTaint, type EgressGuard, egressReason, outputTaint, printedTaint } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
@@ -378,8 +378,10 @@ export class ToolRunner {
       }
       this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
-      if (!result.isError)
-        this.host.egress.note(outputTaint(name, result.fullOutput ?? result.output, this.host.cwd, tool));
+      const output = result.fullOutput ?? result.output;
+      if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));
+      // A command that failed has printed too (`cat "$f"; false`).
+      if (!this.host.egress.taint) this.host.egress.note(printedTaint(name, output, this.host.cwd, tool));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
       if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(

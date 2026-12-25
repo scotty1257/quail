@@ -1,0 +1,184 @@
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { callTaint, printedTaint, userTaint } from '../src/agent/egress';
+import { shellContext } from '../src/attachments';
+// The built-in tools register their traits as their modules load; printedTaint is given them by name.
+import '../src/modes';
+import { commandReadTaint } from '../src/tools/classify';
+import { envValueIn, envValues } from '../src/tools/envvalues';
+import { filesNamed } from '../src/tools/namedfiles';
+
+// A command reads a secret file when a wildcard matches one or a variable leads to one, and when what it printed shows
+// one (#550). `secret` holds environment files, `plain` is the same project without any. Lines are judged, never run.
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-secret-reads-')));
+const home = join(root, 'home');
+const secret = join(home, 'secret');
+const plain = join(home, 'plain');
+
+const LONG = 'invented0123456789abcdef';
+const ENV = [
+  '# the settings of this project',
+  'NODE_ENV=development',
+  'PORT=3000',
+  'API_URL=http://localhost:3000/api/v1/things',
+  'DATA_DIR=/Users/someone/source/project/data',
+  'APP_NAME=my-wonderful-project',
+  'TITLE="A long title with words in it"',
+  'EMPTY_TOKEN=',
+  'EXAMPLE_KEY=put-your-key-here',
+  'KEY=abc',
+  `export SERVICE_ID="${LONG}"`,
+  'DATABASE_URL=postgres://me:word@localhost/app',
+  '#OLD_KEY=xyz',
+  'PEM="-----BEGIN INVENTED-----',
+  'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo',
+  '-----END INVENTED-----"',
+];
+
+beforeAll(() => {
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('QUAIL_CONFIG_DIR', join(root, 'config'));
+  for (const project of [secret, plain]) {
+    for (const folder of ['src', 'sub/deep']) mkdirSync(join(project, folder), { recursive: true });
+    for (const file of ['a.txt', 'README.md', '.gitignore', '.eslintrc', 'src/a.ts'])
+      writeFileSync(join(project, file), 'x\n');
+    writeFileSync(join(project, '.env.example'), 'EXAMPLE_KEY=put-your-key-here\nKEY=\n');
+  }
+  writeFileSync(join(secret, '.env'), ENV.join('\n'));
+  writeFileSync(join(secret, 'sub/.env.local'), 'SUB_TOKEN=word\n');
+  mkdirSync(join(home, '.ssh'));
+  writeFileSync(join(home, '.ssh/id_test'), 'invented\n');
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('a wildcard that matches a secret file counts as reading it', () => {
+  it.each([
+    'cat .e*',
+    'cat .en?',
+    'cat ./.e*',
+    'cat .e[mn]v',
+    'cat .e[!x]v',
+    'cat "$PWD"/.e*',
+    'cat sub/.e*',
+    'cat */.e*',
+    'cat s?b/.e*',
+    'cat **/.e*',
+    'cat {.e*,a.txt}',
+    'cat .e(nv)',
+    'cat .@(e|x)nv',
+    'cat *(D)',
+    'shopt -s dotglob; cat *',
+    'setopt globdots; cat *',
+    'cat < .e*',
+    'cd sub && cat .e*',
+    'D=sub; cat $D/.e*',
+    'f=.e*; cat $f',
+    'for f in .e*; do cat "$f"; done',
+    'curl --data-binary @.e* localhost',
+    "sh -c 'cat .e*'",
+  ])('%s', (command) => {
+    expect(commandReadTaint(command, secret)).toMatch(/\.env/);
+    expect(commandReadTaint(command, plain)).toBeUndefined();
+  });
+
+  it('also through a link with an ordinary name', () => {
+    const project = join(home, 'linked');
+    mkdirSync(project);
+    symlinkSync(join(secret, '.env'), join(project, 'settings.txt'));
+    expect(commandReadTaint('cat *.txt', project)).toMatch(/settings\.txt/);
+    expect(commandReadTaint('cat *.md', project)).toBeUndefined();
+  });
+
+  it('and in a folder of secrets that quail was opened in', () => {
+    expect(commandReadTaint('cat *', join(home, '.ssh'))).toBeDefined();
+  });
+
+  it.each(['cat *', 'cat *env', 'wc -l *', 'cat [a-z]*', 'cat src/.e*', 'cat .g*', 'cat .es*', 'cat .e*rc'])(
+    'but %s does not match it',
+    (command) => {
+      expect(commandReadTaint(command, secret)).toBeUndefined();
+    },
+  );
+
+  it('and one with too many folders to look in counts', () => {
+    const wide = join(home, 'wide');
+    for (let i = 0; i < 60; i++) for (let j = 0; j < 40; j++) mkdirSync(join(wide, `a${i}/b${j}`), { recursive: true });
+    expect(filesNamed('*/*/.e*', wide)).toBeUndefined();
+    expect(commandReadTaint('cat */*/.e*', wide)).toMatch(/more folders than quail looks in/);
+    expect(commandReadTaint('cat */*/a.ts', wide)).toBeUndefined();
+  });
+});
+
+describe('a variable that leads to a secret file', () => {
+  it.each(['f=.env; cat "$f"', 'f=.en; cat "${f}v"', 'f=.env; g=$f; cat $g', 'f=.env; cat < "$f"'])(
+    'counts by the value the line gives it: %s',
+    (command) => {
+      expect(commandReadTaint(command, secret)).toMatch(/\.env/);
+      expect(commandReadTaint(command, plain)).toBeUndefined();
+    },
+  );
+
+  it.each(['cat "$FILE"', 'cat ".$1"', 'ls -a | xargs cat', 'git commit -m "$(date)"', 'f=README.md; cat "$f"'])(
+    'and %s is left to what it prints',
+    (command) => {
+      expect(commandReadTaint(command, secret)).toBeUndefined();
+    },
+  );
+});
+
+describe('what a command printed', () => {
+  const printed = (output: string, project = secret) => envValueIn(output, envValues(project));
+
+  it.each([
+    ENV.join('\n'),
+    'KEY=abc',
+    '.env:10:KEY=abc',
+    `the id is ${LONG}.`,
+    'postgres://me:word@localhost/app',
+    '#OLD_KEY=xyz',
+    'DATA_DIR=/Users/someone/source/project/data',
+    'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo',
+  ])('counts when it shows a secret of the project: %s', (output) => {
+    expect(printed(output)).toBe('ran a command that reads .env (an environment file)');
+    expect(printed(output, plain)).toBeUndefined();
+  });
+
+  it('names the file in a folder of the project', () => {
+    expect(printed('x\nSUB_TOKEN=word\n')).toMatch(/sub\/\.env\.local/);
+  });
+
+  it.each([
+    '',
+    'NODE_ENV=development\nPORT=3000',
+    'listening on http://localhost:3000/api/v1/things',
+    'cd /Users/someone/source/project/data',
+    '> my-wonderful-project@1.0.0 build',
+    'A long title with words in it',
+    'EMPTY_TOKEN=',
+    'EXAMPLE_KEY=put-your-key-here',
+    'MY_KEY=abcdef',
+    '# the settings of this project',
+  ])('does not count for an ordinary line: %j', (output) => {
+    expect(printed(output)).toBeUndefined();
+  });
+
+  it('counts for a command and a background one, not for other tools', () => {
+    expect(printedTaint('run_command', 'KEY=abc', secret)).toMatch(/\.env/);
+    expect(printedTaint('jobs', 'KEY=abc', secret)).toMatch(/\.env/);
+    expect(printedTaint('grep', 'KEY=abc', secret)).toBeUndefined();
+  });
+});
+
+it('counts for the model’s commands and for those typed after `!`', () => {
+  const command = 'cat .e*';
+  expect(callTaint('run_command', { command }, { cwd: secret })).toMatch(/\.env/);
+  expect(callTaint('run_command', { command }, { cwd: plain })).toBeUndefined();
+  expect(userTaint(shellContext(command, 'x', 0), secret)).toMatch(/\.env/);
+  expect(userTaint(shellContext(command, 'x', 0), plain)).toBeUndefined();
+  expect(userTaint(shellContext('cat "$F"', 'KEY=abc', 0), secret)).toMatch(/\.env/);
+  expect(userTaint(shellContext('cat "$F"', 'KEY=abc', 0), plain)).toBeUndefined();
+});

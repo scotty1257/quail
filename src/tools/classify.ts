@@ -10,6 +10,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, realRoot, realTarget, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
 import { changesJobs, installFolders, positionals, valuesOf } from './installs';
+import { filesNamed } from './namedfiles';
 import {
   couldBeEnvFileName,
   isToolPicturePath,
@@ -20,6 +21,7 @@ import {
   searchSecretReason,
   secretLocations,
   secretPathReason,
+  secretReadReason,
   secretTextReason,
 } from './sensitive';
 import {
@@ -2212,16 +2214,20 @@ function physicalPath(cwd: string, known: string): string {
 const UNKNOWN_FROM = /[*?[{$`]/;
 
 /**
- * The paths a word could name: itself, the value in `--opt=value` or `NAME=value`, and either one without a leading
- * `@` (curl's `-d @file` and `-F key=@file` upload the file).
+ * How a word could name a path: itself, the value in `--opt=value` or `NAME=value`, and either one without a leading
+ * `@` (curl's `-d @file` and `-F key=@file` upload the file), each with the home folder written out.
  */
-function wordPaths(word: string, cwd: string): WordPath[] {
+function pathForms(word: string): string[] {
   const eq = word.indexOf('=');
   const words = eq > 0 ? [word, word.slice(eq + 1)] : [word];
-  const candidates = words.flatMap((w) => (w.startsWith('@') ? [w, w.slice(1)] : [w]));
+  const forms = words.flatMap((w) => (w.startsWith('@') ? [w, w.slice(1)] : [w]));
+  return forms.map((form) => form.replace(/^(~(?=\/|$)|\$HOME\b|\$\{HOME\})/, homedir()));
+}
+
+/** Where a word could lead, in each of its forms, as far as it is written out. */
+function wordPaths(word: string, cwd: string): WordPath[] {
   const found: WordPath[] = [];
-  for (const candidate of candidates) {
-    const expanded = candidate.replace(/^(~(?=\/|$)|\$HOME\b|\$\{HOME\})/, homedir());
+  for (const expanded of pathForms(word)) {
     const unknown = expanded.search(UNKNOWN_FROM);
     const known = unknown < 0 ? expanded : expanded.slice(0, unknown);
     if (!known) continue; // `$X/…`: can't say where it leads
@@ -2404,9 +2410,10 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
  * (environmentTaint), or a word names a file or folder outside the project, a `.env` file, or a path quail can't
  * follow (readTaintReason). Every argument of every command counts, nested and unwrapped ones included, and so does
  * every redirection that reads; a word whose end is a glob or an expansion counts by the part that is known
- * (`cat ~/notes/*`). Program names and `/dev/…` don't count. A leading `cd` into the project is followed as
- * classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason). A word that is exactly the
- * file the line first writes with a here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't
+ * (`cat ~/notes/*`), and by the secret files its wildcard matches (wildcardTaint). A name quail can't read off the line
+ * is left to what the command prints (envValueIn). Program names and `/dev/…` don't count. A leading `cd` into the
+ * project is followed as classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason). A word
+ * that is exactly the file the line first writes with a here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't
  * count as outside the project; a secret or an environment file still does. A log that the line's first command writes
  * with `>` and a later statement reads back counts as the line's own too (outputLog).
  */
@@ -2520,6 +2527,28 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
       const read = readTaintReason(path, cwd, { search: search || partial, scratch, lexical, owns: owned });
       if (read) return `ran a command that reads ${read}`;
     }
+    const read = (fillIn(w) ?? [w]).map((filled) => wildcardTaint(filled, line.texts[0], here, cwd)).find(Boolean);
+    if (read) return read;
+  }
+}
+
+/** Shell options that let `*` match hidden files: bash's `dotglob` and GLOBIGNORE, zsh's `globdots`. */
+const HIDDEN_MATCH = /dot_?glob|globignore|glob_?dots/i;
+
+/**
+ * The read taint of a word whose wildcard matches a secret file that is there now: `cat .e*` beside a `.env`. The reader
+ * ends a word at a `(`, so for one that goes on (`.@(env|x)`, zsh's `.e(nv)` and `*(D)`) the group can be any text.
+ */
+function wildcardTaint(word: string, text: string, here: string, cwd: string): string | undefined {
+  const grouped = word !== '' && text.split(/\s/).some((written) => written.startsWith(`${word}(`));
+  for (const form of pathForms(word)) {
+    const pattern = grouped ? `${form.replace(/[@+!]$/, '')}*` : form;
+    // With a variable that can't be told, only what the command prints shows what it read (envValueIn).
+    if (!/[*?[]/.test(pattern) || /[$`]/.test(pattern)) continue;
+    const files = filesNamed(pattern, here, HIDDEN_MATCH.test(text) || grouped);
+    if (!files) return `ran a command whose wildcard matches in more folders than quail looks in (${word})`;
+    const read = inOneLook(() => files.map((file) => secretReadReason(file, cwd)).find(Boolean));
+    if (read) return `ran a command that reads ${read}`;
   }
 }
 

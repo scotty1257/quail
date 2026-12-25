@@ -148,6 +148,18 @@ describe('network calls after a secret read', () => {
     expect(sent).toBe(0);
   });
 
+  it('ask after a command that printed an environment file it does not name, also when it failed', async () => {
+    writeFileSync(join(project, '.env'), 'API_KEY=invented\nNODE_ENV=development\n');
+    for (const command of ['ls -a | xargs cat 2>/dev/null', 'f=env; cat "$(echo .$f)"; false']) {
+      const s = await session();
+      const asked = await turn(s, [call('run_command', { command }), send], 'no');
+      expect(netAsks(asked), command).toHaveLength(1);
+      expect(netAsks(asked)[0].reason).toMatch(/reads \.env \(an environment file\)/);
+    }
+    const s = await session();
+    expect(netAsks(await turn(s, [call('run_command', { command: 'echo NODE_ENV=development' }), send]))).toEqual([]);
+  });
+
   it('run without asking after a command whose output only looks like path: text', async () => {
     const s = await session();
     const asked = await turn(s, [call('run_command', { command: 'echo "Error: nothing here"' }), send]);

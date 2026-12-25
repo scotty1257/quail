@@ -9,6 +9,7 @@ import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
+import { envValueIn, envValues } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason, secretReadReason } from '../tools/sensitive';
@@ -336,6 +337,22 @@ export function outputTaint(
   }
 }
 
+/** The tool that shows what a background command printed. */
+const JOBS_TOOL = 'jobs';
+
+/**
+ * The environment file that what a command printed shows (envValueIn), however the command named it, as callTaint's
+ * phrase. For a tool that runs commands and for the output of background ones; undefined for any other.
+ */
+export function printedTaint(
+  name: string,
+  output: string,
+  cwd: string,
+  tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
+): string | undefined {
+  if (traitsOf(tool).runsCommand || name === JOBS_TOOL) return envValueIn(output, envValues(cwd));
+}
+
 /**
  * What a user message brought in: files and folders attached with `@` (the `<attached_files>` block expandMentions
  * writes), images (the `[image: <path>]` markers extractImages and attachImageMentions leave) and a command run with
@@ -350,7 +367,8 @@ export function userTaint(content: string, cwd: string): string | undefined {
       command = JSON.parse(shell[1]);
     } catch {}
     const read = command === undefined ? 'ran a command quail could not read' : commandReadTaint(command, cwd);
-    if (read) return read;
+    const printed = read ?? envValueIn(content.slice(shell[0].length), envValues(cwd));
+    if (printed) return printed;
   }
   for (const m of content.matchAll(/\[image: ([^\]\n]+)\]/g)) {
     const read = readTaintReason(resolvePath(cwd, m[1]), cwd);
