@@ -6,7 +6,7 @@ import { buildRequest } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { sessionToContinue, sessionToResume } from '../src/cli/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { resumeSession, savedConversation } from '../src/interaction/lifecycle';
+import { resumeSession, savedConversation, switchMode } from '../src/interaction/lifecycle';
 import { runCommand } from '../src/interaction/slash';
 import type { CommandHost } from '../src/interaction/slash/host';
 import { estimateTokens } from '../src/llm/tokens';
@@ -42,7 +42,7 @@ function config(over: Partial<Config> = {}): Config {
     grounding: 'off',
     checkpoints: false,
     memory: { ...DEFAULTS.memory, capture: 'off' },
-    models: { ...DEFAULTS.models, chat: 'small', fast: 'small', heavy: 'small' },
+    models: { ...DEFAULTS.models, chat: 'small', work: 'small', fast: 'small', heavy: 'small' },
     ...over,
   };
 }
@@ -209,6 +209,8 @@ describe('an image that cannot be sent again', () => {
     expect(noticesOf(await send(again, 'Sure?'))).toEqual([]);
     // Said the same way for ever, or each reopen would change bytes the server has cached.
     expect(bytesOf(reopened(s.id))).toBe(bytesOf(again));
+    // Another mode is the same conversation: the owner has been told.
+    expect(noticesOf(await send(switchMode(again, 'work'), 'Go on.'))).toEqual([]);
   });
 
   it('is left out for a model that cannot see, and both are told', async () => {

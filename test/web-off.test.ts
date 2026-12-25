@@ -295,6 +295,17 @@ describe('/web in a conversation that is opened again', () => {
     expect(reopened(s.id, 'auto').grounding).toBe('off');
   });
 
+  it('is kept by the next save after the database refused it, also when the mode was switched in between', async () => {
+    const at = { session: await leftAfter('/web always') };
+    const db = store.getDb();
+    db.exec("CREATE TRIGGER busy BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    await typed('/web off', at);
+    db.exec('DROP TRIGGER busy');
+    await typed('/work', at);
+    await send(at.session, 'go on');
+    expect(reopened(at.session.id, 'auto').grounding).toBe('off');
+  });
+
   it('leaves the conversation’s place in the lists alone, and reads a damaged value as off', async () => {
     const s = newSession('auto');
     await send(s, 'hello');

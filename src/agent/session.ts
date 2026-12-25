@@ -442,7 +442,7 @@ export class Session {
    */
   private underestimate = 1;
   /** The owner was told that images of this conversation are gone. */
-  private toldGone = false;
+  toldGone = false;
   /** Where the conversation is saved, and what of it is. */
   savedCopy: SavedCopy;
   /**

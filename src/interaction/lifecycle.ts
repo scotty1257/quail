@@ -147,6 +147,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   next.auto = current.auto;
   next.grounding = current.grounding;
   next.webChoice = current.webChoice;
+  next.toldGone = current.toldGone;
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
