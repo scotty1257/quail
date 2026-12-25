@@ -2,6 +2,7 @@ import type { ToolCall } from 'ollama';
 import type { Think } from '../llm/backend';
 import type { Risk, ToolDef } from '../tools/registry';
 import { asksAsText } from './approval';
+import type { LeftOut } from './compaction';
 import type { View } from './conversation';
 import type { ToolOutcome } from './failures';
 import { RefusedStreak } from './refused';
@@ -115,6 +116,8 @@ export class TurnState {
    * no new summary) this turn until the history is smaller than that.
    */
   refusedHandover?: number;
+  /** The texts that the owner was told this turn were too long for a model (leavesOut). */
+  private readonly leftOut = new Set<string>();
   /** Already said this turn that the context is full with no tool output left to drop. */
   fullContextNoticed = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
@@ -145,6 +148,16 @@ export class TurnState {
   /** A step finished: one whose calls all succeeded puts the turn back on track, so only consecutive failures count. */
   endStep() {
     if (!this.stepFailed) this.strikes = 0;
+  }
+
+  /**
+   * Texts of the conversation were shortened for a model; whether to tell the owner, who hears of each once a turn. A
+   * turn handed to a model with a smaller window shortens the same ones again.
+   */
+  leavesOut(texts: readonly LeftOut[]): boolean {
+    const said = this.leftOut.size;
+    for (const { name, of } of texts) this.leftOut.add(`${of} ${name}`);
+    return this.leftOut.size > said;
   }
 
   /** A new reply came, and its calls are judged by what happened to those of the replies before it (sentBack). */

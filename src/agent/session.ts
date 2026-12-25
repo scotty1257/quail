@@ -925,8 +925,12 @@ export class Session {
   private async *makeRoom(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
     if (this.refusesTooLong && this.instructionsFillWindow) return; // the refusal says so, and what to do
     const need = this.shouldCompact();
-    if (need && this.answeredBy !== this.model && this.shortenedBefore) {
-      yield* this.shortenForNext(this.model);
+    // The latest turn doesn't count: a server that refuses is asked first whether that fits.
+    const { messages } = this.conversation.view;
+    const earlier = messages.slice(0, latestTurn(messages));
+    const switched = need && this.answeredBy !== this.model;
+    if (switched && (this.shortenedBefore || this.tooLongFor(this.model, earlier).length)) {
+      yield* this.shortenForNext(this.model, state);
       if (!this.overWindow) return; // whatever else there is to compact can wait for the next step
     }
     if (need === 'summarize') {
@@ -934,7 +938,7 @@ export class Session {
       yield* this.compactAutomatically(signal);
     }
     if (need === 'trim' || this.overWindow) yield* this.dropOldest(state, signal);
-    const leftOut = !this.refusesTooLong || state.refusal ? this.shortenToFit() : undefined;
+    const leftOut = !this.refusesTooLong || state.refusal ? this.shortenToFit(state) : undefined;
     if (leftOut) yield { type: 'notice', text: leftOut };
   }
 
@@ -955,16 +959,18 @@ export class Session {
   }
 
   /** shortenFor this session's model, when the conversation is over its window. */
-  private shortenToFit(): string | undefined {
-    return this.overWindow ? this.shortenFor(this.model) : undefined;
+  private shortenToFit(state: TurnState): string | undefined {
+    return this.overWindow ? this.shortenFor(this.model, state) : undefined;
   }
 
   /**
    * Shorten what requests to `model` carry of the conversation until it fits (shortenMessages), and return what to tell
-   * the user; undefined when there was nothing to do. The conversation itself keeps every word, and other models get
-   * what they got. Cut down to where compaction starts, not to the last token, so the next steps don't have to cut again.
+   * the user; undefined when there was nothing to do, or they were told of it this turn. The conversation itself keeps
+   * every word, and other models get what they got. Cut down to where compaction starts, not to the last token, so the
+   * next steps don't have to cut again. Only `first` are cut when that leaves them half the room: the rest then stays
+   * as the model may have got it.
    */
-  private shortenFor(model: string): string | undefined {
+  private shortenFor(model: string, state: TurnState, first: readonly StoredMessage[] = []): string | undefined {
     const { messages, generation } = this.conversation.view;
     const window = this.windowOf(model);
     const prefix = this.prefixTokens(undefined, model);
@@ -973,12 +979,24 @@ export class Session {
     const room = Math.max(target, Math.floor((window - prefix) / 2));
     if (room <= 0) return undefined;
     const sizeOf = this.messageSizer(undefined, model);
-    const cut = shortenMessages(messages, room, sizeOf, (t) => this.textTokens(t, undefined, model), model);
+    const forFirst = room - messages.reduce((a, m) => a + (first.includes(m) ? 0 : sizeOf(m)), 0);
+    const [some, roomFor] = first.length && forFirst >= room / 2 ? [first, forFirst] : [messages, room];
+    const cut = shortenMessages(some, roomFor, sizeOf, (t) => this.textTokens(t, undefined, model), model);
     if (!cut.left.length) return undefined;
-    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => cut.messages });
-    if (!applied.ok) return undefined;
-    if (model === this.model) this.lastPromptTokens = prefix + cut.messages.reduce((a, m) => a + sizeOf(m), 0);
-    return leftOutNotice(cut.left, model, window);
+    const shortened = new Map(some.map((m, i) => [m, cut.messages[i]]));
+    const next = messages.map((m) => shortened.get(m) ?? m);
+    const changed = next.some((m, i) => !sameFor(model, m, messages[i]));
+    if (changed && !this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => next }).ok)
+      return undefined;
+    if (model === this.model) this.lastPromptTokens = prefix + next.reduce((a, m) => a + sizeOf(m), 0);
+    return changed && state.leavesOut(cut.left) ? leftOutNotice(cut.left, model, window) : undefined;
+  }
+
+  /** The owner's messages among `messages` that fill `model`'s window alone: sent there first, they are shortened. */
+  private tooLongFor(model: string, messages: readonly StoredMessage[]): StoredMessage[] {
+    const room = this.windowOf(model) - this.prefixTokens(0, model);
+    const sizeOf = this.messageSizer(0, model);
+    return messages.filter((m) => m.role === 'user' && sizeOf(sending(m, model)) > room);
   }
 
   /** Whether something was left out of a message for some model's window (StoredMessage.sentTo). */
@@ -988,10 +1006,11 @@ export class Session {
 
   /**
    * Shortens the conversation for `model`, which takes it over and has no room for all of it, when messages in it were
-   * shortened before. A summary would take those out of the conversation for every model, only because of the switch. A
-   * model with as much room as one that has them short gets the same texts; for another they are cut to its own room.
+   * shortened before or are too long for it alone. A summary would take those out of the conversation for every model,
+   * only because of the switch. A model with as much room as one that has them short gets the same texts; for another
+   * they are cut to its own room.
    */
-  private *shortenForNext(model: string): Generator<AgentEvent> {
+  private *shortenForNext(model: string, state: TurnState): Generator<AgentEvent> {
     const { messages } = this.conversation.view;
     const names = new Set(messages.flatMap((m) => Object.keys(m.sentTo ?? {})));
     const twin = [...names].find((name) => this.budgetFor(name) === this.budgetFor(model));
@@ -1000,7 +1019,7 @@ export class Session {
       this.conversation.apply({ kind: 'rewrite', map: () => same });
       if (model === this.model ? !this.shouldCompact() : this.fitsModel(model)) return;
     }
-    const leftOut = this.shortenFor(model);
+    const leftOut = this.shortenFor(model, state, this.tooLongFor(model, this.conversation.view.messages));
     if (leftOut) yield { type: 'notice', text: leftOut };
   }
 
@@ -2689,7 +2708,7 @@ export class Session {
     if (!heavy) return;
     // Refused already this turn and the history hasn't shrunk since: don't ask for another summary.
     if (state.refusedHandover !== undefined && this.promptEstimate(heavy) >= state.refusedHandover) return;
-    if (!(yield* this.makeRoomOn(heavy, signal))) {
+    if (!(yield* this.makeRoomOn(heavy, state, signal))) {
       state.refusedHandover = this.promptEstimate(heavy);
       state.strikes = 0; // try again only after as many fresh failures, not on every one
       return;
@@ -2710,10 +2729,14 @@ export class Session {
    * compact there. So the summary is made on the current model, whose window holds the whole history and whose cache
    * is warm, sized for the target model's budget. Only messages change; the frozen prefix stays as it is.
    */
-  private async *makeRoomOn(model: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, boolean> {
+  private async *makeRoomOn(
+    model: string,
+    state: TurnState,
+    signal?: AbortSignal,
+  ): AsyncGenerator<AgentEvent, boolean> {
     if (this.fitsModel(model)) return true;
-    if (this.shortenedBefore) {
-      yield* this.shortenForNext(model);
+    if (this.shortenedBefore || this.tooLongFor(model, this.conversation.view.messages).length) {
+      yield* this.shortenForNext(model, state);
       if (this.fitsModel(model)) return true;
     }
     yield { type: 'compacting' };

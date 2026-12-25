@@ -156,6 +156,46 @@ describe('a long message, shortened for a small model', () => {
   });
 });
 
+describe('a long message that went to a large model first', () => {
+  it('is shortened for a small one, not summarized, and each keeps the bytes it got', async () => {
+    const s = open();
+    expect(leftOut(await run(s, LONG, 'large/m'))).toEqual([]);
+    const byLarge = lastTo(large);
+    expect(leftOut(await run(s, 'and now?', 'small/m'))).toHaveLength(1);
+    expect(small.refused).toBe(0);
+    const bySmall = lastTo(small);
+    expect(partOf(bySmall)).toContain('CLOSING');
+    expect(leftOut(await run(s, 'and then?', 'large/m'))).toEqual([]);
+    expect(lastTo(large).slice(0, byLarge.length)).toEqual(byLarge);
+    expect(holdsAll(lastTo(large))).toBe(true);
+    expect(leftOut(await run(s, 'thanks', 'small/m'))).toEqual([]);
+    expect(lastTo(small).slice(0, bySmall.length)).toEqual(bySmall);
+    expect(summaries()).toEqual([]);
+    expect(s.conversation.view.messages[0].content).toContain(LONG);
+  });
+
+  it('is the only one cut, so a small one that answered before it keeps the bytes it got', async () => {
+    const s = open();
+    const reply = Array.from({ length: 600 }, (_, i) => `Fact ${i * 7919} is about ${i * i}.`).join('\n');
+    small.script = [{ content: reply }];
+    await run(s, 'hello');
+    const bySmall = lastTo(small);
+    await run(s, LONG, 'large/m');
+    expect(leftOut(await run(s, 'and now?', 'small/m'))).toHaveLength(1);
+    expect(lastTo(small).slice(0, bySmall.length)).toEqual(bySmall);
+    expect(lastTo(small)[bySmall.length].content).toBe(reply);
+    expect(small.refused).toBe(0);
+    expect(summaries()).toEqual([]);
+  });
+
+  it('is summarized with the rest when it is not longer than the small one has room for', async () => {
+    const s = open();
+    for (const part of ['one', 'two', 'three', 'four']) await run(s, `${part}: ${prose(12000)}`, 'large/m');
+    expect(leftOut(await run(s, 'and now?', 'small/m'))).toEqual([]);
+    expect(summaries()).not.toEqual([]);
+  });
+});
+
 describe('a turn handed to a heavy model', () => {
   const heavyIs = (heavy: string): Partial<Config> => ({
     escalateAfter: 3,
@@ -190,6 +230,24 @@ describe('a turn handed to a heavy model', () => {
     expect(partOf(sentIn(byHeavy)).length).toBeLessThan(partOf(byMiddle).length);
     await run(s, 'thanks', 'middle/m');
     expect(lastTo(middle).slice(0, byMiddle.length)).toEqual(byMiddle);
+    expect(summaries()).toEqual([]);
+  });
+
+  it.each<[string, 'middle' | 'large', string[]]>([
+    ['was shortened in an earlier turn', 'middle', [LONG, prose(3000), 'look into it']],
+    ['was shortened in this turn', 'middle', [LONG]],
+    ['was whole until then', 'large', [LONG, 'look into it']],
+    ['came whole in this turn', 'large', [LONG]],
+  ])('says once that a message is too long which %s', async (_, name, inputs) => {
+    const s = open(heavyIs('small/heavy'), { mode: 'code', model: `${name}/m` });
+    for (const input of inputs.slice(0, -1)) await run(s, input);
+    servers[name].script = [...failures];
+    const evs = await run(s, inputs.at(-1) ?? '');
+    expect(evs.some((e) => e.type === 'escalated')).toBe(true);
+    expect(leftOut(evs)).toHaveLength(1);
+    const before = lastTo(servers[name]);
+    await run(s, 'thanks', `${name}/m`);
+    expect(lastTo(servers[name]).slice(0, before.length)).toEqual(before);
     expect(summaries()).toEqual([]);
   });
 });
