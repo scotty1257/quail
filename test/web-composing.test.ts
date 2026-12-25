@@ -12,7 +12,15 @@ import { RequestError } from '../web/src/connection';
 import { setDraft, suggest, takeDraft } from '../web/src/draft';
 import type { Shrink } from '../web/src/fitpictures';
 import { rememberSent, sentImages } from '../web/src/sent';
-import { forgetUnsent, MAX_UNSENT_CHARS, mergeLate, type Unsent, unsentStore } from '../web/src/unsent';
+import {
+  forgetUnsent,
+  leftIn,
+  MAX_UNSENT_CHARS,
+  mergeLate,
+  moveHome,
+  type Unsent,
+  unsentStore,
+} from '../web/src/unsent';
 
 /*
  * The composer's controller, driven as the page drives it but with no React and no document: a fake connection that
@@ -343,6 +351,157 @@ describe('sending a line', () => {
       p.c.fill({ text: 'typed since', images: ['MINE'] });
       await refuse(1);
       expect(p.snap()).toMatchObject({ text: 'two\n\ntyped since', images: ['TWO', 'MINE'] });
+    });
+  });
+
+  describe('a command and a message that both came back', () => {
+    afterEach(() => forgetUnsent());
+    const LEFT = 'A command goes on its own, so the rest is still here. Press Enter to send it.';
+    /** Sends each line, all of which fail, and hands over a composer with them in the box and an engine that answers. */
+    async function bothBack(lines: string[], images: Record<string, string[]> = {}) {
+      let up = false;
+      const p = composer({
+        answer: () => {
+          if (!up) throw new Error('The connection dropped.');
+          return { ran: true };
+        },
+      });
+      const sends = lines.map((text) => {
+        p.c.fill({ text, images: images[text] ?? [] }, { replace: true });
+        return p.c.submit();
+      });
+      await Promise.all(sends);
+      up = true;
+      p.calls.length = 0;
+      return p;
+    }
+    /** What went to the engine, in order: a command's line, or a message's words with its images. */
+    const went = (p: { calls: [string, Record<string, unknown>][] }) =>
+      p.calls
+        .filter(([method]) => method !== 'command.list')
+        .map(([method, { line, text, images }]) => [method, line ?? text, ...((images as string[]) ?? [])]);
+
+    it('go one at a time: the command on its own, then the message with its images', async () => {
+      const p = await bothBack(['/plan on', 'delete the old logs'], { 'delete the old logs': ['LOGS'] });
+      expect(p.snap().text).toBe('/plan on\n\ndelete the old logs');
+      await p.c.submit();
+      expect(went(p)).toEqual([['command.invoke', '/plan on']]);
+      expect(p.snap()).toMatchObject({ text: 'delete the old logs', images: ['LOGS'], note: LEFT });
+      await p.c.submit();
+      expect(went(p).slice(1)).toEqual([['turn.submit', 'delete the old logs', 'LOGS']]);
+      expect(p.snap()).toMatchObject({ text: '', images: [], note: undefined });
+    });
+
+    it('go one at a time when the message was first, with what was typed since behind them', async () => {
+      const p = await bothBack(['one', 'two', '/review the diff', 'three'], {
+        two: ['TWO'],
+        '/review the diff': ['R'],
+      });
+      p.c.type(`${p.snap().text}\n\ntyped since`);
+      await p.c.submit();
+      await p.c.submit();
+      await p.c.submit();
+      expect(went(p)).toEqual([
+        ['turn.submit', 'one\n\ntwo', 'TWO'],
+        ['command.invoke', '/review the diff', 'R'],
+        ['turn.submit', 'three\n\ntyped since'],
+      ]);
+    });
+
+    it('keep their order when the first fails again', async () => {
+      const p = await bothBack(['/plan on', 'delete the old logs']);
+      const engine = later();
+      const again = composer({ answer: engine.answer });
+      again.c.fill({ text: p.snap().text, images: [], returned: p.snap().returned }, { replace: true });
+      const sending = again.c.submit();
+      engine.waiting[0].reject(new Error('The connection dropped.'));
+      await sending;
+      expect(again.snap().text).toBe('/plan on\n\ndelete the old logs');
+      void again.c.submit();
+      expect(went(again).at(-1)).toEqual(['command.invoke', '/plan on']);
+    });
+
+    it('are the owner’s to change: a command made part of a message goes with it', async () => {
+      const p = await bothBack(['/plan on', 'delete the old logs']);
+      p.c.type('plan on\n\ndelete the old logs');
+      await p.c.submit();
+      expect(went(p)).toEqual([['turn.submit', 'plan on\n\ndelete the old logs']]);
+      expect(p.snap()).toMatchObject({ text: '', note: undefined });
+    });
+
+    it('do not take what the owner was writing meanwhile: a command under a message that failed, or over it', async () => {
+      const engine = later();
+      const p = composer({ answer: engine.answer });
+      p.c.type('delete the old logs');
+      const sending = p.c.submit();
+      p.c.type('/plan on');
+      engine.waiting[0].reject(new Error('The connection dropped.'));
+      await sending;
+      void p.c.submit();
+      expect(p.snap().text).toBe('/plan on');
+      expect(went(p).at(-1)).toEqual(['turn.submit', 'delete the old logs']);
+    });
+
+    it('go one at a time from New as well, once their conversation is gone', async () => {
+      const said: string[] = [];
+      unsentStore.live('elsewhere', { add: () => {}, error: () => {} })();
+      const gone = createComposer({
+        connection: {
+          request: async () => {
+            throw new Error('No open conversation has that session id.');
+          },
+        } as never,
+        onError: () => {},
+        unsent: unsentStore,
+      });
+      gone.setContext({ sessionId: 'gone', held: false, queue: [] });
+      moveHome('gone', leftIn({ queue: ['/review the diff', 'look at the tests'] }));
+      const sends = ['/plan on', 'delete the old logs'].map((line) => {
+        gone.type(line);
+        return gone.submit();
+      });
+      gone.dispose();
+      await Promise.all(sends);
+      const opened: string[] = [];
+      /** New's box: its send opens a conversation in its place, whose box then says what went wrong elsewhere. */
+      const home = () => {
+        const page = composer({
+          ctx: {
+            sessionId: undefined,
+            onSend: async (text) => {
+              opened.push(text);
+              await tick();
+              page.disconnect();
+              page.c.dispose();
+              unsentStore.live('opened', { add: () => {}, error: (m) => said.push(m) });
+            },
+          },
+          deps: { unsent: unsentStore },
+        });
+        return page;
+      };
+      const lines = ['/review the diff', 'look at the tests', '/plan on', 'delete the old logs'];
+      expect(unsentStore.get()?.text).toBe(lines.join('\n\n'));
+      for (const _ of lines) await home().c.submit();
+      expect(opened).toEqual(lines);
+      const kept = 'A command goes on its own, so the rest is still in the message box on New.';
+      expect(said).toEqual([kept, kept, kept]);
+    });
+
+    it('stay apart when one was taken back out of the queue', async () => {
+      const p = composer({
+        answer: (method) => (method === 'queue.recall' ? { text: '/review the diff', images: ['R'] } : { ran: true }),
+        ctx: { queue: ['/review the diff'] },
+      });
+      p.c.fill({ text: 'delete the old logs', images: ['LOGS'] });
+      await p.c.takeQueued(0);
+      p.calls.length = 0;
+      await p.c.submit();
+      await p.c.submit();
+      expect(went(p)).toEqual([
+        ['turn.submit', 'delete the old logs', 'LOGS'],
+        ['command.invoke', '/review the diff', 'R'],
+      ]);
     });
   });
 

@@ -19,6 +19,7 @@ import {
   droppedLine,
   type Late,
   mergeLate,
+  nextSend,
   returnedIn,
   type Unsent,
   type UnsentStore,
@@ -282,6 +283,10 @@ const UNTOLD: Readonly<Record<string, string>> = {
   [QUEUED_LEFT]: 'Quail can’t tell whether a message in another conversation was taken out of its queue.',
 };
 
+/** What is said of the lines that a command kept in the box (nextSend), and where the owner is once New has gone. */
+const REST_HERE = 'A command goes on its own, so the rest is still here. Press Enter to send it.';
+const REST_ON_NEW = 'A command goes on its own, so the rest is still in the message box on New.';
+
 /** What is said of an Enter that was still waiting for pictures when the owner left (UnsentStore.fail). */
 const LEFT_WAITING = {
   here: 'This message was not sent, because you left while its pictures were being read. Press Enter to send it.',
@@ -344,7 +349,7 @@ const SPOKEN_UNSENT_ELSEWHERE =
  * ended before it could be sent.
  */
 export function giveBackSpoken(sessionId: string, text: string, e?: Error): void {
-  unsentStore.arrive(sessionId, { text, attached: [], after: true });
+  unsentStore.arrive(sessionId, { text, attached: [], after: true, own: true });
   const ended = unsentStore.moved(sessionId) ? MOVED_UNSENT : SPOKEN_UNSENT_ELSEWHERE;
   const elsewhere = e ? saidElsewhere(unsentStore, sessionId, e, MESSAGE_UNSENT) : ended;
   unsentStore.fail(sessionId, e?.message ?? SPOKEN_UNSENT, elsewhere);
@@ -572,13 +577,13 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    * conversation (a `/` line as a command). A message's images are remembered beside its conversation (sent.ts) so
    * the transcript can show them under it: before the request, so they are known when the message shows; bound to
    * the turn the reply names; and let go when the send fails, since they are back in the box. On a failure the line
-   * and images go back in the box and onError says why. The send starts before this returns its promise, which
-   * submit relies on.
+   * and images go back in the box and onError says why. `was` is the line's place among the sends when it had come
+   * back before, so it returns to where it was. The send starts before this returns its promise, which submit relies on.
    */
-  async function deliver(line: string, images: string[]) {
+  async function deliver(line: string, images: string[], was?: number) {
     const { sessionId } = ctx;
     lines += 1;
-    const place = lines;
+    const place = was ?? lines;
     const editing = diverted !== undefined;
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
@@ -792,25 +797,37 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    * attached waits for the next message, as with quail's own commands.
    */
   function saidHere(): boolean {
-    const arg = diverted ? undefined : sayArg(snap.text);
+    const { send, left } = nextSend(unsentNow(), true);
+    const arg = diverted ? undefined : sayArg(send.text);
     if (arg === undefined || !deps.say) return false;
     looks += 1;
-    set({ text: '', menu: 'none', note: deps.say(arg) });
+    set({ text: left.text, returned: left.returned, menu: 'none', note: deps.say(arg) });
     return true;
   }
 
-  /** Empties the box and sends what it held. One of quail's own commands takes no images: they stay in the box. */
+  /**
+   * Takes from the box what one Enter sends, and sends it. What a command among several lines keeps apart waits for the
+   * next Enter (nextSend). One of quail's own commands takes no images: they stay in the box.
+   */
   async function sendBox() {
-    const line = snap.text.trim();
+    const { send, left } = nextSend(unsentNow(), keepsImages());
+    const line = send.text.trim();
     if (!line || ctx.held) return;
-    const [images, attached] = keepsImages() ? [[], snap.attached] : [snap.images, []];
-    // Cleared before anything else, so a second Enter finds the box empty and sends nothing.
-    change({ text: '', attached, menu: 'none', sends: snap.sends + 1, note: undefined });
+    const { text, attached, returned } = left;
+    // Taken out before anything else, so a second Enter never sends the same line again.
+    change({ text, attached, returned, menu: 'none', sends: snap.sends + 1, note: text ? REST_HERE : undefined });
     looks += 1;
+    const was = send.returned?.[0]?.place;
     // The send starts first: a divert (Edit) hears it before it hears the box empty.
-    const delivering = deliver(line, images);
+    const delivering = deliver(
+      line,
+      send.attached.map((a) => a.data),
+      Number.isFinite(was) ? was : undefined,
+    );
     notify();
     await delivering;
+    // New's box went as its conversation opened.
+    if (text && disposed && !ctx.sessionId) deps.unsent?.fail(undefined, REST_HERE, REST_ON_NEW);
   }
 
   function fill(
@@ -864,7 +881,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       // The pressed row leaves the page, so the keyboard goes on in the box.
       view?.focus();
       if (!back || o.drop) return;
-      join({ text: back.text, attached: made(back.images, snap.attached.length), after: true });
+      join({ text: back.text, attached: made(back.images, snap.attached.length), after: true, own: true });
     },
 
     async sendQueued(index) {

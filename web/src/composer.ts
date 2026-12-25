@@ -293,14 +293,19 @@ const running = new Map<string, number>();
  */
 export const commandRunning = (sessionId: string): boolean => (running.get(sessionId) ?? 0) > 0;
 
-/** `reply`, with the command it answers counted as running until it comes. */
+/**
+ * `reply`, with the command it answers counted as running until it comes. The same promise, not one that follows it: a
+ * command and a message that fail together come back to New's box in the order they fail in.
+ */
 function whileRunning<T>(sessionId: string, reply: Promise<T>): Promise<T> {
   running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
-  return reply.finally(() => {
+  const done = () => {
     const left = (running.get(sessionId) ?? 1) - 1;
     if (left > 0) running.set(sessionId, left);
     else running.delete(sessionId);
-  });
+  };
+  reply.then(done, done);
+  return reply;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { routeInput } from '../../src/interaction/input';
 import type { Attachment } from './attachment';
 import { failedText, filledText } from './draft';
 
@@ -13,13 +14,17 @@ export interface Unsent<Image = Attachment> {
   attached: Image[];
   /** How many images were let go to fit the cap (trim), until the box that shows this has said so. */
   dropped?: number;
-  /** The failed sends that came back to the head of the text, in the order they were typed (mergeFailed). */
+  /**
+   * The failed sends that came back to the head of the text, in the order they were typed (mergeFailed), and lines that
+   * a command keeps apart (apart).
+   */
   returned?: Returned[];
 }
 
 /**
  * A failed send back in a box: its place among the sends, where its words end in the box's text (where the ones above
- * it end, when it has none left) and how many of its images are still there.
+ * it end, when it has none left) and how many of its images are still there. Its place is Infinity when a send that
+ * fails later goes above it.
  */
 export interface Returned {
   place: number;
@@ -42,6 +47,8 @@ export function droppedLine(unsent: Pick<Unsent, 'dropped'> | undefined): string
  */
 export interface Late<Image = Attachment> extends Unsent<Image> {
   after?: boolean;
+  /** With `after`: it is a line of its own, not more of what the box holds, so a command there does not take it along. */
+  own?: boolean;
   /** A failed send's place among the sends: it goes between the ones typed before it and after it that failed too. */
   place?: number;
   /** Pictures picked for an edit that ended first: the box holds an Enter that comes too soon for them to be seen. */
@@ -58,8 +65,8 @@ export function mergeLate<Image>(box: Unsent<Image>, late: Late<Image>): Unsent<
   if (late.place !== undefined) return { ...mergeFailed(box, late, late.place), ...dropped };
   if (late.after) {
     const text = late.text ? filledText(box.text, { text: late.text, append: true }) : box.text;
-    const returned = box.returned ? { returned: box.returned } : {};
-    return { text, attached: [...box.attached, ...late.attached], ...dropped, ...returned };
+    const returned = late.own ? apart(box, late, text) : box.returned;
+    return { text, attached: [...box.attached, ...late.attached], ...dropped, ...(returned ? { returned } : {}) };
   }
   return {
     text: late.text ? failedText(late.text, box.text) : box.text,
@@ -83,11 +90,68 @@ function mergeFailed<Image>(box: Unsent<Image>, failed: Unsent<Image>, place: nu
   const end = failed.text ? (at && at + GAP.length) + failed.text.length : at;
   const grown = text.length - box.text.length;
   const after = there.slice(before.length).map((r) => ({ ...r, end: Math.max(end, r.end + grown) }));
-  const images = before.reduce((n, r) => n + r.images, 0);
   return {
     text,
-    attached: box.attached.toSpliced(images, 0, ...failed.attached),
+    attached: box.attached.toSpliced(imagesIn(before), 0, ...failed.attached),
     returned: [...before, { place, end, images: failed.attached.length }, ...after],
+  };
+}
+
+/** The ends of the lines in a box whose text is now `text`, with `late` after what it held; as they were without a command. */
+function apart<Image>(box: Unsent<Image>, late: Unsent<Image>, text: string): Returned[] | undefined {
+  const there = box.returned ?? [];
+  const start = text.length - late.text.length;
+  const held = {
+    place: Number.POSITIVE_INFINITY,
+    end: box.text.trimEnd().length,
+    images: box.attached.length - imagesIn(there),
+  };
+  const added = (late.returned ?? []).map((r) => ({ ...r, place: held.place, end: start + r.end }));
+  const returned = [...there, ...(start > 0 ? [held] : []), ...added];
+  return linesOf(text, returned).some(goesAlone) ? returned : box.returned;
+}
+
+const imagesIn = (returned: readonly Returned[]): number => returned.reduce((n, r) => n + r.images, 0);
+
+/** Whether a line can't share a message with others: it runs a command, or is refused as a shell line. */
+const goesAlone = (line: string): boolean => ['slash', 'shell'].includes(routeInput(line).kind);
+
+/** The box's text cut where the lines in it end. What follows the last of them is a line too. */
+function linesOf(text: string, returned: readonly Returned[]): string[] {
+  const ends = [...returned.map((r) => r.end), text.length];
+  return ends.map((end, i) => text.slice(ends[i - 1] ?? 0, end));
+}
+
+/**
+ * What one Enter sends of a box, and what stays in it. Messages that came back to it go as one, with what the owner
+ * wrote since. A command goes alone: it would take what follows as its words, and below a message it would reach the
+ * model as text. `keepsImages`: what goes takes no images.
+ */
+export function nextSend<Image>(box: Unsent<Image>, keepsImages = false): { send: Unsent<Image>; left: Unsent<Image> } {
+  const { text, attached, returned = [] } = box;
+  const lines = linesOf(text, returned);
+  const first = lines.findIndex((line) => line.trim() !== '');
+  const next = lines.findIndex(
+    (line, i) => i > first && line.trim() !== '' && (goesAlone(lines[first]) || goesAlone(line)),
+  );
+  const count = next < 0 ? returned.length : next;
+  const end = next < 0 ? text.length : returned[next - 1].end;
+  const images = next < 0 ? attached.length : imagesIn(returned.slice(0, count));
+  const rest = text.slice(end).trimStart();
+  const cut = text.length - rest.length;
+  const after = returned.slice(count).map((r) => ({ ...r, end: Math.max(0, r.end - cut) }));
+  if (keepsImages && after.length) after[0].images += images;
+  return {
+    send: {
+      text: text.slice(0, end),
+      attached: keepsImages ? [] : attached.slice(0, images),
+      returned: returned.slice(0, count),
+    },
+    left: {
+      text: rest,
+      attached: keepsImages ? attached : attached.slice(images),
+      ...(after.length ? { returned: after } : {}),
+    },
   };
 }
 
@@ -282,7 +346,7 @@ function trim(): void {
 
 /**
  * Gives New's box something of a conversation that is gone, and notes it for that conversation's page. Below what is
- * there, which was begun as a new conversation: a failed `/command` ahead of it would take it as its arguments.
+ * there, which was begun as a new conversation.
  */
 function takeHome(sessionId: string, late: Late): void {
   const { any, dropped, ...before } = moved.get(sessionId) ?? NONE_MOVED;
@@ -291,7 +355,7 @@ function takeHome(sessionId: string, late: Late): void {
     any: any || late.text !== '' || late.attached.length > 0,
     dropped: dropped + (late.dropped ?? 0),
   });
-  unsentStore.arrive(HOME, { ...late, place: undefined, after: true });
+  unsentStore.arrive(HOME, { ...late, place: undefined, after: true, own: true });
   changed();
 }
 
@@ -365,11 +429,11 @@ export function leftIn({
   queue: readonly string[];
 }): Unsent | undefined {
   if (!draft && !edit && queue.length === 0) return undefined;
-  return {
-    text: [...queue, draft?.text, edit].filter(Boolean).join(GAP),
-    attached: draft?.attached ?? [],
-    ...(draft?.dropped ? { dropped: draft.dropped } : {}),
-  };
+  const words = (text: string): Unsent => ({ text, attached: [] });
+  return [...queue.map(words), ...(draft ? [draft] : []), ...(edit ? [words(edit)] : [])].reduce(
+    (left, line) => mergeLate(left, { ...line, after: true, own: true }),
+    words(''),
+  );
 }
 
 /** What moved to New's box from a conversation that is gone, or undefined when it has not moved. */
@@ -458,7 +522,7 @@ export function moveDeleted(sessionId: string, queued?: Queued): void {
   const waitingImages = queued && imagesQueued(queued);
   if (before) {
     moved.set(sessionId, { ...before, waiting: waitingImages ?? 0, queueKnown: true });
-    takeHome(sessionId, { text: queue.join(GAP), attached: [] });
+    takeHome(sessionId, leftIn({ queue }) ?? { text: '', attached: [] });
   } else moveHome(sessionId, leftIn({ draft: kept.get(sessionId), queue }), waitingImages);
   if (queued?.gone) moved.set(sessionId, { ...(moved.get(sessionId) ?? NONE_MOVED), queueGone: true });
   const left = moved.get(sessionId);
