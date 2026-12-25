@@ -49,6 +49,20 @@ describe('command descriptors', () => {
     }
   });
 
+  it('gives every command a title of its own, short and in sentence case, for the action search', () => {
+    const titles = COMMAND_DESCRIPTORS.map((d) => d.title);
+    expect(new Set(titles).size).toBe(titles.length);
+    for (const title of titles) {
+      expect(title).toMatch(/^[A-Z][^.]*[^.\s]$/);
+      expect(title.length, title).toBeLessThanOrEqual(40);
+    }
+  });
+
+  it('says what to ask for before a command that does nothing alone', () => {
+    const asking = COMMAND_DESCRIPTORS.filter((d) => d.needsWords !== undefined);
+    expect(asking.map((d) => [d.name, d.needsWords])).toEqual([['/rename', 'New title']]);
+  });
+
   it('says what /doctor, /trust and /web really cover', () => {
     const help = (name: string) => descriptorFor(name)?.help ?? '';
     expect(help('/doctor')).toMatch(/^check llama-server \(or Ollama\)/);

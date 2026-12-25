@@ -31,8 +31,12 @@ export interface CommandDescriptor {
   name: string;
   /** Other typed names that run the command; `[]` when there are none. */
   aliases: readonly string[];
+  /** Its name in the action search (⌘P, or ctrl+p in the terminal): what it does, in a few words. */
+  title: string;
   /** The line /help shows for it. */
   help: string;
+  /** What the action search asks for before it runs the command, which does nothing without words after its name. */
+  needsWords?: string;
   /** It changes the conversation or files under the agent's feet, so it waits until quail is idle. */
   waitsForIdle: boolean;
   category: CommandCategory;
@@ -56,6 +60,7 @@ function command(
  */
 export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
   command('/help', {
+    title: 'Show commands and shortcuts',
     aliases: ['/?'],
     help: 'show commands and shortcuts',
     category: 'help',
@@ -63,6 +68,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Help → Quail Commands',
   }),
   command('/code', {
+    title: 'Switch to code mode',
     help: 'switch this conversation to code mode (edit files, run commands)',
     waitsForIdle: true,
     category: 'conversation',
@@ -70,6 +76,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Mode',
   }),
   command('/work', {
+    title: 'Switch to work mode',
     help: 'switch this conversation to work mode (documents and research in this folder)',
     waitsForIdle: true,
     category: 'conversation',
@@ -77,6 +84,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Mode',
   }),
   command('/chat', {
+    title: 'Switch to chat mode',
     help: 'switch this conversation to chat mode (the personal assistant)',
     waitsForIdle: true,
     category: 'conversation',
@@ -84,6 +92,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Mode',
   }),
   command('/model', {
+    title: 'Change model',
     help: 'switch model (no argument: pick from a list, hosted ones included); /model save makes it the default',
     waitsForIdle: true,
     category: 'model',
@@ -91,12 +100,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Model button → Models & Providers',
   }),
   command('/connect', {
+    title: 'Connect a hosted provider',
     help: 'set a hosted provider’s API key: /connect openrouter or /connect nvidia',
     category: 'model',
     args: 'words',
     destination: 'Model button → Models & Providers',
   }),
   command('/heavy', {
+    title: 'Turn the heavy model on or off',
     help: 'toggle the heavy model for hard problems',
     waitsForIdle: true,
     category: 'model',
@@ -104,48 +115,56 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Model button → Models & Providers',
   }),
   command('/think', {
+    title: 'Change how much the model thinks',
     help: 'set how much the model thinks: off, low, medium, high or on',
     category: 'model',
     args: 'words',
     destination: 'Model button → Models & Providers',
   }),
   command('/output', {
+    title: 'Show the last tool’s output',
     help: "the last tool's whole output",
     category: 'output',
     args: 'none',
     destination: 'Tool row disclosure',
   }),
   command('/auto', {
+    title: 'Turn auto mode on or off',
     help: 'toggle auto mode (approve edits & commands)',
     category: 'permissions',
     args: 'words',
     destination: 'Permission-mode picker',
   }),
   command('/plan', {
+    title: 'Turn plan mode on or off',
     help: 'toggle plan mode (read-only, then approve a plan); /plan show | clear',
     category: 'permissions',
     args: 'words',
     destination: 'Permission-mode picker',
   }),
   command('/agents', {
+    title: 'List subagents',
     help: 'list subagents (add your own in .quail/agents/)',
     category: 'inspect',
     args: 'none',
     destination: 'Session inspector → Agents',
   }),
   command('/mcp', {
+    title: 'List MCP servers',
     help: 'MCP servers and their tools',
     category: 'inspect',
     args: 'none',
     destination: 'Session inspector → Tool Servers',
   }),
   command('/jobs', {
+    title: 'Show background commands',
     help: 'background commands: /jobs, /jobs kill <n>, /jobs <n> (output)',
     category: 'inspect',
     args: 'words',
     destination: 'Session inspector → Jobs',
   }),
   command('/permissions', {
+    title: 'Show permission rules',
     aliases: ['/hooks'],
     help: 'show permission rules, hooks and checks',
     category: 'permissions',
@@ -153,24 +172,28 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Project → Permissions & Trust',
   }),
   command('/trust', {
+    title: 'Trust this project',
     help: 'trust this project: its settings, instructions, agents, skills, command shell and models, and language servers',
     category: 'permissions',
     args: 'none',
     destination: 'Project → Permissions & Trust',
   }),
   command('/web', {
+    title: 'Change when quail searches the web',
     help: 'web grounding for ask and chat: off → auto → always',
     category: 'model',
     args: 'words',
     destination: 'Grounding menu',
   }),
   command('/say', {
+    title: 'Read answers aloud',
     help: 'read answers aloud (macOS say): /say, /say stop',
     category: 'model',
     args: 'words',
     destination: 'Speech menu',
   }),
   command('/retry', {
+    title: 'Retry the last message',
     help: 'run your last message again (undoing that turn first)',
     waitsForIdle: true,
     category: 'restore',
@@ -178,6 +201,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Restore',
   }),
   command('/edit', {
+    title: 'Edit a message you sent',
     help: 'put a message you sent back in the prompt to change and send again: /edit [n]',
     waitsForIdle: true,
     category: 'restore',
@@ -185,6 +209,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Restore',
   }),
   command('/delete', {
+    title: 'Delete a message you sent',
     help: 'delete a message you sent, its answer and everything after it: /delete [n]',
     waitsForIdle: true,
     category: 'restore',
@@ -192,6 +217,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Restore',
   }),
   command('/rewind', {
+    title: 'Rewind to an earlier turn',
     help: 'restore files + conversation to an earlier turn',
     waitsForIdle: true,
     category: 'restore',
@@ -199,6 +225,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Restore',
   }),
   command('/undo', {
+    title: 'Undo the last file change',
     help: 'revert the last file change',
     waitsForIdle: true,
     category: 'restore',
@@ -206,12 +233,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Restore',
   }),
   command('/diff', {
+    title: 'Show what changed',
     help: 'what changed this session (/diff turn: last turn · /diff git: vs. HEAD)',
     category: 'inspect',
     args: 'words',
     destination: 'Changes inspector',
   }),
   command('/clear', {
+    title: 'Clear the conversation',
     help: 'start a fresh conversation',
     waitsForIdle: true,
     category: 'conversation',
@@ -219,6 +248,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation menu',
   }),
   command('/compact', {
+    title: 'Compact the conversation',
     help: 'summarize the conversation to free context',
     waitsForIdle: true,
     category: 'conversation',
@@ -226,18 +256,21 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation menu',
   }),
   command('/perf', {
+    title: 'Show speed and cache reuse',
     help: 'cache reuse, prefill and decode for this session',
     category: 'inspect',
     args: 'none',
     destination: 'Context & Performance popover',
   }),
   command('/context', {
+    title: 'Show what fills the context',
     help: 'where the context goes: prompt, tools, messages, results',
     category: 'inspect',
     args: 'none',
     destination: 'Context & Performance popover',
   }),
   command('/resume', {
+    title: 'Resume an earlier conversation',
     help: 'resume an earlier session',
     waitsForIdle: true,
     category: 'sessions',
@@ -245,6 +278,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Session browser',
   }),
   command('/sessions', {
+    title: 'Search past conversations',
     help: 'search past sessions: /sessions <words>',
     waitsForIdle: true,
     category: 'sessions',
@@ -252,18 +286,22 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Session browser',
   }),
   command('/rename', {
+    title: 'Rename the conversation',
+    needsWords: 'New title',
     help: 'name this session: /rename <title>',
     category: 'conversation',
     args: 'text',
     destination: 'Editable title',
   }),
   command('/copy', {
+    title: 'Copy the last answer',
     help: 'copy the last answer (/copy code · /copy <n> · /copy list · /copy html)',
     category: 'output',
     args: 'words',
     destination: 'Transcript context menu → Copy',
   }),
   command('/export', {
+    title: 'Export the conversation',
     help: 'save this conversation as Markdown, or as a web page to send: /export html [path]',
     waitsForIdle: true,
     category: 'output',
@@ -271,6 +309,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'File → Export as Markdown… and Export as HTML…',
   }),
   command('/memory', {
+    title: 'Show what quail remembers',
     aliases: ['/memories'],
     help: 'what quail remembers (search · edit · forget · undo · history · profile · people)',
     category: 'personal',
@@ -278,24 +317,28 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Personal inspector',
   }),
   command('/todos', {
+    title: 'Show open todos',
     help: 'show open todos',
     category: 'personal',
     args: 'none',
     destination: 'Personal inspector',
   }),
   command('/config', {
+    title: 'Show where the config files are',
     help: 'show config file locations',
     category: 'setup',
     args: 'none',
     destination: 'Settings → Files',
   }),
   command('/settings', {
+    title: 'Open settings',
     help: 'change settings (models, approvals, interface, voice…) and save them to config.toml',
     category: 'setup',
     args: 'none',
     destination: 'Quail → Settings',
   }),
   command('/view3d', {
+    title: 'Open a 3D part',
     help: 'open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open',
     waitsForIdle: true,
     category: 'conversation',
@@ -303,6 +346,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → 3D Viewer',
   }),
   command('/mockup', {
+    title: 'Show mockups',
     help: 'show the mockups the model made (/mockup), or remove them all (/mockup clear)',
     waitsForIdle: true,
     category: 'conversation',
@@ -310,12 +354,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Mockups',
   }),
   command('/doctor', {
+    title: 'Check quail’s setup',
     help: 'check llama-server (or Ollama), models, config, keys, MCP, skills, voice, git, sandbox and terminal',
     category: 'setup',
     args: 'none',
     destination: 'Help → Diagnostics',
   }),
   command('/exit', {
+    title: 'Leave quail',
     aliases: ['/quit'],
     help: 'quit',
     category: 'conversation',
