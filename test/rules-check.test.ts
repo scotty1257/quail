@@ -447,6 +447,8 @@ describe('the hooks of config.toml', () => {
     'f\\d_read',
     'fs(?=x).*',
     '(?!fs|[a-z]+_).*x',
+    '(?<!f)s_.*',
+    'fs(?<=Fs)_.*',
   ])('say so of a pattern that fits no tool of the MCP servers there are either: %s', (match) => {
     expect(said(match, ...SERVER)).toEqual([
       expect.stringMatching(/^hooks\[0\]\.match \(line 4\) matches no tool quail has, so the hook never runs\. /),
@@ -469,6 +471,16 @@ describe('the hooks of config.toml', () => {
     'fs_\\bx|.*\\Bread',
     'edit_file|fs_[^|)r].*',
     'fs_\\(|fs_\\||fs_x',
+    // What comes after the start decides these.
+    'fs_.*(?<=_file)',
+    'fs_.*(?<!fs_)',
+    'fs_(?!$).+',
+    '(?!.*_$)fs_.*',
+    'fs(?!_$)_x',
+    'fs_(\\w)(?!\\1).*',
+    // A group of one alternative that another refers to: apart, the second isn't valid.
+    '(Edit)|\\1fs_x',
+    '(?<a>Edit)|(?<b>fs)_\\k<a>x',
   ])('say nothing of a pattern that a tool of an MCP server can match: %s', (match) => {
     expect(said(match, ...SERVER)).toEqual([]);
   });
