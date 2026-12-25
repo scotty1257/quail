@@ -350,6 +350,28 @@ describe('an engine killed while it sends a message that waited', () => {
     60_000,
   );
 
+  it.each(['a new conversation', 'one with answers'])(
+    'while a command that was stopped in %s is sent again: it waits, and its shell part ran once',
+    async (where) => {
+      const id = where === 'one with answers' ? await waitingIn() : undefined;
+      slowHook();
+      const engine = await newEngine().open(id);
+      const stopped = engine.ask('command.invoke', { line: '/slow one' });
+      await runs('hooked');
+      await engine.ask('turn.interrupt', {});
+      await stopped;
+      await engine.press('/slow one');
+      await runs('hooked', 2);
+      await engine.kill();
+
+      const { again, places } = await placesOf(engine.sessionId, 'Slow one', '/slow one');
+      expect(places).toEqual({ waits: 1, said: 0 });
+      await goesOnce(again, '/slow one', 'Slow one');
+      expect(runsOf('written')).toBe(1);
+    },
+    60_000,
+  );
+
   it('with the conversation open in another window: that one has the message only once the engine is gone', async () => {
     const id = await waitingIn('and the hotel');
     slowHook();
