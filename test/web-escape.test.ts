@@ -31,6 +31,8 @@ vi.mock('../web/src/views/Bird', () => ({ ChatCorner: () => null, Bird: () => nu
 vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
 const page = vi.hoisted(() => ({
   speaking: false,
+  /** How often speech was stopped. */
+  hushed: 0,
   shown: [] as unknown[],
   followed: 0,
   compare: undefined as ((set: string) => void) | undefined,
@@ -47,6 +49,7 @@ vi.mock('../web/src/views/MockupCompare', () => ({ MockupCompare: () => null }))
 vi.mock('../web/src/voice/speaker', async (original) => ({
   ...(await original<object>()),
   useSpeaking: () => page.speaking,
+  stopSpeaking: () => void page.hushed++,
 }));
 vi.mock('../web/src/follow', () => ({
   followEnd: () => ({ stop: () => {}, follow: () => void page.followed++, show: (el: unknown) => page.shown.push(el) }),
@@ -189,6 +192,7 @@ describe('Escape on the conversation page', () => {
     mounted?.node.remove();
     page.shown.length = 0;
     page.followed = 0;
+    page.hushed = 0;
     unsentStore.keep('s', { text: '', attached: [] });
     page.speaking = false;
   });
@@ -235,8 +239,8 @@ describe('Escape on the conversation page', () => {
         state = { ...state, ...rest, status: { ...state.status, busy } } as typeof state;
         for (const fn of listeners) fn();
       });
-    const press = () =>
-      act(async () => void win.document.body.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })));
+    const press = (init: { isComposing?: boolean; keyCode?: number } = {}) =>
+      act(async () => void win.document.body.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', ...init })));
     const click = (el: FakeNode | null) =>
       act(async () => void el?.dispatchEvent(Object.assign(new FakeEvent('click', {}), { detail: 1 })));
     return {
@@ -267,6 +271,24 @@ describe('Escape on the conversation page', () => {
     await p.become({ busy: true });
     await p.press();
     expect(p.stops()).toBe(0);
+  });
+
+  it.each([
+    ['', { isComposing: true }],
+    [', as Safari sends it', { keyCode: 229 }],
+  ])('does nothing on the page while it ends a composition%s', async (_how, init) => {
+    page.speaking = true;
+    const p = await open();
+    await p.become({ busy: true });
+    const answer = p.node.querySelector('[data-message="a1"]');
+    await p.click(answer);
+    await p.press(init);
+    expect(page.hushed).toBe(0);
+    expect(answer?.hasAttribute('data-marked')).toBe(true);
+    expect(p.stops()).toBe(0);
+    await p.press();
+    expect(page.hushed).toBe(1);
+    expect(answer?.hasAttribute('data-marked')).toBe(false);
   });
 
   it('is the edit’s while a message is edited, and the message is brought into sight', async () => {

@@ -5,6 +5,7 @@ import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 
 import {
   type ComponentProps,
@@ -251,7 +252,7 @@ function ConversationView({
   useEffect(() => {
     if (!speaking) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') hush();
+      if (e.key === 'Escape' && !isImeKeyEvent(e)) hush();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

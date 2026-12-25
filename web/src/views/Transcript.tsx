@@ -1,6 +1,7 @@
 import { Card } from '@astryxdesign/core/Card';
 import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import {
   type CSSProperties,
   Fragment,
@@ -885,7 +886,7 @@ function markOnClick(
     setMarked((marked) => markAfterClick(marked, click));
   };
   const onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || marked.current === undefined) return;
+    if (event.key !== 'Escape' || isImeKeyEvent(event) || marked.current === undefined) return;
     if (event.defaultPrevented || layerOpen(document)) return;
     event.preventDefault();
     setMarked(() => undefined);
