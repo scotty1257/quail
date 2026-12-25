@@ -21,6 +21,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     conversation: Conversation.load(),
     history: openFileHistory({ cwd, conversation: '' }),
     catchUp: () => undefined,
+    secretHeldBack: async () => undefined,
     ...session,
   } as unknown as Session;
   const host: SlashHost = {

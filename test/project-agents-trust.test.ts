@@ -43,11 +43,11 @@ describe('project agents in .quail/agents/', () => {
 });
 
 it('/agents shows the model and the tools an agent’s file names as code, whatever they hold', () => {
-  const [model, tool] = ['big`![a](https://other.test/a.png)', 'x(![b](https://other.test/b.png)`'];
+  const [model, tool] = ['big`![a](https://other.test/a.png)', 'x(![b](https://other.test/b.png)`y'];
   const cwd = project({ helper: `---\ndescription: Helps.\nmodel: ${model}\ntools: grep, ${tool}\n---\nHelp.\n` });
   trustProject(cwd);
   let said = '';
-  cmdAgents({ host: { session: () => ({ cwd }), say: (md: string) => (said = md) } } as never);
+  cmdAgents({ host: { session: () => ({ cwd, tools: [] }), say: (md: string) => (said = md) } } as never);
   const found: Token[] = [];
   marked.walkTokens(marked.lexer(said), (t) => void found.push(t));
   expect(found.filter((t) => t.type === 'image' || t.type === 'link')).toEqual([]);
