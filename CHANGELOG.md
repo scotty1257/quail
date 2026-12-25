@@ -710,6 +710,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A hook pattern that fits no tool, such as `mcp__.*`, is named also when you have MCP servers.
 - In the Quail app, a right rule for a server you just added is no longer called a mistake until a restart.
 - The port of a plugin's MCP server on this Mac stays closed to offline commands while an open conversation can still use the server.
+- Stop ends a turn at once while quail waits for a language server, a model server to start, a memory lookup, a site's address, or a model's details. The server goes on starting, and your next message uses it instead of starting a second one.
+- On the page, a step that Stop ended says "Interrupted", as in the terminal.
+- The setting "Weather location" is now "Your location", and says what uses it.
+- A project that a parent folder's .gitignore covers is listed without its own ignored files, such as build output.
+- An instruction file a little over the limit is given to the model whole, and a doc file that is a link to nothing is named as that.
 
 ## [0.4.0] - 2026-12-11
 
