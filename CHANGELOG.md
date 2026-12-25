@@ -705,6 +705,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Esc and Stop end everything a custom command's shell part started, so `npm test | tail` no longer runs on after you take the command back.
 - A message you take back with Esc no longer opens the file list, so one Enter sends it and the next Esc brings back the next one.
 - What you type while an edited message waits is still in the prompt after you leave the edit.
+- A project's `.quail/settings.toml` says which of its settings work only in your own config.toml.
+- A permission rule with a pattern that can never match says so, for MCP tools too, and quail doesn't start with such a `--deny`.
+- A hook pattern that fits no tool, such as `mcp__.*`, is named also when you have MCP servers.
+- In the Quail app, a right rule for a server you just added is no longer called a mistake until a restart.
+- The port of a plugin's MCP server on this Mac stays closed to offline commands while an open conversation can still use the server.
 
 ## [0.4.0] - 2026-12-11
 
