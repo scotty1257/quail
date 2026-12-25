@@ -357,7 +357,7 @@ export class ToolRunner {
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),
       };
-      const before = this.host.egress.taint ? undefined : envBefore(name, this.host.cwd, tool);
+      const before = this.host.egress.taint ? [] : envBefore(name, this.host.cwd, tool);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
         refused ??

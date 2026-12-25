@@ -6,7 +6,7 @@ import { callTaint, printedTaint, userTaint } from '../src/agent/egress';
 import { shellContext } from '../src/attachments';
 // The built-in tools register their traits as their modules load; printedTaint is given them by name.
 import '../src/modes';
-import { commandReadTaint } from '../src/tools/classify';
+import { classifyCommand, commandReadTaint } from '../src/tools/classify';
 import { envValueIn, envValues } from '../src/tools/envvalues';
 import { filesNamed } from '../src/tools/namedfiles';
 
@@ -131,6 +131,23 @@ describe('a wildcard that matches a secret file counts as reading it', () => {
     "rg --hidden -g '.e*' KEY",
   ])('unless it picks the files that are read: %s', (command) => {
     expect(commandReadTaint(command, secret)).toMatch(/\.env/);
+  });
+
+  it.each(['grep --regexp=KEY .e*', 'grep --file=a.txt .e*', 'grep --rege=KEY .e*'])(
+    'and a file after a pattern given with "=" is no pattern: %s',
+    (command) => {
+      expect(commandReadTaint(command, secret)).toMatch(/\.env/);
+    },
+  );
+
+  // In the Mac's bash `.*` also matches `..`.
+  it('and one that leads to the folder above', () => {
+    writeFileSync(join(home, '.env'), 'WORD=invented\n');
+    for (const command of ['cat .*/.env', 'cat src/.*/.*/.env', 'cat .?/.env', 'cat ..*/.env'])
+      expect(classifyCommand(command, plain).danger, command).toMatch(/outside the project|secret location/);
+    expect(commandReadTaint('grep -r KEY .*', plain)).toMatch(/reads ~ \(a folder/);
+    expect(classifyCommand('cat .*/a.txt', plain).danger).toBeUndefined();
+    expect(classifyCommand('cat .[!.]*/.env', plain).danger).toBeUndefined();
   });
 
   it.each(['cat *', 'cat *env', 'wc -l *', 'cat [a-z]*', 'cat src/.e*', 'cat .g*', 'cat .es*', 'cat .e*rc'])(

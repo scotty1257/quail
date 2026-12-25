@@ -11,6 +11,7 @@ import {
 import { countOf } from '../util/count';
 import { shownOutput, tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
+import { type EnvValues, envValues } from './envvalues';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
@@ -80,6 +81,8 @@ export interface Job {
   sandboxed: boolean;
   /** Ran with the network off after a taint: the note a failed job's output gets. */
   offline?: string;
+  /** What shows that it printed an environment file it found as it started; dropped once its last output is read. */
+  envAtStart?: EnvValues;
 }
 
 const jobs = new Map<number, Job>();
@@ -103,6 +106,7 @@ export const runningJobs = (cwd?: string) => listJobs(cwd).filter(isRunning);
 /** Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off. */
 export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: Offline): Job {
   const cutOff = sandboxed ? offline : undefined;
+  const envAtStart = envValues(cwd);
   const run = spawnSandboxed(command, { cwd, sandbox: sandboxed, offline: cutOff, env: COMMAND_ENV });
   const { child, group } = run;
   const job: Job = {
@@ -117,6 +121,7 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
     reported: false,
     sandboxed,
     offline: cutOff?.note,
+    envAtStart,
   };
   const onData = (d: string) => {
     job.out += d;
@@ -242,7 +247,10 @@ export const jobsTool = defineTool({
     const fresh = j.out.slice(j.readTo);
     j.readTo = j.out.length;
     const running = isRunning(j);
-    if (!running) j.reported = true;
+    if (!running) {
+      j.reported = true;
+      j.envAtStart = undefined;
+    }
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
     const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd, !!j.offline, j.command) : undefined;
     const failed = !running && j.exitCode !== 0;
@@ -315,7 +323,10 @@ export const runCommandTool = defineTool({
       // The start window ends early when the shell exits, so a job whose group still lives is running, not exited.
       const running = isRunning(job);
       const state = running ? 'running' : `exited with code ${job.exitCode}`;
-      if (!running) job.reported = true;
+      if (!running) {
+        job.reported = true;
+        job.envAtStart = undefined;
+      }
       return {
         output: `Started background job #${job.id} (${state}).${first ? `\nOutput so far:\n${truncate(first, 4000)}` : ''}\nRead more with jobs action=output id=${job.id}; stop it with action=kill.`,
         isError: !running && job.exitCode !== 0,

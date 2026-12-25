@@ -13,6 +13,7 @@ import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason, secretReadReason } from '../tools/sensitive';
+import { listJobs } from '../tools/shell';
 import { SKILL_TOOL } from '../tools/skill';
 import { registeredTools } from '../tools/traits';
 import { VIEW3D_TOOL, view3dReadTaint } from '../tools/view3d';
@@ -344,13 +345,18 @@ const JOBS_TOOL = 'jobs';
 const showsCommandOutput = (name: string, tool: Pick<ToolDef, 'traits'> | undefined) =>
   traitsOf(tool).runsCommand || name === JOBS_TOOL;
 
-/** What the project's environment files hold before a call runs, for printedTaint; undefined for a call it leaves out. */
+/**
+ * What the project's environment files hold before a call runs, for printedTaint, and for the output of background
+ * commands also what they held as each one started. None for a call that printedTaint leaves out.
+ */
 export function envBefore(
   name: string,
   cwd: string,
   tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
-): EnvValues | undefined {
-  return showsCommandOutput(name, tool) ? envValues(cwd) : undefined;
+): EnvValues[] {
+  if (!showsCommandOutput(name, tool)) return [];
+  const started = name === JOBS_TOOL ? listJobs(cwd).flatMap((job) => job.envAtStart ?? []) : [];
+  return [envValues(cwd), ...started];
 }
 
 /**
@@ -363,10 +369,10 @@ export function printedTaint(
   output: string,
   cwd: string,
   tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
-  before?: EnvValues,
+  before: EnvValues[] = [],
 ): string | undefined {
   if (!showsCommandOutput(name, tool)) return;
-  return (before && envValueIn(output, before)) ?? envValueIn(output, envValues(cwd));
+  return [...before, envValues(cwd)].map((values) => envValueIn(output, values)).find(Boolean);
 }
 
 /**

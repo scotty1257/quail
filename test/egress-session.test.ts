@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { startMcpServersFrom, stopMcp } from '../src/mcp';
 import { canSandbox } from '../src/sandbox';
 import { defineTool } from '../src/tools/registry';
+import { killJobsIn, listJobs, runningJobs } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
 
@@ -161,6 +162,23 @@ describe('network calls after a secret read', () => {
     // Gone when the command ends, but it was printed.
     const command = 'f=env; cat "$(echo .$f)"; mv .env old.txt';
     expect(netAsks(await turn(await session(), [call('run_command', { command }), send], 'no'))).toHaveLength(1);
+  });
+
+  it('ask after a background command printed an environment file that is gone when its output is read', async () => {
+    writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
+    const s = await session();
+    // It waits for longer than quail does for a background command's first output.
+    const command = 'sleep 4; f="$(echo env)"; cat ".$f"; mv ".$f" old.txt';
+    await turn(s, [call('run_command', { command, background: true })]);
+    await vi.waitFor(() => expect(runningJobs(project)).toEqual([]), 10_000);
+    expect(existsSync(join(project, '.env'))).toBe(false);
+    const [job] = listJobs(project);
+    expect(s.egress.taint).toBeUndefined();
+    const asked = await turn(s, [call('jobs', { action: 'output', id: job.id }), send], 'no');
+    expect(netAsks(asked)[0]?.reason).toMatch(/reads \.env \(an environment file\)/);
+    // Its output is read, so the values it was compared with are dropped.
+    expect(job.envAtStart).toBeUndefined();
+    killJobsIn(project);
   });
 
   it('run without asking after a command whose output only looks like path: text', async () => {

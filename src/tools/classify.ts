@@ -2000,6 +2000,8 @@ function patternWords(argv: string[]): Set<number> {
     }
     const attached = SEARCH_GLOB_OPTIONS.some((o) => o.startsWith('--') && word.startsWith(`${o}=`));
     if (attached) found.add(i);
+    else if (/^--(?:reg|fil)[a-z]*=/.test(word))
+      patternGiven = true; // `--regexp=PATTERN`, `--file=PATH`, also cut short
     else if (SEARCH_GLOB_OPTIONS.includes(word)) found.add(++i);
     else if (word === '--regexp') {
       patternGiven = true;
@@ -2195,7 +2197,7 @@ interface WordPath {
   partial: boolean;
   /** The known part as written, `~` expanded but `..` kept (see physicalPath). */
   known: string;
-  /** The folder its last name is in: this one for `.*`, whose known part alone would be a folder. */
+  /** The folder its last name is in (see folderOf): this one for `.*`, whose known part alone would be a folder. */
   folder: string;
 }
 
@@ -2227,6 +2229,15 @@ function pathForms(word: string): string[] {
   return forms.map((form) => form.replace(/^(~(?=\/|$)|\$HOME\b|\$\{HOME\})/, homedir()));
 }
 
+/** A wildcard that also matches `..` in the Mac's bash: `.*`, `.?`, `..*`. */
+const MATCHES_PARENT = /^\.(?:\*+|\?\**|\.\*+)$/;
+
+/** The folder a word's last name is in: `base`, that of its known part, or one above it for each `.*` further on. */
+function folderOf(base: string, word: string, known: string): string {
+  const wildcards = word.slice(known.lastIndexOf('/') + 1).split('/');
+  return wildcards.slice(0, -1).reduce((folder, name) => (MATCHES_PARENT.test(name) ? dirname(folder) : folder), base);
+}
+
 /** Where a word could lead, in each of its forms, as far as it is written out. */
 function wordPaths(word: string, cwd: string): WordPath[] {
   const found: WordPath[] = [];
@@ -2234,7 +2245,7 @@ function wordPaths(word: string, cwd: string): WordPath[] {
     const unknown = expanded.search(UNKNOWN_FROM);
     const known = unknown < 0 ? expanded : expanded.slice(0, unknown);
     if (!known) continue; // `$X/…`: can't say where it leads
-    const folder = resolve(cwd, known.slice(0, known.lastIndexOf('/') + 1));
+    const folder = folderOf(resolve(cwd, known.slice(0, known.lastIndexOf('/') + 1)), expanded, known);
     found.push({ path: resolve(cwd, known), partial: unknown >= 0, known, folder });
   }
   return found;
@@ -2517,16 +2528,28 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
     ...line.commands.flatMap(({ argv }) => {
       const search = readsRecursively(argv);
       const patterns = patternWords(argv);
-      return argv.slice(1).map((w, i) => ({ w, search, isPattern: patterns.has(i + 1) && !choosesFiles(argv, i + 1) }));
+      return argv.slice(1).map((w, i) => {
+        const isPattern = patterns.has(i + 1);
+        return { w, search, isPattern, picksNone: isPattern && !choosesFiles(argv, i + 1) };
+      });
     }),
-    ...line.redirects.filter((r) => !writesTo(r)).map((r) => ({ w: r.target, search: false, isPattern: false })),
+    ...line.redirects
+      .filter((r) => !writesTo(r))
+      .map((r) => ({ w: r.target, search: false, isPattern: false, picksNone: false })),
   ];
   const fillIn = fillsIn(line, here);
-  for (const { w, search, isPattern } of words) {
+  for (const { w, search, isPattern, picksNone } of words) {
     const isScript = script !== undefined && w === script.word;
     const owned = (real: string) => (isScript && script.mine(real)) || !!owns?.(real);
     for (const word of (fillIn(w) ?? [w]).flatMap((filled) => wordPaths(filled, here))) {
       const { partial } = word;
+      // `grep -r x .*` goes through the folder above as well.
+      const above =
+        search &&
+        !isPattern &&
+        MATCHES_PARENT.test(w.slice(w.lastIndexOf('/') + 1)) &&
+        readTaintReason(dirname(word.folder), cwd, { search });
+      if (above) return `ran a command that reads ${above}`;
       const lexical = !/(^|\/)\.\.(\/|$)/.test(word.known);
       const path = lexical ? word.path : physicalPath(here, word.known);
       if (path === '/dev' || path.startsWith('/dev/')) continue;
@@ -2534,7 +2557,7 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
       const read = readTaintReason(path, cwd, { search: search || partial, scratch, lexical, owns: owned });
       if (read) return `ran a command that reads ${read}`;
     }
-    if (isPattern) continue;
+    if (picksNone) continue;
     const read = (fillIn(w) ?? [w]).map((filled) => wildcardTaint(filled, line.texts[0], here, cwd)).find(Boolean);
     if (read) return read;
   }
