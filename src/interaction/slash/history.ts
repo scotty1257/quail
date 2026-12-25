@@ -2,14 +2,14 @@ import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
 import { findTurn, planRevision, type Refusal, type Revision, type UserTurn, userTurns } from '../../agent/revise';
 import { isProjectMode } from '../../config';
-import { type Checkpoint, RestoreError, rewindReport } from '../../git/checkpoints';
-import { type Conflict, sameConflicts } from '../../git/fileside';
+import { type Checkpoint, FilesChanged, RestoreError, rewindReport } from '../../git/checkpoints';
+import type { Conflict } from '../../git/fileside';
 import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
 import { type Changes, readChanges } from '../changes';
 import { conflictEffects, conflictPatch } from '../conflictpatch';
 import { caughtUp, cutConversation, reviseConversation } from '../revise';
-import type { CommandContext } from './host';
+import { type CommandContext, stillIdle } from './host';
 
 export async function cmdCompact(ctx: CommandContext) {
   const { host } = ctx;
@@ -37,12 +37,17 @@ export async function cmdCompact(ctx: CommandContext) {
 
 export async function cmdUndo(ctx: CommandContext) {
   const { notice } = ctx.host;
+  const { history } = ctx.host.session();
   try {
-    const r = await ctx.host.session().history.undo();
+    const r = await history.undo();
     if (!r) notice('Nothing to undo', 'info');
+    else if ('asking' in r) notice(`/undo is still asking about ${tildify(r.asking)}. Answer that first.`, 'warn');
     else if (r.ok) undone(ctx, r.path);
-    else if (r.conflict) await askUndoOverwrite(ctx, r.conflict);
-    else notice(`Didn't undo ${tildify(r.path)}: ${r.reason}`, 'warn');
+    else if (r.conflict) {
+      const { conflict } = r;
+      // However the question ended: one nobody answered is asked again by the next /undo.
+      await askUndoOverwrite(ctx, conflict).finally(() => history.keepForUndo(conflict));
+    } else notice(`Didn't undo ${tildify(r.path)}: ${r.reason}`, 'warn');
   } catch (e) {
     notice(`Undo failed: ${(e as Error).message}`, 'error');
   }
@@ -60,6 +65,7 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   const notice = host.notice;
   const shown = relative(s.cwd, conflict.path);
   const path = shown.startsWith('..') || isAbsolute(shown) ? tildify(conflict.path) : shown;
+  const stillSame = sameConversation(ctx);
   const choice = await host.confirm({
     title: `${path} changed after quail's edit, so /undo would overwrite those changes`,
     patch: conflictPatch({ ...conflict, path }),
@@ -68,8 +74,12 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
       { label: 'Overwrite — undo anyway, losing the changes shown', value: 'overwrite' },
     ],
   });
-  if (choice !== 'overwrite')
+  // Closing the conversation withdraws the question, which is no answer. Nor is a choice that came too late to act on.
+  if ((choice === 'overwrite' || host.closing?.()) && !stillSame()) return;
+  if (choice !== 'overwrite') {
+    s.history.leaveUndo(conflict);
     return notice(`Left ${path} as it is. /undo again goes on to the change before it, if there is one.`, 'info');
+  }
   try {
     const r = await s.history.undoOverwrite(conflict);
     if (r.ok) undone(ctx, r.path);
@@ -152,7 +162,7 @@ export async function cmdDelete(ctx: CommandContext) {
 
 /** What /delete asks: the message by number and its first words, and how much goes with it. */
 function deleteQuestion(plan: Revision): string {
-  const what = `message ${plan.turn.number}, “${oneLine(plan.turn.text, 60)}”`;
+  const what = `message ${plan.turn.number}, “${oneLine(asShown(plan.turn), 60)}”`;
   if (!plan.later) return `Delete ${what}, and its answer?`;
   const after = plan.later === 1 ? 'the message after it' : `the ${plan.later} messages after it`;
   return `Delete ${what}, and ${after}, with their answers?`;
@@ -188,9 +198,12 @@ const LISTED_MESSAGES = 5;
 /** The messages as a fenced list, each on one line under its number, so the text is shown as typed. */
 function numberedMessages(turns: UserTurn[]): string {
   const width = String(turns.at(-1)?.number ?? 0).length;
-  const rows = turns.map((t) => `${String(t.number).padStart(width)}  ${oneLine(t.text, 80).replaceAll('`', "'")}`);
+  const rows = turns.map((t) => `${String(t.number).padStart(width)}  ${oneLine(asShown(t), 80).replaceAll('`', "'")}`);
   return ['```', ...rows, '```'].join('\n');
 }
+
+/** A message's words as the transcript shows them: a command as it was typed, not what it stands for. */
+const asShown = (turn: UserTurn) => turn.label ?? turn.text;
 
 /** The first line of `text`, cut to `max` characters. */
 function oneLine(text: string, max: number): string {
@@ -199,13 +212,15 @@ function oneLine(text: string, max: number): string {
 }
 
 /**
- * A check, made before the owner is asked something, that the conversation is still the one they were asked about
- * when they answer. If it isn't, a number could name another message, so the command says so and stops.
+ * A check, made before the owner is asked something, that quail is idle and the conversation is still the one they
+ * were asked about when they answer. If it isn't, a number or a checkpoint could name another message, so the command
+ * says so and stops.
  */
 function sameConversation(ctx: CommandContext): () => boolean {
   const s = ctx.host.session();
   const { generation } = s.conversation.view;
   return () => {
+    if (!stillIdle(ctx)) return false;
     if (ctx.host.session() === s && s.conversation.view.generation === generation) return true;
     ctx.host.notice(
       `The conversation changed while quail was waiting, so nothing was changed. Run ${ctx.cmd} again.`,
@@ -237,25 +252,24 @@ export async function cmdRewind(ctx: CommandContext) {
       "Rewind can't be used here: this conversation was summarized before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
       'warn',
     );
-  const listed = s.conversation.view.generation;
-  /** Why the list is out of date: the conversation went on while the owner was choosing, here or in another window. */
-  const outOfDate = async () => {
-    const isSame = !host.busy() && host.session() === s && s.conversation.view.generation === listed;
-    return isSame ? caughtUp(host) : 'The conversation changed while you were deciding.';
+  const stillSame = sameConversation(ctx);
+  /** Whether the list still holds: the conversation may have gone on while the owner chose, here or in another window. */
+  const upToDate = async () => {
+    if (!stillSame()) return false;
+    const added = await caughtUp(host);
+    if (added) notice(`${added} Nothing was rewound. Run /rewind again to choose.`, 'warn');
+    return !added;
   };
-  const notRewound = (why: string) => notice(`${why} Nothing was rewound. Run /rewind again to choose.`, 'warn');
   const sha = await host.pick({
     title: 'Rewind to before…',
     items: [...list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),
   });
   const cp = sha === undefined ? undefined : list.find((c) => c.sha === sha);
-  if (!cp) return;
-  const changed = await outOfDate();
-  if (changed) return notRewound(changed);
+  if (!cp || !(await upToDate())) return;
   let shown: Conflict[];
   try {
     const { conflicts } = await cps.planRestore(cp);
-    if (!conflicts.length) return rewindTo(ctx, cp);
+    if (!conflicts.length) return rewindTo(ctx, cp, stillSame, { seen: [] });
     shown = await cps.conflicts(cp, conflicts);
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
@@ -270,20 +284,9 @@ export async function cmdRewind(ctx: CommandContext) {
     ],
   });
   if (choice !== 'skip' && choice !== 'overwrite') return notice('Rewind cancelled — nothing changed', 'info');
-  const changedSince = await outOfDate();
-  if (changedSince) return notRewound(changedSince);
-  try {
-    // Fail closed: what is on disk must still be what the dialog showed.
-    const again = await cps.conflicts(cp, (await cps.planRestore(cp)).conflicts);
-    if (!sameConflicts(shown, again))
-      return notice(
-        'Files changed again while you were deciding, so nothing was rewound. Run /rewind again to see them.',
-        'warn',
-      );
-  } catch (e) {
-    return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
-  }
-  await rewindTo(ctx, cp, choice === 'skip' ? shown : []);
+  if (!(await upToDate())) return;
+  // Fail closed: `seen` has what is on disk compared with what the dialog showed once more.
+  await rewindTo(ctx, cp, stillSame, { seen: shown, keep: choice === 'skip' ? shown : [] });
 }
 
 /** The choice to keep the files a rewind asks about: as they are, or put back when they are gone (Conflict.gone). */
@@ -299,17 +302,30 @@ function keepLabel(shown: Conflict[]): string {
 /** `n thing` or `n things`. */
 const plural = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}`;
 
+/** The conflicts the owner was shown, and those of them to keep. */
+interface Decided {
+  seen: Conflict[];
+  keep?: Conflict[];
+}
+
 /**
- * Restore the files to `cp`, keeping the ones in `keep` (see keepLabel), and trim the conversation to match. The
- * conversation is only touched once the files are back, so a failed restore leaves both as they were.
+ * Restore the files to `cp` as `decided` (see keepLabel), and trim the conversation to match. The conversation is only
+ * touched once the files are back, so a failed restore leaves both as they were. It is held meanwhile (host.working): a
+ * turn started between the two would lose its own message to the trim.
  */
-async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: Conflict[] = []) {
+async function rewindTo(ctx: CommandContext, cp: Checkpoint, stillSame: () => boolean, decided: Decided) {
+  // Comparing the files took a moment, or the owner was asked again: the check and the hold leave no gap between them.
+  if (!stillSame()) return;
+  await ctx.host.working('rewinding', () => restoreAndTrim(ctx, cp, decided));
+}
+
+async function restoreAndTrim(ctx: CommandContext, cp: Checkpoint, { seen, keep = [] }: Decided) {
   const { host } = ctx;
   const s = host.session();
   const notice = host.notice;
   try {
     const kept = new Set(keep.map((c) => c.path));
-    const done = await s.history.restore(cp, { keep: [...kept] });
+    const done = await s.history.restore(cp, { keep: [...kept], seen });
     const changed = done.changed.filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
     // A turn compaction summarised away has no index any more: the files go back, the conversation stays.
     const at = s.conversation.view.indexAt(cp.messageCount);
@@ -330,6 +346,10 @@ async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: Conflict[] = 
     notice(`Rewound to before “${cp.label}” — ${report.summary}${left}, ${conversation}`, 'ok');
     if (report.lines.length) host.say(report.lines.join('\n'));
   } catch (e) {
+    if (e instanceof FilesChanged) {
+      const when = seen.length ? 'again while you were deciding' : 'just now';
+      return notice(`Files changed ${when}, so nothing was rewound. Run /rewind again to see them.`, 'warn');
+    }
     // A RestoreError says itself what was and wasn't restored and where the pre-rewind files are.
     notice(e instanceof RestoreError ? e.message : `Rewind failed: ${(e as Error).message}`, 'error');
   }

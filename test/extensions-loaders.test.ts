@@ -138,6 +138,17 @@ describe('commands from plugins', () => {
     ]);
   });
 
+  it('ignores the model a plugin names, which is Claude’s, and keeps the one in your own command', () => {
+    mkdirSync(commandsDir(), { recursive: true });
+    writeFileSync(join(commandsDir(), 'mine.md'), '---\nmodel: big\n---\nMine.');
+    installPlugins({ sp: { commands: { 'go.md': '---\nmodel: opus\nthink: true\n---\nGo.' } } });
+    setPluginEnabled('sp@market', true);
+    expect(loadCommands(temp('quail-ext-cwd-')).map((c) => [c.name, c.model, c.think])).toEqual([
+      ['/mine', 'big', undefined],
+      ['/sp:go', undefined, true],
+    ]);
+  });
+
   it('runs a plugin command’s shell parts like a user command’s, without /trust', async () => {
     installPlugins({ sp: { commands: { 'say.md': 'Out: !`echo plugin-ran`' } } });
     setPluginEnabled('sp@market', true);

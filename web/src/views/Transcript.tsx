@@ -1037,14 +1037,20 @@ function AnswerMessage({ row, drawing }: { row: AnswerRow; drawing: Drawing }): 
 }
 
 /**
- * Each tone's mark. The accent is news about the conversation itself (it was reopened from its last save), so it gets a
- * clock turning back rather than the info dot, which read as a stray full stop before the words.
+ * Each tone's mark, the terminal's own (src/ui/components.tsx) but for the accent's. The accent is news about the
+ * conversation itself (it was reopened from its last save), so it gets a clock turning back rather than the info dot,
+ * which read as a stray full stop before the words.
  */
 const LINE_MARK: Record<LineTone, ReactNode> = {
   warn: '▲',
   info: '·',
   accent: <ClockRotateRight className="system-line-icon" />,
+  ok: '✓',
+  error: '✗',
 };
+
+/** What a screen reader hears before a line's words, as mark and colour are for the eye: plain news has none. */
+const LINE_WORD: Partial<Record<LineTone, string>> = { warn: 'Warning', ok: 'Done', error: 'Error' };
 
 /** The icon a notice's topic draws in place of its tone's mark. */
 const TOPIC_MARK: Record<NoticeTopic, ReactNode> = {
@@ -1060,13 +1066,17 @@ const TOPIC_MARK: Record<NoticeTopic, ReactNode> = {
  */
 function SystemLine({ row }: { row: SystemRow }): ReactNode {
   const mark = row.topic ? TOPIC_MARK[row.topic] : LINE_MARK[row.tone];
+  const word = LINE_WORD[row.tone];
   if (row.chip) return <SystemChip label={row.chip} text={row.text} tone={row.tone} mark={mark} />;
   return (
     <p className={`mark-line system-line-${row.tone}`}>
       <span className="mark-slot" aria-hidden="true">
         {mark}
       </span>
-      <span className="mark-line-text">{row.text}</span>
+      <span className="mark-line-text">
+        {word && <span className="sr-only">{`${word}: `}</span>}
+        {row.text}
+      </span>
     </p>
   );
 }

@@ -1,3 +1,5 @@
+import type { Think } from '../llm/backend';
+
 /** What a follow-up waits for before it can be sent. */
 export interface Readying {
   /**
@@ -30,12 +32,14 @@ export interface Followup {
   ownWords?: string;
   /** The slash command that wrote `text`: a search for it is planned from this, never from the text. */
   line?: string;
+  /** What the saved conversation shows for a prompt a command wrote (StoredMessage.label). */
+  label?: string;
   /** Paths in those words that aren't the owner's (StoredMessage.unread). */
   unread?: string[];
   /** What those words name that did not go with it (PreparedMessage), to say under the message once it starts. */
   notAttached?: string;
   model?: string;
-  think?: boolean;
+  think?: Think;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
   shell?: boolean;
   /** Not ready to be sent yet: it holds its place, and nothing behind it starts, until `settle`. */
@@ -44,8 +48,8 @@ export interface Followup {
 
 /** The run options a follow-up carries into `runTurn`. */
 function turnOptions(f: Followup) {
-  const { display, typed, images, ownWords, unread, notAttached, line, model, think } = f;
-  return { display, typed, images, ownWords, unread, notAttached, line, model, think };
+  const { display, typed, images, ownWords, unread, notAttached, line, label, model, think } = f;
+  return { display, typed, images, ownWords, unread, notAttached, line, label, model, think };
 }
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;

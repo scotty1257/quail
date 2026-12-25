@@ -31,7 +31,7 @@ import { pageTakesEscape } from '../escape';
 import { messageBox, type Next } from '../focus';
 import { type FollowHandle, followEnd } from '../follow';
 import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons';
-import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
+import { BUSY_HOLD_MS, hatchOnScreen, type Shown, stopWorks } from '../phase';
 import { shownMode, showsProject } from '../pickers';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
 import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
@@ -587,6 +587,7 @@ function ConversationView({
                   controller={composer}
                   sessionId={sessionId}
                   busy={state.status.busy}
+                  canStop={stopWorks(state.status)}
                   stop={stopOf(sessionId, state)}
                   approvalWaiting={approvalWaiting}
                   escapeTaken={pageTakesEscape({

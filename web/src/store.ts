@@ -47,6 +47,8 @@ export interface StatusLine {
   title?: string | null;
   /** A turn is running, or a command that holds the conversation (/compact). */
   busy: boolean;
+  /** False while Stop would end nothing (1.25): files are going back. Left out, Stop ends what runs. */
+  canStop?: boolean;
   /**
    * Tokens the conversation holds, as the engine counts them: what the server measured for the last prompt and its
    * reply, from the open and attach replies and status frames only. A `request` event's size is an estimate made
@@ -388,7 +390,7 @@ const STREAMS = new Set(['text', 'thinking', 'tool_progress']);
 function applyController(s: ConversationState, c: Controller): ConversationState {
   switch (c.kind) {
     case 'turn.started':
-      return { ...s, status: { ...s.status, busy: true }, ended: undefined };
+      return { ...s, status: { ...s.status, ...busyFrom({ busy: true }) }, ended: undefined };
     case 'turn.ended':
       return {
         ...s,
@@ -402,7 +404,8 @@ function applyController(s: ConversationState, c: Controller): ConversationState
             : s.turnModels,
       };
     case 'transcript.reset':
-      return { ...s, turnModels: {}, cardOutputs: {} };
+      // A rebuild replays its tool results after this; after /clear there are none for /output to show.
+      return { ...s, turnModels: {}, cardOutputs: {}, lastOutput: undefined };
     case 'approval.requested':
       return { ...s, pending: [...s.pending.filter((p) => p.decisionId !== c.decisionId), c] };
     case 'approval.answered':
@@ -439,7 +442,7 @@ function applyController(s: ConversationState, c: Controller): ConversationState
           ...(typeof c.title === 'string' ? { title: c.title } : {}),
           ...contextFrom(c),
           // A command that holds the conversation (/compact) says when it starts and ends; other frames leave it.
-          ...(typeof c.busy === 'boolean' ? { busy: c.busy } : {}),
+          ...busyFrom(c),
         },
       };
     }
@@ -502,6 +505,12 @@ function thinkLevelsFrom(from: Record<string, unknown>): Pick<StatusLine, 'think
 /** A level a reply names, as status.changed's schema takes it: a switch or one of the named levels. */
 const isThink = (v: unknown): boolean => typeof v === 'boolean' || v === 'low' || v === 'medium' || v === 'high';
 
+/** `busy`, and whether Stop ends what runs: each frame or reply that names the first settles the second anew. */
+function busyFrom(said: { busy?: unknown; canStop?: unknown }): Partial<StatusLine> {
+  if (typeof said.busy !== 'boolean') return {};
+  return { busy: said.busy, canStop: said.canStop === false ? false : undefined };
+}
+
 /**
  * The status in an open or attach reply, each field kept only when it is well formed. The level and the levels (1.9)
  * come here as well as in status frames, so the Thinking menu shows from the start and after a reload.
@@ -516,7 +525,7 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
     ...pick<StatusLine['think']>('think', isThink),
     ...thinkLevelsFrom(result),
     ...pick<string | null>('title', (v) => typeof v === 'string' || v === null),
-    ...pick<boolean>('busy', (v) => typeof v === 'boolean'),
+    ...busyFrom(result),
     ...pick<string>('cwd', (v) => typeof v === 'string'),
     ...contextFrom(result),
   };

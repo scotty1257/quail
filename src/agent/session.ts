@@ -15,6 +15,7 @@ import {
   routeModel,
 } from '../config';
 import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../interaction/strip';
+import { readPins, type TurnPins } from '../interaction/turnpins';
 import {
   BackendError,
   type ContextOverflow,
@@ -136,6 +137,7 @@ import {
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
+  asSentence,
   leaveOutAfterRefusal,
   leaveOutUnseen,
   pictureFault,
@@ -291,12 +293,18 @@ export interface TurnWords {
    * command's output, so for one it is the slash command, and nothing when the caller doesn't say what was typed.
    */
   searchable: string;
+  /** What a transcript shows for the message, which its checkpoint is named by. */
+  shown: string;
 }
 
-function turnWords(input: string, { ownWords, line }: Pick<MessageOptions, 'ownWords' | 'line'>): TurnWords {
-  if (ownWords === undefined) return { typed: input, searchable: line ?? '' };
+function turnWords(
+  input: string,
+  { ownWords, line, label }: Pick<MessageOptions, 'ownWords' | 'line' | 'label'>,
+): TurnWords {
+  const shown = label ?? input;
+  if (ownWords === undefined) return { typed: input, searchable: line ?? '', shown };
   const typed = typedWords(ownWords);
-  return { typed, searchable: typed };
+  return { typed, searchable: typed, shown };
 }
 
 /** See Session.compact. */
@@ -330,6 +338,10 @@ export const TRIMMED_NOTICE = 'Context nearly full — compacted older tool outp
 const LARGER_WINDOW_ADVICE =
   'Switch to a model with a larger window with /model, or start its server with a larger one and set that under [context] in config.toml.';
 
+/** The notice when a command's model takes the conversation to a provider it has not been to. */
+const sentToProvider = (model: string, provider: string, own: string) =>
+  `This command runs on ${model}, so your conversation is sent to ${provider}. Take \`model:\` out of its file to keep it on ${own}.`;
+
 /** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
 export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
 
@@ -344,6 +356,15 @@ export class Session {
   mode: Mode;
   cwd: string;
   model: string;
+  /**
+   * The conversation's own model while a turn runs on another: the one a custom command names (pinForTurn) or the heavy
+   * one (handOver).
+   */
+  awayFrom?: string;
+  /** The providers a command of this conversation sent it to since it was opened (newToProvider). */
+  private toldProviders = new Set<string>();
+  /** What the custom command that started the running turn names for it (pinForTurn); stored with its message. */
+  pins?: TurnPins;
   /** Off, on, or a level; `true` is the provider's default. Set from the model's starting level. */
   think: Think;
   auto: boolean;
@@ -510,6 +531,14 @@ export class Session {
   readonly drawsCards: boolean;
 
   /**
+   * The model the conversation is on, whatever the running turn uses: the one its saved copy names, so that a crash
+   * mid-turn doesn't reopen it on a command's or the heavy one, and the one its prompt is written for.
+   */
+  get ownModel(): string {
+    return this.awayFrom ?? this.model;
+  }
+
+  /**
    * Whether the model may leave something to a card this turn. Not in Talk mode: the user hears the reply, and may not
    * be looking.
    */
@@ -577,6 +606,8 @@ export class Session {
   allowedTools?: Set<string>;
   /** A subagent's role and rules, sent ahead of its task in the first user message. */
   brief?: string;
+  /** Why a subagent runs on its parent's model and not on its own (createAgentSession): the owner is told. */
+  kept?: string;
 
   /** Start from another session's frozen prefix (a subagent sharing its parent's cached system prompt and tools). */
   inheritPrefix(from: Session) {
@@ -808,7 +839,7 @@ export class Session {
       words: saved,
       about: {
         mode: this.mode,
-        model: this.model,
+        model: this.ownModel,
         title: this.title,
         egress: this.egress.toSave,
         checkpoints: this.history.saved,
@@ -924,6 +955,7 @@ export class Session {
     this.prefix = undefined;
     this.surface = undefined;
     this.slotCache = undefined;
+    this.toldProviders.clear();
     if (!o.archiveAs) this.id = randomUUID();
     // Its row, if it has one, only holds messages that wait: it stays theirs (archiveSession doesn't move it).
     if (!unsaid || !o.archiveAs) this.savedCopy = new SavedCopy(this.id);
@@ -1746,9 +1778,11 @@ export class Session {
     notice: (t: string) => void,
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
     interactive?: boolean,
+    tell?: (notice: string) => void,
   ): Promise<ToolResult> {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
+    if (child.kept) tell?.(child.kept);
     return runSubagent(child, { name, task, parentModel: this.model, signal, progress, notice, approve, interactive });
   }
 
@@ -1873,6 +1907,7 @@ export class Session {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
+    const { awayFrom } = this;
     this.turn = opts.spoken ? { spoken: true } : {};
     this.stoppedBy = undefined;
     // Before anything else reads the message, as the model does that plans a web search for it: a hook may refuse it.
@@ -1920,8 +1955,12 @@ export class Session {
     if (h?.context.length)
       extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
 
+    const provider = this.newToProvider();
+    if (provider) yield { type: 'notice', text: sentToProvider(this.model, provider, this.ownModel), tone: 'info' };
+
     // The conversation puts the compaction summary in front when no message carries it any more.
     const userMsg = ownersMessage(extra ? `${extra}\n\n${input}` : input, opts);
+    if (this.pins) userMsg.pins = this.pins;
     const from = this.conversation.view.position();
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     this.arriving = undefined;
@@ -1983,7 +2022,7 @@ export class Session {
       yield this.stopped('step-limit', this.stepLimitNotice(opts));
     } catch (e) {
       this.undoUnansweredRoom(state); // first: what afterRefusal leaves out has to stay left out
-      throw this.afterRefusal(e);
+      throw this.namesCommandFile(this.afterRefusal(e));
     } finally {
       this.undoUnansweredRoom(state);
       this.guessedWindow = undefined;
@@ -2005,6 +2044,7 @@ export class Session {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
         this.model = startModel;
       }
+      this.awayFrom = awayFrom;
       // Last, so a consumer that stops reading here skips nothing else.
       const unsaved = this.saveAndReport();
       if (unsaved) yield unsaved;
@@ -2407,7 +2447,24 @@ export class Session {
   /** The notice that ends a turn the model didn't finish, and the record of which guard ended it. */
   private stopped(by: TurnGuard, text: string): AgentEvent {
     this.stoppedBy = by;
-    return { type: 'notice', text, ends: true };
+    return { type: 'notice', text: this.modelAdvice(text), ends: true };
+  }
+
+  /**
+   * `text` with where the model is set, when it advises /model (or is `about` the model) in a turn on the one a custom
+   * command's file names: that command's next run would take the file's again, whatever /model says.
+   */
+  private modelAdvice(text: string, about = /(^|[\s(])\/model\b/.test(text)): string {
+    const named = this.pins?.model;
+    if (!about || !named || this.model !== routeModel(this.config, named)) return text;
+    return `${asSentence(text)} This command's file names the model, so change its \`model:\` line instead.`;
+  }
+
+  /** The error that ends a turn, with modelAdvice where it is about the model. */
+  private namesCommandFile(e: unknown): unknown {
+    if (!(e instanceof BackendError)) return e;
+    const says = this.modelAdvice(e.message, e.kind === 'model_not_found' || undefined);
+    return says === e.message ? e : new BackendError(says, e.kind, e.status);
   }
 
   /** A runaway request was cancelled: retry it once without thinking (on Ollama the only hard limit on reasoning). */
@@ -2849,15 +2906,33 @@ export class Session {
   }
 
   /**
-   * What stops the conversation going to `heavy`: it read a secret or a file outside the project (the egress guard,
-   * `[permissions] askNetworkAfterSecrets`) and `heavy` runs at a provider that hasn't had it yet. A hosted session
-   * model at the same provider has already sent it everything, so that move sends nothing new out.
+   * What stops the conversation going to `model`, the heavy one or the one a custom command's file names (pinForTurn):
+   * it read a secret or a file outside the project (the egress guard, `[permissions] askNetworkAfterSecrets`) and
+   * `model` runs at a provider that hasn't had it yet. A hosted session model at the same provider has already sent it
+   * everything, so that move sends nothing new out. Both are looked up as the profile routes them: between turns the
+   * session's own may still be a name for another model.
    */
-  private sendsOutTo(heavy: string): { taint: string; provider: string } | undefined {
-    const to = hostedModel(heavy);
-    if (!to || hostedModel(this.model)?.provider === to.provider) return;
+  sendsOutTo(model: string): { taint: string; provider: string } | undefined {
+    const to = hostedModel(routeModel(this.config, model));
+    if (!to || hostedModel(routeModel(this.config, this.model))?.provider === to.provider) return;
     const taint = this.policy.egressTaint();
     return taint ? { taint, provider: to.provider } : undefined;
+  }
+
+  /**
+   * The provider a custom command's turn sends this conversation to for the first time, or undefined: its file named
+   * the model, and nobody chose it as /model does. Not the provider of the conversation's own model, nor one an earlier
+   * command here named (its message is stored with the model, so a reopened conversation knows too).
+   */
+  private newToProvider(): string | undefined {
+    const to = this.pins?.model && hostedModel(this.model)?.provider;
+    if (!to || this.toldProviders.has(to)) return undefined;
+    this.toldProviders.add(to);
+    const commands = this.conversation.view.messages.map((m) => readPins((m as StoredMessage).pins)?.model);
+    const known = [this.ownModel, ...commands].some(
+      (model) => model && hostedModel(routeModel(this.config, model))?.provider === to,
+    );
+    return known ? undefined : to;
   }
 
   /**
@@ -2935,6 +3010,7 @@ export class Session {
     state.handedOverFrom = from;
     await makeRoomFor(this.config.host, heavy, signal); // free the GPU before loading the big model
     if (signal?.aborted) return;
+    this.awayFrom ??= from;
     this.model = heavy;
     state.refused.reset();
     yield { type: 'escalated', from, to: heavy, reason };

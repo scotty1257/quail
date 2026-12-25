@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { Sender as MessageSender } from '../agent/ready';
 import type { PromptHook } from '../agent/session';
+import type { TurnPins } from '../interaction/turnpins';
+import type { Think } from '../llm/backend';
 import type { Waited } from '../store/db';
 import { isInside } from '../tools/fs';
 import { sha256 } from '../util/hash';
@@ -35,8 +37,12 @@ export interface Input {
   notAttached?: string;
   /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
   line?: string;
-  /** What the transcript and the title show in place of `text`, quail's own prompt (StoredMessage.label). */
+  /** Shown for `text` in the transcript and the title: a command as typed, a briefing's name (StoredMessage). */
   label?: string;
+  /** The model and thinking a custom command names for this turn alone. */
+  pins?: TurnPins;
+  /** What a custom command's shell part read that is secret (Expansion.read): it counts once `text` is said. */
+  read?: string;
   /**
    * In the queue: its name, for the clients (queue.updated) and for another engine on the same conversation
    * (sharedQueue), so that what is asked of it or done with it never falls to another message with the same words.
@@ -93,6 +99,8 @@ function sharedFolders(a: string[], b: string[]): string[] {
 /** A queued message as the clients list it. */
 export const queueLabel = (input: Input) => input.line ?? input.text;
 
+const thinkSchema: z.ZodType<Think> = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
+
 /**
  * A queued message as it is saved. A field that can't be read is left out and the words are kept, with two exceptions
  * that would let a message attach more than it may: unreadable mention limits allow no folder, and when the paths that
@@ -114,6 +122,9 @@ const savedInputSchema = z
     unread: z.array(z.string()).nullish().catch(null),
     line: z.string().optional().catch(undefined),
     label: z.string().optional().catch(undefined),
+    pins: z.object({ model: z.string().optional(), think: thinkSchema.optional() }).optional().catch(undefined),
+    // One that can't be read says that there was something.
+    read: z.string().optional().catch('ran a command that read a secret'),
   })
   .transform(
     ({ unread, ownWords, ...input }): Input => ({
@@ -181,9 +192,9 @@ export function sharedQueue(here: readonly Input[], saved: readonly Input[], kno
   return queue;
 }
 
-/** A command that waits here unwritten, with its message once another engine has written it: that is not done twice. */
+/** A command that waits here unwritten, with its message and what goes with that once another engine has written it: that is not done twice. */
 function asWritten(input: Input, saved: readonly Input[]): Input {
   if (!isUnwritten(input) || input.writing) return input;
-  const text = saved.find(({ id }) => id === input.id)?.text;
-  return text ? { ...input, text } : input;
+  const { text, pins, read } = saved.find(({ id }) => id === input.id) ?? {};
+  return text ? { ...input, text, ...(pins ? { pins } : {}), ...(read ? { read } : {}) } : input;
 }

@@ -166,6 +166,34 @@ describe('stopping the engine soon after an answer', () => {
   });
 });
 
+describe('a conversation the page closes while quail still remembers what was said', () => {
+  it.each([
+    ['a message', 'turn.submit', { text: 'One more thing.' }],
+    ['a waiting message', 'queue.send', { index: 0, text: 'and then book the train' }],
+  ])('does not start a turn for %s sent meanwhile', async (_what, method, params) => {
+    hub = newHub({ capture: 'auto' });
+    const c = client();
+    let meanwhile: Promise<string> | undefined;
+    const sessionId = await toRemember(c, () => {
+      meanwhile ??= c.result(method, { sessionId, ...params }).then(
+        () => 'went ahead',
+        (e: Error) => e.message,
+      );
+    });
+    if (method === 'queue.send') {
+      fake.script = [{ content: 'Thinking it over. '.repeat(40), delayMs: 20 }];
+      await c.result('turn.submit', { sessionId, text: 'And I like trains.' });
+      await c.result('turn.submit', { sessionId, text: params.text, queue: true });
+      await c.result('turn.interrupt', { sessionId });
+      await waitFor(() => c.events('turn.ended')[1], 'the stopped turn');
+    }
+    const turns = c.events('turn.started').length;
+    await c.result('session.close', { sessionId });
+    expect(await waitFor(() => meanwhile, 'the message')).toMatch(/closed|closing/);
+    expect(c.events('turn.started')).toHaveLength(turns);
+  });
+});
+
 describe('a conversation still waiting to open when the engine stops', () => {
   it.each(['session.open', 'session.attach'])('is not opened after it (%s)', async (method) => {
     hub = newHub();
@@ -511,6 +539,41 @@ describe('a queued message when its conversation closes', () => {
       expect({ shown, times }).toEqual({ shown: expect.anything(), times: [1, 1] });
     });
 
+    /** What the saved conversation has waiting. */
+    const saved = (id: string) => savedQueue(store.loadSessionById(id)?.queued ?? null).map((q) => q.text);
+    /** The conversation /clear set aside. */
+    const setAside = (sessionId: string) => store.listSessions().find((s) => s.id !== sessionId)?.id ?? 'none';
+
+    it('waits with the conversation /clear set aside until the new one is saved', async () => {
+      const { c, sessionId } = await stopped();
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: LEFT, forOwner: [0, 1] });
+      // The engine may die now, with nothing saved under the new conversation's id.
+      expect(saved(setAside(sessionId))).toEqual(LEFT);
+      // A second /clear sets nothing aside, and must not lose them.
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      await c.result('queue.recall', { sessionId, index: 1, text: LEFT[1] });
+      expect(saved(setAside(sessionId))).toEqual([LEFT[0]]);
+
+      await hub.closeAll();
+      hub = newHub();
+      const later = client();
+      // Closing saved it under the new one, whose owner it waits for.
+      await later.result('session.open', { cwd: root, resume: sessionId });
+      expect(waiting(later)).toEqual({ kind: 'queue.updated', items: [LEFT[0]], forOwner: [0] });
+    });
+
+    it('goes over to the conversation after /clear with its first turn', async () => {
+      const { c, sessionId } = await stopped();
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      fake.script = [{ content: 'one' }];
+      await c.result('turn.submit', { sessionId, text: 'What did we do?' });
+      await quiet();
+      expect(saved(sessionId)).toEqual(LEFT);
+      expect(saved(setAside(sessionId))).toEqual([]);
+      expect(left()).toEqual([]);
+    });
+
     it('does not hold back a message queued behind the next turn', async () => {
       const { c, sessionId } = await stopped();
       fake.script = [{ content: 'one', delayMs: 40 }, { content: 'two' }];
@@ -660,7 +723,9 @@ describe('sharedQueue: the messages waiting here and in the saved conversation, 
 describe('queueToSave and savedQueue', () => {
   it('keep everything a message was queued with, but hook answers, which are asked for again', () => {
     const typed: Input = { id: 'a', text: 'look', images: ['aGk='], spoken: true, mentions: { mentionRoots: ['/w'] } };
-    const command: Input = { id: 'b', text: 'Quail wrote this.', line: '/standup', label: 'Standup' };
+    const pins = { model: 'big', think: true };
+    const written = { label: '/standup', pins, read: 'read .env' };
+    const command: Input = { id: 'b', text: 'Quail wrote this.', line: '/standup', ...written };
     const retried: Input = { id: 'c', text: 'hi', attached: 'hi + file', ownWords: 'hi', unread: ['a.png'] };
     const retry: Input = { ...retried, hooked: {} as never, heldWith: Symbol('held'), kept: true };
     expect(savedQueue(queueToSave([typed, command, retry]))).toEqual([typed, command, retried]);
@@ -673,6 +738,17 @@ describe('queueToSave and savedQueue', () => {
     const names = savedQueue(older).map(({ id }) => id);
     expect(savedQueue(older).map(({ id }) => id)).toEqual(names);
     expect(new Set(names).size).toBe(3);
+  });
+
+  it.each([true, false, 'low', 'medium', 'high'] as const)('keep a command that asks for think: %s', (think) => {
+    const pins = { model: 'big', think };
+    const command: Input = { id: 'a', text: 'Plan it.', line: '/plan-it', label: '/plan-it', pins };
+    expect(savedQueue(queueToSave([command]))).toEqual([command]);
+  });
+
+  it('a note of what a command read that can’t be read still says that it read a secret', () => {
+    const [{ read }] = savedQueue('[{"id": "a", "text": "kept", "line": "/x", "read": 7}]');
+    expect(read).toBe('ran a command that read a secret');
   });
 
   it('a mention limit that cannot be read allows no folder, and the words are kept', () => {
@@ -693,5 +769,6 @@ describe('queueToSave and savedQueue', () => {
     expect(savedQueue('{')).toEqual([]);
     expect(savedQueue('{"text":"a"}')).toEqual([]);
     expect(savedQueue('[1, {"id": "a", "text": 2}, {"id": "b", "text": "kept"}]')).toEqual([{ id: 'b', text: 'kept' }]);
+    expect(savedQueue('[{"id": "b", "text": "kept", "pins": {"model": 7}}]')).toEqual([{ id: 'b', text: 'kept' }]);
   });
 });

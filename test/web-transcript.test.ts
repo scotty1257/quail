@@ -857,16 +857,23 @@ describe('tool rows, plan steps and thinking', () => {
    * A system line as the transcript draws it: its mark on the chat's edge, where the messages start, with no empty
    * chevron slot before it (that put the mark under a tool row's status, indented from the chat).
    */
-  const line = (tone: string, mark: string, text: string) =>
+  const line = (tone: string, mark: string, text: string, spoken = '') =>
     `<p class="mark-line system-line-${tone}">` +
-    `<span class="mark-slot" aria-hidden="true">${mark}</span><span class="mark-line-text">${text}</span></p>`;
+    `<span class="mark-slot" aria-hidden="true">${mark}</span>` +
+    `<span class="mark-line-text">${spoken ? `<span class="sr-only">${spoken}: </span>` : ''}${text}</span></p>`;
 
   it('draws a notice as the terminal does, a warning line with its ▲, not a centred system message', () => {
     // Centred and grey, "the reply hit the token limit, so it wasn't run" looked like "Remembered 2 things".
     const limit = 'The reply hit the 8192-token limit before its tool call was complete, so the call was not run.';
     const out = render([{ ...FIXTURES.notice, text: limit } as Block]);
     expect(out).not.toContain('astryx-chat-system-message');
-    expect(out).toContain(line('warn', '▲', limit));
+    expect(out).toContain(line('warn', '▲', limit, 'Warning'));
+  });
+
+  it("draws a command's good news with a tick and its failure with a cross, and a screen reader hears which", () => {
+    const said = (tone: string, text: string) => render([{ ...FIXTURES.notice, tone, text } as Block]);
+    expect(said('ok', 'Renamed to Birds')).toContain(line('ok', '✓', 'Renamed to Birds', 'Done'));
+    expect(said('error', 'No job 9')).toContain(line('error', '✗', 'No job 9', 'Error'));
   });
 
   it("draws a notice about one of quail's routine steps as a quiet line with the terminal's info mark", () => {
@@ -908,7 +915,7 @@ describe('tool rows, plan steps and thinking', () => {
     const out = render([FIXTURES.compaction, FIXTURES.escalation]);
     expect(out).not.toContain('astryx-chat-system-message');
     expect(out).toContain(line('info', '·', 'Summarized the earlier conversation. The context was 87% full.'));
-    expect(out).toContain(line('warn', '▲', 'Switched from small to big: two failed edits.'));
+    expect(out).toContain(line('warn', '▲', 'Switched from small to big: two failed edits.', 'Warning'));
   });
 
   it('sets no inline style of quail’s own', () => {

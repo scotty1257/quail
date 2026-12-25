@@ -702,6 +702,11 @@ describe('a notice', () => {
     }
   });
 
+  it.each(['ok', 'error'] as const)('keeps the tone %s of a command, good news or a failure', (tone) => {
+    const state = replay([started, { seq: 2, event: { type: 'notice', text: 'Said.', tone } }]);
+    expect(state.blocks.at(-1)).toMatchObject({ kind: 'notice', tone });
+  });
+
   it('keeps the tone of a notice that discards the text streamed before it', () => {
     const state = replay([
       started,

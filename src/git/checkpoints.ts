@@ -23,7 +23,7 @@ import { promisify } from 'node:util';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { displayText } from '../util/text';
-import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide } from './fileside';
+import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide, sameConflicts } from './fileside';
 import { hasAllWords, linesTakenOut, tookOneOf } from './words';
 
 const run = promisify(execFile);
@@ -266,7 +266,7 @@ export class Checkpoints {
    * By checkpoint, the last plan of a rewind to it: the paths it would change, for the rewind touches no other
    * (restoreNow), and the last copies of the owner's files that it would leave behind.
    */
-  private planned = new Map<string, { paths: Set<string>; lastCopies: Map<string, LastCopy> }>();
+  private planned = new Map<string, { paths: Set<string>; lastCopies: LastCopies }>();
   list: Checkpoint[] = [];
   /**
    * The conversation's saved checkpoints that this folder's repository doesn't hold, as far as is known (see resume).
@@ -1854,12 +1854,28 @@ export class Checkpoints {
   }
 
   private async planNow(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[]; untouched: Untouched }> {
+    const compared = await this.compareNow(cp);
+    const { touched, untouched } = compared;
+    const { conflicts, lastCopies } = await this.askedAbout(cp, compared);
+    this.planned.set(cp.sha, { paths: new Set(touched.map((c) => c.path)), lastCopies });
+    return { changed: touched.map(statusLine), conflicts, untouched };
+  }
+
+  /** What differs from `cp` now: what a rewind there would put back or delete, and what it leaves alone. */
+  private async compareNow(cp: Checkpoint): Promise<Compared> {
     const changes = await this.changesNow(cp);
     const untouched = await this.untouchedBy(cp, changes);
-    // What the rewind leaves alone it can't overwrite, so there is nothing to ask about there.
     const isKept = keptTest(untouched);
-    const touched = changes.filter((c) => !isKept(c.path) && !this.isExport(c));
-    const changed = touched.map(statusLine);
+    const isGuarded = (c: Change) => isKept(c.path) || this.isExport(c);
+    const guarded = changes.filter(isGuarded).map((c) => c.path);
+    return { changes, touched: changes.filter((c) => !isGuarded(c)), guarded, untouched };
+  }
+
+  /**
+   * The paths a rewind to `cp` has to ask about first (see planRestore), from what compareNow found, and the last copies
+   * among them. What the rewind leaves alone it can't overwrite, so there is nothing to ask about there.
+   */
+  private async askedAbout(cp: Checkpoint, { changes, touched, untouched }: Compared): Promise<Asked> {
     const rewinding = touched.map((c) => c.path);
     const planned = new Set(rewinding);
     const { outside, deleted } = await this.changedOutside(cp);
@@ -1868,11 +1884,11 @@ export class Checkpoints {
     const lastCopies = await this.notWithin([...conflicts], await this.lastCopies(cp, deleted, goes));
     for (const path of lastCopies.keys()) conflicts.add(path);
     // The rewind puts back neither what it asks about nor what it leaves alone.
+    const isKept = keptTest(untouched);
     const kept = changes.filter((c) => isKept(c.path)).map((c) => c.path);
     const renamed = sameWords(changes, new Set([...conflicts, ...kept]));
     for (const path of renamed) if (planned.has(path)) conflicts.add(path);
-    this.planned.set(cp.sha, { paths: planned, lastCopies });
-    return { changed, conflicts: [...conflicts], untouched };
+    return { conflicts: [...conflicts], lastCopies };
   }
 
   /**
@@ -1883,7 +1899,7 @@ export class Checkpoints {
    * `deleted` are those of them that went in a later turn, each with the checkpoint of that turn, which has the file.
    * Not the ones quail only renamed, nor the ones that went between turns: the owner deleted those.
    */
-  private async changedOutside(cp: Checkpoint): Promise<{ outside: string[]; deleted: Map<string, LastCopy> }> {
+  private async changedOutside(cp: Checkpoint): Promise<{ outside: string[]; deleted: LastCopies }> {
     const owned = new Set<string>();
     const deleted = new Map<string, LastCopy>();
     for (let i = Math.max(0, this.list.indexOf(cp)); i < this.list.length; i++) {
@@ -1920,11 +1936,7 @@ export class Checkpoints {
    * Of the owner's `deleted` files, those whose words a rewind to `cp` would leave in no file: `cp` does not have them,
    * under any name, and nor does the project now, but for the files the rewind changes unasked (`goes`) (#536).
    */
-  private async lastCopies(
-    cp: Checkpoint,
-    deleted: Map<string, LastCopy>,
-    goes: (path: string) => boolean,
-  ): Promise<Map<string, LastCopy>> {
+  private async lastCopies(cp: Checkpoint, deleted: LastCopies, goes: (path: string) => boolean): Promise<LastCopies> {
     const gone = [...deleted].filter(([path]) => !this.onDisk(path));
     if (!gone.length) return new Map();
     const words = new Set([EMPTY_BLOB]);
@@ -1977,7 +1989,7 @@ export class Checkpoints {
    * Of these last copies, those whose words are not all in one of the files the rewind asks about already: a note that
    * quail renamed and changed in one command is one question, not two.
    */
-  private async notWithin(asked: string[], copies: Map<string, LastCopy>): Promise<Map<string, LastCopy>> {
+  private async notWithin(asked: string[], copies: LastCopies): Promise<LastCopies> {
     if (!copies.size || !asked.length) return copies;
     const texts = (await mapLimit(asked, 16, (path) => readSide(join(this.cwd, path)))).map(textOf);
     const left = new Map<string, LastCopy>();
@@ -1994,25 +2006,26 @@ export class Checkpoints {
    * described rather than read. A file of the owner's that quail deleted is shown as the plan found its last copy.
    */
   conflicts(cp: Checkpoint, paths: string[]): Promise<Conflict[]> {
-    return this.exclusive(async () => {
-      const restored = await this.sidesAt(cp.sha, paths);
-      const now = await mapLimit(paths, 16, (p) => readSide(join(this.cwd, p)));
-      const missing = paths.filter((_, i) => now[i].kind === 'missing');
-      const copies = new Map<string, FileSide>();
-      for (const [sha, lost] of this.lastCopiesOf(cp, missing))
-        for (const [i, side] of (await this.sidesAt(sha, lost)).entries()) copies.set(lost[i], side);
-      return paths.map((path, i): Conflict => {
-        const copy = copies.get(path);
-        return copy
-          ? { path, now: copy, restored: restored[i], gone: true }
-          : { path, now: now[i], restored: restored[i] };
-      });
+    return this.exclusive(() => this.conflictsNow(cp, paths, this.planned.get(cp.sha)?.lastCopies));
+  }
+
+  private async conflictsNow(cp: Checkpoint, paths: string[], lastCopies?: LastCopies): Promise<Conflict[]> {
+    const restored = await this.sidesAt(cp.sha, paths);
+    const now = await mapLimit(paths, 16, (p) => readSide(join(this.cwd, p)));
+    const missing = paths.filter((_, i) => now[i].kind === 'missing');
+    const copies = new Map<string, FileSide>();
+    for (const [sha, lost] of this.lastCopiesOf(missing, lastCopies))
+      for (const [i, side] of (await this.sidesAt(sha, lost)).entries()) copies.set(lost[i], side);
+    return paths.map((path, i): Conflict => {
+      const copy = copies.get(path);
+      return copy
+        ? { path, now: copy, restored: restored[i], gone: true }
+        : { path, now: now[i], restored: restored[i] };
     });
   }
 
-  /** Which of these paths the last plan of a rewind to `cp` has a last copy of, by the checkpoint that holds it. */
-  private lastCopiesOf(cp: Checkpoint, paths: string[]): Map<string, string[]> {
-    const lastCopies = this.planned.get(cp.sha)?.lastCopies;
+  /** Which of these paths are among `lastCopies`, by the checkpoint that holds each. */
+  private lastCopiesOf(paths: string[], lastCopies?: LastCopies): Map<string, string[]> {
     const bySha = new Map<string, string[]>();
     for (const path of paths) {
       const sha = lastCopies?.get(path)?.sha;
@@ -2057,24 +2070,51 @@ export class Checkpoints {
   }
 
   /**
-   * Restore the work tree to a checkpoint, including deleting files created since. Paths in `keep` (the conflicts
-   * the user chose to skip) are left exactly as they are; everything else goes back to the checkpoint. Everything,
-   * that is, but nested repositories, what stands where one was, and files the checkpoint may be missing (see
-   * Untouched): the checkpoint holds no copy of them, so the rewind keeps its hands off them and `untouched` says
-   * which they were. `changed` lists what it did restore or delete, and the kept paths.
+   * Restore the work tree to a checkpoint, including deleting files created since. Paths in `keep` are left exactly as
+   * they are; everything else goes back to the checkpoint. Everything, that is, but nested repositories, what stands
+   * where one was, and files the checkpoint may be missing (see Untouched): the checkpoint holds no copy of them, so
+   * the rewind keeps its hands off them and `untouched` says which they were. `changed` lists what it did restore or
+   * delete, and the kept paths. A file saved after it was compared stops the restore before it touches anything: it
+   * throws FilesChanged.
    *
    * To keep a file that quail deleted since (see lastCopies) is to put its last copy back.
    */
-  restore(cp: Checkpoint, opts: { keep?: string[] } = {}): Promise<Restored> {
-    return this.exclusive(() => this.restoreNow(cp, opts.keep ?? []));
+  restore(cp: Checkpoint, rules: RestoreRules = {}): Promise<Restored> {
+    return this.exclusive(() => this.restoreNow(cp, rules));
   }
 
-  private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<Restored> {
-    await this.putBackCopies(cp, keepPaths);
-    const changes = await this.changesNow(cp);
-    const untouched = await this.untouchedBy(cp, changes);
-    const isKept = keptTest(untouched);
-    const guarded = changes.filter((c) => isKept(c.path) || this.isExport(c)).map((c) => c.path);
+  /**
+   * Take note of the paths a restore is about to replace or delete, just staged, and return the check it makes right
+   * before the first one goes: it throws FilesChanged when any but the ones in `keep` was saved since. A path the index holds is compared with
+   * its staged copy, so one that was only touched is no change. One that is gone (the restore brings it back) is in no
+   * index, and is compared with what stood there when this was called: usually nothing.
+   */
+  private lastLook(targets: Change[]): (keep: Set<string>) => Promise<void> {
+    const paths = new Set(targets.map((c) => c.path));
+    const gone = targets.filter((c) => c.status === 'D').map((c) => c.path);
+    const stood = gone.map((path) => standing(join(this.cwd, path)));
+    return async (keep) => {
+      const saved = (await this.names(['diff', '--ignore-submodules=all'])).some((p) => paths.has(p) && !keep.has(p));
+      const isNew = (path: string, i: number) => !keep.has(path) && standing(join(this.cwd, path)) !== stood[i];
+      if (saved || gone.some(isNew)) throw new FilesChanged();
+    };
+  }
+
+  private async restoreNow(cp: Checkpoint, { keep: keepPaths = [], seen }: RestoreRules): Promise<Restored> {
+    let compared = await this.compareNow(cp);
+    let lastLook = this.lastLook(compared.touched);
+    if (seen) {
+      const { conflicts, lastCopies } = await this.askedAbout(cp, compared);
+      if (!sameConflicts(seen, await this.conflictsNow(cp, conflicts, lastCopies))) throw new FilesChanged();
+    }
+    // A last copy that comes back is one more file to compare; what was compared must not have changed by then.
+    if (this.lastCopiesOf(keepPaths, this.planned.get(cp.sha)?.lastCopies).size) {
+      await lastLook(new Set(keepPaths));
+      await this.putBackCopies(cp, keepPaths);
+      compared = await this.compareNow(cp);
+      lastLook = this.lastLook(compared.touched);
+    }
+    const { changes, guarded, untouched } = compared;
     // Guarded paths go the way of kept ones: an export stays, and so do the files standing where a repository was.
     const keep = new Set([...keepPaths, ...guarded]);
     // So does the other name of a kept file that was renamed by case only, whichever of the two was kept: deleting or
@@ -2101,9 +2141,9 @@ export class Checkpoints {
     const spellings = this.otherSpellings(changes.filter((c) => c.status === 'M' && !keep.has(c.path)));
     try {
       // Never `reset --hard`: it would also put back a file that was as `cp` has it when compared, and saved since.
-      await this.restoreExcept(cp, keep, before);
+      await this.restoreExcept(cp, keep, before, lastLook);
     } catch (e) {
-      if (e instanceof RestoreError) throw e;
+      if (e instanceof RestoreError || e instanceof FilesChanged) throw e;
       this.restoreModes(modes); // the files git did write back keep their permissions and names too
       this.restoreSpellings(spellings);
       throw await this.partialFailure(cp, targets, before, e);
@@ -2139,7 +2179,7 @@ export class Checkpoints {
    * they are kept files like any other. When something stands in the place of one, nothing is rewound.
    */
   private async putBackCopies(cp: Checkpoint, keep: string[]) {
-    const bySha = this.lastCopiesOf(cp, keep);
+    const bySha = this.lastCopiesOf(keep, this.planned.get(cp.sha)?.lastCopies);
     const refuse = (why: string) => {
       throw new RestoreError(why, [], [], '', this.gitDir, true);
     };
@@ -2239,11 +2279,18 @@ export class Checkpoints {
   }
 
   /**
-   * Put every changed path but `keep` back as `cp` has it: files created since are removed, the rest checked out.
+   * Put every changed path but `keep` back as `cp` has it: files created since are removed, the rest checked out. Path
+   * by path also when nothing is kept: `reset --hard` puts back every file it finds changed, so one that was the same
+   * when the files were compared and was saved since would be lost, with nobody asked about it.
    * Every file to remove is checked first, so a path that changed shape since the plan (a file that became a folder)
    * stops the rewind before anything is touched. So does a kept path that a restored one would have to replace.
    */
-  private async restoreExcept(cp: Checkpoint, keep: Set<string>, before: string) {
+  private async restoreExcept(
+    cp: Checkpoint,
+    keep: Set<string>,
+    before: string,
+    lastLook: ReturnType<Checkpoints['lastLook']>,
+  ) {
     const { stdout } = await this.git(['diff', '--cached', '--name-status', '--no-renames', '-z', cp.sha]);
     const fields = stdout.split('\0').filter(Boolean);
     const added: string[] = [];
@@ -2281,6 +2328,7 @@ export class Checkpoints {
         this.gitDir,
         true,
       );
+    await lastLook(keep);
     // --literal-pathspecs: a file named `*.txt` is that file, not every .txt file.
     for (const chunk of chunks(added)) await this.git(['--literal-pathspecs', 'rm', '-q', '-f', '--', ...chunk]);
     for (const chunk of chunks(back)) await this.git(['--literal-pathspecs', 'checkout', cp.sha, '--', ...chunk]);
@@ -2318,6 +2366,24 @@ function lastThat<T>(items: T[], test: (item: T) => boolean): T | undefined {
 interface LastCopy {
   sha: string;
   id: string;
+}
+
+/** Last copies by the path of the file that went. */
+type LastCopies = Map<string, LastCopy>;
+
+/** What a rewind asks about first: the paths, and which of them are gone but for a last copy. */
+interface Asked {
+  conflicts: string[];
+  lastCopies: LastCopies;
+}
+
+/** The disk against a checkpoint: all that differs, what a rewind there would change, and what it leaves alone. */
+interface Compared {
+  changes: Change[];
+  touched: Change[];
+  /** The paths of `changes` that are not in `touched`: the untouched ones, and exports. */
+  guarded: string[];
+  untouched: Untouched;
 }
 
 /** One path that differs between a checkpoint and the staged work tree: git's status letter and the mode on each side. */
@@ -2403,6 +2469,17 @@ function isUnderAny(path: string, names: Set<string>): boolean {
 /** A change as the `status<TAB>path` line changedSince and restore report. */
 const statusLine = (c: Change) => `${c.status}\t${c.path}`;
 
+/** What is at a path, in a word that changes when it is replaced or saved: '' for nothing. */
+function standing(abs: string): string {
+  try {
+    const st = lstatSync(abs);
+    return st.isDirectory() ? 'folder' : [st.ino, st.size, st.mtimeMs].join(' ');
+  } catch (e) {
+    const { code = 'unreadable' } = e as NodeJS.ErrnoException;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? '' : code;
+  }
+}
+
 /**
  * What a rewind leaves exactly as it is, because the checkpoint holds no copy of it. Folders first: a nested
  * repository is one commit id in a snapshot (#191).
@@ -2476,6 +2553,22 @@ function inTheWay(restoring: string[], kept: string[]): { path: string; kept: st
     if (blocker) return { path, kept: blocker };
   }
   return undefined;
+}
+
+/** How restore() goes about it. */
+export interface RestoreRules {
+  /** Paths left exactly as they are: the conflicts the owner chose to keep. */
+  keep?: string[];
+  /** The conflicts the owner was shown, [] for none: when others are found now, nothing is restored (FilesChanged). */
+  seen?: Conflict[];
+}
+
+/** A restore that touched nothing: files were saved after they were compared, and it would have overwritten them. */
+export class FilesChanged extends Error {
+  constructor() {
+    super('files changed just now');
+    this.name = 'FilesChanged';
+  }
 }
 
 /**

@@ -25,6 +25,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
   } as unknown as Session;
   const host: SlashHost = {
     s,
+    current: () => s,
     busy: () => false,
     isWorking: () => false,
     commands: helpList([]),
@@ -48,6 +49,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     toggleAuto: vi.fn(),
     setPlanMode: vi.fn(),
     rerender: vi.fn(),
+    phase: 'waiting',
     setBusy: vi.fn(),
     setPhase: vi.fn(),
     abortRef: { current: null },
@@ -130,6 +132,15 @@ describe('/rewind with a conflict', () => {
     await picker.onSelect(cp.sha);
     return { cwd, cps, host };
   }
+
+  it('holds the prompt while the files go back, then runs what was typed meanwhile', async () => {
+    const { host } = await rewindHost();
+    expect(host.setBusy).not.toHaveBeenCalled();
+    await promptOf(host).onChoose('overwrite');
+    expect(vi.mocked(host.setBusy).mock.calls).toEqual([[true], [false]]);
+    expect(host.setPhase).toHaveBeenCalledWith('rewinding');
+    expect(host.drainQueue).toHaveBeenCalledTimes(1);
+  });
 
   it('cancel leaves the files and the conversation as they are', async () => {
     const { cwd, cps, host } = await rewindHost();
@@ -300,7 +311,9 @@ describe('/undo and later rewinds', () => {
     await endCall();
     await cps.endTurn();
     writeFileSync(join(cwd, 'foo.txt'), 'mine\n'); // the user's editor, after the turn
-    await runSlash('/undo', fakeHost(cwd, { history: cps })); // foo.txt: asks, nothing written
+    const asked = fakeHost(cwd, { history: cps });
+    await runSlash('/undo', asked); // foo.txt: asks, nothing written
+    await promptOf(asked).onChoose('cancel');
     await runSlash('/undo', fakeHost(cwd, { history: cps })); // bar.txt: reverted
     expect(readFileSync(join(cwd, 'bar.txt'), 'utf8')).toBe('bar0\n');
     const { conflicts } = await cps.planRestore(cp);

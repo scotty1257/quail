@@ -8,7 +8,9 @@ import { shellRunMessages } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { codeSpans } from '../interaction/codespans';
 import { INTERRUPTED } from '../interaction/strip';
+import { pinForTurn } from '../interaction/turnpins';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
+import type { Think } from '../llm/backend';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import { planWindow } from '../tools/plan';
@@ -26,7 +28,7 @@ import type { Transcript } from './transcript';
 import { rowsNear } from './viewport';
 
 /** What the running turn is doing, for the spinner's label. */
-export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering';
+export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'rewinding' | 'remembering';
 
 /** The tool call in progress, shown as a live line with its latest output. */
 export interface RunningTool {
@@ -44,7 +46,7 @@ export interface TurnOptions {
   typed?: string;
   images?: string[];
   model?: string;
-  think?: boolean;
+  think?: Think;
   /** The UserPromptSubmit hooks already ran for this message (/retry and /edit ask before they cut): not again. */
   hooked?: PromptHook;
   /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */
@@ -54,6 +56,8 @@ export interface TurnOptions {
   notAttached?: string;
   /** The slash command the owner typed, when a command file, a skill or a server's prompt is the message. */
   line?: string;
+  /** What the saved conversation and its title show for a prompt a command wrote (StoredMessage.label). */
+  label?: string;
 }
 
 /** A pending approval: the request and the answer the agent loop is waiting on. */
@@ -92,6 +96,7 @@ export function spinnerLabel(phase: Phase, verb: string): string {
   if (phase === 'tool') return 'Working';
   if (phase === 'streaming') return 'Writing';
   if (phase === 'compacting') return 'Summarizing earlier conversation';
+  if (phase === 'rewinding') return 'Putting the files back';
   if (phase === 'remembering') return 'Looking for things worth remembering';
   return verb;
 }
@@ -105,13 +110,22 @@ export const noticeTone = (ev: { tone?: NoticeTone }): Tone => ev.tone ?? 'warn'
 /** Elapsed seconds as `42s` or `3m 05s`. */
 export const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
 
+/** Whether a key stops what is running: putting files back can't be left halfway. */
+export const canStop = (phase: Phase): boolean => phase !== 'rewinding';
+
+/** The key that stops what is running, when there is one. */
+function stopKey(phase: Phase): string {
+  if (phase === 'remembering') return 'ctrl+c to skip';
+  return canStop(phase) ? 'esc to interrupt' : '';
+}
+
 /** The detail after the spinner: time so far, tokens produced, tools run, and how to stop. */
 export function busyDetail(elapsed: number, out: { tokens: number; tools: number }, phase: Phase): string {
   return [
     clock(elapsed),
     out.tokens ? `↓ ${out.tokens >= 1000 ? `${(out.tokens / 1000).toFixed(1)}k` : out.tokens} tokens` : '',
     out.tools ? `${out.tools} tool${out.tools === 1 ? '' : 's'}` : '',
-    phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt',
+    stopKey(phase),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -220,14 +234,11 @@ export function useTurn({
     setVerbSeed(Math.floor(Math.random() * VERBS.length));
     setVerbNote(undefined);
     const turnStarted = Date.now();
-    setTurnStart(turnStarted);
-    setTurnOut({ tokens: 0, tools: 0 });
     let outChars = 0;
 
     // Per-command overrides (custom commands can pin a model or thinking).
-    const restore = { model: s.model, think: s.think };
-    if (opts.model) s.model = opts.model;
-    if (opts.think !== undefined) s.think = opts.think;
+    const { unpin, kept } = pinForTurn(s, opts);
+    if (kept) notice(kept, 'warn');
 
     let text$ = '';
     let links: Links | undefined;
@@ -310,6 +321,7 @@ export function useTurn({
         ownWords: opts.ownWords,
         unread: opts.unread,
         line: opts.line,
+        ...(opts.label ? { label: opts.label } : {}),
       })) {
         switch (ev.type) {
           case 'request':
@@ -416,8 +428,7 @@ export function useTurn({
       if (err.name === 'AbortError' || ac.signal.aborted) notice(INTERRUPTED, 'warn');
       else notice(err.message, 'error');
     } finally {
-      if (opts.model) s.model = restore.model;
-      if (opts.think !== undefined) s.think = restore.think;
+      unpin();
       live.stop();
       setLiveText('');
       setLiveLinks(undefined);
@@ -446,8 +457,6 @@ export function useTurn({
     push({ kind: 'user', text: `! ${cmd}` });
     setPhase('tool');
     const started = Date.now();
-    setTurnStart(started);
-    setTurnOut({ tokens: 0, tools: 0 });
     setRunningTool({ name: 'run_command', label: cmd, risk: 'exec', since: started });
     const ac = new AbortController();
     abortRef.current = ac;

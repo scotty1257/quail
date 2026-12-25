@@ -4,6 +4,7 @@ import { readSources, type Source } from '../interaction/citations';
 import { type FinanceDisplay, readFinanceDisplay } from '../interaction/finance';
 import { readShownImages } from '../interaction/images';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
+import type { TurnPins } from '../interaction/turnpins';
 import { readWeatherDisplay, type WeatherDisplay } from '../interaction/weather';
 import { CALL_TOOL } from '../tools/meta';
 import type { ShownImage } from '../tools/registry';
@@ -105,8 +106,12 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * `unstarted` marks the result of a call that never started, because the turn stopped at one before it in the step. A
  * reopened transcript has no row for it, as there was none.
  *
- * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner
- * (Today's briefing): its data, shown as a message, read as one the owner had already sent.
+ * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner:
+ * Today's briefing by its name, a custom command, skill or MCP prompt as the line that was typed. The prompt itself,
+ * shown as a message, read as one the owner had sent.
+ *
+ * `pins` are the model and thinking a custom command's file named for the turn the message started (readPins): which
+ * providers the conversation was sent to. A retry reads the file again (retryPins).
  *
  * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see
  * (src/agent/refusedpicture.ts): requests leave them out and say so, while the transcript and a retry still have them.
@@ -132,6 +137,7 @@ export type StoredMessage = Message & {
   ownWords?: string;
   unread?: string[];
   label?: string;
+  pins?: TurnPins;
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
 };

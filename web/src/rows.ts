@@ -1,3 +1,4 @@
+import type { NoticeTone } from '../../src/agent/events';
 import type { Block } from '../../src/interaction/blocks';
 import { type CardDisplay, cardPlacement, type MergedCard } from '../../src/interaction/card';
 import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
@@ -68,7 +69,7 @@ export interface LastOutput {
  * information and a switch of model always is, or information, which a routine notice and a compaction are, or the
  * accent, for news that is not a problem (a conversation reopened from its last save).
  */
-export type LineTone = 'warn' | 'info' | 'accent';
+export type LineTone = 'warn' | NoticeTone;
 
 /** The owner's message, with the images this page sent with it. */
 export interface UserRow {

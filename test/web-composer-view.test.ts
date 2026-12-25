@@ -45,6 +45,14 @@ describe("the composer's attach button", () => {
   });
 });
 
+describe("the composer's Stop button", () => {
+  it('is there while quail works, and not while files go back, when it would stop nothing (#492)', () => {
+    const stop = /<button\b[^>]*aria-label="Stop"/;
+    expect(render({ sessionId: 's1', busy: true })).toMatch(stop);
+    expect(render({ sessionId: 's1', busy: true, canStop: false })).not.toMatch(stop);
+  });
+});
+
 describe("the composer's attached images", () => {
   const shot = attachmentFrom('iVBORw0KGgo=', 0, 'shot.png');
   const photo = attachmentFrom('/9j/4AAQSkZJRg==', 1, 'holiday "24".jpg');

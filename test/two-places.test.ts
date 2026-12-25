@@ -426,7 +426,7 @@ describe('/rewind on a page, with its list open while a turn is added elsewhere'
     // The newest it lists is from before the second turn.
     await page.result('prompt.answer', { sessionId: id, promptId: list.promptId, value: list.items[0].value });
     await rewind;
-    expect(page.notices().at(-1)).toMatch(/nothing was rewound.*\/rewind again/i);
+    expect(page.notices().at(-1)).toMatch(/nothing was (rewound|changed).*\/rewind again/i);
     expect(existsSync(join(cwd, 'a.txt'))).toBe(true);
     expect(rows()).toHaveLength(1);
     expect(saved(id)).toEqual(['first', 'second', 'from the terminal']);

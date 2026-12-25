@@ -42,6 +42,9 @@ export const isBlank = (s: string): boolean => /^[\s\p{Cc}\p{Default_Ignorable_C
  */
 export const shownOutput = (out: string): string => (out.trim() ? out.trimEnd() : '');
 
+/** A file or plugin name in the characters a command's or agent's name keeps: lowercase letters, digits, `-`, `_`. */
+export const nameSlug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+
 /** Whether cutting `s` before index `at` would separate the two halves of a surrogate pair (an emoji, say). */
 export function splitsPair(s: string, at: number): boolean {
   if (at <= 0 || at >= s.length) return false;

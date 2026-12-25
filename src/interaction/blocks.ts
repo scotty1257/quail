@@ -21,7 +21,7 @@ export type Block =
       kind: 'user';
       turnId: string;
       text: string;
-      /** The slash command that wrote `text`, as it was typed; a replayed message doesn't say. */
+      /** The slash command that started the turn, as it was typed; a replayed message doesn't say. */
       line?: string;
       at?: number;
       /**
@@ -79,9 +79,9 @@ export type Block =
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   /**
-   * `tone` is the notice event's: 'info' for a routine step quail took on its own, 'accent' for news; absent, a
-   * warning. `topic` and `chip` are the event's too: the icon to draw, and a short label to draw as a chip with `text`
-   * behind it.
+   * `tone` is the notice event's: 'info' for a routine step quail took on its own, 'accent' for news, 'ok' and
+   * 'error' for what a command did or could not do; absent, a warning. `topic` and `chip` are the event's too: the
+   * icon to draw, and a short label to draw as a chip with `text` behind it.
    */
   | {
       id: string;

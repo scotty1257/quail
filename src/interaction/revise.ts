@@ -7,12 +7,15 @@ import {
   refusal,
   STILL_WORKING,
   STOPPED_BEFORE_SENT,
+  type UserTurn,
 } from '../agent/revise';
 import type { Session } from '../agent/session';
-import { untouchedLines } from '../git/checkpoints';
+import { pinsNow } from '../custom/commands';
+import { FilesChanged, untouchedLines } from '../git/checkpoints';
 import { trimCapture } from '../memory/capture';
 import { displayText } from '../util/text';
 import type { CommandHost } from './slash/host';
+import { readPins } from './turnpins';
 
 /** A revision that was made: which message it cut at, and how many of the owner's later messages went with it. */
 export interface Revised {
@@ -63,7 +66,8 @@ const CHANGED = 'The conversation changed while quail was getting ready, so noth
  * meanwhile. So before step 2 and again before step 3 the conversation must be the one the revision was planned
  * against: the same session, and no change since (its generation). Nor may another window have gone on with it before
  * step 2; after that the files are back, and a turn added there makes two conversations. Otherwise it is refused as
- * `changed`.
+ * `changed`. A retry holds the conversation from step 2 on (host.working): files must not go back under a turn that has
+ * just started, and a message sent meanwhile waits behind the retried one.
  *
  * The owner can stop a message that is ready too. That refuses the revision for as long as nothing has changed. Once
  * files are back it goes through, or they would no longer fit the conversation: `send` then stops the message.
@@ -86,12 +90,12 @@ export async function reviseConversation(
   const plan = planRevision(planned, ask);
   if (!plan.ok) return plan;
   const at = plan.turn.index;
-  /** Why the revision cannot go on, when a turn started or the conversation changed while it waited. */
-  const overtaken = () => {
-    if (host.busy()) return refusal('busy', STILL_WORKING);
+  const changed = () => {
     const same = host.session() === s && s.conversation.view.generation === planned.generation;
     return same ? undefined : refusal('changed', CHANGED);
   };
+  /** Why the revision cannot go on, when a turn started or the conversation changed while it waited. */
+  const overtaken = () => (host.busy() ? refusal('busy', STILL_WORKING) : changed());
 
   let message: ReadyMessage | undefined;
   const stoppedOrOvertaken = () => (message?.stop?.aborted ? refusal('send', STOPPED_BEFORE_SENT) : overtaken());
@@ -103,31 +107,43 @@ export async function reviseConversation(
     const late = stoppedOrOvertaken() ?? (await wentOn());
     if (late) return late;
   }
-  let said: string;
-  let restored = 0;
-  /** What a retry's restore left alone (nested repositories), in /rewind's words. */
-  let left: string[] = [];
+  /** Step 3, whose notice is `said`. */
+  const cut = async (said: string, tone: 'info' | 'ok'): Promise<Revised> => {
+    // A message about to be sent again keeps its saved conversation, even when it was the first.
+    cutConversation(s, at, { resending: plan.action !== 'delete' });
+    await host.resetTranscript();
+    host.notice(said, tone);
+    return { ok: true, action: plan.action, turn: plan.turn.number, later: plan.later };
+  };
   if (plan.action === 'retry') {
-    const before = stoppedOrOvertaken();
-    if (before) return before;
-    const files = await restoreTurnFiles(s, at, stoppedOrOvertaken);
-    if ('ok' in files) return files;
-    restored = files.restored;
-    said = `Retrying${restored ? ` — restored ${restored} file${restored === 1 ? '' : 's'} first` : ''}.`;
-    left = files.left;
-  } else {
-    said = [whatHappened(plan), await filesLeft(s, plan)].filter(Boolean).join(' ');
+    const retried = async (signal: AbortSignal): Promise<Revised | Refusal> => {
+      // Held by this command from here on, so no turn can start: only a Stop or a change to the conversation counts.
+      const stoppedOrChanged = () =>
+        signal.aborted || message?.stop?.aborted ? refusal('send', STOPPED_BEFORE_SENT) : changed();
+      const files = await restoreTurnFiles(s, at, stoppedOrChanged);
+      if ('ok' in files) return files;
+      const { restored, left } = files;
+      const now = restored ? changed() : stoppedOrChanged();
+      if (now) return now;
+      const first = restored ? ` — restored ${restored} file${restored === 1 ? '' : 's'} first` : '';
+      const revised = await cut(`Retrying${first}.`, 'info');
+      // A nested repository's files were not restored: the retry starts from them as they are, and the owner should know.
+      if (left.length) host.notice(left.join(' '), 'warn');
+      return revised;
+    };
+    return (
+      stoppedOrOvertaken() ??
+      host.working('rewinding', retried, (outcome) => {
+        if (outcome.ok) message?.send();
+      })
+    );
   }
-  const now = restored ? overtaken() : stoppedOrOvertaken();
+  const said = [whatHappened(plan), await filesLeft(s, plan)].filter(Boolean).join(' ');
+  const now = stoppedOrOvertaken();
   if (now) return now;
-  // A message about to be sent again keeps its saved conversation, even when it was the first.
-  cutConversation(s, at, { resending: plan.action !== 'delete' });
-  await host.resetTranscript();
-  host.notice(said, plan.action === 'retry' ? 'info' : 'ok');
-  // A nested repository's files were not restored: the retry starts from them as they are, and the owner should know.
-  if (left.length) host.notice(left.join(' '), 'warn');
+  const revised = await cut(said, 'ok');
   message?.send();
-  return { ok: true, action: plan.action, turn: plan.turn.number, later: plan.later };
+  return revised;
 }
 
 /** A message that is ready to go, as CommandHost.prepare gives it. */
@@ -141,9 +157,21 @@ type ReadyMessage = { send: () => void; stop?: AbortSignal };
 async function readyToSend(host: CommandHost, plan: Revision): Promise<ReadyMessage | { refused: string }> {
   const images = plan.turn.images?.length ? { images: plan.turn.images as string[] } : undefined;
   const own = plan.own ? { own: true, ...(plan.unread.length ? { unread: plan.unread } : {}) } : undefined;
-  if (host.prepare) return host.prepare(plan.text, images || own ? { ...images, ...own } : undefined);
+  // The same message again is shown as it was, and runs on what its command names; an edit's new text is the owner's.
+  const label = plan.action === 'retry' ? plan.turn.label : undefined;
+  const pins = plan.action === 'retry' ? retryPins(plan.turn, host.session().cwd) : undefined;
+  const opts = { ...images, ...own, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
+  if (host.prepare) return host.prepare(plan.text, Object.keys(opts).length ? opts : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }
+
+/**
+ * What a retry of a command's message runs on: what the command's file names now, not what it named then, or a model
+ * that is gone would fail every retry after the file was corrected. When the command itself is gone, only the thinking
+ * stays: no file names the model any more.
+ */
+const retryPins = ({ label, pins }: UserTurn, cwd: string) =>
+  readPins((label && pinsNow(label, cwd)) || { think: pins?.think });
 
 /** `the message after it` or `the 3 messages after it`. */
 const after = (n: number) => (n === 1 ? 'the message after it' : `the ${n} messages after it`);
@@ -189,9 +217,14 @@ async function restoreTurnFiles(
     }
     const now = halted();
     if (now) return now;
-    const done = await cps.restore(cp);
+    const done = await cps.restore(cp, { seen: [] });
     return { restored: done.changed.length, left: untouchedLines(done.untouched, '/retry') };
   } catch (e) {
+    if (e instanceof FilesChanged)
+      return refusal(
+        'files',
+        "Didn't retry: files changed just now, and retrying would overwrite them. /rewind shows what would be lost and can keep them.",
+      );
     return refusal('files', `Didn't retry: the files could not be put back (${(e as Error).message}).`, 'error');
   }
 }

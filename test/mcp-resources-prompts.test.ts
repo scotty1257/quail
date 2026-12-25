@@ -421,7 +421,8 @@ describe('typing an MCP prompt command', () => {
     expect(mcpPromptCommands().map((c) => c.name)).toEqual(['/fake:greet', '/fake:review']);
     const host = fakeHost();
     await runSlash('/fake:greet bob', host);
-    const typed = { display: '/fake:greet bob', typed: '/fake:greet bob', line: '/fake:greet bob' };
+    const line = '/fake:greet bob';
+    const typed = { display: line, typed: line, line, label: line };
     const [place] = vi.mocked(host.enqueue).mock.calls[0];
     expect(place).toMatchObject({ ...typed, readying: { waitsFor: 'command' } });
     expect(host.settle).toHaveBeenCalledWith(place, { ...typed, text: 'Say hello to bob.' });

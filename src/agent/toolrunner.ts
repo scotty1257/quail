@@ -121,6 +121,7 @@ export interface ToolRunnerHost {
     notice: (t: string) => void,
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
     interactive?: boolean,
+    tell?: (notice: string) => void,
   ): Promise<ToolResult>;
   /** Show a plan for approval (exit_plan). */
   approvePlan(
@@ -372,7 +373,12 @@ export class ToolRunner {
               ...ctx,
               progress,
               spawnAgent: (agent, task, signal, report) =>
-                this.host.runAgent(agent, task, signal, report, notice, opts.approve, opts.interactive),
+                this.host.runAgent(agent, task, signal, report, notice, opts.approve, opts.interactive, (why) => {
+                  // Once a turn, as the subagent starts: it can run for minutes, and Stop can end it.
+                  if (state.toldKept.has(why)) return;
+                  state.toldKept.add(why);
+                  notice(why);
+                }),
             }),
           answer.id,
           opts.signal,

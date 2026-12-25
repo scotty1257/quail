@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import type { Links } from 'marked';
 import { useCallback, useState } from 'react';
 import { isHarnessMessage } from '../agent/kind';
+import { shownText } from '../agent/request';
 import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
 import { currentIssues } from '../config';
@@ -64,7 +65,7 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
   for (const [index, m] of messages.entries()) {
     if (isHarnessMessage(m))
       out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
-    else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
+    else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(shownText(m)) });
     else if (m.role === 'assistant') {
       const { text, stopped } = replyShown(m.content);
       if (text.trim()) {

@@ -144,6 +144,12 @@ describe('commands without the terminal UI', () => {
     ]);
   });
 
+  it('/help lists the shortcuts the front end says it has', async () => {
+    const { host, calls } = recordingHost({}, { shortcuts: ['- `f1` help'] });
+    await runCommand(host, '/help');
+    expect(calls.said[0]).toMatch(/\n\n\*\*Shortcuts\*\*\n- `f1` help$/);
+  });
+
   it('says an unknown word is unknown, and leaves the notice to the caller', async () => {
     const { host, calls } = recordingHost();
     expect(await runCommand(host, '/frobnicate')).toBe('unknown');

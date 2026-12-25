@@ -60,7 +60,10 @@ export function sameSide(a: FileSide, b: FileSide): boolean {
 
 /** Whether two conflict lists name the same paths with the same content on disk (the dialog still tells the truth). */
 export function sameConflicts(a: Conflict[], b: Conflict[]): boolean {
-  return a.length === b.length && a.every((c, i) => c.path === b[i].path && sameSide(c.now, b[i].now));
+  return (
+    a.length === b.length &&
+    a.every((c, i) => c.path === b[i].path && !c.gone === !b[i].gone && sameSide(c.now, b[i].now))
+  );
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });

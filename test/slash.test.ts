@@ -31,6 +31,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
   } as unknown as Session;
   const host: SlashHost = {
     s,
+    current: () => s,
     busy: () => false,
     isWorking: () => false,
     commands: helpList([]),
@@ -54,6 +55,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     toggleAuto: vi.fn(),
     setPlanMode: vi.fn(),
     rerender: vi.fn(),
+    phase: 'waiting',
     setBusy: vi.fn(),
     setPhase: vi.fn(),
     abortRef: { current: null },

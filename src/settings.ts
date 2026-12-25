@@ -18,8 +18,9 @@ import {
   MAX_REPORTED,
   parseRule,
 } from './config/rules';
+import { enabledPlugins, readPluginFile } from './extensions/plugins';
 import { allProjectServerBinaries, realPath } from './lsp/find';
-import { configPath, dataDir, userSkillDirs } from './paths';
+import { commandsDir, configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
@@ -28,7 +29,7 @@ import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tools/traits';
 import { tildify } from './util/format';
 import { readSmallFile } from './util/smallfile';
 import { surface } from './util/surface';
-import { displayText, tailText } from './util/text';
+import { displayText, nameSlug, tailText } from './util/text';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -48,7 +49,7 @@ export interface Rules {
 export interface TrustNeeds {
   /** One entry per thing that stays off, in the words of the untrusted notice. */
   needs: string[];
-  /** The project was trusted before and changed since (or its language servers did). */
+  /** The project was trusted before: it, its language servers or the user's own names changed since. */
   again: boolean;
   /** Said when settings.toml is among the needs: trust covers the hooks as written, not the scripts they call. */
   caveat?: string;
@@ -199,21 +200,86 @@ function trustFile(cwd: string, path: string, root = realPath(cwd)): TrustFile |
   return { path, text: `\0skipped:${found.problem}:${found.size}`, problem: found.problem };
 }
 
+/** Where a project keeps its own slash commands (see src/custom/commands.ts). */
+const PROJECT_COMMANDS_DIR = '.quail/commands';
+
+/** A frontmatter line that may set the model. It matches more than parseFrontmatter reads, never less. */
+const MODEL_LINE = /^["']?model["']?[ \t]*:/m;
+
 /**
- * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml`, every project command file with a
- * shell expansion (`` !`…` ``) and every project skill's SKILL.md (a skill steers the model as much as a command does).
- * Changing, adding or removing any of them changes the hash, so it needs /trust again. A command file quail can't
- * read safely counts too, since it can't tell whether it runs shell.
+ * Why a project's command file waits for /trust: it runs shell (`` !`…` ``), it names the model it runs on, which the
+ * whole conversation is then sent to, or it takes the name of one of the user's commands or skills. A file quail can't
+ * read safely counts as one that runs shell, since it can't tell. A plain prompt needs none.
+ */
+function commandNeeds(file: TrustFile, own: OwnNames): Record<'shell' | 'model' | 'replaces' | 'hides', boolean> {
+  const name = commandName(file.path);
+  return {
+    shell: file.problem !== undefined || file.text.includes('!`'),
+    model: !file.problem && MODEL_LINE.test(file.text),
+    replaces: own.commands.has(name),
+    hides: own.skills.has(name),
+  };
+}
+
+const commandName = (path: string) => nameSlug(basename(path, '.md'));
+const commandFiles = (dir: string) => sortedNames(dir).filter((f) => f.endsWith('.md'));
+
+/** The names of the user's commands and skills, as nameSlug writes them. */
+interface OwnNames {
+  commands: Set<string>;
+  skills: Set<string>;
+}
+
+const ownNames = (): OwnNames => ({
+  commands: new Set(commandFiles(commandsDir()).map(commandName)),
+  skills: ownSkillNames(),
+});
+
+/** The name a SKILL.md may give its skill. Like MODEL_LINE, it matches more than parseFrontmatter reads. */
+const SKILL_NAME = /^["']?name["']?[ \t]*:\s*(?:[>|][-+\d]*\s*)?["']?([a-z0-9][a-z0-9-]*)/gm;
+
+/**
+ * What the skills of the user and of their enabled plugins may be called: each one's folder and the names in its
+ * SKILL.md. A skill that is turned off or doesn't load counts too, so /trust covers every project command that
+ * loadCommands holds back for a skill's name (that one asks scanSkills, which this file can't import).
+ */
+function ownSkillNames(): Set<string> {
+  const names = new Set<string>();
+  const collect = (dir: string, read: (file: string) => { text: string } | object | undefined) => {
+    for (const folder of skillFolders(dir)) {
+      const found = read(join(dir, folder, 'SKILL.md'));
+      if (!found) continue;
+      names.add(nameSlug(folder));
+      if ('text' in found) for (const [, name] of found.text.matchAll(SKILL_NAME)) names.add(name);
+    }
+  };
+  for (const dir of userSkillDirs()) collect(dir, (file) => readSmallFile(file, MAX_TRUST_FILE));
+  for (const { skillsDir, root } of enabledPlugins())
+    if (skillsDir) collect(skillsDir, (file) => readPluginFile(root, file, MAX_TRUST_FILE));
+  return names;
+}
+
+/** The project's command files that need /trust (see commandNeeds). */
+function commandTrustFiles(cwd: string): TrustFile[] {
+  const files = commandFiles(join(cwd, PROJECT_COMMANDS_DIR)).flatMap(
+    (name) => trustFile(cwd, `${PROJECT_COMMANDS_DIR}/${name}`) ?? [],
+  );
+  if (!files.length) return [];
+  const own = ownNames();
+  return files.filter((file) => Object.values(commandNeeds(file, own)).some(Boolean));
+}
+
+/**
+ * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml`, every project command file that runs
+ * shell, names a model or takes a name of the user's (see commandNeeds) and every project skill's SKILL.md (a skill
+ * steers the model as much as a command does). Changing, adding or removing any of them changes the hash, so it needs
+ * /trust again.
  */
 export function trustFiles(cwd: string): TrustFile[] {
   const files: TrustFile[] = [];
   const settings = trustFile(cwd, SETTINGS_FILE);
   if (settings) files.push(settings);
-  const commands = sortedNames(join(cwd, '.quail', 'commands')).filter((f) => f.endsWith('.md'));
-  for (const name of commands) {
-    const file = trustFile(cwd, `.quail/commands/${name}`);
-    if (file && (file.problem || file.text.includes('!`'))) files.push(file);
-  }
+  files.push(...commandTrustFiles(cwd));
   for (const path of PROJECT_INSTRUCTION_FILES) {
     const file = trustFile(cwd, path);
     if (file) files.push(file);
@@ -361,15 +427,33 @@ function fileHashes(v: unknown): Record<string, string> {
 }
 
 /**
+ * The trust files that aren't as the last /trust covered them, by path: added, changed or removed since. A command file
+ * that is no trust file any more, because the user's command or skill of its name is gone, counts as it is on disk.
+ */
+function notCovered(cwd: string, files: TrustFile[], before: TrustRecord['files']): string[] {
+  const now = new Map(files.map((f) => [f.path, f]));
+  const hashNow = (path: string) => {
+    const file = now.get(path) ?? (path.startsWith(`${PROJECT_COMMANDS_DIR}/`) ? trustFile(cwd, path) : undefined);
+    return file && hash(file.text);
+  };
+  return [...new Set([...Object.keys(before), ...now.keys()])].sort().filter((p) => before[p] !== hashNow(p));
+}
+
+const NO_NAMES: OwnNames = { commands: new Set(), skills: new Set() };
+
+/**
  * The trust files added, changed or removed since this project directory was last trusted, by path; none when it
- * was never trusted here or the record predates per-file hashes.
+ * was never trusted here or the record predates per-file hashes. A command file that needs trust only for its name is
+ * not said to be new: it may have been there all along, and the user's command or skill of that name came later.
  */
 function changedSinceTrust(cwd: string, files: TrustFile[]): string[] {
-  const before = readTrust().projects[trustPlace(cwd).key]?.files ?? {};
+  const before = recordHere(cwd)?.files ?? {};
   if (!Object.keys(before).length) return [];
-  const now = Object.fromEntries(files.map((f) => [f.path, hash(f.text)]));
-  const paths = [...new Set([...Object.keys(before), ...Object.keys(now)])].sort();
-  return paths.filter((p) => before[p] !== now[p]);
+  const onlyNamed = (path: string) => {
+    const file = files.find((f) => f.path === path && path.startsWith(`${PROJECT_COMMANDS_DIR}/`));
+    return file !== undefined && !Object.values(commandNeeds(file, NO_NAMES)).some(Boolean);
+  };
+  return notCovered(cwd, files, before).filter((path) => before[path] !== undefined || !onlyNamed(path));
 }
 
 /** The trust files changed since this project was last trusted (see changedSinceTrust), for `quail doctor`. */
@@ -385,14 +469,24 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 /** This project directory's trust record, when the user trusted it with exactly these files from this checkout. */
 function trustedRecord(cwd: string, files: TrustFile[] = trustFiles(cwd)): TrustRecord | undefined {
-  const { key, root } = trustPlace(cwd);
-  const rec = readTrust().projects[key];
-  if (!rec?.hashes.includes(trustHash(files)) || !rootBelongs(rec, root, cwd)) return undefined;
+  const rec = recordHere(cwd);
+  if (!rec || !(rec.hashes.includes(trustHash(files)) || coveredAsItIs(cwd, files, rec))) return undefined;
   return rec;
 }
 
 /** A project instruction file: its text, or why it wasn't read. */
 export type Instructions = { path: string; text: string } | { path: string; problem: string };
+
+/** This project directory's trust record, whatever its files are now; none for a checkout it isn't for (rootBelongs). */
+function recordHere(cwd: string): TrustRecord | undefined {
+  const { key, root } = trustPlace(cwd);
+  const rec = readTrust().projects[key];
+  return rec && rootBelongs(rec, root, cwd) ? rec : undefined;
+}
+
+/** Whether the last /trust covered every one of `files` as it is, with at most more command files (see notCovered). */
+const coveredAsItIs = (cwd: string, files: TrustFile[], { files: before }: TrustRecord): boolean =>
+  Object.keys(before).length > 0 && !notCovered(cwd, files, before).length;
 
 /**
  * The project instruction files to put in the prompt, by path: only once the project is trusted with them as they are,
@@ -445,8 +539,8 @@ export function isServerTrusted(cwd: string, bin: string): boolean {
 }
 
 /**
- * Trust this project directory as it is now (/trust, `quail trust`): its settings.toml, the shell in its commands,
- * and its own language servers, from this checkout. Returns the files the trust covers.
+ * Trust this project directory as it is now (/trust, `quail trust`): its settings.toml, the shell and the models in
+ * its commands, and its own language servers, from this checkout. Returns the files the trust covers.
  */
 export function trustProject(cwd: string): string[] {
   const files = trustFiles(cwd);
@@ -516,7 +610,7 @@ export function trustedSummary(
   const on = unreadable ? files.filter((f) => f !== SETTINGS_FILE) : files;
   if (on.length)
     parts.push(
-      `Trusted ${trustedNames(on).join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
+      `Trusted ${trustedNames(on).join(', ')} as they are now: hooks, checks, allow rules, project skills, and the shell and models of project commands are on until one of them changes.`,
     );
   // The system prompt is frozen for the cache and agents load with the session, so these wait for a new one.
   if (
@@ -531,7 +625,7 @@ export function trustedSummary(
   if (servers.length)
     parts.push(`quail can start the project's own language servers (${listed(cwd, servers)}) until they change.`);
   if (!parts.length)
-    return 'Trusted this project. It has no .quail/settings.toml, project commands that run shell, skills or language servers of its own yet.';
+    return 'Trusted this project. It has no .quail/settings.toml, project commands that run shell or name a model, skills or language servers of its own yet.';
   return parts.join(' ');
 }
 
@@ -677,7 +771,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
       : needsTrust;
     // The names are the project's own words, so they are shown as plain text.
     const shown = needs.map(displayText);
-    const again = trusted || changed.length > 0;
+    const again = trusted || recordHere(cwd) !== undefined;
     const caveat = needs.includes(SETTINGS_NEED) ? SCRIPTS_CAVEAT : undefined;
     const note = oldTrustNote();
     out.untrusted = untrustedNotice(shown, again, caveat, note);
@@ -717,8 +811,8 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
 
 /**
  * What in the project waits for /trust, apart from settings.toml (loadSettings adds that once it has parsed it):
- * command files that run shell, project skills, and the project's own language servers, which also wait when they are new or changed
- * since the last /trust.
+ * command files (see commandNeeds), project skills, and the project's own language servers, which also wait when they
+ * are new or changed since the last /trust.
  */
 function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[] {
   const needs: string[] = [];
@@ -729,8 +823,7 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
     needs.push(
       `${agents.length === 1 ? 'project agent' : 'project agents'} ${agents.join(', ')} in ${PROJECT_AGENTS_DIR}/`,
     );
-  const shell = files.filter((f) => f.path.startsWith('.quail/commands/')).map((f) => f.path);
-  if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
+  if (!trusted) needs.push(...commandsNeeding(files));
   for (const dir of trusted ? [] : PROJECT_SKILL_DIRS) {
     const skills = files.filter((f) => projectSkillDir(f.path) === dir).map((f) => f.path.split('/')[2]);
     if (skills.length)
@@ -746,6 +839,23 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
     );
   }
   return needs;
+}
+
+/** What the project's command files need trust for, one entry per reason with the files it holds for. */
+function commandsNeeding(files: TrustFile[]): string[] {
+  const commands = files.filter((f) => f.path.startsWith(`${PROJECT_COMMANDS_DIR}/`));
+  if (!commands.length) return [];
+  const own = ownNames();
+  const entry = (need: keyof ReturnType<typeof commandNeeds>, one: string, many: string) => {
+    const paths = commands.filter((f) => commandNeeds(f, own)[need]).map((f) => f.path);
+    return paths.length ? [`${paths.join(', ')} ${paths.length === 1 ? one : many}`] : [];
+  };
+  return [
+    ...entry('shell', 'runs shell commands', 'run shell commands'),
+    ...entry('model', 'names the model it runs on', 'name the model they run on'),
+    ...entry('replaces', 'replaces a command of yours', 'replace commands of yours'),
+    ...entry('hides', 'takes the name of a skill of yours', 'take the names of skills of yours'),
+  ];
 }
 
 /**

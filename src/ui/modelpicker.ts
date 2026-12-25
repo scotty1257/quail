@@ -201,6 +201,16 @@ const clears = (key: PickerKey) => !!key.ctrl && key.input === 'u';
 const typed = (key: PickerKey) =>
   !!key.input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(key.input);
 
+/**
+ * Whether a key chooses something in the view on top (switch, download, connect) rather than moving, typing or going
+ * back. The panel lets one through only once the view has been seen (useShownFor).
+ */
+export function choosesIn(state: PickerState, key: PickerKey): boolean {
+  const view = top(state);
+  if (view.name === 'query') return false; // Enter starts a search, and a number is part of what is typed
+  return !!key.enter || (view.name === 'list' && !view.filter && /^[1-9]$/.test(key.input));
+}
+
 /** The picker's reaction to one key: the next state, and the work to start when there is some. */
 export function pickerKey(state: PickerState, key: PickerKey): KeyResult {
   const view = top(state);

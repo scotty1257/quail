@@ -88,10 +88,11 @@ let agentEventFields: [String: [Field]] = [
     "plan": [req("type", .literal("plan")), req("steps", .array(planStep))],
     "mode": [req("type", .literal("mode")), req("planMode", .bool), req("auto", .bool)],
     // `tone` (1.5): "info" for a notice that only reports a step quail took on its own; "accent" (1.10) for news
-    // about the conversation that is not a problem; absent, a warning.
+    // about the conversation that is not a problem; "ok" and "error" (1.25) for what a slash command did or could not
+    // do; absent, a warning.
     "notice": [
         req("type", .literal("notice")), req("text", .string), opt("discard", .bool),
-        opt("ends", .trueValue), opt("tone", .oneOf(["info", "accent"])),
+        opt("ends", .trueValue), opt("tone", .oneOf(["info", "accent", "ok", "error"])),
     ],
     "request": [req("type", .literal("request")), req("promptTokens", .count), req("newTokens", .count)],
 ]
@@ -133,6 +134,8 @@ let controllerFields: [String: [Field]] = [
         opt("contextUsed", .count), opt("contextLimit", .sequence), opt("contextCompactAt", .sequence),
         // 1.3: a command that holds the conversation (/compact) started (true) or ended (false).
         opt("busy", .bool),
+        // 1.25: false beside a true busy while files go back, which Stop does not end.
+        opt("canStop", .bool),
         // 1.6: the conversation's title, when it has one (a rename of the open conversation sends a new one).
         opt("title", .string),
     ],

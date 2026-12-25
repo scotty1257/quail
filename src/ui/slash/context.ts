@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import type { Session } from '../../agent/session';
 import type { ContextBreakdown } from '../../interaction/contextview';
 import type { ViewerShown } from '../../interaction/slash';
+import type { TurnPins } from '../../interaction/turnpins';
 import type { SelectItem } from '../components';
 import type { ConflictPrompt } from '../conflict';
 import type { Followup } from '../followups';
@@ -37,14 +38,16 @@ export interface SlashContext {
   /** The trimmed arguments split on whitespace. */
   rest: string[];
   /**
-   * Whether quail is working or follow-ups wait to start. Asked when it matters: a command can wait (for a shell part,
-   * a hook, the model's server), and a turn may have started since it was typed.
+   * Whether quail is working or leaving, or follow-ups wait to start. Asked when it matters: a command can wait (for a
+   * shell part, a hook, the model's server), and a turn may have started since it was typed.
    */
   busy: () => boolean;
-  /** Whether quail is working, whatever waits: for a command whose own message waits (prepareSend). */
+  /** Whether quail is working or leaving, whatever waits: for a command whose own message waits (prepareSend). */
   isWorking: () => boolean;
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
+  /** The conversation on screen now; `s` is the one the command was typed in. */
+  current: () => Session;
   notice: Transcript['notice'];
   md: Transcript['md'];
   push: Transcript['push'];
@@ -64,7 +67,7 @@ export interface SlashContext {
    */
   prepareSend: (
     text: string,
-    opts?: { images?: string[]; own?: boolean; unread?: string[] },
+    opts?: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins },
   ) => Promise<{ send: () => void; giveUp?: () => void } | { refused: string }>;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;
@@ -80,6 +83,8 @@ export interface SlashContext {
   toggleAuto: () => void;
   setPlanMode: (on: boolean) => void;
   rerender: () => void;
+  /** What quail was doing when the command was typed. */
+  phase: Phase;
   setBusy: (busy: boolean) => void;
   setPhase: (phase: Phase) => void;
   /** What Esc and ctrl+c abort while busy: a turn's controller, or one a command that is working (/compact) sets. */

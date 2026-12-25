@@ -51,6 +51,8 @@ export type ViewerState = { scene: Scene | null; meshId: string | null };
 /** session.snapshot: the status, whether a turn or command holds it, and the decisions waiting. */
 export type SessionSnapshot = SessionStatus & {
   busy: boolean;
+  /** 1.25: false while what holds it can't be stopped, as status.changed says it. */
+  canStop?: boolean;
   pendingDecisions: string[];
   viewer?: ViewerState;
   /** 1.9: the conversation's mockups, without their pages, so a client that attaches late shows the Mockups pane. */

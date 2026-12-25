@@ -23,6 +23,8 @@ describe('a notice in text mode', () => {
     expect(noticeLine({ text: 'Reopened from its last save.', tone: 'accent' })).toBe(
       '· Reopened from its last save.\n',
     );
+    expect(noticeLine({ text: 'Renamed', tone: 'ok' })).toBe('✓ Renamed\n');
+    expect(noticeLine({ text: 'No job 9', tone: 'error' })).toBe('✗ No job 9\n');
   });
 });
 

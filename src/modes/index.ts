@@ -17,7 +17,9 @@ import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
+import { keptOn } from '../interaction/turnpins';
 import { isHosted } from '../llm/providers';
+import { thinkAsAsked } from '../llm/thinklevels';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
@@ -531,12 +533,12 @@ const PROJECT_FILES_RULES = [
 ].join('\n');
 
 /**
- * Code mode's system prompt. `style` defaults to the session's current model; createSession passes the one it pinned
+ * Code mode's system prompt. `style` defaults to the conversation's own model's; createSession passes the one it pinned
  * for the conversation, so /model mid-conversation leaves the prompt as it was. Nothing in it names the project or
  * the date, so it is byte-identical in every project and the server's cache of it (and a saved slot) carries over;
  * the project's section goes in the conversation's first message instead (projectFilesBlock).
  */
-export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): string {
+export function codePrompt(s: Session, style = promptStyle(s.config, s.ownModel)): string {
   const docs = hasApiDocs(s.config, s.cwd);
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
@@ -752,8 +754,8 @@ function gitStatusBlock(s: Session): string | undefined {
 }
 
 /** Snapshot the folder before a project mode's turn, so /rewind and /retry can bring it back. */
-async function* checkpointTurn(s: Session, input: string): AsyncGenerator<AgentEvent, void> {
-  const started = await s.history.startTurn(input, s.conversation.view.position());
+async function* checkpointTurn(s: Session, shown: string): AsyncGenerator<AgentEvent, void> {
+  const started = await s.history.startTurn(shown, s.conversation.view.position());
   if (started.checkpoint) yield { type: 'checkpoint' };
   if (started.notice) yield { type: 'notice', text: started.notice };
 }
@@ -810,14 +812,15 @@ export function createSession(o: {
   const prompt = PROMPTS[o.mode];
   // Code mode's prompt is built once per conversation and never changes afterwards, so model servers can cache its
   // tokens. Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt once, but within a
-  // conversation the text never changes. The rules' style is pinned on that build: a /model switch later must not
-  // turn a checklist prompt into a prose one (or back). The other modes' prompts are cheap to build, and the session
+  // conversation the text never changes. The rules' style is pinned on that build, from the conversation's own model: a
+  // /model switch later must not turn a checklist prompt into a prose one (or back), nor a first message whose command
+  // names another model. The other modes' prompts are cheap to build, and the session
   // freezes the first one it gets.
   let cached: { id: string; text: string } | undefined;
   const systemPrompt =
     o.mode === 'code'
       ? (s: Session) => {
-          if (cached?.id !== s.id) cached = { id: s.id, text: codePrompt(s, promptStyle(s.config, s.model)) };
+          if (cached?.id !== s.id) cached = { id: s.id, text: codePrompt(s, promptStyle(s.config, s.ownModel)) };
           return cached.text;
         }
       : prompt;
@@ -882,17 +885,17 @@ export function createSession(o: {
     s: Session,
     input: string,
     signal: AbortSignal,
-    { typed, searchable }: TurnWords,
+    { typed, searchable, shown }: TurnWords,
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (isProjectMode(s.mode)) yield* tellLeftOut(s);
     if (s.mode === 'work') {
       // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
-      yield* checkpointTurn(s, input);
+      yield* checkpointTurn(s, shown);
       return gitStatusBlock(s);
     }
     const panes = [...view3dContext(s, yield* settleViewer(s, signal)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
-      yield* checkpointTurn(s, input);
+      yield* checkpointTurn(s, shown);
       // A turn that sends the project block waits (briefly) for the repo map of the files as they are now.
       if (!projectShown(s)) await within(15000, untilStopped(signal, opening ?? prepareRepoIndex(s.cwd)));
       // Stopped while it waited: nothing is sent now, so the next message brings the project, with the finished map.
@@ -1027,11 +1030,15 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     // Never ask_user: a subagent reports to the main conversation, and that one can ask the user.
     (n) => n !== 'task' && n !== 'exit_plan' && n !== SKILL_TOOL && n !== ASK_USER && (docs || n !== 'api_docs'),
   );
+  // Its task is written from the conversation: once that read a secret, the subagent goes no further than it may
+  // (sendsOutTo) and runs on the conversation's model.
+  const named = def.model || parent.config.models.agent;
+  const out = named ? parent.sendsOutTo(named) : undefined;
   const child = new Session({
     config: parent.config,
     mode: 'code',
     cwd: parent.cwd,
-    model: def.model || parent.config.models.agent || parent.model,
+    model: named && !out ? named : parent.model,
     tools: parent.tools,
     systemPrompt: () => parent.system().content,
     ephemeral: true,
@@ -1041,6 +1048,7 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     history: forwardFileHistory(parent.history),
   });
   child.inheritPrefix(parent);
+  if (named && out) child.kept = keptOn(`The ${def.name} agent`, parent.model, named, out);
   child.settings = parent.settings;
   child.auto = parent.auto;
   child.allowed = parent.allowed;
@@ -1048,7 +1056,7 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
   child.egress = parent.egress;
   child.planMode = false;
   child.escalateAfter = 0; // the parent decides about escalation
-  if (def.think !== undefined) child.think = def.think;
+  if (def.think !== undefined) child.think = thinkAsAsked(child.config, child.model, child.mode, def.think);
   // In plan mode a subagent may only read.
   const pool = new Map(parent.tools.map((t) => [t.name, t]));
   child.allowedTools = new Set(

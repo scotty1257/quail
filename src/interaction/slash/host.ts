@@ -1,5 +1,6 @@
 import type { Session } from '../../agent/session';
 import type { OfferedModels } from '../modellist';
+import type { TurnPins } from '../turnpins';
 
 /** How a notice reads: the terminal colours it, the browser styles it. */
 export type Tone = 'info' | 'warn' | 'error' | 'ok';
@@ -37,14 +38,17 @@ export interface ModelChoices {
 export interface CommandHost {
   /** The session as it is when the command runs. */
   session(): Session;
-  /** Whether a turn is running. */
+  /** Whether a turn, or a command that holds the conversation, is running now, however long ago this one was typed. */
   busy(): boolean;
+  /** Whether the conversation is closing or closed, where a client can close it under a command (busy is true then). */
+  closing?(): boolean;
   /** Every command for /help: the built-ins, then custom commands and skills that don't shadow one. */
   commands(): [string, string][];
   /** The front end's keys for /help, as Markdown list items; without them /help lists the terminal's. */
   shortcuts?: readonly string[];
   /** Show Markdown in the transcript. Display only: it never enters the conversation. */
   say(markdown: string): void;
+  /** Say one line about what the command did, in its tone; without one it is information. */
   notice(text: string, tone?: Tone): void;
   /** Ask the owner to choose from a list; undefined when they cancel. */
   pick(p: { title: string; items: PickItem[] }): Promise<string | undefined>;
@@ -99,8 +103,12 @@ export interface CommandHost {
    */
   prepare?(
     text: string,
-    /** `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. */
-    opts?: { images?: string[]; own?: boolean; unread?: string[] },
+    /**
+     * `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. `label`:
+     * what the transcript shows for text quail wrote (StoredMessage.label), which a retry keeps. `pins`: the model and
+     * thinking its command named, for that turn alone.
+     */
+    opts?: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins },
   ): Promise<{ send: () => void; stop?: AbortSignal } | { refused: string }>;
   /**
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined
@@ -123,10 +131,17 @@ export interface CommandHost {
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
   /**
-   * Mark the front end busy while `run` works (/compact), and pick up queued messages after. The signal is aborted
-   * when the owner stops it (Esc in the terminal, Stop on a page), as a turn's is.
+   * Mark the front end busy while `run` works (/compact, /rewind and /retry putting files back), and pick up the
+   * messages queued meanwhile after it; one a stopped turn left waiting on a page still waits for the owner. `next`
+   * gets what `run` resolved with once the conversation is free again: a turn it starts goes ahead of what was queued.
+   * The signal is aborted when the owner stops it (Esc in the terminal, Stop on a page) or the conversation closes, as
+   * a turn's is; files that have begun to go back all go back.
    */
-  working<T>(phase: 'compacting', run: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  working<T>(
+    phase: 'compacting' | 'rewinding',
+    run: (signal: AbortSignal) => Promise<T>,
+    next?: (result: T) => void,
+  ): Promise<T>;
   /** Quit (/exit). */
   leave(): Promise<void>;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */
@@ -152,6 +167,24 @@ export interface CommandContext {
 }
 
 export type CommandHandler = (ctx: CommandContext) => void | Promise<void>;
+
+/**
+ * Whether a command that waits for idle may still go on after it waited itself (for the owner's choice, a list). It
+ * was idle when it was typed, but a message typed meanwhile, or sent from another device, starts a turn: what was
+ * chosen would then change the files, the conversation or the model under it. Closing the conversation ends the wait
+ * too. Says so when it may not.
+ */
+export function stillIdle(ctx: CommandContext): boolean {
+  if (!ctx.host.busy()) return true;
+  if (ctx.host.closing?.())
+    ctx.host.notice(`The conversation was closed before ${ctx.cmd} could finish, so nothing was changed.`, 'warn');
+  else
+    ctx.host.notice(
+      `quail started working before ${ctx.cmd} could finish, so nothing was changed. Run ${ctx.cmd} again when quail is done.`,
+      'warn',
+    );
+  return false;
+}
 
 /**
  * What an `on`/`off` argument asks for: '' toggles, 'on' and 'off' name the state, and any other word is undefined so

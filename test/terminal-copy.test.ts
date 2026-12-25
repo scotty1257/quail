@@ -8,13 +8,13 @@ vi.mock('../src/ui/clipboard', () => ({ copyToClipboard: vi.fn(() => true) }));
 beforeEach(() => void vi.mocked(copyToClipboard).mockReset());
 
 it.each([
-  [true, 'Copied answer (11 chars)'],
-  [false, 'Clipboard unavailable'],
-])('/copy in the terminal (clipboard took it: %s) says "%s"', async (took, said) => {
+  [true, 'Copied answer (11 chars)', 'ok'],
+  [false, 'Clipboard unavailable', 'error'],
+])('/copy in the terminal (clipboard took it: %s) says "%s" (%s)', async (took, said, tone) => {
   vi.mocked(copyToClipboard).mockReturnValue(took);
   const conversation = Conversation.load({ messages: [{ role: 'assistant', content: 'The answer.' }] });
   const notice = vi.fn();
   await runSlash('/copy', { s: { conversation }, busy: () => false, notice } as unknown as SlashHost);
   expect(copyToClipboard).toHaveBeenCalledWith('The answer.');
-  expect(notice.mock.calls).toEqual([[said, 'ok']]);
+  expect(notice.mock.calls).toEqual([[said, tone]]);
 });

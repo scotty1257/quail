@@ -1,4 +1,5 @@
 import type { Config, Mode } from '../config';
+import { displayText } from '../util/text';
 import type { Think } from './backend';
 import { alwaysThinks, providerKind } from './client';
 import { cachedOpenRouterModel } from './openrouter';
@@ -70,7 +71,7 @@ export function clampLevel(level: ThinkLevel, offered: ThinkLevel[]): ThinkLevel
   return best;
 }
 
-const isLevel = (v: unknown): v is ThinkLevel => SCALE.includes(v as ThinkLevel);
+export const isLevel = (v: unknown): v is ThinkLevel => SCALE.includes(v as ThinkLevel);
 
 /**
  * The level a model starts at: the one saved for it under `[thinking.models]`, else the mode's `[think]` switch
@@ -91,4 +92,38 @@ export function startingLevel(config: Config, model: string, mode: Mode): ThinkL
 export function onLevel(config: Config, model: string, mode: Mode): ThinkLevel {
   const start = startingLevel(config, model, mode);
   return clampLevel(start === 'off' ? 'high' : start, offeredLevels(config, model));
+}
+
+/** What a `think:` line in a command's or an agent's file may say: the levels, and YAML's words for on and off. */
+const ASKED: Record<string, Think> = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  ...Object.fromEntries(['true', 'yes', 'on'].map((word) => [word, true])),
+  ...Object.fromEntries(['false', 'no', 'off'].map((word) => [word, false])),
+};
+
+/**
+ * What a file's `think:` line asks for, for thinkAsAsked. A word quail doesn't know asks for nothing and comes back in
+ * `badThink`, for ignoredThink: read as off, `think: maximum` turned thinking off without a word.
+ */
+export function readAskedThink(word: string): { think?: Think; badThink?: string } {
+  if (!word) return {};
+  const asked = word.toLowerCase();
+  return Object.hasOwn(ASKED, asked) ? { think: ASKED[asked] } : { badThink: word };
+}
+
+/** What to say about a `think:` word that readAskedThink refused; `where` is the file to change. */
+export function ignoredThink(word: string, where: string): string {
+  const shown = displayText(word.slice(0, 40)).replaceAll('`', "'");
+  return `\`think: ${shown}\` in ${where} is ignored: write off, low, medium, high, true or false.`;
+}
+
+/**
+ * The `Think` value a file's `think:` line gives on `model`: `true` is what `/think on` gives, and a level the model
+ * doesn't take becomes the nearest one it does, as for a level saved in config.toml.
+ */
+export function thinkAsAsked(config: Config, model: string, mode: Mode, asked: Think): Think {
+  if (asked === true) return thinkOf(onLevel(config, model, mode));
+  return thinkOf(clampLevel(levelOf(asked), offeredLevels(config, model)));
 }

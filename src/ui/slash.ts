@@ -1,6 +1,13 @@
 import { writeFileSync } from 'node:fs';
 import type { Session } from '../agent/session';
-import { type CustomCommand, expandCommand, hasShellPart, loadCommands, parseSlash } from '../custom/commands';
+import {
+  type CustomCommand,
+  type Expansion,
+  expandCommand,
+  hasShellPart,
+  loadCommands,
+  parseSlash,
+} from '../custom/commands';
 import { ownHelpRows } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../custom/skills';
@@ -21,6 +28,7 @@ import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
+import { canStop } from './turn';
 
 export {
   type EditPrompt,
@@ -155,7 +163,10 @@ export function commandHostFor(
       if (on !== session.auto) h.toggleAuto();
     },
     setPlanMode: (on) => h.setPlanMode(on),
-    copy: (text, done) => h.notice(copyToClipboard(text) ? done : 'Clipboard unavailable', 'ok'),
+    copy: (text, done) => {
+      if (copyToClipboard(text)) h.notice(done, 'ok');
+      else h.notice('Clipboard unavailable', 'error');
+    },
     // The type is for a browser's download; a file on disk is named by its path alone.
     save: (name, text) => {
       // `~/notes.md` and `notes.md` mean what they would in the shell: under HOME, or in the session's folder.
@@ -169,17 +180,22 @@ export function commandHostFor(
       }
     },
     diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),
-    working: async (phase, run) => {
+    working: async (phase, run, next) => {
       const stop = new AbortController();
       h.abortRef.current = stop;
       h.setBusy(true);
       h.setPhase(phase);
+      let after = () => {};
       try {
-        return await run(stop.signal);
+        const result = await run(stop.signal);
+        after = () => next?.(result);
+        return result;
       } finally {
         if (h.abortRef.current === stop) h.abortRef.current = null;
         h.setBusy(false);
-        h.drainQueue();
+        after();
+        // A turn started just now takes the next one off the queue itself, when it ends.
+        if (h.abortRef.current === null) h.drainQueue();
       }
     },
     leave: () => h.requestExit(),
@@ -255,22 +271,25 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const rest = arg ? arg.split(/\s+/) : [];
   const { s, notice } = host;
 
-  const typed = { display: line, typed: line, line };
+  const command = findCommand(cmd);
+  const typed = { display: line, typed: line, line, label: line };
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
-  if (customCmd && !findCommand(cmd)) {
-    const run = { ...typed, model: customCmd.model, think: customCmd.think };
-    if (hasShellPart(customCmd)) return write(host, run, (signal) => expandCommand(customCmd, args, s.cwd, signal));
-    return send(host, { ...run, text: (await expandCommand(customCmd, args, s.cwd)).text });
+  if (customCmd && !command) {
+    // What a project may not have (its shell, its model) is left out of what expandCommand gives, never read here.
+    const work = (signal?: AbortSignal) => expandCommand(customCmd, args, s.cwd, signal);
+    if (hasShellPart(customCmd)) return write(host, typed, work);
+    return send(host, written(host, typed, await work()));
   }
   const skill = slashSkill(cmd, s.cwd);
   if (skill) return send(host, { ...typed, text: skillMessage(skill, args) });
-  const prompt = promptCommandNamed(cmd, mcpPromptCommands());
+  // A prompt's name has a colon in it, so no built-in has one.
+  const prompt = command ? undefined : promptCommandNamed(cmd, mcpPromptCommands());
   if (prompt) return write(host, typed, (signal) => expandPromptCommand(prompt, args, signal));
 
-  const command = findCommand(cmd);
   if (host.busy() && command?.waitsForIdle) {
-    notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
+    const how = canStop(host.phase) ? ' — press esc to interrupt first' : '';
+    notice(`${cmd} has to wait until quail is done${how}`, 'warn');
     return;
   }
   if (!command) {
@@ -286,6 +305,13 @@ function send(host: SlashHost, f: Followup): void {
   else void host.runTurn(f.text, f);
 }
 
+/** The follow-up a command wrote. Says what was left out of it, and notes what its shell part read that is secret. */
+function written(host: SlashHost, typed: Omit<Followup, 'text'>, { text, pins, notice, read }: Expansion): Followup {
+  if (read) host.current().egress.note(read);
+  if (notice) host.notice(notice, 'warn');
+  return { ...typed, text, ...pins };
+}
+
 /**
  * Writes the message of a command that takes a moment, and runs it in the place the command was typed (Followup): until
  * then the command is on screen, Esc takes it back, and what is typed meanwhile waits behind it. One that fails gives
@@ -294,17 +320,16 @@ function send(host: SlashHost, f: Followup): void {
 async function write(
   host: SlashHost,
   typed: Omit<Followup, 'text'>,
-  work: (signal: AbortSignal) => Promise<{ text: string; notice?: string } | { error: string }>,
+  work: (signal: AbortSignal) => Promise<Expansion | { error: string }>,
 ): Promise<void> {
   const stop = new AbortController();
   const place: Followup = { ...typed, text: '', readying: { waitsFor: 'command', stop } };
   host.enqueue(place);
-  const written = await unlessStopped(stop.signal, () => work(stop.signal)).catch((e: Error) => ({ error: e.message }));
+  const made = await unlessStopped(stop.signal, () => work(stop.signal)).catch((e: Error) => ({ error: e.message }));
   // Taken back to edit, or quail is leaving, which says that it was not sent.
-  if (!written || stop.signal.aborted) return;
-  const wrong = 'error' in written ? written.error : written.notice;
-  if (wrong) host.notice(wrong, 'warn');
-  host.settle(place, 'text' in written ? { ...typed, text: written.text } : undefined);
+  if (!made || stop.signal.aborted) return;
+  if ('error' in made) host.notice(made.error, 'warn');
+  host.settle(place, 'error' in made ? undefined : written(host, typed, made));
 }
 
 /** The skill a typed word runs, unless a built-in or custom command takes its name. */

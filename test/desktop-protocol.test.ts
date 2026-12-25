@@ -49,11 +49,14 @@ describe('valid and invalid frame fixtures', () => {
       'event-mockup-picture-requested.json',
       'event-mockups-changed-empty.json',
       'event-mockups-changed.json',
+      'event-notice-error.json',
       'event-notice-info.json',
+      'event-notice-ok.json',
       'event-prompt-closed.json',
       'event-prompt-requested.json',
       'event-status-changed-busy.json',
       'event-status-changed-context.json',
+      'event-status-changed-no-stop.json',
       'event-status-changed-title.json',
       'event-tool-draft.json',
       'event-tool-end-card-calc.json',
@@ -502,6 +505,17 @@ describe('how full the context is (1.3)', () => {
       expect(decodeFrame(line({ contextCompactAt: bad })).ok, `compactAt ${bad}`).toBe(false);
     }
     for (const bad of [-1, 1.5, '12400', null]) expect(decodeFrame(line({ contextUsed: bad })).ok).toBe(false);
+  });
+});
+
+describe("a notice's tone (1.5, 1.10, 1.25)", () => {
+  it('may be information, news, good news or an error; without one the notice is a warning', () => {
+    for (const tone of ['info', 'accent', 'ok', 'error', undefined])
+      expect(agentEventSchema.safeParse({ type: 'notice', text: 'Said.', ...(tone ? { tone } : {}) }).success).toBe(
+        true,
+      );
+    for (const tone of ['warn', 'loud', ''])
+      expect(agentEventSchema.safeParse({ type: 'notice', text: 'Said.', tone }).success).toBe(false);
   });
 });
 

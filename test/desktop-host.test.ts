@@ -909,7 +909,7 @@ describe('session host', () => {
       });
     });
 
-    it('leave the queue with a turn that names the line, since its message is what the command wrote', async () => {
+    it('leave the queue with a turn that names the line, and shows it in place of what the command wrote', async () => {
       const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
       fake.script = [{ content: 'one two three', delayMs: 20 }, { content: 'A cat.' }];
       await submit(sessionId, 'first');
@@ -917,9 +917,11 @@ describe('session host', () => {
       await vi.waitFor(() => expect(controllers('turn.ended')).toHaveLength(2), { timeout: 10_000 });
       expect(controllers('turn.started')).toEqual([
         { kind: 'turn.started', turnId: 't1', input: 'first' },
-        { kind: 'turn.started', turnId: 't2', input: expect.stringContaining('Describe what'), line: '/describe' },
+        { kind: 'turn.started', turnId: 't2', input: '/describe', line: '/describe' },
       ]);
       expect(lastImages(fake.requests.at(-1))).toEqual(['iVBORw0KGgo=']);
+      // The line is for the page alone: the model gets what the command wrote.
+      expect(fake.requests.at(-1)?.messages.at(-1)?.content).toContain('Describe what');
     });
   });
 
@@ -1717,12 +1719,15 @@ describe('how full the context is', () => {
     expect(await invoke(sessionId, '/retry')).toMatchObject({ ok: true });
     await turnsEnded(2);
     const [, secondTry] = steps();
-    // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured.
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([
-      TITLED,
-      firstTry.measured,
-      0,
-      secondTry.measured,
+    // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured. The frames that
+    // say /retry holds the conversation, for its files and then for its message, carry the count as it is then.
+    expect(controllers('status.changed').map((c) => [c.contextUsed, c.busy])).toEqual([
+      [TITLED, undefined],
+      [firstTry.measured, undefined],
+      [firstTry.measured, true],
+      [0, true],
+      [0, undefined],
+      [secondTry.measured, undefined],
     ]);
     expect((await snapshot(sessionId)).contextUsed).toBe(secondTry.measured);
   });
@@ -1743,7 +1748,10 @@ describe('how full the context is', () => {
     await host.handle(request('prompt.answer', { sessionId, promptId: asked.promptId, value: asked.items[0].value }));
     await done;
     expect(replyFor(rewind.requestId)).toMatchObject({ ok: true });
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([TITLED, step.measured, 0]);
+    // The third frame says /rewind is holding the conversation while the files go back; the last, that it is done.
+    const statuses = controllers('status.changed');
+    expect(statuses.map((c) => c.contextUsed)).toEqual([TITLED, step.measured, step.measured, 0]);
+    expect(statuses.slice(-2).map((c) => c.busy)).toEqual([true, false]);
     expect((await snapshot(sessionId)).contextUsed).toBe(0);
   });
 
@@ -1796,8 +1804,20 @@ describe('session host: MCP prompts', () => {
     await host.handle(inv);
     expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true, turn: true } });
     const started = (await waitForController('turn.started')) as { input: string };
-    expect(started.input).toBe('Say hello to bob.');
+    expect(started.input).toBe('/fake:greet bob');
     await waitForController('turn.ended');
+    expect(fake.requests[0].messages.at(-1)?.content).toContain('Say hello to bob.');
+  });
+
+  it('starts no turn in a conversation that was closed while the prompt was fetched', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    const inv = request('command.invoke', { sessionId, line: '/fake:greet bob' });
+    const typed = host.handle(inv);
+    await host.handle(request('session.close', { sessionId }));
+    await typed;
+    // It waits there as it was typed, and its page is told that the conversation has it.
+    expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true, turn: true } });
+    expect(controllers('turn.started')).toEqual([]);
   });
 
   it('answers a missing argument with the usage line and starts no turn', async () => {

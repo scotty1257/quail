@@ -558,16 +558,16 @@ const agentEventSchemas = {
   mode: z.strictObject({ type: z.literal('mode'), planMode: z.boolean(), auto: z.boolean() }),
   /**
    * `tone` (1.5): 'info' for a notice that only reports a step quail took on its own; 'accent' (1.10) for news about
-   * the conversation that is not a problem (the hub reopened it from its last save); absent, a warning. `topic`
-   * (1.14) names the icon to draw in place of the tone's mark; `chip` (1.14) is a short label to draw as a chip, with
-   * `text` as its explanation.
+   * the conversation that is not a problem (the hub reopened it from its last save); 'ok' (1.25) for what a slash
+   * command did, and 'error' (1.25) for what one could not do; absent, a warning. `topic` (1.14) names the icon to
+   * draw in place of the tone's mark; `chip` (1.14) is a short label to draw as a chip, with `text` as its explanation.
    */
   notice: z.strictObject({
     type: z.literal('notice'),
     text: z.string(),
     discard: z.boolean().optional(),
     ends: z.literal(true).optional(),
-    tone: z.enum(['info', 'accent']).optional(),
+    tone: z.enum(['info', 'accent', 'ok', 'error']).optional(),
     topic: z.enum(['thinking']).optional(),
     chip: z.string().min(1).max(60).optional(),
   }),
@@ -603,8 +603,9 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     turnId: z.string(),
     input: z.string(),
     /**
-     * 1.25: the slash command that wrote `input`, as it was typed. A client that sent a command which waited in the
-     * queue knows its message by it. Absent for a message the owner typed, and in a replay.
+     * 1.25: the slash command that started the turn, as it was typed; `input` shows it too, not the prompt it stands
+     * for. A client that sent a command which waited in the queue knows its message by it. Absent for a message the
+     * owner typed, and in a replay.
      */
     line: z.string().optional(),
   }),
@@ -690,6 +691,9 @@ export const controllerSchema = z.discriminatedUnion('kind', [
    *
    * `command` (1.25) comes with `busy: true` while a command writes the message it sends: its line, as it was typed,
    * for a client to show as the newest message until turn.started brings that message or `busy: false` says none came.
+   *
+   * `canStop` (1.25) comes beside a true `busy`, and only as false: files are going back (/rewind, /retry), which
+   * turn.interrupt does not end, so a client offers no Stop. A frame with `busy` and without it says Stop works again.
    */
   z.strictObject({
     kind: z.literal('status.changed'),
@@ -713,6 +717,7 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     contextCompactAt: positive.optional(),
     busy: z.boolean().optional(),
     command: z.string().optional(),
+    canStop: z.boolean().optional(),
   }),
   z.strictObject({ kind: z.literal('session.saved'), sessionId: z.string() }),
   z.strictObject({ kind: z.literal('session.closed'), sessionId: z.string(), outcome: z.string() }),

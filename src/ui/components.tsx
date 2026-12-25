@@ -20,10 +20,19 @@ import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
-import { eachKey, pastedLine, useAnswerKeys, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
+import {
+  eachKey,
+  pastedLine,
+  useAnswerKeys,
+  useHeldSinceBefore,
+  useKeyInput,
+  useKeyState,
+  useShownFor,
+} from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
+import { canAnswerApproval } from './typeahead';
 import { listFit, PANEL_EDGE, textRows } from './viewport';
 import { iconRuns, type WeatherLine, weatherCard } from './weatherlines';
 
@@ -800,6 +809,11 @@ function selectWindow<T>(items: SelectItem<T>[], { at, filter }: SelectState, li
   return { shown, visible, cur, offset };
 }
 
+/**
+ * A list to choose from: /rewind, /delete, /resume. A choice restores files, deletes messages or changes the
+ * conversation, so Enter or a number typed ahead of the list chooses nothing. `items` must be the same array on every
+ * render: a new one is a new list, whose first keys were typed for the old one.
+ */
 export function Select<T>({
   title,
   items,
@@ -828,6 +842,7 @@ export function Select<T>({
   const answered = useRef<SelectItem<T>[]>(undefined);
   // The Enter that opened the list, held, must not pick from it.
   const heldSinceBefore = useHeldSinceBefore(items);
+  const shownFor = useShownFor(items);
   useAnswerKeys(true);
   useKeyInput(
     eachKey((input, key) => {
@@ -836,6 +851,7 @@ export function Select<T>({
       const { shown, visible, cur, offset } = selectWindow(items, now(), fit.rows);
       const n = shown.length;
       const pick = (item: SelectItem<T>) => {
+        if (!canAnswerApproval(key, shownFor())) return;
         answered.current = items;
         onSelect(item.value);
       };
@@ -903,26 +919,29 @@ export function Select<T>({
 
 // ── memory review (end of chat) ─────────────────────────────────────────────
 
+/** Asks which facts to keep. As in a Select, an Enter typed ahead saves nothing: `facts` must stay the same array. */
 export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep: string[]) => void }) {
+  const shownFor = useShownFor(facts);
   const [i, at, setI] = useKeyState(0);
   const [on, ticked, setOn] = useKeyState(facts.map(() => true));
-  // A second Enter in the read that answered would save the facts twice.
-  const answered = useRef(false);
+  // The facts already answered for: a second Enter in the read that answered would save them twice.
+  const answered = useRef<string[]>(undefined);
   const answer = (keep: string[]) => {
-    if (answered.current) return;
-    answered.current = true;
+    if (answered.current === facts) return;
+    answered.current = facts;
     onDone(keep);
   };
   // A key held since before quail asked, such as the Escape that stopped the last turn, must not answer.
-  const heldSinceBefore = useHeldSinceBefore(true);
+  const heldSinceBefore = useHeldSinceBefore(facts);
   useAnswerKeys();
   useKeyInput((input, key) => {
     if (heldSinceBefore()) return;
     if (key.upArrow) setI((at() - 1 + facts.length) % facts.length);
     else if (key.downArrow) setI((at() + 1) % facts.length);
     else if (input === ' ') setOn(ticked().map((v, k) => (k === at() ? !v : v)));
-    else if (key.return) answer(facts.filter((_, k) => ticked()[k]));
-    else if (key.escape) answer([]);
+    else if (key.return) {
+      if (canAnswerApproval(key, shownFor())) answer(facts.filter((_, k) => ticked()[k]));
+    } else if (key.escape) answer([]);
   });
   return (
     <Panel bar={theme.accent} paddingY={1} marginBottom={1}>

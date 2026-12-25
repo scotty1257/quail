@@ -211,7 +211,8 @@ this helper does not, and answers its methods `unavailable`.
   conversation has none, because the saved conversation does not keep it.
 - A `notice` event carries an optional `tone: "info"` when it only reports a step quail took on its own and nothing
   went wrong: the finish check, "Continue", "Try it", and keeping thinking fixed after a switch made the model re-read
-  the conversation. Without it a notice is a warning, as before; any other `tone` is refused.
+  the conversation. Without it a notice is a warning, as before. Later versions add tones; one a version does not have
+  is refused.
 - `sessions.pin` (hub only, as the other data methods) takes a `sessionId` and `pinned`, true or false, and pins that
   saved conversation to the top of the lists or unpins it; the reply is `{ pinned }`. The id must be whole, as for
   `sessions.delete`. Pinning changes nothing else about the conversation: its `updated` time stays. `sessions.list`
@@ -424,8 +425,9 @@ the open todos, or the next time it lists them.
 to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
 commands take none, so a client keeps them for the message after one of those. When a turn started at once, the reply
 names it in `turnId`; without one, the command waits in the queue. `turn.started` also gets an optional `line`: the
-slash command that wrote its `input`, as it was typed. A client that sent a command which waited knows its message by
-it, since the message says what the command wrote. A message the owner typed has none, and neither has a replayed one.
+slash command that started the turn, as it was typed, which `input` shows in place of the prompt it stands for. A client
+that sent a command which waited knows its message by it. A message the owner typed has none, and neither has a
+replayed one.
 
 A `queue.updated` event names each of its `items` in `ids`, in the same order. `queue.send` and `queue.recall` take that
 `id` beside the place and the words, and then act on that message or, once it is no longer queued, on none; without it
@@ -607,3 +609,10 @@ as soon as its name is typed. It takes one that doesn't say as needing them.
 An `extensions.mcp.save` with `create: false` and no `enabled` leaves the server switched off or on as it is by then.
 Before 1.25 that switched it on. A client with a form for a server sends no `enabled`, as the switch may be pressed while
 the form is open.
+
+A `notice` event's optional `tone` (1.5) may also be `ok`, for what a slash command did ("Renamed to…"), and `error`,
+for what one could not do. A command's plain information has `info`. A notice without a `tone` is still a warning.
+
+A `status.changed` event, and the `session.snapshot` and `session.attach` replies, may say `canStop: false` beside a true
+`busy`: files are going back (`/rewind`, `/retry`), which `turn.interrupt` does not end. A client then offers no Stop.
+Where `busy` comes without it, Stop works.

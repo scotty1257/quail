@@ -1,10 +1,11 @@
 import { Text } from 'ink';
 import { useEffect, useSyncExternalStore } from 'react';
 import { Panel } from './components';
-import { eachKey, pastedLine, useAnswerKeys, useHeldSinceBefore, useKeyInput } from './keyinput';
+import { eachKey, pastedLine, useAnswerKeys, useHeldSinceBefore, useKeyInput, useShownFor } from './keyinput';
 import type { ModelBrowser } from './modelbrowser';
-import { fitPicker, type Line, top } from './modelpicker';
+import { choosesIn, fitPicker, type Line, type PickerKey, top } from './modelpicker';
 import { theme } from './theme';
+import { canAnswerApproval } from './typeahead';
 
 /** A line's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
 function colour(tone: Line['tone'] = 'text'): string {
@@ -35,11 +36,13 @@ export function ModelPanel({
   useEffect(() => () => browser.dispose(), [browser]);
   // An Enter that is held picks once: not from the list it opened, nor from the next one.
   const heldSinceBefore = useHeldSinceBefore(top(state).name);
+  // By name: a view is a new object after every key, and one that comes up by itself (a failed load) counts anew.
+  const shownFor = useShownFor(top(state).name);
   useAnswerKeys(true);
   useKeyInput(
     eachKey((input, key) => {
       if ((key.return || key.escape) && heldSinceBefore()) return;
-      browser.key({
+      const pressed: PickerKey = {
         input,
         up: key.upArrow,
         down: key.downArrow,
@@ -51,7 +54,9 @@ export function ModelPanel({
         ctrl: key.ctrl,
         meta: key.meta,
         tab: key.tab,
-      });
+      };
+      if (choosesIn(browser.getState(), pressed) && !canAnswerApproval(key, shownFor())) return;
+      browser.key(pressed);
     }),
     { onPaste: (text) => browser.paste(pastedLine(text)) },
   );

@@ -36,7 +36,7 @@ export function shouldOfferTrust(o: {
 /** What the picker says: a title, one line per need, then the caveat about scripts and the old-format note. */
 export function trustPickerText(n: TrustNeeds): { title: string; needs: string[]; notes: string[] } {
   return {
-    title: n.again ? 'This project changed since you last trusted it' : 'This project wants to run its own setup',
+    title: n.again ? 'This project needs your trust again' : 'This project wants to run its own setup',
     needs: n.needs,
     notes: [n.caveat, n.note].filter((x): x is string => !!x),
   };

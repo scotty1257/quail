@@ -293,7 +293,7 @@ describe('runCommand', () => {
 
 describe('windowView', () => {
   const conv = (
-    over: { cwd?: string; busy?: boolean } = {},
+    over: { cwd?: string; busy?: boolean; canStop?: boolean } = {},
     pending: { decisionId: string; choices: string[] }[] = [],
   ) => ({
     status: { cwd: '/work', busy: false, ...over },
@@ -314,6 +314,8 @@ describe('windowView', () => {
     expect(windowView('s', conv({ busy: true }, [{ decisionId: 'd', choices: ['no'] }]))).toMatchObject({
       state: { sessionId: 's', cwd: '/work', canStop: true, approvalWaiting: true },
     });
+    // Files are going back (#492): the menu's Stop would end nothing.
+    expect(windowView('s', conv({ busy: true, canStop: false })).state.canStop).toBe(false);
     expect(windowView(undefined, undefined).state).toEqual({ canStop: false, approvalWaiting: false });
   });
 });

@@ -190,7 +190,7 @@ describe('the picker text', () => {
     expect(t.title).toBe('This project wants to run its own setup');
     expect(t.needs).toEqual(['a', 'b']);
     expect(t.notes).toEqual(['CAVEAT', 'NOTE']);
-    expect(trustPickerText({ needs: ['a'], again: true }).title).toMatch(/changed since you last trusted/);
+    expect(trustPickerText({ needs: ['a'], again: true }).title).toBe('This project needs your trust again');
   });
 });
 

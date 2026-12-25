@@ -78,7 +78,11 @@ function commandHost(s: Session, over: Partial<CommandHost> = {}) {
     copy: vi.fn(() => true),
     save: vi.fn(),
     diff: vi.fn(),
-    working: <T>(_phase: 'compacting', run: (signal: AbortSignal) => Promise<T>) => run(new AbortController().signal),
+    working: async (_phase, run, next) => {
+      const result = await run(new AbortController().signal);
+      next?.(result);
+      return result;
+    },
     leave: vi.fn(async () => {}),
     ...over,
   } satisfies CommandHost;
@@ -600,6 +604,7 @@ describe('/edit and /delete in the terminal', () => {
     const host: SlashHost & { send: typeof send } = {
       send,
       s,
+      current: () => s,
       busy: () => false,
       isWorking: () => false,
       commands: helpList([]),
@@ -623,6 +628,7 @@ describe('/edit and /delete in the terminal', () => {
       toggleAuto: vi.fn(),
       setPlanMode: vi.fn(),
       rerender: vi.fn(),
+      phase: 'waiting',
       setBusy: vi.fn(),
       setPhase: vi.fn(),
       abortRef: { current: null },

@@ -18,6 +18,7 @@ import type { ContextBreakdown } from '../interaction/contextview';
 import { editRefusal, routeInput } from '../interaction/input';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
+import { readyOn, type TurnPins } from '../interaction/turnpins';
 import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { captureScheduled, flushCapture } from '../memory/capture';
@@ -53,7 +54,7 @@ import { type EditPrompt, helpList, type Picker, redrawTranscript, runSlash, typ
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
-import { InlineFrame, openPlan, TurnStatus, TurnView, useTurn } from './turn';
+import { canStop, InlineFrame, openPlan, TurnStatus, TurnView, useTurn } from './turn';
 import { abovePrompt, chromeLayout, PROMPT_BESIDE_BOX_MIN_ROWS, promptLines, transcriptKey } from './viewport';
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
@@ -371,9 +372,11 @@ export function App({
   // ── slash commands ────────────────────────────────────────────────────────
   const slashHost = (): SlashHost => ({
     s: sessionRef.current,
+    current: () => sessionRef.current,
     showViewer,
-    busy: mustQueue,
-    isWorking: isBusy,
+    // A command must change nothing any more once quail is leaving, and what it sends waits, to be said as not sent.
+    busy: () => exiting.current || mustQueue(),
+    isWorking: () => exiting.current || isBusy(),
     commands,
     notice,
     md,
@@ -401,6 +404,7 @@ export function App({
     toggleAuto,
     setPlanMode,
     rerender,
+    phase,
     setBusy,
     setPhase,
     abortRef,
@@ -500,9 +504,13 @@ export function App({
    * among those that wait, as `send` gives one, until it is sent or given up: the command still has the files to put
    * back and the conversation to cut.
    */
-  async function prepareSend(v: string, o: { images?: string[]; own?: boolean; unread?: string[] } = {}) {
+  async function prepareSend(
+    v: string,
+    o: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins } = {},
+  ) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
+    const { label, unread, pins } = o;
     const readying: Readying = { waitsFor: undefined, stop: new AbortController(), again: true };
     const { signal } = readying.stop;
     const place: Followup = { text: v, readying };
@@ -513,7 +521,9 @@ export function App({
       return unlessStopped(signal, work);
     };
     const check = async (): Promise<{ ready: PreparedMessage; hooked: PromptHook } | { refused: string }> => {
-      const ready = await readyMessage(s, draft, TERMINAL, (...ask) => waitFor('images', () => visionRefusal(...ask)));
+      const ready = await readyMessage(readyOn(s, pins), draft, TERMINAL, (...ask) =>
+        waitFor('images', () => visionRefusal(...ask)),
+      );
       if ('refused' in ready || signal.aborted)
         return { refused: 'refused' in ready ? ready.refused : STOPPED_BEFORE_SENT };
       const hasHooks = s.settings.hooks.some((h) => h.event === 'UserPromptSubmit');
@@ -534,8 +544,9 @@ export function App({
     const { ready, hooked } = checked;
     const send = () => {
       queue.current.settle(place, undefined);
-      const { text, display, images, ownWords, notAttached } = ready;
-      void runTurn(text, { display, images, hooked, ownWords, unread: o.unread, notAttached });
+      const { text, images, ownWords, notAttached } = ready;
+      const display = label ?? ready.display;
+      void runTurn(text, { display, images, hooked, ownWords, unread, notAttached, label, ...pins });
     };
     return { send, giveUp: () => void settle(place) };
   }
@@ -782,7 +793,7 @@ export function App({
               borderColor={busy ? pulse(frame) : undefined}
               placeholder={
                 busy
-                  ? 'Type to queue a follow-up… (esc to interrupt)'
+                  ? `Type to queue a follow-up…${canStop(phase) ? ' (esc to interrupt)' : ''}`
                   : session.planMode
                     ? 'Describe the change — quail will investigate and propose a plan'
                     : session.mode === 'code'
