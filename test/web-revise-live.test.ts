@@ -1,5 +1,5 @@
 import { act, createElement } from 'react';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import { type ComposerController, createComposer } from '../web/src/composing';
 import { forgetUnsent, unsentStore } from '../web/src/unsent';
@@ -68,16 +68,24 @@ describe('Edit through the composer', () => {
     await act(async () => root.unmount());
   });
 
-  /** A page whose sends fail when told to and whose files are read when told to, with Edit pressed on demand. */
-  async function page() {
+  /**
+   * A page whose sends fail when told to and whose files are read when told to, with Edit pressed on demand. With
+   * `holdsEdits` the engine answers an edit only when `answer` is called, with its refusal if there is one.
+   */
+  async function page({ holdsEdits = false } = {}) {
     const refusals: ((e: Error) => void)[] = [];
+    const errors: string[] = [];
+    const requests: [string, Record<string, unknown>][] = [];
     let read: (data: string) => void = () => {};
-    let revised = 0;
+    let answer: (refusal?: string) => void = () => {};
     const connection = {
-      request: (method: string) => {
+      request: (method: string, params: Record<string, unknown>) => {
+        requests.push([method, params]);
         if (method === 'session.revise') {
-          revised += 1;
-          return Promise.resolve({});
+          if (!holdsEdits) return Promise.resolve({});
+          return new Promise((resolve, reject) => {
+            answer = (refusal) => (refusal === undefined ? resolve({}) : reject(new Error(refusal)));
+          });
         }
         if (method === 'queue.recall') return Promise.resolve({ text: 'queued words', images: [] });
         return new Promise((_, reject) => refusals.push(reject));
@@ -85,12 +93,13 @@ describe('Edit through the composer', () => {
     };
     const composer = createComposer({
       connection: connection as never,
-      onError: () => {},
+      onError: (message) => errors.push(message),
       unsent: unsentStore,
       readFile: () => new Promise((resolve) => (read = resolve)),
     });
     composer.setContext({ sessionId: 's1', held: false, queue: ['queued words'] });
-    const disconnect = composer.connect({ focus: () => {} });
+    let focused = 0;
+    const disconnect = composer.connect({ focus: () => void (focused += 1) });
     let revisions: Revisions | undefined;
     const keep = (r: Revisions) => {
       revisions = r;
@@ -109,10 +118,13 @@ describe('Edit through the composer', () => {
           preventDefault: () => {},
         } as never),
       );
-    const close = async () => {
+    const leave = async () => {
       disconnect();
       composer.dispose();
       await act(async () => root.unmount());
+    };
+    const close = async () => {
+      await leave();
       forgetUnsent();
     };
     const box = () => ({ text: composer.getSnapshot().text, images: composer.getSnapshot().images });
@@ -120,14 +132,19 @@ describe('Edit through the composer', () => {
       composer,
       edit,
       cancel,
+      leave,
       close,
       box,
+      errors,
+      /** How many times the box has asked for the focus. */
+      focused: () => focused,
+      answer: (refusal?: string) => act(async () => answer(refusal)),
+      /** What the page asked the engine for with `method`. */
+      asked: (method: string) => requests.filter(([m]) => m === method).map(([, params]) => params),
       refuse: () => {
         for (const refuse of refusals.splice(0)) refuse(new Error('offline'));
       },
       read: (d: string) => read(d),
-      /** How many times the page has asked the engine to change a message. */
-      revised: () => revised,
     };
   }
   const shot = () => new File(['x'], 'shot.png', { type: 'image/png' });
@@ -188,7 +205,7 @@ describe('Edit through the composer', () => {
     await p.edit();
     p.read('iVBORw0KGgoLATE');
     await act(async () => Promise.all([attaching, sending]));
-    expect(p.revised()).toBe(0);
+    expect(p.asked('session.revise')).toEqual([]);
     expect(p.box()).toEqual({ text: 'Fix the parser', images: [] });
     await p.cancel();
     expect(p.box()).toEqual({ text: 'my new question', images: ['iVBORw0KGgoLATE'] });
@@ -202,5 +219,110 @@ describe('Edit through the composer', () => {
     await act(async () => p.composer.submit());
     expect(p.box().text).toBe('/not a message');
     await p.close();
+  });
+
+  describe('while the edit is on its way', () => {
+    /** A page with `draft` in its box, whose message 1 is on its way to the engine as "Fix the lexer". */
+    async function onItsWay(draft = { text: '', images: [] as string[] }) {
+      const p = await page({ holdsEdits: true });
+      p.composer.fill(draft);
+      await p.edit();
+      await act(async () => p.composer.type('Fix the lexer'));
+      await act(async () => void p.composer.submit());
+      expect(p.asked('session.revise')).toEqual([{ sessionId: 's1', action: 'edit', turn: 1, text: 'Fix the lexer' }]);
+      return p;
+    }
+    /** Types `words` after what the box holds. */
+    const typeOn = (p: Awaited<ReturnType<typeof page>>, words: string) =>
+      act(async () => p.composer.type(p.box().text + words));
+
+    afterEach(() => vi.useRealTimers());
+
+    it('keeps what is typed in the box when the edit goes through', async () => {
+      const p = await onItsWay();
+      await typeOn(p, 'and how big?');
+      await p.answer();
+      expect(p.box().text).toBe('and how big?');
+      expect(p.asked('session.revise')).toHaveLength(1);
+      await p.close();
+    });
+
+    it('gives back the draft the edit had set aside, and what is typed follows it', async () => {
+      const p = await onItsWay({ text: 'my note', images: ['MINE'] });
+      await typeOn(p, ', and more');
+      const picking = p.composer.attach([shot()]);
+      p.read('iVBORw0KGgoDURING');
+      await act(async () => picking);
+      await act(async () => p.composer.takeQueued(0));
+      const all = { text: 'my note, and more\n\nqueued words', images: ['MINE', 'iVBORw0KGgoDURING'] };
+      expect(p.box()).toEqual(all);
+      await p.answer();
+      expect(p.box()).toEqual(all);
+      await p.close();
+    });
+
+    it('sends what is typed as a message of its own, which waits its turn', async () => {
+      const p = await onItsWay();
+      await typeOn(p, 'and how big?');
+      await act(async () => void p.composer.submit());
+      expect(p.asked('turn.submit')).toEqual([{ sessionId: 's1', text: 'and how big?', queue: true }]);
+      expect(p.asked('session.revise')).toHaveLength(1);
+      expect(p.errors).toEqual([]);
+      await p.close();
+    });
+
+    it('does not send the draft it gives back for a second press of the Enter that sent the edit', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const p = await onItsWay({ text: 'my note', images: [] });
+      await act(async () => void p.composer.submit());
+      expect(p.asked('turn.submit')).toEqual([]);
+      expect(p.box().text).toBe('my note');
+      vi.advanceTimersByTime(1000);
+      await act(async () => void p.composer.submit());
+      expect(p.asked('turn.submit')).toHaveLength(1);
+      await p.close();
+    });
+
+    it('keeps the draft for an owner who leaves before the answer, with what they typed', async () => {
+      const p = await onItsWay({ text: 'my note', images: ['MINE'] });
+      await typeOn(p, ', and more');
+      await p.leave();
+      await p.answer('Stopped.');
+      const back = await page();
+      expect(back.box()).toEqual({ text: 'my note, and more', images: ['MINE'] });
+      expect(back.errors).toEqual(['Stopped.']);
+      await back.close();
+    });
+
+    it('opens the edit again when it is refused, and the draft comes back after it', async () => {
+      const p = await onItsWay({ text: 'my note', images: ['MINE'] });
+      const focused = p.focused();
+      await p.answer('Stopped.');
+      expect(p.box()).toEqual({ text: 'Fix the lexer', images: [] });
+      expect(p.focused(), 'the owner may be writing somewhere else').toBe(focused);
+      expect(p.errors).toEqual(['Stopped.']);
+      await p.cancel();
+      expect(p.box()).toEqual({ text: 'my note', images: ['MINE'] });
+      await p.close();
+    });
+
+    it('leaves what was typed in the box when the edit is refused, and Edit brings the changed words back', async () => {
+      const p = await onItsWay({ text: 'my note', images: [] });
+      await typeOn(p, ', and more');
+      await p.answer('Stopped.');
+      expect(p.box().text).toBe('my note, and more');
+      expect(p.errors).toEqual(['Stopped. Your change is kept: press Edit under the message to go on with it.']);
+      await p.edit();
+      expect(p.box().text).toBe('Fix the lexer');
+      await act(async () => void p.composer.submit());
+      expect(p.asked('session.revise').map((r) => r.text)).toEqual(['Fix the lexer', 'Fix the lexer']);
+      expect(p.box().text).toBe('my note, and more');
+      await p.answer();
+      expect(p.box().text).toBe('my note, and more');
+      // Sent now: the next edit starts from the message.
+      await p.edit();
+      expect(p.box().text).toBe('Fix the parser');
+      await p.close();
+    });
   });
 });

@@ -9,9 +9,9 @@ import { messageBox, type Next, takeOver } from '../focus';
 import { EditPencil, Restart, Trash } from '../icons';
 import {
   deleteQuestion,
+  EDIT_KEPT,
   editingLine,
   editPlan,
-  escapeLeavesEdit,
   type Held,
   leavesEdit,
   type Revising,
@@ -89,16 +89,16 @@ export function DeleteConfirm({
  * The line above the composer while it holds a message being edited, as the terminal titles its /edit box: what Send
  * and Cancel do, and that the message's images stay attached when it has any this page knows of. Send is the
  * composer's own (Enter too); Cancel, like Escape, leaves the message as it was. Which message it is shows in the
- * transcript, where its bubble is marked. Once it is `sent`, only Stop can keep it from the model.
+ * transcript, where its bubble is marked.
  */
-export function EditingBar({ onCancel, line, sent }: { onCancel: () => void; line: string; sent: boolean }): ReactNode {
+export function EditingBar({ onCancel, line }: { onCancel: () => void; line: string }): ReactNode {
   return (
     <div className="editing-bar">
       <span className="editing-bar-icon" aria-hidden="true">
         <Icon icon={EditPencil} />
       </span>
       <span className="editing-bar-text">{line}</span>
-      <Button size="sm" variant="ghost" label="Cancel edit" isDisabled={sent} onClick={onCancel}>
+      <Button size="sm" variant="ghost" label="Cancel edit" onClick={onCancel}>
         Cancel
       </Button>
     </div>
@@ -175,7 +175,8 @@ const redrawn = (a: Revising, b: Revising) =>
  *
  * The state and its transitions are reviseStep's (web/src/revise.ts); this hook only keeps the state, puts in the
  * composer what a step says to, and talks to the engine. While a message is edited the composer's sends are diverted
- * here: Enter and the composer's own Send both send it in place of the old message.
+ * here: Enter and the composer's own Send both send it in place of the old message. Once it is on its way the box is
+ * the draft's again, and what is sent from there is a message of its own.
  */
 export function useRevisions({
   connection,
@@ -215,7 +216,8 @@ export function useRevisions({
       const { composer } = latest.current;
       if (state.editing) composer.divert(divert, (late) => step({ type: 'late', late }));
       else composer.divert(undefined);
-      if (fill) composer.fill(fill, { replace: true });
+      // A refusal can come at any moment, so it takes no focus: the owner may be typing somewhere else.
+      if (fill) composer.fill(fill, { replace: true, quiet: event.type === 'refused' });
       if (redrawn(before, state)) redraw();
     },
     [divert],
@@ -244,6 +246,13 @@ export function useRevisions({
   // The page reuses this view for the next conversation it opens: an edit, a question or a draft set aside belongs to
   // the conversation it was made in.
   useEffect(() => step({ type: 'session', sessionId }), [step, sessionId]);
+  // Once the page is gone, a refused edit has no box to open in and no Edit button to wait for.
+  useEffect(
+    () => () => {
+      store.current = { ...store.current, sent: undefined };
+    },
+    [],
+  );
 
   const holdFocus = useFocusAfterRevision(caughtUp, sessionId);
   useFocusAfterRebuild(caughtUp, sessionId);
@@ -283,13 +292,22 @@ export function useRevisions({
     if (message?.kind === 'user') step({ type: 'edit', message, blocks: latest.current.blocks });
   };
 
-  /** The composer's send while a message is edited: a refusal is thrown, and the composer puts the text back. */
+  /**
+   * The composer's send while a message is edited. A refusal is thrown for the composer to say, with the words back in
+   * the edit by then. One that comes before anything is sent puts them back at once: the composer has cleared its box,
+   * and is about to say so, which would end the edit.
+   */
   latest.current.sendEdit = async (text: string, images: string[]) => {
-    step({ type: 'sending' });
     const plan = editPlan(store.current, text, images, latest.current.blocks);
-    const refused = 'refused' in plan ? plan.refused : await revise('edit', plan.turn, text);
-    if (refused) throw new Error(refused);
-    step({ type: 'edited' });
+    if ('refused' in plan) {
+      latest.current.composer.fill({ text, images }, { replace: true });
+      throw new Error(plan.refused);
+    }
+    step({ type: 'sent', text });
+    const { sent, kept } = store.current;
+    const refused = await revise('edit', plan.turn, text);
+    step({ type: refused ? 'refused' : 'edited', sent });
+    if (refused) throw new Error(store.current.kept === kept ? refused : `${refused} ${EDIT_KEPT}`);
   };
 
   const state = store.current;
@@ -334,11 +352,11 @@ export function useRevisions({
   };
   /** The editing bar, saying the message's images stay attached when this page sent it with some. */
   const editingBar = () => {
-    const { editing, pending, sessionId: id } = store.current;
+    const { editing, sessionId: id } = store.current;
     if (!editing) return undefined;
     const images = sentImages(id, latest.current.blocks).get(editing.id)?.length ?? 0;
     const line = editingLine(editing, latest.current.blocks, images);
-    return <EditingBar line={line} sent={pending} onCancel={() => step({ type: 'cancel' })} />;
+    return <EditingBar line={line} onCancel={() => step({ type: 'cancel' })} />;
   };
   return {
     actionsFor,
@@ -348,10 +366,6 @@ export function useRevisions({
     /** Read when the page draws the dock; a getter, so a test driving the hook sees the state as it is now. */
     get bar() {
       return editingBar();
-    },
-    /** Whether Escape leaves an edit now, so that it stops no turn (pageTakesEscape). */
-    get escapeLeaves() {
-      return escapeLeavesEdit(store.current);
     },
     /** The block of the message being edited, which the transcript marks. */
     editing: state.editing?.id,

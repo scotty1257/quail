@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import { type Conversations, emptyConversation } from '../web/src/store';
 import { Conversation } from '../web/src/views/Conversation';
@@ -10,7 +10,7 @@ import { Conversation } from '../web/src/views/Conversation';
  * that keeps its props, and the hook a stand-in whose pieces the test can recognise.
  */
 const seen = vi.hoisted(() => ({ composer: {} as Record<string, unknown>, revisions: {} as Record<string, unknown> }));
-const hook = vi.hoisted(() => ({ onDockKeyDown: () => {}, escapeLeaves: true }));
+const hook = vi.hoisted(() => ({ onDockKeyDown: () => {}, editing: 'u1' as string | undefined }));
 vi.mock('../web/src/views/Composer', () => ({
   Composer: (props: Record<string, unknown>) => {
     seen.composer = props;
@@ -24,8 +24,7 @@ vi.mock('../web/src/views/Revise', () => ({
       actionsFor: () => [],
       onDockKeyDown: hook.onDockKeyDown,
       bar: null,
-      editing: 'u1',
-      escapeLeaves: hook.escapeLeaves,
+      editing: hook.editing,
     };
   },
 }));
@@ -47,14 +46,17 @@ describe('the conversation page and its revisions', () => {
   });
 
   it.each([
-    ['is the edit’s while it is open', true],
-    ['is Stop’s once the edit is on its way', false],
-  ])('Escape %s', (_whose, escapeLeaves) => {
-    hook.escapeLeaves = escapeLeaves;
+    ['is the edit’s while it is open', 'u1'],
+    ['is Stop’s once the edit is on its way', undefined],
+  ])('Escape %s', (_whose, editing) => {
+    hook.editing = editing;
+    onTestFinished(() => {
+      hook.editing = 'u1';
+    });
     const state = emptyConversation();
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
-    expect(seen.composer.escapeTaken).toBe(escapeLeaves);
+    expect(seen.composer.escapeTaken).toBe(editing !== undefined);
   });
 
   it('marks the message being edited in the transcript', () => {

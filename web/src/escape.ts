@@ -31,7 +31,7 @@ type KeyTarget = {
 export interface PageUses {
   /** Quail is reading an answer aloud, in Talk or outside it: the key makes it quiet. */
   speaking: boolean;
-  /** A message is being edited and not on its way yet: the key leaves the edit. */
+  /** A message is being edited: the key leaves the edit. */
   editing: boolean;
   /** A command asks something: the key cancels it. */
   prompt: boolean;

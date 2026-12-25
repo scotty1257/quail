@@ -5,7 +5,6 @@ import {
   deleteQuestion,
   EDIT_NO_COMMAND,
   EDIT_NO_IMAGES,
-  editEndsOn,
   editingLine,
   editRefusal,
   REVISE_PENDING,
@@ -177,13 +176,6 @@ describe('an edit in the composer', () => {
     expect(said(0)).not.toContain('attached');
     expect(said(1)).toBe(`${said(0)} Its image stays attached.`);
     expect(said(3)).toBe(`${said(0)} Its images stay attached.`);
-  });
-
-  it('ends when the owner clears the box, but not when sending cleared it', () => {
-    expect(editEndsOn('', false)).toBe(true);
-    expect(editEndsOn('  \n', false)).toBe(true);
-    expect(editEndsOn('', true)).toBe(false);
-    expect(editEndsOn('Fix it', false)).toBe(false);
   });
 
   it('asks before a delete, counting what goes with the message as /delete does', () => {

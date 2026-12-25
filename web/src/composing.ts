@@ -13,6 +13,7 @@ import { type Connection, mayHaveArrived, untilAnswered } from './connection';
 import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
 import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from './fitpictures';
 import { shrinkPicture } from './picturecanvas';
+import { DOUBLE_PRESS_MS } from './questionfocus';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
 import {
@@ -210,11 +211,11 @@ export interface ComposerController {
   /**
    * Shows `held` in the box, unsent: its text in place of the box's or after it (`append`), its images after the
    * box's or in their place (`replace`), with the failed sends `returned` says are at its head. A suggestion's … is
-   * selected.
+   * selected. The box takes the focus, unless what fills it is no doing of the owner's (`quiet`).
    */
   fill: (
     held: { text: string; images: string[]; suggested?: boolean; returned?: Unsent['returned'] },
-    o?: { replace?: boolean; append?: boolean },
+    o?: { replace?: boolean; append?: boolean; quiet?: boolean },
   ) => void;
   /** Dictated words that came once the box had gone: they follow the draft, wherever that is kept now. */
   hear: (words: string) => void;
@@ -223,6 +224,7 @@ export interface ComposerController {
   /**
    * Sends through `send` in place of the page's target, or stops when undefined: Edit's send while it is open. What
    * comes late to the draft meanwhile goes to `aside`, which holds the draft: put in the edit, it would go with it.
+   * A `send` that fails says why, and puts what it was given back itself.
    */
   divert: (send?: SendTo, aside?: (late: Late) => void) => void;
   /** A menu row goes in the box and the menu closes; the view puts the caret where the row says. */
@@ -420,6 +422,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    * showed them there, Infinity until then.
    */
   const editPicks = new Set<EditPick>();
+  /** When an edit that was sent last gave the box back to the draft, until the owner has changed it (draftUnseen). */
+  let draftBack = Number.NEGATIVE_INFINITY;
   /** What onDraftChange last heard, so it hears each change once. */
   let told: Unsent = { text: EMPTY.text, attached: EMPTY.attached };
   /**
@@ -603,7 +607,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     let reply: Record<string, unknown>;
     try {
       if (to) {
-        await to(line, images);
+        const going = to(line, images);
+        if (editing && !diverted) draftBack = Date.now();
+        await going;
         return taken?.();
       }
       if (!sessionId) throw new Error('There is no conversation to send this to. Start one from New.');
@@ -613,10 +619,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     } catch (e) {
       remembered?.failed();
       const back = { text: line, attached: made(images, 0) };
-      // An edit whose page has gone is not a draft: sent from the box, it would be a new message. When the conversation
-      // is gone too, that is all it can be.
+      // Edit puts its words back itself, and once its page has gone they are no draft: sent from the box, they would be
+      // a new message. When the conversation is gone too, that is all they can be.
       if (!editing || deps.unsent?.moved(sessionId)) join({ ...back, place });
-      else if (!disposed) joinBox(back);
       complain(e, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
       return;
     }
@@ -746,6 +751,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     return unseen;
   }
 
+  /**
+   * Whether an Enter is the second press of the one that sent an edit: the box holds the draft again by then, which the
+   * owner did not mean to send.
+   */
+  const draftUnseen = () => Date.now() - draftBack < DOUBLE_PRESS_MS;
+
   /** The owner has changed the pictures in the box, so they have seen the ones there. */
   function sawPictures() {
     for (const pick of editPicks) if (pick.at !== Infinity) editPicks.delete(pick);
@@ -848,7 +859,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
   function fill(
     held: { text: string; images: string[]; suggested?: boolean; returned?: Unsent['returned'] },
-    o: { replace?: boolean; append?: boolean } = {},
+    o: { replace?: boolean; append?: boolean; quiet?: boolean } = {},
   ) {
     if (ctx.held) return;
     stopSending();
@@ -860,18 +871,19 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       ...(o.replace ? { returned: held.returned } : {}),
       ...(held.suggested ? { suggestion: { text: held.text, append: o.append } } : {}),
     });
-    view?.focus();
+    if (!o.quiet) view?.focus();
   }
 
   return {
     type(text, caret) {
       if (ctx.held) return;
+      draftBack = Number.NEGATIVE_INFINITY;
       setText(text, {}, caret ?? text.length);
     },
 
     async submit() {
       // A blank box has nothing to wait with: words typed later would go without an Enter of their own.
-      if (snap.waiting || ctx.held || !snap.text.trim()) return;
+      if (snap.waiting || ctx.held || !snap.text.trim() || draftUnseen()) return;
       if (saidHere()) return;
       if (refusedUnseen() || editPictureUnseen()) return;
       const waits = (arriving().size > 0 && !keepsImages()) || !fitsMessage();
