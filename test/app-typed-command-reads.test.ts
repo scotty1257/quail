@@ -1,6 +1,8 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { EgressGuard } from '../src/agent/egress';
+import { loadSessionById } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 import { fullscreenApp, until } from './fullscreen-app';
 import { realTempDir, tempDir } from './helpers';
@@ -33,6 +35,14 @@ it('counts an environment file that the command printed and then moved away', { 
     await until(() => a.has('added to context'), 'the command to run');
     expect(existsSync(join(project, '.env'))).toBe(false);
     expect(a.session.egress.taint).toMatch(/reads \.env \(an environment file\)/);
+    // The output isn't judged again: what was saved with the conversation says it, whatever is left of its messages.
+    const saved = loadSessionById(a.session.id);
+    expect(saved?.egress).toMatch(/reads \.env/);
+    for (const messages of [saved?.messages ?? [], []]) {
+      const reopened = new EgressGuard();
+      reopened.resume(messages, { cwd: project, tools: [], saved: saved?.egress });
+      expect(reopened.taint).toMatch(/reads \.env/);
+    }
   } finally {
     a.stop();
   }

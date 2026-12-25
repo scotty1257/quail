@@ -82,6 +82,35 @@ it('does not ask the folder again while it has not answered, and looks in the ot
   await vi.waitFor(async () => expect((await envValues(project)).isComplete).toBe(true));
 });
 
+it('looks in the project folder itself also when two others never answer', async () => {
+  const other = join(project, 'other');
+  mkdirSync(other);
+  let free = () => {};
+  hanging.folders.set(other, new Promise((resolve) => (free = resolve)));
+  try {
+    await envValues(project);
+    await envValues(project);
+    const look = await envValues(project);
+    expect([...look.values.keys()]).toEqual(['.env']);
+    expect(look.isComplete).toBe(false);
+  } finally {
+    free();
+  }
+});
+
+it('asks the folder once for several commands at the same time', async () => {
+  const looks = await Promise.all([1, 2, 3, 4].map(() => envValues(project)));
+  expect(asksForDrive()).toBe(1);
+  for (const { values } of looks) expect([...values.keys()]).toContain('.env');
+});
+
+it('says so when a project has more folders than it looks in', async () => {
+  letGo();
+  await vi.waitFor(async () => expect((await envValues(project)).isComplete).toBe(true));
+  for (let i = 0; i < 200; i++) mkdirSync(join(project, `d${i}`));
+  expect((await envValues(project)).isComplete).toBe(false);
+});
+
 it('keeps what the words of the command say when the look was not finished', async () => {
   const args = { command: 'cat src/.env; rm src/.env' };
   const before = await lookBefore('run_command', args, { cwd: project });
@@ -91,7 +120,7 @@ it('keeps what the words of the command say when the look was not finished', asy
   expect(await printedTaint('run_command', 'a.ts', project, undefined, other)).toBeUndefined();
 });
 
-it('runs a command of the model', async () => {
+async function session() {
   const { createSession } = await import('../src/modes');
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -101,7 +130,43 @@ it('runs a command of the model', async () => {
     autoApprove: true,
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small', agent: 'small' },
   };
-  const s = createSession({ config, mode: 'code', cwd: project, model: 'small' });
+  return createSession({ config, mode: 'code', cwd: project, model: 'small' });
+}
+
+const calls = (name: string, args: Record<string, unknown>) => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
+
+it.each([
+  ['the model', [calls('run_command', { command: 'echo ran > out.txt' })]],
+  [
+    'a subagent',
+    [
+      calls('task', { task: 'Run the command.', agent: 'general' }),
+      calls('run_command', { command: 'echo ran > out.txt' }),
+    ],
+  ],
+])('does not run a command of %s that is stopped during the look', async (_, script) => {
+  const s = await session();
+  fake.script = [...script, { content: 'done' }];
+  const stop = new AbortController();
+  const turn = (async () => {
+    for await (const _event of s.run('go', { signal: stop.signal, approve: async () => 'yes' })) {
+    }
+  })();
+  await vi.waitFor(() => expect(asksForDrive()).toBe(1), 10_000);
+  stop.abort();
+  stop.abort();
+  await turn;
+  expect(existsSync(join(project, 'out.txt'))).toBe(false);
+  const { messages } = s.conversation.view;
+  const asked = messages.flatMap((m) => m.tool_calls ?? []);
+  expect(asked).toHaveLength(1);
+  expect(messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+});
+
+it('runs a command of the model', async () => {
+  const s = await session();
   const command = 'f=API; grep -h "$f" .e""nv; echo ran > out.txt';
   fake.script = [{ tool_calls: [{ function: { name: 'run_command', arguments: { command } } }] }, { content: 'done' }];
   for await (const _ of s.run('go', { signal: new AbortController().signal, approve: async () => 'yes' })) {

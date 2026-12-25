@@ -68,7 +68,7 @@ export async function readSmallText(path: string, max = MAX_PROJECT_FILE): Promi
   } catch {
     return;
   } finally {
-    await file?.close();
+    await file?.close().catch(() => {});
   }
 }
 

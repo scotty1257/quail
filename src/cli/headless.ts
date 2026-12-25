@@ -10,6 +10,7 @@ import { shutdown, signalExitCode } from '../shutdown';
 import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
+import { isLookStuck } from '../tools/envvalues';
 import type { ToolResult } from '../tools/registry';
 import { displayText } from '../util/text';
 import { lookForReader, onClosedPipe } from './closedpipe';
@@ -42,6 +43,8 @@ export async function runHeadless(session: Session, message: Draft, format: Outp
     return await headless(session, message, format);
   } finally {
     shutdown.run();
+    // A read that never answers would keep the finished run waiting for good.
+    if (isLookStuck()) process.stdout.write('', () => process.exit());
   }
 }
 

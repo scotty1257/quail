@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { within } from '../pathutil';
 import { readSmallText } from '../util/smallfile';
+import { endIfStuck } from '../util/stuckexit';
 import { isEnvExample, isEnvFile } from './sensitive';
 
 /** A text that shows that an environment file was read, and the words in it, by which most are ruled out at once. */
@@ -25,7 +26,7 @@ export type EnvValues = Map<string, Shown[]>;
 /** What one look at a project found. */
 export interface EnvLook {
   values: EnvValues;
-  /** Every folder and file it went to has answered; without this, there may be environment files it doesn't know. */
+  /** It went to every folder and each one answered, as did each file; else there may be ones it doesn't know. */
   isComplete: boolean;
 }
 
@@ -37,7 +38,10 @@ const MAX_FOLDERS = 200;
 /** How long a look takes at most, in ms: the command waits for it, and a disk can be slow. */
 const MAX_LOOK_MS = 500;
 
-/** The most reads left waiting for an answer: each holds one of the four threads that all file work shares. */
+/**
+ * The most reads left waiting for an answer: each holds one of the four threads that all file work shares. The project
+ * folder itself and its own files may take one more, so that two drives that are gone don't end every look for good.
+ */
 const MAX_UNANSWERED = 2;
 
 /** `NAME=value`, also with `export` before it or commented out; what doesn't match is a comment or part of a long value. */
@@ -168,9 +172,20 @@ function showing(line: string): Shown[] {
 /** Folders and files that didn't answer in time and still haven't: none is asked again until it does. */
 const unanswered = new Set<string>();
 
+/** How many reads are under way, also those that a look has given up on. */
+let reading = 0;
+
+/** Whether a read still waits for an answer, which keeps quail from exiting by itself. */
+export const isLookStuck = () => reading > 0;
+
+/** Whether quail's exit is seen to (endIfStuck). */
+let isExitGuarded = false;
+
 /** What `read` gives for `path`, or undefined when that takes longer than `ms` or an earlier read of it still waits. */
-async function answerIn<T>(ms: number, path: string, read: () => Promise<T>): Promise<T | undefined> {
-  if (ms <= 0 || unanswered.has(path) || unanswered.size >= MAX_UNANSWERED) return;
+async function answerIn<T>(ms: number, path: string, most: number, read: () => Promise<T>): Promise<T | undefined> {
+  if (ms <= 0 || unanswered.has(path) || unanswered.size >= most) return;
+  if (!isExitGuarded) process.once('exit', () => isLookStuck() && endIfStuck());
+  isExitGuarded = true;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => {
@@ -179,7 +194,12 @@ async function answerIn<T>(ms: number, path: string, read: () => Promise<T>): Pr
     }, ms);
   });
   try {
-    return await Promise.race([read().finally(() => unanswered.delete(path)), late]);
+    reading++;
+    const answer = read().finally(() => {
+      reading--;
+      unanswered.delete(path);
+    });
+    return await Promise.race([answer, late]);
   } finally {
     clearTimeout(timer);
   }
@@ -197,14 +217,24 @@ const linesOf = async (path: string) => ((await readSmallText(path)) ?? '').spli
  * delete or change the file it reads, so callers take this before it runs as well as after.
  *
  * It reads one thing at a time without blocking, and leaves what doesn't answer in time, such as a network drive that
- * is gone: the look then isn't complete, and a caller goes by what the command's words say as well.
+ * is gone: the look then isn't complete, and a caller goes by what the command's words say as well. Looks take turns,
+ * so that several at once (subagents) don't each leave a thread waiting for the same drive.
  */
-export async function envValues(project: string): Promise<EnvLook> {
+export function envValues(project: string): Promise<EnvLook> {
+  const look = lastLook.then(() => lookAt(project));
+  lastLook = look.catch(() => {});
+  return look;
+}
+
+let lastLook: Promise<unknown> = Promise.resolve();
+
+async function lookAt(project: string): Promise<EnvLook> {
   const values: EnvValues = new Map();
   let isComplete = true;
   const until = performance.now() + MAX_LOOK_MS;
+  let most = MAX_UNANSWERED + 1;
   const ask = async <T>(path: string, read: (path: string) => Promise<T>): Promise<T | undefined> => {
-    const answer = await answerIn(until - performance.now(), path, () => read(path));
+    const answer = await answerIn(until - performance.now(), path, most, () => read(path));
     if (answer === undefined) isComplete = false;
     return answer;
   };
@@ -225,8 +255,9 @@ export async function envValues(project: string): Promise<EnvLook> {
     for (const e of holdsHome ? [] : inside)
       if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
         folders.push(join(folders[i], e.name));
+    most = MAX_UNANSWERED; // the project folder and its own files are done
   }
-  return { values, isComplete };
+  return { values, isComplete: isComplete && folders.length <= MAX_FOLDERS };
 }
 
 /** Why `output` counts as reading an environment file, as the egress guard's phrase: a secret line or value is in it. */
