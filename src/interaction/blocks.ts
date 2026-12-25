@@ -8,6 +8,9 @@ import type { MapDisplay } from './map';
 import type { Question } from './question';
 import type { WeatherDisplay } from './weather';
 
+/** For the page, which imports nothing from the agent. */
+export type { NoticeTone };
+
 /**
  * One row of the transcript, as both the terminal and the Mac app draw it. Plain data, so a client can render it
  * with any toolkit. `id` is `${turnId}:${seq}` for the frame that created the block, which keeps it stable as the

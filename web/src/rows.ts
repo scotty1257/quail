@@ -1,5 +1,4 @@
-import type { NoticeTone } from '../../src/agent/events';
-import type { Block } from '../../src/interaction/blocks';
+import type { Block, NoticeTone } from '../../src/interaction/blocks';
 import { type CardDisplay, cardPlacement, type MergedCard } from '../../src/interaction/card';
 import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
 import type { FinanceDisplay } from '../../src/interaction/finance';

@@ -418,12 +418,12 @@ describe('write_file over a file that is there', () => {
     expect((await turn(lines(1, 3), seen)).asked).toEqual(['write_file']);
     const changed = await turn(lines(1, 3), seen, {
       approve: (cwd) => {
-        writeFileSync(join(cwd, 'data.txt'), 'changed while you were asked\n');
+        writeFileSync(join(cwd, 'data.txt'), 'my own words\n');
         return 'yes';
       },
     });
-    expect(changed.after).toBe('changed while you were asked\n');
-    expect(changed.answers.join('\n')).not.toContain('changed while');
+    expect(changed.after).toBe('my own words\n');
+    expect(changed.answers.join('\n')).not.toContain('my own words');
   });
 });
 

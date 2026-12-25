@@ -133,7 +133,11 @@ describe('/resume on a conversation whose saved messages are damaged', () => {
       replaceSession: vi.fn(),
       resetTranscript: vi.fn(async () => {}),
     };
-    const host = { session: () => ({ id: 'current', mode: 'chat' }), ...calls } as unknown as CommandHost;
+    const host = {
+      session: () => ({ id: 'current', mode: 'chat' }),
+      busy: () => false,
+      ...calls,
+    } as unknown as CommandHost;
     return { host, ...calls };
   }
 
