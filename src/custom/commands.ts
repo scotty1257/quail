@@ -150,6 +150,9 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
   const shell = [...c.body.matchAll(PLACEHOLDER)].map((m) => m[1]).filter((s) => s !== undefined);
   const trusted = (!shell.length && !c.model) || commandTrusted(c, cwd);
   const words = args.split(/\s+/).filter(Boolean);
+  // Judged before they run and after: a part may delete the file it read, or make it.
+  const reads = () => shell.map((part) => shellPartRead(part, args, words, cwd)).find(Boolean);
+  const before = trusted ? reads() : undefined;
   let text = '';
   let at = 0;
   let usesArgs = false; // when the template doesn't place its arguments, they go at the end
@@ -161,15 +164,13 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
     text += await placeholderValue(m, args, words, cwd, trusted);
   }
   text += c.body.slice(at);
+  const read = before ?? (trusted ? reads() : undefined);
   if (args && !usesArgs) text += `\n\n${args}`;
   const pins = pinsOf(c, trusted);
   const notices = [
     ...(c.badThink === undefined ? [] : [ignoredThink(c.badThink, c.file ? tildify(c.file) : `${c.name}'s file`)]),
     ...(trusted ? [] : [leftOutNotice(c, shell, cwd)]),
   ];
-  const read = trusted
-    ? shell.map((part) => commandReadTaint(withArguments(part, args, words), cwd)).find(Boolean)
-    : undefined;
   return { text, pins, ...(notices.length ? { notice: notices.join(' ') } : {}), ...(read ? { read } : {}) };
 }
 
@@ -235,14 +236,52 @@ function leftOutNotice(c: CustomCommand, shell: string[], cwd: string): string {
 /** A shell part that reads the arguments: `$ARGUMENTS`, `${ARGUMENTS}`, `$1`…`$9` or `${1}`…`${9}`. */
 const SHELL_ARGS = /\$\{?(ARGUMENTS\b|[1-9])/;
 
+/** What a shell would read as syntax in an argument; in a variable's value it is only text. */
+const SYNTAX = /['"`\\$;&|<>(){}#\r\n]/g;
+/** An argument as a shell part names it: `$1`, `${1}`, or with an operator, as in `${1:-a.txt}` (group 3). */
+const SHELL_ARG = /\$(?:([1-9])(?!\d)|ARGUMENTS\b|\{(ARGUMENTS\b|[1-9](?!\d))([^{}]*)\})/g;
+/** A value the shell cuts or changes (`${1%.bak}`, `${f/x/y}`, `${1:2}`, `${!1}`); `${@:2}` only leaves words out. */
+const CHANGED = /\$\{(?:!|\w+(?:[%#/^,@]|:(?![-=+?]))|[@*][%#/^,@])/;
+/** Another variable than an argument's, right beside more text: `.$f`, `$dir/$1`. */
+const JOINED = /[\w.~/-]\$(?:[A-Za-z_@*]|\{)|\$(?:[A-Za-z_]\w*|[@*]|\{[^{}]*\})[\w.~/$-]/;
+/** What runs text as a command: `eval`, `| sh`, `bash -c`. */
+const RUNS_TEXT = /\b(?:eval|source|(?:ba|z|da|k)?sh)\b|\s-\w*c\b/;
+
+const UNCLEAR_READ = "ran a command that puts a file's name together, so quail can't tell what it read";
+
 /**
- * A shell part with the arguments in place, to judge what it reads (`cat $1` reads whatever was typed). For that only:
- * the shell gets them as variables. It never reads their quotes and operators as syntax, so those are left out here.
+ * What a shell part reads that the egress guard counts, with the arguments as typed (`cat $1` reads whatever they
+ * name). Where quail can't tell which argument goes where (`$@`, `shift`, a variable of the part's own, a value with
+ * quotes in it), every argument counts as a file the part reads, and for `eval` or `sh -c` as a command too. Where the
+ * shell makes a name out of an argument (CHANGED, JOINED) it can be any file, so that counts as it is.
  */
-const withArguments = (part: string, args: string, words: string[]): string =>
-  part.replace(/\$(\{?)(ARGUMENTS\b|[1-9])\}?/g, (_, _brace, name: string) =>
-    (name === 'ARGUMENTS' ? args : (words[Number(name) - 1] ?? '')).replace(/['"`\\$;&|<>(){}#\r\n]/g, ' '),
+function shellPartRead(part: string, args: string, words: string[], cwd: string): string | undefined {
+  const value = (digit?: string) => (digit ? (words[Number(digit) - 1] ?? '') : args).replace(SYNTAX, ' ');
+  const filled = part.replace(SHELL_ARG, (_, digit?: string, braced?: string) =>
+    value(digit ?? (braced === 'ARGUMENTS' ? undefined : braced)),
   );
+  const lines = [filled, withDefaults(part)];
+  const rest = part.replace(SHELL_ARG, (_, _digit, _braced, operator?: string) => (operator ? '$' : ''));
+  const unclear = /\$(?!\()|\b(?:shift|set|eval|ARGUMENTS)\b/.test(rest) || args.search(SYNTAX) >= 0;
+  if (unclear) lines.push(`cat ${[...words, args].map(quoted).join(' ')}`);
+  if (RUNS_TEXT.test(part)) lines.push(args);
+  const read = lines.map((line) => commandReadTaint(line, cwd)).find(Boolean);
+  if (read || !words.length) return read;
+  // An argument's own place is filled in above, so only what stands beside another variable is unknown.
+  const others = part.replace(SHELL_ARG, (whole, _digit, _braced, operator?: string) => (operator ? whole : 'x'));
+  return CHANGED.test(part) || JOINED.test(others) ? UNCLEAR_READ : undefined;
+}
+
+/** A shell part with every default in the place of its argument: `${1:-a.txt}` as `a.txt`, one in another included. */
+function withDefaults(part: string): string {
+  const once = part.replace(SHELL_ARG, (whole, _digit, _braced, operator?: string) =>
+    operator ? operator.replace(/^:?[-=+?]/, '') : whole,
+  );
+  return once === part ? part : withDefaults(once);
+}
+
+/** `s` as one word of a shell command line. */
+const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 const run = promisify(execFile);
 
