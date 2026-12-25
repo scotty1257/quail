@@ -710,7 +710,7 @@ describe('settings', () => {
     const r = await call('config.set', { key: 'voice.name', value: ' Samantha ' });
     expect(r.ok === false && r.error).toEqual({
       code: 'invalid',
-      message: expect.stringMatching(/^"Samantha" is not a Kokoro voice: use one of af_alloy, /),
+      message: expect.stringMatching(/^"Samantha" is not a Caramel-2 voice: use one of caramel-2-female, /),
     });
     await result('config.set', { key: 'voice.engine', value: 'say' });
     await result('config.set', { key: 'voice.name', value: 'Samantha' });
@@ -719,10 +719,10 @@ describe('settings', () => {
 
   it('config.set says which saved voice a new speech engine cannot use, and nothing when it can', async () => {
     writeFileSync(configPath(), '[voice]\nengine = "say"\nname = "Samantha"\n');
-    expect(await result('config.set', { key: 'voice.engine', value: 'kokoro' })).toEqual({
+    expect(await result('config.set', { key: 'voice.engine', value: 'caramel' })).toEqual({
       saved: true,
       applies: 'restart',
-      note: 'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".',
+      note: 'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
     });
     expect(await result('config.set', { key: 'voice.engine', value: 'say' })).toEqual({
       saved: true,
@@ -735,14 +735,17 @@ describe('settings', () => {
       const { fields } = (await result('config.fields', {})) as { fields: { key: string; note?: string }[] };
       return fields.flatMap((f) => (f.note ? [[f.key, f.note]] : []));
     };
-    writeFileSync(configPath(), '[voice]\nengine = "kokoro"\nname = "Samantha"\n');
+    writeFileSync(configPath(), '[voice]\nengine = "caramel"\nname = "Samantha"\n');
     expect(await notes()).toEqual([
-      ['voice.engine', 'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".'],
+      [
+        'voice.engine',
+        'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
+      ],
     ]);
     writeFileSync(configPath(), '[voice]\nengine = "say"\nname = "Samantha"\n');
     expect(await notes()).toEqual([]);
     // Wrong whatever the engine is, so the engine is not what puts it out of use.
-    writeFileSync(configPath(), 'maxSteps = "many"\n[voice]\nengine = "kokoro"\n');
+    writeFileSync(configPath(), 'maxSteps = "many"\n[voice]\nengine = "caramel"\n');
     expect(await notes()).toEqual([]);
   });
 

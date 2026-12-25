@@ -134,7 +134,7 @@ function scriptApprovalTurn(cwd: string): void {
 }
 
 describe('the session hub', () => {
-  it('refuses the voice methods when this machine has no whisper model or Kokoro voice (protocol 1.5)', async () => {
+  it('refuses the voice methods when this machine has no whisper model or Caramel-2 voice (protocol 1.5)', async () => {
     const r = await client().call('voice.transcribe.start', {});
     expect(r.ok === false && r.error.code).toBe('unavailable');
   });

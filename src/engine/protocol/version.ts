@@ -62,9 +62,9 @@ export const DELETED_KEPT_MS = 60_000;
 /**
  * The voice methods' limits (1.5), shared by the engine's schemas and the browser client, which cuts what it sends to
  * fit: an append's base64 is at most 512 KiB characters, a clip at most 60 s of 16 kHz audio, and a piece of text to
- * speak at most 200 characters. Kokoro says about 18 characters a second, and a frame holds about 16 s of its 24 kHz
- * WAV in base64, so 200 characters (about 11 s) fit at normal speed. Slower speech can still overflow; the engine
- * then refuses it as tooLarge and the client asks again in halves (web/src/voice/player.ts).
+ * speak at most 200 characters. Caramel-2 says about 18 characters a second, and a frame holds about 8 s of its 48 kHz
+ * WAV in base64, so 200 characters (about 11 s) can overflow; the engine then refuses it as tooLarge and the client
+ * asks again in halves (web/src/voice/player.ts).
  */
 export const VOICE_LIMITS = {
   chunkChars: 512 * 1024,

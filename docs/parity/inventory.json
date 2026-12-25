@@ -1017,6 +1017,20 @@
     }
   },
   {
+    "id": "config:voice.bestOf",
+    "kind": "config",
+    "label": "voice.bestOf",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:voice.engine",
     "kind": "config",
     "label": "voice.engine",
@@ -1083,9 +1097,9 @@
     }
   },
   {
-    "id": "config:voice.threads",
+    "id": "config:voice.tone",
     "kind": "config",
-    "label": "voice.threads",
+    "label": "voice.tone",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

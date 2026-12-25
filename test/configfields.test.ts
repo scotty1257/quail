@@ -166,18 +166,16 @@ describe('saveField', () => {
   it('refuses a voice or a rate the speech engine would not use at the next start, and says what it takes', () => {
     const name = saveVoice('', 'voice.name', 'Samantha');
     expect(name).toMatch(
-      /^"Samantha" is not a Kokoro voice: use one of af_alloy, .*engine = "say" for a macOS voice\.$/,
-    );
-    expect(saveVoice('', 'voice.rate', 180)).toBe(
-      '180 is not a speaking speed: with engine = "kokoro", rate is a speed from 0.5 to 2 (1 is normal).',
+      /^"Samantha" is not a Caramel-2 voice: use one of caramel-2-female, .*engine = "say" for a macOS voice\.$/,
     );
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 7)).toMatch(/^7 is too slow: .*words per minute/);
   });
   it('takes the ones it would use, going by the engine that is saved, not the one that runs', () => {
-    expect(saveVoice('', 'voice.name', 'bf_emma')).toBe('saved');
+    expect(saveVoice('', 'voice.name', 'caramel-2-male')).toBe('saved');
     expect(saveVoice('', 'voice.name', '')).toBe('saved');
-    expect(saveVoice('', 'voice.rate', 1.5)).toBe('saved');
-    // The engine was changed in the settings a moment ago; this quail still speaks with kokoro.
+    // Caramel-2 has no rate, so one meant for say can wait in the file.
+    expect(saveVoice('', 'voice.rate', 180)).toBe('saved');
+    // The engine was changed in the settings a moment ago; this quail still speaks with caramel.
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.name', 'Samantha')).toBe('saved');
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 180)).toBe('saved');
   });
@@ -189,26 +187,25 @@ describe('saveField', () => {
   });
 
   /** What saving the speech engine says about the other settings of a file holding `text`. */
-  const saveEngine = (text: string, engine: 'kokoro' | 'say') => {
+  const saveEngine = (text: string, engine: 'caramel' | 'say') => {
     const p = tempFile(text);
     const note = saveField(p, structuredClone(DEFAULTS), field('voice.engine'), engine);
     expect(readConfig(p).voice.engine).toBe(engine);
     return note;
   };
-  it('says which saved voice and rate a new speech engine cannot use, and what quail uses instead', () => {
-    expect(saveEngine('[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n', 'kokoro')).toBe(
-      "The saved speaking rate, 180, can't be used with kokoro: quail will use 1. " +
-        'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".',
+  it('says which saved voice or rate a new speech engine cannot use, and what quail uses instead', () => {
+    expect(saveEngine('[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n', 'caramel')).toBe(
+      'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
     );
     // The start says nothing of these: macOS say has no such voice or speed, and goes by the system's.
-    expect(saveEngine('[voice]\nname = "bf_emma"\nrate = 1.5\n', 'say')).toBe(
-      'The saved voice name, "bf_emma", can\'t be used with say: quail will use the system voice. ' +
+    expect(saveEngine('[voice]\nname = "caramel-2-male"\nrate = 1.5\n', 'say')).toBe(
+      'The saved voice name, "caramel-2-male", can\'t be used with say: quail will use the system voice. ' +
         "The saved speaking rate, 1.5, can't be used with say: quail will use the system rate.",
     );
   });
   it('says nothing about a voice and a rate that suit the engine, or that were wrong before', () => {
-    expect(saveEngine('[voice]\nengine = "say"\n', 'kokoro')).toBeUndefined();
-    expect(saveEngine('[voice]\nengine = "say"\nname = "bf_emma"\nrate = 1\n', 'kokoro')).toBeUndefined();
+    expect(saveEngine('[voice]\nengine = "say"\n', 'caramel')).toBeUndefined();
+    expect(saveEngine('[voice]\nengine = "say"\nname = "caramel-2-male"\nrate = 1\n', 'caramel')).toBeUndefined();
     expect(saveEngine('[voice]\nname = ""\nrate = 1\n', 'say')).toBeUndefined();
     const p = tempFile('[voice]\nname = "Samantha"\n');
     expect(saveField(p, structuredClone(DEFAULTS), field('maxSteps'), 40)).toBeUndefined();

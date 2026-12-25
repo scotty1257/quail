@@ -455,7 +455,7 @@ describe('the voice methods (1.5)', () => {
     expect(ok('voice.synthesize', { text: 'a'.repeat(200) })).toBe(true);
     expect(ok('voice.synthesize', { text: 'a'.repeat(201) })).toBe(false);
     expect(ok('voice.synthesize', { text: '  ' })).toBe(false);
-    expect(ok('voice.synthesize', { text: 'Hi.', voice: 'af_heart' })).toBe(false);
+    expect(ok('voice.synthesize', { text: 'Hi.', voice: 'caramel-2-female' })).toBe(false);
   });
 
   it('lets a message say it was spoken, as a boolean', () => {

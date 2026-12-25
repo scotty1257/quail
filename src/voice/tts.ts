@@ -1,66 +1,43 @@
+import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
 import { voiceDir } from '../paths';
 import { speakable } from './speakable';
 
 /**
- * Voice output: the Kokoro-82M voice (int8, from sherpa-onnx's `kokoro-int8-multi-lang-v1_0` package), made on this
- * machine through `sherpa-onnx-node`. Measured on the 48 GB Mac: the model loads in about 0.45 s and makes speech at
- * about half real time with 4 threads. The text helpers are pure so the tests never load the model; the native
- * module is required only when speech is first made.
+ * Voice output: the Caramel-2 voice (naklecha/caramel-2, a 1.1B-parameter MLX model), made on this machine through a
+ * persistent Python subprocess (src/voice/quail_tts.py) that keeps the model loaded and streams 48 kHz audio back.
+ * The model loads in a few seconds and makes speech about as fast as it plays, so quail keeps it warm and makes the
+ * next chunk while the current one plays. The text helpers are pure so the tests never load the model; the Python
+ * helper is spawned only when speech is first made.
  *
- * sherpa-onnx-node is pinned to 1.x on purpose: 2.x dropped espeak-ng and reads English through the lexicon alone,
- * which lacks regular plurals and past tenses ("gets", "wanted"), digits and acronyms, and silently skips each one
- * (about 6% of the words in quail's README). 1.x hands those words to espeak-ng (the package's espeak-ng-data).
+ * Caramel-2 is bad at long replies (they cause most of its mistakes), so quail's chunking matters: each chunk is one
+ * short sentence or clause.
  */
 
 type VoiceConfig = Config['voice'];
 
-export const KOKORO_PACKAGE = 'kokoro-int8-multi-lang-v1_0';
-export const KOKORO_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${KOKORO_PACKAGE}.tar.bz2`;
+export const CARAMEL_PACKAGE = 'caramel-2';
+export const CARAMEL_URL = 'https://github.com/naklecha/caramel-2';
 
-/** Where the Kokoro model is looked for when `[voice] ttsModel` is empty (read when called, like every quail path). */
-export const defaultTtsModel = () => join(voiceDir(), KOKORO_PACKAGE);
+/** Where the Caramel-2 repo is looked for when `[voice] ttsModel` is empty (read when called, like every quail path). */
+export const defaultTtsModel = () => join(voiceDir(), CARAMEL_PACKAGE);
 
-/**
- * The English voices of Kokoro v1.0, in speaker-id order (the model's `speaker_names` metadata; ids 28–53 are other
- * languages, which need lexicons quail doesn't use). a = American, b = British; f = female, m = male.
- */
-export const KOKORO_VOICES: readonly string[] = [
-  'af_alloy',
-  'af_aoede',
-  'af_bella',
-  'af_heart',
-  'af_jessica',
-  'af_kore',
-  'af_nicole',
-  'af_nova',
-  'af_river',
-  'af_sarah',
-  'af_sky',
-  'am_adam',
-  'am_echo',
-  'am_eric',
-  'am_fenrir',
-  'am_liam',
-  'am_michael',
-  'am_onyx',
-  'am_puck',
-  'am_santa',
-  'bf_alice',
-  'bf_emma',
-  'bf_isabella',
-  'bf_lily',
-  'bm_daniel',
-  'bm_fable',
-  'bm_george',
-  'bm_lewis',
-];
+/** The two English voices of Caramel-2, in one model. */
+export const CARAMEL_VOICES: readonly string[] = ['caramel-2-female', 'caramel-2-male'];
 
-export const DEFAULT_KOKORO_VOICE = 'af_heart';
+export const DEFAULT_CARAMEL_VOICE = 'caramel-2-female';
+
+/** The delivery tones Caramel-2 takes. */
+export const CARAMEL_TONES: readonly string[] = ['normal', 'thinking', 'happy', 'excited', 'serious', 'shout'];
+
+export const DEFAULT_CARAMEL_TONE = 'normal';
+
+/** How many takes Caramel-2 makes and keeps the cleanest of (1 is one take, about twice as fast). */
+export const DEFAULT_BEST_OF = 1;
 
 /**
  * The longest chunk `speechChunks` gives: one chunk's WAV must fit a protocol frame, so it matches the protocol's
@@ -70,18 +47,16 @@ export const MAX_CHUNK = 200;
 
 /** Everything needed to make speech. */
 export interface SpeechPlan {
-  /** The model folder. */
+  /** The Caramel-2 repo root (the folder holding caramel.py and weights/). */
   model: string;
-  /** The lexicon for the voice's accent: lexicon-us-en.txt or lexicon-gb-en.txt. */
-  lexicon: string;
-  /** espeak-ng's voice for the words the lexicon lacks: en-us, or en for British (there is no voice named en-gb). */
-  lang: 'en-us' | 'en';
+  /** The interpreter to run the helper: the repo's venv python when it exists, else python3. */
+  python: string;
+  /** caramel-2-female or caramel-2-male. */
   voice: string;
-  /** The voice's speaker id in voices.bin. */
-  sid: number;
-  /** 1 is normal. */
-  speed: number;
-  threads: number;
+  /** A delivery tone from CARAMEL_TONES. */
+  tone: string;
+  /** Takes to make and keep the cleanest of, 1–4. */
+  bestOf: number;
 }
 
 /** 16-bit mono PCM. */
@@ -90,56 +65,46 @@ export interface Speech {
   sampleRate: number;
 }
 
-/**
- * The accent of a voice: British voices (b*) read with the British lexicon and espeak-ng's British voice, whose file
- * is `en` ("en-gb" is only its language tag, and sherpa-onnx looks voices up by name: "Failed to set eSpeak-ng voice").
- */
-const accent = (voice: string) =>
-  voice.startsWith('b')
-    ? ({ lexicon: 'lexicon-gb-en.txt', lang: 'en' } as const)
-    : ({ lexicon: 'lexicon-us-en.txt', lang: 'en-us' } as const);
-
-/** `rate` as a Kokoro speed: 0 (the old "default") is normal speed. */
-export const kokoroSpeed = (rate: number) => (rate > 0 ? rate : 1);
-
 const expandHome = (p: string) => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p);
 
 /**
- * Find the Kokoro model and the voice. Returns the plan, or a message saying exactly how to get the model or what to
- * set (quail never downloads it itself).
+ * Find the Caramel-2 repo and the voice. Returns the plan, or a message saying exactly how to get the model or what
+ * to set (quail never downloads it itself).
  */
 export function resolveSpeech(v: VoiceConfig): { ok: true; plan: SpeechPlan } | { ok: false; message: string } {
   if (v.engine === 'say') return { ok: false, message: 'Answers are read with macOS say ([voice] engine = "say").' };
-  const voice = v.name || DEFAULT_KOKORO_VOICE;
-  const sid = KOKORO_VOICES.indexOf(voice);
-  if (sid < 0) {
+  const voice = v.name || DEFAULT_CARAMEL_VOICE;
+  if (!CARAMEL_VOICES.includes(voice)) {
     return {
       ok: false,
-      message: `[voice] name = "${voice}" is not a Kokoro voice. Use one of ${KOKORO_VOICES.join(', ')}; or set [voice] engine = "say" to use a macOS voice.`,
+      message: `[voice] name = "${voice}" is not a Caramel-2 voice. Use one of ${CARAMEL_VOICES.join(', ')}; or set [voice] engine = "say" to use a macOS voice.`,
+    };
+  }
+  const tone = v.tone || DEFAULT_CARAMEL_TONE;
+  if (!CARAMEL_TONES.includes(tone)) {
+    return {
+      ok: false,
+      message: `[voice] tone = "${tone}" is not a Caramel-2 tone. Use one of ${CARAMEL_TONES.join(', ')}.`,
     };
   }
   const model = v.ttsModel ? expandHome(v.ttsModel) : defaultTtsModel();
-  const { lexicon, lang } = accent(voice);
-  const needed = ['model.int8.onnx', 'voices.bin', 'tokens.txt', lexicon, 'espeak-ng-data'];
+  const needed = ['caramel.py', 'weights/model.safetensors'];
   const missing = needed.filter((f) => !existsSync(join(model, f)));
   if (!missing.length) {
-    const speed = kokoroSpeed(v.rate);
-    return {
-      ok: true,
-      plan: { model, lexicon: join(model, lexicon), lang, voice, sid, speed, threads: v.threads },
-    };
+    const python = existsSync(join(model, '.venv/bin/python')) ? join(model, '.venv/bin/python') : 'python3';
+    return { ok: true, plan: { model, python, voice, tone, bestOf: v.bestOf } };
   }
   if (v.ttsModel) {
     return {
       ok: false,
-      message: `[voice] ttsModel = "${v.ttsModel}" is not a Kokoro model folder: it lacks ${missing.join(', ')}. Download ${KOKORO_URL} and unpack it, then point [voice] ttsModel at the ${KOKORO_PACKAGE} folder, or clear it.`,
+      message: `[voice] ttsModel = "${v.ttsModel}" is not a Caramel-2 repo: it lacks ${missing.join(', ')}. Clone ${CARAMEL_URL} and download the model, then point [voice] ttsModel at the ${CARAMEL_PACKAGE} folder, or clear it.`,
     };
   }
   const dir = voiceDir();
-  const get = `mkdir -p "${dir}" && curl -fL ${KOKORO_URL} | tar -xj -C "${dir}"`;
+  const get = `git clone ${CARAMEL_URL} "${dir}/${CARAMEL_PACKAGE}" && cd "${dir}/${CARAMEL_PACKAGE}" && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt && .venv/bin/hf download naklecha/caramel-2 config.json tokenizer.json model.safetensors vocoder.safetensors voices.safetensors --local-dir weights`;
   const what = existsSync(model)
-    ? `The Kokoro voice in ${model} is incomplete (it lacks ${missing.join(', ')}): download it again`
-    : `The Kokoro voice is not installed: download it (about 190 MB) to ${model}`;
+    ? `The Caramel-2 voice in ${model} is incomplete (it lacks ${missing.join(', ')}): set it up again`
+    : `The Caramel-2 voice is not installed: set it up (about 2.4 GB) in ${model}`;
   return { ok: false, message: `${what} with ${get}` };
 }
 
@@ -225,7 +190,8 @@ function packClauses(sentence: string, max: number): string[] {
 /**
  * An answer as the pieces to make speech from, in order: `speakable` (no code, no markup), then one sentence each,
  * with a sentence longer than `max` split at commas and semicolons. Each line (a list item, a heading) is its own
- * sentence. Short pieces matter: the first audio can play once the first piece is made.
+ * sentence. Short pieces matter: the first audio can play once the first piece is made, and Caramel-2 is bad at long
+ * replies, so keeping chunks short also keeps its mistakes down.
  */
 export function speechChunks(markdown: string, max = MAX_CHUNK): string[] {
   const chunks = speakable(markdown)
@@ -235,13 +201,13 @@ export function speechChunks(markdown: string, max = MAX_CHUNK): string[] {
   return [...firstClause(chunks[0] ?? ''), ...chunks.slice(1)].filter(Boolean);
 }
 
-/** A first chunk longer than this is split at its first clause: Kokoro makes speech at about half real time. */
+/** A first chunk longer than this is split at its first clause: nothing plays until the first chunk is made. */
 const FIRST_CHUNK = 60;
 
 /**
  * The first chunk, split after its first comma, semicolon or colon when it is long. Nothing plays until the first
- * chunk is made, so a short one brings the first audio forward (a 4 s sentence takes 2 s to make; its first clause,
- * one). A clause of fewer than 20 characters ("Yes, ...") is kept with what follows.
+ * chunk is made, so a short one brings the first audio forward. A clause of fewer than 20 characters ("Yes, ...") is
+ * kept with what follows.
  */
 function firstClause(chunk: string): string[] {
   if (chunk.length <= FIRST_CHUNK) return [chunk];
@@ -252,9 +218,9 @@ function firstClause(chunk: string): string[] {
 // ——— Text ———
 
 /**
- * Text as Kokoro should hear it. espeak-ng reads what the lexicon lacks, and reads numbers, versions, paths and code
- * identifiers well (checked by transcribing the speech back with whisper.cpp), but it reads a minute with a leading
- * zero digit by digit: "10:05" as "ten zero five" and "9:00" as "nine zero zero". That is the one rewrite.
+ * Text as Caramel-2 should hear it. It reads numbers, versions, paths and code identifiers naturally, but reads a
+ * minute with a leading zero digit by digit: "10:05" as "ten zero five" and "9:00" as "nine zero zero". That is the
+ * one rewrite.
  */
 export function speechText(text: string): string {
   return text.replace(/(?<![\d:])(\d{1,2}):0(\d)\b(?!:)/g, (_, h, m) => (m === '0' ? `${h} o'clock` : `${h} oh ${m}`));
@@ -262,7 +228,7 @@ export function speechText(text: string): string {
 
 // ——— Audio ———
 
-/** Kokoro's float samples as 16-bit PCM, clipped to ±1. */
+/** Float samples as 16-bit PCM, clipped to ±1. */
 export function pcm16(samples: Float32Array): Int16Array {
   const out = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i++) {
@@ -294,95 +260,196 @@ export function wavBytes(pcm: Int16Array, sampleRate: number): Buffer {
 
 // ——— The engine ———
 
-/** The parts of sherpa-onnx-node's OfflineTts quail uses (1.13.8 has createAsync and generateAsync). */
-interface OfflineTts {
-  generateAsync(req: {
-    text: string;
-    sid: number;
-    speed: number;
-    enableExternalBuffer?: boolean;
-    onProgress?: () => boolean;
-  }): Promise<{ samples: Float32Array; sampleRate: number }>;
+/** The Python helper's source: beside this module in a source checkout, or copied next to the bundle as dist/quail_tts.py. */
+function helperPath(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [join(here, 'quail_tts.py'), join(here, '..', '..', 'src', 'voice', 'quail_tts.py')];
+  const found = candidates.find((p) => existsSync(p));
+  if (!found) throw new Error('the Caramel-2 TTS helper is missing (looked for quail_tts.py)');
+  return found;
 }
 
-/** One engine per model, lexicon and thread count (loading takes about 0.45 s), created on first use. */
-const engines = new Map<string, Promise<OfflineTts>>();
-
-/** The OfflineTts constructor, required on first use: a terminal that never speaks never loads the native module. */
-function sherpa(): { OfflineTts: { createAsync(config: unknown): Promise<OfflineTts> } } {
-  return createRequire(import.meta.url)('sherpa-onnx-node');
-}
-
-async function loadEngine(plan: SpeechPlan): Promise<OfflineTts> {
-  const file = (f: string) => join(plan.model, f);
-  return sherpa().OfflineTts.createAsync({
-    model: {
-      kokoro: {
-        model: file('model.int8.onnx'),
-        voices: file('voices.bin'),
-        tokens: file('tokens.txt'),
-        lexicon: plan.lexicon,
-        dataDir: file('espeak-ng-data'),
-        lang: plan.lang,
-      },
-      numThreads: plan.threads,
-      provider: 'cpu',
-    },
-    maxNumSentences: 1,
-  });
-}
-
-function engine(plan: SpeechPlan): Promise<OfflineTts> {
-  const key = `${plan.model}|${plan.lexicon}|${plan.threads}`;
-  let e = engines.get(key);
-  if (!e) {
-    e = loadEngine(plan);
-    engines.set(key, e);
-    // A failed load is retried next time (the model may have been fixed since).
-    e.catch(() => engines.delete(key));
-  }
-  return e;
-}
-
-/** Start loading the engine in the background, so the first answer read aloud doesn't wait for it. */
-export function warmSpeech(plan: SpeechPlan): void {
-  engine(plan).catch(() => {});
+/** A request waiting on the helper: its PCM chunks so far, and how to settle it. */
+interface Pending {
+  resolve: (speech: Speech) => void;
+  reject: (e: Error) => void;
+  signal: AbortSignal;
+  /** The listener on `signal`, taken off once the request is settled: the pieces of one answer share a signal. */
+  onAbort: () => void;
+  chunks: Int16Array[];
 }
 
 /**
- * The generateAsync request for one chunk. `enableExternalBuffer: false` makes sherpa-onnx copy the samples into a
- * buffer V8 owns: its default hands back memory it allocated itself, which Electron's V8 memory cage refuses, so in
- * the desktop app's engine process every answer failed with "TTS settlement failed". The copy is a few hundred KB.
+ * One persistent Caramel-2 subprocess for a plan. It loads the model once (the R frame) and answers one request at a
+ * time; quail's queue in `synthesize` keeps requests serial, so a single pending slot is enough. Aborting a request
+ * sends SIGINT, which the helper answers with a C frame and then keeps reading, so the loaded model survives.
  */
-export function speechRequest(plan: SpeechPlan, said: string, signal?: AbortSignal) {
-  return {
-    text: said,
-    sid: plan.sid,
-    speed: plan.speed,
-    enableExternalBuffer: false,
-    onProgress: () => !signal?.aborted,
-  };
+class CaramelClient {
+  private child?: ChildProcess;
+  private ready?: Promise<void>;
+  private readyResolve?: () => void;
+  private readyReject?: (e: Error) => void;
+  private buffer = Buffer.alloc(0);
+  private pending?: Pending;
+  private stderr = '';
+
+  constructor(private readonly plan: SpeechPlan) {}
+
+  /** Spawn the helper and settle when it has loaded the model. */
+  start(): Promise<void> {
+    if (this.ready) return this.ready;
+    this.ready = new Promise<void>((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+      let child: ChildProcess;
+      try {
+        child = spawn(this.plan.python, [helperPath(), this.plan.model], { stdio: ['pipe', 'pipe', 'pipe'] });
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      this.child = child;
+      child.stderr?.on('data', (d: Buffer) => {
+        this.stderr = (this.stderr + d.toString()).slice(-4000);
+      });
+      child.on('error', (e) => {
+        this.readyReject?.(e);
+        this.readyReject = undefined;
+        this.failPending(e);
+      });
+      child.on('exit', (code) => {
+        const why = `the Caramel-2 helper stopped (${code ?? 'signal'})${this.stderr ? `: ${this.stderr.trim()}` : ''}`;
+        this.readyReject?.(new Error(why));
+        this.readyReject = undefined;
+        this.ready = undefined;
+        this.child = undefined;
+        this.failPending(new Error(why));
+      });
+      child.stdout?.on('data', (d: Buffer) => this.onData(d));
+    });
+    return this.ready;
+  }
+
+  /** Make speech for one chunk. `signal` stops it, rejecting with an AbortError. */
+  async synthesize(text: string, signal: AbortSignal): Promise<Speech> {
+    signal.throwIfAborted();
+    await this.start();
+    signal.throwIfAborted();
+    return new Promise<Speech>((resolve, reject) => {
+      // The helper answers a SIGINT with a C frame and keeps the model loaded.
+      const onAbort = () => this.child?.kill('SIGINT');
+      this.pending = { resolve, reject, signal, onAbort, chunks: [] };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.child?.stdin?.write(
+        JSON.stringify({ text, voice: this.plan.voice, tone: this.plan.tone, best_of: this.plan.bestOf }) + '\n',
+      );
+    });
+  }
+
+  /** Stop the helper for good (on shutdown). */
+  close() {
+    this.child?.kill('SIGTERM');
+    this.child = undefined;
+  }
+
+  private onData(d: Buffer) {
+    this.buffer = Buffer.concat([this.buffer, d]);
+    while (this.buffer.length >= 4) {
+      const n = this.buffer.readUInt32LE(0);
+      if (this.buffer.length < 4 + n) break;
+      const kind = String.fromCharCode(this.buffer[4]);
+      const payload = this.buffer.subarray(5, 4 + n);
+      this.buffer = this.buffer.subarray(4 + n);
+      this.onFrame(kind, payload);
+    }
+  }
+
+  private onFrame(kind: string, payload: Buffer) {
+    if (kind === 'R') {
+      this.readyResolve?.();
+      this.readyResolve = undefined;
+      return;
+    }
+    const p = this.pending;
+    if (!p) return;
+    if (kind === 'W') {
+      // Copy into a fresh buffer: the payload may start at an odd offset in the read buffer, which Int16Array refuses.
+      const copy = Buffer.from(payload);
+      p.chunks.push(new Int16Array(copy.buffer, copy.byteOffset, copy.byteLength / 2));
+    } else if (kind === 'D') {
+      this.settle(p, () => p.resolve({ pcm: concat(p.chunks), sampleRate: 48000 }));
+    } else if (kind === 'E') {
+      this.settle(p, () => p.reject(new Error(payload.toString('utf8'))));
+    } else if (kind === 'C') {
+      this.settle(p, () => p.reject(new DOMException('aborted', 'AbortError')));
+    }
+  }
+
+  private settle(p: Pending, done: () => void) {
+    if (this.pending === p) this.pending = undefined;
+    p.signal.removeEventListener('abort', p.onAbort);
+    done();
+  }
+
+  private failPending(e: Error) {
+    const p = this.pending;
+    if (p) this.settle(p, () => p.reject(e));
+  }
 }
 
-/** Synthesis runs one at a time: an engine is one native object, and a second call would only queue behind it. */
+/** One client per plan (model, voice, tone, best-of), created on first use. */
+const clients = new Map<string, CaramelClient>();
+
+function client(plan: SpeechPlan): CaramelClient {
+  const key = `${plan.model}|${plan.voice}|${plan.tone}|${plan.bestOf}`;
+  let c = clients.get(key);
+  if (!c) {
+    c = new CaramelClient(plan);
+    clients.set(key, c);
+  }
+  return c;
+}
+
+/** Start loading the model in the background, so the first answer read aloud doesn't wait for it. */
+export function warmSpeech(plan: SpeechPlan): void {
+  client(plan)
+    .start()
+    .catch(() => {});
+}
+
+/** Stop every Caramel-2 subprocess (on shutdown). */
+export function closeSpeech(): void {
+  for (const c of clients.values()) c.close();
+  clients.clear();
+}
+
+/** Synthesis runs one at a time: one subprocess answers one request at a time. */
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
- * Speech for one chunk of text (from `speechChunks`), as 16-bit mono PCM at Kokoro's 24 kHz. It runs off the event
- * loop (sherpa-onnx's generateAsync). `signal` stops it early, rejecting with an AbortError.
+ * Speech for one chunk of text (from `speechChunks`), as 16-bit mono PCM at Caramel-2's 48 kHz. `signal` stops it
+ * early, rejecting with an AbortError.
  */
 export function synthesize(plan: SpeechPlan, text: string, o: { signal?: AbortSignal } = {}): Promise<Speech> {
   const run = async (): Promise<Speech> => {
     o.signal?.throwIfAborted();
-    const tts = await engine(plan);
-    o.signal?.throwIfAborted();
     const said = speechText(text).trim();
-    if (!said) return { pcm: new Int16Array(0), sampleRate: 24000 };
-    const audio = await tts.generateAsync(speechRequest(plan, said, o.signal));
-    o.signal?.throwIfAborted();
-    return { pcm: pcm16(audio.samples), sampleRate: audio.sampleRate };
+    if (!said) return { pcm: new Int16Array(0), sampleRate: 48000 };
+    return client(plan).synthesize(said, o.signal ?? new AbortController().signal);
   };
   const result = queue.then(run, run);
   queue = result.catch(() => {});
   return result;
+}
+
+/** Join PCM chunks into one Int16Array. */
+function concat(chunks: Int16Array[]): Int16Array {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const out = new Int16Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }

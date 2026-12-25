@@ -19,6 +19,7 @@ import * as store from '../store/db';
 import { theme } from '../style';
 import { briefingPrompt } from '../today';
 import { killAllJobs } from '../tools/shell';
+import { closeSpeech } from '../voice/tts';
 import type { CliArgs } from './args';
 import { commandLineDraft, nothingToSend } from './draft';
 import { fail } from './fail';
@@ -135,6 +136,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     shutdown.onShutdown(() => note(chalk.hex(theme.faint)(`  ${finishWorktree(w).message}`)));
   }
   shutdown.onShutdown(store.closeDb);
+  shutdown.onShutdown(closeSpeech);
 
   // Build or resume the session. Plain `quail -c` continues the newest conversation here in any mode, in its mode.
   let newInstead: string | undefined;

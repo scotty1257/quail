@@ -8,7 +8,7 @@ export const RANGES: Record<string, [number, number]> = {
   'compaction.cooldownSteps': [0, 1000],
   'ui.notifyAfter': [0, 86_400],
   'voice.maxSeconds': [1, 600],
-  'voice.threads': [1, 16],
+  'voice.bestOf': [1, 4],
   'voice.rate': [0, 500],
   maxSteps: [1, 10_000],
   escalateAfter: [0, 20],

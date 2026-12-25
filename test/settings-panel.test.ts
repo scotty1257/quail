@@ -151,7 +151,10 @@ describe('the settings panel', () => {
     stdin.write('Samantha');
     await vi.waitFor(() => expect(text()).toContain('Samantha█'), 4000);
     stdin.write(ENTER);
-    await vi.waitFor(() => expect(text()).toContain('"Samantha" is not a Kokoro voice: use one of af_alloy'), 4000);
+    await vi.waitFor(
+      () => expect(text()).toContain('"Samantha" is not a Caramel-2 voice: use one of caramel-2-female'),
+      4000,
+    );
     expect(readFileSync(path, 'utf8')).toBe('[voice]\nname = ""\n');
     app.unmount();
   });

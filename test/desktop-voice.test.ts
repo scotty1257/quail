@@ -17,7 +17,7 @@ let root = '';
 let hub: SessionHub;
 let nextRequest = 0;
 
-/** A fake whisper and Kokoro that record what they were asked, and can be held until a test lets them go. */
+/** A fake whisper and Caramel-2 that record what they were asked, and can be held until a test lets them go. */
 function fakeEngine() {
   const heard: { wav: string; bytes: Buffer; signal: AbortSignal }[] = [];
   const said: { text: string; signal: AbortSignal }[] = [];

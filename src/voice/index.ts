@@ -7,8 +7,8 @@ import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
 import { findExecutable } from './dictate';
 import { speakable } from './speakable';
 import {
-  KOKORO_VOICES,
-  kokoroSpeed,
+  CARAMEL_VOICES,
+  closeSpeech,
   resolveSpeech,
   type Speech,
   type SpeechPlan,
@@ -34,20 +34,20 @@ export function playArgs(sampleRate: number): string[] {
   return ['-q', '-t', 'raw', '-r', String(sampleRate), '-e', 'signed-integer', '-b', '16', '-c', '1', '-'];
 }
 
-/** say's default rate in words per minute, which a Kokoro speed of 1 matches. */
+/** say's default rate in words per minute, which a Caramel-2 voice's natural pace roughly matches. */
 const SAY_WPM = 175;
 
 /**
  * Arguments for macOS `say`. With engine = say, name is a say voice and rate words per minute (below 50 means the
- * system rate, since the default rate of 1 is a Kokoro speed). Falling back from Kokoro, its voice names mean nothing
- * to say, and the speed becomes words per minute.
+ * system rate, since the default rate of 1 is a Caramel-2 speed). Falling back from Caramel-2, its voice names mean
+ * nothing to say, and the speed becomes words per minute.
  */
 export function sayArgs(v: VoiceConfig): string[] {
   if (v.engine === 'say') {
-    const voice = v.name && !KOKORO_VOICES.includes(v.name) ? ['-v', v.name] : [];
+    const voice = v.name && !CARAMEL_VOICES.includes(v.name) ? ['-v', v.name] : [];
     return [...voice, ...(v.rate >= 50 ? ['-r', String(Math.round(v.rate))] : [])];
   }
-  const speed = kokoroSpeed(v.rate);
+  const speed = v.rate > 0 ? v.rate : 1;
   return speed === 1 || speed > 4 ? [] : ['-r', String(Math.round(SAY_WPM * speed))];
 }
 
@@ -126,10 +126,10 @@ function sayAloud(text: string, v: VoiceConfig, signal: AbortSignal, platform: N
 }
 
 /**
- * Read the chunks with Kokoro: chunk N+1 is made while chunk N plays. When the first chunk can't be made (the model
+ * Read the chunks with Caramel-2: chunk N+1 is made while chunk N plays. When the first chunk can't be made (the model
  * failed to load), the answer is read with `say` instead.
  */
-async function readWithKokoro(
+async function readWithCaramel(
   plan: SpeechPlan,
   markdown: string,
   v: VoiceConfig,
@@ -159,14 +159,14 @@ async function readWithKokoro(
   }
 }
 
-/** Start loading the Kokoro voice in the background when it resolves (about half a second, once). */
+/** Start loading the Caramel-2 voice in the background when it resolves (a few seconds, once). */
 export function prepareSpeech(v: VoiceConfig): void {
   const r = resolveSpeech(v);
   if (r.ok) warmSpeech(r.plan);
 }
 
 /**
- * Read an answer aloud: with the Kokoro voice when its model resolves (and there is a player), else with macOS `say`.
+ * Read an answer aloud: with the Caramel-2 voice when its model resolves (and there is a player), else with macOS `say`.
  * A new answer interrupts the previous one. Returns false where nothing can speak, or for an answer with nothing to
  * say. It never throws: speech is best-effort and must not stop a turn.
  */
@@ -180,7 +180,7 @@ export function speak(markdown: string, v: VoiceConfig, deps: SpeakDeps = {}): b
   const play = resolved.ok ? player(deps.shutdown ?? quailShutdown) : undefined;
   let done: Promise<void> | false;
   if (resolved.ok && play) {
-    done = readWithKokoro(resolved.plan, markdown, v, play, deps.synthesize ?? synthesize, stop.signal, platform);
+    done = readWithCaramel(resolved.plan, markdown, v, play, deps.synthesize ?? synthesize, stop.signal, platform);
   } else {
     done = sayAloud(speakable(markdown), v, stop.signal, platform);
   }

@@ -1,4 +1,4 @@
-import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from '../voice/tts';
+import { CARAMEL_TONES, CARAMEL_VOICES, DEFAULT_CARAMEL_VOICE } from '../voice/tts';
 import { exportAdvice, isPastedKey, isPastedVariable } from './envvars';
 import { RANGES } from './ranges';
 
@@ -32,7 +32,7 @@ const ENUMS: Record<string, string[]> = {
   'ui.links': ['auto', 'on', 'off'],
   'ui.background': ['auto', 'dark', 'light'],
   'voice.recorder': ['auto', 'sox', 'ffmpeg'],
-  'voice.engine': ['kokoro', 'say'],
+  'voice.engine': ['caramel', 'say'],
   'reasoning.replay.*': ['preserve', 'drop'],
   'thinking.models.*': ['off', 'low', 'medium', 'high'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
@@ -50,7 +50,7 @@ const DROP_BAD_ENUM: Record<string, string> = {
 const WHOLE_NUMBERS = new Set([
   'compaction.cooldownSteps',
   'local.port',
-  'voice.threads',
+  'voice.bestOf',
   'escalateAfter',
   'telemetryDays',
   'checkpointDays',
@@ -317,10 +317,11 @@ function checkCompactionThresholds(
 }
 
 /**
- * `[voice] name` and `rate` mean different things for each engine, so they are checked after the walk, against the
- * effective engine. With kokoro, rate is a speed (0.5–2, or 0 for normal) and name must be a Kokoro voice; with say,
- * name is any say voice and rate is words per minute, where a value below 50 is taken as "the system rate" (so the
- * Kokoro default of 1 works too), but one that looks meant as words per minute and is far too slow is reported.
+ * `[voice] name`, `tone` and `bestOf` mean different things for each engine, so they are checked after the walk,
+ * against the effective engine. With caramel, name must be a Caramel-2 voice, tone a Caramel-2 tone and bestOf a
+ * whole number 1–4; with say, name is any say voice and rate is words per minute, where a value below 50 is taken as
+ * "the system rate" (so the Caramel-2 default of 1 works too), but one that looks meant as words per minute and is
+ * far too slow is reported.
  */
 function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string, unknown>, issues: ConfigIssue[]) {
   const user = raw.voice;
@@ -328,21 +329,22 @@ function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string,
   const def = defaults.voice as { engine: string; rate: number; name: string };
   const engine = (user.engine ?? def.engine) as string;
   const rate = user.rate as number | undefined;
-  if (engine === 'kokoro') {
-    if (rate !== undefined && rate !== 0 && (rate < 0.5 || rate > 2)) {
-      issues.push({
-        path: 'voice.rate',
-        message: `is not a speaking speed: with engine = "kokoro", rate is a speed from 0.5 to 2 (1 is normal); using ${def.rate}`,
-      });
-      delete user.rate;
-    }
+  if (engine === 'caramel') {
     const name = user.name as string | undefined;
-    if (name && !KOKORO_VOICES.includes(name)) {
+    if (name && !CARAMEL_VOICES.includes(name)) {
       issues.push({
         path: 'voice.name',
-        message: `is not a Kokoro voice: use one of ${KOKORO_VOICES.join(', ')}, or engine = "say" for a macOS voice; using "${DEFAULT_KOKORO_VOICE}"`,
+        message: `is not a Caramel-2 voice: use one of ${CARAMEL_VOICES.join(', ')}, or engine = "say" for a macOS voice; using "${DEFAULT_CARAMEL_VOICE}"`,
       });
       delete user.name;
+    }
+    const tone = user.tone as string | undefined;
+    if (tone && !CARAMEL_TONES.includes(tone)) {
+      issues.push({
+        path: 'voice.tone',
+        message: `is not a Caramel-2 tone: use one of ${CARAMEL_TONES.join(', ')}; using "normal"`,
+      });
+      delete user.tone;
     }
     return;
   }

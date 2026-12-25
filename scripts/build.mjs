@@ -53,6 +53,9 @@ await buildMockupFrame('dist/web');
 // The screen helper's Swift source, compiled on first use (src/screen/index.ts looks for it beside the bundle).
 copyFileSync('src/screen/helper.swift', 'dist/screen-helper.swift');
 
+// The Caramel-2 TTS helper's Python source, run as a subprocess (src/voice/tts.ts looks for it beside the bundle).
+copyFileSync('src/voice/quail_tts.py', 'dist/quail_tts.py');
+
 // The launcher (see scripts/launcher.mjs for why it is a separate module).
 writeFileSync('dist/quail.js', launcher('./app.js'));
 chmodSync('dist/quail.js', 0o755);

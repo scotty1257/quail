@@ -283,15 +283,15 @@ describe('a save that changes what another setting does', () => {
     key: 'voice.engine',
     label: 'Speech engine',
     kind: 'choice',
-    choices: ['kokoro', 'say'],
+    choices: ['caramel', 'say'],
     applies: 'restart',
     value: 'say',
   });
-  const NOTE = 'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".';
+  const NOTE = 'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".';
 
   it('says so under the setting, for as long as it says "Saved."', async () => {
     const s = await show(ENGINE);
-    await act(async () => seen.dropdown?.onChange('kokoro'));
+    await act(async () => seen.dropdown?.onChange('caramel'));
     await s.answerWithNote(NOTE);
     expect(s.status().textContent).toBe(`Saved. It applies when Quail restarts. ${NOTE}`);
     await act(async () => seen.dropdown?.onChange('say'));
@@ -302,15 +302,15 @@ describe('a save that changes what another setting does', () => {
 
   it('says so too when the answer was lost with the connection', async () => {
     const s = await show(ENGINE);
-    await act(async () => seen.dropdown?.onChange('kokoro'));
+    await act(async () => seen.dropdown?.onChange('caramel'));
     await s.answer('The connection dropped.');
-    await s.readAgain('kokoro', NOTE);
+    await s.readAgain('caramel', NOTE);
     expect(s.status().textContent).toBe(`Saved. It applies when Quail restarts. ${NOTE}`);
   });
 
   it('is not said of a setting that is only read', async () => {
-    const s = await show({ ...ENGINE, value: 'kokoro', note: NOTE });
-    await s.readAgain('kokoro', NOTE);
+    const s = await show({ ...ENGINE, value: 'caramel', note: NOTE });
+    await s.readAgain('caramel', NOTE);
     expect(s.status().textContent).toBe('');
   });
 });

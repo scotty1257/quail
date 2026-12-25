@@ -101,9 +101,9 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
   }).catch((e: Error) => fail(`quail web could not start: ${e.message}`));
   const { port } = server.address() as AddressInfo; // the one the system picked, for --port 0
   say(`quail web on ${options.host}:${port}, answering at ${options.origin}`);
-  // Said once at startup: a container without whisper.cpp or the Kokoro model serves no voice, and the log says why.
+  // Said once at startup: a container without whisper.cpp or the Caramel-2 model serves no voice, and the log says why.
   const voiceOff = hub.voiceOff();
-  say(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Kokoro speaks.');
+  say(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Caramel-2 speaks.');
   stopOnSignals(async () => {
     server.close();
     await hub.closeAll();

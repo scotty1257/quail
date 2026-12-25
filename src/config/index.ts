@@ -137,21 +137,23 @@ export interface Config {
     preserveScrollback: boolean;
   };
   /**
-   * Read answers aloud (toggle with /say). engine: kokoro (the neural Kokoro voice, made on this machine with
-   * sherpa-onnx from the model in ttsModel, empty = kokoro-int8-multi-lang-v1_0 in the voice folder, on `threads` CPU
-   * threads) or say (macOS `say`, also the fallback when Kokoro isn't installed). With kokoro, name is a Kokoro voice
-   * (af_heart) and rate a speed (1 = normal); with say, name is a `say -v` voice and rate words per minute (below 50 =
-   * the system rate). Voice input (ctrl+t in the prompt) records with sox or ffmpeg and transcribes locally
-   * with whisper.cpp: input turns it off, whisper names the binary (empty = whisper-cli or whisper-cpp on PATH),
-   * model is a ggml file (empty = ggml-base.en.bin in the data folder), and recording stops itself after maxSeconds.
+   * Read answers aloud (toggle with /say). engine: caramel (the Caramel-2 voice, made on this machine with MLX from
+   * the repo in ttsModel, empty = caramel-2 in the voice folder) or say (macOS `say`, also the fallback when Caramel-2
+   * isn't installed). With caramel, name is a Caramel-2 voice (caramel-2-female), tone a delivery tone (normal), and
+   * bestOf how many takes to make and keep the cleanest of (1–4); with say, name is a `say -v` voice and rate words
+   * per minute (below 50 = the system rate). Voice input (ctrl+t in the prompt) records with sox or ffmpeg and
+   * transcribes locally with whisper.cpp: input turns it off, whisper names the binary (empty = whisper-cli or
+   * whisper-cpp on PATH), model is a ggml file (empty = ggml-base.en.bin in the data folder), and recording stops
+   * itself after maxSeconds.
    */
   voice: {
     speak: boolean;
-    engine: 'kokoro' | 'say';
+    engine: 'caramel' | 'say';
     name: string;
     rate: number;
     ttsModel: string;
-    threads: number;
+    tone: string;
+    bestOf: number;
     input: boolean;
     recorder: 'auto' | 'sox' | 'ffmpeg';
     whisper: string;
@@ -352,11 +354,12 @@ export const DEFAULTS: Config = {
   },
   voice: {
     speak: false,
-    engine: 'kokoro',
-    name: 'af_heart',
+    engine: 'caramel',
+    name: 'caramel-2-female',
     rate: 1,
     ttsModel: '',
-    threads: 4,
+    tone: 'normal',
+    bestOf: 1,
     input: true,
     recorder: 'auto',
     whisper: '',
@@ -738,11 +741,12 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [voice]                        # read answers aloud (/say toggles it)
 # speak = false
-# engine = "kokoro"    # kokoro (a neural voice made on this machine) | say (macOS say; also the fallback)
-# name = "af_heart"    # kokoro: af_heart, am_adam, bf_emma, bm_george… (a wrong name lists them) | say: say -v '?'
-# rate = 1             # kokoro: speed, 0.5–2 (1 = normal) | say: words per minute (below 50 = the system rate)
-# ttsModel = ""        # Kokoro model folder (empty = ~/.local/share/quail/voice/kokoro-int8-multi-lang-v1_0)
-# threads = 4          # CPU threads Kokoro uses (try 2 on a small shared CPU)
+# engine = "caramel"  # caramel (the Caramel-2 voice, made on this machine with MLX) | say (macOS say; also the fallback)
+# name = "caramel-2-female" # caramel: caramel-2-female | caramel-2-male | say: say -v '?'
+# tone = "normal"     # caramel: normal | thinking | happy | excited | serious | shout
+# bestOf = 1          # caramel: takes to make and keep the cleanest of, 1–4 (1 is one take, about twice as fast)
+# rate = 1            # say: words per minute (below 50 = the system rate)
+# ttsModel = ""       # Caramel-2 repo folder (empty = ~/.local/share/quail/voice/caramel-2)
 #                      # voice input: ctrl+t in the prompt records, ctrl+t or enter transcribes (brew install sox whisper-cpp)
 # input = true         # false turns ctrl+t off
 # recorder = "auto"    # auto | sox (rec) | ffmpeg

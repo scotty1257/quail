@@ -20,34 +20,28 @@ steps to run yourself, in order.
 
 ## Voice
 
-The image carries everything voice needs, so the browser's mic button and Talk mode work without setup:
+Voice is off in the container, so the page there shows no mic button, no Talk and no Read answers aloud. The engine
+offers voice only when it can both write down speech and speak, and it speaks with Caramel-2, which runs only on Apple
+Silicon (MLX). quail logs `Voice is off` and the reason when it starts.
+
+The image still carries the half that works on Linux, speech to text:
 
 - `/usr/local/bin/whisper-cli`: whisper.cpp v1.9.6 built for a generic x86-64 CPU (AVX2), one static binary.
 - `/app/voice/ggml-base.en.bin`: whisper's English base model (148 MB), for speech to text.
-- `/app/voice/kokoro-int8-multi-lang-v1_0/`: the Kokoro int8 voice (174 MB: the English lexicons and
-  espeak-ng-data for words they lack), for text to speech through `sherpa-onnx-node`, whose linux-x64 package (33 MB)
-  ships its own onnxruntime.
-- `QUAIL_VOICE_DIR=/app/voice` points quail there, off the volume: a deploy updates the models and they take no
+- `QUAIL_VOICE_DIR=/app/voice` points quail there, off the volume: a deploy updates the model and it takes no
   volume space.
 
-Together they add about 355 MB to the image (estimated from the file sizes: the image hasn't been built on the
-Mac, which has no Docker). Both model downloads are checked against a SHA-256 in the Dockerfile, so a changed or
-failed download fails the build.
+The model download is checked against a SHA-256 in the Dockerfile, so a changed or failed download fails the build.
 
-The browser records the microphone and sends the audio over the signed-in WebSocket. It is transcribed inside the
-container by `whisper-cli`, and speech is made there by Kokoro: no audio goes to OpenRouter or any other service.
-There is no recorder (sox, ffmpeg) in the image, because the audio always comes from the browser.
+There is no recorder (sox, ffmpeg) in the image, because audio would always come from the browser.
 
 After a deploy, check it:
 
 ```sh
 fly ssh console --user quail -C "whisper-cli --help"
-fly ssh console --user quail -C "ls -l /app/voice /app/voice/kokoro-int8-multi-lang-v1_0"
+fly ssh console --user quail -C "ls -l /app/voice"
 fly ssh console --user quail -C "node /app/dist/quail.js doctor"
 ```
-
-Then press the mic in the browser and say a sentence. On shared-cpu-2x, if speech comes slower than it plays
-(the reply stutters between sentences), try 2 threads and `rate = 1.1` under `[voice]`, then a bigger VM.
 
 ## First deploy
 

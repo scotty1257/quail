@@ -16,7 +16,7 @@ const WHERE = {
 };
 
 /** The speech engine a page needs, by its name and as Settings ▸ Voice lists it. */
-export const PAGE_ENGINE = { name: 'Kokoro', choice: 'kokoro' };
+export const PAGE_ENGINE = { name: 'Caramel-2', choice: 'caramel' };
 
 /** Why macOS say is no voice for a page: without that engine it is offered none (src/engine/voice.ts). */
 const PAGE_NEEDS_ENGINE = `the mic button, Talk and Read answers aloud need the ${PAGE_ENGINE.name} voice`;
@@ -64,9 +64,9 @@ function pageVoiceCheck(voice: Config['voice'], at: 'app' | 'web'): Check {
 }
 
 /**
- * Voice output (/say): the Kokoro model and voice. Informational when the model isn't downloaded, since `say` reads
- * answers instead in a terminal on a Mac, and the line gives the download. A wrong voice name or a ttsModel folder
- * that isn't a Kokoro model is a warning: someone set it up and it never works.
+ * Voice output (/say): the Caramel-2 model and voice. Informational when the model isn't set up, since `say` reads
+ * answers instead in a terminal on a Mac, and the line gives the setup. A wrong voice name or a ttsModel folder
+ * that isn't a Caramel-2 repo is a warning: someone set it up and it never works.
  */
 export function voiceOutputCheck(config: Pick<Config, 'voice'>, at = surface()): Check {
   const v = config.voice;
@@ -81,8 +81,8 @@ export function voiceOutputCheck(config: Pick<Config, 'voice'>, at = surface()):
     };
   const r = resolveSpeech(v);
   if (r.ok) {
-    const speed = r.plan.speed === 1 ? '' : ` · speed ${r.plan.speed}`;
-    return { name: 'Voice output', status: 'ok', detail: `kokoro · ${r.plan.voice}${speed}` };
+    const tone = r.plan.tone === 'normal' ? '' : ` · ${r.plan.tone}`;
+    return { name: 'Voice output', status: 'ok', detail: `caramel · ${r.plan.voice}${tone}` };
   }
   const configured = Boolean(v.ttsModel) || r.message.startsWith('[voice] name');
   if (at !== 'terminal')

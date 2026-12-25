@@ -28,27 +28,17 @@ RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NAT
   && cmake --build build --config Release --target whisper-cli -j "$(nproc)" \
   && strip build/bin/whisper-cli
 
-# The voice models, each checked against its SHA-256: whisper's English base model (speech to text) and Kokoro int8
-# (text to speech). Kokoro keeps what sherpa-onnx 1.x reads for English: the lexicons, and espeak-ng-data for the
-# words they lack (numbers, plurals, names); the zh lexicon, fst rules and dict are for Chinese.
+# The voice model, checked against its SHA-256: whisper's English base model (speech to text). Text to speech is
+# Caramel-2, which runs only on Apple Silicon (MLX), so the Linux container transcribes but does not speak: the voice
+# capability needs both, so it is off here.
 FROM node:22-slim AS voice
 ARG WHISPER_MODEL_SHA256=a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002
-ARG KOKORO_SHA256=72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends curl ca-certificates bzip2 \
+  && apt-get install -y --no-install-recommends curl ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /voice
 RUN curl -fL -o ggml-base.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin \
-  && echo "$WHISPER_MODEL_SHA256  ggml-base.en.bin" | sha256sum -c - \
-  && curl -fL -o kokoro.tar.bz2 \
-    https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 \
-  && echo "$KOKORO_SHA256  kokoro.tar.bz2" | sha256sum -c - \
-  && tar xjf kokoro.tar.bz2 \
-    kokoro-int8-multi-lang-v1_0/model.int8.onnx kokoro-int8-multi-lang-v1_0/voices.bin \
-    kokoro-int8-multi-lang-v1_0/tokens.txt kokoro-int8-multi-lang-v1_0/lexicon-us-en.txt \
-    kokoro-int8-multi-lang-v1_0/lexicon-gb-en.txt kokoro-int8-multi-lang-v1_0/LICENSE \
-    kokoro-int8-multi-lang-v1_0/espeak-ng-data \
-  && rm kokoro.tar.bz2
+  && echo "$WHISPER_MODEL_SHA256  ggml-base.en.bin" | sha256sum -c -
 
 # Run: production dependencies, the built dist/ and the entry script, as a user that owns nothing but /data.
 # git gets the GITHUB_TOKEN secret for https://github.com only (a clone may name any https host), so a clone or push
@@ -68,8 +58,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && rm -rf node_modules/node-pty && npm cache clean --force
 COPY --from=build /src/dist ./dist
 COPY scripts/cloud-entry.mjs ./scripts/cloud-entry.mjs
-# Voice: audio arrives from the browser as WAV, so there is no recorder (sox, ffmpeg) here. sherpa-onnx-node's
-# linux-x64 package carries onnxruntime and needs only libc and libstdc++, which node:22-slim has.
+# Voice: audio arrives from the browser as WAV, so there is no recorder (sox, ffmpeg) here. The container transcribes
+# with whisper-cli; it does not speak, because Caramel-2 runs only on Apple Silicon (MLX), so the voice capability is off.
 COPY --from=whisper /whisper.cpp/build/bin/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=voice /voice /app/voice
 

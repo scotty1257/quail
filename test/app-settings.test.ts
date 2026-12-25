@@ -9,7 +9,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { CONFIG_FIELDS } from '../src/config/fields';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
-import { KOKORO_VOICES } from '../src/voice/tts';
+import { CARAMEL_VOICES } from '../src/voice/tts';
 import { FakeOllama } from './fake-ollama';
 import { watchWrites } from './helpers';
 
@@ -107,19 +107,19 @@ describe('/settings on a small terminal', { timeout: 60_000 }, () => {
       await s.press(ENTER, EDIT_KEYS);
       await s.press(CTRL_U, EMPTIED);
       await s.press('Samantha', 'Samantha█');
-      await s.press(ENTER, 'is not a Kokoro voice');
+      await s.press(ENTER, 'is not a Caramel-2 voice');
       expect(s.last()).toContain('Samantha█');
       expect(s.last()).toContain(EDIT_KEYS);
       expect(s.words()).toContain(
-        `"Samantha" is not a Kokoro voice: use one of ${KOKORO_VOICES.join(', ')}, or engine = "say" for a macOS voice.`,
+        `"Samantha" is not a Caramel-2 voice: use one of ${CARAMEL_VOICES.join(', ')}, or engine = "say" for a macOS voice.`,
       );
       if (fullscreen) expect(s.rows()).toBeLessThanOrEqual(rows);
       expect(readFileSync(configFile, 'utf8')).toBe('');
       // The text can be corrected where it is.
       await s.press(CTRL_U, EMPTIED);
-      await s.press('bf_emma', 'bf_emma█');
-      await s.press(ENTER, 'Voice name → bf_emma.');
-      expect(readFileSync(configFile, 'utf8')).toContain('name = "bf_emma"');
+      await s.press('caramel-2-male', 'caramel-2-male█');
+      await s.press(ENTER, 'Voice name → caramel-2-male.');
+      expect(readFileSync(configFile, 'utf8')).toContain('name = "caramel-2-male"');
       s.app.unmount();
     },
   );
@@ -146,14 +146,15 @@ describe('/settings on a small terminal', { timeout: 60_000 }, () => {
     s.app.unmount();
   });
 
-  it('says which saved voice and rate a newly picked engine cannot use, and what it uses', async () => {
+  it('says which saved voice a newly picked engine cannot use, and what it uses', async () => {
     const s = await opened(80, 24, { toml: '[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n' });
     await s.goTo('voice.engine');
-    await s.press(ENTER, 'Speech engine → kokoro.');
+    await s.press(ENTER, 'Speech engine → caramel.');
     expect(s.words()).toContain(
-      'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".',
+      'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
     );
-    expect(s.words()).toContain("The saved speaking rate, 180, can't be used with kokoro: quail will use 1.");
+    // Only say has a speaking rate, so one saved for it is not in the way.
+    expect(s.words()).not.toContain('The saved speaking rate');
     expect(s.last()).toContain(KEYS);
     s.app.unmount();
   });

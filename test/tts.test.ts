@@ -7,30 +7,28 @@ import { validateConfig } from '../src/config/check';
 import { voiceOutputCheck } from '../src/doctor/voice';
 import { VOICE_LIMITS } from '../src/engine/protocol';
 import {
-  DEFAULT_KOKORO_VOICE,
+  CARAMEL_TONES,
+  CARAMEL_URL,
+  CARAMEL_VOICES,
+  DEFAULT_CARAMEL_VOICE,
   defaultTtsModel,
-  KOKORO_URL,
-  KOKORO_VOICES,
   MAX_CHUNK,
   pcm16,
   resolveSpeech,
   speechChunks,
-  speechRequest,
   speechText,
   wavBytes,
 } from '../src/voice/tts';
 
 const voice = (over: Partial<typeof DEFAULTS.voice> = {}) => ({ ...DEFAULTS.voice, ...over });
 
-/** A folder shaped like the Kokoro package, with the files given (all of them by default). */
-function fakeKokoro(
-  files = ['model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-us-en.txt', 'lexicon-gb-en.txt', 'espeak-ng-data/'],
-): string {
-  const dir = join(mkdtempSync(join(tmpdir(), 'quail-kokoro-')), 'kokoro-int8-multi-lang-v1_0');
-  mkdirSync(dir);
+/** A folder shaped like the Caramel-2 repo, with the files given (all of them by default). */
+function fakeCaramel(files = ['caramel.py', 'weights/model.safetensors']): string {
+  const dir = join(mkdtempSync(join(tmpdir(), 'quail-caramel-')), 'caramel-2');
   for (const f of files) {
-    if (f.endsWith('/')) mkdirSync(join(dir, f));
-    else writeFileSync(join(dir, f), 'x');
+    const p = join(dir, f);
+    mkdirSync(join(p, '..'), { recursive: true });
+    writeFileSync(p, 'x');
   }
   return dir;
 }
@@ -114,12 +112,12 @@ describe('speechChunks', () => {
 });
 
 describe('speechText', () => {
-  it('reads a minute with a leading zero as "oh" or "o\'clock", which espeak-ng reads as "zero"', () => {
+  it('reads a minute with a leading zero as "oh" or "o\'clock", which Caramel-2 reads as "zero"', () => {
     expect(speechText('It failed at 10:05 and 9:00, not 1:02:03.')).toBe(
       "It failed at 10 oh 5 and 9 o'clock, not 1:02:03.",
     );
   });
-  it('leaves other times, numbers, versions, paths and identifiers to espeak-ng, which reads them well', () => {
+  it('leaves other times, numbers, versions, paths and identifiers to Caramel-2, which reads them well', () => {
     const text = 'At 9:41, v1.9.6 took 3.5 s on src/voice/tts.ts in speechChunks (e.g. 20%).';
     expect(speechText(text)).toBe(text);
   });
@@ -127,15 +125,15 @@ describe('speechText', () => {
 
 describe('wavBytes', () => {
   it('writes a 16-bit mono WAV header and the samples', () => {
-    const wav = wavBytes(new Int16Array([0, 1, -1, 32767]), 24000);
+    const wav = wavBytes(new Int16Array([0, 1, -1, 32767]), 48000);
     expect(wav.length).toBe(44 + 8);
     expect(wav.toString('latin1', 0, 4)).toBe('RIFF');
     expect(wav.readUInt32LE(4)).toBe(36 + 8);
     expect(wav.toString('latin1', 8, 16)).toBe('WAVEfmt ');
     expect(wav.readUInt16LE(20)).toBe(1); // PCM
     expect(wav.readUInt16LE(22)).toBe(1); // mono
-    expect(wav.readUInt32LE(24)).toBe(24000);
-    expect(wav.readUInt32LE(28)).toBe(48000); // byte rate
+    expect(wav.readUInt32LE(24)).toBe(48000);
+    expect(wav.readUInt32LE(28)).toBe(96000); // byte rate
     expect(wav.readUInt16LE(32)).toBe(2); // block align
     expect(wav.readUInt16LE(34)).toBe(16);
     expect(wav.toString('latin1', 36, 40)).toBe('data');
@@ -154,119 +152,72 @@ describe('pcm16', () => {
   });
 });
 
-describe('speechRequest', () => {
-  const plan = {
-    model: '/m',
-    lexicon: '/m/lexicon-us-en.txt',
-    lang: 'en-us' as const,
-    voice: 'af_heart',
-    sid: 3,
-    speed: 1.2,
-    threads: 2,
-  };
-  it('asks sherpa-onnx for samples in a V8-owned buffer, which Electron accepts', () => {
-    // The default, an external buffer, is refused by Electron's V8 memory cage ("TTS settlement failed").
-    expect(speechRequest(plan, 'Hello.')).toMatchObject({
-      text: 'Hello.',
-      sid: 3,
-      speed: 1.2,
-      enableExternalBuffer: false,
-    });
-  });
-  it('keeps going until the signal aborts', () => {
-    const c = new AbortController();
-    const r = speechRequest(plan, 'Hello.', c.signal);
-    expect(r.onProgress()).toBe(true);
-    c.abort();
-    expect(r.onProgress()).toBe(false);
-  });
-});
-
 describe('resolveSpeech', () => {
-  it('uses af_heart at normal speed from the model folder by default', () => {
-    const model = fakeKokoro();
+  it('uses the female voice at normal tone from the repo folder by default', () => {
+    const model = fakeCaramel();
     const r = resolveSpeech(voice({ ttsModel: model }));
     expect(r).toEqual({
       ok: true,
       plan: {
         model,
-        lexicon: join(model, 'lexicon-us-en.txt'),
-        lang: 'en-us',
-        voice: 'af_heart',
-        sid: 3,
-        speed: 1,
-        threads: 4,
+        python: 'python3',
+        voice: 'caramel-2-female',
+        tone: 'normal',
+        bestOf: 1,
       },
     });
   });
-  it('looks for the model in the voice folder when ttsModel is empty', () => {
-    expect(defaultTtsModel()).toBe(join(process.env.QUAIL_DATA_DIR as string, 'voice', 'kokoro-int8-multi-lang-v1_0'));
+  it('uses the repo venv python when it exists', () => {
+    const model = fakeCaramel();
+    mkdirSync(join(model, '.venv/bin'), { recursive: true });
+    writeFileSync(join(model, '.venv/bin/python'), 'x');
+    const r = resolveSpeech(voice({ ttsModel: model }));
+    expect(r.ok && r.plan.python).toBe(join(model, '.venv/bin/python'));
+  });
+  it('looks for the repo in the voice folder when ttsModel is empty', () => {
+    expect(defaultTtsModel()).toBe(join(process.env.QUAIL_DATA_DIR as string, 'voice', 'caramel-2'));
     vi.stubEnv('QUAIL_VOICE_DIR', '/app/voice');
-    expect(defaultTtsModel()).toBe('/app/voice/kokoro-int8-multi-lang-v1_0');
+    expect(defaultTtsModel()).toBe('/app/voice/caramel-2');
   });
-  it('uses the British lexicon for a British voice', () => {
-    const model = fakeKokoro();
-    const r = resolveSpeech(voice({ ttsModel: model, name: 'bm_george', rate: 1.2, threads: 2 }));
-    expect(r.ok && r.plan).toMatchObject({
-      lexicon: join(model, 'lexicon-gb-en.txt'),
-      lang: 'en',
-      sid: 26,
-      speed: 1.2,
-      threads: 2,
-    });
+  it('uses the male voice and a tone and best-of when set', () => {
+    const model = fakeCaramel();
+    const r = resolveSpeech(voice({ ttsModel: model, name: 'caramel-2-male', tone: 'happy', bestOf: 4 }));
+    expect(r.ok && r.plan).toMatchObject({ voice: 'caramel-2-male', tone: 'happy', bestOf: 4 });
   });
-  it('maps every English voice to its speaker id', () => {
-    expect(KOKORO_VOICES.length).toBe(28);
-    expect(KOKORO_VOICES.indexOf(DEFAULT_KOKORO_VOICE)).toBe(3);
-    expect(KOKORO_VOICES[0]).toBe('af_alloy');
-    expect(KOKORO_VOICES[27]).toBe('bm_lewis');
-  });
-  it('treats rate 0 and an empty name as the defaults', () => {
-    const r = resolveSpeech(voice({ ttsModel: fakeKokoro(), name: '', rate: 0 }));
-    expect(r.ok && r.plan).toMatchObject({ voice: 'af_heart', speed: 1 });
-  });
-  it('lists the voices when the name is not a Kokoro voice', () => {
-    const r = resolveSpeech(voice({ ttsModel: fakeKokoro(), name: 'Samantha' }));
+  it('lists the voices when the name is not a Caramel-2 voice', () => {
+    const r = resolveSpeech(voice({ ttsModel: fakeCaramel(), name: 'Samantha' }));
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.message).toContain('Samantha');
-    expect(r.message).toContain('af_heart');
-    expect(r.message).toContain('bm_lewis');
+    expect(r.message).toContain('caramel-2-female');
+    expect(r.message).toContain('caramel-2-male');
     expect(r.message).toContain('engine = "say"');
   });
-  it('says how to download the model when it is missing', () => {
+  it('lists the tones when the tone is not a Caramel-2 tone', () => {
+    const r = resolveSpeech(voice({ ttsModel: fakeCaramel(), tone: 'whisper' }));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.message).toContain('whisper');
+    expect(r.message).toContain('happy');
+  });
+  it('says how to set up the model when it is missing', () => {
     const r = resolveSpeech(voice());
     expect(r.ok).toBe(false);
     if (r.ok) return;
     const dir = join(process.env.QUAIL_DATA_DIR as string, 'voice');
-    expect(r.message).toContain(`curl -fL ${KOKORO_URL}`);
-    expect(r.message).toContain(`tar -xj -C "${dir}"`);
-    expect(r.message).toContain(`mkdir -p "${dir}"`);
+    expect(r.message).toContain(`git clone ${CARAMEL_URL}`);
+    expect(r.message).toContain(`"${dir}/caramel-2"`);
   });
-  it('names the files a model folder lacks', () => {
-    const model = fakeKokoro(['model.int8.onnx', 'tokens.txt']);
+  it('names the files a repo folder lacks', () => {
+    const model = fakeCaramel(['caramel.py']);
     const r = resolveSpeech(voice({ ttsModel: model }));
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.message).toContain('voices.bin');
-    expect(r.message).toContain('lexicon-us-en.txt');
-    expect(r.message).toContain('espeak-ng-data');
+    expect(r.message).toContain('weights/model.safetensors');
     expect(r.message).toContain('[voice] ttsModel');
   });
-  it('needs espeak-ng-data, which reads the words the lexicon lacks', () => {
-    const model = fakeKokoro(['model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-us-en.txt']);
-    const r = resolveSpeech(voice({ ttsModel: model }));
-    expect(r).toEqual({ ok: false, message: expect.stringContaining('espeak-ng-data') });
-  });
-  it('needs the lexicon of the chosen voice', () => {
-    const model = fakeKokoro(['model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-us-en.txt', 'espeak-ng-data/']);
-    expect(resolveSpeech(voice({ ttsModel: model })).ok).toBe(true);
-    const r = resolveSpeech(voice({ ttsModel: model, name: 'bf_emma' }));
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.message).toContain('lexicon-gb-en.txt');
-  });
   it('says speech uses say when the engine is say', () => {
-    const r = resolveSpeech(voice({ engine: 'say', ttsModel: fakeKokoro() }));
+    const r = resolveSpeech(voice({ engine: 'say', ttsModel: fakeCaramel() }));
     expect(r).toEqual({ ok: false, message: expect.stringContaining('engine = "say"') });
   });
 });
@@ -276,24 +227,24 @@ describe('voice output config', () => {
     const raw = { voice: v } as Record<string, unknown>;
     return { issues: validateConfig(raw, DEFAULTS as never), raw: raw.voice as Record<string, unknown> };
   };
-  it('defaults to Kokoro with af_heart at speed 1 on 4 threads', () => {
-    expect(DEFAULTS.voice).toMatchObject({ engine: 'kokoro', name: 'af_heart', rate: 1, ttsModel: '', threads: 4 });
+  it('defaults to Caramel-2 female at normal tone, one take', () => {
+    expect(DEFAULTS.voice).toMatchObject({
+      engine: 'caramel',
+      name: 'caramel-2-female',
+      tone: 'normal',
+      bestOf: 1,
+      ttsModel: '',
+    });
   });
-  it('accepts kokoro and say, nothing else', () => {
+  it('accepts caramel and say, nothing else', () => {
     expect(check({ engine: 'say' }).issues).toEqual([]);
     expect(check({ engine: 'espeak' }).issues[0].path).toBe('voice.engine');
   });
-  it('checks threads is a whole number from 1 to 16', () => {
-    expect(check({ threads: 2 }).issues).toEqual([]);
-    expect(check({ threads: 0 }).issues[0].path).toBe('voice.threads');
-    expect(check({ threads: 32 }).issues[0].path).toBe('voice.threads');
-    expect(check({ threads: 2.5 }).issues[0].path).toBe('voice.threads');
-  });
-  it('reads rate as a speed with kokoro', () => {
-    expect(check({ rate: 1.3 }).issues).toEqual([]);
-    const { issues, raw } = check({ rate: 180 });
-    expect(issues[0]).toEqual({ path: 'voice.rate', message: expect.stringContaining('speed') });
-    expect(raw.rate).toBeUndefined();
+  it('checks bestOf is a whole number from 1 to 4', () => {
+    expect(check({ bestOf: 2 }).issues).toEqual([]);
+    expect(check({ bestOf: 0 }).issues[0].path).toBe('voice.bestOf');
+    expect(check({ bestOf: 5 }).issues[0].path).toBe('voice.bestOf');
+    expect(check({ bestOf: 2.5 }).issues[0].path).toBe('voice.bestOf');
   });
   it('reads rate as words per minute with say', () => {
     expect(check({ engine: 'say', rate: 180 }).issues).toEqual([]);
@@ -303,27 +254,37 @@ describe('voice output config', () => {
       message: expect.stringContaining('words per minute'),
     });
   });
-  it('checks the name is a Kokoro voice with kokoro, and leaves it to say otherwise', () => {
-    expect(check({ name: 'bf_emma' }).issues).toEqual([]);
+  it('checks the name is a Caramel-2 voice with caramel, and leaves it to say otherwise', () => {
+    expect(check({ name: 'caramel-2-male' }).issues).toEqual([]);
     const { issues, raw } = check({ name: 'Samantha' });
-    expect(issues[0]).toEqual({ path: 'voice.name', message: expect.stringContaining('af_heart') });
+    expect(issues[0]).toEqual({ path: 'voice.name', message: expect.stringContaining('caramel-2-female') });
     expect(raw.name).toBeUndefined();
     expect(check({ engine: 'say', name: 'Samantha' }).issues).toEqual([]);
+  });
+  it('checks the tone is a Caramel-2 tone with caramel', () => {
+    expect(check({ tone: 'excited' }).issues).toEqual([]);
+    const { issues, raw } = check({ tone: 'whisper' });
+    expect(issues[0]).toEqual({ path: 'voice.tone', message: expect.stringContaining('happy') });
+    expect(raw.tone).toBeUndefined();
   });
 });
 
 describe('voiceOutputCheck (doctor)', () => {
-  it('names the engine and voice when Kokoro is ready', () => {
-    const c = voiceOutputCheck({ voice: voice({ ttsModel: fakeKokoro() }) });
-    expect(c).toEqual({ name: 'Voice output', status: 'ok', detail: 'kokoro · af_heart' });
+  it('names the engine and voice when Caramel-2 is ready', () => {
+    const c = voiceOutputCheck({ voice: voice({ ttsModel: fakeCaramel() }) });
+    expect(c).toEqual({ name: 'Voice output', status: 'ok', detail: 'caramel · caramel-2-female' });
   });
-  it('is informational, with the download, when the model is missing', () => {
+  it('names the tone when it is not normal', () => {
+    const c = voiceOutputCheck({ voice: voice({ ttsModel: fakeCaramel(), tone: 'happy' }) });
+    expect(c.detail).toBe('caramel · caramel-2-female · happy');
+  });
+  it('is informational, with the setup, when the model is missing', () => {
     const c = voiceOutputCheck({ voice: voice() });
     expect(c.status).toBe('ok');
-    expect(c.detail).toContain(KOKORO_URL);
+    expect(c.detail).toContain(CARAMEL_URL);
   });
-  it('warns when a model folder that was set up is broken', () => {
-    const model = fakeKokoro(['model.int8.onnx']);
+  it('warns when a repo folder that was set up is broken', () => {
+    const model = fakeCaramel(['caramel.py']);
     const c = voiceOutputCheck({ voice: voice({ ttsModel: model }) });
     expect(c.status).toBe('warn');
     rmSync(model, { recursive: true });

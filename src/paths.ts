@@ -61,7 +61,7 @@ export const slotsDir = () => join(cacheDir(), 'slots');
 export const historyPath = () => join(dataDir(), 'history.jsonl');
 
 /**
- * The voice models (whisper.cpp's ggml file, the Kokoro folder): QUAIL_VOICE_DIR, else voice in the data directory.
+ * The voice models (whisper.cpp's ggml file, the Caramel-2 folder): QUAIL_VOICE_DIR, else voice in the data directory.
  * The Fly image bakes them into /app/voice, off the volume, so a deploy updates them and they cost no volume space.
  */
 export const voiceDir = () => process.env.QUAIL_VOICE_DIR || join(dataDir(), 'voice');
