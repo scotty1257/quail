@@ -104,7 +104,7 @@ export interface WeatherHourTile {
  * forecast for part of a day has `facts` and `hours` instead of a range or days, however many days it holds.
  */
 export interface WeatherCardView {
-  /** The kind of sky the scene draws: the weather now, or today's when the forecast has no now. */
+  /** The kind of sky the scene draws: the weather now, or that of the card's day when the forecast has no now. */
   scene: WeatherKind;
   temp: string;
   condition: string;
@@ -315,10 +315,12 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
   const today = w.days[0];
   const stale = clock.now - w.at > STALE_MS;
   const speed = w.imperial ? 'mph' : 'km/h';
-  const temp = w.now?.temp ?? today.hi;
-  const code = w.now?.code ?? today.code;
+  // The day the card is about leads it when there is no weather now: today, or the day its hours are of.
+  const lead = w.days.find((d) => d.date === w.hours?.date) ?? today;
+  const temp = w.now?.temp ?? lead.hi;
+  const code = w.now?.code ?? lead.code;
   const condition = conditionWord(code);
-  const scene = w.now ? weatherKind(w.now.code, w.now.day) : weatherKind(today.code, true);
+  const scene = weatherKind(code, w.now?.day ?? true);
   const highAndChance = (d: WeatherDay) => [`high ${degrees(d.hi)}`, chanceOf(d)].filter(Boolean).join(', ');
   const todaysChance = chanceOf(today);
 

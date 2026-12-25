@@ -5995,13 +5995,13 @@ button.row-title:disabled {
 
 /*
  * The weather card (WeatherView): a pixel scene of the quail out in the weather, the temperature, condition and place
- * over its sky, then a one-day forecast's facts and range, a row a day, or the facts and a tile an hour. The scene is a canvas of whole art pixels,
- * 4px each (--quail-pixel), 3px in a phone's column ([data-narrow], which the view sets from the card's width), as
- * many as cover the card; the card clips the last. The sky is one flat colour per kind (web/src/pixel/weatherscene.ts),
- * light in the light theme and dark in the dark, so the words over it are the page's own ink, which
- * test/web-weather.test.ts holds to 4.5:1 on every sky. A clear night is dark in both themes, so there the scene draws
- * in the dark scheme and the ink follows it. The scene moves by the frame clock, not by CSS, so reduced motion holds
- * its first frame there (frame.ts) and nothing here needs stopping.
+ * over its sky, then a one-day forecast's facts and range, a row a day, or the facts and a tile an hour. The scene is
+ * a canvas of whole art pixels, 4px each (--quail-pixel), 3px in a phone's column ([data-narrow], which the view sets
+ * from the card's width), as many as cover the card; the card clips the last. The sky is one flat colour per kind
+ * (web/src/pixel/weatherscene.ts), light in the light theme and dark in the dark, so the words over it are the page's
+ * own ink, which test/web-weather.test.ts holds to 4.5:1 on every sky. A clear night is dark in both themes, so there
+ * the scene draws in the dark scheme and the ink follows it. The scene moves by the frame clock, not by CSS, so
+ * reduced motion holds its first frame there (frame.ts) and nothing here needs stopping.
  */
 .weather {
   --weather-hairline: calc(var(--spacing-0-5) / 2);

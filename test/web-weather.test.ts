@@ -320,6 +320,12 @@ describe('the card for part of a day', () => {
     expect(draw(later)).not.toContain('weather-facts');
   });
 
+  it('leads with the day the hours are of when the forecast has no weather now, as the terminal does', () => {
+    const { now: _, ...later } = tomorrow;
+    const snowy = { ...later, days: [later.days[0], { ...later.days[1], code: 73 }] };
+    expect(card(snowy)).toMatchObject({ temp: '48°', condition: 'Snow', scene: 'snow' });
+  });
+
   it('names today by its date once the forecast is over an hour old', () => {
     const old = card(today, AT + 26 * 60 * 60_000);
     expect(old.hours?.heading).toBe('Sun 20 Dec, morning');
