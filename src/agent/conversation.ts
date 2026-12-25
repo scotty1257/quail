@@ -3,7 +3,7 @@ import { LEADING_SUMMARY } from '../attachments';
 import type { CompactedCount } from '../store/db';
 import { keptTurns, type PinnedFacts, renderPinned, withSummary } from './compaction';
 import { kindOf } from './kind';
-import { asSent, type StoredMessage, withText } from './request';
+import { alwaysHolds, type StoredMessage, withText } from './request';
 import { ownerTurnCount } from './revise';
 import { INTERRUPTED_BY_USER } from './toolcall';
 
@@ -347,7 +347,7 @@ function recordTold(told: State['told'], tells: Tells | undefined, at: number): 
 /** The project-files memo when a message still holds the block it names (see the module comment). */
 function stillCarried(s: State): State['told']['projectFiles'] {
   const memo = s.told.projectFiles;
-  return memo && s.messages.some((m) => m.role === 'user' && asSent(m).content.includes(memo.text)) ? memo : undefined;
+  return memo && s.messages.some((m) => m.role === 'user' && alwaysHolds(m, memo.text)) ? memo : undefined;
 }
 
 /** Messages are frozen as they enter, so code that changes one in place (and so a sent byte) fails loudly. */

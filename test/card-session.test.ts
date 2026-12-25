@@ -141,10 +141,12 @@ describe('a result with a card in a conversation', () => {
       ).used;
     expect(used(result)).toBe(used(bare));
     const shorten = (message: StoredMessage) =>
-      shortenMessages([message], 1000, sizeOf, (text) => estimateTokens(text, { model: 'small' })).messages[0];
+      shortenMessages([message], 1000, sizeOf, (text) => estimateTokens(text, { model: 'small' }), 'small').messages[0];
     expect(shorten(result)).toEqual({ ...shorten(bare), failed: true, card: { ...TABLE, rows } });
     expect(sizeOf(shorten(result))).toBeLessThanOrEqual(1000);
-    expect(canonicalMessage(shorten(result))).toEqual(canonicalMessage(shorten(bare)));
+    expect(canonicalMessage(shorten(result), 'preserve', 'small')).toEqual(
+      canonicalMessage(shorten(bare), 'preserve', 'small'),
+    );
   });
 
   it('gives the transcript the card on the tool result, and the reducer puts it on the tool row', async () => {

@@ -42,7 +42,7 @@ export async function continuation(
   o: JsonRequestOptions,
 ): Promise<string | undefined> {
   const reasoning = reasoningReplay(s.config, s.model);
-  const req = buildRequest({ prefix: s.prefix, history: s.history, reasoning });
+  const req = buildRequest({ prefix: s.prefix, history: s.history, reasoning, model: s.model });
   req.messages.push({ role: 'user', content: instruction });
   return jsonReply(s, { messages: req.messages, tools: req.tools, replayThinking: reasoning === 'preserve' }, o);
 }

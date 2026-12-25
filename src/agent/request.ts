@@ -33,6 +33,8 @@ export interface RequestState {
   prefix: FrozenPrefix;
   history: readonly Message[];
   reasoning: ReasoningReplay;
+  /** The model it goes to (StoredMessage.sentTo); without one, every message goes out whole. */
+  model?: string;
 }
 
 export interface BuiltRequest {
@@ -43,7 +45,7 @@ export interface BuiltRequest {
 /** Pure: same state → same request, byte for byte. */
 export function buildRequest(state: RequestState): BuiltRequest {
   const messages: Message[] = [{ role: 'system', content: state.prefix.system }];
-  for (const m of state.history) messages.push(canonicalMessage(m, state.reasoning));
+  for (const m of state.history) messages.push(canonicalMessage(m, state.reasoning, state.model));
   return state.prefix.tools.length ? { messages, tools: state.prefix.tools } : { messages };
 }
 
@@ -109,10 +111,11 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see
  * (src/agent/refusedpicture.ts): requests leave them out and say so, while the transcript and a retry still have them.
  *
- * `sent` is what requests carry in place of the message's own text and calls once quail had to leave the middle out of
- * them, for a model whose window they don't fit (shortenMessages). It is stored so that every later request repeats the
- * same bytes, until another model than `model` gets the conversation (wholeAgain); the message itself keeps every word,
- * for the transcript, a retry and a summary. asSent reads it.
+ * `sentTo` is what requests to a model carry in place of the message's own text and calls, by the model's name, once
+ * quail had to leave the middle out of them for its window (shortenMessages). A model without an entry gets the whole
+ * message, so one with a larger window reads all of it, whatever was left out for another. It is stored so that every
+ * later request to that model repeats the same bytes; the message itself keeps every word, for the transcript, a retry
+ * and a summary. asSent reads it.
  */
 export type StoredMessage = Message & {
   at?: number;
@@ -130,22 +133,46 @@ export type StoredMessage = Message & {
   unread?: string[];
   label?: string;
   picturesLeftOut?: PicturesLeftOut;
-  sent?: Pick<Message, 'content' | 'tool_calls'> & { model?: string };
+  sentTo?: Readonly<Record<string, SentTexts>>;
 };
 
-/** `m` with the text and calls that requests carry for it: its own, unless they were shortened (StoredMessage.sent). */
-export function asSent<M extends Message>(m: M): M {
-  const { sent, ...whole } = m as M & StoredMessage;
-  if (!sent) return m;
-  const { model: _, ...texts } = sent;
-  return { ...whole, ...texts } as unknown as M;
+/** What requests carry in place of a message's own text and calls. */
+export type SentTexts = Pick<Message, 'content' | 'tool_calls'>;
+
+/** `m` with the text and calls that requests to `model` carry for it: its own, unless they were shortened for it. */
+export function asSent<M extends Message>(m: M, model: string | undefined): M {
+  const { sentTo, ...whole } = m as M & StoredMessage;
+  if (!sentTo) return m;
+  return { ...whole, ...(model === undefined ? {} : sentTo[model]) } as unknown as M;
 }
 
-/** `m` with `change` made to its text, and to what requests carry in its place when that is shorter. */
-export function withText<M extends Message>(m: M, change: (content: string) => string): M {
-  const { sent } = m as StoredMessage;
-  return { ...m, content: change(m.content), ...(sent ? { sent: { ...sent, content: change(sent.content) } } : {}) };
+/** Whether requests to `model` carry the same text and calls for two versions of a message. */
+export function sameFor(model: string, a: Message, b: Message): boolean {
+  if (a === b) return true;
+  const [x, y] = [asSent(a, model), asSent(b, model)];
+  return x.role === y.role && x.content === y.content && x.tool_calls === y.tool_calls;
 }
+
+/** `m` with `texts` as what requests to `model` carry for it, or whole for that model when there are none. */
+export function sending<M extends Message>(m: M, model: string, texts?: SentTexts): M {
+  const { sentTo, ...whole } = m as M & StoredMessage;
+  if (!texts && !sentTo?.[model]) return m;
+  const { [model]: _, ...others } = sentTo ?? {};
+  const all = texts ? { ...others, [model]: texts } : others;
+  return { ...whole, ...(Object.keys(all).length ? { sentTo: all } : {}) } as unknown as M;
+}
+
+/** `m` with `change` made to its text, and to what requests carry in its place where that is shorter. */
+export function withText<M extends Message>(m: M, change: (content: string) => string): M {
+  const { sentTo } = m as StoredMessage;
+  if (!sentTo) return { ...m, content: change(m.content) };
+  const changed = Object.entries(sentTo).map(([model, t]) => [model, { ...t, content: change(t.content) }]);
+  return { ...m, content: change(m.content), sentTo: Object.fromEntries(changed) };
+}
+
+/** Whether `text` is in the message whichever model gets it. */
+export const alwaysHolds = (m: StoredMessage, text: string): boolean =>
+  [m, ...Object.values(m.sentTo ?? {})].every((t) => t.content.includes(text));
 
 /** What a transcript shows for a user-role message: its label (StoredMessage) when it has one, else its text. */
 export function shownText(m: Message): string {
@@ -193,11 +220,11 @@ export function shownCard(m: Message): CardDisplay | undefined {
 }
 
 /**
- * One message in canonical form, as requests carry it (asSent): fixed key order (role, content, thinking, images,
+ * One message in canonical form, as requests to `model` carry it (asSent): fixed key order (role, content, thinking, images,
  * tool_calls, tool_name), empty optional fields left out, tool-call arguments as ordered objects.
  */
-export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve'): Message {
-  const { content, tool_calls } = asSent(m);
+export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve', model?: string): Message {
+  const { content, tool_calls } = asSent(m, model);
   const out: Message = { role: m.role, content: content ?? '' };
   if (m.role === 'assistant' && reasoning === 'preserve' && m.thinking) out.thinking = m.thinking;
   const leftOut = leftOutNote(m);

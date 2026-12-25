@@ -372,7 +372,7 @@ describe('a server that refuses', () => {
     expect(lastOf(requests()[0])).toMatch(/OPENING [\s\S]*CLOSING$/);
     expect(lastOf(requests()[0])).not.toMatch(/left out/);
     expect(notices(evs)).toEqual([]);
-    expect(s.conversation.view.messages.map(asSent)).toEqual(s.conversation.view.messages);
+    expect(s.conversation.view.messages.map((m) => asSent(m, s.model))).toEqual(s.conversation.view.messages);
   });
 });
 
@@ -394,7 +394,7 @@ describe('/compact on a conversation over the window', () => {
     expect(s.conversation.view.messages[0].content).toMatch(/^<conversation_summary>\nTask: the trip/);
     // The latest message stays whole, even when it is longer than the window by itself: the next one's summary covers it.
     expect(told).toEqual([]);
-    expect(s.conversation.view.messages.map(asSent)).toEqual(s.conversation.view.messages);
+    expect(s.conversation.view.messages.map((m) => asSent(m, s.model))).toEqual(s.conversation.view.messages);
     expect(s.conversation.view.messages.at(-1)!.content.endsWith(messages.at(-1)!.content)).toBe(true);
     await run(s, 'so what is wrong?');
     expect(server.refused).toBe(0);

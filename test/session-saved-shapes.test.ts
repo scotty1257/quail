@@ -275,8 +275,13 @@ describe('what was saved outside a turn, or by an older quail, loads again', () 
     const s = session('ollama', 'code');
     const write = (content: string) => [{ function: { name: 'write_file', arguments: { path: 'a.txt', content } } }];
     const messages = [
-      { role: 'user', kind: 'owner' as const, content: 'all of it', sent: { content: 'some' } },
-      { role: 'assistant', content: '', tool_calls: write('long'), sent: { content: '', tool_calls: write('l') } },
+      { role: 'user', kind: 'owner' as const, content: 'all of it', sentTo: { m: { content: 'some' } } },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: write('long'),
+        sentTo: { m: { content: '', tool_calls: write('l') } },
+      },
       { role: 'tool', content: 'written', tool_name: 'write_file' },
     ];
     s.conversation.apply({ kind: 'append', messages });
@@ -284,7 +289,7 @@ describe('what was saved outside a turn, or by an older quail, loads again', () 
     expectLoads(s);
     const saved = store.loadSessionById(s.id)!;
     const request = (history: readonly Message[]) =>
-      buildRequest({ prefix: { system: 's', tools: [] }, history, reasoning: 'drop' }).messages.slice(1);
+      buildRequest({ prefix: { system: 's', tools: [] }, history, reasoning: 'drop', model: 'm' }).messages.slice(1);
     expect(request(saved.messages)).toEqual(request(messages));
     expect(request(saved.messages)).toMatchObject([{ content: 'some' }, { tool_calls: write('l') }, {}]);
   });

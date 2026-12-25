@@ -77,14 +77,14 @@ export function refusedAs(call: ToolCall, result: string): string | undefined {
 
 /**
  * Whether an earlier result of `tool` still holds this output, whatever name the model called the tool by. Reminders
- * may be appended to a stored result, so only its beginning is compared, and of what requests carry (asSent). A call of
+ * may be appended to a stored result, so only its beginning is compared, and of what requests to `model` carry (asSent). A call of
  * the step being run counts too, though the calls after it have no results yet.
  */
-export function heldInContext(messages: readonly Message[], tool: string, output: string): boolean {
+export function heldInContext(messages: readonly Message[], tool: string, output: string, model: string): boolean {
   return messages.some((m, at) =>
     m.tool_calls?.some((call, k) => {
       const result = messages[at + 1 + k];
-      if (result?.role !== 'tool' || !asAnswered(asSent(result).content).startsWith(output)) return false;
+      if (result?.role !== 'tool' || !asAnswered(asSent(result, model).content).startsWith(output)) return false;
       return ranTool(call, result.content) === tool;
     }),
   );

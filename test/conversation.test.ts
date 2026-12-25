@@ -257,18 +257,35 @@ describe('restore', () => {
 describe('a message that requests carry a shorter text for', () => {
   const shortened = () => {
     const c = turns(1);
-    c.apply({ kind: 'append', messages: [{ ...user('all of it'), sent: { content: 'some' } }] });
+    c.apply({ kind: 'append', messages: [{ ...user('all of it'), sentTo: { m: { content: 'some' } } }] });
     return c;
   };
 
   it('takes a reminder and a summary in both texts', () => {
     const c = shortened();
     c.apply({ kind: 'amendLast', text: ' now' });
-    expect(c.view.messages.at(-1)).toMatchObject({ content: 'all of it now', sent: { content: 'some now' } });
+    expect(c.view.messages.at(-1)).toMatchObject({ content: 'all of it now', sentTo: { m: { content: 'some now' } } });
     c.apply({ kind: 'compact', basis: c.view.generation, cut: 2, pinned: facts('t'), tokensOf: tokens });
     const [m] = c.view.messages;
     expect(m.content).toMatch(/^<conversation_summary>\nTask: t\n<\/conversation_summary>\n\nall of it now$/);
-    expect(asSent(m).content).toMatch(/^<conversation_summary>\nTask: t\n<\/conversation_summary>\n\nsome now$/);
+    expect(asSent(m, 'm').content).toMatch(/^<conversation_summary>\nTask: t\n<\/conversation_summary>\n\nsome now$/);
+  });
+});
+
+describe('the project files a shortened message held', () => {
+  it('count as told only while every model still gets them', () => {
+    const files = '<project_files>all</project_files>';
+    const told = (sent: string) => {
+      const c = turns(1);
+      c.apply({ kind: 'append', messages: [user(`${files} go`)], told: { projectFiles: files } });
+      c.apply({
+        kind: 'rewrite',
+        map: (ms) => ms.map((m, i) => (i === ms.length - 1 ? { ...m, sentTo: { small: { content: sent } } } : m)),
+      });
+      return c.view.told.projectFiles?.text;
+    };
+    expect(told(`${files} g`)).toBe(files);
+    expect(told('<project_files>a')).toBeUndefined();
   });
 });
 

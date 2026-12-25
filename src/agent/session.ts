@@ -113,7 +113,6 @@ import {
   parsePinned,
   renderTurns,
   shortenMessages,
-  wholeAgain,
   withDigests,
 } from './compaction';
 import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
@@ -155,6 +154,8 @@ import {
   freezeTools,
   type ReasoningReplay,
   type StoredMessage,
+  sameFor,
+  sending,
 } from './request';
 import { restartableServer, restartNotice } from './restart';
 import { titleFrom, touchedPlan } from './revise';
@@ -342,9 +343,12 @@ export class Session {
   title: string | null;
   /**
    * The size of the conversation as last counted (by the server, or by quail after it rewrote the history), and how
-   * many messages that count covers: what was added since is estimated on top (promptTokens).
+   * many messages that count covers: what was added since is estimated on top (promptTokens). `model` is whose it is:
+   * another may get more or less of a long message (countedTokens).
    */
-  private counted = { tokens: 0, messages: 0 };
+  private counted = { tokens: 0, messages: 0, model: '' };
+  /** The last count of each model's server, and the messages it covers: for when the model gets the conversation back. */
+  private countedBy = new Map<string, { tokens: number; messages: readonly StoredMessage[] }>();
   /**
    * The context window a model's server named when it refused a request as too long, for one smaller than `[context]`
    * says: without it, compaction would aim at a size the server still refuses.
@@ -565,7 +569,7 @@ export class Session {
     return {
       system: prefix.system,
       tools: prefix.tools,
-      messages: this.conversation.view.messages.map(asSent),
+      messages: this.conversation.view.messages.map((m) => asSent(m, this.model)),
       model: this.model,
       budget: this.contextBudget,
       lastPromptTokens: this.lastPromptTokens,
@@ -607,11 +611,11 @@ export class Session {
 
   /** The last count of the conversation's tokens; 0 before the first reply. Setting it counts every message so far. */
   get lastPromptTokens(): number {
-    return this.counted.tokens;
+    return this.countedTokens;
   }
 
   set lastPromptTokens(tokens: number) {
-    this.counted = { tokens, messages: this.conversation.view.messages.length };
+    this.counted = { tokens, messages: this.conversation.view.messages.length, model: this.model };
   }
 
   /** Share of the usable context the last request filled (0–1). */
@@ -805,20 +809,37 @@ export class Session {
   }
 
   /** Estimated tokens of `text` on this session's model; `headroom` as in estimateTokens (see also underestimate). */
-  private textTokens(text: string, headroom?: number): number {
-    return Math.ceil(estimateTokens(text, { model: this.model, headroom }) * this.underestimate);
+  private textTokens(text: string, headroom?: number, model = this.model): number {
+    return Math.ceil(estimateTokens(text, { model, headroom }) * this.underestimate);
   }
 
   /** The estimated size of a message on this session's model; `headroom` as in estimateTokens. */
-  private messageSizer(headroom?: number): (m: Message) => number {
-    const size = messageTokens(this.model, reasoningReplay(this.config, this.model), headroom);
+  private messageSizer(headroom?: number, model = this.model): (m: Message) => number {
+    const size = messageTokens(model, reasoningReplay(this.config, model), headroom);
     return (m) => Math.ceil(size(m) * this.underestimate);
   }
 
   /** Estimated tokens of the system prompt and tool schemas. Looking doesn't freeze them. */
-  private prefixTokens(headroom?: number): number {
+  private prefixTokens(headroom?: number, model = this.model): number {
     const { system, tools } = this.prefix ?? this.buildPrefix().prefix;
-    return estimateTokens(system + JSON.stringify(tools), { model: this.model, headroom });
+    return estimateTokens(system + JSON.stringify(tools), { model, headroom });
+  }
+
+  /**
+   * `counted`, for this session's model. Once something was left out of a message, another model's count says little:
+   * it is then what this one's server last counted, while the messages that covers go to it as they did, or else the
+   * other's count with the difference in the long messages, which is rougher.
+   */
+  private get countedTokens(): number {
+    const { tokens, messages, model } = this.counted;
+    if (!tokens || model === this.model || !this.shortenedBefore) return tokens;
+    const sizeOf = this.messageSizer(0);
+    const now = this.conversation.view.messages.slice(0, messages);
+    const own = this.countedBy.get(this.model);
+    if (own?.messages.every((m, i) => now[i] && sameFor(this.model, m, now[i])))
+      return own.tokens + now.slice(own.messages.length).reduce((a, m) => a + sizeOf(m), 0);
+    const more = (m: StoredMessage) => (m.sentTo ? sizeOf(m) - sizeOf(asSent(m, model)) : 0);
+    return Math.max(1, tokens + now.reduce((a, m) => a + more(m), 0));
   }
 
   /**
@@ -830,11 +851,11 @@ export class Session {
     const { messages } = this.conversation.view;
     const sizeOf = this.messageSizer(0);
     const size = (from: number, to: number) => messages.slice(from, to).reduce((a, m) => a + sizeOf(m), 0);
-    const { counted } = this;
-    if (!counted.tokens) return this.prefixTokens(0) + size(0, count);
+    const { counted, countedTokens } = this;
+    if (!countedTokens) return this.prefixTokens(0) + size(0, count);
     return count < counted.messages
-      ? counted.tokens - size(count, counted.messages)
-      : counted.tokens + size(counted.messages, count);
+      ? countedTokens - size(count, counted.messages)
+      : countedTokens + size(counted.messages, count);
   }
 
   /** The next request is longer than the whole context window: the server would refuse it, or cut it silently. */
@@ -882,6 +903,10 @@ export class Session {
   private async *makeRoom(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
     if (this.refusesTooLong && this.instructionsFillWindow) return; // the refusal says so, and what to do
     const need = this.shouldCompact();
+    if (need && this.answeredBy !== this.model && this.shortenedBefore) {
+      yield* this.shortenForNext(this.model);
+      if (!this.overWindow) return; // whatever else there is to compact can wait for the next step
+    }
     if (need === 'summarize') {
       yield { type: 'compacting' };
       yield* this.compactAutomatically(signal);
@@ -907,29 +932,54 @@ export class Session {
     }
   }
 
-  /**
-   * Shorten what requests carry of a conversation that is over the window until it fits (shortenMessages), and return
-   * what to tell the user; undefined when there was nothing to do. The conversation itself keeps every word. Cut down
-   * to where compaction starts, not to the last token, so the next steps don't have to cut again.
-   */
+  /** shortenFor this session's model, when the conversation is over its window. */
   private shortenToFit(): string | undefined {
-    if (!this.overWindow) return undefined;
+    return this.overWindow ? this.shortenFor(this.model) : undefined;
+  }
+
+  /**
+   * Shorten what requests to `model` carry of the conversation until it fits (shortenMessages), and return what to tell
+   * the user; undefined when there was nothing to do. The conversation itself keeps every word, and other models get
+   * what they got. Cut down to where compaction starts, not to the last token, so the next steps don't have to cut again.
+   */
+  private shortenFor(model: string): string | undefined {
     const { messages, generation } = this.conversation.view;
-    const window = this.numCtx;
-    const prefix = this.prefixTokens();
-    const target = Math.floor(this.contextBudget * this.config.compaction.trigger) - prefix;
+    const window = this.windowOf(model);
+    const prefix = this.prefixTokens(undefined, model);
+    const target = Math.floor(this.budgetFor(model) * this.config.compaction.trigger) - prefix;
     // In a small window the prefix can fill most of that: the messages then get half of what it leaves.
     const room = Math.max(target, Math.floor((window - prefix) / 2));
     if (room <= 0) return undefined;
-    const sizeOf = this.messageSizer();
-    const cut = shortenMessages(messages, room, sizeOf, (t) => this.textTokens(t));
+    const sizeOf = this.messageSizer(undefined, model);
+    const cut = shortenMessages(messages, room, sizeOf, (t) => this.textTokens(t, undefined, model), model);
     if (!cut.left.length) return undefined;
-    const { model } = this;
-    const shortened = cut.messages.map((m) => (m.sent ? { ...m, sent: { ...m.sent, model } } : m));
-    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => shortened });
+    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => cut.messages });
     if (!applied.ok) return undefined;
-    this.lastPromptTokens = prefix + cut.messages.reduce((a, m) => a + sizeOf(m), 0);
-    return leftOutNotice(cut.left, this.model, window);
+    if (model === this.model) this.lastPromptTokens = prefix + cut.messages.reduce((a, m) => a + sizeOf(m), 0);
+    return leftOutNotice(cut.left, model, window);
+  }
+
+  /** Whether something was left out of a message for some model's window (StoredMessage.sentTo). */
+  private get shortenedBefore(): boolean {
+    return this.conversation.view.messages.some((m) => m.sentTo);
+  }
+
+  /**
+   * Shortens the conversation for `model`, which takes it over and has no room for all of it, when messages in it were
+   * shortened before. A summary would take those out of the conversation for every model, only because of the switch. A
+   * model with as much room as one that has them short gets the same texts; for another they are cut to its own room.
+   */
+  private *shortenForNext(model: string): Generator<AgentEvent> {
+    const { messages } = this.conversation.view;
+    const names = new Set(messages.flatMap((m) => Object.keys(m.sentTo ?? {})));
+    const twin = [...names].find((name) => this.budgetFor(name) === this.budgetFor(model));
+    if (twin !== undefined && !names.has(model)) {
+      const same = messages.map((m) => sending(m, model, m.sentTo?.[twin]));
+      this.conversation.apply({ kind: 'rewrite', map: () => same });
+      if (model === this.model ? !this.shouldCompact() : this.fitsModel(model)) return;
+    }
+    const leftOut = this.shortenFor(model);
+    if (leftOut) yield { type: 'notice', text: leftOut };
   }
 
   /**
@@ -947,7 +997,7 @@ export class Session {
     const window = Math.min(known, refused.window ?? estimate);
     const tokens = Math.max(refused.tokens ?? estimate, window + 1);
     this.underestimate = Math.max(1, tokens / estimate);
-    this.counted = { tokens, messages: sent };
+    this.counted = { tokens, messages: sent, model: this.model };
     if (window >= known) return undefined;
     if (refused.window === undefined) {
       this.guessedWindow = { model: this.model, tokens: window };
@@ -1060,7 +1110,7 @@ export class Session {
     const digests = await this.digestOutputs(asked.messages, at, signal);
     // Counted without headroom, as promptTokens counts what it is taken from.
     const size = (t: string) => this.textTokens(t, 0);
-    const { messages, freed } = withDigests(asked.messages, at, digests, 'to free context', size);
+    const { messages, freed } = withDigests(asked.messages, at, digests, 'to free context', size, this.model);
     const applied = this.conversation.apply({ kind: 'rewrite', basis: asked.generation, map: () => messages });
     if (!applied.ok) return 0;
     this.lastPromptTokens = Math.max(0, before - freed);
@@ -1069,7 +1119,7 @@ export class Session {
 
   /** The tool results trimToolOutput replaces when it keeps the newest `keep`. */
   private trimmable(messages: readonly Message[], keep: number): number[] {
-    return oldToolOutput(messages, { keep, big: (m) => this.textTokens(asSent(m).content) >= 200 });
+    return oldToolOutput(messages, { keep, big: (m) => this.textTokens(asSent(m, this.model).content) >= 200 });
   }
 
   /**
@@ -1185,7 +1235,7 @@ export class Session {
     if (older.length) {
       const digests = await this.digestOutputs(asked.messages, older, signal);
       const tokens = (t: string) => this.textTokens(t);
-      const { messages } = withDigests(asked.messages, older, digests, 'during compaction', tokens);
+      const { messages } = withDigests(asked.messages, older, digests, 'during compaction', tokens, this.model);
       const rewritten = this.conversation.apply({ kind: 'rewrite', basis, map: () => messages });
       if (!rewritten.ok) return 'changed';
       basis = rewritten.view.generation;
@@ -1373,7 +1423,8 @@ export class Session {
       drawsCards: this.tellsOfCards,
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.history.deleteRecoverable,
-      inContext: (tool, output) => heldInContext(this.conversation.view.messages, tool, normalizeText(output)),
+      inContext: (tool, output) =>
+        heldInContext(this.conversation.view.messages, tool, normalizeText(output), this.model),
     };
   }
 
@@ -1551,7 +1602,6 @@ export class Session {
     for await (const text of prepareModelServer(this.config, this.model, { signal: opts.signal }))
       yield { type: 'notice', text };
     if (await this.leaveOutUnseenPictures(opts.signal)) yield { type: 'notice', text: unseenNotice(this.model) };
-    this.giveBackLeftOutText();
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -1739,28 +1789,6 @@ export class Session {
     return applied.ok && leftOut(seen) > leftOut(messages);
   }
 
-  /**
-   * Gives back the words that were left out of requests for another model's window (shortenToFit), if this model has
-   * room for them before compaction starts. If not, they stay out for this one too: making room for all of it would
-   * take whole turns out of the conversation. As with pictures, sent bytes change only after a switch.
-   */
-  private giveBackLeftOutText() {
-    const { messages } = this.conversation.view;
-    const { model } = this;
-    if (!messages.some((m) => m.sent && m.sent.model !== model)) return;
-    const whole = wholeAgain(messages, model);
-    const sizeOf = this.messageSizer(0);
-    const size = (ms: readonly StoredMessage[]) => ms.reduce((a, m) => a + sizeOf(m), 0);
-    const added = size(whole) - size(messages);
-    if (this.promptTokens() + added > this.contextBudget * this.config.compaction.trigger) {
-      const kept = messages.map((m) => (m.sent ? { ...m, sent: { ...m.sent, model } } : m));
-      this.conversation.apply({ kind: 'rewrite', map: () => kept });
-      return;
-    }
-    this.conversation.apply({ kind: 'rewrite', map: () => whole });
-    if (this.counted.tokens) this.counted.tokens += added;
-  }
-
   /** Add messages to the end of the conversation (see Conversation's append). */
   private add(...messages: StoredMessage[]) {
     if (messages.length) this.conversation.apply({ kind: 'append', messages });
@@ -1789,7 +1817,12 @@ export class Session {
     | 'stop'
   > {
     const reasoning = reasoningReplay(this.config, this.model);
-    const req = buildRequest({ prefix: this.frozenPrefix, history: this.conversation.view.messages, reasoning });
+    const req = buildRequest({
+      prefix: this.frozenPrefix,
+      history: this.conversation.view.messages,
+      reasoning,
+      model: this.model,
+    });
     // The owner's level as this request read it: they may change it while the reply streams.
     const chosenThink = this.think;
     const stepThink = state.noThinkOnce
@@ -2183,6 +2216,7 @@ export class Session {
     this.answeredBy = this.model;
     // After the reply is stored: the count covers it.
     this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
+    this.countedBy.set(this.model, { tokens: this.counted.tokens, messages: this.conversation.view.messages });
     this.underestimate = 1;
     // The server took more than the window it once named: it was started again with a larger one, or a router sent the
     // request to another provider.
@@ -2611,6 +2645,10 @@ export class Session {
    */
   private async *makeRoomOn(model: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, boolean> {
     if (this.fitsModel(model)) return true;
+    if (this.shortenedBefore) {
+      yield* this.shortenForNext(model);
+      if (this.fitsModel(model)) return true;
+    }
     yield { type: 'compacting' };
     yield* this.compactAutomatically(signal, this.budgetFor(model));
     if (this.fitsModel(model)) return true;

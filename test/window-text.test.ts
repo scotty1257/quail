@@ -1,0 +1,195 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AgentEvent, Session } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { createSession } from '../src/modes';
+import { loadSessionById } from '../src/store/db';
+import { FakeOpenAI } from './fake-openai';
+
+/**
+ * A long message between models of different windows (#541): each gets as much of it as it has room for, whatever was
+ * left out for another, and what one model was sent stays the same bytes for as long as the conversation goes on.
+ */
+const small = new FakeOpenAI('llama');
+const middle = new FakeOpenAI('llama');
+const large = new FakeOpenAI('llama');
+const servers = { small, middle, large };
+beforeAll(async () => {
+  for (const server of Object.values(servers)) await server.start();
+});
+afterAll(() => {
+  for (const server of Object.values(servers)) server.close();
+  setProviders(DEFAULT_PROVIDERS);
+});
+beforeEach(() => {
+  const at = (server: FakeOpenAI) => ({ baseUrl: `${server.base}/v1`, apiKey: 'k' });
+  for (const server of Object.values(servers)) {
+    server.reset();
+    server.responder = (body) => (isSummary(body) ? { content: SUMMARY } : undefined);
+  }
+  Object.assign(small, { window: 32768 });
+  Object.assign(middle, { window: 49152 });
+  Object.assign(large, { window: 131072 });
+  setProviders({ ...DEFAULT_PROVIDERS, small: at(small), middle: at(middle), large: at(large) });
+});
+
+type Sent = { role: string; content: string }[];
+const sentIn = (body: unknown) => (body as { messages: Sent }).messages;
+const lastTo = (server: FakeOpenAI): Sent => sentIn(server.requests.at(-1));
+const isSummary = (body: unknown) => /^(\[compaction\]|<earlier_turns>)/.test(String(sentIn(body).at(-1)?.content));
+const summaries = () => Object.values(servers).flatMap((s) => (s.requests as unknown[]).filter(isSummary));
+const SUMMARY = JSON.stringify({ task: 'the log', constraints: [], decisions: [], files: [], progress: 'read' });
+
+/** Prose of about `tokens` tokens as the fake servers count them. */
+const prose = (tokens: number) => `OPENING ${'lorem ipsum '.repeat(Math.floor(tokens / 3))}CLOSING`;
+const LONG = `what went wrong? ${prose(60000)}`;
+
+const contexts = { default: 32768, 'small/m': 32768, 'small/twin': 32768, 'middle/m': 49152, 'large/m': 131072 };
+function open(
+  patch: Partial<Config> = {},
+  o: { mode?: 'chat' | 'code'; id?: string; model?: string; cwd?: string } = {},
+) {
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    grounding: 'off',
+    checkpoints: false,
+    context: contexts,
+    local: { ...DEFAULTS.local, start: false },
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false, stuckNudge: false },
+    models: { ...DEFAULTS.models, code: 'small/m', chat: 'small/m', heavy: '', fast: 'small/m' },
+    ...patch,
+  };
+  const cwd = o.cwd ?? mkdtempSync(join(tmpdir(), 'quail-window-'));
+  const messages = o.id ? loadSessionById(o.id)?.messages : undefined;
+  return createSession({ config, mode: o.mode ?? 'chat', cwd, model: o.model ?? 'small/m', id: o.id, messages });
+}
+
+async function run(s: Session, input: string, model = s.model) {
+  s.model = model;
+  const evs: AgentEvent[] = [];
+  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+  return evs;
+}
+const leftOut = (evs: AgentEvent[]) => evs.filter((e) => e.type === 'notice' && /left out the middle/.test(e.text));
+const holdsAll = (sent: Sent) => sent.some((m) => m.content?.includes(LONG));
+/** What a model got of the long message. */
+const partOf = (sent: Sent) => sent.find((m) => m.content?.includes('what went wrong?'))?.content ?? '';
+
+describe('a long message, shortened for a small model', () => {
+  it('is whole for a large one and the same bytes again for the small one, in any order', async () => {
+    const s = open();
+    expect(leftOut(await run(s, LONG))).toHaveLength(1);
+    const bySmall = lastTo(small);
+    expect(holdsAll(bySmall)).toBe(false);
+    await run(s, 'and now?', 'large/m');
+    const byLarge = lastTo(large);
+    expect(holdsAll(byLarge)).toBe(true);
+    expect(leftOut(await run(s, 'and then?', 'small/m'))).toEqual([]);
+    expect(lastTo(small).slice(0, bySmall.length)).toEqual(bySmall);
+    await run(s, 'thanks', 'large/m');
+    expect(lastTo(large).slice(0, byLarge.length)).toEqual(byLarge);
+    expect(summaries()).toEqual([]);
+    expect(s.conversation.view.messages[0].content).toContain(LONG);
+  });
+
+  it('is the same for each of them after the conversation is opened again', async () => {
+    const s = open();
+    await run(s, LONG);
+    const bySmall = lastTo(small);
+    await run(s, 'and now?', 'large/m');
+    const byLarge = lastTo(large);
+    s.close();
+    const again = open({}, { id: s.id, cwd: s.cwd });
+    expect(again.conversation.view.messages).toHaveLength(4);
+    await run(again, 'back', 'small/m');
+    expect(lastTo(small).slice(0, bySmall.length)).toEqual(bySmall);
+    await run(again, 'and back', 'large/m');
+    expect(lastTo(large).slice(0, byLarge.length)).toEqual(byLarge);
+  });
+
+  it('goes to one between the two with as much of it as fits, and says so', async () => {
+    const s = open();
+    await run(s, LONG);
+    const bySmall = partOf(lastTo(small));
+    expect(leftOut(await run(s, 'and now?', 'middle/m'))).toHaveLength(1);
+    expect(middle.refused).toBe(0);
+    const byMiddle = lastTo(middle);
+    expect(holdsAll(byMiddle)).toBe(false);
+    expect(partOf(byMiddle).length).toBeGreaterThan(bySmall.length * 1.3);
+    expect(leftOut(await run(s, 'thanks'))).toEqual([]);
+    expect(lastTo(middle).slice(0, byMiddle.length)).toEqual(byMiddle);
+    expect(summaries()).toEqual([]);
+  });
+
+  it('is shortened again, not summarized, for a small one that has less room after a turn with a large one', async () => {
+    const s = open();
+    await run(s, LONG);
+    await run(s, `look at this too: ${prose(9000)}`, 'large/m');
+    await run(s, 'and now?', 'small/m');
+    expect(summaries()).toEqual([]);
+    expect(small.refused).toBe(1); // the first message only
+    expect(partOf(lastTo(small))).not.toBe('');
+    expect(s.conversation.view.messages[0].content).toContain(LONG);
+  });
+
+  it('is summarized whole by /compact right after the switch to a large one', async () => {
+    const s = open({ compaction: { ...DEFAULTS.compaction, target: 0.01 } });
+    await run(s, LONG);
+    await run(s, 'and then?');
+    s.model = 'large/m';
+    expect(await s.compact()).toBe('compacted');
+    expect(large.requests).toHaveLength(1);
+    expect(holdsAll(lastTo(large))).toBe(true);
+  });
+
+  it('counts for the context meter as the model that has the conversation gets it', async () => {
+    const s = open();
+    await run(s, LONG);
+    const bySmall = s.lastPromptTokens;
+    s.model = 'large/m';
+    expect(s.lastPromptTokens).toBeGreaterThan(50_000);
+    s.model = 'small/m';
+    expect(s.lastPromptTokens).toBe(bySmall);
+  });
+});
+
+describe('a turn handed to a heavy model', () => {
+  const heavyIs = (heavy: string): Partial<Config> => ({
+    escalateAfter: 3,
+    escalation: 'handover',
+    models: { ...DEFAULTS.models, code: 'small/m', chat: 'small/m', heavy, fast: 'small/m' },
+  });
+  const failures = Array.from({ length: 3 }, (_, i) => ({
+    tool_calls: [{ function: { name: 'read_file', arguments: { path: `missing${i}.txt` } } }],
+  }));
+
+  it('goes with the whole message when the heavy one has room, and comes back to the same bytes', async () => {
+    const s = open(heavyIs('large/m'), { mode: 'code' });
+    await run(s, LONG);
+    small.script = [...failures];
+    await run(s, 'look into it');
+    expect(holdsAll(lastTo(large))).toBe(true);
+    const bySmall = lastTo(small);
+    await run(s, 'thanks');
+    expect(s.model).toBe('small/m');
+    expect(lastTo(small).slice(0, bySmall.length)).toEqual(bySmall);
+    expect(summaries()).toEqual([]);
+  });
+
+  it('goes with less of it, not with a summary, when the heavy one is the smaller', async () => {
+    const s = open(heavyIs('small/heavy'), { mode: 'code', model: 'middle/m' });
+    await run(s, LONG);
+    const byMiddle = lastTo(middle);
+    middle.script = [...failures];
+    const evs = await run(s, 'look into it');
+    expect(evs.some((e) => e.type === 'escalated')).toBe(true);
+    const byHeavy = small.requests.find((r) => (r as { model?: string }).model === 'heavy');
+    expect(partOf(sentIn(byHeavy)).length).toBeLessThan(partOf(byMiddle).length);
+    await run(s, 'thanks', 'middle/m');
+    expect(lastTo(middle).slice(0, byMiddle.length)).toEqual(byMiddle);
+    expect(summaries()).toEqual([]);
+  });
+});

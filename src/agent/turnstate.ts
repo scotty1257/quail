@@ -17,7 +17,7 @@ export const PLAN_REMINDER_GAP = 4;
 /** A conversation before room was made in it, and what the session knew of its size. */
 export interface BeforeRoom {
   view: View;
-  counted: { tokens: number; messages: number };
+  counted: { tokens: number; messages: number; model: string };
   sinceCompaction: number;
 }
 

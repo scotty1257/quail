@@ -346,17 +346,17 @@ describe('a summary of turns about to be dropped', () => {
 
 describe('shortenMessages', () => {
   const size = (m: Message) => {
-    const sent = asSent(m);
+    const sent = asSent(m, 'm');
     return sent.content.length + (sent.tool_calls ? JSON.stringify(sent.tool_calls).length : 0);
   };
   const total = (ms: Message[]) => ms.reduce((a, m) => a + size(m), 0);
   const len = (t: string) => t.length;
   /** The messages as a request carries them, and what was left out; the messages themselves must stay whole. */
   const shorten = (msgs: Message[], room: number) => {
-    const { messages, left } = shortenMessages(msgs, room, size, len);
+    const { messages, left } = shortenMessages(msgs, room, size, len, 'm');
     expect(messages.map((m) => m.content)).toEqual(msgs.map((m) => m.content));
     expect(messages.map((m) => m.tool_calls)).toEqual(msgs.map((m) => m.tool_calls));
-    return { messages: messages.map(asSent), left, stored: messages };
+    return { messages: messages.map((m) => asSent(m, 'm')), left, stored: messages };
   };
   const CUT = /\n\[… \d+ characters left out …\]\n/;
 
@@ -452,8 +452,8 @@ describe('shortenMessages', () => {
     const asked = 'Why does the total come out wrong for a long list? '.repeat(580);
     const msgs = [write(line.repeat(99_000 / line.length)), tool('ok', 'write_file'), user(asked)];
     for (const room of [12_000, 20_000, 30_000]) {
-      const { messages, left } = shortenMessages(msgs, room, sizeOf, tokens);
-      const sent = messages.map(asSent);
+      const { messages, left } = shortenMessages(msgs, room, sizeOf, tokens, 'm');
+      const sent = messages.map((m) => asSent(m, 'm'));
       const size = sent.reduce((a, m) => a + sizeOf(m), 0);
       expect(size).toBeLessThanOrEqual(room);
       expect(size).toBeGreaterThan(room * 0.8);

@@ -6,7 +6,15 @@ import { jsonObjectIn } from '../llm/nearjson';
 import { estimateTokens } from '../llm/tokens';
 import { headText, tailText } from '../util/text';
 import { isHarnessMessage, kindOf } from './kind';
-import { asSent, type ReasoningReplay, type StoredMessage, unwrapCall, withText } from './request';
+import {
+  asSent,
+  type ReasoningReplay,
+  type SentTexts,
+  type StoredMessage,
+  sending,
+  unwrapCall,
+  withText,
+} from './request';
 import { DIGEST_MARK, isCompacted, REMOVED_MARK, ranAs, ranTool } from './storedcall';
 
 /**
@@ -241,7 +249,7 @@ export function compactionPoint(budget: number, c: Config['compaction']): number
  */
 export function messageTokens(model: string, reasoning: ReasoningReplay, headroom?: number): (m: Message) => number {
   return (m) => {
-    const { content, thinking, tool_calls } = asSent(m);
+    const { content, thinking, tool_calls } = asSent(m, model);
     return estimateTokens(
       content + (reasoning === 'preserve' && thinking ? thinking : '') + (tool_calls ? JSON.stringify(tool_calls) : ''),
       { model, headroom },
@@ -364,7 +372,7 @@ type Shorten = (text: string, name: string, own: boolean) => string;
  * What a request would carry for `m` with each text in it passed through `change`: what it says, without the blocks
  * and tags that have to stay whole (messageParts), and each string in its tool calls' arguments.
  */
-function mapTexts(m: Message, change: Shorten): NonNullable<StoredMessage['sent']> {
+function mapTexts(m: Message, change: Shorten): SentTexts {
   const name = messageName(m);
   const parts: MessagePart[] = m.role === 'user' ? messageParts(m.content) : [{ text: m.content, from: 'added' }];
   const content = parts.map((p) => {
@@ -397,7 +405,7 @@ const SHORTEST_CUT = 60;
 
 /**
  * `messages` cut to about `room` tokens by leaving the middle of the longest texts out of what requests carry for them
- * (StoredMessage.sent), and what was left out. The owner's own words are cut last, and only by what the rest at its
+ * to `model` (StoredMessage.sentTo), and what was left out. The owner's own words are cut last, and only by what the rest at its
  * shortest doesn't free. The last resort for a conversation that is longer than the context window as it is: a text
  * says where it was cut (fitText), and the messages themselves keep every word. It starts from those, so cutting a
  * second time doesn't cut what is left of the first. `sizeOf` is the size of a message and `tokens` of a text, on the
@@ -408,6 +416,7 @@ export function shortenMessages<M extends Message>(
   room: number,
   sizeOf: (m: Message) => number,
   tokens: (text: string) => number,
+  model: string,
 ): { messages: M[]; left: LeftOut[] } {
   const whole = messages.map(withoutSent).map((m) => sizedTexts(m, sizeOf, tokens));
   const sizesOf = (own: boolean) => whole.flatMap((w) => w.texts.filter((t) => t.own === own).map((t) => t.size));
@@ -417,7 +426,7 @@ export function shortenMessages<M extends Message>(
   const others = sum(sizes.other.map((n) => Math.min(n, otherCap)));
   const ownCap = Math.max(SHORTEST_CUT, capFor(sizes.own, room - fixed - others));
   const left: LeftOut[] = [];
-  const shortened = whole.map(({ m, sizeIn }) => {
+  const shortened = whole.map(({ m, sizeIn }, at) => {
     let cut = false;
     const sent = mapTexts(m, (text, name, own) => {
       const fitted = fitText(text, own ? ownCap : otherCap, sizeIn);
@@ -426,7 +435,7 @@ export function shortenMessages<M extends Message>(
       left.push({ name, chars: text.length - fitted.length, of: text.length });
       return fitted;
     });
-    return cut ? { ...m, sent } : m;
+    return sending(messages[at], model, cut ? sent : undefined);
   });
   return { messages: shortened, left };
 }
@@ -470,17 +479,10 @@ const sum = (ns: readonly number[]) => ns.reduce((a, n) => a + n, 0);
 
 /** `m` as it was before anything was left out of what requests carry for it. */
 function withoutSent<M extends Message>(m: M): M {
-  if (!(m as StoredMessage).sent) return m;
-  const { sent: _, ...whole } = m as M & StoredMessage;
+  if (!(m as StoredMessage).sentTo) return m;
+  const { sentTo: _, ...whole } = m as M & StoredMessage;
   return whole as unknown as M;
 }
-
-/**
- * The messages with every word back in those that were shortened for another model than `model`: that one may have a
- * larger window, and its server has none of the shorter ones cached. The same objects where nothing changed.
- */
-export const wholeAgain = (messages: readonly StoredMessage[], model: string): StoredMessage[] =>
-  messages.map((m) => (m.sent && m.sent.model !== model ? withoutSent(m) : m));
 
 const OWNER_MESSAGE = 'your message';
 
@@ -599,7 +601,7 @@ export function parseDigests(raw: string, ids: ReadonlySet<number>): Map<number,
 /**
  * The history with each result at `indexes` replaced: by its digest when `digests` has one and it is smaller than the
  * output (a digest that isn't would free nothing), otherwise by the removal note (`why` says when it was removed).
- * Returns the tokens freed too.
+ * Returns the tokens freed too, in requests to `model`.
  */
 export function withDigests(
   messages: readonly Message[],
@@ -607,6 +609,7 @@ export function withDigests(
   digests: ReadonlyMap<number, string>,
   why: string,
   tokens: (text: string) => number,
+  model?: string,
 ): { messages: Message[]; freed: number } {
   const at = new Set(indexes);
   let freed = 0;
@@ -614,7 +617,7 @@ export function withDigests(
     if (!at.has(i)) return m;
     const digest = digests.get(i);
     const digested = digest && digestedNote(m, digest);
-    const size = tokens(asSent(m).content);
+    const size = tokens(asSent(m, model).content);
     const content = digested && tokens(digested) < size ? digested : removedNote(m, why);
     freed += Math.max(0, size - tokens(content));
     return { ...withoutSent(m), content };
