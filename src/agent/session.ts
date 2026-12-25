@@ -2198,11 +2198,13 @@ export class Session {
     if (!messages.some((m) => m.images?.length)) return;
     const { model } = this;
     const { host } = this.config;
+    // Asked first: the answer also tells where an Ollama model runs.
     const sees = await unlessStopped(signal, () => visionAtOnce(host, model));
     if (signal.aborted) return;
-    const seen = leaveOutUnseen(messages, { model, sees, server: serverOf(host, model) });
+    const to = { model, sees, here: runsHere(host, model), server: serverOf(host, model) };
+    const seen = leaveOutUnseen(messages, to);
     const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
-    const text = applied.ok && pictureNotice(messages, seen, model);
+    const text = applied.ok && pictureNotice(messages, seen, to);
     if (!text) return;
     this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(model));
     yield { type: 'notice', text };

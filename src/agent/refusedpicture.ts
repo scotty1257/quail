@@ -195,10 +195,14 @@ export function withPictureNews(e: BackendError, says: string): BackendError {
   return new BackendError(`${asSentence(e.message)} ${says}`, e.kind, e.status);
 }
 
-/** The model a request goes to: whether it sees (undefined when only trying can tell), and its server (serverOf). */
+/**
+ * The model a request goes to: whether it sees (undefined when only trying can tell), whether it runs on this machine
+ * (runsHere), and its server (serverOf).
+ */
 export interface PictureReader {
   model: string;
   sees: boolean | undefined;
+  here: boolean;
   server: string | undefined;
 }
 
@@ -207,9 +211,9 @@ export interface PictureReader {
  * false) gets no pictures, a tool's included, and one that can gets them back. They stay out for a model that has
  * refused them, and for one that couldn't see them when nothing says that it can now (undefined).
  *
- * Undefined is also every hosted model. The owner's pictures go to it, since they chose to send them. A tool's go only
- * to the server they were taken for: a screenshot is taken only for a local model that can see it (modelSeesImages),
- * and must not leave later with the conversation.
+ * The owner's pictures go to any other model, since they chose to send them. A tool's go only to a model that sees and
+ * runs on this machine, or to the server they were taken for: a screenshot is taken only for a local model that can see
+ * it (modelSeesImages), and must not leave later with the conversation.
  */
 export function leaveOutUnseen(messages: readonly StoredMessage[], to: PictureReader): StoredMessage[] {
   return messages.map((m) => {
@@ -222,11 +226,11 @@ export function leaveOutUnseen(messages: readonly StoredMessage[], to: PictureRe
 }
 
 /** Why `m`'s pictures stay out of a request; undefined when they go. The mark it has already is kept where it holds. */
-function whyLeftOut(m: StoredMessage, { model, sees, server }: PictureReader): PicturesLeftOut | undefined {
+function whyLeftOut(m: StoredMessage, { model, sees, here, server }: PictureReader): PicturesLeftOut | undefined {
   const why = m.picturesLeftOut;
   if (sees === false) return why && !why.kept ? why : { unseenBy: model };
   if (why?.unseenBy === model && (why.tried || (sees === undefined && !why.kept))) return why;
-  const mayGo = sees || m.role !== 'tool' || (m.takenFor !== undefined && m.takenFor === server);
+  const mayGo = (sees && here) || m.role !== 'tool' || (m.takenFor !== undefined && m.takenFor === server);
   if (mayGo) return undefined;
   return why?.kept ? why : { unseenBy: model, kept: true };
 }
@@ -235,16 +239,17 @@ function whyLeftOut(m: StoredMessage, { model, sees, server }: PictureReader): P
 export function leftOutNotice(
   before: readonly StoredMessage[],
   after: readonly StoredMessage[],
-  model: string,
+  to: PictureReader,
 ): string | undefined {
   const left = after.filter((m, i) => m.picturesLeftOut && m !== before[i]);
-  if (left.some((m) => m.picturesLeftOut?.kept)) return keptNotice(model);
+  if (left.some((m) => m.picturesLeftOut?.kept)) return keptNotice(to);
   if (!left.length) return undefined;
-  return `${model} can't see images, so the pictures sent earlier in this conversation are left out of what it reads.`;
+  return `${to.model} can't see images, so the pictures sent earlier in this conversation are left out of what it reads.`;
 }
 
-/** Why a tool's pictures stay here: the model is hosted, or its server doesn't say whether it sees. */
-function keptNotice(model: string): string {
-  const why = isHosted(model) ? `${model} is a hosted model` : `quail can't tell whether ${model} can see images`;
+/** Why a tool's pictures stay here: the model is hosted or may run elsewhere, or its server can't say if it sees. */
+function keptNotice({ model, here }: PictureReader): string {
+  const unsure = here ? `whether ${model} can see images` : `that ${model} runs on this computer`;
+  const why = isHosted(model) ? `${model} is a hosted model` : `quail can't tell ${unsure}`;
   return `${why}, so the pictures that tools took in this conversation, such as screenshots, are not sent to it. To show it one, attach the picture to a message.`;
 }

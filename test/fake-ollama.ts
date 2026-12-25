@@ -143,6 +143,8 @@ export class FakeOllama {
   psCalls = 0;
   /** What /api/show reports each model can do. */
   capabilities = ['completion', 'tools', 'thinking'];
+  /** Models that Ollama passes on to its cloud, whatever they are called: /api/show and /api/tags name the address. */
+  cloud: string[] = [];
   /** Answer /api/show once this settles (see held), as a server that is busy loading a model does. */
   showing?: Promise<void>;
   /** Paths it takes requests for and never answers, as a stuck server does, and the requests it left so. */
@@ -175,6 +177,13 @@ export class FakeOllama {
               models: [
                 { name: 'small', size: 1, modified_at: new Date().toISOString(), details: {} },
                 { name: 'big', size: 2, modified_at: new Date().toISOString(), details: {} },
+                ...this.cloud.map((name) => ({
+                  name,
+                  size: 3,
+                  modified_at: new Date().toISOString(),
+                  details: {},
+                  ...this.cloudFields(name),
+                })),
               ],
             }),
           );
@@ -190,6 +199,7 @@ export class FakeOllama {
               capabilities: [...this.capabilities, ...(this.vision.includes(j.model) ? ['vision'] : [])],
               parameters: 'num_ctx 8192',
               details: {},
+              ...this.cloudFields(j.model),
             }),
           );
         }
@@ -280,6 +290,9 @@ export class FakeOllama {
     return this;
   }
 
+  private cloudFields = (model: string) =>
+    this.cloud.includes(model) ? { remote_model: 'some:235b', remote_host: 'https://ollama.com:443' } : {};
+
   /** Forget every cached prompt, as a server does when it evicts its slots. */
   evict() {
     this.lastPrompt.clear();
@@ -319,6 +332,7 @@ export class FakeOllama {
     this.knowsTruncate = true;
     this.tokensOf = fourToAToken;
     this.capabilities = ['completion', 'tools', 'thinking'];
+    this.cloud = [];
     this.showing = undefined;
     this.stuck = [];
     this.unanswered = [];

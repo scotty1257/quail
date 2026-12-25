@@ -321,14 +321,19 @@ describe('which of a tool’s pictures are left out', () => {
     takenFor: HOME,
   };
   const mine: StoredMessage = { role: 'user', kind: 'owner', content: 'one', images: [MINE] };
-  const to = (model: string, sees: boolean | undefined, server: string | undefined = AWAY) => ({ model, sees, server });
+  const to = (model: string, sees: boolean | undefined, server = AWAY) => ({
+    model,
+    sees,
+    here: server.startsWith('http://127.0.0.1'),
+    server,
+  });
 
   it('those taken for another server where quail can’t check that the model sees, the owner’s none', () => {
     const [first, second] = leaveOutUnseen([mine, shot], to('a', undefined));
     expect(first).toBe(mine);
     expect(leftOutNote(second)).toBe(NOTE);
     expect(leaveOutUnseen([second], to('b', undefined))[0]).toBe(second);
-    expect(leaveOutUnseen([second], to('a', true))).toEqual([shot]);
+    expect(leaveOutUnseen([second], to('a', true, 'http://127.0.0.1:2'))).toEqual([shot]);
     expect(leaveOutUnseen([second], to('a', undefined, HOME))).toEqual([shot]);
     expect(leaveOutUnseen([shot], to('a', undefined, HOME))[0]).toBe(shot);
   });

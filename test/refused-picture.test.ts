@@ -344,7 +344,7 @@ describe('which pictures are left out', () => {
     ...(images ? { images } : {}),
   });
   const reply = (content: string): StoredMessage => ({ role: 'assistant', content });
-  const to = (model: string, sees: boolean | undefined) => ({ model, sees, server: 'http://127.0.0.1:1' });
+  const to = (model: string, sees: boolean | undefined) => ({ model, sees, here: true, server: 'http://127.0.0.1:1' });
 
   const stopped = reply('[Interrupted by the user — stop here unless asked to continue.]');
 
