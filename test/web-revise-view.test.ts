@@ -259,6 +259,19 @@ describe('the words of an edit that was not sent', () => {
     expect(rule).toContain('overflow-y: auto');
   });
 
+  it('have a section each, named by its message, and by its place when a message has two', () => {
+    const waiting = (original: string, turn: number, text: string) => ({ edit: { original, turn, text }, there: true });
+    const edits = [waiting('Fix the parser', 1, 'a'), waiting('Add a test', 2, 'b'), waiting('Fix the parser', 1, 'c')];
+    const html = renderToStaticMarkup(
+      createElement(KeptEdits, { edits, onUse: () => {}, onDiscard: () => {} }) as ReactNode,
+    );
+    expect([...html.matchAll(/<section[^>]* aria-label="([^"]*)"/g)].map((m) => m[1])).toEqual([
+      'Your change to “Fix the parser”, 1 of 2',
+      'Your change to “Add a test”',
+      'Your change to “Fix the parser”, 2 of 2',
+    ]);
+  });
+
   it('say so when their message changed, and offer the message box, also while Quail works', () => {
     const { html } = show(false, REVISE_WHILE_BUSY);
     expect(html).toContain('that message has changed or gone since');

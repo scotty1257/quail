@@ -1,7 +1,7 @@
 /**
  * What the page tells a screen reader about the conversation on screen while the focus stays where it is: that quail
- * finished, waits for an approval or failed, and that the page is offline. The busy line and the streaming answer say
- * nothing of these, so an owner who can't see the page had to go and look. views/Announcements.tsx draws the words.
+ * finished, waits for an approval or failed, that an edit was not sent, and that the page is offline. The busy line and
+ * the streaming answer say nothing of these, so an owner who can't see the page had to go and look. views/Announcements.tsx draws the words.
  */
 
 import { splitArgs } from '../../src/interaction/approvalargs';
@@ -9,7 +9,9 @@ import { type Block, isReplayedTurn } from '../../src/interaction/blocks';
 import { clipToWords } from '../../src/interaction/describe';
 import { duration } from '../../src/util/duration';
 import { approvalCode, approvalQuestion, askedBy, reasonSentence } from './approval';
+import { editArrived, keptLine, messageOf } from './revise';
 import type { ConversationState, Conversations, PendingDecision } from './store';
+import { type KeptEdit, keptEdits, subscribeUnsent } from './unsent';
 import { folderName } from './views/page';
 
 /** One thing said. The id tells two that read the same apart: "Quail finished." after each of two turns. */
@@ -51,11 +53,15 @@ export class Announcer {
   private seen: Seen | undefined;
   /** The decisions each conversation waited on when last looked at, kept so that coming back to one says nothing new. */
   private readonly waiting = new Map<string, ReadonlySet<string>>();
+  /** The edits that were not sent and have been told of. They wait on the page, also when the owner comes back. */
+  private readonly told = new WeakSet<KeptEdit>();
   /** What was said of the connection since it dropped; empty while it is up. */
   private readonly outage = new Set<string>();
 
   constructor(private readonly conversations: Pick<Conversations, 'get' | 'subscribe'>) {
     conversations.subscribe(() => this.look());
+    // Later: a conversation the owner leaves keeps the words of an open edit just before the next one is shown.
+    subscribeUnsent(() => queueMicrotask(() => this.look()));
   }
 
   /** What is in the region now, oldest first. */
@@ -109,6 +115,13 @@ export class Announcer {
     const known = this.waiting.get(id);
     this.waiting.set(id, new Set(state.pending.map((p) => p.decisionId)));
     for (const p of state.pending) if (!known?.has(p.decisionId)) this.say(waitingWords(p, status));
+
+    const { blocks } = state.transcript;
+    for (const edit of keptEdits(id)) {
+      if (this.told.has(edit) || editArrived(edit, blocks)) continue;
+      this.told.add(edit);
+      this.say(`${keptLine(edit, messageOf(edit, blocks) !== undefined)}. The words are above the message box.`);
+    }
   }
 
   private say(text: string): void {

@@ -183,12 +183,13 @@ export function editingLine(message: { turn?: number }, blocks: Block[], images 
   return `${line} Its image${images === 1 ? ' stays' : 's stay'} attached.`;
 }
 
-/** The line above an edit's words that were not sent. */
-export function keptLine({ original }: KeptEdit, there: boolean): string {
-  const message = `“${clipToWords(original.replace(/\s+/g, ' ').trim(), 60)}”`;
-  if (there) return `Your change to ${message} was not sent:`;
-  return `Your change to ${message} was not sent, and that message has changed or gone since:`;
-}
+/** An edit that was not sent, named by its message. */
+export const keptName = ({ original }: KeptEdit): string =>
+  `Your change to “${clipToWords(original.replace(/\s+/g, ' ').trim(), 60)}”`;
+
+/** What is said of an edit that was not sent, without its words and with no end mark. */
+export const keptLine = (edit: KeptEdit, there: boolean): string =>
+  `${keptName(edit)} was not sent${there ? '' : ', and that message has changed or gone since'}`;
 
 /** What the composer holds: its words and the images attached to them. */
 export interface Held {

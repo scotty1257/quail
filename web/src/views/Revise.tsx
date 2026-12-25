@@ -24,6 +24,7 @@ import {
   type Held,
   keptEdit,
   keptLine,
+  keptName,
   leavesEdit,
   messageOf,
   REVISE_PENDING,
@@ -127,6 +128,16 @@ interface Waiting {
   there: boolean;
 }
 
+/** Each edit's name, with its place among those for the same message when there are several. */
+function keptNames(edits: Waiting[]): string[] {
+  const names = edits.map(({ edit }) => keptName(edit));
+  return names.map((name, i) => {
+    const same = names.filter((other) => other === name).length;
+    const place = names.slice(0, i + 1).filter((other) => other === name).length;
+    return same > 1 ? `${name}, ${place} of ${same}` : name;
+  });
+}
+
 /**
  * The words of edits that were not sent, above the message box until the owner uses or discards them. They are shown
  * whole: when their message changed or went since, they belong to nothing on the page, and the owner may want a part.
@@ -143,12 +154,13 @@ export function KeptEdits({
   onUse: (edit: KeptEdit) => void;
   onDiscard: (edit: KeptEdit) => void;
 }): ReactNode {
+  const names = keptNames(edits);
   return (
     <div className="kept-edits">
       {edits.map(({ edit, there }, i) => (
-        <section className="editing-bar kept-edit" key={`${i}:${edit.turn}`} aria-label="A change that was not sent">
+        <section className="editing-bar kept-edit" key={`${i}:${edit.turn}`} aria-label={names[i]}>
           <div className="editing-bar-text">
-            <p dir="auto">{keptLine(edit, there)}</p>
+            <p dir="auto">{keptLine(edit, there)}:</p>
             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: long words scroll, and the keyboard has to reach them. */}
             <p className="kept-edit-words" dir="auto" tabIndex={0}>
               {edit.text}

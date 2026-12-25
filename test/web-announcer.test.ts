@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Announcer } from '../web/src/announcer';
 import type { Connection, EventFrame, Follower } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
+import { forgetUnsent, type KeptEdit, keepEdit, unsentStore } from '../web/src/unsent';
 import { Announcements } from '../web/src/views/Announcements';
 import { installFakeWindow } from './fake-dom';
 
@@ -484,3 +485,54 @@ async function opened() {
   await p.open();
   return p;
 }
+
+describe('the words of an edit that was not sent', () => {
+  const edit = (text: string): KeptEdit => ({ turn: 1, original: 'Fix the parser', text });
+  const HERE = 'Your change to “Fix the parser” was not sent. The words are above the message box.';
+  const GONE =
+    'Your change to “Fix the parser” was not sent, and that message has changed or gone since. The words are above the message box.';
+  /** Message 1 with `text`, which the engine numbers as its turn ends. */
+  const message = (p: ReturnType<typeof page>, text: string) => {
+    p.frame({ turnId: 't1', controller: { kind: 'turn.started', turnId: 't1', input: text } });
+    p.frame({ turnId: 't1', controller: { kind: 'turn.ended', turnId: 't1', outcome: 'done', turn: 1 } as never });
+  };
+  beforeEach(() => unsentStore.live('elsewhere', { add: () => {}, error: () => {} })());
+  afterEach(() => forgetUnsent());
+
+  it('are told once as they come above the message box, and never read out', async () => {
+    const p = page();
+    await p.open('s', () => message(p, 'Fix the parser'));
+    keepEdit('s', edit('Fix the lexer'));
+    await settle();
+    expect(p.said).toEqual([HERE]);
+    p.notice('t1', 'a word');
+    await p.reconnects();
+    p.announcer.show(undefined);
+    await p.open();
+    expect(p.said).toEqual([HERE]);
+    keepEdit('s', edit('Fix the scanner'));
+    await settle();
+    expect(p.said).toEqual([HERE, HERE]);
+  });
+
+  it('are told when the owner comes back, not as they leave, and say when the message is not there', async () => {
+    const p = page();
+    await p.open('s', () => message(p, 'Fix the printer'));
+    // As the page does: the conversation's view goes, which keeps the words, before the next is shown.
+    keepEdit('s', edit('Fix the lexer'));
+    p.announcer.show(undefined);
+    await settle();
+    expect(p.said).toEqual([]);
+    await p.open();
+    await settle();
+    expect(p.said).toEqual([GONE]);
+  });
+
+  it('are not told once the edit turned out to be sent', async () => {
+    const p = page();
+    await p.open('s', () => message(p, 'Fix the lexer'));
+    keepEdit('s', edit('Fix the lexer'));
+    await settle();
+    expect(p.said).toEqual([]);
+  });
+});
