@@ -97,6 +97,16 @@ describe('a file saved while the question about it is open', () => {
     expect(await undo()).toBeUndefined();
   });
 
+  it('is named on one line, as its name is written', async () => {
+    const name = '❤️ a\u202Eb\nc.txt';
+    file = join(project, name);
+    for (const meanwhile of [save('mine\n'), () => unlinkSync(file)]) {
+      save('one\n')();
+      const { notices } = await turn([call('write_file', { path: name, content: 'x\n', append: true })], meanwhile);
+      expect(notices).toMatch(/^Nothing was written: ❤️ a\\u202eb\\nc\.txt (changed|was deleted) while/);
+    }
+  });
+
   it('write_file does not replace a file made while it asked to create one', async () => {
     unlinkSync(file);
     const { told } = await turn([WRITE], save('mine\n'));

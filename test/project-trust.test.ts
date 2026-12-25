@@ -594,6 +594,13 @@ describe('project commands that name a model', () => {
     );
   });
 
+  it('are named on one line with what can’t be seen written out, as is the shell part', async () => {
+    const dir = project({ '.quail/commands/both.md': '---\nmodel: a\u202Eb\n---\nLook: !`echo \u202E\thi`' });
+    const { notice } = await expandCommand(command(dir, '/both'), '', dir);
+    expect(notice).toContain('without its shell commands (`echo \\u202e\\thi`)');
+    expect(notice).toContain('not on `a\\u202eb`');
+  });
+
   it('are what /trust asks about, and changing one asks again', async () => {
     const dir = project({ '.quail/commands/ask.md': ASK, '.quail/commands/hi.md': 'Say hi' });
     expect(untrusted(dir)).toMatch(/^\.quail\/commands\/ask\.md names the model it runs on\. .*\/trust/);

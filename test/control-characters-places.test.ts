@@ -112,7 +112,8 @@ describe('in the app', () => {
   it('a fact quail offers to remember', () => {
     const shown = drawn(createElement(MemoryReview, { facts: [HOSTILE], onDone: () => {} }));
     expect(acts(shown)).toEqual([]);
-    expect(words(shown)).toContain('◉ one two three');
+    // It is kept as it stands, so what can't be seen in it shows.
+    expect(words(shown)).toContain('◉ one \\u001b]8;;https://other.test/\\u0007two');
   });
 
   it('the branch, in the header and in the status bar, which names the model too', () => {

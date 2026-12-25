@@ -369,6 +369,34 @@ describe('a command that came back unwritten', () => {
     expect(waitsInRow(page.sessionId)).toMatchObject([{ line: '/slow one' }]);
   });
 
+  const [typed, shown] = ['/slow a\u202Eb\nc', '/slow a\\u202eb\\nc'];
+  it('is named on one line, as it was typed, while it is prepared', async () => {
+    const page = await chat();
+    fake.script = [{ hang: true }];
+    await page.say('long one');
+    await preparing(page, typed);
+    await page.ask('turn.interrupt');
+    await page.ended(2);
+    expect(await page.press('queue.send', typed)).toMatchObject({
+      error: { message: `${shown} is still being prepared. Send it again in a moment.` },
+    });
+  });
+
+  it('is named so when it can no longer be prepared, too', async () => {
+    const first = await chat();
+    fake.script = [{ hang: true }];
+    await first.say('long one');
+    await first.say('before');
+    await preparing(first, typed);
+    first.leave();
+    const page = await restarted(first);
+    await vi.waitFor(() => expect(page.queue()).toEqual(['before', typed]), WAIT);
+    rmSync(slowFile());
+    fake.script = [{ content: 'Done.' }];
+    await page.press('queue.send', 'before');
+    await vi.waitFor(() => expect(page.notices().at(-1)).toContain(`${shown} was not sent and still waits.`), WAIT);
+  });
+
   it('is asked for again when it is an MCP prompt', async () => {
     const first = await chat();
     first.send('command.invoke', { line: '/tools:ask', images: [PICTURE] });

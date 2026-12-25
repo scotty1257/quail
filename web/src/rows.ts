@@ -992,7 +992,7 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
         id,
         turnId,
         tone: block.tone ?? 'warn',
-        text: block.text,
+        text: withoutReversal(block.text),
         ...(block.topic ? { topic: block.topic } : {}),
         ...(block.chip ? { chip: block.chip } : {}),
       };

@@ -14,7 +14,7 @@ import { countOf } from '../util/count';
 import { textEncoding } from '../util/filetext';
 import { type LineEnd, lineEnd } from '../util/lineend';
 import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
-import { headText } from '../util/text';
+import { headText, nameInOneLine } from '../util/text';
 import { breaksBlocks } from './blocks';
 import { READ_LIMIT, READ_MAX_CHARS, rel, splitLineSuffix, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
@@ -121,7 +121,7 @@ export class SavedMeanwhile extends Error {}
 /** A `lastLook` that reads `abs` once more, and stops the write when what is there is no longer `known`. */
 const stillThere = (abs: string, known: FileSide) => async () => {
   if (sameSide(await readSide(abs, Number.POSITIVE_INFINITY), known)) return;
-  throw new SavedMeanwhile(`${basename(abs)} changed outside quail just now, so quail left it alone`);
+  throw new SavedMeanwhile(`${nameInOneLine(basename(abs))} changed outside quail just now, so quail left it alone`);
 };
 
 /** The file a question about changing `path` is about to be asked for, for its preview and for the call once allowed. */
@@ -160,8 +160,8 @@ async function changedWhileAsked(abs: string, path: string): Promise<ToolResult>
     isError: true,
     summary: gone ? 'deleted while you were asked' : 'changed while you were asked',
     ownerNotice: gone
-      ? `Nothing was written: ${path} was deleted while quail was asking you. The model was told so.`
-      : `Nothing was written: ${path} changed while quail was asking you. The model was told to read it again.`,
+      ? `Nothing was written: ${nameInOneLine(path)} was deleted while quail was asking you. The model was told so.`
+      : `Nothing was written: ${nameInOneLine(path)} changed while quail was asking you. The model was told to read it again.`,
   };
 }
 
@@ -563,7 +563,7 @@ export async function writeOwnerFile(
   if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
   if (replaces !== undefined && (before === null || contentHash(before) !== replaces))
     throw new SavedMeanwhile(
-      `${basename(abs)} was ${before ? 'changed' : 'deleted'} after quail asked about it, so nothing was saved`,
+      `${nameInOneLine(basename(abs))} was ${before ? 'changed' : 'deleted'} after quail asked about it, so nothing was saved`,
     );
   const lastLook = stillThere(abs, sideOf(before));
   if ((await writeAtomic(abs, data, { exclusive: before === null, lastLook })).exists) return { exists: undefined };

@@ -56,7 +56,7 @@ import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolDef, ToolResult } from '../tools/registry';
-import { writtenOut } from '../util/text';
+import { nameInOneLine, writtenOut } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { within } from '../util/within';
 import type { ClientId } from './asked';
@@ -747,7 +747,7 @@ export class SessionHost {
       return ok<'queue.send'>({ turnId: null }, after);
     }
     const named = live.queue[index];
-    if (named.writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
+    if (named.writing) return busy(`${nameInOneLine(at.text)} is still being prepared. Send it again in a moment.`);
     // Sending one says nothing about the ones held back at another time, so those still wait.
     const goes = (queued: Input) => ({ ...sentBy(queued, sender), heldWith: undefined });
     const followersGo = () => {
@@ -1935,7 +1935,10 @@ export class SessionHost {
 
   /** A command could not be prepared and nobody waits for the reply that says so. */
   private sayStillWaits(live: Live, line: string, why: string): void {
-    this.emitEvent(live, undefined, { type: 'notice', text: `${line} was not sent and still waits. ${why}` });
+    this.emitEvent(live, undefined, {
+      type: 'notice',
+      text: `${nameInOneLine(line)} was not sent and still waits. ${why}`,
+    });
   }
 
   /**

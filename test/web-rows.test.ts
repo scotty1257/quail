@@ -694,6 +694,9 @@ describe('thoughts, plans and system lines', () => {
 
   it('makes a notice a warning unless the engine marks it as information', () => {
     expect(rows([notice])[0]).toMatchObject({ kind: 'notice', tone: 'warn', text: 'Remembered 2 things about you.' });
+    // In the order it is written, as the terminal draws it.
+    const marked = { ...notice, text: 'Could not read a\u202Eb.txt' } as Block;
+    expect(rows([marked])[0]).toMatchObject({ text: 'Could not read ab.txt' });
     expect(rows([{ ...notice, tone: 'info' } as Block])[0]).toMatchObject({ tone: 'info' });
   });
 

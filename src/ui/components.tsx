@@ -17,7 +17,7 @@ import { ASK_USER } from '../tools/ask';
 import { imperial } from '../tools/location/units';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
-import { displayText } from '../util/text';
+import { displayText, nameInOneLine } from '../util/text';
 import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
@@ -923,7 +923,10 @@ export function Select<T>({
 
 // ── memory review (end of chat) ─────────────────────────────────────────────
 
-/** Asks which facts to keep. As in a Select, an Enter typed ahead saves nothing: `facts` must stay the same array. */
+/**
+ * Asks which facts to keep, each on one line with what can't be seen in it written out, since it is saved as it stands.
+ * As in a Select, an Enter typed ahead saves nothing: `facts` must stay the same array.
+ */
 export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep: string[]) => void }) {
   const shownFor = useShownFor(facts);
   const [i, at, setI] = useKeyState(0);
@@ -956,7 +959,7 @@ export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep
         <Text key={k}>
           <Text color={k === i ? theme.accent : theme.faint}>{k === i ? '❯ ' : '  '}</Text>
           <Text color={on[k] ? theme.ok : theme.faint}>{on[k] ? '◉ ' : '○ '}</Text>
-          <Text color={on[k] ? theme.text : theme.faint}>{displayText(f)}</Text>
+          <Text color={on[k] ? theme.text : theme.faint}>{nameInOneLine(f)}</Text>
         </Text>
       ))}
       <Text color={theme.faint}>space toggle · enter save selected · esc skip</Text>
