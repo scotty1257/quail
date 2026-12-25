@@ -87,6 +87,15 @@ describe('a name on the page reads as it is written, on one line', () => {
     expectShown(html(createElement(views.viewer, { image: picture, onClose: () => {} })), 2);
   });
 
+  it('a picture and a folder with an emoji or macOS’s narrow space in the name, as they are', () => {
+    const name = '❤️ Screenshot at 9.38\u202fPM.png';
+    const face = { name, src: 'data:', failed: 'data:', onBroken: () => {} };
+    expect(html(createElement(views.thumbnail, face))).toContain(`>${name}<`);
+    const folders = [{ path: `/Users/me/${name}`, mode: 'code' as const, openedAt: 0 }];
+    const o = { folders, onOpen: nothing, onReveal: () => {}, onForget: nothing, onChoose: nothing };
+    expect(html(createElement(views.folders, o as never))).toContain(`~/${name}`);
+  });
+
   it('a skill that was skipped or waits, a plugin and a skipped plugin', () => {
     const list = extensionsList({
       skills: [skillRow({ name: NAME, editable: false })],

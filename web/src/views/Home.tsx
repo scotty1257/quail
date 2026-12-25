@@ -4,7 +4,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { inOneLine } from '../../../src/util/text';
+import { nameInOneLine } from '../../../src/util/text';
 import { type DesktopBridge, desktopBridge, type RecentFolder } from '../desktop';
 import { type Draft, setDraft, suggest } from '../draft';
 import { messageBox } from '../focus';
@@ -145,7 +145,7 @@ export const CHOOSE_FOLDER = '\0choose-folder';
 
 /** The last segment of a folder's path, which names it in a list; the full path is its hint. */
 export function folderName(path: string): string {
-  return inOneLine(path.split('/').filter(Boolean).pop() ?? path);
+  return nameInOneLine(path.split('/').filter(Boolean).pop() ?? path);
 }
 
 /** The app's folder picker: the recent folders by name with the path as the hint, then Choose folder…. */

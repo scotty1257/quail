@@ -14,7 +14,7 @@ import type {
   ExtensionsList,
   McpServerStatus,
 } from '../../../src/engine/protocol/results';
-import { inOneLine } from '../../../src/util/text';
+import { nameInOneLine } from '../../../src/util/text';
 import type { Connection } from '../connection';
 import {
   type Editing,
@@ -161,7 +161,7 @@ function rowLine(...parts: (string | undefined | false)[]): string {
 /** One skill: its name, what it is for, any note (shadowed, skipped, waiting for /trust), and its switch. */
 function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }): ReactNode {
   const key = skillKey(skill);
-  const name = inOneLine(skill.name);
+  const name = nameInOneLine(skill.name);
   const open = isEditing(ctx, 'skill', key);
   const close = () => ctx.setEditing(undefined);
   const row = useExtensionRow();
@@ -444,7 +444,7 @@ function ServersSection({
 
 /** One plugin: its name, what it is, what it brings, and its switch; its problems are listed under it. */
 function PluginItem({ plugin, ctx }: { plugin: ExtensionPluginRow; ctx: RowContext }): ReactNode {
-  const name = inOneLine(plugin.name);
+  const name = nameInOneLine(plugin.name);
   const by = plugin.author ? `by ${plugin.author}` : undefined;
   return (
     <>
@@ -513,7 +513,7 @@ function PluginsSection({
           <ul className="history" aria-label="Skipped plugins">
             {skipped.map((s) => (
               <li key={s.id}>
-                {inOneLine(s.id)}: {s.reason}
+                {nameInOneLine(s.id)}: {s.reason}
               </li>
             ))}
           </ul>

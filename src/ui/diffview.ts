@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { fileLink } from '../links';
-import { inOneLine, writtenOut } from '../util/text';
+import { nameInOneLine, writtenOut } from '../util/text';
 import { theme } from './theme';
 
 export interface DiffSummary {
@@ -145,7 +145,7 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
       ' ' +
       red(`−${sum.removed}`),
     ...sum.files.map(
-      (f) => `  ${fileLink(f.path, inOneLine(f.path), cwd)} ${green(`+${f.added}`)} ${red(`−${f.removed}`)}`,
+      (f) => `  ${fileLink(f.path, nameInOneLine(f.path), cwd)} ${green(`+${f.added}`)} ${red(`−${f.removed}`)}`,
     ),
     '',
   ];
@@ -158,7 +158,7 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
     let styled: string;
     if (line.kind === 'file')
       styled =
-        (shown ? '\n' : '') + chalk.bold.hex(theme.accent)(`▍ ${fileLink(line.path, inOneLine(line.path), cwd)}`);
+        (shown ? '\n' : '') + chalk.bold.hex(theme.accent)(`▍ ${fileLink(line.path, nameInOneLine(line.path), cwd)}`);
     else if (line.kind === 'hunk')
       styled = faint(text.replace(/^(@@[^@]*@@)(.*)$/, '$1') + chalk.hex(theme.muted)(text.replace(/^@@[^@]*@@/, '')));
     else if (line.kind === 'add') styled = green(text);

@@ -143,8 +143,8 @@ export function showWholePlan(tokens: Token[], marked: Pick<Marked, 'walkTokens'
   });
 }
 
-/** An address among words, without the punctuation after it. */
-const ADDRESS = /\b[a-z][a-z\d+.-]*:\/\/[^\s<>]*[^\s<>.,;:!?)\]"'*]/gi;
+/** An address among words, without the punctuation after it. No scheme is long: a limit keeps a long word cheap. */
+const ADDRESS = /\b[a-z][a-z\d+.-]{0,30}:\/\/[^\s<>]*[^\s<>.,;:!?)\]"'*]/gi;
 
 /**
  * Plain words with what a browser opens after each address in them that reads otherwise. Marked makes no link of an

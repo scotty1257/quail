@@ -27,11 +27,12 @@ import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
 import { terminalTitle, waitingWords } from '../src/ui/chrome';
 import { Notice, Select, ToolLine, UserMessage } from '../src/ui/components';
+import { renderDiff } from '../src/ui/diffview';
 import { Header } from '../src/ui/header';
 import { renderMarkdown } from '../src/ui/markdown';
 import { lastToolOutput } from '../src/ui/transcript';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
-import { displaySafe, writtenOut } from '../src/util/text';
+import { displaySafe, inOneLine, nameInOneLine, writtenOut } from '../src/util/text';
 import { draftWords } from '../web/src/activity';
 import { Markdown } from '../web/src/markdown';
 import { turnChanges } from '../web/src/steps';
@@ -419,6 +420,32 @@ describe('the Changes pane', () => {
   });
 });
 
+describe('a name among quail’s own words', () => {
+  const NARROW_SPACE = '\u202f';
+  const ordinary = [
+    `Screenshot 2026-12-24 at 9.38.27${NARROW_SPACE}PM.png`,
+    '❤️ 👩‍👩‍👧.jpg',
+    'می\u200cخواهم.md',
+    'שלום',
+  ];
+
+  it('stays as its owner wrote it, on one line', () => {
+    for (const name of ordinary) expect(nameInOneLine(name)).toBe(name);
+    expect(nameInOneLine(`a${REVERSED}b\r\n\tc\u200bd`)).toBe('a\\u202eb\\u000d\\n\\tc\\u200bd');
+  });
+
+  it('is written out in full where it is what the owner allows', () => {
+    expect(inOneLine(ordinary[0])).toBe('Screenshot 2026-12-24 at 9.38.27\\u202fPM.png');
+  });
+
+  it('stays so in /diff and in the dialog for a changed file', () => {
+    for (const name of ordinary) {
+      const patch = `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-one\n+two`;
+      expect(stripVTControlCharacters(renderDiff(patch))).toContain(`▍ ${name}`);
+    }
+  });
+});
+
 describe('writtenOut', () => {
   it('writes what can’t be seen as an escape, so a command shows all of itself', () => {
     expect(writtenOut('rm a\x1b]0; rm b\x07')).toBe('rm a\\u001b]0; rm b\\u0007');
@@ -728,6 +755,12 @@ describe('a plan on its approval card', () => {
       expect(words, text).toContain(line);
       expect(words, text).not.toMatch(/\) \(https:/);
     }
+  });
+
+  it('takes a very long word in it as quickly as any other', () => {
+    const started = performance.now();
+    renderMarkdown('a-'.repeat(100_000), 100, { plan: true });
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it.each(cards)('says an address once when it is the words of its link, %s', async (_, draw) => {

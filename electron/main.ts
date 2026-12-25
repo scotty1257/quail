@@ -49,7 +49,7 @@ import {
 } from 'electron';
 import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
-import { inOneLine } from '../src/util/text';
+import { nameInOneLine } from '../src/util/text';
 import { QUAIL_VERSION } from '../src/version';
 import { TileSource } from '../src/web/tiles';
 import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState } from '../web/src/desktop';
@@ -655,7 +655,7 @@ function showsDocument(win: BrowserWindow, path: string): void {
 
 /** Asks whether to throw away a document's unsaved changes: true for Discard Changes. */
 function askToDiscard(win: BrowserWindow, path: string): boolean {
-  const name = inOneLine(path.slice(path.lastIndexOf('/') + 1));
+  const name = nameInOneLine(path.slice(path.lastIndexOf('/') + 1));
   const choice = dialog.showMessageBoxSync(win, {
     type: 'warning',
     message: `Discard your changes to ${name}?`,

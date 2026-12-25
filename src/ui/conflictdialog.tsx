@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink';
 import { useMemo } from 'react';
 import wrapAnsi from 'wrap-ansi';
-import { inOneLine, writtenOut } from '../util/text';
+import { nameInOneLine, writtenOut } from '../util/text';
 import { PREVIEW_LEAST, PREVIEW_PADDING, scrollLine } from './approvalbox';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
 import { useAnswerKeys, useKeyInput, useKeyState, useShownFor } from './keyinput';
@@ -39,7 +39,7 @@ export function ConflictDialog({
     () => wrapAnsi(detab(prompt.preview), inner, { hard: true, trim: false }).split('\n'),
     [prompt, inner],
   );
-  const title = inOneLine(prompt.title);
+  const title = nameInOneLine(prompt.title);
   const labels = prompt.options.map((o, k) => `${k + 1}. ${writtenOut(o.label)}`);
   const { rows: room, spaced } = listFit({
     rows: maxRows,

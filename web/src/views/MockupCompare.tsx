@@ -3,7 +3,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { WIDTHS } from '../../../src/mockup/limits';
-import { inOneLine } from '../../../src/util/text';
+import { nameInOneLine } from '../../../src/util/text';
 import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
 import { closesCompare, compareLayout } from '../mockup/layout';
@@ -32,7 +32,7 @@ export function MockupCompare({
   const [measure, available] = useWidth();
   const root = useRef<HTMLDivElement>(null);
   const set = summary?.sets.find((s) => s.name === name);
-  const shown = inOneLine(name);
+  const shown = nameInOneLine(name);
   const gone = summary !== undefined && (!set || set.versions.length < 2);
 
   useEffect(() => {

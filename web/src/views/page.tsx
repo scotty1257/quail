@@ -17,7 +17,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { inOneLine } from '../../../src/util/text';
+import { nameInOneLine } from '../../../src/util/text';
 import { afterPageLoad } from '../arrive';
 import { type Connection, connectionDropped, type Unsure, type UnsureMessage } from '../connection';
 import { messageBox, type Next, useFirstLoaded, useFocusAfter } from '../focus';
@@ -150,7 +150,7 @@ export function Page({
 
 /** The project's folder name, the part of a path the pages show. */
 export function folderName(path: string): string {
-  return inOneLine(path.split('/').filter(Boolean).at(-1) ?? path);
+  return nameInOneLine(path.split('/').filter(Boolean).at(-1) ?? path);
 }
 
 /** A date as the pages show it: "3 Nov 2026". */

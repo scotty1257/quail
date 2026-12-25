@@ -1,4 +1,4 @@
-import { inOneLine } from '../../src/util/text';
+import { nameInOneLine } from '../../src/util/text';
 
 /**
  * The logic of a Markdown document window in the desktop app, kept out of the React view so a test can call it.
@@ -17,7 +17,7 @@ export function documentView(d: DocumentText): { edited: boolean } {
 
 /** The window's title: the file name, as a Mac document window shows it, marked while it has unsaved changes. */
 export function documentTitle(path: string, edited: boolean): string {
-  const name = inOneLine(path.slice(path.lastIndexOf('/') + 1) || path);
+  const name = nameInOneLine(path.slice(path.lastIndexOf('/') + 1) || path);
   return edited ? `${name} — Edited` : name;
 }
 

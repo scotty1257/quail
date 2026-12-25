@@ -138,7 +138,17 @@ export function writtenOut(s: string, { prose = false }: { prose?: boolean } = {
  * writtenOut on one line, a line break and a tab as `\n` and `\t`: for a name, a reason or an answer that stands among
  * quail's own words, where a line of its own would read as one of quail's.
  */
-export const inOneLine = (s: string): string => writtenOut(s).replaceAll('\n', '\\n').replaceAll('\t', '\\t');
+export const inOneLine = (s: string): string => breaksWrittenOut(writtenOut(s));
+
+/**
+ * inOneLine for a name that is only read: of a picture, a folder, a branch, a file in a notice. An emoji, a Persian word
+ * and the narrow space macOS puts in a screenshot's name stay as they are, as in prose. What the owner is asked to
+ * allow, or what ran, takes inOneLine.
+ */
+export const nameInOneLine = (name: string): string =>
+  breaksWrittenOut(writtenOut(name.replaceAll('\r', escaped), { prose: true }));
+
+const breaksWrittenOut = (s: string): string => s.replaceAll('\n', '\\n').replaceAll('\t', '\\t');
 
 /** `s` with each control character but a tab and a line break written as an escape, for a box the text is typed in. */
 export function controlsWrittenOut(s: string): string {

@@ -21,7 +21,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { inOneLine } from '../../../src/util/text';
+import { nameInOneLine } from '../../../src/util/text';
 import { type Attachment, dataUrl, imageRoom, isPicture, openedPicture, type Picture } from '../attachment';
 import { attachItems, canCapture, imageFiles, pastedText, pasteSource } from '../capture';
 import {
@@ -113,7 +113,7 @@ export function ThumbnailFace({
   failed: string | undefined;
   onBroken: () => void;
 }): ReactNode {
-  if (failed === src) return <span className="attachment-name">{inOneLine(name)}</span>;
+  if (failed === src) return <span className="attachment-name">{nameInOneLine(name)}</span>;
   return <img src={src} alt="" onError={onBroken} />;
 }
 
@@ -145,7 +145,7 @@ export function Attachments({
           <button
             type="button"
             className="attachment-open"
-            aria-label={`Open ${inOneLine(a.name)}`}
+            aria-label={`Open ${nameInOneLine(a.name)}`}
             // The mark on an edited image is its description, so the keyboard hears it with the button.
             aria-describedby={a.edited ? `${a.id}-edited` : undefined}
             data-attachment={a.id}
@@ -161,7 +161,7 @@ export function Attachments({
           <button
             type="button"
             className="attachment-remove"
-            aria-label={`Remove ${inOneLine(a.name)}`}
+            aria-label={`Remove ${nameInOneLine(a.name)}`}
             onClick={() => onRemove(a.id)}
           >
             <Xmark aria-hidden="true" />

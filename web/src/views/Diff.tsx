@@ -4,7 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MethodResult } from '../../../src/engine/protocol/results';
-import { writtenOut } from '../../../src/util/text';
+import { nameInOneLine, writtenOut } from '../../../src/util/text';
 import { type Connection, untilAnswered } from '../connection';
 import {
   type DiffFile,
@@ -404,11 +404,11 @@ function FileChanges({ file }: { file: DiffFile }): ReactNode {
     <details className="diff-file" open data-diff-path={file.path}>
       <summary className="diff-file-head">
         <bdi className="diff-path">
-          <InOrder text={writtenOut(file.path)} />
+          <InOrder text={nameInOneLine(file.path)} />
         </bdi>
         {file.oldPath && (
           <span className="diff-from">
-            renamed from <InOrder text={writtenOut(file.oldPath)} />
+            renamed from <InOrder text={nameInOneLine(file.oldPath)} />
           </span>
         )}
         <span className="diff-counts">

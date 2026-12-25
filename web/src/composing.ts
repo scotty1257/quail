@@ -1,5 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { inOneLine } from '../../src/util/text';
+import { nameInOneLine } from '../../src/util/text';
 import { type Attachment, attachmentFrom, imagesLength, isPicture, messageRoom, type Picture } from './attachment';
 import {
   type CommandEntry,
@@ -543,7 +543,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     if (look !== looks) return;
     if (!focusedNow) return set({ menu: 'none' });
     const paths = r?.paths ?? [];
-    const rows = paths.slice(0, 12).map((p) => ({ ...completeMention(value, mention, caret, p), label: inOneLine(p) }));
+    const rows = paths
+      .slice(0, 12)
+      .map((p) => ({ ...completeMention(value, mention, caret, p), label: nameInOneLine(p) }));
     set({ menu: paths.length ? 'files' : 'none', sections: [{ rows }], selected: 0 });
   }
 

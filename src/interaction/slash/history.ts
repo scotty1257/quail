@@ -14,7 +14,7 @@ import { type Checkpoint, FilesChanged, RestoreError, rewindReport } from '../..
 import type { Conflict } from '../../git/fileside';
 import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
-import { inOneLine } from '../../util/text';
+import { nameInOneLine } from '../../util/text';
 import { type Changes, readChanges } from '../changes';
 import { conflictEffects, conflictPatch } from '../conflictpatch';
 import { caughtUp, cutConversation, reviseConversation } from '../revise';
@@ -45,7 +45,7 @@ export async function cmdCompact(ctx: CommandContext) {
 }
 
 /** A file's path among quail's own words: a project chose its name, which may not start a line of its own. */
-const shownPath = (path: string): string => inOneLine(tildify(path));
+const shownPath = (path: string): string => nameInOneLine(tildify(path));
 
 export async function cmdUndo(ctx: CommandContext) {
   const { notice } = ctx.host;
@@ -76,7 +76,7 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   const s = host.session();
   const notice = host.notice;
   const shown = relative(s.cwd, conflict.path);
-  const path = shown.startsWith('..') || isAbsolute(shown) ? shownPath(conflict.path) : inOneLine(shown);
+  const path = shown.startsWith('..') || isAbsolute(shown) ? shownPath(conflict.path) : nameInOneLine(shown);
   // Comparing the file took a moment. The change stays the next one to undo (cmdUndo).
   if (!stillIdle(ctx)) return;
   const stillSame = sameConversation(ctx);

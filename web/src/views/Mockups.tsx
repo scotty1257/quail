@@ -16,7 +16,7 @@ import {
   useState,
 } from 'react';
 import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
-import { inOneLine } from '../../../src/util/text';
+import { nameInOneLine } from '../../../src/util/text';
 import type { Connection } from '../connection';
 import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
@@ -130,7 +130,7 @@ export function MockupsPane({
   const version = set.versions.find((v) => v.letter === letter) ?? set.versions[0];
   const width = WIDTHS[version.width];
   const scale = paneScale(width, available);
-  const name = inOneLine(set.name);
+  const name = nameInOneLine(set.name);
   const picked = set.pick === letter;
 
   return (
@@ -142,7 +142,7 @@ export function MockupsPane({
               <Button
                 size="sm"
                 variant={s.name === set.name ? 'secondary' : 'ghost'}
-                label={inOneLine(s.name)}
+                label={nameInOneLine(s.name)}
                 aria-current={s.name === set.name ? 'true' : undefined}
                 onClick={() => {
                   const first = shownVersion({ sets: [s], open: null }, null);
@@ -292,7 +292,7 @@ function KeepFields({
   const cancelRef = useRef<HTMLButtonElement>(null);
   useFocusAfter(form, () => opener.current);
   const confirming = step?.kind === 'confirming';
-  const name = `${inOneLine(set)} ${letter}`;
+  const name = `${nameInOneLine(set)} ${letter}`;
   useEffect(() => {
     if (confirming) cancelRef.current?.focus();
   }, [confirming]);
