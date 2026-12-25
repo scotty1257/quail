@@ -237,12 +237,21 @@ export async function cmdRewind(ctx: CommandContext) {
       "Rewind can't be used here: this conversation was summarized before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
       'warn',
     );
+  const listed = s.conversation.view.generation;
+  /** Why the list is out of date: the conversation went on while the owner was choosing, here or in another window. */
+  const outOfDate = async () => {
+    const isSame = !host.busy() && host.session() === s && s.conversation.view.generation === listed;
+    return isSame ? caughtUp(host) : 'The conversation changed while you were deciding.';
+  };
+  const notRewound = (why: string) => notice(`${why} Nothing was rewound. Run /rewind again to choose.`, 'warn');
   const sha = await host.pick({
     title: 'Rewind to before…',
     items: [...list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),
   });
   const cp = sha === undefined ? undefined : list.find((c) => c.sha === sha);
   if (!cp) return;
+  const changed = await outOfDate();
+  if (changed) return notRewound(changed);
   let shown: Conflict[];
   try {
     const { conflicts } = await cps.planRestore(cp);
@@ -261,6 +270,8 @@ export async function cmdRewind(ctx: CommandContext) {
     ],
   });
   if (choice !== 'skip' && choice !== 'overwrite') return notice('Rewind cancelled — nothing changed', 'info');
+  const changedSince = await outOfDate();
+  if (changedSince) return notRewound(changedSince);
   try {
     // Fail closed: what is on disk must still be what the dialog showed.
     const again = await cps.conflicts(cp, (await cps.planRestore(cp)).conflicts);

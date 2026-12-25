@@ -106,8 +106,8 @@ async function say(s: Session, text: string, during?: () => unknown): Promise<st
   return notices;
 }
 
-function newHub(idleCloseMs?: number): SessionHub {
-  const hub = new SessionHub({ config: config(), roots: [root], idleCloseMs });
+function newHub(idleCloseMs?: number, patch: Partial<Config> = {}): SessionHub {
+  const hub = new SessionHub({ config: { ...config(), ...patch }, roots: [root], idleCloseMs });
   hubs.push(hub);
   return hub;
 }
@@ -320,6 +320,61 @@ describe('turns added elsewhere', () => {
       expect(await page.call('session.revise', { sessionId: id, ...ask })).toMatchObject({ ok: true });
     },
   );
+
+  it.each([{ action: 'edit', turn: 1, text: 'new' }, { action: 'retry' }])(
+    'are not cut either when they came while its message was got ready ($action)',
+    async (ask) => {
+      const id = await chat();
+      const page = client(newHub(undefined, { hooks: [{ event: 'UserPromptSubmit', command: WAITS_FOR_GATE }] }));
+      await page.result('session.open', { cwd: root, resume: id });
+      const asked = page.call('session.revise', { sessionId: id, ...ask });
+      await waitFor(() => existsSync(join(root, 'started')) || undefined, 'the hook to run');
+      await say(terminal(id), 'from the terminal');
+      const requests = fake.requests.length;
+      writeFileSync(join(root, 'gate'), '');
+      expect(await asked).toMatchObject({
+        ok: false,
+        error: { message: expect.stringMatching(/another window.*Nothing was changed.*try again/i) },
+      });
+      expect(fake.requests).toHaveLength(requests);
+      expect(rows()).toHaveLength(1);
+      expect(saved(id)).toEqual(['first', 'from the terminal']);
+      expect(page.shown()).toEqual(['first', 'from the terminal']);
+    },
+  );
+});
+
+describe('/rewind on a page, with its list open while a turn is added elsewhere', { timeout: 30_000 }, () => {
+  it.each([
+    ['and not shown here yet', false],
+    ['and shown here, since another page opened the conversation', true],
+  ])('changes neither files nor words (%s)', async (_how, isShown) => {
+    const hub = newHub(undefined, { checkpoints: true });
+    const page = client(hub);
+    const cwd = join(root, 'project');
+    mkdirSync(cwd);
+    const { sessionId: id } = await page.result('session.open', { cwd, mode: 'code' });
+    await page.turn(id, 'first');
+    const write = { function: { name: 'write_file', arguments: { path: 'a.txt', content: 'two' } } };
+    fake.script = [{ tool_calls: [write] }, { content: 'done' }];
+    await page.result('session.setAuto', { sessionId: id, auto: true });
+    await page.turn(id, 'second');
+    expect(existsSync(join(cwd, 'a.txt'))).toBe(true);
+
+    const rewind = page.call('command.invoke', { sessionId: id, line: '/rewind' });
+    const list = await waitFor(() => page.events('prompt.requested')[0], 'the list of checkpoints');
+    if (list.kind !== 'prompt.requested') throw new Error('no list');
+    await say(terminal(id, 'code', true), 'from the terminal');
+    if (isShown) await client(hub).result('session.open', { cwd, resume: id });
+    // The newest it lists is from before the second turn.
+    await page.result('prompt.answer', { sessionId: id, promptId: list.promptId, value: list.items[0].value });
+    await rewind;
+    expect(page.notices().at(-1)).toMatch(/nothing was rewound.*\/rewind again/i);
+    expect(existsSync(join(cwd, 'a.txt'))).toBe(true);
+    expect(rows()).toHaveLength(1);
+    expect(saved(id)).toEqual(['first', 'second', 'from the terminal']);
+    expect(page.shown()).toEqual(['first', 'second', 'from the terminal']);
+  });
 });
 
 describe('both sides adding turns at the same moment', () => {

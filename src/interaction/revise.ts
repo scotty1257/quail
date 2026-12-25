@@ -61,7 +61,9 @@ const CHANGED = 'The conversation changed while quail was getting ready, so noth
  *
  * Steps 1 and 2 wait on other things (a hook, git), and another client or command can change the conversation
  * meanwhile. So before step 2 and again before step 3 the conversation must be the one the revision was planned
- * against: the same session, and no change since (its generation). Otherwise it is refused as `changed`.
+ * against: the same session, and no change since (its generation). Nor may another window have gone on with it before
+ * step 2; after that the files are back, and a turn added there makes two conversations. Otherwise it is refused as
+ * `changed`.
  *
  * The owner can stop a message that is ready too. That refuses the revision for as long as nothing has changed. Once
  * files are back it goes through, or they would no longer fit the conversation: `send` then stops the message.
@@ -71,9 +73,14 @@ export async function reviseConversation(
   ask: { action: RevisionAction; turn?: number; text?: string },
 ): Promise<Revised | Refusal> {
   if (host.busy()) return refusal('busy', STILL_WORKING);
+  /** Why the revision cannot go on, once another window's turns are shown here. */
+  const wentOn = async () => {
+    const news = await caughtUp(host);
+    return news ? refusal('changed', `${news} Nothing was changed. Look it over, then try again.`) : undefined;
+  };
   // The message was named from what was on screen, which another window's turns were not: show them first.
-  const news = await caughtUp(host);
-  if (news) return refusal('changed', `${news} Nothing was changed. Look it over, then try again.`);
+  const unseen = await wentOn();
+  if (unseen) return unseen;
   const s = host.session();
   const planned = s.conversation.view;
   const plan = planRevision(planned, ask);
@@ -87,12 +94,15 @@ export async function reviseConversation(
   };
 
   let message: ReadyMessage | undefined;
+  const stoppedOrOvertaken = () => (message?.stop?.aborted ? refusal('send', STOPPED_BEFORE_SENT) : overtaken());
   if (plan.action !== 'delete') {
     const ready = await readyToSend(host, plan);
     if ('refused' in ready) return refusal('send', ready.refused);
     message = ready;
+    // That can take long, with a hook or a server that is asked about an image: another window may have gone on.
+    const late = stoppedOrOvertaken() ?? (await wentOn());
+    if (late) return late;
   }
-  const stoppedOrOvertaken = () => (message?.stop?.aborted ? refusal('send', STOPPED_BEFORE_SENT) : overtaken());
   let said: string;
   let restored = 0;
   /** What a retry's restore left alone (nested repositories), in /rewind's words. */
