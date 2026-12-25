@@ -809,6 +809,16 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A model you picked before saying anything stays picked.
 - Deleting an open conversation in which nothing was said reports it as deleted, not as already gone. After a turn in another window, a conversation with a 3D part no longer asks before every network call.
 - On the page, a key typed right after you pick a path for an `@` mention no longer has the caret jump back.
+- If you save a file while quail is asking to change it, your yes no longer overwrites what you saved. quail writes nothing, tells you why and has the model read the file again. An edit elsewhere in the file still goes in. Replace in the Mockups pane checks this too.
+- `/rewind`, `/undo` and `/model` no longer act while quail is working: a choice made too late is refused and says so. A second `/undo` waits for the first one's answer, a file you save while `/rewind` or `/undo` runs is not overwritten, and Stop is not offered while files go back.
+- `/rewind` and `/compact` no longer send a message that Stop left waiting, and after `/clear` a waiting message is still there if quail stops, and `/output` starts empty.
+- `/auto` and `/plan` are refused while an approval waits, as their switches are, and turning auto on from the page shows the terminal's warning about folders.
+- On the page, a command's good news, information, warnings and errors each have their own mark, and `/help` lists the page's own keys.
+- A custom command runs on the model and thinking it names on the page too, and shows as the line you typed. A project's command uses its model only once you trust the project. `think:` in a command or agent file also takes `low`, `medium` or `high`.
+- `/retry` holds new messages until the files are back, and a closed conversation changes no files and starts no turn.
+- A key typed early no longer answers the `/rewind` and `/delete` lists, picks a model or saves memories.
+- A list that `/sessions`, `/resume`, `/rewind`, `/undo`, `/delete` or `/model` was still looking for no longer opens over a turn that began meanwhile. quail says to run the command again.
+- Once a conversation has read a secret, a custom command or a subagent no longer sends it to Ollama's cloud or a server on another computer, as was already so for hosted providers.
 
 ## [0.4.0] - 2026-12-11
 
