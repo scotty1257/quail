@@ -140,6 +140,14 @@ describe('a wildcard that matches a secret file counts as reading it', () => {
     },
   );
 
+  it.each(["find . -name '.*'", "find src -type f -name '.?'"])('nor is a name that find looks for: %s', (command) => {
+    expect(commandReadTaint(command, plain)).toBeUndefined();
+  });
+
+  it.each(["grep --regexp='.e*' a.txt", "grep --rege='.*' a.txt"])('nor is a text after "=": %s', (command) => {
+    expect(commandReadTaint(command, secret)).toBeUndefined();
+  });
+
   // In the Mac's bash `.*` also matches `..`.
   it('and one that leads to the folder above', () => {
     writeFileSync(join(home, '.env'), 'WORD=invented\n');
@@ -192,6 +200,32 @@ function valuesOf(line: string) {
 }
 
 describe('one line of an environment file', () => {
+  // A regular expression made from such a value is too large to run, and threw.
+  it('may be as long as a certificate', () => {
+    const line = `API_KEY=${'aB3/'.repeat(20_000)}`;
+    expect(envValueIn(line, valuesOf(line))).toBeDefined();
+    expect(envValueIn(`${line}x`, valuesOf(line))).toBeUndefined();
+  });
+
+  it.each([
+    'HOOK=https://hooks.example.com/services/TABCDEF/BQWERTY/qwErtYuioPasdFghjKlzxCvb',
+    'ENDPOINT=https://a1b2c3d4e5f6a7b8c9d0e1f2.example.com',
+    'KEY_PART=/abcdEFGHijklMNOPqrst/UVWXyzabcdEFGHijkl',
+    'WORD=Etc/abcdefghijklmnopqrst',
+    'WORD=correct.horse.battery',
+  ])('%s is no plain place', (line) => {
+    expect(envValueIn(line, valuesOf(line))).toBeDefined();
+  });
+
+  it.each([
+    ['AUTH0_DOMAIN=my-company.eu.auth0.com', 'connected to my-company.eu.auth0.com'],
+    ['KEYCLOAK_REALM=my-company-production', 'deploying my-company-production'],
+    ['PASSWORD_RESET_FROM=no-reply@example.com', 'mail from no-reply@example.com'],
+  ])('%s does not count for its value alone', (line, output) => {
+    expect(envValueIn(output, valuesOf(line))).toBeUndefined();
+    expect(envValueIn(line, valuesOf(line))).toBeDefined();
+  });
+
   it.each([
     ['API_KEY="sk_live_123"', 'API_KEY=sk_live_123'],
     ['export API_KEY=sk_live_123', 'API_KEY=sk_live_123'],
@@ -223,6 +257,11 @@ describe('one line of an environment file', () => {
     'OUT=./dist/main.js',
     'LOG_LEVEL=verbose',
     'TZ=Europe/Berlin',
+    'TZ=America/Argentina/Buenos_Aires',
+    'AWS_REGION=eu-central-1',
+    'LANG=en_US.UTF-8',
+    'DB_HOST=db.example.com',
+    'HOST=192.168.1.10:8080',
     'TIMEOUT=300000',
     'MAX_AGE=86400000',
   ])('%s gives nothing away', (line) => {
@@ -232,6 +271,28 @@ describe('one line of an environment file', () => {
   it('an address under a secret name counts with its name only', () => {
     const line = 'AUTH_URL=https://login.example.com/start';
     expect(envValueIn('open https://login.example.com/start', valuesOf(line))).toBeUndefined();
+  });
+});
+
+describe('the search for environment files', () => {
+  it('leaves out the folders of the home folder, which macOS asks about', () => {
+    writeFileSync(join(home, '.env'), 'WORD=invented\n');
+    expect([...envValues(home).keys()]).toEqual(['.env']);
+    expect([...envValues(secret).keys()]).toContain('.env');
+  });
+
+  it('ends when folders take long, after the project folder itself', () => {
+    const project = mkdtempSync(join(root, 'slow-'));
+    mkdirSync(join(project, 'sub'));
+    for (const file of ['.env', 'sub/.env']) writeFileSync(join(project, file), 'WORD=invented\n');
+    expect(envValues(project).size).toBe(2);
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+    try {
+      expect([...envValues(project).keys()]).toEqual(['.env']);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

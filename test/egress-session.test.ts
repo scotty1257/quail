@@ -3,12 +3,13 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { envBefore, printedTaint } from '../src/agent/egress';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { startMcpServersFrom, stopMcp } from '../src/mcp';
 import { canSandbox } from '../src/sandbox';
 import { defineTool } from '../src/tools/registry';
-import { killJobsIn, listJobs, runningJobs } from '../src/tools/shell';
+import { killJob, killJobsIn, listJobs, runningJobs, startJob } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
 
@@ -179,6 +180,25 @@ describe('network calls after a secret read', () => {
     // Its output is read, so the values it was compared with are dropped.
     expect(job.envAtStart).toBeUndefined();
     killJobsIn(project);
+  });
+
+  it('compares the output of each background command with the files as they were when it started', async () => {
+    const file = join(project, '.env');
+    const started = ['first', 'second'].map((value) => {
+      writeFileSync(file, `API_KEY=${value}\n`);
+      return startJob('sleep 30', project, false);
+    });
+    writeFileSync(file, 'API_KEY=third\n');
+    // Stopped and never read: what it printed can still be asked for.
+    expect(killJob(started[0].id)).toBe(true);
+    await vi.waitFor(() => expect(runningJobs(project)).toHaveLength(1), 10_000);
+    const before = envBefore('jobs', project);
+    for (const value of ['first', 'second', 'third'])
+      expect(printedTaint('jobs', `API_KEY=${value}`, project, undefined, before), value).toMatch(/\.env/);
+    // Another folder's jobs are not this conversation's, and a stopped folder's are forgotten.
+    expect(envBefore('jobs', home)).toHaveLength(1);
+    killJobsIn(project);
+    expect(envBefore('jobs', project)).toHaveLength(1);
   });
 
   it('run without asking after a command whose output only looks like path: text', async () => {

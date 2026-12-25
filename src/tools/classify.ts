@@ -2000,9 +2000,11 @@ function patternWords(argv: string[]): Set<number> {
     }
     const attached = SEARCH_GLOB_OPTIONS.some((o) => o.startsWith('--') && word.startsWith(`${o}=`));
     if (attached) found.add(i);
-    else if (/^--(?:reg|fil)[a-z]*=/.test(word))
-      patternGiven = true; // `--regexp=PATTERN`, `--file=PATH`, also cut short
-    else if (SEARCH_GLOB_OPTIONS.includes(word)) found.add(++i);
+    else if (/^--(?:reg|fil)[a-z]*=/.test(word)) {
+      // `--regexp=PATTERN`, `--file=PATH`, also cut short; only the first is a pattern.
+      patternGiven = true;
+      if (word.startsWith('--reg')) found.add(i);
+    } else if (SEARCH_GLOB_OPTIONS.includes(word)) found.add(++i);
     else if (word === '--regexp') {
       patternGiven = true;
       found.add(++i);
@@ -2228,6 +2230,9 @@ function pathForms(word: string): string[] {
   const forms = words.flatMap((w) => (w.startsWith('@') ? [w, w.slice(1)] : [w]));
   return forms.map((form) => form.replace(/^(~(?=\/|$)|\$HOME\b|\$\{HOME\})/, homedir()));
 }
+
+/** Where find's folders end and its tests begin (`-name '.*'`), after options such as `-L`. */
+const FIND_TEST = /^(?:-[^HLPEXdsx]|-.{2}|[(!])/;
 
 /** A wildcard that also matches `..` in the Mac's bash: `.*`, `.?`, `..*`. */
 const MATCHES_PARENT = /^\.(?:\*+|\?\**|\.\*+)$/;
@@ -2528,25 +2533,26 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
     ...line.commands.flatMap(({ argv }) => {
       const search = readsRecursively(argv);
       const patterns = patternWords(argv);
+      const tests = programName(argv[0]) === 'find' ? argv.findIndex((a) => FIND_TEST.test(a)) : -1;
       return argv.slice(1).map((w, i) => {
         const isPattern = patterns.has(i + 1);
-        return { w, search, isPattern, picksNone: isPattern && !choosesFiles(argv, i + 1) };
+        const isSearched = search && !isPattern && (tests < 0 || i + 1 < tests);
+        return { w, search, isSearched, picksNone: isPattern && !choosesFiles(argv, i + 1) };
       });
     }),
     ...line.redirects
       .filter((r) => !writesTo(r))
-      .map((r) => ({ w: r.target, search: false, isPattern: false, picksNone: false })),
+      .map((r) => ({ w: r.target, search: false, isSearched: false, picksNone: false })),
   ];
   const fillIn = fillsIn(line, here);
-  for (const { w, search, isPattern, picksNone } of words) {
+  for (const { w, search, isSearched, picksNone } of words) {
     const isScript = script !== undefined && w === script.word;
     const owned = (real: string) => (isScript && script.mine(real)) || !!owns?.(real);
     for (const word of (fillIn(w) ?? [w]).flatMap((filled) => wordPaths(filled, here))) {
       const { partial } = word;
       // `grep -r x .*` goes through the folder above as well.
       const above =
-        search &&
-        !isPattern &&
+        isSearched &&
         MATCHES_PARENT.test(w.slice(w.lastIndexOf('/') + 1)) &&
         readTaintReason(dirname(word.folder), cwd, { search });
       if (above) return `ran a command that reads ${above}`;
