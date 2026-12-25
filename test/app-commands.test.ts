@@ -9,6 +9,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { LET_GO_MS } from '../src/interaction/heldkey';
 import type * as ModelList from '../src/interaction/modellist';
 import { stripContext } from '../src/interaction/strip';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { commandsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
@@ -250,6 +251,36 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     } finally {
       a.stop();
       vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
+    }
+  });
+
+  it('keeps the conversation on its own model once it read a secret, and says why (#500)', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
+    mkdirSync(commandsDir(), { recursive: true });
+    writeFileSync(join(commandsDir(), 'outline.md'), '---\nmodel: hosted/m1\n---\nOutline $ARGUMENTS');
+    setProviders({ ...DEFAULT_PROVIDERS, hosted: { baseUrl: 'https://hosted.example/v1', apiKey: 'test-key' } });
+    const real = globalThis.fetch;
+    const away = vi.fn(async () => Response.json({ error: { message: 'no test asks a provider' } }, { status: 500 }));
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith('https://hosted.example') ? away() : real(input, init);
+    });
+    const a = await app();
+    try {
+      a.session.egress.note('read a secret (.env)');
+      fake.responder = () => ({ content: 'Planned.' });
+      await a.type('/outline the garden');
+      await until(() => a.plain().includes('Planned.'), 'the answer');
+      expect(a.plain().replace(/\s+/g, ' ')).toContain(
+        'This command runs on small, not on hosted/m1: this conversation read a',
+      );
+      expect(fake.requests.map((r) => r.model)).toEqual(['small']);
+      expect(away).not.toHaveBeenCalled();
+    } finally {
+      a.stop();
+      vi.unstubAllGlobals();
+      vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
+      setProviders(DEFAULT_PROVIDERS);
     }
   });
 

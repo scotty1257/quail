@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { pinForTurn, type TurnPins } from '../src/interaction/turnpins';
+import { pinForTurn, readyOn, type TurnPins } from '../src/interaction/turnpins';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { closeDb, loadSessionById } from '../src/store/db';
@@ -70,11 +70,14 @@ function session(model = 'small', over: Partial<Config> = {}): Session {
 
 /** Runs one turn on what `pins` names, as both front ends do for a custom command, and returns what it told. */
 async function turn(s: Session, text: string, pins: TurnPins = {}): Promise<AgentEvent[]> {
-  const unpin = pinForTurn(s, pins);
+  const { unpin } = pinForTurn(s, pins);
   const events: AgentEvent[] = [];
   const opts = { signal: new AbortController().signal, approve: async () => 'yes' as const };
-  for await (const event of s.run(text, opts)) events.push(event);
-  unpin();
+  try {
+    for await (const event of s.run(text, opts)) events.push(event);
+  } finally {
+    unpin();
+  }
   return events;
 }
 
@@ -156,7 +159,7 @@ describe('a command that sends the conversation to a provider (#500)', () => {
 
   it('says so and names the provider before anything is sent, the first time in a conversation', async () => {
     const s = session();
-    const unpin = pinForTurn(s, { model: 'hosted/m1' });
+    const { unpin } = pinForTurn(s, { model: 'hosted/m1' });
     const opts = { signal: new AbortController().signal, approve: async () => 'yes' as const };
     let sentBefore: number | undefined;
     for await (const event of s.run('Plan it', opts))
@@ -187,5 +190,51 @@ describe('a command that sends the conversation to a provider (#500)', () => {
     const s = session();
     expect(notices(await turn(s, 'Plan it', { model: 'big' }))).toEqual([]);
     expect(notices(await turn(session('hosted/m1'), 'hello'))).toEqual([]);
+  });
+});
+
+describe('a command that names a hosted model once the conversation has read a secret (#500)', () => {
+  const READ = 'read a secret (~/.ssh/id_ed25519)';
+  const kept = (model: string) =>
+    `This command runs on small, not on ${model}: this conversation ${READ}, and ${model} runs at hosted. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+  /** A conversation that has read a secret, with `planner` as another name for a hosted model. */
+  function tainted(model = 'small', over: Partial<Config> = {}) {
+    const s = session(model, { aliases: { planner: 'hosted/m1' }, ...over });
+    s.egress.note(READ);
+    hosted.script = [{ content: 'A plan.' }];
+    return s;
+  }
+
+  it.each(['hosted/m1', 'planner'])('runs on the conversation’s own model instead of %s', async (model) => {
+    const s = tainted();
+    s.think = false;
+    const { unpin, kept: said } = pinForTurn(s, { model, think: true });
+    expect([s.model, s.think, s.pins]).toEqual(['small', 'high', { think: true }]);
+    expect(said).toBe(kept(model));
+    unpin();
+    expect([s.model, s.think, s.pins]).toEqual(['small', false, undefined]);
+    await turn(s, 'Plan it', { model });
+    expect(hosted.requests).toEqual([]);
+    expect(ollama.requests.map((r) => r.model)).toEqual(['small']);
+    // Its pictures go to that model too, so that is the one they are checked against.
+    expect(readyOn(s, { model }).model).toBe('small');
+  });
+
+  it('runs on it at the provider the conversation uses already, or when the owner allows it', async () => {
+    const same = tainted('hosted/m2');
+    const allowed = tainted('small', { permissions: { ...DEFAULTS.permissions, askNetworkAfterSecrets: false } });
+    for (const s of [same, allowed]) {
+      hosted.requests = [];
+      hosted.script = [{ content: 'A plan.' }];
+      expect(readyOn(s, { model: 'hosted/m1' }).model).toBe('hosted/m1');
+      await turn(s, 'Plan it', { model: 'hosted/m1' });
+      expect(hosted.requests.map((r) => r.model)).toEqual(['m1']);
+    }
+  });
+
+  it('runs on a model of this machine as before', async () => {
+    const s = tainted();
+    await turn(s, 'Plan it', { model: 'big' });
+    expect(ollama.requests.map((r) => r.model)).toEqual(['big']);
   });
 });

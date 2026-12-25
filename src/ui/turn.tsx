@@ -199,7 +199,8 @@ export function useTurn({
     let outChars = 0;
 
     // Per-command overrides (custom commands can pin a model or thinking).
-    const unpin = pinForTurn(s, opts);
+    const { unpin, kept } = pinForTurn(s, opts);
+    if (kept) notice(kept, 'warn');
 
     let text$ = '';
     let spoken = ''; // this turn's last answer, for /say

@@ -2002,13 +2002,15 @@ export class Session {
   }
 
   /**
-   * What stops the conversation going to `heavy`: it read a secret or a file outside the project (the egress guard,
-   * `[permissions] askNetworkAfterSecrets`) and `heavy` runs at a provider that hasn't had it yet. A hosted session
-   * model at the same provider has already sent it everything, so that move sends nothing new out.
+   * What stops the conversation going to `model`, the heavy one or the one a custom command's file names (pinForTurn):
+   * it read a secret or a file outside the project (the egress guard, `[permissions] askNetworkAfterSecrets`) and
+   * `model` runs at a provider that hasn't had it yet. A hosted session model at the same provider has already sent it
+   * everything, so that move sends nothing new out. Both are looked up as the profile routes them: between turns the
+   * session's own may still be a name for another model.
    */
-  private sendsOutTo(heavy: string): { taint: string; provider: string } | undefined {
-    const to = hostedModel(heavy);
-    if (!to || hostedModel(this.model)?.provider === to.provider) return;
+  sendsOutTo(model: string): { taint: string; provider: string } | undefined {
+    const to = hostedModel(routeModel(this.config, model));
+    if (!to || hostedModel(routeModel(this.config, this.model))?.provider === to.provider) return;
     const taint = this.policy.egressTaint();
     return taint ? { taint, provider: to.provider } : undefined;
   }

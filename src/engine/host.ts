@@ -1200,9 +1200,10 @@ export class SessionHost {
     const { session } = live;
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
-    const unpin = pinForTurn(session, input.pins ?? {});
+    const { unpin, kept } = pinForTurn(session, input.pins ?? {});
     const shown = label ?? pipedAlone(text) ?? text;
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });
+    if (kept) this.emitEvent(live, turnId, { type: 'notice', text: kept });
     // The model this turn answers with, when the command that started it names one.
     this.contextChanged(live);
     // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no

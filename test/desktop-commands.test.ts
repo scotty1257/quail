@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { type HostOptions, SessionHost } from '../src/engine/host';
 import type { Frame } from '../src/engine/protocol/frames';
 import { stripContext } from '../src/interaction/strip';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { agentsDir, commandsDir, skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
 import { autoModeWarning } from '../src/startup';
@@ -1122,6 +1123,40 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     await call('session.revise', { sessionId, action: 'retry' });
     await turnsEnded(3);
     expect(fake.requests.map((r) => r.model)).toEqual(['small', 'big', 'small']);
+  });
+
+  it('keeps the conversation on its own model once it read a secret, also queued and on a retry (#500)', async () => {
+    const away = vi.fn(async () => Response.json({ error: { message: 'no test asks a provider' } }, { status: 500 }));
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith('https://hosted.example') ? away() : real(input, init);
+    });
+    setProviders({ ...DEFAULT_PROVIDERS, hosted: { baseUrl: 'https://hosted.example/v1', apiKey: 'test-key' } });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      setProviders(DEFAULT_PROVIDERS);
+    });
+    writeFileSync(join(commandsDir(), 'outline.md'), '---\nmodel: hosted/m1\n---\nOutline $ARGUMENTS');
+    const sessionId = await openQuiet();
+    (host as unknown as { live: { session: Session } }).live.session.egress.note('read a secret (.env)');
+    frames = [];
+    await turnUnderWay(sessionId, 'something long');
+    await call('command.invoke', { sessionId, line: '/outline the garden' });
+    fake.responder = undefined;
+    fake.script = [{ content: 'A plan.' }, { content: 'Another plan.' }];
+    await turnsEnded(2);
+    await call('session.revise', { sessionId, action: 'retry' });
+    await turnsEnded(4); // the first turn's end is replayed when the transcript is drawn again
+
+    expect(away).not.toHaveBeenCalled();
+    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'small', 'small']);
+    // The page never shows the other model, and the reason comes with the turn that would have had it.
+    expect(controllers('status.changed').map((c) => c.model)).not.toContain('hosted/m1');
+    const said = notices().filter((n) => n.startsWith('This command runs on small, not on hosted/m1: '));
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain('this conversation read a secret (.env), and hosted/m1 runs at hosted.');
+    expect(said[0]).toContain('askNetworkAfterSecrets = false');
   });
 
   it('checks a retried picture against the command’s model, which can see it (#500)', async () => {

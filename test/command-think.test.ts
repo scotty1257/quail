@@ -88,8 +88,9 @@ describe('the level a turn gets from it', () => {
   function turnOn(model: string, think: Think, saved?: Config['thinking']['models']) {
     const config = structuredClone(DEFAULTS);
     config.thinking.models = saved ?? {};
-    const s = { config, mode: 'code', model: 'small', think: 'medium', save: vi.fn() } as unknown as Session;
-    const unpin = pinForTurn(s, { model, think });
+    const base = { config, mode: 'code', model: 'small', think: 'medium', save: vi.fn(), sendsOutTo: () => undefined };
+    const s = base as unknown as Session;
+    const { unpin } = pinForTurn(s, { model, think });
     const during = s.think;
     unpin();
     expect(s.think).toBe('medium');
