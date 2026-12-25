@@ -448,8 +448,8 @@ const NOT_CHECKED = 'ran a command whose output was not checked for secrets befo
 /** One conversation's taint: the first thing it read that shouldn't leave the machine. */
 export class EgressGuard {
   private first?: string;
-  /** Whether the conversation holds output that is still being judged (noteLater). */
-  private isJudging = false;
+  /** The outputs in the conversation that are still being judged (noteLater). */
+  private judging = new Set<Promise<string | undefined>>();
   /** User messages already looked at, by identity (compaction and rewind replace the array, not the objects). */
   private seen = new WeakSet<object>();
   /**
@@ -472,17 +472,18 @@ export class EgressGuard {
 
   /**
    * Record what `judged` finds in output that the conversation holds already. A save meanwhile, such as the one when
-   * quail closes, counts the output as a secret (toSave); so does every later one if the judging fails.
+   * quail closes, counts the output as a secret (toSave); so does every later one if the judging fails. What is found
+   * after a /clear says nothing of the new conversation.
    */
   async noteLater(judged: Promise<string | undefined>): Promise<void> {
-    this.isJudging = true;
-    this.note(await judged);
-    this.isJudging = false;
+    this.judging.add(judged);
+    const found = await judged;
+    if (this.judging.delete(judged)) this.note(found);
   }
 
   /** The taint to save with the conversation, '' for none: a resumed one takes that at its word (resume). */
   get toSave(): string {
-    return this.first ?? (this.isJudging ? NOT_CHECKED : '');
+    return this.first ?? (this.judging.size ? NOT_CHECKED : '');
   }
 
   /**
@@ -570,6 +571,7 @@ export class EgressGuard {
   /** A fresh conversation (/clear). */
   reset() {
     this.first = undefined;
+    this.judging.clear();
     this.seen = new WeakSet();
     this.owned.clear();
   }

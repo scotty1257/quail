@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { callTaint, printedTaint, userTaint } from '../src/agent/egress';
+import { callTaint, EgressGuard, printedTaint, userTaint } from '../src/agent/egress';
 import { shellContext } from '../src/attachments';
 // The built-in tools register their traits as their modules load; printedTaint is given them by name.
 import '../src/modes';
@@ -346,6 +346,41 @@ describe('what a command printed', () => {
     expect(await printedTaint('run_command', 'KEY=abc', secret)).toMatch(/\.env/);
     expect(await printedTaint('jobs', 'KEY=abc', secret)).toMatch(/\.env/);
     expect(await printedTaint('grep', 'KEY=abc', secret)).toBeUndefined();
+  });
+});
+
+describe('output that is judged after it is saved', () => {
+  /** A guard with two outputs under way, and what ends the judging of each. */
+  function twoOutputs() {
+    const guard = new EgressGuard();
+    const output = () => {
+      let resolve: (found: string | undefined) => void = () => {};
+      const promise = new Promise<string | undefined>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    const [first, second] = [output(), output()];
+    const noted = [guard.noteLater(first.promise), guard.noteLater(second.promise)];
+    return { guard, first, second, noted };
+  }
+
+  it('is saved as not checked until each one is judged', async () => {
+    const { guard, first, second, noted } = twoOutputs();
+    first.resolve(undefined);
+    await noted[0];
+    expect(guard.toSave).toMatch(/not checked/);
+    second.resolve(undefined);
+    await noted[1];
+    expect(guard.toSave).toBe('');
+  });
+
+  it('says nothing of the conversation after a /clear', async () => {
+    const { guard, first, second, noted } = twoOutputs();
+    guard.reset();
+    expect(guard.toSave).toBe('');
+    first.resolve('ran a command that reads .env (an environment file)');
+    second.resolve(undefined);
+    await Promise.all(noted);
+    expect(guard.taint).toBeUndefined();
   });
 });
 
