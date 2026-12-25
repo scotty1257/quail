@@ -1,12 +1,20 @@
 import { WEATHER_ICON_DARK, WEATHER_ICON_LIGHT, weatherIcon } from '../art/weather';
-import { type WeatherDay, type WeatherDisplay, type WeatherKind, weatherKind } from '../interaction/weather';
+import {
+  partHeading,
+  type WeatherDay,
+  type WeatherDisplay,
+  type WeatherHour,
+  type WeatherHours,
+  type WeatherKind,
+  weatherKind,
+} from '../interaction/weather';
 import { weatherText } from '../tools/location/weather';
 
 /**
  * The weather card as the terminal draws it under a `weather` tool row: the 14 by 14 icon as half blocks beside the
- * weather now, a row a day for a longer forecast, and how old a reopened forecast is. Finished rows go into Ink's
- * <Static> and are never redrawn, so the card is still: the icon is its first frame. This file is the pure part;
- * WeatherCard in src/ui/components.tsx only colours what it returns.
+ * weather now, a row a day for a longer forecast or a tile an hour for part of a day, and how old a reopened forecast
+ * is. Finished rows go into Ink's <Static> and are never redrawn, so the card is still: the icon is its first frame.
+ * This file is the pure part; WeatherCard in src/ui/components.tsx only colours what it returns.
  */
 
 /** One terminal cell of the icon: two art pixels, the upper as the foreground of `▀` and the lower as its background. */
@@ -69,7 +77,10 @@ export type WeatherLine = WeatherSeg[];
 export interface WeatherCardLines {
   icon?: IconCell[][];
   facts: WeatherLine[];
+  /** A row a day, for a forecast of several days. Empty for one day, and when there are `hours`. */
   days: WeatherLine[];
+  /** The heading and the tiles under it, for a forecast about part of a day. Empty for any other. */
+  hours: WeatherLine[];
   /** "Forecast from Sun 20 Dec, 9:14 AM", when the forecast was fetched over an hour before `now`. */
   stale?: string;
 }
@@ -84,6 +95,18 @@ const KIND_WORD: Record<WeatherKind, string> = {
   rain: 'Rain',
   snow: 'Snow',
   storm: 'Thunderstorms',
+};
+
+/** The condition on an hour's tile, short enough for its column. */
+const TILE_WORD: Record<WeatherKind, string> = {
+  clear: 'Sun',
+  night: 'Moon',
+  partly: 'Partly',
+  cloudy: 'Cloud',
+  fog: 'Fog',
+  rain: 'Rain',
+  snow: 'Snow',
+  storm: 'Storm',
 };
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -119,31 +142,40 @@ const BAR_MAX = 26;
 /** Below this the condition words are left out of the day rows to keep room for the bar. */
 const BAR_MIN = 8;
 
-const deg = (v: number) => `${Math.round(v)}°`;
-const chanceOf = (day: WeatherDay) => (weatherKind(day.code, true) === 'snow' ? 'snow' : 'rain');
-/** A day's chance of rain as a whole number, 0 when the forecast doesn't give one. */
-const rainOf = (day: WeatherDay) => Math.round(day.rain ?? 0);
-/** A day's chance of rain is shown only from 20%, as on the page. */
-const showsRain = (day: WeatherDay) => rainOf(day) >= 20;
+/** The columns of an hour's tile: the longest word or number in one and a gap of at least two. */
+const TILE_WIDTH = 8;
 
+const deg = (v: number) => `${Math.round(v)}°`;
+/** The part of a day or an hour that its chance of rain is read from. */
+type Chance = Pick<WeatherDay, 'code' | 'rain'>;
+const chanceOf = (when: Chance) => (weatherKind(when.code, true) === 'snow' ? 'snow' : 'rain');
+/** The chance of rain as a whole number, 0 when the forecast doesn't give one. */
+const rainOf = (when: Chance) => Math.round(when.rain ?? 0);
+/** The chance of rain of a day row or an hour is shown only from 20%, as on the page. */
+const showsRain = (when: Chance) => rainOf(when) >= 20;
+
+/** The day the card is about: today, or the day its hours are of. */
+const cardDay = (w: WeatherDisplay) => w.days.find((d) => d.date === w.hours?.date) ?? w.days[0];
+
+/**
+ * The lines beside the icon. Hours take the place of the high and low, and with hours of a later day today's chance of
+ * rain goes too, because it would read as that day's.
+ */
 function factLines(w: WeatherDisplay): WeatherLine[] {
-  const today = w.days[0];
-  const headline: WeatherLine = w.now
-    ? [{ text: `${deg(w.now.temp)} ${weatherText(w.now.code)}`, tone: 'text' }]
-    : [{ text: KIND_WORD[weatherKind(today.code, true)], tone: 'text' }];
-  const lines: WeatherLine[] = [
-    headline,
-    [
-      { text: 'High ', tone: 'muted' },
-      { text: deg(today.hi), tone: 'text' },
-      { text: '  Low ', tone: 'muted' },
-      { text: deg(today.lo), tone: 'text' },
-    ],
-  ];
-  if (today.rain !== undefined)
+  const day = cardDay(w);
+  const headline = w.now ? `${deg(w.now.temp)} ${weatherText(w.now.code)}` : KIND_WORD[weatherKind(day.code, true)];
+  const lines: WeatherLine[] = [[{ text: headline, tone: 'text' }]];
+  if (!w.hours)
     lines.push([
-      { text: `${rainOf(today)}%`, tone: 'accent' },
-      { text: ` chance of ${chanceOf(today)}`, tone: 'muted' },
+      { text: 'High ', tone: 'muted' },
+      { text: deg(day.hi), tone: 'text' },
+      { text: '  Low ', tone: 'muted' },
+      { text: deg(day.lo), tone: 'text' },
+    ]);
+  if (day === w.days[0] && day.rain !== undefined)
+    lines.push([
+      { text: `${rainOf(day)}%`, tone: 'accent' },
+      { text: ` chance of ${chanceOf(day)}`, tone: 'muted' },
     ]);
   if (w.now) lines.push([{ text: `Wind ${Math.round(w.now.wind)} ${w.imperial ? 'mph' : 'km/h'}`, tone: 'muted' }]);
   return lines;
@@ -198,10 +230,55 @@ function dayRows(days: readonly WeatherDay[], width: number, stale: boolean): We
   });
 }
 
+/** An hour as its tile names it, on a 12-hour clock: "9 AM", "12 PM". */
+const hourName = (hour: number) => `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`;
+
+/** An hour as one sentence, for a screen reader. A partly cloudy night says so: only a tile has to call it a moon. */
+function plainHour(h: WeatherHour): WeatherLine {
+  const word = KIND_WORD[weatherKind(h.code, true)].toLowerCase();
+  const rain = showsRain(h) ? `, ${rainOf(h)}% chance of ${chanceOf(h)}` : '';
+  return [{ text: `${hourName(h.hour)}: ${word}, ${deg(h.temp)}${rain}`, tone: 'text' }];
+}
+
+/** One line across a row of tiles: what `cell` says of each hour, in columns. */
+function tileLine(row: readonly WeatherHour[], tone: WeatherTone, cell: (h: WeatherHour) => string): WeatherLine {
+  const cells = row.map((h) => cell(h).padEnd(TILE_WIDTH));
+  return [{ text: cells.join('').trimEnd(), tone }];
+}
+
+/** A row of tiles side by side. The line for the chance of rain is there only when one of the hours shows it. */
+function tileRow(row: readonly WeatherHour[]): WeatherLine[] {
+  const lines = [
+    tileLine(row, 'muted', (h) => hourName(h.hour)),
+    tileLine(row, 'text', (h) => TILE_WORD[weatherKind(h.code, h.day)]),
+    tileLine(row, 'text', (h) => deg(h.temp)),
+  ];
+  if (row.some(showsRain)) lines.push(tileLine(row, 'accent', (h) => (showsRain(h) ? `${rainOf(h)}%` : '')));
+  return lines;
+}
+
+/** The hours in tiles, as many a row as `width` holds, with a line between the rows. */
+function tileRows(list: readonly WeatherHour[], width: number): WeatherLine[] {
+  const perRow = Math.max(1, Math.floor(width / TILE_WIDTH));
+  const lines: WeatherLine[] = [];
+  for (let i = 0; i < list.length; i += perRow) {
+    // A space, because Ink gives a line without text no height.
+    if (i) lines.push([{ text: ' ', tone: 'text' }]);
+    lines.push(...tileRow(list.slice(i, i + perRow)));
+  }
+  return lines;
+}
+
+/** What the tiles are of. The date is named unless they are today's, which only a forecast that is not `stale` says. */
+function hoursHeading(w: WeatherDisplay, hours: WeatherHours, stale: boolean): WeatherLine {
+  const today = !stale && hours.date === w.days[0].date;
+  return [{ text: partHeading(hours.part, today, dayName(hours.date, false)), tone: 'text' }];
+}
+
 /**
  * The terminal's weather card for a forecast already checked by readWeatherDisplay. `width` is the columns its lines
  * may take; `now` is the clock to judge its age by. `plain` (a screen reader) leaves out the icon and writes each day
- * as a sentence; `art: false` (no colour) leaves out only the icon. `light` picks the icon colours for a light
+ * or hour as a sentence; `art: false` (no colour) leaves out only the icon. `light` picks the icon colours for a light
  * terminal background.
  */
 export function weatherCard(
@@ -209,11 +286,19 @@ export function weatherCard(
   o: { width: number; now: number; plain?: boolean; art?: boolean; light?: boolean },
 ): WeatherCardLines {
   const plain = o.plain ?? false;
-  const kind = w.now ? weatherKind(w.now.code, w.now.day) : weatherKind(w.days[0].code, true);
+  const kind = w.now ? weatherKind(w.now.code, w.now.day) : weatherKind(cardDay(w).code, true);
   const stale = o.now - w.at > STALE_MS;
   const dayLines = () =>
     plain ? w.days.map((d, i) => plainDay(d, i === 0 && !stale)) : dayRows(w.days, o.width, stale);
-  const card: WeatherCardLines = { facts: factLines(w), days: w.days.length < 2 ? [] : dayLines() };
+  const hourLines = (hours: WeatherHours) => [
+    hoursHeading(w, hours, stale),
+    ...(plain ? hours.list.map(plainHour) : tileRows(hours.list, o.width)),
+  ];
+  const card: WeatherCardLines = {
+    facts: factLines(w),
+    days: w.hours || w.days.length < 2 ? [] : dayLines(),
+    hours: w.hours ? hourLines(w.hours) : [],
+  };
   if (!plain && (o.art ?? true))
     card.icon = halfBlocks(weatherIcon(kind, 0), o.light ? WEATHER_ICON_LIGHT : WEATHER_ICON_DARK);
   if (stale) card.stale = `Forecast from ${fetchedAt(w.at)}`;

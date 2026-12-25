@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WEATHER_ICON_DARK, WEATHER_ICON_LIGHT, weatherIcon } from '../src/art/weather';
-import type { WeatherDisplay } from '../src/interaction/weather';
+import type { WeatherDisplay, WeatherHour, WeatherPart } from '../src/interaction/weather';
 import { look } from '../src/style';
 import { ToolLine } from '../src/ui/components';
 import { dayName, halfBlocks, iconRuns, weatherCard } from '../src/ui/weatherlines';
@@ -35,6 +35,26 @@ const week: WeatherDisplay = {
     { date: '2026-12-27', code: 2, hi: 48, lo: 35, rain: 19, sunset: '16:35' },
   ],
 };
+
+const morning: WeatherHour[] = [
+  { hour: 9, temp: 42, code: 61, rain: 60, day: true },
+  { hour: 10, temp: 43, code: 61, rain: 40, day: true },
+  { hour: 11, temp: 45, code: 3, rain: 10, day: true },
+];
+/** The forecast of a question about part of a day: today of one day's forecast, or a later day of the week's. */
+const byHour = (list: WeatherHour[], part: WeatherPart = 'morning', date = day.date): WeatherDisplay => ({
+  ...(date === day.date ? one : week),
+  hours: { date, part, list },
+});
+/** Hours `from` to 23, each cloudy with no chance of rain unless `rain` gives it one. */
+const until = (from: number, rain: Record<number, number> = {}): WeatherHour[] =>
+  Array.from({ length: 24 - from }, (_, i) => from + i).map((hour) => ({
+    hour,
+    temp: 40,
+    code: 3,
+    ...(rain[hour] === undefined ? {} : { rain: rain[hour] }),
+    day: hour < 17,
+  }));
 
 describe('the icon as half blocks', () => {
   const palette = { a: '#111111', b: '#222222' };
@@ -185,6 +205,148 @@ describe('the card for a week', () => {
   });
 });
 
+describe('the card for part of a day', () => {
+  const lines = (w: WeatherDisplay, o: { width?: number; now?: number; plain?: boolean } = {}) =>
+    weatherCard(w, { width: 80, now: AT, ...o }).hours.map(text);
+
+  it('has a tile an hour in columns under the heading, and no day rows or high and low', () => {
+    const card = weatherCard(byHour(morning), { width: 80, now: AT });
+    expect(card.hours.map(text)).toEqual([
+      'This morning',
+      '9 AM    10 AM   11 AM',
+      'Rain    Rain    Cloud',
+      '42°     43°     45°',
+      '60%     40%',
+    ]);
+    expect(card.days).toEqual([]);
+    expect(card.facts.map(text)).toEqual(['46° rain', '85% chance of rain', 'Wind 12 mph']);
+    expect(card.icon).toHaveLength(7);
+  });
+
+  it('has no tiles when the question was not about part of a day', () => {
+    expect(weatherCard(one, { width: 80, now: AT }).hours).toEqual([]);
+    expect(weatherCard(week, { width: 80, now: AT }).hours).toEqual([]);
+  });
+
+  it('is a single tile for the last hour of a period', () => {
+    expect(lines(byHour(morning.slice(2)))).toEqual(['This morning', '11 AM', 'Cloud', '45°']);
+  });
+
+  it('colours the chance as the day rows do, the hour muted and the temperature as text', () => {
+    const [, ...tile] = weatherCard(byHour(morning), { width: 80, now: AT }).hours;
+    expect(tile.map((line) => line.map((seg) => seg.tone))).toEqual([['muted'], ['text'], ['text'], ['accent']]);
+  });
+
+  it('has a short word for each kind of weather, a moon for a clear night', () => {
+    const codes: [number, boolean, string][] = [
+      [0, true, 'Sun'],
+      [0, false, 'Moon'],
+      [2, true, 'Partly'],
+      [3, true, 'Cloud'],
+      [45, true, 'Fog'],
+      [61, true, 'Rain'],
+      [71, true, 'Snow'],
+      [95, true, 'Storm'],
+    ];
+    const list = codes.map(([code, isDay], i) => ({ hour: 6 + i, temp: 40, code, day: isDay }));
+    expect(lines(byHour(list, 'rest'))[2].split(/\s+/)).toEqual(codes.map(([, , word]) => word));
+  });
+
+  it('writes noon and midnight on a 12-hour clock', () => {
+    const at = (hour: number) => lines(byHour([{ hour, temp: 40, code: 3, day: true }], 'rest'))[1];
+    expect([0, 1, 11, 12, 13, 23].map(at)).toEqual(['12 AM', '1 AM', '11 AM', '12 PM', '1 PM', '11 PM']);
+  });
+
+  it('keeps the columns apart for the widest numbers', () => {
+    const cold = [9, 10].map((hour) => ({ hour, temp: -40, code: 2, rain: 100, day: true }));
+    expect(lines(byHour(cold)).slice(1)).toEqual(['9 AM    10 AM', 'Partly  Partly', '-40°    -40°', '100%    100%']);
+  });
+
+  it('shows a chance from 20%, and leaves its line out of a row where no hour reaches it', () => {
+    const rainAt = (rain?: number) => lines(byHour([{ hour: 9, temp: 42, code: 61, rain, day: true }]));
+    expect(rainAt(20)).toContain('20%');
+    expect(rainAt(19)).toHaveLength(4);
+    expect(rainAt()).toHaveLength(4);
+    expect(lines(byHour(until(18, { 23: 30 }), 'evening'), { width: 32 })).toEqual([
+      'This evening',
+      '6 PM    7 PM    8 PM    9 PM',
+      'Cloud   Cloud   Cloud   Cloud',
+      '40°     40°     40°     40°',
+      ' ',
+      '10 PM   11 PM',
+      'Cloud   Cloud',
+      '40°     40°',
+      '        30%',
+    ]);
+  });
+
+  it('wraps the tiles onto more rows, never wider than the terminal gives it', () => {
+    const rest = byHour(until(8, { 9: 60, 20: 100 }), 'rest');
+    const tilesIn = (row: string) => row.match(/\d+ [AP]M/g)?.length;
+    for (const [width, rows] of [
+      [80, [10, 6]],
+      [40, [5, 5, 5, 1]],
+      [39, [4, 4, 4, 4]],
+    ] as const) {
+      const card = lines(rest, { width });
+      expect(Math.max(...card.map((l) => stringWidth(l)))).toBeLessThanOrEqual(width);
+      expect(card.filter((l) => / [AP]M/.test(l)).map(tilesIn)).toEqual(rows);
+      expect(card.filter((l) => !l.trim())).toHaveLength(rows.length - 1);
+    }
+    expect(lines(rest, { width: 7 }).filter((l) => / [AP]M/.test(l))).toHaveLength(16);
+  });
+
+  it('has only the weather now beside the icon for a later day, and names the day over the tiles', () => {
+    const card = weatherCard(byHour(morning, 'morning', '2026-12-22'), { width: 80, now: AT });
+    expect(card.facts.map(text)).toEqual(['46° rain', 'Wind 12 mph']);
+    expect(text(card.hours[0])).toBe('Tue 22 Dec, morning');
+    expect(card.days).toEqual([]);
+    expect(lines(byHour(until(0), 'rest', '2026-12-22'))[0]).toBe('Tue 22 Dec');
+  });
+
+  it('leads with the day of the tiles when the forecast has no weather now', () => {
+    const later = { ...byHour(morning, 'morning', '2026-12-24'), now: undefined };
+    const card = weatherCard(later, { width: 80, now: AT });
+    expect(card.facts.map(text)).toEqual(['Snow']);
+    expect(card.icon).toEqual(halfBlocks(weatherIcon('snow', 0), WEATHER_ICON_DARK));
+    const today = weatherCard({ ...byHour(morning), now: undefined }, { width: 80, now: AT });
+    expect(today.facts.map(text)).toEqual(['Rain', '85% chance of rain']);
+  });
+
+  it('names the period of a fresh forecast for today, and the date of an old one', () => {
+    const heading = (part: WeatherPart, now = AT) => lines(byHour(until(18), part), { now })[0];
+    expect((['rest', 'afternoon', 'evening', 'night'] as const).map((part) => heading(part))).toEqual([
+      'Rest of today',
+      'This afternoon',
+      'This evening',
+      'Tonight',
+    ]);
+    expect(heading('night', AT + 60 * 60_000)).toBe('Tonight');
+    expect(heading('night', AT + 61 * 60_000)).toBe('Mon 21 Dec, night');
+    expect(heading('rest', AT + 61 * 60_000)).toBe('Mon 21 Dec');
+  });
+
+  it('is a sentence an hour for a screen reader', () => {
+    expect(lines(byHour(morning), { plain: true })).toEqual([
+      'This morning',
+      '9 AM: rain, 42°, 60% chance of rain',
+      '10 AM: rain, 43°, 40% chance of rain',
+      '11 AM: overcast, 45°',
+    ]);
+    const night = [
+      { hour: 21, temp: 30, code: 73, rain: 70, day: false },
+      { hour: 22, temp: 29, code: 2, rain: 19, day: false },
+      { hour: 23, temp: 28, code: 0, day: false },
+    ];
+    expect(lines(byHour(night, 'night'), { plain: true })).toEqual([
+      'Tonight',
+      '9 PM: snow, 30°, 70% chance of snow',
+      '10 PM: partly cloudy, 29°',
+      '11 PM: clear, 28°',
+    ]);
+  });
+});
+
 describe('the card under a weather row', () => {
   const props = (result: Record<string, unknown>) => ({ name: 'weather', label: 'here', risk: 'network', result });
   const render = (p: Record<string, unknown>, columns = 100) =>
@@ -217,6 +379,32 @@ describe('the card under a weather row', () => {
     const out = render(props({ output: 'text', summary: 'rain, 46°F', weather: week }));
     for (const name of ['Today, Mon 21 Dec', 'Tue 22 Dec', 'Sun 27 Dec']) expect(out).toContain(`${name} `);
     expect(out).toContain('━');
+  });
+
+  it('adds the heading and a tile an hour for part of a day', () => {
+    const out = render(props({ output: 'text', summary: 'rain, 46°F', weather: byHour(morning) }));
+    const rows = out.split('\n').map((l) => l.trim());
+    const at = rows.indexOf('This morning');
+    expect(rows.slice(at - 1, at + 5)).toEqual([
+      '',
+      'This morning',
+      '9 AM    10 AM   11 AM',
+      'Rain    Rain    Cloud',
+      '42°     43°     45°',
+      '60%     40%',
+    ]);
+    expect(out).toContain('46° rain');
+    expect(out).not.toMatch(/High|[─━]/);
+  });
+
+  it('keeps a blank line between two rows of tiles, and every line inside a narrow terminal', () => {
+    const weather = byHour(until(8, { 9: 60 }), 'rest');
+    const rows = render({ ...props({ output: 'text', weather }), width: 40 }, 40).split('\n');
+    const second = rows.findIndex((l) => l.trim().startsWith('12 PM'));
+    expect(rows.slice(second - 2, second).map((l) => l.trim())).toEqual(['60%', '']);
+    expect(Math.max(...rows.map((l) => stringWidth(l)))).toBeLessThanOrEqual(40);
+    // Inside the row's two-column indent the tiles have 38 columns, so four fit and none is broken over two lines.
+    expect(rows.filter((l) => / [AP]M/.test(l)).map((l) => l.match(/ [AP]M/g)?.length)).toEqual([4, 4, 4, 4]);
   });
 
   it('uses the icon colours for the terminal theme', () => {
@@ -255,6 +443,9 @@ describe('the card under a weather row', () => {
     expect(out).toContain('46° rain');
     expect(out).toContain('Today, Mon 21 Dec: rain, 85% chance of rain, low 42°, high 49°');
     expect(out).toContain('Tue 22 Dec: overcast, low 40°, high 50°');
+    const hours = render(props({ output: 'text', summary: 'rain, 46°F', weather: byHour(morning) }));
+    expect(hours).not.toMatch(/[▀▄─━]/);
+    expect(hours).toContain('9 AM: rain, 42°, 60% chance of rain');
   });
 
   it('leaves the icon out when the terminal has no colour', () => {

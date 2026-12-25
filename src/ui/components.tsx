@@ -531,15 +531,17 @@ function WeatherLineText({ line }: { line: WeatherLine }) {
 
 /**
  * The weather card under a weather result: the icon in half blocks beside the weather now, a row a day for a longer
- * forecast and, for a reopened one, when it was fetched (see weatherCard). The forecast is read again here, so a
- * result replayed from a saved conversation is checked like a live one, and a failed call has no card. A screen
- * reader gets the lines without the icon, and a terminal without colour the lines without it too.
+ * forecast or a tile an hour for part of a day and, for a reopened one, when it was fetched (see weatherCard). The
+ * forecast is read again here, so a result replayed from a saved conversation is checked like a live one, and a failed
+ * call has no card. A screen reader gets the lines without the icon, and a terminal without colour the lines without
+ * it too.
  */
 function WeatherCard({ result, width }: { result: ToolResult; width: number }) {
   const weather = result.isError ? undefined : readWeatherDisplay(result.weather);
   if (!weather) return null;
   const plain = screenReader();
   const card = weatherCard(weather, { width, now: Date.now(), plain, art: colourLevel() > 0, light: look.light });
+  const rows = [...card.days, ...card.hours];
   return (
     <Box flexDirection="column">
       <Box alignItems="center">
@@ -562,9 +564,9 @@ function WeatherCard({ result, width }: { result: ToolResult; width: number }) {
           ))}
         </Box>
       </Box>
-      {card.days.length ? (
+      {rows.length ? (
         <Box flexDirection="column" marginTop={1}>
-          {card.days.map((line, i) => (
+          {rows.map((line, i) => (
             <WeatherLineText key={i} line={line} />
           ))}
         </Box>
