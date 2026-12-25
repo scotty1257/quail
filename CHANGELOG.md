@@ -690,6 +690,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/rewind` and the first checkpoint no longer freeze quail in a project with thousands of generated files or accented names, and quail pauses less before each tool call in projects with very many ignored files.
 - Editing an ignored file inside a nested git repository, or in a folder that later becomes a link or a repository, no longer stops checkpoints for the rest of the session.
 - MCP servers started with `npx`, `npm exec` or `uv run` get their two seconds to save too when quail stops them. Before, they were told to stop twice and could end at once.
+- A long reply in which the model repeats itself no longer freezes quail.
+- An answer that mentions tool-call tags keeps appearing as it is written, and one that mentions `</think>` is shown whole. The model's reasoning no longer appears as its answer, and a tool call or an edit it only thought about is not run. When quail leaves a call alone for that reason, it says so and asks the model once whether it meant it.
+- An edit block that the model wrote before it started thinking again is offered instead of being dropped without a word.
+- A command whose text contains another tool call is no longer run cut short, and one that the model wrote as text and that stops in the middle of a quote or a here-document is not run at all. The model is told why.
+- After a tool call that the model wrote as text didn't run, quail asks before the next call that does more than read, also in auto mode. One yes in a later reply ends the asking. With nobody to ask, as in `quail code --auto -p`, the run stops there and says why.
+- A subagent's task that the model wrote as text asks before it starts, also in auto mode.
+- Two tool calls that a server sends together without ids both run.
+- Stopping just as a tool finishes no longer leaves an "interrupted" row for a tool that never started, and a command that failed or timed out still shows as failed when you reopen the conversation.
+- In a reopened conversation, quail asks before network calls in one more case where an MCP file server had read files.
 
 ## [0.4.0] - 2026-12-11
 
