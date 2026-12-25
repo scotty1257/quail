@@ -819,6 +819,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A key typed early no longer answers the `/rewind` and `/delete` lists, picks a model or saves memories.
 - A list that `/sessions`, `/resume`, `/rewind`, `/undo`, `/delete` or `/model` was still looking for no longer opens over a turn that began meanwhile. quail says to run the command again.
 - Once a conversation has read a secret, a custom command or a subagent no longer sends it to Ollama's cloud or a server on another computer, as was already so for hosted providers.
+- With `grounding = "always"`, `/retry` of a custom command searches the web again, and editing such a message no longer sends the command's own output to the search or to memory as your words.
+- Answers that came from your calendar, notes, files, screen or a picture are no longer shown to the model that plans automatic web searches.
+- Text you pipe in keeps tags such as `</input-group>` as they are.
+- Searching your conversations finds the line you typed for a custom command, and a command that `/retry` sends again is listed as you typed it while a hook or an image check runs.
+- Editing a custom command's message or a briefing never makes its text count as yours, and ↑ after `/edit` no longer offers a command's output as something you typed.
 
 ## [0.4.0] - 2026-12-11
 
