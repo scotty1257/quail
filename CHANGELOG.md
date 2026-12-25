@@ -787,6 +787,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A screen reader now says when the change to a message was not sent, and names each kept change by its message.
 - `/rewind` also asks before it takes away the words of an ignored note that quail merged into another file and then emptied or replaced. When a file and a folder of the same name can't both come back, it says so.
 - After a command reads a secret file through a wildcard (`cat .e*`), or prints a secret from one of the project's `.env` files whatever way it named the file, quail now asks before network calls, as it does after `cat .env`, even if the command then deletes the file. This also goes for background commands and those you type after `!`. Ordinary settings such as `NODE_ENV=development` or a plain API URL don't count, and neither does `cat .*` in a folder without a secret file.
+- Stop during the automatic web search (`grounding = "always"`) keeps your message in the conversation, with its images, so Retry works. Closing quail at that moment keeps it too.
+- Stop ends a turn at once while Ollama frees the GPU for the heavy model, and an Ollama that doesn't answer holds it up for 10 seconds at most. After Stop, quail no longer tells Ollama to unload the model your next message uses.
+- A message you stop while a `UserPromptSubmit` hook still checks it is no longer sent with your next one. It is back in the input box, or waits above it on the page, also after quail is killed, and no longer shows as sent as well. The hooks now run before the web search is planned.
+- Removing or editing a first message that waits no longer leaves an empty conversation in the list, and `/clear` keeps a waiting message saved.
 
 ## [0.4.0] - 2026-12-11
 
