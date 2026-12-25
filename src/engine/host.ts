@@ -703,6 +703,7 @@ export class SessionHost {
       // A conversation that nothing was said in has no row to keep them in yet, and quail may be killed at any moment.
       if (queued && !session.conversation.view.messages.length) session.save({ wait: true });
       store.saveQueue(session.id, queued);
+      if (!queued) store.dropIfEmpty(session.id); // the row was made for a message that has gone from the queue
     } catch {
       // The database is busy, full or read-only. The queue goes on without it; its next change, or the close, saves it.
     }
@@ -1043,6 +1044,7 @@ export class SessionHost {
     store.archiveSession(session.id, archivedId);
     reassignCapture(session.id, archivedId);
     session.clear({ archiveAs: archivedId });
+    this.saveQueue(live); // what waits stays with the live conversation, whose row may have moved
     this.statusChanged(live, { title: '' });
   }
 

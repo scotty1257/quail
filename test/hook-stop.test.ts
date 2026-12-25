@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, PromptHook, Session } from '../src/agent/session';
@@ -7,7 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import { FollowupQueue, unsentNote } from '../src/interaction/followups';
 import { createSession } from '../src/modes';
-import { loadSession } from '../src/store/db';
+import { listSessions, loadSession } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 import { fullscreenApp, until } from './fullscreen-app';
 import { realTempDir } from './helpers';
@@ -235,6 +235,44 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     await b.ask('session.attach', { sessionId: a.sessionId });
     expect(b.queue()).toMatchObject(WAITS);
     expect(b.told('turn.started')).toEqual([]);
+  });
+
+  it('is still saved after /clear, which leaves no empty conversation behind', async () => {
+    const a = await stopped();
+    const { sessionId } = a;
+    const before = listSessions(undefined, 100).length;
+    await a.ask('command.invoke', { sessionId, line: '/clear' });
+    expect(listSessions(undefined, 100)).toHaveLength(before);
+    const b = engine(); // the first one was killed
+    await b.ask('session.attach', { sessionId });
+    expect(b.queue()).toMatchObject(WAITS);
+  });
+
+  it('leaves no empty conversation behind when the owner takes it back', async () => {
+    const a = await stopped();
+    const { sessionId } = a;
+    expect(loadSession(sessionId)).toBeDefined();
+    expect(await a.ask('queue.recall', { sessionId, index: 0, text: SECRET })).toMatchObject({ text: SECRET });
+    expect(loadSession(sessionId)).toBeUndefined();
+  });
+
+  it('is still saved after /clear of a conversation that had answers, which is kept apart', async () => {
+    letThrough();
+    const a = engine();
+    const { sessionId } = await a.ask('session.open', { cwd: root, mode: 'chat' });
+    await a.ask('turn.submit', { sessionId, text: NEXT });
+    await vi.waitFor(() => expect(a.ended()).toHaveLength(1), 5000);
+    unlinkSync(join(control, 'go'));
+    await a.ask('turn.submit', { sessionId, text: SECRET, images: [PICTURE] });
+    await vi.waitFor(() => expect(asked()).toEqual([NEXT, SECRET]), 5000);
+    await a.ask('turn.interrupt', { sessionId });
+    await vi.waitFor(() => expect(a.ended()).toHaveLength(2), 5000);
+    const before = listSessions(undefined, 100).length;
+    await a.ask('command.invoke', { sessionId, line: '/clear' });
+    expect(listSessions(undefined, 100)).toHaveLength(before + 1);
+    const b = engine(); // the first one was killed
+    await b.ask('session.attach', { sessionId });
+    expect(b.queue()).toMatchObject(WAITS);
   });
 
   it('has it waiting, too, when the engine stops while the hook runs', async () => {

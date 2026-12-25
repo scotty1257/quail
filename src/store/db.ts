@@ -324,6 +324,11 @@ export function saveQueue(id: string, queued: string | null): void {
   getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id);
 }
 
+/** Forget the conversation saved under `id` when it holds nothing: no message was said in it, and none waits. */
+export function dropIfEmpty(id: string): void {
+  getDb().prepare("DELETE FROM sessions WHERE id = ? AND messages = '[]' AND queued IS NULL").run(id);
+}
+
 /** What is queued in a saved conversation, as saveQueue took it (JSON text: savedQueue checks it); null when nothing. */
 export function queuedIn(id: string): string | null {
   const row = getDb().prepare('SELECT queued FROM sessions WHERE id = ? AND queued IS NOT NULL').get(id);
@@ -667,7 +672,8 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
  * the live one, then the old row goes, in one transaction.
  * What memory keeps by session id (the capture cursor and the episode) goes with it, as moveSessionRecords says.
  * Nothing saved under `id` (nothing was said, or the conversation is not saved) moves no row; the memory records move
- * anyway, since they may exist without one. Returns whether a row moved.
+ * anyway, since they may exist without one. Nor does a row that only holds messages that wait: moved without them it
+ * would be listed as an empty conversation. Returns whether a row moved.
  */
 export function archiveSession(id: string, archivedId: string): boolean {
   const handle = getDb();
@@ -676,7 +682,9 @@ export function archiveSession(id: string, archivedId: string): boolean {
     const columns =
       'mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, text_held_back, pinned_at';
     const copied = handle
-      .prepare(`INSERT INTO sessions (id, ${columns}) SELECT ?, ${columns} FROM sessions WHERE id = ?`)
+      .prepare(
+        `INSERT INTO sessions (id, ${columns}) SELECT ?, ${columns} FROM sessions WHERE id = ? AND messages != '[]'`,
+      )
       .run(archivedId, id).changes;
     if (copied) handle.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     journal.moveSessionRecords(id, archivedId);
