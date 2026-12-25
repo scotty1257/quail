@@ -216,7 +216,7 @@ export function cmdAgents(ctx: CommandContext) {
       '',
       ...agents.map(
         (a) =>
-          `- \`${a.name}\` _(${a.source}${a.model ? ` · ${a.model}` : ''})_ — ${a.description}  \n  tools: ${a.tools.join(', ') || 'none (check `tools:` in its file)'}${a.badThink ? `  \n  ${ignoredThink(a.badThink, 'its file')}` : ''}`,
+          `- \`${a.name}\` _(${a.source}${a.model ? ` · ${codeSpan(a.model)}` : ''})_ — ${a.description}  \n  tools: ${a.tools.map(codeSpan).join(', ') || 'none (check `tools:` in its file)'}${a.badThink ? `  \n  ${ignoredThink(a.badThink, 'its file')}` : ''}`,
       ),
       '',
       `_Add your own: Markdown files in \`~/.config/quail/agents/\` or \`.quail/agents/\` with \`description\`, \`tools\`, \`model\` frontmatter._`,

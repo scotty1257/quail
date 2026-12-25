@@ -816,7 +816,7 @@ describe('the terminal viewer in a session', () => {
     const out = said();
     const host = { ...commandHost(() => s), say: out.say, showViewer: () => tv.show() };
     expect(await runCommand(host, '/view3d cube.stl')).toBe('ran');
-    expect(out.lines.at(-1)).toMatch(/Opened cube\.stl/);
+    expect(out.lines.at(-1)).toMatch(/Opened `cube\.stl`/);
     expect(out.lines.at(-1)).toMatch(/The 3D viewer opened in your browser\./);
     expect(opened).toHaveLength(1);
     expect(notices).toEqual([]);
@@ -868,7 +868,7 @@ describe('the terminal viewer in a session', () => {
     const out = said();
     const host = { ...commandHost(() => s), say: out.say };
     expect(await runCommand(host, '/view3d cube.stl')).toBe('ran');
-    expect(out.lines.at(-1)).toMatch(/Opened cube\.stl/);
+    expect(out.lines.at(-1)).toMatch(/Opened `cube\.stl`/);
     expect(out.lines.at(-1)).not.toMatch(/browser|http:/);
     expect(s.viewer3d?.link).toBeUndefined();
     fake.script = [

@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { marked, type Tokens } from 'marked';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -602,7 +603,7 @@ describe('view3d', () => {
     expect(await runCommand(host, '/view3d')).toBe('ran');
     expect(said.at(-1)).toMatch(/No part is open/);
     expect(await runCommand(host, '/view3d cube.stl')).toBe('ran');
-    expect(said.at(-1)).toMatch(/Opened cube\.stl/);
+    expect(said.at(-1)).toMatch(/Opened `cube\.stl`/);
     expect(said.at(-1)).toContain('6 faces');
     expect(s.viewer3d?.part?.faces.length).toBe(6);
     expect(await runCommand(host, '/view3d')).toBe('ran');
@@ -611,6 +612,36 @@ describe('view3d', () => {
     expect(await runCommand(host, '/view3d missing.stl')).toBe('ran');
     expect(notices.at(-1)).toMatch(/missing\.stl: there is no such file/);
     expect(s.viewer3d?.scene?.file.path).toBe(join(project, 'cube.stl'));
+  });
+
+  it('/view3d names a file as code, whatever its name holds, and on one line in a notice', async () => {
+    const name = '❤️![a](https://other.test/a.png)`\n.stl'.replaceAll('/', ':');
+    copyFileSync(fixture('cube.stl'), join(project, name));
+    const s = await session('chat', { deny: ['read_file(*denied*)'] });
+    const said: string[] = [];
+    const notices: string[] = [];
+    const host = {
+      ...commandHost(() => s),
+      say: (md: string) => said.push(md),
+      notice: (text: string) => notices.push(text),
+    };
+    const { cmdView3d } = await import('../src/interaction/slash/view3d');
+    const view3d = (arg: string) => cmdView3d({ host, arg, rest: [arg], cmd: '/view3d' } as never);
+    const code = name.replace('\n', '\\n');
+    await view3d(name);
+    await view3d('');
+    copyFileSync(fixture('cube.stl'), join(project, `denied${name}`));
+    await view3d(`denied${name}`);
+    await view3d('');
+    expect(said).toHaveLength(4);
+    for (const [i, md] of said.entries()) {
+      const { tokens } = marked.lexer(md)[0] as Tokens.Paragraph;
+      expect(tokens.filter((t) => t.type !== 'text')).toMatchObject([
+        { type: 'codespan', text: i < 2 ? code : `denied${code}` },
+      ]);
+    }
+    await view3d(`gone${name}`);
+    expect(notices.at(-1)).toContain(`gone${code}: there is no such file`);
   });
 
   describe('read rules on the open part', () => {

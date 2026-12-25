@@ -3,6 +3,8 @@ import { describePart } from '../../model3d/part';
 import { resolvePath } from '../../pathutil';
 import { displayPath } from '../../tools/sensitive';
 import { describeView } from '../../tools/view3d';
+import { codeSpan } from '../../util/mdtext';
+import { nameInOneLine } from '../../util/text';
 import type { CommandContext, CommandHost, ViewerShown } from './host';
 
 /**
@@ -21,11 +23,11 @@ export async function cmdView3d(ctx: CommandContext) {
     const { part, scene } = viewer;
     if (!part || !scene)
       return host.say('No part is open. Type /view3d <path> to open one (STEP, IGES, STL, OBJ, PLY, 3MF or glTF).');
-    if (s.viewerDenied()) return host.say(deniedPart(displayPath(s.cwd, scene.file.path)));
+    if (s.viewerDenied()) return host.say(deniedPart(fileAsCode(s.cwd, scene.file.path)));
     const shown = await showWindow(host);
     return host.say(
       paragraphs(
-        `${displayPath(s.cwd, scene.file.path)} is open.`,
+        `${fileAsCode(s.cwd, scene.file.path)} is open.`,
         describePart(part),
         describeView(scene, part),
         ...shown,
@@ -36,13 +38,16 @@ export async function cmdView3d(ctx: CommandContext) {
   try {
     const part = await viewer.open(abs);
     // Opened, but the scene and the mesh go to no viewer and nothing about it to the model (Session.viewerDenied).
-    if (s.viewerDenied()) return host.say(deniedPart(displayPath(s.cwd, abs)));
-    host.say(paragraphs(`Opened ${displayPath(s.cwd, abs)}.`, describePart(part), ...(await showWindow(host))));
+    if (s.viewerDenied()) return host.say(deniedPart(fileAsCode(s.cwd, abs)));
+    host.say(paragraphs(`Opened ${fileAsCode(s.cwd, abs)}.`, describePart(part), ...(await showWindow(host))));
   } catch (e) {
     if (!(e instanceof ModelError)) throw e;
-    host.notice(e.message, 'error');
+    host.notice(nameInOneLine(e.message), 'error');
   }
 }
+
+/** A part's path as Markdown shows it, on one line and with what can't be seen in it written out. */
+const fileAsCode = (cwd: string, path: string): string => codeSpan(nameInOneLine(displayPath(cwd, path)));
 
 /** Shows the front end's own viewer window, if it has one: the line that says where, or none. */
 async function showWindow(host: CommandHost): Promise<string[]> {
