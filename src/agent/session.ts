@@ -2088,7 +2088,7 @@ export class Session {
       return 'retry';
     }
     if (failed === 'too_long') {
-      yield* this.refusedAsTooLong(failure, state);
+      yield* this.refusedAsTooLong(failure, state, opts.signal);
       return 'retry';
     }
     if (failed === 'hosted_busy') {
@@ -2119,7 +2119,11 @@ export class Session {
       if (watch.waitedSec) {
         state.partial = '';
         if (state.handedOverFrom !== undefined)
-          return yield* this.handBack(state, `for ${watch.waitedSec}s it sent nothing but signals that it is busy`, opts.signal);
+          return yield* this.handBack(
+            state,
+            `for ${watch.waitedSec}s it sent nothing but signals that it is busy`,
+            opts.signal,
+          );
         yield this.stopped('watchdog', waitedNotice(watch.waitedSec));
         return 'stop';
       }
@@ -2142,7 +2146,7 @@ export class Session {
    * the conversation goes back to what it was before the first refusal (undoUnansweredRoom), and the turn to the model
    * it was handed over from; without one it ends (throws).
    */
-  private async *refusedAsTooLong(e: unknown, state: TurnState): AsyncGenerator<AgentEvent> {
+  private async *refusedAsTooLong(e: unknown, state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
     const { view } = this.conversation;
     const again = state.refusal !== undefined;
     const { counted, sinceCompaction } = this;
@@ -2153,7 +2157,7 @@ export class Session {
       const why = this.whyNoRoom();
       if (state.handedOverFrom === undefined)
         throw new BackendError(`${why} ${LARGER_WINDOW_ADVICE}`, 'bad_request', (e as BackendError).status);
-      yield* this.handBack(state, why);
+      yield* this.handBack(state, why, signal);
       return;
     }
     state.partial = '';
