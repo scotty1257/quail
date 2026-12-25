@@ -24,6 +24,26 @@ describe('startOllama', () => {
     }
   });
 
+  it('waits for the one it started when the next message comes while that one still starts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-ollama-bin-'));
+    const starts = join(dir, 'starts');
+    const bin = join(dir, 'ollama');
+    writeFileSync(bin, `#!/bin/sh\necho started >> '${starts}'\nexec sleep 2\n`);
+    chmodSync(bin, 0o755);
+    vi.stubEnv('QUAIL_OLLAMA_BIN', bin);
+    try {
+      const stop = new AbortController();
+      const first = startOllama('http://127.0.0.1:2', { signal: stop.signal });
+      await vi.waitFor(() => expect(existsSync(starts)).toBe(true));
+      stop.abort();
+      await first;
+      expect(await startOllama('http://127.0.0.1:2', { timeoutMs: 500 })).toBe(false);
+      expect(readFileSync(starts, 'utf8')).toBe('started\n');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('only starts servers on this machine', async () => {
     expect(isLocalHost('http://127.0.0.1:11434')).toBe(true);
     expect(isLocalHost('localhost:11434')).toBe(true);

@@ -243,14 +243,40 @@ describe('Stop while a provider server starts', () => {
     expect(started).toHaveLength(1);
   });
 
-  it('the next message starts its own server when that one ends meanwhile', async () => {
+  it('the next messages start one server between them when that one ends meanwhile', async () => {
     const { port, started, start } = await stoppedStart();
-    const next = start();
-    await askedAgain(2);
+    const next = Promise.all([start(), start()]);
+    await askedAgain(4);
     started[0].emit('exit', null, 'SIGTERM');
-    await vi.waitFor(() => expect(started).toHaveLength(2));
+    await vi.waitFor(() => expect(started.length).toBeGreaterThanOrEqual(2));
     await fakeServer(port);
     await next;
+    expect(started).toHaveLength(2);
+  });
+
+  it('another provider on the same port starts its own server, and does not take that one for it', async () => {
+    const { port, started } = await stoppedStart();
+    const config = configWith(port, [BIN]);
+    config.providers.wombat = { ...config.providers.quokka };
+    const { started: startedNext, spawn } = heldSpawn();
+    const stopped: number[] = [];
+    const kill = (pid: number) => void stopped.push(pid);
+    const wombat = startableProvider(config, 'wombat/wombat')!;
+    const next = ensureProviderServer(config, wombat, { spawn, pollMs: 20, command: () => BIN, kill });
+    await vi.waitFor(() => expect(startedNext).toHaveLength(1));
+    expect(stopped).toEqual([4242]);
+    await fakeServer(port);
+    await next;
+    expect(started).toHaveLength(1);
+  });
+
+  it('says and starts nothing for a turn that was stopped before it came to the server', async () => {
+    const { started, spawn } = heldSpawn();
+    const said: string[] = [];
+    const config = configWith(await freePort(), [BIN]);
+    for await (const text of prepareModelServer(config, 'quokka/quokka', { spawn, signal: AbortSignal.abort() }))
+      said.push(text);
+    expect([said, started]).toEqual([[], []]);
   });
 
   it('leaves a server that stopped by itself to be started again by the next message', async () => {

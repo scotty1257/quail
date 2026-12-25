@@ -271,7 +271,7 @@ describe('starting llama-server', () => {
   });
 
   describe('after Stop ended the wait for one that is starting', () => {
-    /** A stopped start of a server that never answers, and the next one, which has found it not answering. */
+    /** A stopped start of a server that never answers, and two more messages, which have found it not answering. */
     async function nextStart() {
       const port = await freePort();
       const started: EventEmitter[] = [];
@@ -287,9 +287,9 @@ describe('starting llama-server', () => {
       stop.abort();
       await first;
 
-      const next = ensureLlamaServer(local(port), o);
+      const next = Promise.all([ensureLlamaServer(local(port), o), ensureLlamaServer(local(port), o)]);
       const asked = vi.spyOn(globalThis, 'fetch');
-      await vi.waitFor(() => expect(asked.mock.calls.length).toBeGreaterThanOrEqual(2));
+      await vi.waitFor(() => expect(asked.mock.calls.length).toBeGreaterThanOrEqual(4));
       asked.mockRestore();
       return { port, started, next };
     }
@@ -301,12 +301,13 @@ describe('starting llama-server', () => {
       expect(started).toHaveLength(1);
     });
 
-    it('the next message starts its own when that one was on its way out', async () => {
+    it('the next messages start one of their own between them when that one was on its way out', async () => {
       const { port, started, next } = await nextStart();
       started[0].emit('exit', null, 'SIGTERM');
-      await vi.waitFor(() => expect(started).toHaveLength(2));
+      await vi.waitFor(() => expect(started.length).toBeGreaterThanOrEqual(2));
       await healthServer(port);
       await next;
+      expect(started).toHaveLength(2);
     });
   });
 

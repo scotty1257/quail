@@ -22,6 +22,12 @@ function findOllama(): string | undefined {
 }
 
 /**
+ * The hosts whose `ollama serve` quail started and that still runs. A message sent while it starts, after Stop ended the
+ * wait of the one before, waits for it instead of starting a second.
+ */
+const running = new Set<string>();
+
+/**
  * Start `ollama serve` in the background for `host` (bound to its address and port) and wait until it answers.
  * It keeps running after quail exits, as if you had started it yourself. Returns false when it can't, and at once when
  * `signal` aborts, which ends the wait and not the server.
@@ -33,23 +39,16 @@ export async function startOllama(
   if (!isLocalHost(host)) return false;
   const bin = findOllama();
   if (!bin) return false;
-  const u = new URL(host.includes('://') ? host : `http://${host}`);
-  o.log?.(`Starting Ollama (${bin} serve)…`);
-  try {
-    const child = spawn(bin, ['serve'], {
-      detached: true,
-      stdio: 'ignore',
-      env: { ...process.env, OLLAMA_HOST: `${u.hostname}:${u.port || 11434}` },
-    });
-    child.on('error', () => {});
-    child.unref();
-  } catch {
-    return false;
-  }
+  let waitsForEarlier = running.has(host);
+  if (!waitsForEarlier && !launch(bin, host, o.log)) return false;
   const until = Date.now() + (o.timeoutMs ?? 15_000);
   while (Date.now() < until) {
     await untilStopped(o.signal, new Promise((r) => setTimeout(r, 300)));
     if (o.signal?.aborted) return false;
+    if (waitsForEarlier && !running.has(host)) {
+      waitsForEarlier = false; // it was on its way out, as after pkill
+      if (!launch(bin, host, o.log)) return false;
+    }
     try {
       await listModels(host);
       noteServerSeen(host);
@@ -57,6 +56,26 @@ export async function startOllama(
     } catch {}
   }
   return false;
+}
+
+/** Runs `ollama serve` for `host`, detached. False when it could not be run. */
+function launch(bin: string, host: string, log?: (s: string) => void): boolean {
+  const u = new URL(host.includes('://') ? host : `http://${host}`);
+  log?.(`Starting Ollama (${bin} serve)…`);
+  try {
+    const child = spawn(bin, ['serve'], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, OLLAMA_HOST: `${u.hostname}:${u.port || 11434}` },
+    });
+    running.add(host);
+    child.on('error', () => running.delete(host));
+    child.on('exit', () => running.delete(host));
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** "llama3.2:1b  ▕████████░░░░▏ 52% · 1.1/2.0 GB" for one pull progress event. */

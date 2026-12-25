@@ -125,6 +125,12 @@ interface Run {
  */
 const running = new Map<number, Run>();
 
+/** The server quail started for `p` that still runs. Another provider's on the same port has another model. */
+function startedFor(p: StartableProvider): Run | undefined {
+  const run = running.get(p.port);
+  return run?.name === p.name ? run : undefined;
+}
+
 /**
  * Stop the servers quail started for providers, except `keep`: each is sent SIGTERM when its pid still runs the
  * binary quail started, and forgotten either way. Returns the names it stopped.
@@ -181,7 +187,7 @@ export async function ensureProviderServer(
 ): Promise<void> {
   const health = await llamaHealth(p.port);
   if (health === 'ok') return;
-  const earlier = running.get(p.port);
+  const earlier = startedFor(p);
   let run = earlier;
   if (health === 'down' && !run) {
     if (!existsSync(p.argv[0]))
@@ -192,7 +198,7 @@ export async function ensureProviderServer(
     await untilStopped(o.signal, unloadLocalModels(config));
     if (o.signal?.aborted) return;
     // Another conversation may have started it while this one freed the GPU.
-    run = running.get(p.port) ?? launch(p, o);
+    run = startedFor(p) ?? launch(p, o);
   }
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? 300_000;
@@ -205,7 +211,8 @@ export async function ensureProviderServer(
     }
     if (!run?.exit) continue;
     if (run !== earlier) throw new ProviderStartError(stoppedMessage(p.name, run.exit, run.logFrom));
-    run = launch(p, o); // the earlier one was on its way out, as after pkill
+    // The earlier one was on its way out, as after pkill. Another message may have started it again.
+    run = startedFor(p) ?? launch(p, o);
   }
   throw new ProviderStartError(
     `The server for ${p.name} didn't become ready within ${Math.round(timeoutMs / 1000)} s. Its output is in ${providerLogPath(p.name)}.`,
@@ -262,20 +269,21 @@ function stoppedMessage(name: string, exit: string, from: number): string {
  * Get the server for `model` ready before a turn: a provider with `start` is started when it isn't running, and a
  * `local/…` model on quail's router stops the provider servers quail started, so the two don't share the GPU. Yields
  * a line for each thing it does (a start is announced before the wait, which can take a minute). Throws a
- * ProviderStartError when a start fails.
+ * ProviderStartError when a start fails. For a turn that Stop has already ended it does nothing.
  */
 export async function* prepareModelServer(
   config: Config,
   model: string,
   o: ProviderStartOptions = {},
 ): AsyncGenerator<string> {
+  if (o.signal?.aborted) return;
   if (managedLocal(config, model)) {
     const stopped = stopStartedServers(undefined, o);
     if (stopped.length) yield `Stopped the server for ${stopped.join(', ')} to make room for ${model}`;
     return;
   }
   const p = startableProvider(config, model);
-  if (!p || (await llamaHealth(p.port)) === 'ok') return;
+  if (!p || (await untilStopped(o.signal, llamaHealth(p.port))) === 'ok' || o.signal?.aborted) return;
   yield `Starting the server for ${p.name} (log: ${providerLogPath(p.name)})…`;
   await ensureProviderServer(config, p, o);
 }

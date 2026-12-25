@@ -316,7 +316,8 @@ async function waitForLlamaServer(local: LocalServer, o: LlamaStartOptions): Pro
     // Stopped, and no other server took the port: report why. (Another quail's server loading there is waited for.)
     if (!run?.exit || now !== 'down') continue;
     if (run !== earlier) throw new LlamaStartError(stoppedMessage(run));
-    run = launch(local, o); // the earlier one was on its way out, as after a pull that restarts it
+    // The earlier one was on its way out, as after a pull that restarts it. Another message may have started it again.
+    run = running.get(local.port) ?? launch(local, o);
   }
   throw new LlamaStartError(
     `llama-server didn't become ready within ${Math.round(timeoutMs / 1000)} s. It may still be loading the model; the next run waits for it. Its output is in ${llamaLogPath()}.`,
