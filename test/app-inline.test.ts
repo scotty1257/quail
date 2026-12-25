@@ -106,7 +106,7 @@ function open(
   const vt = terminal(columns, rows);
   const props = { session, version: 'test', showBanner: false, initialPrompt: { text: 'go on' } };
   const app = render(createElement(App, props), {
-    ...inkOptions(false),
+    ...inkOptions(false, false),
     stdin: vt.stdin,
     stdout: vt.stdout,
     patchConsole: false,

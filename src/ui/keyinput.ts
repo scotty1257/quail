@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { type KeyPace, KeyPresses, type Told, UNKNOWN_PACE } from '../interaction/heldkey';
 import { promptText } from '../util/text';
 import { stoodStill, watchStill } from './awake';
+import { handOver, mayBeRepeat, openBox, takeBack, typesIn } from './keyreports';
 
 /** The keys over every box, as one held down outlives the box it closed. */
 const presses = new KeyPresses();
@@ -18,14 +19,16 @@ let screenSince = Number.NEGATIVE_INFINITY;
 /**
  * Runs `away`, which hands the terminal to another program and takes it back. What is typed before quail has drawn its
  * boxes again can't answer them, nor send what is in them: `fg` and a second Enter approved a call that was waiting,
- * unseen, or sent a half-written message.
+ * unseen, or sent a half-written message. A box that opens meanwhile leaves that program's keyboard alone.
  */
 export async function whileAway(away: () => Promise<void>): Promise<void> {
   screenSince = Number.POSITIVE_INFINITY;
+  handOver();
   try {
     await away();
   } finally {
     screenSince = clock();
+    takeBack();
   }
 }
 
@@ -34,10 +37,12 @@ export async function whileAway(away: () => Promise<void>): Promise<void> {
  * nothing: only one key, again and again ("yyy"), is that key held down, and a key after others ("gam\r") was pressed.
  */
 function lastKey(input: string, key: Key): { name: string; told?: Told } {
+  const keys = key.escape ? ['escape'] : [...input];
+  const name = keys.at(-1) ?? Object.keys(key).find((flag) => key[flag as keyof Key] === true) ?? '';
+  // Where the terminal says so itself, or still may (keyreports.ts), the time doesn't matter.
+  if (key.eventType === 'repeat' || mayBeRepeat(clock())) return { name, told: 'held' };
   // Two Escapes in one read come from Ink as an Escape with Option, which sends the same.
-  if (key.escape) return { name: 'escape', told: key.meta ? 'repeat' : undefined };
-  const keys = [...input];
-  const name = keys.at(-1) ?? Object.keys(key).find((flag) => key[flag as keyof Key]) ?? '';
+  if (key.escape) return { name, told: key.meta ? 'repeat' : undefined };
   if (keys.length < 2) return { name };
   return { name, told: keys.every((k) => k === name) ? 'repeat' : 'new' };
 }
@@ -99,6 +104,7 @@ export function useKeyInput(
   const active = o.isActive ?? true;
   useInput(
     (input, key) => {
+      if (key.eventType === 'release') return;
       const { name, told } = lastKey(input, key);
       noteKey(name, told);
       handler(input, key);
@@ -146,19 +152,30 @@ export function useShownFor(what: unknown): () => number {
 }
 
 /**
- * For a box that text is typed in: whether the last key has been down since before the box had the keys (`active`). The
- * key that opened the box or closed the one over it, held, must not go on in it. Enter sent what was there: a command
- * that was to be edited first ran as it was, and a half-written message went out. An `e` or a digit was typed into the
- * command (`rm -rf build1eee`).
+ * For a box that a key can answer: has a terminal that can mark the repeats of a held key do so while the box is open.
+ * `typing`: text is typed in it now.
+ */
+export function useAnswerKeys(typing = false): void {
+  const [box] = useState(() => ({ typing }));
+  useLayoutEffect(() => openBox(box), [box]);
+  useLayoutEffect(() => typesIn(box, typing), [box, typing]);
+}
+
+/**
+ * For a box that text is typed in, and for a list: whether the last key has been down since before the box had the keys.
+ * `screen` is falsy while it hasn't got them, and another value when it shows something else to answer. The key that
+ * opened the box or closed the one over it, held, must not go on in it. Enter sent what was there: a command that was
+ * to be edited first ran as it was, a half-written message went out, and a list had its first row picked. An `e` or a
+ * digit was typed into the command (`rm -rf build1eee`).
  *
  * With `typing` the key only adds to the text. One typed right after `fg`, before quail has drawn the box again, may do
  * that: the box shows it. An Enter may not send what nobody could see (whileAway).
  */
-export function useHeldSinceBefore(active: boolean): (key?: { typing?: boolean }) => boolean {
+export function useHeldSinceBefore(screen: unknown): (key?: { typing?: boolean }) => boolean {
   const since = useRef(Number.POSITIVE_INFINITY);
   useLayoutEffect(() => {
-    since.current = active ? clock() : Number.POSITIVE_INFINITY;
-  }, [active]);
+    since.current = screen ? clock() : Number.POSITIVE_INFINITY;
+  }, [screen]);
   return ({ typing = false } = {}) => presses.down < (typing ? since.current : Math.max(since.current, screenSince));
 }
 

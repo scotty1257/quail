@@ -1,7 +1,10 @@
 import { Box, render, Text } from 'ink';
 import type { TrustNeeds } from '../settings';
+import { shutdown } from '../shutdown';
 import type { ConflictState } from './conflict';
-import { useKeyInput, useKeyState, useShownFor } from './keyinput';
+import { kittyKeyboard } from './inkoptions';
+import { useAnswerKeys, useKeyInput, useKeyState, useShownFor } from './keyinput';
+import { startKeyReports } from './keyreports';
 import { theme } from './theme';
 import { TRUST_OPTIONS, type TrustChoice, trustPickerKey, trustPickerText } from './trustpicker';
 
@@ -13,6 +16,7 @@ export function TrustPicker({ needs, onChoose }: { needs: TrustNeeds; onChoose: 
   const [state, now, setState] = useKeyState<ConflictState>({ sel: 0, offset: 0 });
   // Keys typed while quail was starting must not answer it.
   const shownFor = useShownFor(needs);
+  useAnswerKeys();
   const text = trustPickerText(needs);
 
   useKeyInput((input, key) => {
@@ -72,13 +76,19 @@ export async function askTrust(needs: TrustNeeds): Promise<TrustChoice> {
   const chosen = new Promise<TrustChoice>((resolve) => {
     choose = resolve;
   });
+  // Before Ink does it, or the terminal's answer is echoed (see runInteractive).
+  process.stdin.setRawMode(true);
+  const keyReports = await startKeyReports(process.stdin, process.stdout);
+  shutdown.setTerminalMode('kitty', keyReports);
   const ink = render(<TrustPicker needs={needs} onChoose={(c) => choose(c)} />, {
     exitOnCtrlC: false,
     patchConsole: false,
+    kittyKeyboard: kittyKeyboard(keyReports),
   });
   const choice = await chosen;
   ink.clear();
   ink.unmount();
+  shutdown.setTerminalMode('kitty', false);
   await ink.waitUntilExit().catch(() => {});
   return choice;
 }

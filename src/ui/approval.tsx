@@ -13,7 +13,7 @@ import {
   scrollLine,
 } from './approvalbox';
 import { TextInput } from './input';
-import { useKeyInput, useShownFor } from './keyinput';
+import { useAnswerKeys, useKeyInput, useShownFor } from './keyinput';
 import { riskColor, theme, toolVerb } from './theme';
 import { canAnswerApproval } from './typeahead';
 import { PANEL_EDGE, textRows } from './viewport';
@@ -82,6 +82,7 @@ export function Approval({
   const { list, sel, offset, typing } = box.current;
   // Keys typed ahead of the list must not answer it.
   const shownFor = useShownFor(list);
+  useAnswerKeys(!!typing);
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
   const blocked = req.sandboxBlocked;

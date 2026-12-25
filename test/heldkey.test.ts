@@ -41,6 +41,17 @@ describe('KeyPresses', () => {
     expect(presses([10_000, 5500, 10_584, 10_667])).toEqual([true, false, false, false]);
   });
 
+  it('never takes a key for pressed that the terminal says is held down, and keeps when the last one went down', () => {
+    const keys = new KeyPresses();
+    expect(keys.note('y', 5000, 'held')).toBe(false);
+    expect(keys.down).toBe(Number.NEGATIVE_INFINITY);
+    expect(keys.note('y', 60_000)).toBe(true);
+    // The same key without its Shift, let go meanwhile.
+    expect([keys.note('y', 90_000, 'held'), keys.note('Y', 120_000, 'held')]).toEqual([false, false]);
+    expect(keys.down).toBe(60_000);
+    expect(keys.note('Y', 130_000)).toBe(true);
+  });
+
   it('waits as long as it always did while the pace is not known', () => {
     const keys = new KeyPresses();
     expect([0, LET_GO_MS - 1, 2 * LET_GO_MS - 2, 3 * LET_GO_MS].map((at) => keys.note('y', at))).toEqual([

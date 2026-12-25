@@ -1,9 +1,9 @@
 import { Text } from 'ink';
 import { useEffect, useSyncExternalStore } from 'react';
 import { Panel } from './components';
-import { eachKey, pastedLine, useKeyInput } from './keyinput';
+import { eachKey, pastedLine, useAnswerKeys, useHeldSinceBefore, useKeyInput } from './keyinput';
 import type { ModelBrowser } from './modelbrowser';
-import { fitPicker, type Line } from './modelpicker';
+import { fitPicker, type Line, top } from './modelpicker';
 import { theme } from './theme';
 
 /** A line's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
@@ -33,8 +33,12 @@ export function ModelPanel({
 }) {
   const state = useSyncExternalStore(browser.subscribe, browser.getState);
   useEffect(() => () => browser.dispose(), [browser]);
+  // An Enter that is held picks once: not from the list it opened, nor from the next one.
+  const heldSinceBefore = useHeldSinceBefore(top(state).name);
+  useAnswerKeys(true);
   useKeyInput(
-    eachKey((input, key) =>
+    eachKey((input, key) => {
+      if ((key.return || key.escape) && heldSinceBefore()) return;
       browser.key({
         input,
         up: key.upArrow,
@@ -47,8 +51,8 @@ export function ModelPanel({
         ctrl: key.ctrl,
         meta: key.meta,
         tab: key.tab,
-      }),
-    ),
+      });
+    }),
     { onPaste: (text) => browser.paste(pastedLine(text)) },
   );
   const screen = fitPicker(state, { width, visible, rows });

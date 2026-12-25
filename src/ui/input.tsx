@@ -12,7 +12,7 @@ import { editInEditor } from './editor';
 import { displayWidth, expandTabs, graphemes, truncateEnd } from './graphemes';
 import { HISTORY_START, walkHistory } from './history';
 import { inputView } from './inputview';
-import { eachKey, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
+import { eachKey, useHeldSinceBefore, useKeyInput, useKeyState, whileAway } from './keyinput';
 import { withoutMouse } from './mouse';
 import {
   backspace,
@@ -417,10 +417,12 @@ export function TextInput({
             if (mask) return setNote(NO_EDITOR);
             // Write the message in $EDITOR; paste chips are expanded so the editor shows the real text.
             const draft = expandPastes(s, pastes.current);
-            void suspendTerminal(async () => {
-              const edited = await withoutMouse(() => editInEditor(draft));
-              if (edited !== undefined) set(promptText(edited));
-            });
+            void whileAway(() =>
+              suspendTerminal(async () => {
+                const edited = await withoutMouse(() => editInEditor(draft));
+                if (edited !== undefined) set(promptText(edited));
+              }),
+            );
             return;
           }
           case 'v': {

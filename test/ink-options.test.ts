@@ -36,7 +36,7 @@ describe('how quail draws frames', () => {
   it('rewrites only the rows that changed, so streaming and the spinner do not repaint the screen', async () => {
     const stdout = tty();
     const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
-    const app = render(h(Screen, { tick: 0 }), { ...inkOptions(false), stdout, stdin, patchConsole: false });
+    const app = render(h(Screen, { tick: 0 }), { ...inkOptions(false, false), stdout, stdin, patchConsole: false });
     await new Promise((r) => setTimeout(r, 60));
     const before = stdout.writes.length;
     app.rerender(h(Screen, { tick: 1 }));

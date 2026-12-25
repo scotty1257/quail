@@ -18,8 +18,11 @@ const LATE_MS = 100;
 /** Where the pace isn't known, whatever comes within LET_GO_MS may be a repeat. */
 export const UNKNOWN_PACE: KeyPace = { first: LET_GO_MS - LATE_MS, every: LET_GO_MS - LATE_MS };
 
-/** What a caller knows of a key besides the time: it is held down (`repeat`), or was pressed just now (`new`). */
-export type Told = 'repeat' | 'new';
+/**
+ * What a caller knows of a key besides the time. It was pressed just now (`new`), or it is held down: its first press
+ * may be among what was just heard (`repeat`), or was before that, as the keyboard itself says (`held`).
+ */
+export type Told = 'repeat' | 'new' | 'held';
 
 /**
  * Tells a new press from the repeats of a key held down, by the time between them. The times are the caller's, from
@@ -41,6 +44,11 @@ export class KeyPresses {
    */
   note(name: string, now: number, told?: Told): boolean {
     const { last, pace } = this;
+    if (told === 'held') {
+      // However late it is heard, and also when the press never was: the last key to go down stays the last.
+      this.last = { ...last, name, heard: Math.max(last.heard, now), repeating: true };
+      return false;
+    }
     const quiet = now - last.heard;
     const held =
       name === last.name && told !== 'new' && (told === 'repeat' || quiet < Math.max(pace.first, pace.every) + LATE_MS);

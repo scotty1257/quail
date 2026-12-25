@@ -20,7 +20,7 @@ import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
-import { eachKey, pastedLine, useKeyInput, useKeyState } from './keyinput';
+import { eachKey, pastedLine, useAnswerKeys, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
@@ -826,6 +826,9 @@ export function Select<T>({
   const { shown, visible, cur, offset } = selectWindow(items, state, fit.rows);
   // The items already answered for: the keys after an answer in the same read are not another one.
   const answered = useRef<SelectItem<T>[]>(undefined);
+  // The Enter that opened the list, held, must not pick from it.
+  const heldSinceBefore = useHeldSinceBefore(items);
+  useAnswerKeys(true);
   useKeyInput(
     eachKey((input, key) => {
       if (answered.current === items) return;
@@ -837,6 +840,7 @@ export function Select<T>({
         onSelect(item.value);
       };
       const digit = digitPick(input, { filter, offset, visible, count: n });
+      if ((key.return || key.escape || digit !== undefined) && heldSinceBefore()) return;
       if (key.upArrow || (key.ctrl && input === 'p')) setState({ filter, at: n ? (cur - 1 + n) % n : 0 });
       else if (key.downArrow || (key.ctrl && input === 'n')) setState({ filter, at: n ? (cur + 1) % n : 0 });
       else if (key.return) {
@@ -909,7 +913,11 @@ export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep
     answered.current = true;
     onDone(keep);
   };
+  // A key held since before quail asked, such as the Escape that stopped the last turn, must not answer.
+  const heldSinceBefore = useHeldSinceBefore(true);
+  useAnswerKeys();
   useKeyInput((input, key) => {
+    if (heldSinceBefore()) return;
     if (key.upArrow) setI((at() - 1 + facts.length) % facts.length);
     else if (key.downArrow) setI((at() + 1) % facts.length);
     else if (input === ' ') setOn(ticked().map((v, k) => (k === at() ? !v : v)));

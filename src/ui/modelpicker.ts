@@ -187,7 +187,8 @@ export function shownEntries(entries: ListEntry[], filter: string): ListEntry[] 
 /** The quants the details view offers: those with every part on the Hub (an incomplete split quant can't load). */
 export const offeredQuants = (d: HfModelDetails): HfQuant[] => d.quants.filter((q) => q.complete);
 
-const top = (s: PickerState): View => s.stack[s.stack.length - 1];
+/** The view on screen. */
+export const top = (s: PickerState): View => s.stack[s.stack.length - 1];
 const push = (s: PickerState, v: View): PickerState => ({ ...s, stack: [...s.stack, v], message: undefined });
 const replaceTop = (s: PickerState, v: View): PickerState => ({ ...s, stack: [...s.stack.slice(0, -1), v] });
 const pop = (s: PickerState, message?: Message): PickerState => ({ ...s, stack: s.stack.slice(0, -1), message });

@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import { useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { TextInput } from './input';
-import { useKeyInput, useShownFor } from './keyinput';
+import { useAnswerKeys, useKeyInput, useShownFor } from './keyinput';
 import { isRowCut, questionAction, questionHint, questionLayout, TYPE_HINT } from './questionbox';
 import { theme } from './theme';
 import { canAnswerApproval } from './typeahead';
@@ -60,6 +60,7 @@ export function Question({
   };
   const { sel, typing, list } = box.current;
   const shownFor = useShownFor(list);
+  useAnswerKeys(typing);
   const question = req.question;
   const fit = question && questionLayout(question, { sel, typing, width, maxRows });
 

@@ -10,7 +10,7 @@ import { constants } from 'node:os';
 
 /** Terminal modes quail (or Ink for it) turns on, each undone by an escape sequence on the way out. */
 export interface TerminalModes {
-  /** Kitty keyboard protocol flags pushed (Ink pushes them in auto mode on terminals that support it). */
+  /** Kitty keyboard protocol flags pushed (Ink pushes them on terminals that know it, and a box adds to them). */
   kitty: boolean;
   /** SGR mouse wheel reporting (1000 + 1006). */
   mouse: boolean;

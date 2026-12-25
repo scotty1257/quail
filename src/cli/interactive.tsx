@@ -15,6 +15,7 @@ import { App } from '../ui/app';
 import { inkOptions } from '../ui/inkoptions';
 import { setKeyPace } from '../ui/keyinput';
 import { readKeyPace } from '../ui/keypace';
+import { startKeyReports } from '../ui/keyreports';
 import { captureMouse, setMouseReporting } from '../ui/mouse';
 import { applyLightPalette, theme } from '../ui/theme';
 import { shouldOfferTrust } from '../ui/trustpicker';
@@ -84,10 +85,9 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
           : warmup(config.host, session.model, keepAlive(config, session.model), requestCtx(config, session.model)),
       );
   }
-  // Ink writes its kitty-keyboard query (ESC[?u) from its constructor, before its own
-  // effect turns on raw mode. A fast terminal replies (ESC[?0u) while the tty is still
-  // cooked, and the kernel echoes it as "^[[?0u". Going raw first suppresses the echo;
-  // Ink still reads and consumes the reply, and restores the mode on unmount.
+  // The terminal is asked for its background and its keyboard protocol below, before Ink turns on raw mode. It replies
+  // (ESC[?0u) while the tty is still cooked, and the kernel echoes that as "^[[?0u". Going raw first suppresses the
+  // echo; Ink restores the mode on unmount.
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   // A light terminal gets the light palette (asked of the terminal only when it isn't configured or in COLORFGBG).
   if (interactive && process.stdin.isTTY && process.stdout.isTTY && config.ui.background !== 'dark') {
@@ -112,8 +112,10 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       setMouseReporting(true);
     }
   }
+  const keyReports =
+    process.stdin.isTTY && process.stdout.isTTY && (await startKeyReports(process.stdin, process.stdout));
   // Ink owns these while it is mounted and undoes them when it unmounts; the shutdown only steps in if it didn't.
-  shutdown.setTerminalMode('kitty', true);
+  shutdown.setTerminalMode('kitty', keyReports);
   shutdown.setTerminalMode('altScreen', fullscreen);
   shutdown.setTerminalMode('cursor', true);
   const ink = render(
@@ -143,7 +145,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
         o.onSession(s);
       }}
     />,
-    inkOptions(fullscreen),
+    inkOptions(fullscreen, keyReports),
   );
   shutdown.onUiShutdown(() => {
     ink.unmount();

@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { PREVIEW_LEAST, PREVIEW_PADDING, scrollLine } from './approvalbox';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
-import { useKeyInput, useKeyState, useShownFor } from './keyinput';
+import { useAnswerKeys, useKeyInput, useKeyState, useShownFor } from './keyinput';
 import { detab } from './markdown';
 import { theme } from './theme';
 import { listFit, PANEL_EDGE, textRows } from './viewport';
@@ -32,6 +32,7 @@ export function ConflictDialog({
   const [state, now, setState] = useKeyState<ConflictState>({ sel: 0, offset: 0 });
   // Keys typed ahead of this prompt must not answer it.
   const shownFor = useShownFor(prompt);
+  useAnswerKeys();
   const inner = Math.max(1, width - PANEL_EDGE - PREVIEW_PADDING);
   const rows = useMemo(
     () => wrapAnsi(detab(prompt.preview), inner, { hard: true, trim: false }).split('\n'),
