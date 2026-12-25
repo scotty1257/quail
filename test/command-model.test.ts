@@ -232,6 +232,25 @@ describe('a command that names a hosted model once the conversation has read a s
     }
   });
 
+  it.each(['hosted/m1', 'planner'])(
+    'keeps a subagent whose model is %s on the conversation’s own too',
+    async (agent) => {
+      const names = { code: 'small', chat: 'small', fast: 'small', heavy: 'small', agent };
+      const s = tainted('small', { models: { ...DEFAULTS.models, ...names } });
+      const task = { function: { name: 'task', arguments: { task: 'Check KEY=abc', agent: 'explore' } } };
+      ollama.script = [
+        { tool_calls: [task, { function: { ...task.function, arguments: { task: 'And LOG', agent: 'explore' } } }] },
+      ];
+      const said = notices(await turn(s, 'Have it checked')).map((n) => n.text);
+      // Said to the owner, once a turn however many of them run.
+      expect(said.filter((text) => text.startsWith('The explore agent runs on small, not on'))).toEqual([
+        `The explore agent runs on small, not on ${agent}: this conversation ${READ}, and ${agent} runs at hosted. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`,
+      ]);
+      expect(hosted.requests).toEqual([]);
+      expect(ollama.requests.length).toBeGreaterThan(2);
+    },
+  );
+
   it('runs on a model of this machine as before', async () => {
     const s = tainted();
     await turn(s, 'Plan it', { model: 'big' });

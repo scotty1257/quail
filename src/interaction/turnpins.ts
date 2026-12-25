@@ -21,6 +21,10 @@ export function readPins(value: unknown): TurnPins | undefined {
   return Object.keys(pins).length ? pins : undefined;
 }
 
+/** Why `who` runs on the conversation's model `own` and not on the one `named` for it (Session.sendsOutTo). */
+export const keptOn = (who: string, own: string, named: string, out: { taint: string; provider: string }): string =>
+  `${who} runs on ${own}, not on ${named}: this conversation ${out.taint}, and ${named} runs at ${out.provider}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+
 /**
  * `pins` as the conversation may follow them now: without their model once it has read a secret and may not leave for
  * that model's provider (Session.sendsOutTo), and then with why.
@@ -28,12 +32,7 @@ export function readPins(value: unknown): TurnPins | undefined {
 function allowed(s: Pick<Session, 'model' | 'sendsOutTo'>, pins: TurnPins): { pins: TurnPins; kept?: string } {
   const { model, think } = pins;
   const out = model ? s.sendsOutTo(model) : undefined;
-  if (!out) return { pins };
-  const why = `this conversation ${out.taint}, and ${model} runs at ${out.provider}`;
-  return {
-    pins: { think },
-    kept: `This command runs on ${s.model}, not on ${model}: ${why}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`,
-  };
+  return model && out ? { pins: { think }, kept: keptOn('This command', s.model, model, out) } : { pins };
 }
 
 /** What a message for a turn on `pins` is readied against (readyMessage): its pictures go to the model it runs on. */

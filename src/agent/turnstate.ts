@@ -45,6 +45,8 @@ export class TurnState {
    * and not asked again, since the taint stays for the rest of the conversation.
    */
   heavyRefused = false;
+  /** Why subagents of this turn ran on its model and not on their own: each reason is said once. */
+  readonly toldKept = new Set<string>();
   /** The heavy model couldn't answer a request for advice this turn, for a reason that won't pass: not asked again. */
   heavyFailed = false;
   /** The model a handover took the turn from, for as long as the heavy one has it: the way back if that one fails. */

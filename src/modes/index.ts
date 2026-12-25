@@ -15,6 +15,7 @@ import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
+import { keptOn } from '../interaction/turnpins';
 import { isHosted } from '../llm/providers';
 import { thinkAsAsked } from '../llm/thinklevels';
 import { mcpTools } from '../mcp';
@@ -965,11 +966,15 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     // Never ask_user: a subagent reports to the main conversation, and that one can ask the user.
     (n) => n !== 'task' && n !== 'exit_plan' && n !== SKILL_TOOL && n !== ASK_USER && (docs || n !== 'api_docs'),
   );
+  // Its task is written from the conversation: once that read a secret, the subagent goes no further than it may
+  // (sendsOutTo) and runs on the conversation's model.
+  const named = def.model || parent.config.models.agent;
+  const out = named ? parent.sendsOutTo(named) : undefined;
   const child = new Session({
     config: parent.config,
     mode: 'code',
     cwd: parent.cwd,
-    model: def.model || parent.config.models.agent || parent.model,
+    model: named && !out ? named : parent.model,
     tools: parent.tools,
     systemPrompt: () => parent.system().content,
     ephemeral: true,
@@ -979,6 +984,7 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     history: forwardFileHistory(parent.history),
   });
   child.inheritPrefix(parent);
+  if (named && out) child.kept = keptOn(`The ${def.name} agent`, parent.model, named, out);
   child.settings = parent.settings;
   child.auto = parent.auto;
   child.allowed = parent.allowed;

@@ -114,6 +114,7 @@ export interface ToolRunnerHost {
     progress: (t: string) => void,
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
     interactive?: boolean,
+    tell?: (notice: string) => void,
   ): Promise<ToolResult>;
   /** Show a plan for approval (exit_plan). */
   approvePlan(
@@ -316,6 +317,7 @@ export class ToolRunner {
         return 'stop';
       }
       started = Date.now();
+      let kept: string | undefined;
       const ctx: ToolContext = {
         ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),
         // Commands that ran without a human looking at them are sandboxed.
@@ -323,13 +325,19 @@ export class ToolRunner {
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),
         spawnAgent: (agent, task, signal, progress) =>
-          this.host.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
+          this.host.runAgent(agent, task, signal, progress, opts.approve, opts.interactive, (why) => {
+            kept = why;
+          }),
       };
       result = yield* runWithProgress(
         (progress) => tool.run(args as never, { ...ctx, progress }),
         answer.id,
         opts.signal,
       );
+      if (kept && !state.toldKept.has(kept)) {
+        state.toldKept.add(kept);
+        yield { type: 'notice', text: kept };
+      }
       if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
         const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
         result = r.result;

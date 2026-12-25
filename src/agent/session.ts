@@ -445,6 +445,8 @@ export class Session {
   allowedTools?: Set<string>;
   /** A subagent's role and rules, sent ahead of its task in the first user message. */
   brief?: string;
+  /** Why a subagent runs on its parent's model and not on its own (createAgentSession): the owner is told. */
+  kept?: string;
 
   /** Start from another session's frozen prefix (a subagent sharing its parent's cached system prompt and tools). */
   inheritPrefix(from: Session) {
@@ -1053,9 +1055,11 @@ export class Session {
     progress: (t: string) => void,
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
     interactive?: boolean,
+    tell?: (notice: string) => void,
   ): Promise<ToolResult> {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
+    if (child.kept) tell?.(child.kept);
     return runSubagent(child, { name, task, parentModel: this.model, signal, progress, approve, interactive });
   }
 
