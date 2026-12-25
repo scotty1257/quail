@@ -114,6 +114,15 @@ describe('a rewind asks about a file into which quail put the words of an ignore
     expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
   });
 
+  it('and when the ignored one says so in a new line', async () => {
+    const { put, cps, turn } = project({ 'notes.txt': LONGER });
+    const cp = await turn(() => {
+      put('README.md', `${README}- Order seeds for spring\n`);
+      put('notes.txt', `${LONGER.replace('Order seeds for spring\n', '')}One item is in the README now\n`);
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
   it('when its lines were moved out one by one, in many calls', async () => {
     const lines = ['one is red', 'two is blue', 'three is green', 'four is grey', 'five is pink', 'six is black'];
     const { put, cps, turn } = project({ 'notes.txt': [...lines, ...LONGER.split('\n'), 'a', 'b'].join('\n') });

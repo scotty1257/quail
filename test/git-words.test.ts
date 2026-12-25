@@ -81,6 +81,12 @@ describe('the lines that were taken out of a text', () => {
     expect(linesTakenOut(list, '- [ ] call the plumber\n')).toEqual(['order seeds']);
   });
 
+  it('also when the note got a heading or a word about it', () => {
+    expect(linesTakenOut(list, '# To do\n- [ ] call the plumber\nmilk\nmoved one to the README\n')).toEqual([
+      'order seeds',
+    ]);
+  });
+
   it.each([
     ['nothing went', `${list}\n`],
     ['only their order or marks changed', '* order seeds\n* milk\n* call the plumber\n'],

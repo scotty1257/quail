@@ -54,14 +54,18 @@ export function tookOneOf(texts: string[]): (before: string, now: string) => boo
 }
 
 /**
- * The lines that were taken out of a text, from `text` to `now`, when that is all that happened to it: what moving some
- * items out of a note does. None when a line is new, as after a changed word and in a log, a lock file or a status
- * written again: there a line that went is an old state, not something moved. Lines of one word tell too little.
+ * The lines that were taken out of a text, from `text` to `now`, as moving some items out of a note does. Not one of
+ * which half of the words, numbers aside, are in the new lines: after a changed word and in a log, a lock file or a
+ * status written again, a line that went is an old state, not something moved. Lines of one word tell too little.
  */
 export function linesTakenOut(text: string, now: string): string[] {
   const linesOf = (of: string) => of.split('\n').map((line) => wordsOf(line).join(' '));
   const had = new Set(linesOf(text));
   const has = new Set(linesOf(now));
-  if ([...has].some((line) => line && !had.has(line))) return [];
-  return [...had].filter((line) => line.includes(' ') && !has.has(line));
+  const added = new Set([...has].filter((line) => !had.has(line)).flatMap((line) => line.split(' ')));
+  const isOldState = (line: string) => {
+    const words = line.split(' ').filter((word) => !/^\d+$/.test(word));
+    return added.size > 0 && words.filter((word) => added.has(word)).length * 2 >= words.length;
+  };
+  return [...had].filter((line) => line.includes(' ') && !has.has(line) && !isOldState(line));
 }
