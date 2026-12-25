@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { openFileHistory } from '../src/agent/filehistory';
 import { type Config, DEFAULTS } from '../src/config';
 import { Checkpoints } from '../src/git/checkpoints';
@@ -146,7 +146,9 @@ describe('checkpoints after /resume (#42)', () => {
       const first = new Checkpoints(cwd);
       await first.snapshot('one', 0);
       const cps = new Checkpoints(cwd);
-      getInTheWay((cps as unknown as { gitDir: string }).gitDir);
+      const { gitDir } = cps as unknown as { gitDir: string };
+      onTestFinished(() => chmodSync(join(gitDir, 'info'), 0o700)); // or the test run can't delete its temp folder
+      getInTheWay(gitDir);
       await cps.resume(first.saved);
       expect(await cps.snapshot('two', 1)).toBeUndefined();
       expect(cps.saved).toEqual(first.list);
