@@ -176,17 +176,16 @@ export class LlamaServerBackend extends OpenAIBackend {
    * Whether `model` can see images, or undefined when the server can't say. A router answers from /v1/models
    * (`architecture.input_modalities`), which doesn't load the model: its /props?model= would, unloading the one in
    * use. A single-model server answers from /props (`modalities.vision`). A yes is remembered; a no is asked again,
-   * since a router restarted after a projector was added to the model's folder then says yes.
+   * since a router restarted after a projector was added to the model's folder then says yes. A message with an image
+   * waits for the answer, so the two addresses share one limit.
    */
   async hasVision(model?: string): Promise<boolean | undefined> {
     const id = this.modelId(model);
     if (this.seeing.has(id)) return true;
+    const signal = AbortSignal.timeout(5000);
     const get = async <T>(path: string): Promise<T | undefined> => {
       try {
-        const res = await fetch(`${this.root}${path}`, {
-          headers: this.authHeaders(),
-          signal: AbortSignal.timeout(5000),
-        });
+        const res = await fetch(`${this.root}${path}`, { headers: this.authHeaders(), signal });
         return res.ok ? ((await res.json()) as T) : undefined;
       } catch {
         return undefined;

@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { modelCapabilities } from '../src/llm/client';
 import { isRouterList } from '../src/llm/llamalog';
@@ -187,6 +189,34 @@ describe('modelCapabilities for a model on llama-server', () => {
   it("assumes vision when the server can't say, so the server's own answer reaches the user", async () => {
     setProviders({ ...DEFAULT_PROVIDERS, local: localProvider(9) });
     expect(await modelCapabilities('', 'local/anything')).toContain('vision');
+  });
+
+  it('waits for a server that hangs once, not once for each address it asks', async () => {
+    let asked = () => {};
+    const arrived = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const hangs = createServer(() => asked());
+    await new Promise<void>((resolve) => hangs.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${(hangs.address() as AddressInfo).port}/v1`;
+    setProviders({ ...DEFAULT_PROVIDERS, mine: { kind: 'llama-server', baseUrl } });
+    const limits: { ms: number; runOut: () => void }[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const limit = new AbortController();
+      limits.push({ ms, runOut: () => limit.abort(new DOMException('timed out', 'TimeoutError')) });
+      return limit.signal;
+    });
+    try {
+      const capabilities = modelCapabilities('', 'mine/x');
+      await arrived;
+      limits[0]?.runOut();
+      expect(await capabilities).toContain('vision');
+      expect(limits.map((l) => l.ms)).toEqual([5000]);
+    } finally {
+      timeout.mockRestore();
+      hangs.closeAllConnections();
+      hangs.close();
+    }
   });
 });
 
