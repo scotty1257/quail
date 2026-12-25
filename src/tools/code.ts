@@ -15,7 +15,7 @@ import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { withoutBrackets } from '../util/symbol';
-import { unlessStopped } from '../util/within';
+import { rejectOnStop } from '../util/within';
 import { blockedFiles, type FoundMatch, matchesCard, rel, secretPathReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
@@ -538,7 +538,7 @@ const codeNav = defineTool({
  */
 export const codeNavTool: typeof codeNav = {
   ...codeNav,
-  run: async (a, ctx) => unlessStopped(ctx.signal, codeNav.run(a, ctx)),
+  run: async (a, ctx) => rejectOnStop(ctx.signal, codeNav.run(a, ctx)),
 };
 
 /** For a lookup that found nothing: the docs quail didn't read, so the model doesn't take an API in them for unknown. */

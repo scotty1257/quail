@@ -4,7 +4,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-import { unlessStopped } from '../util/within';
+import { rejectOnStop } from '../util/within';
 
 /**
  * Keeps fetch_url from reaching this machine or the local network without the user's OK. Network tools run without
@@ -328,7 +328,7 @@ export async function guardedFetch(
     // Outside approved private space the connection goes to the address checked here, not one resolved later.
     // The system's lookup can't be cancelled, so the wait for it is: by Stop, and by the caller's time limit.
     const stop = init.signal ?? undefined;
-    const pinned = inPrivate ? undefined : await unlessStopped(stop, refusePrivateResolution(to, net));
+    const pinned = inPrivate ? undefined : await rejectOnStop(stop, refusePrivateResolution(to, net));
     const r = await net.request(to, { ...init, redirect: 'manual' }, pinned);
     const location = REDIRECT_STATUSES.has(r.status) ? r.headers.get('location') : null;
     if (!location) return r;
