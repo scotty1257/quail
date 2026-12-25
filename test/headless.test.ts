@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -118,6 +119,29 @@ async function repository(home: string, cwd: string) {
 }
 
 describe('quail -p', () => {
+  it('keeps the message when it is ended while the web is searched for it', async () => {
+    const { home, cwd } = dirs();
+    writeConfig(
+      home,
+      `${testConfig('grounding = "always"\n')}[web]\nprovider = "searxng"\nsearxngUrl = "http://127.0.0.1:9"\n`,
+    );
+    fake.requests = [];
+    fake.script = [{ hang: true }];
+    const args = [bundle, '-m', 'small', '-p', 'what is new in the news?'];
+    const child = spawn(process.execPath, args, { cwd, env: envFor(home), stdio: 'ignore' });
+    const ended = once(child, 'exit');
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(1), 20_000);
+    expect(fake.requests[0].format).toBeDefined();
+    child.kill('SIGTERM');
+    await ended;
+    const db = new DatabaseSync(join(home, '.local', 'share', 'quail', 'quail.db'), { readOnly: true });
+    const rows = db.prepare('SELECT messages FROM sessions').all() as { messages: string }[];
+    db.close();
+    expect(rows.map((row) => JSON.parse(row.messages))).toEqual([
+      [expect.objectContaining({ role: 'user', kind: 'owner', ownWords: 'what is new in the news?' })],
+    ]);
+  });
+
   it('says which file named in the prompt was not attached, in the events of stream-json', async () => {
     const { home, cwd } = dirs();
     fake.script.push({ content: 'ok' });

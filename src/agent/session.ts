@@ -300,6 +300,17 @@ interface CompactOptions {
   tell?: (notice: string) => void;
 }
 
+/** The owner's message as the conversation stores it; `content` has what quail put in front of their text. */
+function ownersMessage(content: string, opts: MessageOptions): StoredMessage {
+  // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
+  const message: StoredMessage = { role: 'user', kind: 'owner', content, at: Date.now() };
+  if (opts.ownWords !== undefined) message.ownWords = opts.ownWords;
+  if (opts.unread?.length) message.unread = opts.unread;
+  if (opts.label) message.label = opts.label;
+  if (opts.images?.length) message.images = opts.images;
+  return message;
+}
+
 /** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
 export interface PromptHook {
   outcome: Awaited<ReturnType<typeof runHooks>> | undefined;
@@ -423,6 +434,8 @@ export class Session {
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
+  /** The message of the turn that has begun, until it is in the conversation (saveAtExit). */
+  private arriving?: StoredMessage;
   /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
   stoppedBy?: TurnGuard;
   /**
@@ -701,6 +714,16 @@ export class Session {
     const { state, from } = this.running;
     const held = state.sentBack === 'now' || state.sentBack === 'asks';
     this.textHeldBack = held ? (this.textHeldBack ?? from) : undefined;
+  }
+
+  /**
+   * save() for a quail that ends now (a signal, a closed window) and can't wait for its turn: the message sent last is
+   * kept too when it is still waiting to go into the conversation, for a web search or a server that starts (#538).
+   */
+  saveAtExit() {
+    if (this.arriving) this.add(this.arriving);
+    this.arriving = undefined;
+    this.save();
   }
 
   /**
@@ -1651,9 +1674,11 @@ export class Session {
    * quail. It is done here, not by each front end, so the terminal, the hub and headless runs cannot differ.
    */
   async *run(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
+    this.arriving = ownersMessage(input, opts);
     try {
       yield* this.turnEvents(input, opts);
     } finally {
+      this.arriving = undefined;
       void this.history.endTurn();
     }
   }
@@ -1707,20 +1732,11 @@ export class Session {
         extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
     }
 
-    // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
     // The conversation puts the compaction summary in front when no message carries it any more.
-    const userMsg: StoredMessage = {
-      role: 'user',
-      kind: 'owner',
-      content: extra ? `${extra}\n\n${input}` : input,
-      at: Date.now(),
-    };
-    if (opts.ownWords !== undefined) userMsg.ownWords = opts.ownWords;
-    if (opts.unread?.length) userMsg.unread = opts.unread;
-    if (opts.label) userMsg.label = opts.label;
-    if (opts.images?.length) userMsg.images = opts.images;
+    const userMsg = ownersMessage(extra ? `${extra}\n\n${input}` : input, opts);
     const from = this.conversation.view.position();
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
+    this.arriving = undefined;
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
     this.save();
     // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.

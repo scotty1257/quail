@@ -116,7 +116,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   // Headless runs handle SIGINT themselves: the first one stops the turn and still prints the result.
   shutdown.install(process, headlessRun ? ['SIGTERM', 'SIGHUP'] : undefined);
   let current: Session | undefined;
-  shutdown.onShutdown(() => current?.save());
+  shutdown.onShutdown(() => current?.saveAtExit());
   shutdown.onShutdown(killAllJobs);
   shutdown.onShutdown(stopMcp);
   shutdown.onShutdown(killAllLsp);
