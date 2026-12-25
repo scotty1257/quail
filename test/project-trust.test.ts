@@ -324,6 +324,8 @@ describe('trust and git checkouts', () => {
     const s = loadSettings(structuredClone(DEFAULTS), b);
     expect(s.trusted).toBe(false);
     expect(s.hooks).toEqual([]);
+    // Nor is it said to have been trusted before.
+    expect(s.trustNeeds?.again).toBe(false);
   });
 
   it("a registered worktree shares the repository's trust", () => {

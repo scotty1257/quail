@@ -421,7 +421,7 @@ const NO_NAMES: OwnNames = { commands: new Set(), skills: new Set() };
  * not said to be new: it may have been there all along, and the user's command or skill of that name came later.
  */
 function changedSinceTrust(cwd: string, files: TrustFile[]): string[] {
-  const before = readTrust().projects[trustPlace(cwd).key]?.files ?? {};
+  const before = recordHere(cwd)?.files ?? {};
   if (!Object.keys(before).length) return [];
   const onlyNamed = (path: string) => {
     const file = files.find((f) => f.path === path && path.startsWith(`${PROJECT_COMMANDS_DIR}/`));
@@ -443,10 +443,16 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 /** This project directory's trust record, when the user trusted it with exactly these files from this checkout. */
 function trustedRecord(cwd: string, files: TrustFile[] = trustFiles(cwd)): TrustRecord | undefined {
+  const rec = recordHere(cwd);
+  if (!rec || !(rec.hashes.includes(trustHash(files)) || coveredAsItIs(cwd, files, rec))) return undefined;
+  return rec;
+}
+
+/** This project directory's trust record, whatever its files are now; none for a checkout it isn't for (rootBelongs). */
+function recordHere(cwd: string): TrustRecord | undefined {
   const { key, root } = trustPlace(cwd);
   const rec = readTrust().projects[key];
-  if (!rec || !(rec.hashes.includes(trustHash(files)) || coveredAsItIs(cwd, files, rec))) return undefined;
-  return rootBelongs(rec, root, cwd) ? rec : undefined;
+  return rec && rootBelongs(rec, root, cwd) ? rec : undefined;
 }
 
 /** Whether the last /trust covered every one of `files` as it is, with at most more command files (see notCovered). */
@@ -624,7 +630,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
     const needs = changed.length
       ? [...needsTrust, `${changed.join(', ')} changed since you last trusted this project`]
       : needsTrust;
-    const again = trusted || readTrust().projects[trustPlace(cwd).key] !== undefined;
+    const again = trusted || recordHere(cwd) !== undefined;
     const caveat = needs.includes(SETTINGS_NEED) ? SCRIPTS_CAVEAT : undefined;
     const note = oldTrustNote();
     out.untrusted = untrustedNotice(needs, again, caveat, note);
