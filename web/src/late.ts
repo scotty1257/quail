@@ -82,7 +82,7 @@ export const LATE = {
   'memory.list': 'reads',
   // A new fact replaces the one it contradicts, which may be the newer of the two.
   'memory.add': press('add the fact', 'Add it again'),
-  // It says which words it replaces (`was`), and is refused when the fact says something else by then.
+  // It says which words it replaces (`was`), and is refused when the fact says something else by then. See pressOf.
   'memory.edit': 'own',
   'memory.forget': press('forget the fact', 'Press Forget again'),
   'memory.restore': press('bring the fact back', 'Do it again'),
@@ -142,13 +142,16 @@ export const LATE = {
 
 /** A Stop that names no turn is for a command (/compact), and would stop whichever command runs by then. */
 const STOP_COMMAND = press('stop the command', 'Press Stop again');
+/** An edit without `was` replaces whatever the fact says by then. */
+const EDIT_ANY = press('change the fact', 'Change it again');
 
 /** The press a request is, when it may go within HOLDS_MS only. */
 export function pressOf(method: Method, params: unknown): Press | undefined {
   const how: Lateness = LATE[method];
   if (typeof how === 'object') return how;
-  const namesTurn = typeof (params as { turnId?: unknown } | null)?.turnId === 'string';
-  return method === 'turn.interrupt' && !namesTurn ? STOP_COMMAND : undefined;
+  const { turnId, was } = (params ?? {}) as { turnId?: unknown; was?: unknown };
+  if (method === 'turn.interrupt' && typeof turnId !== 'string') return STOP_COMMAND;
+  return method === 'memory.edit' && typeof was !== 'string' ? EDIT_ANY : undefined;
 }
 
 /**

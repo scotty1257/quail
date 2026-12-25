@@ -181,9 +181,18 @@ describe('a request made while the connection is away', () => {
   it('goes however late when that does no harm, or when it changes nothing', async () => {
     const others = (Object.keys(methodSchemas) as Method[]).filter((m) => !(m in PRESSES) && m !== 'turn.interrupt');
     const page = away();
-    for (const method of others) ask(page, method).catch(() => {});
+    for (const method of others)
+      ask(page, method, method === 'memory.edit' ? { was: 'Likes tea.' } : {}).catch(() => {});
     page.back(HOUR);
     expect(page.methods()).toEqual(others);
+  });
+
+  it('an edit of a fact goes within a minute only when it does not say which words it replaces', async () => {
+    const page = away();
+    const asked = ask(page, 'memory.edit', { uid: 'm1', text: 'Likes coffee.' });
+    page.back(HOUR);
+    expect(page.methods()).toEqual([]);
+    expect((await failedWith(asked))?.message).toBe(late('change the fact', 'Change it again'));
   });
 
   it('a Stop goes however late when it names its turn, and within a minute when it is for a command', async () => {
