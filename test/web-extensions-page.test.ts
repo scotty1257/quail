@@ -83,6 +83,7 @@ describe('status lines', () => {
   it('names each server after a restart', () => {
     const status = { name: 'github', state: 'running' as const, tools: 2, resources: 0, prompts: 0, warnings: [] };
     expect(restartLine(status)).toBe('github: Running · 2 tools');
+    expect(restartLine({ ...status, name: 'git\nhub' })).toBe('git\\nhub: Running · 2 tools');
   });
 
   it("counts what a plugin brings, leaving out what it doesn't", () => {

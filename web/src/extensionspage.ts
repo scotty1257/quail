@@ -7,6 +7,7 @@ import type {
   McpServerStatus,
 } from '../../src/engine/protocol/results';
 import { folded } from '../../src/store/match';
+import { nameInOneLine } from '../../src/util/text';
 
 /*
  * The Extensions page's logic, pure so a test can call it: how the skills group, what each server's status line
@@ -127,7 +128,7 @@ export function serverChangeText(change: 'saved' | 'removed', canRestart: boolea
 
 /** One server after Restart servers: its name and how it runs now. */
 export function restartLine(s: McpServerStatus): string {
-  return `${s.name}: ${serverStatusLine({ enabled: true, state: s.state, error: s.error, tools: s.tools })}`;
+  return `${nameInOneLine(s.name)}: ${serverStatusLine({ enabled: true, state: s.state, error: s.error, tools: s.tools })}`;
 }
 
 /** What a plugin brings: "2 skills · 1 command · 1 MCP server", or that it brings nothing quail loads. */
