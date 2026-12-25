@@ -5,7 +5,7 @@ import { RepeatedCalls } from '../src/agent/repeats';
 import { admitCall } from '../src/agent/toolcall';
 import { readArguments } from '../src/llm/nearjson';
 import { extractToolCalls } from '../src/llm/toolparse';
-import { defineTool, type ToolDef } from '../src/tools/registry';
+import { defineTool, parseArgs, type ToolDef } from '../src/tools/registry';
 
 /**
  * Backslashes a model wrote in JSON as it would in a shell or a file (#348, #468). quail reads what can only mean one
@@ -44,6 +44,11 @@ const elsewhere = Object.entries({
   listed: { steps: z.array(inside) },
   // A schema that refers to itself.
   lazy: { options: z.lazy(() => inside) },
+  // Python servers write an optional object this way.
+  either: { options: z.union([inside, z.null()]) },
+  mapped: { steps: z.record(z.string(), inside) },
+  // What a server's `additionalProperties` becomes.
+  named: { steps: z.object({}).catchall(inside) },
 }).map(([name, shape]) =>
   defineTool({ name: `mcp__box__${name}`, description: 'run', schema: z.object(shape), risk: 'safe', run }),
 );
@@ -162,12 +167,29 @@ describe.each(ways)('%s', (_, read) => {
     ['lazy', (raw: string) => `{"options":{"cmd":"${raw}"}}`],
     ['optional', (raw: string) => `{"options":{"cmd":"${raw}"}}`],
     ['listed', (raw: string) => `{"steps":[{"cmd":"${raw}"}]}`],
+    ['either', (raw: string) => `{"options":{"cmd":"${raw}"}}`],
+    ['mapped', (raw: string) => `{"steps":{"build":{"cmd":"${raw}"}}}`],
+    ['named', (raw: string) => `{"steps":{"build":{"cmd":"${raw}"}}}`],
   ])('is as strict with a command further inside an MCP tool’s arguments: %s', (name, json) => {
     expect(read(`mcp__box__${name}`, json('ls'))).toEqual({ args: JSON.parse(json('ls')) });
     expect(read(`mcp__box__${name}`, json(String.raw`echo it\'s`))).toEqual({
       refused: expect.stringContaining('can be read in two ways: '),
     });
   });
+});
+
+it('reads the arguments of a tool whose schema refers to itself', () => {
+  const node: z.ZodType = z.object(
+    Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`part${i}`, z.lazy(() => node).optional()])),
+  );
+  const tool = defineTool({
+    name: 'mcp__box__tree',
+    description: 'draw',
+    schema: z.object({ text: z.string(), root: node.optional() }),
+    risk: 'safe',
+    run,
+  });
+  expect(parseArgs(tool, String.raw`{"text":"it\'s"}`)).toMatchObject({ ok: true, args: { text: "it's" } });
 });
 
 /** A small deterministic generator, so that a failure is the same every run. */

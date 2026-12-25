@@ -403,15 +403,22 @@ function isNonEmptyStringArray(v: unknown): v is string[] {
 /** What quail's tools and MCP servers' call an argument that holds a shell command. */
 const COMMAND_ARGUMENTS = ['command', 'commands', 'cmd', 'script', 'shell', 'code', 'bash_command'];
 
-/** Whether a tool's arguments are or hold a command, also one in an object among them (`input.cmd`). */
-function takesCommand(schema: unknown, depth = 0): boolean {
-  if (depth > 6) return false; // a server's schema can refer to itself
-  const within = (inner: unknown) => takesCommand(inner, depth + 1);
+/**
+ * Whether a tool's arguments are or hold a command, also one in an object among them (`input.cmd`). `seen` is what was
+ * looked at already: a server's schema can refer to itself.
+ */
+function takesCommand(schema: unknown, seen = new Set<unknown>()): boolean {
+  if (seen.has(schema)) return false;
+  seen.add(schema);
+  const within = (inner: unknown) => takesCommand(inner, seen);
   if (schema instanceof z.ZodArray) return within(schema.element);
+  if (schema instanceof z.ZodRecord) return within(schema.valueType);
+  if (schema instanceof z.ZodUnion) return schema.options.some(within);
   if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return within(schema.unwrap());
   if (schema instanceof z.ZodDefault || schema instanceof z.ZodLazy) return within(schema.unwrap());
   if (!(schema instanceof z.ZodObject)) return false;
-  return COMMAND_ARGUMENTS.some((name) => name in schema.shape) || Object.values(schema.shape).some(within);
+  const parts = [...Object.values(schema.shape), schema.def.catchall];
+  return COMMAND_ARGUMENTS.some((name) => name in schema.shape) || parts.some(within);
 }
 
 /**
