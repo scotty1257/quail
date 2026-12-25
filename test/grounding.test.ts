@@ -220,6 +220,7 @@ describe('what a search is planned from', () => {
       ['fetch_url', { url: 'not a url' }],
       ['fetch_url', { url: 'https://ann:pw@files.example/letter' }],
       ['fetch_url', { url: 'https://files.example/letter.pdf?X-Amz-Signature=abc' }],
+      ['fetch_url', { url: 'https://box.example/s/a1b2c3d4e5f6g7h/letter.txt' }],
       ['fetch_url', { url: 'https://cal.example/ann/private-0a1b2c3d4e5f60718293/basic.ics' }],
       ['fetch_url', { url: 'https://docs.example/d/1AbCdEfGhIjKlMnOpQr_st-uv/export?format=txt' }],
       ['fetch_url', { url: 'https://notes.example/share/3f2b8c1a-0d4e-4f6a-9b7c-5e1d2a3c4b5f' }],

@@ -649,11 +649,11 @@ function privateTargetReason(url: string): string | undefined {
 
 /**
  * What makes an address a key to its page (a shared document, a private calendar, a signed download): a parameter
- * named for one, or a long run of letters and digits that nobody would guess.
+ * named for one, or a long run of letters and digits that nobody would guess (15 in Dropbox's older links).
  */
 const KEY_IN_ADDRESS = [
   /[?&][\w-]*(?:auth|key|password|pwd|secret|session|sig|signature|token)=/i,
-  /(?<![a-z\d])(?=\d*[a-z])(?=[a-z]*\d)[a-z\d]{16,}/i,
+  /(?<![a-z\d])(?=\d*[a-z])(?=[a-z]*\d)[a-z\d]{15,}/i,
   /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i,
 ];
 
