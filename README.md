@@ -177,6 +177,8 @@ model: gpt-oss:20b
 You are a careful reviewer. …
 ```
 
+`tools` lists what the agent may use; without it an agent gets the read-only tools. `disallowedTools` takes tools away from the ones listed, or from the read-only ones. If quail can't read one of these lists, the agent gets no tools, and `/agents` says what is wrong.
+
 Subagents use the session's current model, so nothing has to swap in. To use a different one, set `models.agent` or `model:` in the agent file; `think:` there sets its thinking and takes `true`, `false`, `low`, `medium` or `high`.
 
 A project's own agents (`.quail/agents/`) load only once you `/trust` the project, and changing one needs `/trust` again: until then a cloned repository can't replace `explore` or `general` with its own prompt, tools or model, and its agents don't appear in `/agents`.

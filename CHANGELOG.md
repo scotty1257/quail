@@ -830,6 +830,16 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/jobs`, `/permissions` and `/agents` show commands, output, rules, hooks, models and tools exactly as they are written, also with backticks or several lines in them.
 - In a conversation exported as Markdown, a tool call's arguments are written as code.
 - Facts quail offers to remember show any hidden characters before you save them.
+- Images you attached are sent to the model again when you reopen a conversation. If one can't be, you and the model are both told.
+- A message's images show on every device and stay on it after `/retry`. Deleting a conversation gives the space of its pictures back to the disk.
+- Screenshots and other pictures that a tool took no longer go to a hosted model, to Ollama's cloud or to a model server on another computer, and quail tells you when it leaves them out.
+- When another window reads a secret with a local model, your next message here no longer takes it to a hosted model unasked. Nothing is sent, you get your message back, and `/model` or `/heavy` decides who gets the conversation.
+- A conversation that read a secret is no longer sent to a heavy model in Ollama's cloud or on another computer, neither to take over a turn nor for advice.
+- The model list shows Ollama's cloud models, and those of an Ollama on another computer, as remote, and `/model` and `/heavy` say that your messages go there. A model on your own server on this Mac is no longer called hosted.
+- Asking a heavy model in Ollama's cloud no longer unloads your local models.
+- `/web off` still holds when you reopen a conversation, and stays off in a window when another one goes on with the same conversation. Turning web search off in Settings reaches the conversations that are open.
+- Command and agent files accept ordinary YAML: folded descriptions, tool lists and Windows line endings. A tool list quail can't read never gives an agent more tools, and `/agents` says what is wrong.
+- `/web`, `/copy`, `/doctor`, `/mockup` and several settings now say what they really do.
 
 ## [0.4.0] - 2026-12-11
 
