@@ -15,6 +15,7 @@ import {
   saveConversation,
   saveNewConversation,
   standing,
+  type Waited,
 } from '../store/db';
 import { shareCaptured } from '../store/memory';
 
@@ -70,6 +71,8 @@ export class SavedCopy {
   /** The row was deleted elsewhere: nothing more is written until /clear starts another conversation. */
   private gone = false;
   private notice?: string;
+  /** What the conversation holds since `holds`, for the next save to write. */
+  private sent: Waited[] = [];
   /** Why the last save failed, until one succeeds. */
   private failure?: string;
   private failureTold = false;
@@ -116,6 +119,14 @@ export class SavedCopy {
   }
 
   /**
+   * A message that waited in a saved conversation is in this one now. The save that writes it also ends that it is
+   * being sent (store.noteSending); until one succeeds, it would wait again were quail killed.
+   */
+  holds(message: Waited): void {
+    this.sent.push(message);
+  }
+
+  /**
    * Saves `now` where it can. Returns the title the conversation has from here on when it went on as a second copy.
    * Never throws: persistence must not break a conversation, and takeNotice says what went wrong.
    */
@@ -130,8 +141,9 @@ export class SavedCopy {
     }
   }
 
-  private write(now: Snapshot): string | undefined {
+  private write(snapshot: Snapshot): string | undefined {
     if (this.gone) return;
+    const now = { ...snapshot, words: { ...snapshot.words, sent: this.sent } };
     const all = aboutColumns(now.about);
     const changed = this.seen ? changedColumns(this.seen.about, all) : all;
     if (this.seen && this.unsaid(now)) return this.writeAbout(this.seen, now, changed);
@@ -179,6 +191,7 @@ export class SavedCopy {
   private wrote({ id, uid, rev }: SavedAt, now: Snapshot, about: AboutColumns): undefined {
     const { generation, words } = now;
     this.row = id;
+    this.sent = [];
     this.seen = { id, uid, rev, generation, messages: words.messages.length, about: overlaid(this.seen?.about, about) };
   }
 

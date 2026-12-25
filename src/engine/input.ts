@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Sender as MessageSender } from '../agent/ready';
 import type { PromptHook } from '../agent/session';
+import type { Waited } from '../store/db';
 import { isInside } from '../tools/fs';
 import { sha256 } from '../util/hash';
 
@@ -57,6 +58,11 @@ export interface Input {
    * `text` is empty until then. Aborting it ends the writing. Not saved: one whose engine stopped comes back unwritten.
    */
   writing?: AbortController;
+  /**
+   * In a turn: where it waited, and is noted as being sent until the conversation holds it (store.noteSending). Not
+   * saved.
+   */
+  waited?: Waited;
 }
 
 /** Whether it is a command with no message yet: one being written, or one whose engine stopped before it was. */
@@ -117,11 +123,13 @@ const savedInputSchema = z
  * as its line and pictures, and is written when the owner sends it (isUnwritten).
  */
 export function queueToSave(queue: readonly Input[]): string | null {
-  return queue.length
-    ? JSON.stringify(
-        queue.map(({ hooked: _asked, heldWith: _held, kept: _kept, writing: _writing, ...input }) => input),
-      )
-    : null;
+  return queue.length ? `[${queue.map(inputToSave).join(',')}]` : null;
+}
+
+/** One message as queueToSave has it. */
+export function inputToSave(input: Input): string {
+  const { hooked: _asked, heldWith: _held, kept: _kept, writing: _writing, waited: _waited, ...saved } = input;
+  return JSON.stringify(saved);
 }
 
 /**

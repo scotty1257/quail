@@ -53,6 +53,7 @@ import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import {
   type Input,
+  inputToSave,
   isUnwritten,
   queueLabel,
   queueToSave,
@@ -722,7 +723,7 @@ export class SessionHost {
       live.queue = live.queue.map((queued) => (queued.heldWith === named.heldWith ? goes(queued) : queued));
     };
     if (isUnwritten(named)) return this.writeWaiting(live, index, followersGo);
-    const input = this.take(live, index);
+    const input = this.takeToSend(live, index);
     if (!input) return ok<'queue.send'>({ turnId: null }, () => this.takenElsewhere(live));
     followersGo();
     const turn = this.newTurn(live);
@@ -765,15 +766,15 @@ export class SessionHost {
       this.freed(live, writing.signal.aborted);
       return notWritten(cmd, written);
     }
+    const goes = input && message && this.claimToSend(live, { ...input, text: message.text });
     // Another engine sent or dropped it meanwhile.
-    if (!input || !message || !this.claim(live, input)) {
+    if (!goes) {
       this.freed(live, false);
       return ok<'queue.send'>({ turnId: null });
     }
     this.sayOf(live, message);
     followersGo();
-    const { writing: _done, heldWith: _held, ...goes } = input;
-    return ok<'queue.send'>({ turnId: this.startTurn(live, { ...goes, text: message.text }) ?? null });
+    return ok<'queue.send'>({ turnId: this.startTurn(live, goes) ?? null });
   }
 
   private queueChanged(live: Live): void {
@@ -826,9 +827,10 @@ export class SessionHost {
    * is being sent, and not while another window may go on in it.
    */
   private dropUnsaid(live: Live): void {
-    const { session, queue } = live;
-    const uid = session.savedUid;
-    if (uid === undefined || queue.length || held(live) || !session.unsaid || this.openInAnother(live)) return;
+    const { session } = live;
+    if (session.savedUid === undefined || !session.unsaid || held(live)) return;
+    this.refreshQueue(live); // one that was refused as quail closes waits again, in the row alone (neverSent)
+    if (live.queue.length || this.openInAnother(live)) return;
     session.keepUnsaid(undefined);
     this.syncQueue(live);
   }
@@ -896,17 +898,36 @@ export class SessionHost {
     return queue;
   }
 
-  /** Takes a message out of the queue, to send it or to hand it back; undefined when another engine took it (claim). */
+  /** Takes a message out of the queue to hand it back; undefined when another engine took it (claim). */
   private take(live: Live, index: number): Input | undefined {
     const [input] = live.queue.splice(index, 1);
     return this.claim(live, input) ? input : undefined;
   }
 
+  /** Takes a message out of the queue to send it; undefined when another engine took it (claim). */
+  private takeToSend(live: Live, index: number): Input | undefined {
+    return this.claimToSend(live, live.queue.splice(index, 1)[0]);
+  }
+
+  /**
+   * claim for a message that a turn starts with now, as that turn takes it. The saved conversation notes that it is
+   * being sent until it holds it: should this engine be killed before that, the message waits there again.
+   */
+  private claimToSend(live: Live, { writing: _done, heldWith: _held, ...input }: Input): Input | undefined {
+    let waited: store.Waited | undefined;
+    const ours = this.claim(live, input, (message) => {
+      store.noteSending(message, inputToSave(input));
+      waited = message;
+    });
+    return ours ? { ...input, ...optional({ waited }) } : undefined;
+  }
+
   /**
    * Takes a message out of the saved conversation: only the one who does may send it or hand it back. False when another
    * engine on the same conversation took it first: a moment after both listed it, or since the conversation is gone.
+   * `note` is for one that was there, and is saved together with its leaving.
    */
-  private claim(live: Live, { id }: Input): boolean {
+  private claim(live: Live, { id }: Input, note = (_message: store.Waited) => {}): boolean {
     const { uid, ids } = live.queueSaved;
     if (!uid || !id || !ids.has(id)) return true;
     let there = true;
@@ -920,11 +941,49 @@ export class SessionHost {
         });
         // Noted while the row is there too: it may be gone before the other engine looks again.
         there &&= store.claimMessage(uid, id) || found;
+        if (found && there) note({ uid, id });
       });
+      // Neither side has it now. Should it wait there again (waitsAgain), it is new here, not one that was dropped.
+      live.queueSaved = { uid, ids: new Set([...ids].filter((known) => known !== id)) };
     } catch {
       // As in syncQueue: the queue goes on without the database.
     }
     return there;
+  }
+
+  /**
+   * Stop kept the message of a turn from its hooks: it waits again, in front, and whether it does. One that had waited
+   * goes back to where it is noted as being sent (claimToSend), under its own name, so that it is in one place whenever
+   * quail is killed. When that place is gone, another engine that lists it still may have taken it.
+   */
+  private waitsAgain(live: Live, { waited, ...input }: Input): boolean {
+    try {
+      if (waited && store.waitAgain(waited)) {
+        this.syncQueue(live);
+        const back = live.queue.findIndex(({ id }) => id === waited.id);
+        if (back < 0) return false;
+        live.queue[back] = { ...live.queue[back], heldWith: undefined }; // the stop holds it with the rest (holdQueue)
+        return true;
+      }
+      if (waited && !store.claimMessage(waited.uid, waited.id)) return false;
+    } catch {
+      return false; // The database is busy: the note stays, and the message waits again once quail has ended.
+    }
+    live.queue.unshift(joining(input));
+    return true;
+  }
+
+  /**
+   * The turn ended without the conversation holding its message, which was refused. It doesn't wait again, as a notice
+   * said why; when quail closes nobody has read that, and it does.
+   */
+  private neverSent(live: Live, message: store.Waited): void {
+    try {
+      if (live.closing) store.waitAgain(message);
+      else store.endSending(message);
+    } catch {
+      // As in syncQueue: the queue goes on without the database. The message waits again once quail has ended.
+    }
   }
 
   /**
@@ -1063,11 +1122,12 @@ export class SessionHost {
     }
     // Taken back out of the queue, here or by another engine, which ended the writing.
     if (!holds) return elsewhere;
-    const ours = next !== undefined && this.claim(live, next);
-    if (ours && message) {
+    const goes = next && message && this.claimToSend(live, { ...next, text: message.text });
+    if (goes) {
       this.sayOf(live, message);
-      return this.startCommand(live, { text: message.text, line, images });
+      return this.startCommand(live, goes);
     }
+    const ours = next !== undefined && !message && this.claim(live, next);
     // Ended by Stop, not by another engine that took it (letGoOf): what waits behind it is the owner's to send, whoever
     // has the command.
     this.freed(live, next !== undefined && writing.signal.aborted);
@@ -1600,7 +1660,7 @@ export class SessionHost {
    * `gather`, the turn starts by waiting for the text it sends, which replaces the input's.
    */
   private async runTurn(live: Live, turn: RunningTurn, input: Input, gather?: () => Promise<string>): Promise<void> {
-    const { text, hooked, spoken, label, line } = input;
+    const { text, hooked, spoken, label, line, waited } = input;
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
@@ -1615,6 +1675,7 @@ export class SessionHost {
     if (firstTitle) this.statusChanged(live, { title: firstTitle });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     let queued: true | undefined;
+    let unsent = false;
     try {
       const toSend = gather ? await unlessStopped(turn.controller.signal, gather) : text;
       // Stopped while it was gathered: there is nothing to send, and nothing of the turn is kept to say so.
@@ -1634,7 +1695,7 @@ export class SessionHost {
           ...(spoken ? { spoken } : {}),
           ownWords: ready.ownWords,
           unread: input.unread,
-          ...optional({ label, line }),
+          ...optional({ label, line, waited }),
         });
         for await (const event of events) {
           turn.call = runningAfter(event, turn.call);
@@ -1644,8 +1705,8 @@ export class SessionHost {
         // Stopped before a hook had let it through: it waits, ahead of the rest, for the owner to send, edit or drop.
         // A briefing has no words of theirs to keep.
         if (session.unsent && !gather) {
-          live.queue.unshift(joining(input));
-          queued = true;
+          unsent = true;
+          if (this.waitsAgain(live, input)) queued = true;
         }
       }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
@@ -1662,6 +1723,7 @@ export class SessionHost {
     // blocked was never stored and gets none, so the next one is not numbered one too high on the page.
     const typed = lastTyped(session);
     const stored = typed > typedBefore ? { turn: typed } : {};
+    if (waited && !stored.turn && !unsent) this.neverSent(live, waited);
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored, ...optional({ queued }) });
     // A first message that was refused or blocked was never stored, so there is nothing for its title to name.
     if (firstTitle && live.session.title === null) this.statusChanged(live, { title: '' });
@@ -1743,7 +1805,7 @@ export class SessionHost {
       void this.writeFollower(live, index);
       return;
     }
-    const next = this.take(live, index);
+    const next = this.takeToSend(live, index);
     this.queueChanged(live);
     if (next) this.startTurn(live, next);
     else this.runQueued(live);

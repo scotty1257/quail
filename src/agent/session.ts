@@ -68,7 +68,7 @@ import {
   saveRule,
   withAddedRules,
 } from '../settings';
-import type { CompactedCount } from '../store/db';
+import type { CompactedCount, Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
@@ -278,6 +278,8 @@ type MessageOptions = TurnOptions & {
   label?: string;
   /** What the owner typed for a prompt they didn't write: the slash command that ran a command file or a skill. */
   line?: string;
+  /** Where the message waited until this turn, noted as being sent until the conversation is saved with it. */
+  waited?: Waited;
 };
 
 /** What the owner said with a message, as what is looked up for it reads it (SessionInit.beforeTurn). */
@@ -1923,6 +1925,7 @@ export class Session {
     const from = this.conversation.view.position();
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     this.arriving = undefined;
+    if (opts.waited) this.savedCopy.holds(opts.waited);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
     this.save();
     // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.

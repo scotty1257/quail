@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { dirname } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { Message } from 'ollama';
@@ -159,6 +160,12 @@ function initSchema(handle: DB): void {
     handle.exec('CREATE TABLE IF NOT EXISTS emptied_sessions (uid TEXT PRIMARY KEY)');
     // The messages that waited in a saved conversation, by its uid, once an engine took them (claimMessage).
     handle.exec('CREATE TABLE IF NOT EXISTS claimed_messages (uid TEXT, id TEXT, PRIMARY KEY (uid, id))');
+    // The messages taken out of a queue to be sent, until the conversation holds them (noteSending).
+    handle.exec(
+      `CREATE TABLE IF NOT EXISTS sending_messages (uid TEXT, id TEXT, message TEXT NOT NULL, sender TEXT NOT NULL,
+       pid INTEGER NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (uid, id))`,
+    );
+    returnUnsent(handle);
     // Which conversation (uid) each running engine has open (noteOpen), and the process it is in.
     handle.exec(
       'CREATE TABLE IF NOT EXISTS open_conversations (engine TEXT PRIMARY KEY, uid TEXT NOT NULL, pid INTEGER NOT NULL)',
@@ -356,6 +363,14 @@ export function aboutColumns(a: SavedAbout): AboutColumns {
 /** What was said, and what compaction carried forward of it (the pinned facts and the summary rendered from them). */
 export interface SavedWords extends Pick<SavedKept, 'pinned' | 'summary' | 'compacted'> {
   messages: Message[];
+  /** The messages among them that waited until now: with this save they are no longer being sent (noteSending). */
+  sent?: readonly Waited[];
+}
+
+/** A message (Input.id) that waited in the saved conversation `uid` (SavedAt). */
+export interface Waited {
+  uid: string;
+  id: string;
 }
 
 /**
@@ -460,13 +475,18 @@ export function saveConversation(
     if (typeof now === 'string') return now;
     if (now.changed) return 'changed';
     updateAbout(now.id, about);
-    return { id: now.id, uid: seen.uid, rev: updateWords(now.id, words) };
+    const rev = updateWords(now.id, words);
+    words.sent?.forEach(endSending);
+    return { id: now.id, uid: seen.uid, rev };
   });
 }
 
 /** Save a conversation that has no row yet, under `at.id` or, when another one is saved there, under an id of its own. */
 export function saveNewConversation(at: { id: string; cwd: string }, about: AboutColumns, words: SavedWords): SavedAt {
-  return inTransaction(() => insertRow(hasSession(at.id) ? { ...at, id: randomUUID() } : at, about, words));
+  return inTransaction(() => {
+    words.sent?.forEach(endSending);
+    return insertRow(hasSession(at.id) ? { ...at, id: randomUUID() } : at, about, words);
+  });
 }
 
 /**
@@ -518,6 +538,7 @@ export function inTransaction<T>(work: () => T): T {
  * there keeps nothing. A save of the conversation leaves the queue as it is, since a terminal knows nothing of it.
  */
 export function changeQueue(uid: string, change: (queued: string | null) => string | null): boolean {
+  if (unsent(getDb(), uid).length) inTransaction(() => returnUnsent(getDb(), uid));
   const find = getDb().prepare('SELECT queued FROM sessions WHERE uid = ?');
   const saved = () => find.get(uid) as { queued: string | null } | undefined;
   const before = saved();
@@ -566,6 +587,67 @@ export const QUEUED_COUNTS = `SELECT id, ${QUEUED_COUNT} AS count FROM sessions 
 export function queuedCounts(): Map<string, number> {
   const rows = getDb().prepare(QUEUED_COUNTS).all() as { id: string; count: number }[];
   return new Map(rows.map((row) => [row.id, row.count]));
+}
+
+/** This process, in what it notes: a later one can have its pid. */
+const THIS_PROCESS = randomUUID();
+
+/**
+ * Notes, as a message leaves its queue (changeQueue), that this process sends it. Seconds may pass before the
+ * conversation holds it: hooks read it first, a model server is started. The save that puts it there ends the note
+ * (SavedWords.sent), so at any moment the message is in one place. When the process is killed before that, it waits
+ * again (returnUnsent). `message` is how it waits then: an entry of the queue, as JSON.
+ */
+export function noteSending({ uid, id }: Waited, message: string): void {
+  getDb()
+    .prepare(`INSERT OR REPLACE INTO sending_messages (uid, id, message, sender, pid, since) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(uid, id, message, THIS_PROCESS, process.pid, Date.now());
+}
+
+/** The conversation holds the message, or it was refused: it doesn't come back. */
+export function endSending({ uid, id }: Waited): void {
+  getDb().prepare('DELETE FROM sending_messages WHERE uid = ? AND id = ?').run(uid, id);
+}
+
+/** The message was not sent after all, and waits again: whether it does, which one of a conversation that is gone can't. */
+export function waitAgain(message: Waited): boolean {
+  return inTransaction(() => putBack(getDb(), message));
+}
+
+/** Puts the messages back whose sender was killed, in the conversation `uid` or in all of them. In a transaction. */
+function returnUnsent(handle: DB, uid?: string): void {
+  for (const message of unsent(handle, uid)) putBack(handle, message);
+}
+
+/** The messages being sent (noteSending) whose sender has ended. */
+function unsent(handle: DB, uid?: string): Waited[] {
+  const noted = handle
+    .prepare(
+      'SELECT uid, id, sender, pid, since FROM sending_messages WHERE uid = coalesce(?, uid) ORDER BY since DESC',
+    )
+    .all(uid ?? null) as unknown as (Waited & { sender: string; pid: number; since: number })[];
+  if (!noted.length) return [];
+  // After a restart of the machine another program soon has the pid.
+  const started = Date.now() - uptime() * 1000;
+  return noted.filter(
+    ({ sender, pid, since }) => sender !== THIS_PROCESS && (pid === process.pid || since < started || !alive(pid)),
+  );
+}
+
+/** In front of those that wait, since it was the next to go. A conversation that is gone keeps nothing: false. */
+function putBack(handle: DB, { uid, id }: Waited): boolean {
+  const noted = handle.prepare('DELETE FROM sending_messages WHERE uid = ? AND id = ? RETURNING message').get(uid, id);
+  if (!noted) return false;
+  // The queue is a JSON array of objects, or damaged: joined as text, the pictures in it are not read.
+  const back = handle
+    .prepare(
+      `UPDATE sessions SET queued = CASE WHEN json_valid(queued) AND json_array_length(queued) > 0
+         THEN '[' || ?1 || ',' || substr(queued, 2) ELSE '[' || ?1 || ']' END WHERE uid = ?2`,
+    )
+    .run(noted.message, uid);
+  // It waits there again, so whoever takes it next is the first (claimMessage).
+  if (back.changes) handle.prepare('DELETE FROM claimed_messages WHERE uid = ? AND id = ?').run(uid, id);
+  return back.changes > 0;
 }
 
 /**

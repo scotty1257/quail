@@ -24,9 +24,9 @@ const PICTURE = 'iVBORw0KGgo=';
 const NOT_SENT = 'This message was not sent: you stopped it before the UserPromptSubmit hook had let it through.';
 let control = '';
 
-/** A hook that writes down each message it is asked about, and answers only once the test has written `go`. */
+/** A hook that writes down each message it is asked about, and answers only once the test has written `go`: with a no when there is a `no`. */
 const heldHook = (onStop = '') =>
-  `${onStop}cat >> '${control}/asked'; echo >> '${control}/asked'; while [ ! -f '${control}/go' ]; do sleep 0.02; done`;
+  `${onStop}cat >> '${control}/asked'; echo >> '${control}/asked'; while [ ! -f '${control}/go' ]; do sleep 0.02; done; [ ! -f '${control}/no' ] || exit 2`;
 const asked = () =>
   existsSync(join(control, 'asked'))
     ? readFileSync(join(control, 'asked'), 'utf8')
@@ -272,6 +272,31 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     expect(listSessions(undefined, 100)).toHaveLength(before);
     const b = engine(); // the first one was killed
     await b.ask('session.attach', { sessionId: listSessions(undefined, 100)[0].id });
+    expect(b.queue()).toMatchObject(WAITS);
+  });
+
+  it('leaves no empty conversation behind when a hook blocks the first message', async () => {
+    const a = await stopped();
+    writeFileSync(join(control, 'no'), '');
+    letThrough();
+    await a.ask('queue.send', { sessionId: a.sessionId, index: 0, text: SECRET });
+    await vi.waitFor(() => expect(a.ended()).toHaveLength(2), 5000);
+    expect(a.ended()[1]).not.toHaveProperty('queued');
+    expect(loadSession(a.sessionId)).toBeUndefined();
+    expect(a.queue()).toMatchObject({ items: [] });
+  });
+
+  it('waits once when it is stopped again after Send, under one name, also after a restart', async () => {
+    const a = await stopped();
+    await a.ask('queue.send', { sessionId: a.sessionId, index: 0, text: SECRET });
+    await vi.waitFor(() => expect(asked()).toEqual([SECRET, SECRET]), 5000);
+    await a.ask('turn.interrupt', { sessionId: a.sessionId });
+    await vi.waitFor(() => expect(a.ended()).toHaveLength(2), 5000);
+    expect(a.ended()[1]).toHaveProperty('queued', true);
+    expect(a.queue()).toMatchObject(WAITS);
+    await a.hub.closeAll();
+    const b = engine();
+    await b.ask('session.attach', { sessionId: a.sessionId });
     expect(b.queue()).toMatchObject(WAITS);
   });
 

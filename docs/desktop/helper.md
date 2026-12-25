@@ -474,6 +474,10 @@ A `queue.updated` event says in `forOwner` which of its `items`, by their places
 (`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is
 left out when there are none. In `images` it says how many images each of them has, and leaves it out when none has any.
 
+A message that waited stays saved until the conversation holds it, which can be some seconds after its `turn.started`:
+hooks read it first, and a model server may have to start. When the engine is killed in between, the message waits again
+at the front of the reopened conversation's queue, and the transcript doesn't have it.
+
 1.25 also adds one method, `copy.done`, and an optional `copyId` on the `client.effect` that copies. A browser can refuse
 its clipboard, so the engine no longer says "Copied answer" as it sends the text: the client copies it and answers
 `copy.done` with the `copyId`, and the engine then sends that notice to every client, once (`accepted: false` when it
