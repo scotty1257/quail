@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { takeMouse } from '../src/ui/mouse';
+import { mouseFilter, takeMouse } from '../src/ui/mouse';
 
 describe('takeMouse', () => {
   it('turns wheel reports into scroll deltas and strips them', () => {
@@ -15,16 +15,29 @@ describe('takeMouse', () => {
   });
 });
 
-import { mouseFilter } from '../src/ui/mouse';
-
 describe('mouseFilter', () => {
   it('finishes a report split across reads', () => {
     const f = mouseFilter();
-    expect(f('ab\x1b[<64;1')).toEqual({ rest: 'ab', delta: 0, holding: true });
-    expect(f('0;')).toEqual({ rest: '', delta: 0, holding: true }); // still incomplete: keep holding
-    expect(f('5Mcd')).toEqual({ rest: 'cd', delta: 3, holding: false });
+    expect(f('ab\x1b[<64;1')).toEqual({ rest: 'ab', delta: 0 });
+    expect(f('0;')).toEqual({ rest: '', delta: 0 }); // still incomplete: keep holding
+    expect(f('5Mcd')).toEqual({ rest: 'cd', delta: 3 });
   });
   it('never holds a lone esc', () => {
-    expect(mouseFilter()('\x1b')).toEqual({ rest: '\x1b', delta: 0, holding: false });
+    expect(mouseFilter()('\x1b')).toEqual({ rest: '\x1b', delta: 0 });
+  });
+
+  // What is taken out of the middle of a pasted text would join what stands before it to what comes after.
+  it('leaves a paste as it is, wherever a read ends, and takes the reports round it', () => {
+    const tick = '\x1b[<64;1;1M';
+    const paste = `\x1b[200~one\x1b[20${tick}1~\rtwo\x1b[<6\x1b[201~`;
+    for (let size = 1; size <= paste.length; size++) {
+      const filter = mouseFilter();
+      let rest = '';
+      for (let at = 0; at < paste.length; at += size) rest += filter(paste.slice(at, at + size)).rest;
+      expect(rest, `${size} at a time`).toBe(paste);
+      expect(filter(`a${tick}b`)).toEqual({ rest: 'ab', delta: 3 });
+    }
+    const around = mouseFilter()(`a${tick}${paste}${tick}${paste}b${tick}`);
+    expect(around).toEqual({ rest: `a${paste}${paste}b`, delta: 9 });
   });
 });

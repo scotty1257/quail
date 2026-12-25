@@ -27,20 +27,45 @@ export function takeMouse(text: string): { rest: string; delta: number } {
   return { rest, delta };
 }
 
+/** What a terminal puts round a paste. Between them is text, whatever it looks like. */
+const [PASTE_START, PASTE_END] = ['\x1b[200~', '\x1b[201~'];
+
 /**
  * takeMouse across reads: a report cut off at the end of one chunk ("ESC[<64;1") is held back and finished with
  * the next. Only an unambiguous mouse prefix (ESC [ <) is held, so a lone ESC (the esc key) is never delayed.
+ *
+ * A paste passes as it is. The terminal puts no report inside one, so what looks like one there was pasted, and taking
+ * it out would join the text on both sides of it, which can end the paste early: the rest would be read as keys.
  */
 export function mouseFilter() {
   let held = '';
-  return (chunk: string): { rest: string; delta: number; holding: boolean } => {
-    const text = held + chunk;
-    held = '';
+  let pasting = false;
+  /** The last few characters that were passed on: one of the paste's marks can begin in one read and end in the next. */
+  let before = '';
+  return (chunk: string): { rest: string; delta: number } => {
+    const text = before + held + chunk;
+    let passed = before.length;
+    let rest = '';
+    let delta = 0;
+    const passTo = (end: number) => {
+      const part = text.slice(passed, end);
+      const taken = pasting ? { rest: part, delta: 0 } : takeMouse(part);
+      rest += taken.rest;
+      delta += taken.delta;
+      passed = end;
+    };
+    for (;;) {
+      const mark = pasting ? PASTE_END : PASTE_START;
+      const at = text.indexOf(mark, Math.max(0, passed - mark.length + 1));
+      if (at < 0) break;
+      passTo(at + mark.length);
+      pasting = !pasting;
+    }
     // eslint-disable-next-line no-control-regex
-    const cut = /\x1b\[<[\d;]*$/.exec(text);
-    const body = cut ? text.slice(0, cut.index) : text;
-    if (cut) held = cut[0];
-    return { ...takeMouse(body), holding: !!held };
+    held = pasting ? '' : (/\x1b\[<[\d;]*$/.exec(text.slice(passed))?.[0] ?? '');
+    passTo(text.length - held.length);
+    before = text.slice(Math.max(0, passed - PASTE_START.length + 1), passed);
+    return { rest, delta };
   };
 }
 
@@ -52,14 +77,13 @@ export function captureMouse(stdin: NodeJS.ReadStream) {
   installed = true;
   const read = stdin.read.bind(stdin);
   const filter = mouseFilter();
-  let holding = false;
   stdin.read = ((size?: number) => {
     const chunk = read(size) as Buffer | string | null;
-    if (chunk === null || (!holding && !chunk.includes('\x1b[<'))) return chunk;
-    const { rest, delta, holding: still } = filter(chunk.toString());
-    holding = still;
+    if (chunk === null) return chunk;
+    // Bytes stay bytes: a character can be cut in two at the end of a read.
+    const { rest, delta } = filter(typeof chunk === 'string' ? chunk : chunk.toString('latin1'));
     if (delta) wheel.emit('scroll', delta);
-    return typeof chunk === 'string' ? rest : Buffer.from(rest);
+    return typeof chunk === 'string' ? rest : Buffer.from(rest, 'latin1');
   }) as typeof stdin.read;
 }
 
