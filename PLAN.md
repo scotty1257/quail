@@ -545,6 +545,14 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
+- [ ] **Hourly weather tiles** (2026-12-25, owner request, outside the 1.0 list below). Asked about part of a day, the
+  model passes `part` to `weather` and the card draws a tile an hour, in the terminal, quail web and Quail.app
+  (protocol 1.26). Spec and plan: docs/superpowers/specs/2026-12-25-hourly-weather-tiles-design.md,
+  docs/superpowers/plans/2026-12-25-hourly-weather-tiles.md.
+  1. [x] The tool's hours, the payload and its reader, the terminal's tiles, the page's tiles.
+  2. [ ] Tried for real: Muse Glimmer picks the right part and day for five questions with `quail ask` (2026-12-25).
+     Ornith-35B and Qwen4-35B are still to try.
+
 - [ ] **Quotes and companies** (2026-12-23, owner request, outside the 1.0 list below). Two keyless tools in ask and
   chat, `quote` and `company`, on Yahoo Finance's unofficial endpoints, with a display-only `finance` payload that
   follows the weather card's path (protocol 1.23): a card with a chart in the terminal (braille) and in quail web and
