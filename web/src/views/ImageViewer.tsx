@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { inOneLine } from '../../../src/util/text';
 import {
   type Action,
   addOp,
@@ -830,7 +831,7 @@ export function ViewerPanel({
           // Past 100% each pixel of the image shows as a square, so a blacked-out edge reads sharp, not blurred.
           data-magnified={view.scale > 1 ? '' : undefined}
           role="img"
-          aria-label={image.name}
+          aria-label={inOneLine(image.name)}
           aria-describedby={hintId}
           // Focusable: the image takes the keys that zoom, move and mark it.
           tabIndex={0}
@@ -1028,7 +1029,10 @@ export function ImageViewer({
       width={VIEWER_WIDTH}
       maxHeight={VIEWER_MAX_HEIGHT}
     >
-      <DialogHeader title={<span className="viewer-title">{image?.name}</span>} onOpenChange={onOpenChange} />
+      <DialogHeader
+        title={<span className="viewer-title">{image && inOneLine(image.name)}</span>}
+        onOpenChange={onOpenChange}
+      />
       {image && <ViewerPanel image={image} onClose={onClose} onSave={onSave} room={room} closeRef={closeRef} />}
     </Dialog>
   );

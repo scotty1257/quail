@@ -16,6 +16,7 @@ import {
   useState,
 } from 'react';
 import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
+import { inOneLine } from '../../../src/util/text';
 import type { Connection } from '../connection';
 import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
@@ -129,7 +130,7 @@ export function MockupsPane({
   const version = set.versions.find((v) => v.letter === letter) ?? set.versions[0];
   const width = WIDTHS[version.width];
   const scale = paneScale(width, available);
-  const name = `${set.name} ${letter}`;
+  const name = inOneLine(set.name);
   const picked = set.pick === letter;
 
   return (
@@ -141,7 +142,7 @@ export function MockupsPane({
               <Button
                 size="sm"
                 variant={s.name === set.name ? 'secondary' : 'ghost'}
-                label={s.name}
+                label={inOneLine(s.name)}
                 aria-current={s.name === set.name ? 'true' : undefined}
                 onClick={() => {
                   const first = shownVersion({ sets: [s], open: null }, null);
@@ -164,7 +165,7 @@ export function MockupsPane({
       </div>
       <div className="mockups-controls">
         <SegmentedControl
-          label={`Version of ${set.name}`}
+          label={`Version of ${name}`}
           size="sm"
           value={letter}
           onChange={(v) => choose(set.name, v as Letter)}
@@ -193,7 +194,7 @@ export function MockupsPane({
             source.point(set.name, letter, el);
             setPointing(false);
           }}
-          title={`Mockup ${name}`}
+          title={`Mockup ${name} ${letter}`}
         />
       </div>
       <div className="mockups-actions">
@@ -291,6 +292,7 @@ function KeepFields({
   const cancelRef = useRef<HTMLButtonElement>(null);
   useFocusAfter(form, () => opener.current);
   const confirming = step?.kind === 'confirming';
+  const name = `${inOneLine(set)} ${letter}`;
   useEffect(() => {
     if (confirming) cancelRef.current?.focus();
   }, [confirming]);
@@ -318,7 +320,7 @@ function KeepFields({
       <fieldset
         ref={form}
         className="mockups-keep"
-        aria-label={`Keep ${set} ${letter}`}
+        aria-label={`Keep ${name}`}
         data-keeps-escape=""
         onKeyDown={onKeyDown}
       >
@@ -339,13 +341,13 @@ function KeepFields({
     <fieldset
       ref={form}
       className="mockups-keep"
-      aria-label={`Keep ${set} ${letter}`}
+      aria-label={`Keep ${name}`}
       data-keeps-escape=""
       onKeyDown={onKeyDown}
     >
       <div className="mockups-keep-field">
         <TextInput
-          label={`Save ${set} ${letter} as`}
+          label={`Save ${name} as`}
           size="sm"
           value={path}
           hasAutoFocus

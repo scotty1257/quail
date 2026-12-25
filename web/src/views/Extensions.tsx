@@ -14,6 +14,7 @@ import type {
   ExtensionsList,
   McpServerStatus,
 } from '../../../src/engine/protocol/results';
+import { inOneLine } from '../../../src/util/text';
 import type { Connection } from '../connection';
 import {
   type Editing,
@@ -160,6 +161,7 @@ function rowLine(...parts: (string | undefined | false)[]): string {
 /** One skill: its name, what it is for, any note (shadowed, skipped, waiting for /trust), and its switch. */
 function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }): ReactNode {
   const key = skillKey(skill);
+  const name = inOneLine(skill.name);
   const open = isEditing(ctx, 'skill', key);
   const close = () => ctx.setEditing(undefined);
   const row = useExtensionRow();
@@ -169,7 +171,7 @@ function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }
       <ListItem
         ref={row}
         data-row="extension"
-        label={<span className="row-title">{skill.name}</span>}
+        label={<span className="row-title">{name}</span>}
         description={
           <Text type="supporting">{rowLine(skill.description, skill.note !== undefined && noteText(skill.note))}</Text>
         }
@@ -179,16 +181,11 @@ function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }
               <OpenButton
                 opener={opener}
                 label={skill.editable ? 'Edit' : 'View'}
-                name={`${skill.editable ? 'Edit' : 'View'} the ${skill.name} skill`}
+                name={`${skill.editable ? 'Edit' : 'View'} the ${name} skill`}
                 open={open}
                 onOpen={() => ctx.setEditing(open ? undefined : { kind: 'skill', key })}
               />
-              <EnableSwitch
-                label={`Use the ${skill.name} skill`}
-                on={skill.enabled}
-                target={skillTarget(skill)}
-                ctx={ctx}
-              />
+              <EnableSwitch label={`Use the ${name} skill`} on={skill.enabled} target={skillTarget(skill)} ctx={ctx} />
             </span>
           )
         }
@@ -447,11 +444,12 @@ function ServersSection({
 
 /** One plugin: its name, what it is, what it brings, and its switch; its problems are listed under it. */
 function PluginItem({ plugin, ctx }: { plugin: ExtensionPluginRow; ctx: RowContext }): ReactNode {
+  const name = inOneLine(plugin.name);
   const by = plugin.author ? `by ${plugin.author}` : undefined;
   return (
     <>
       <ListItem
-        label={<span className="row-title">{plugin.name}</span>}
+        label={<span className="row-title">{name}</span>}
         description={
           <Text type="supporting">
             {rowLine(plugin.description, pluginCountsLine(plugin.counts), plugin.version && `v${plugin.version}`, by)}
@@ -461,7 +459,7 @@ function PluginItem({ plugin, ctx }: { plugin: ExtensionPluginRow; ctx: RowConte
           ctx.canEdit && (
             <span className="row-actions">
               <EnableSwitch
-                label={`Use the ${plugin.name} plugin`}
+                label={`Use the ${name} plugin`}
                 on={plugin.enabled}
                 target={pluginTarget(plugin)}
                 ctx={ctx}
@@ -472,7 +470,7 @@ function PluginItem({ plugin, ctx }: { plugin: ExtensionPluginRow; ctx: RowConte
       />
       {plugin.problems.length > 0 && (
         <li className="fact-more">
-          <ul className="history" aria-label={`Problems with ${plugin.name}`}>
+          <ul className="history" aria-label={`Problems with ${name}`}>
             {plugin.problems.map((p) => (
               <li key={p}>{noteText(p)}</li>
             ))}
@@ -515,7 +513,7 @@ function PluginsSection({
           <ul className="history" aria-label="Skipped plugins">
             {skipped.map((s) => (
               <li key={s.id}>
-                {s.id}: {s.reason}
+                {inOneLine(s.id)}: {s.reason}
               </li>
             ))}
           </ul>

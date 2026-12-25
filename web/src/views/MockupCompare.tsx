@@ -3,6 +3,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { WIDTHS } from '../../../src/mockup/limits';
+import { inOneLine } from '../../../src/util/text';
 import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
 import { closesCompare, compareLayout } from '../mockup/layout';
@@ -31,6 +32,7 @@ export function MockupCompare({
   const [measure, available] = useWidth();
   const root = useRef<HTMLDivElement>(null);
   const set = summary?.sets.find((s) => s.name === name);
+  const shown = inOneLine(name);
   const gone = summary !== undefined && (!set || set.versions.length < 2);
 
   useEffect(() => {
@@ -62,9 +64,9 @@ export function MockupCompare({
   const rows = set ? chunk(set.versions, perRow) : [];
 
   return (
-    <div className="mockup-compare" role="dialog" aria-label={`Compare ${name}`} tabIndex={-1} ref={root}>
+    <div className="mockup-compare" role="dialog" aria-label={`Compare ${shown}`} tabIndex={-1} ref={root}>
       <div className="mockup-compare-bar">
-        <h2 className="mockup-compare-title">{name}</h2>
+        <h2 className="mockup-compare-title">{shown}</h2>
         <IconButton
           size="sm"
           variant="ghost"
@@ -96,7 +98,7 @@ export function MockupCompare({
                   letter={v.letter}
                   changedAt={v.changedAt}
                   scale={scale}
-                  title={`Mockup ${name} ${v.letter}`}
+                  title={`Mockup ${shown} ${v.letter}`}
                 />
               </figure>
             ))}
