@@ -1,0 +1,29 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "quail-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "dist/quail.js",
+        "web",
+        "--origin",
+        "http://localhost:4318"
+      ],
+      "port": 4318
+    },
+    {
+      "name": "quail-web-4319",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "dist/quail.js",
+        "web",
+        "--origin",
+        "http://localhost:4319",
+        "--port",
+        "4319"
+      ],
+      "port": 4319
+    }
+  ]
+}
