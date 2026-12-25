@@ -824,6 +824,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Text you pipe in keeps tags such as `</input-group>` as they are.
 - Searching your conversations finds the line you typed for a custom command, and a command that `/retry` sends again is listed as you typed it while a hook or an image check runs.
 - Editing a custom command's message or a briefing never makes its text count as yours, and ↑ after `/edit` no longer offers a command's output as something you typed.
+- Approval cards show every space, line end and hidden character of a command, an argument or a plan, and the lines of a change stand in the order the file has them. A plan's card shows every word of it, with the address of each link and picture, and the address a browser would open where that differs.
+- Text from files, servers and models is shown safely everywhere in the terminal. `quail bench`, `eval`, `stats`, `serve` and `web` print names and errors as safely as the other commands.
+- Names of files, folders, branches, skills, windows, servers, pictures and mockups stay on one line and read in the order they are written, in lists, in notices, on the page and in the app. Emoji and the names macOS gives screenshots stay as they are.
+- `/jobs`, `/permissions` and `/agents` show commands, output, rules, hooks, models and tools exactly as they are written, also with backticks or several lines in them.
+- In a conversation exported as Markdown, a tool call's arguments are written as code.
+- Facts quail offers to remember show any hidden characters before you save them.
 
 ## [0.4.0] - 2026-12-11
 
