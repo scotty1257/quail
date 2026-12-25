@@ -281,6 +281,16 @@ describe('a reply the provider stopped', () => {
     },
   );
 
+  it('is not sent back for a call that the model may only have thought of: the owner is told that it was stopped', async () => {
+    const s = await session();
+    const call = JSON.stringify({ name: 'write_file', arguments: { path: 'a.txt', content: 'hello\n' } });
+    const content = `<tool_call>${call}</tool_call>\nThat shows how </think> is handled, and`;
+    hosted.script = [{ content, doneReason: 'content_filter' }, { content: 'never asked for' }];
+    expect(notices(await run(s))).toEqual([expect.stringContaining('content filter stopped this answer')]);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content });
+    expect(hosted.requests).toHaveLength(1);
+  });
+
   it.each(['length', 'error', 'content_filter'])('is no answer to a background job: %s', async (doneReason) => {
     await session();
     const ask = () => complete('', { model: 'fake/m', messages: [{ role: 'user', content: 'hi' }] });
