@@ -26,12 +26,42 @@ const MAX_FOLDERS = 200;
 /** `NAME=value`, also with `export` before it or commented out; what doesn't match is a comment or part of a long value. */
 const SETTING = /^(?:#\s*)?(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*)$/;
 
-/** A setting's name that says its value is a secret, whatever it looks like. */
-const SECRET_SETTING = /KEY|TOKEN|SECRET|PASS|PWD|PW$|PIN$|CRED|AUTH|SALT|PRIVATE/i;
+/** The value and the comment after it: in quotes, a ` #` is part of the value. */
+const QUOTED = /^(["'])(.*?)\1\s*(?:#.*)?$/;
 
-/** A value that gives nothing away: none, a switch, a small number, the usual words, this machine's address. */
-const ORDINARY =
-  /^(?:|true|false|yes|no|on|off|\d{1,5}|development|production|staging|testing|test|dev|prod|local|debug|info|warn|warning|error|(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?\/?)$/i;
+/** A setting's name that says its value is a secret: `API_KEY`, `PIN_CODE`, not `AUTHOR` or `KEYBOARD`. */
+const SECRET_SETTING =
+  /KEY(?!BOARD|WORD)|TOKEN|SECRET|PASS(?!ENGER|IVE)|PWD|CRED(?!IT)|AUTH(?!ORS?(?:_|$))|SALT|PRIVATE|(?:PW|PIN|OTP)(?![A-Z])/i;
+
+/** The usual words of settings: none, a switch, an environment, a log level. */
+const USUAL_WORD =
+  /^(?:|true|false|yes|no|on|off|auto|none|default|enabled|disabled|development|production|staging|testing|test|dev|prod|local|trace|verbose|debug|info|notice|warn|warning|error|fatal|silent|quiet)$/i;
+
+/** A port or a count, a round number (`300000`), a version, a plain option. */
+const PLAIN_NUMBER = /^(?:\d{1,5}|[1-9]\d{0,2}0{3,}|v?\d+(?:\.\d+)+|--[a-z-]+(?:=\d{1,6})?)$/i;
+
+/** A time zone; the short ones (`UTC`) are SHORT_WORD's. */
+const TIME_ZONE = /^(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)\/[\w+/-]+$/;
+
+const SHORT_WORD = /^[a-z]{1,4}$/i;
+
+/** One name of a path without a token in it: words, a version or a number of a few digits. */
+const PATH_NAME = /^(?:[a-z._-]*|v?\d{1,4})$/i;
+
+/** An address with no login, port aside, and what is after its host. */
+const ADDRESS = /^(?:[a-z][a-z\d+.-]*:\/\/[a-z\d.-]+|localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?(\/.*)?$/i;
+
+/** Whether a value is a path (`./dist/main.js`) or a plain address, with no login and nothing in it like a token. */
+function isPlainPlace(value: string): boolean {
+  const address = ADDRESS.exec(value);
+  const path = address ? (address[1] ?? '') : /^(?:~|\.{1,2})?\/.*/.exec(value)?.[0];
+  const names = path?.replace(/^~/, '').split('/');
+  return names?.every((name) => PATH_NAME.test(name)) ?? false;
+}
+
+/** Whether a value gives nothing away, unless the setting's name says that it is a secret. */
+const isOrdinary = (value: string): boolean =>
+  [USUAL_WORD, PLAIN_NUMBER, TIME_ZONE, SHORT_WORD].some((kind) => kind.test(value)) || isPlainPlace(value);
 
 /** The shortest line looked for: a shorter one is in too much other text. */
 const MIN_LINE = 6;
@@ -44,9 +74,6 @@ const TELLING = /(?=[^\s/:.,]*[\dA-Z])[^\s/:.,]{16}|:\/\/[^/\s]*:[^/\s]*@/;
 
 /** The first and last line of a key or certificate, which every other one has too. */
 const PEM_EDGE = /^-----.*-----["']?$/;
-
-/** No secret under a name that doesn't say so: a word of a few letters (`UTC`), a version or a plain option. */
-const HARMLESS = /^(?:[a-z]{1,4}|v?\d+(?:\.\d+)+|--[a-z-]+(?:=\d{1,6})?)$/i;
 
 /** A secret by its setting's name counts without that name from this many characters on, whatever it looks like. */
 const LONG_SECRET = 16;
@@ -63,17 +90,16 @@ const alone = (text: string): Shown => ({
 function showing(line: string): Shown[] {
   const [, name, written = line] = SETTING.exec(line) ?? [];
   if (line.length < MIN_LINE || PEM_EDGE.test(line) || (name === undefined && line.startsWith('#'))) return [];
-  const value = written.replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '');
+  const value = QUOTED.exec(written)?.[2] ?? written.replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '');
   if (name === undefined) return TELLING.test(value) ? [alone(line), alone(value)] : [alone(line)];
   if (!value) return [];
   const isSecret = SECRET_SETTING.test(name);
-  const isHarmless = ORDINARY.test(value) || HARMLESS.test(value);
-  if (isHarmless && !isSecret) return [];
+  if (isOrdinary(value) && !isSecret) return [];
   // Also as other programs write it: `KEY="abc"`, `KEY: abc`, `"KEY": "abc"`.
   const pattern = new RegExp(`(?<!\\w)${escaped(name)}[^\\w\\n]{1,6}${escaped(value)}(?!\\w)`);
   const named = { pattern, words: [...wordsIn(name), ...wordsIn(value)] };
   // `AUTH_URL=http://localhost:3000`, or a certificate's first line: a secret's name, but any build may print the value.
-  const isCommon = isHarmless || PEM_EDGE.test(value);
+  const isCommon = isOrdinary(value) || PEM_EDGE.test(value);
   const showsAlone = TELLING.test(value) || (isSecret && value.length >= LONG_SECRET);
   return showsAlone && !isCommon ? [named, alone(value)] : [named];
 }

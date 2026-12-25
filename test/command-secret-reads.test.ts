@@ -184,6 +184,57 @@ describe('a variable that leads to a secret file', () => {
   );
 });
 
+/** What shows that a project whose `.env` is this one line was read. */
+function valuesOf(line: string) {
+  const project = mkdtempSync(join(root, 'line-'));
+  writeFileSync(join(project, '.env'), `${line}\n`);
+  return envValues(project);
+}
+
+describe('one line of an environment file', () => {
+  it.each([
+    ['API_KEY="sk_live_123"', 'API_KEY=sk_live_123'],
+    ['export API_KEY=sk_live_123', 'API_KEY=sk_live_123'],
+    ['API_KEY="correct #horse battery"  # the old one', 'it is correct #horse battery'],
+    ["API_KEY='correct #horse battery'", 'API_KEY=correct #horse battery'],
+    ['PIN_CODE=4711', 'PIN_CODE=4711'],
+    ['OTP=48213', 'OTP=48213'],
+    ['DB_USER_PW_OLD=12345', 'DB_USER_PW_OLD=12345'],
+    ['APIKEY=on', 'APIKEY=on'],
+    ['PGPASSWORD=test', 'PGPASSWORD=test'],
+    ['APP_ID=k3-xx-91', 'APP_ID=k3-xx-91'],
+    [
+      'HOOK=https://hooks.example.com/services/T0AB12/invented0123456789',
+      'HOOK=https://hooks.example.com/services/T0AB12/invented0123456789',
+    ],
+    ['HOOK=https://hooks.example.com/a1b2c3', 'HOOK=https://hooks.example.com/a1b2c3'],
+    ['CACHE=redis://:pw@localhost:6379', 'CACHE=redis://:pw@localhost:6379'],
+    ['FEED=https://example.com/feed?id=ab12', 'FEED=https://example.com/feed?id=ab12'],
+    ['AUTH_URL=https://login.example.com/start', 'AUTH_URL=https://login.example.com/start'],
+  ])('%s counts when %j is printed', (line, output) => {
+    expect(envValueIn(output, valuesOf(line))).toBeDefined();
+  });
+
+  it.each([
+    'AUTHOR=dev',
+    'KEYBOARD=on',
+    'API_URL=https://api.example.com/v1/things',
+    'DATA_DIR=/Users/someone/source/MyWonderfulProject/data',
+    'OUT=./dist/main.js',
+    'LOG_LEVEL=verbose',
+    'TZ=Europe/Berlin',
+    'TIMEOUT=300000',
+    'MAX_AGE=86400000',
+  ])('%s gives nothing away', (line) => {
+    expect(envValueIn(`${line}\n${line.slice(line.indexOf('=') + 1)}`, valuesOf(line))).toBeUndefined();
+  });
+
+  it('an address under a secret name counts with its name only', () => {
+    const line = 'AUTH_URL=https://login.example.com/start';
+    expect(envValueIn('open https://login.example.com/start', valuesOf(line))).toBeUndefined();
+  });
+});
+
 describe('what a command printed', () => {
   const printed = (output: string, project = secret) => envValueIn(output, envValues(project));
 
@@ -196,7 +247,6 @@ describe('what a command printed', () => {
     'it is correct-horse-battery-staple',
     'signed with inv/ent.ed+val:ue/0a== today',
     '#OLD_KEY=xyz',
-    'DATA_DIR=/Users/someone/source/project/data',
     'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo',
     'KEY="abc"',
     'KEY: abc',
@@ -215,6 +265,7 @@ describe('what a command printed', () => {
     '',
     'NODE_ENV=development\nPORT=3000',
     'listening on http://localhost:3000/api/v1/things',
+    'DATA_DIR=/Users/someone/source/project/data',
     'cd /Users/someone/source/project/data',
     '> my-wonderful-project@1.0.0 build',
     'A long title with words in it',
