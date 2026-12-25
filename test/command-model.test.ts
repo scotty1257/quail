@@ -70,6 +70,7 @@ function session(model = 'small', over: Partial<Config> = {}): Session {
 
 /** Runs one turn on what `pins` names, as both front ends do for a custom command, and returns what it told. */
 async function turn(s: Session, text: string, pins: TurnPins = {}): Promise<AgentEvent[]> {
+  if (pins.model) await s.learnWhereModelsRun();
   const { unpin } = pinForTurn(s, pins);
   const events: AgentEvent[] = [];
   const opts = { signal: new AbortController().signal, approve: async () => 'yes' as const };
@@ -267,6 +268,27 @@ describe('a command that names a hosted model once the conversation has read a s
         if (e.type === 'notice') said.push(e.text);
     } catch {} // a stopped request may throw
     expect(said).toContainEqual(expect.stringMatching(/^The explore agent runs on small, not on hosted\/m1: /));
+  });
+
+  it('stays on its own model instead of one in Ollama’s cloud, a subagent too', async () => {
+    const cloud = 'gpt-oss:120b-cloud';
+    const names = { code: 'small', chat: 'small', fast: 'small', heavy: 'small', agent: cloud };
+    const s = tainted('small', { models: { ...DEFAULTS.models, ...names } });
+    const task = { function: { name: 'task', arguments: { task: 'Check', agent: 'explore' } } };
+    ollama.script = [{ tool_calls: [task] }];
+    const said = notices(await turn(s, 'Have it checked', { model: cloud })).map((n) => n.text);
+    expect(said.join()).toContain(`${cloud} runs in Ollama's cloud`);
+    expect(new Set(ollama.requests.map((r) => r.model))).toEqual(new Set(['small']));
+  });
+
+  it('a subagent on a local model Ollama was not asked about yet still runs on it', async () => {
+    const names = { code: 'small', chat: 'small', fast: 'small', heavy: 'small', agent: 'big' };
+    const s = tainted('small', { models: { ...DEFAULTS.models, ...names } });
+    const task = { function: { name: 'task', arguments: { task: 'Check', agent: 'explore' } } };
+    ollama.script = [{ tool_calls: [task] }];
+    const said = notices(await turn(s, 'Have it checked')).map((n) => n.text);
+    expect(said.join()).not.toContain('The explore agent runs on');
+    expect(ollama.requests.map((r) => r.model)).toContain('big');
   });
 
   it('runs on a model of this machine as before', async () => {

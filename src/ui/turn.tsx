@@ -199,6 +199,7 @@ export function useTurn({
     let outChars = 0;
 
     // Per-command overrides (custom commands can pin a model or thinking).
+    if (opts.model) await s.learnWhereModelsRun();
     const { unpin, kept } = pinForTurn(s, opts);
     if (kept) notice(kept, 'warn');
 

@@ -850,6 +850,7 @@ export class SessionHost {
       prepare: async (text, o) => {
         // What can refuse a message here: the message itself (readyMessage), and the UserPromptSubmit hooks.
         const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
+        if (o?.pins?.model) await live.session.learnWhereModelsRun();
         const ready = await readyMessage(readyOn(live.session, o?.pins), draft, messageSender(sender));
         if ('refused' in ready) return ready;
         const hooked = await live.session.promptHook(ready.text);
@@ -1201,6 +1202,7 @@ export class SessionHost {
     const { session } = live;
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
+    if (input.pins?.model) await session.learnWhereModelsRun();
     const { unpin, kept } = pinForTurn(session, input.pins ?? {});
     const shown = label ?? pipedAlone(text) ?? text;
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });

@@ -435,6 +435,7 @@ export function App({
   ) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
+    if (o.pins?.model) await s.learnWhereModelsRun();
     const ready = await readyMessage(readyOn(s, o.pins), draft, TERMINAL);
     if ('refused' in ready) return ready;
     const hooked = await s.promptHook(ready.text);

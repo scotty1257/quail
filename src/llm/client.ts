@@ -13,7 +13,7 @@ import { LlamaServerBackend } from './llamaserver';
 import { noteModelUse } from './modeluse';
 import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
-import { type RemoteModel, remoteModel } from './providers';
+import { noteOllamaModel, type RemoteModel, remoteModel, runsHere } from './providers';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter } from './toolparse';
 
@@ -264,6 +264,7 @@ export interface ModelInfo {
 export async function listModels(host: string): Promise<ModelInfo[]> {
   try {
     const res = await ollamaClient(host).list();
+    for (const m of res.models) noteOllamaModel(m.name, m);
     return res.models.map((m) => ({
       name: m.name,
       size: m.size,
@@ -293,6 +294,7 @@ export async function modelCapabilities(host: string, model: string): Promise<st
   if (remote) return ['completion', 'tools', 'vision'];
   try {
     const res = (await ollamaClient(host).show({ model })) as unknown as { capabilities?: string[] };
+    noteOllamaModel(model, res);
     return res.capabilities ?? [];
   } catch {
     return [];
@@ -303,10 +305,12 @@ export async function modelCapabilities(host: string, model: string): Promise<st
  * Whether `model` can see images, for a tool that would send one (a screenshot). It fails closed where
  * modelCapabilities assumes yes: a llama-server that can't say (LlamaServerBackend.hasVision undefined) counts as no,
  * and so does every hosted provider, whose answer quail can't check and which would get a picture of the user's
- * screen. Only a llama-server with a projector and an Ollama model that lists `vision` get screenshots.
+ * screen. Only a llama-server with a projector and an Ollama model that lists `vision` get screenshots, and only when
+ * they run on this machine: not Ollama's cloud models, nor a server at another address (#545).
  */
 export async function modelSeesImages(host: string, model: string): Promise<boolean> {
-  return (await modelVision(host, model)) === true;
+  // In this order: asking whether it sees is also what tells where an Ollama model runs.
+  return (await modelVision(host, model)) === true && runsHere(host, model);
 }
 
 /** Whether `model` can see images, or undefined when only trying can tell: a hosted model, or a server that can't say. */
