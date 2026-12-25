@@ -48,6 +48,9 @@ const PEM_EDGE = /^-----.*-----["']?$/;
 /** No secret under a name that doesn't say so: a word of a few letters (`UTC`), a version or a plain option. */
 const HARMLESS = /^(?:[a-z]{1,4}|v?\d+(?:\.\d+)+|--[a-z-]+(?:=\d{1,6})?)$/i;
 
+/** A secret by its setting's name counts without that name from this many characters on, whatever it looks like. */
+const LONG_SECRET = 16;
+
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** `text` where it stands by itself: `KEY=abc` is not in `MY_KEY=abcd`. */
@@ -63,12 +66,16 @@ function showing(line: string): Shown[] {
   const value = written.replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '');
   if (name === undefined) return TELLING.test(value) ? [alone(line), alone(value)] : [alone(line)];
   if (!value) return [];
+  const isSecret = SECRET_SETTING.test(name);
   const isHarmless = ORDINARY.test(value) || HARMLESS.test(value);
-  if (isHarmless && !SECRET_SETTING.test(name)) return [];
+  if (isHarmless && !isSecret) return [];
   // Also as other programs write it: `KEY="abc"`, `KEY: abc`, `"KEY": "abc"`.
   const pattern = new RegExp(`(?<!\\w)${escaped(name)}[^\\w\\n]{1,6}${escaped(value)}(?!\\w)`);
   const named = { pattern, words: [...wordsIn(name), ...wordsIn(value)] };
-  return TELLING.test(value) ? [named, alone(value)] : [named];
+  // `AUTH_URL=http://localhost:3000`, or a certificate's first line: a secret's name, but any build may print the value.
+  const isCommon = isHarmless || PEM_EDGE.test(value);
+  const showsAlone = TELLING.test(value) || (isSecret && value.length >= LONG_SECRET);
+  return showsAlone && !isCommon ? [named, alone(value)] : [named];
 }
 
 const linesOf = (path: string) => (smallFileText(path) ?? '').split('\n').map((line) => line.trim());
@@ -84,8 +91,8 @@ function entries(folder: string): Dirent[] {
 
 /**
  * What would show that a command read one of the environment files in `project` (`.env`, `packages/api/.env.local`).
- * Hidden folders and node_modules are left out, and so is a line that an example file beside it has too. A caller whose
- * command may change or delete the file takes this before the command runs as well as after.
+ * Hidden folders and node_modules are left out, and so is a line that an example file beside it has too. A command may
+ * delete or change the file it reads, so callers take this before it runs as well as after.
  */
 export function envValues(project: string): EnvValues {
   return oncePerLook(`envValues ${project}`, () => {

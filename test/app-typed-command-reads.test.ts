@@ -1,0 +1,39 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { FakeOllama } from './fake-ollama';
+import { fullscreenApp, until } from './fullscreen-app';
+import { realTempDir, tempDir } from './helpers';
+
+// What a command typed after `!` in the terminal app read counts for the conversation, also when the command removed the
+// file (#550). The project is a temp folder and its secret is made up.
+const fake = new FakeOllama();
+beforeAll(async () => {
+  await fake.start();
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await fake.close();
+});
+beforeEach(() => {
+  fake.reset();
+  const dir = tempDir('typed-command');
+  vi.stubEnv('QUAIL_CONFIG_DIR', dir);
+  vi.stubEnv('QUAIL_DATA_DIR', dir);
+  vi.stubEnv('QUAIL_DB', `${dir}/t.db`);
+});
+
+it('counts an environment file that the command printed and then moved away', { timeout: 30_000 }, async () => {
+  const project = realTempDir('typed-command-project');
+  writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
+  const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
+  try {
+    a.session.cwd = project;
+    await a.press('!f=$(echo .env); cat $f; mv $f b.txt\r');
+    await until(() => a.has('added to context'), 'the command to run');
+    expect(existsSync(join(project, '.env'))).toBe(false);
+    expect(a.session.egress.taint).toMatch(/reads \.env \(an environment file\)/);
+  } finally {
+    a.stop();
+  }
+});

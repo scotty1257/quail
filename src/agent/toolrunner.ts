@@ -17,7 +17,7 @@ import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
-import { callTaint, type EgressGuard, egressReason, outputTaint, printedTaint, valuesBefore } from './egress';
+import { callTaint, type EgressGuard, egressReason, envBefore, outputTaint, printedTaint } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
@@ -357,7 +357,7 @@ export class ToolRunner {
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),
       };
-      const values = this.host.egress.taint ? undefined : valuesBefore(name, this.host.cwd, tool);
+      const before = this.host.egress.taint ? undefined : envBefore(name, this.host.cwd, tool);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
         refused ??
@@ -382,7 +382,7 @@ export class ToolRunner {
       const output = result.fullOutput ?? result.output;
       if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));
       // A command that failed has printed too (`cat "$f"; false`).
-      if (!this.host.egress.taint) this.host.egress.note(printedTaint(name, output, this.host.cwd, tool, values));
+      if (!this.host.egress.taint) this.host.egress.note(printedTaint(name, output, this.host.cwd, tool, before));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
       if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(

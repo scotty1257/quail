@@ -340,23 +340,23 @@ export function outputTaint(
 /** The tool that shows what a background command printed. */
 const JOBS_TOOL = 'jobs';
 
-/** Whether a call of this tool shows what a command printed: one that runs commands, or the list of background ones. */
-const showsPrinted = (name: string, tool: Pick<ToolDef, 'traits'> | undefined) =>
-  !!traitsOf(tool).runsCommand || name === JOBS_TOOL;
+/** Whether a call's output is what a command printed: a tool that runs commands, or the output of background ones. */
+const showsCommandOutput = (name: string, tool: Pick<ToolDef, 'traits'> | undefined) =>
+  traitsOf(tool).runsCommand || name === JOBS_TOOL;
 
-/** What printedTaint looks for, taken before the call runs, since the command may delete or rename the file. */
-export function valuesBefore(
+/** What the project's environment files hold before a call runs, for printedTaint; undefined for a call it leaves out. */
+export function envBefore(
   name: string,
   cwd: string,
   tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
 ): EnvValues | undefined {
-  return showsPrinted(name, tool) ? envValues(cwd) : undefined;
+  return showsCommandOutput(name, tool) ? envValues(cwd) : undefined;
 }
 
 /**
  * The environment file that what a command printed shows (envValueIn), however the command named it, as callTaint's
- * phrase. For a tool that runs commands and for the output of background ones; undefined for any other. `before` is
- * what valuesBefore gave.
+ * phrase. The files are looked at as they are now and as they were `before` the command, which may have removed one
+ * (`cat "$f"; rm "$f"`). Undefined for a call that runs no command.
  */
 export function printedTaint(
   name: string,
@@ -365,7 +365,7 @@ export function printedTaint(
   tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
   before?: EnvValues,
 ): string | undefined {
-  if (!showsPrinted(name, tool)) return;
+  if (!showsCommandOutput(name, tool)) return;
   return (before && envValueIn(output, before)) ?? envValueIn(output, envValues(cwd));
 }
 
