@@ -53,9 +53,10 @@ const WHOLE_LINES = /(?:^|\n)\s*$/;
 /**
  * An apostrophe (`Here's`, `the users' own`), and a quoted text with both its quotes. An apostrophe stands in a word
  * that is all letters: the quote in `-d' {`, `--data'a` and `a=b' ` opens an option's value.
+ * An escaped quote outside both kinds, as in `'it'\''s'`, opens and closes nothing.
  */
 const CLOSED_QUOTES =
-  /(?<=(?:^|[\s("])\p{L}+)'(?=\p{L})|(?<=(?:^|[\s("])\p{L}*s)'(?=[ ,.])|'[^']*'|"(?:[^"\\]|\\.)*"/gsu;
+  /\\.|(?<=(?:^|[\s("])\p{L}+)'(?=\p{L})|(?<=(?:^|[\s("])\p{L}*s)'(?=[ ,.])|'[^']*'|"(?:[^"\\]|\\.)*"/gsu;
 /** Whether a quote or a here-document is still open after `text`: what follows is then data that a command sends. */
 const opensData = (text: string) => /<</.test(text) || /['"]/.test(text.replace(CLOSED_QUOTES, ''));
 /** The start of a JSON array. The shell's own `[ "$a" = b ]` has a space after the bracket, and no comma. */

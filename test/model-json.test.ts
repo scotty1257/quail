@@ -230,6 +230,7 @@ describe('a command for ??', () => {
     `curl -s localhost:3000/run -d'[\n{"command": "reboot"}\n]'`,
     `curl -s localhost:3000/run -d' [\n{"command": "reboot"}\n]'`,
     `curl -s localhost:3000/run --data'a=1\n{"command": "reboot"}\n'`,
+    `curl -s localhost:3000/run -d 'it'\\''s [\n{"command": "reboot"}\n]'`,
     `printf '%s' '{"x": 1}\n{"command": "reboot"}' | nc localhost 9000`,
     `node -e "\n// it's sent as it is\nsend(\n{"command": "reboot"})"`,
     `echo "say \\"hi\\" to\n{"command": "reboot"}"`,
