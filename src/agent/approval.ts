@@ -1,11 +1,11 @@
 import { canSandbox, sandboxRootProblem } from '../sandbox';
-import { decide, type Rules } from '../settings';
+import { decide, denyRuleFor, type Rules } from '../settings';
 import { type Risk, type ToolContext, type ToolDef, traitsOf } from '../tools/registry';
 import { displayPath } from '../tools/sensitive';
 import { egressReason, sendsOnlyThroughCode, sendsOut } from './egress';
 
-/** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule. */
-export type Approval = { ask: boolean; reason?: string; deny?: string };
+/** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule (`denyRule`, as written). */
+export type Approval = { ask: boolean; reason?: string; deny?: string; denyRule?: string };
 
 /**
  * Why a recovered call asks. Text can carry a call quoted from a file or page the model read, so allow rules and auto
@@ -65,6 +65,7 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
         target === undefined
           ? 'a deny rule in your permissions'
           : `a deny rule in your permissions, which covers ${displayPath(s.cwd, target)}, the file it reads`,
+      denyRule: denyRuleFor(s.rules, t.name, judged, s.cwd),
     };
   if (s.recovered && asksAsText(t, risk)) return { ask: true, reason: RECOVERED_REASON };
   const reason = t.alwaysAsk?.(args as never, s.ctx);

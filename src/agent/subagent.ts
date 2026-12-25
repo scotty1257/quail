@@ -1,5 +1,6 @@
 import { shortModel } from '../custom/agents';
 import { readShownImages } from '../interaction/images';
+import { UNUSABLE_EDIT } from '../interaction/refusals';
 import { replyShown } from '../interaction/strip';
 import { type ShownImage, type ToolResult, traitsOf, truncate } from '../tools/registry';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
@@ -20,6 +21,8 @@ export async function runSubagent(
     parentModel: string;
     signal: AbortSignal;
     progress: (t: string) => void;
+    /** Tells the owner something in the parent's conversation. */
+    notice: (t: string) => void;
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
     /** A person answers `approve` (see TurnOptions.interactive). */
     interactive?: boolean;
@@ -35,11 +38,16 @@ export async function runSubagent(
   const who = child.model !== o.parentModel ? `${name} (${shortModel(child.model)})` : name;
   o.progress(`${who} agent starting…`);
   const input = child.brief ? `${child.brief}\n\nTask: ${o.task}` : o.task;
+  // The notice after such a call says why nothing ran of what the owner had just changed. They answered in the parent's
+  // conversation, so it is said there; the child's other notices are its own business.
+  let editRefused = false;
   for await (const ev of child.run(input, {
     signal,
     interactive: o.interactive,
     approve: (r) => o.approve({ ...r, agent: name }),
   })) {
+    if (ev.type === 'notice' && editRefused) o.notice(`${name} agent: ${ev.text}`);
+    editRefused = ev.type === 'tool_end' && ev.result.summary === UNUSABLE_EDIT;
     if (ev.type === 'tool_start') o.progress(`${who} · ${ev.name} ${ev.label}`.slice(0, 160));
     if (ev.type === 'tool_end') {
       calls++;

@@ -295,6 +295,10 @@ describe('a reopened call that quail refused', () => {
       'run_command',
       unusableEditResult('run_command', { command: 'a\nb', x: 1 }, 'run_command has no argument named x'),
     ],
+    [
+      'run_command',
+      unusableEditResult('run_command', { command: 'rm a' }, 'a PreToolUse hook blocked it: no\nrm', true),
+    ],
     ['run_command', INTERRUPTED_BEFORE_RUN],
   ];
 

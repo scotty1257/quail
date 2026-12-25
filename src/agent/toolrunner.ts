@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { ToolCall } from 'ollama';
 import type { Config, HookEvent, Mode } from '../config';
 import { keptCard } from '../interaction/card';
@@ -33,6 +34,7 @@ import {
   CallAnswer,
   CUT_COMMAND,
   declinedResult,
+  deniedEdit,
   editedCall,
   editedNote,
   HOOK_FEEDBACK,
@@ -115,6 +117,7 @@ export interface ToolRunnerHost {
     task: string,
     signal: AbortSignal,
     progress: (t: string) => void,
+    notice: (t: string) => void,
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
     interactive?: boolean,
   ): Promise<ToolResult>;
@@ -125,6 +128,14 @@ export interface ToolRunnerHost {
   ): AsyncGenerator<AgentEvent, { outcome: 'approved' | 'rejected' | 'feedback'; feedback?: string }>;
   /** Save an "always allow" rule for this project, and apply it to this session right away. */
   allowForProject(rule: string): void;
+}
+
+/** A call as quail's own rules see it (ToolRunner.judge). */
+interface Judged {
+  risk: Risk;
+  /** What tainted the conversation, when the call could send it out. */
+  taint: string | undefined;
+  need: Approval;
 }
 
 export class ToolRunner {
@@ -228,29 +239,18 @@ export class ToolRunner {
     }
     if (name === ASK_USER) return yield* this.askUserCall(tool, args, answer, state, opts);
 
-    // One look at the disk for all three: they compare the same paths with the same secret locations.
-    const { risk, taint, usual } = inOneLook(() => {
-      const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
-      const taint = this.host.policy.callEgress(tool, args);
-      return {
-        risk,
-        taint,
-        usual: this.host.approval(tool, args, risk, taint, isText || state.sentBack !== undefined),
-      };
-    });
+    const judged = this.judge(tool, args, isText || state.sentBack !== undefined, opts.signal);
+    let { risk, taint } = judged;
     answer.risk = risk;
     const label = answer.label;
-    if (
-      this.host.planMode &&
-      (!this.host.visibleTools().some((t) => t.name === name) || risk === 'write' || risk === 'exec')
-    ) {
+    if (this.planModeStops(name, risk)) {
       yield block(
         `Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`,
         'plan mode: read-only',
       );
       return;
     }
-    let need = usual;
+    let need = judged.need;
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
     // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
     if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
@@ -300,11 +300,15 @@ export class ToolRunner {
         return;
       }
       if (asked.edit) {
-        const edited = editedCall(tool, args, asked.edit);
+        const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
+        if (opts.signal.aborted) {
+          yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+          return 'stop';
+        }
         if ('problem' in edited) {
           // Nothing they allowed can run, so what the model makes of it asks again.
           state.answered(false);
-          yield refuse(unusableEditResult(name, asked.edit, edited.problem), UNUSABLE_EDIT);
+          yield refuse(unusableEditResult(name, asked.edit, edited.problem, edited.stopped), UNUSABLE_EDIT);
           yield {
             type: 'notice',
             text: `Nothing was run: the ${name} call can't run as you changed it (${edited.problem}). The model was told, and goes on with the task.`,
@@ -312,6 +316,9 @@ export class ToolRunner {
           return;
         }
         args = edited.args;
+        // Unset when the change changed nothing.
+        if (edited.judged) ({ risk, taint } = edited.judged);
+        answer.risk = risk;
         answer.label = tool.label?.(args as never) ?? answer.label;
         editNote = editedNote(asked.edit);
       }
@@ -347,13 +354,21 @@ export class ToolRunner {
         sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),
-        spawnAgent: (agent, task, signal, progress) =>
-          this.host.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
       };
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
         refused ??
-        (yield* runWithProgress((progress) => tool.run(args as never, { ...ctx, progress }), answer.id, opts.signal));
+        (yield* runWithProgress(
+          (progress, notice) =>
+            tool.run(args as never, {
+              ...ctx,
+              progress,
+              spawnAgent: (agent, task, signal, report) =>
+                this.host.runAgent(agent, task, signal, report, notice, opts.approve, opts.interactive),
+            }),
+          answer.id,
+          opts.signal,
+        ));
       if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
         const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
         result = r.result;
@@ -514,6 +529,49 @@ export class ToolRunner {
     });
     if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
     else state.stepFailed = true;
+  }
+
+  /**
+   * What a call can do, what it could send out, and whether it runs, asks or is denied. One look at the disk for all
+   * three: they compare the same paths with the same secret locations.
+   */
+  private judge(tool: ToolDef, args: Record<string, unknown>, recovered: boolean, signal: AbortSignal): Judged {
+    return inOneLook(() => {
+      const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(signal)) : tool.risk;
+      const taint = this.host.policy.callEgress(tool, args);
+      return { risk, taint, need: this.host.approval(tool, args, risk, taint, recovered) };
+    });
+  }
+
+  /** Plan mode only reads: whether it keeps a call of this risk from running. */
+  private planModeStops(name: string, risk: Risk): boolean {
+    if (!this.host.planMode) return false;
+    return !this.host.visibleTools().some((t) => t.name === name) || risk === 'write' || risk === 'exec';
+  }
+
+  /**
+   * The call as the owner changed it, or why that one can't run. Plan mode, the deny rules and the PreToolUse hooks
+   * have judged only the call the model made, so they judge the changed one too (`stopped` when one of them says no).
+   * It never asks: the owner wrote it. A change that changes nothing has been judged already, and its hooks have run.
+   */
+  private async *judgeEdit(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    edit: Record<string, unknown>,
+    opts: CallOptions,
+  ): AsyncGenerator<
+    AgentEvent,
+    { args: Record<string, unknown>; judged?: Judged } | { problem: string; stopped?: boolean }
+  > {
+    const edited = editedCall(tool, args, edit);
+    if ('problem' in edited || isDeepStrictEqual(edited.args, args)) return edited;
+    const judged = this.judge(tool, edited.args, false, opts.signal);
+    if (this.planModeStops(tool.name, judged.risk)) return { problem: 'plan mode is read-only', stopped: true };
+    if (judged.need.deny) return { problem: deniedEdit(judged.need), stopped: true };
+    const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: tool.name, args: edited.args });
+    for (const text of pre?.warnings ?? []) yield { type: 'notice', text };
+    if (pre?.block) return { problem: `a PreToolUse hook blocked it: ${pre.block}`, stopped: true };
+    return { args: edited.args, judged };
   }
 
   /** The user said to run commands like this one outside the sandbox this session (see `unsandboxed`). */

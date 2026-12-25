@@ -24,6 +24,7 @@ const run = (c: Session) =>
     parentModel: 'm',
     signal: new AbortController().signal,
     progress: () => {},
+    notice: () => {},
     approve: async () => 'deny' as never,
   });
 

@@ -955,6 +955,16 @@ export function decide(rules: Rules, tool: string, args: Record<string, unknown>
   return undefined;
 }
 
+/** The first deny rule that covers a call, as it is written in the settings; undefined when none does. */
+export function denyRuleFor(
+  rules: Rules,
+  tool: string,
+  args: Record<string, unknown>,
+  cwd: string,
+): string | undefined {
+  return rules.deny.find((rule) => decide({ allow: [], ask: [], deny: [rule] }, tool, args, cwd) === 'deny');
+}
+
 /**
  * Whether deny or ask rules keep a file out of a search: grep and list_dir leave such files out of what they show
  * (read_file on one then asks or is refused), so searching a folder above them can't read past the rules.

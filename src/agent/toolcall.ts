@@ -15,6 +15,7 @@ import {
   truncate,
   unreadableArguments,
 } from '../tools/registry';
+import type { Approval } from './approval';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { firstIssue } from './refused';
@@ -70,18 +71,30 @@ export function editedCall(
   return lost === undefined ? { args: edited.args } : { problem: `${tool.name} has no argument named ${lost}` };
 }
 
+/** Why the owner's change to a call can't run when a deny rule covers what they made of it. */
+export const deniedEdit = (need: Approval): string =>
+  `it is not allowed by ${need.deny}${need.denyRule ? `: ${need.denyRule}` : ''}`;
+
 /** How much of a change that can't be used the model is shown: enough to see what the owner meant. */
 const CHANGE_SHOWN = 1500;
 
 /**
  * What the model is told when the owner changed a call and it can't run that way (editedCall). Unlike a no it says to go
- * on, with the change in it, so the model can make the call they meant.
+ * on, with the change in it, so the model can make the call they meant. When a rule or a hook `stopped` the changed call,
+ * the model isn't asked to make that one again.
  */
-export function unusableEditResult(name: string, edit: Record<string, unknown>, problem: string): string {
+export function unusableEditResult(
+  name: string,
+  edit: Record<string, unknown>,
+  problem: string,
+  stopped = false,
+): string {
   return [
     `The user changed this ${name} call before allowing it, but it can't run as changed (${problem}). Nothing was run, not your call either.`,
     `Their change: ${truncate(JSON.stringify(edit), CHANGE_SHOWN)}`,
-    'This is not a no: make the call again the way they meant it, or ask them.',
+    stopped
+      ? "This is not a no: go on with the task without what isn't allowed, or ask them."
+      : 'This is not a no: make the call again the way they meant it, or ask them.',
   ].join('\n');
 }
 
@@ -369,21 +382,25 @@ export class CallAnswer {
 }
 
 /**
- * Run a tool, turning what it reports through `progress` into tool_progress events while it runs. A tool that throws
- * becomes an error result, unless the turn was cancelled, in which case the error is rethrown.
+ * Run a tool, turning what it reports through `progress` into tool_progress events while it runs, and what it says
+ * through `notice` into notices. A tool that throws becomes an error result, unless the turn was cancelled, in which case the error is rethrown.
  */
 export async function* runWithProgress(
-  start: (progress: (text: string) => void) => Promise<ToolResult | string>,
+  start: (progress: (text: string) => void, notice: (text: string) => void) => Promise<ToolResult | string>,
   id: string,
   signal: AbortSignal,
 ): AsyncGenerator<AgentEvent, ToolResult> {
-  const queue: string[] = [];
+  const queue: AgentEvent[] = [];
   let wake: (() => void) | undefined;
   let settled: { r?: ToolResult | string; e?: unknown } | undefined;
-  start((t) => {
-    queue.push(t);
+  const say = (event: AgentEvent) => {
+    queue.push(event);
     wake?.();
-  }).then(
+  };
+  start(
+    (text) => say({ type: 'tool_progress', id, text }),
+    (text) => say({ type: 'notice', text }),
+  ).then(
     (r) => {
       settled = { r };
       wake?.();
@@ -399,7 +416,7 @@ export async function* runWithProgress(
       if (settled || queue.length) res();
     });
     wake = undefined;
-    while (queue.length) yield { type: 'tool_progress', id, text: queue.shift()! };
+    while (queue.length) yield queue.shift()!;
   }
   const done = settled as { r?: ToolResult | string; e?: unknown };
   if ('e' in done) {

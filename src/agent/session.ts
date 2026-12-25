@@ -1497,12 +1497,13 @@ export class Session {
     task: string,
     signal: AbortSignal,
     progress: (t: string) => void,
+    notice: (t: string) => void,
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
     interactive?: boolean,
   ): Promise<ToolResult> {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
-    return runSubagent(child, { name, task, parentModel: this.model, signal, progress, approve, interactive });
+    return runSubagent(child, { name, task, parentModel: this.model, signal, progress, notice, approve, interactive });
   }
 
   /** A subagent's result as {conclusion, evidence, files}, requested as one more (cached) turn of its conversation. */
@@ -2411,15 +2412,16 @@ export class Session {
     if (!verify && this.mode === 'code' && this.turn.edited && !this.ephemeral) {
       verify = autoVerify(this.cwd, this.settings.checks.auto ?? 'build');
       detected = !!verify;
-      const allowed =
-        detected &&
-        (await this.autoChecks.allow(verify, {
+      if (detected) {
+        const { run, notice } = await this.autoChecks.allow(verify, {
           cwd: this.cwd,
           approval: (args) => this.needsApproval(runCommandTool, args, 'exec'),
           approve: opts.approve,
           allowForProject: (rule) => this.allowForProject(rule),
-        }));
-      if (detected && !allowed) verify = '';
+        });
+        if (notice) yield { type: 'notice', text: notice };
+        verify = run ?? '';
+      }
     }
     if (!verify || !this.turn.edited || state.verifyRounds >= this.settings.checks.maxRounds) return 'passed';
     this.turn.edited = false;
