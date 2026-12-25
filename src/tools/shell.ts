@@ -11,7 +11,7 @@ import {
 import { countOf } from '../util/count';
 import { shownOutput, tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
-import { type EnvValues, envValues } from './envvalues';
+import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
@@ -103,10 +103,18 @@ const isRunning = (j: Job): boolean => j.exitCode === undefined || !!j.group?.al
 /** The jobs still running, in `cwd` or everywhere (see listJobs). */
 export const runningJobs = (cwd?: string) => listJobs(cwd).filter(isRunning);
 
-/** Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off. */
-export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: Offline): Job {
+/**
+ * Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off, and `envAtStart` is
+ * what the project's environment files hold now.
+ */
+export function startJob(
+  command: string,
+  cwd: string,
+  sandboxed: boolean,
+  offline?: Offline,
+  envAtStart?: EnvValues,
+): Job {
   const cutOff = sandboxed ? offline : undefined;
-  const envAtStart = envValues(cwd);
   const run = spawnSandboxed(command, { cwd, sandbox: sandboxed, offline: cutOff, env: COMMAND_ENV });
   const { child, group } = run;
   const job: Job = {
@@ -309,7 +317,7 @@ export const runCommandTool = defineTool({
     const rootProblem = sandboxed ? sandboxRootProblem(ctx.cwd) : undefined;
     if (rootProblem) return { output: rootProblem, isError: true, summary: 'not run: not a project folder' };
     if (background) {
-      const job = startJob(command, ctx.cwd, sandboxed, ctx.offline);
+      const job = startJob(command, ctx.cwd, sandboxed, ctx.offline, ctx.envAtStart);
       // Give it a moment so the model sees startup errors or the "listening on" line.
       const until = Date.now() + 3000;
       while (

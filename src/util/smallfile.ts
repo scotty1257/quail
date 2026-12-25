@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { type FileHandle, open } from 'node:fs/promises';
 
 /** What reading a small text file found: its text, or why it wasn't read (with its size, so a change shows). */
 export type SmallFile = { text: string } | { problem: string; size: number };
@@ -47,6 +48,28 @@ const MAX_PROJECT_FILE = 1024 * 1024;
 export function smallFileText(path: string, max = MAX_PROJECT_FILE): string | undefined {
   const found = readSmallFile(path, max);
   return found && 'text' in found ? found.text : undefined;
+}
+
+/** smallFileText without blocking, for a file on a disk that may not answer. */
+export async function readSmallText(path: string, max = MAX_PROJECT_FILE): Promise<string | undefined> {
+  let file: FileHandle | undefined;
+  try {
+    file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = await file.stat();
+    if (!st.isFile() || st.size > max) return;
+    const buf = Buffer.alloc(max + 1);
+    let got = 0;
+    while (got < buf.length) {
+      const { bytesRead } = await file.read(buf, got, buf.length - got, null);
+      if (bytesRead === 0) break;
+      got += bytesRead;
+    }
+    return got > max ? undefined : buf.toString('utf8', 0, got);
+  } catch {
+    return;
+  } finally {
+    await file?.close();
+  }
 }
 
 /** Up to `limit` bytes from the start of `fd`, stopping early at end of file. */

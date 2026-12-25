@@ -1,6 +1,7 @@
 import { Box, type DOMElement, Text, useBoxMetrics, useStdout } from 'ink';
 import type { Links } from 'marked';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { lookBefore, printedTaint } from '../agent/egress';
 import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
@@ -10,7 +11,6 @@ import { INTERRUPTED } from '../interaction/strip';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
-import { envValueIn, envValues } from '../tools/envvalues';
 import { planWindow } from '../tools/plan';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
 import { countOf } from '../util/count';
@@ -441,7 +441,8 @@ export function useTurn({
       setRunningTool((t) => (t ? { ...t, detail: truncateEnd(line, 200) } : t));
     };
     try {
-      const before = s.egress.taint ? undefined : envValues(s.cwd);
+      const before = s.egress.taint ? undefined : await lookBefore('run_command', { command: cmd }, { cwd: s.cwd });
+      if (ac.signal.aborted) return notice('Nothing was run: you stopped the command before it started.');
       const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal, onOutput });
       const out = shownOutput(`${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`);
       const lines = out ? out.split('\n').length : 0;
@@ -458,8 +459,7 @@ export function useTurn({
           display: out ? out.split('\n').slice(-12).join('\n') : undefined,
         },
       });
-      // The command may have removed the file it read; userTaint looks only at what is there afterwards.
-      if (before) s.egress.note(envValueIn(out, before));
+      if (before) s.egress.note(await printedTaint('run_command', out, s.cwd, undefined, before));
       s.conversation.apply({ kind: 'append', messages: shellRunMessages(cmd, out, r.code) });
       s.save();
     } finally {

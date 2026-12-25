@@ -345,18 +345,23 @@ const JOBS_TOOL = 'jobs';
 const showsCommandOutput = (name: string, tool: Pick<ToolDef, 'traits'> | undefined) =>
   traitsOf(tool).runsCommand || name === JOBS_TOOL;
 
+/** What is known before a command runs, for printedTaint. */
+export interface BeforeRun {
+  /** What the project's environment files hold now, and for background commands also as each one started. */
+  values: EnvValues[];
+  /** What the command's own words read (callTaint), when the look at the files wasn't finished. */
+  words?: string;
+}
+
 /**
- * What the project's environment files hold before a call runs, for printedTaint, and for the output of background
- * commands also what they held as each one started. None for a call that printedTaint leaves out.
+ * Looks at the project's environment files before a call runs; nothing for a call that printedTaint leaves out. When
+ * the look runs out of time, the words of the command are judged now: what they name may be gone after the run.
  */
-export function envBefore(
-  name: string,
-  cwd: string,
-  tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
-): EnvValues[] {
-  if (!showsCommandOutput(name, tool)) return [];
-  const started = name === JOBS_TOOL ? listJobs(cwd).flatMap((job) => job.envAtStart ?? []) : [];
-  return [envValues(cwd), ...started];
+export async function lookBefore(name: string, args: Record<string, unknown>, c: TaintContext): Promise<BeforeRun> {
+  if (!showsCommandOutput(name, c.tool ?? builtinTool(name))) return { values: [] };
+  const { values, isComplete } = await envValues(c.cwd);
+  const started = name === JOBS_TOOL ? listJobs(c.cwd).flatMap((job) => job.envAtStart ?? []) : [];
+  return { values: [values, ...started], words: isComplete ? undefined : callTaint(name, args, c) };
 }
 
 /**
@@ -364,22 +369,23 @@ export function envBefore(
  * phrase. The files are looked at as they are now and as they were `before` the command, which may have removed one
  * (`cat "$f"; rm "$f"`). Undefined for a call that runs no command.
  */
-export function printedTaint(
+export async function printedTaint(
   name: string,
   output: string,
   cwd: string,
   tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
-  before: EnvValues[] = [],
-): string | undefined {
+  before: BeforeRun = { values: [] },
+): Promise<string | undefined> {
   if (!showsCommandOutput(name, tool)) return;
-  return [...before, envValues(cwd)].map((values) => envValueIn(output, values)).find(Boolean);
+  const known = before.words ?? before.values.map((values) => envValueIn(output, values)).find(Boolean);
+  return known ?? envValueIn(output, (await envValues(cwd)).values);
 }
 
 /**
  * What a user message brought in: files and folders attached with `@` (the `<attached_files>` block expandMentions
  * writes), images (the `[image: <path>]` markers extractImages and attachImageMentions leave) and a command run with
- * `!` (shellContext). The user chose them, but a secret in the context is just as easy
- * to send out afterwards.
+ * `!` (shellContext), by its words: what it printed was judged as it ran (printedTaint). The user chose them, but a
+ * secret in the context is just as easy to send out afterwards.
  */
 export function userTaint(content: string, cwd: string): string | undefined {
   const shell = content.match(/<user_shell command=("(?:[^"\\]|\\.)*")/);
@@ -389,8 +395,7 @@ export function userTaint(content: string, cwd: string): string | undefined {
       command = JSON.parse(shell[1]);
     } catch {}
     const read = command === undefined ? 'ran a command quail could not read' : commandReadTaint(command, cwd);
-    const printed = read ?? envValueIn(content.slice(shell[0].length), envValues(cwd));
-    if (printed) return printed;
+    if (read) return read;
   }
   for (const m of content.matchAll(/\[image: ([^\]\n]+)\]/g)) {
     const read = readTaintReason(resolvePath(cwd, m[1]), cwd);

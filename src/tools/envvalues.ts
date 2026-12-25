@@ -3,11 +3,12 @@
  * than quail can read off it (`cat ".$f"`, `ls -a | xargs cat`, `cat "$(basename "$1" .txt)"`), so what those read is
  * judged by what came out (#546, #550).
  */
-import { type Dirent, readdirSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
-import { oncePerLook, within } from '../pathutil';
-import { smallFileText } from '../util/smallfile';
+import { within } from '../pathutil';
+import { readSmallText } from '../util/smallfile';
 import { isEnvExample, isEnvFile } from './sensitive';
 
 /** A text that shows that an environment file was read, and the words in it, by which most are ruled out at once. */
@@ -21,13 +22,23 @@ interface Shown {
 /** What shows that an environment file was read, by the file's path in the project. */
 export type EnvValues = Map<string, Shown[]>;
 
+/** What one look at a project found. */
+export interface EnvLook {
+  values: EnvValues;
+  /** Every folder and file it went to has answered; without this, there may be environment files it doesn't know. */
+  isComplete: boolean;
+}
+
 const wordsIn = (text: string): string[] => text.match(/\w+/g) ?? [];
 
 /** The most folders of a project looked in for environment files, the nearest first. */
 const MAX_FOLDERS = 200;
 
-/** How long the search goes on to further folders, in ms: the command waits for it, and a disk can be slow. */
-const MAX_SEARCH_MS = 500;
+/** How long a look takes at most, in ms: the command waits for it, and a disk can be slow. */
+const MAX_LOOK_MS = 500;
+
+/** The most reads left waiting for an answer: each holds one of the four threads that all file work shares. */
+const MAX_UNANSWERED = 2;
 
 /** `NAME=value`, also with `export` before it or commented out; what doesn't match is a comment or part of a long value. */
 const SETTING = /^(?:#\s*)?(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*)$/;
@@ -84,11 +95,20 @@ const isOrdinary = (value: string): boolean =>
 /** The shortest line looked for: a shorter one is in too much other text. */
 const MIN_LINE = 6;
 
+/** Characters in a row that aren't part of an address, a path or a list. */
+const LONG_RUN = /[^\s/:.,]{16,}/g;
+
+/** What is before the `@` of an address: `postgres://me:word@host`. */
+const LOGIN = /:\/\/([^/\s]*)@/g;
+
 /**
- * A value that shows by itself that the file was read, without its name: 16 characters in a row with a digit or a
- * capital among them, so no path, address or name (`my-wonderful-project`), or an address with a password in it.
+ * Whether a value shows by itself that the file was read, without its name: 16 characters in a row with a digit or a
+ * capital among them, so no path, address or name (`my-wonderful-project`), or an address with a password in it. In two
+ * steps, since one pattern for it takes minutes for a line of a megabyte.
  */
-const TELLING = /(?=[^\s/:.,]*[\dA-Z])[^\s/:.,]{16}|:\/\/[^/\s]*:[^/\s]*@/;
+const isTelling = (value: string): boolean =>
+  [...value.matchAll(LONG_RUN)].some(([run]) => /[\dA-Z]/.test(run)) ||
+  [...value.matchAll(LOGIN)].some(([, login]) => login.includes(':'));
 
 /** The first and last line of a key or certificate, which every other one has too. */
 const PEM_EDGE = /^-----.*-----["']?$/;
@@ -134,56 +154,79 @@ function showing(line: string): Shown[] {
       .replace(/\s#.*$/, '')
       .trimEnd()
       .replace(/^["']|["']$/g, '');
-  if (name === undefined) return TELLING.test(value) ? [alone(line), alone(value)] : [alone(line)];
+  if (name === undefined) return isTelling(value) ? [alone(line), alone(value)] : [alone(line)];
   if (!value) return [];
   const isSecret = SECRET_SETTING.test(name);
   if (isOrdinary(value) && !isSecret) return [];
   const named = { text: value, name, words: [...wordsIn(name), ...wordsIn(value)] };
   // `AUTH_URL=http://localhost:3000`, or a certificate's first line: a secret's name, but any build may print the value.
   const isCommon = isOrdinary(value) || PEM_EDGE.test(value);
-  const showsAlone = TELLING.test(value) || (isSecret && !ABOUT_A_SECRET.test(name) && value.length >= LONG_SECRET);
+  const showsAlone = isTelling(value) || (isSecret && !ABOUT_A_SECRET.test(name) && value.length >= LONG_SECRET);
   return showsAlone && !isCommon ? [named, alone(value)] : [named];
 }
 
-const linesOf = (path: string) => (smallFileText(path) ?? '').split('\n').map((line) => line.trim());
+/** Folders and files that didn't answer in time and still haven't: none is asked again until it does. */
+const unanswered = new Set<string>();
 
-/** What is in a folder; nothing when it can't be opened. */
-function entries(folder: string): Dirent[] {
+/** What `read` gives for `path`, or undefined when that takes longer than `ms` or an earlier read of it still waits. */
+async function answerIn<T>(ms: number, path: string, read: () => Promise<T>): Promise<T | undefined> {
+  if (ms <= 0 || unanswered.has(path) || unanswered.size >= MAX_UNANSWERED) return;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      unanswered.add(path);
+      resolve(undefined);
+    }, ms);
+  });
   try {
-    return readdirSync(folder, { withFileTypes: true });
-  } catch {
-    return [];
+    return await Promise.race([read().finally(() => unanswered.delete(path)), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
+
+/** What is in a folder; nothing when it can't be opened. */
+const entries = (folder: string): Promise<Dirent[]> => readdir(folder, { withFileTypes: true }).catch(() => []);
+
+const linesOf = async (path: string) => ((await readSmallText(path)) ?? '').split('\n').map((line) => line.trim());
 
 /**
  * What would show that a command read one of the environment files in `project` (`.env`, `packages/api/.env.local`).
  * Hidden folders and node_modules are left out, and so is a line that an example file beside it has too. In the home
  * folder only its own files are read: macOS asks the user before a program opens Documents or Photos. A command may
  * delete or change the file it reads, so callers take this before it runs as well as after.
+ *
+ * It reads one thing at a time without blocking, and leaves what doesn't answer in time, such as a network drive that
+ * is gone: the look then isn't complete, and a caller goes by what the command's words say as well.
  */
-export function envValues(project: string): EnvValues {
-  return oncePerLook(`envValues ${project}`, () => {
-    const found: EnvValues = new Map();
-    const folders = [project];
-    const until = performance.now() + MAX_SEARCH_MS;
-    const holdsHome = within(project, homedir());
-    for (let i = 0; i < folders.length && i < MAX_FOLDERS && (i === 0 || performance.now() < until); i++) {
-      const inside = entries(folders[i]);
-      const paths = (is: (name: string) => boolean) =>
-        inside.filter((e) => is(e.name)).map((e) => join(folders[i], e.name));
-      const files = paths(isEnvFile);
-      const examples = new Set(files.length ? paths(isEnvExample).flatMap(linesOf) : []);
-      for (const file of files) {
-        const lines = linesOf(file).filter((line) => !examples.has(line));
-        found.set(relative(project, file), lines.flatMap(showing));
-      }
-      for (const e of holdsHome ? [] : inside)
-        if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
-          folders.push(join(folders[i], e.name));
+export async function envValues(project: string): Promise<EnvLook> {
+  const values: EnvValues = new Map();
+  let isComplete = true;
+  const until = performance.now() + MAX_LOOK_MS;
+  const ask = async <T>(path: string, read: (path: string) => Promise<T>): Promise<T | undefined> => {
+    const answer = await answerIn(until - performance.now(), path, () => read(path));
+    if (answer === undefined) isComplete = false;
+    return answer;
+  };
+  const folders = [project];
+  const holdsHome = within(project, homedir());
+  for (let i = 0; i < folders.length && i < MAX_FOLDERS; i++) {
+    const inside = (await ask(folders[i], entries)) ?? [];
+    const paths = (is: (name: string) => boolean) =>
+      inside.filter((e) => is(e.name)).map((e) => join(folders[i], e.name));
+    const files = paths(isEnvFile);
+    const examples = new Set<string>();
+    for (const example of files.length ? paths(isEnvExample) : [])
+      for (const line of (await ask(example, linesOf)) ?? []) examples.add(line);
+    for (const file of files) {
+      const lines = ((await ask(file, linesOf)) ?? []).filter((line) => !examples.has(line));
+      values.set(relative(project, file), lines.flatMap(showing));
     }
-    return found;
-  });
+    for (const e of holdsHome ? [] : inside)
+      if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
+        folders.push(join(folders[i], e.name));
+  }
+  return { values, isComplete };
 }
 
 /** Why `output` counts as reading an environment file, as the egress guard's phrase: a secret line or value is in it. */

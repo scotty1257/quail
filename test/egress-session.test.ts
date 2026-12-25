@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { envBefore, printedTaint } from '../src/agent/egress';
+import { lookBefore, printedTaint } from '../src/agent/egress';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { startMcpServersFrom, stopMcp } from '../src/mcp';
 import { canSandbox } from '../src/sandbox';
+import { envValues } from '../src/tools/envvalues';
 import { defineTool } from '../src/tools/registry';
 import { killJob, killJobsIn, listJobs, runningJobs, startJob } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
@@ -184,21 +185,23 @@ describe('network calls after a secret read', () => {
 
   it('compares the output of each background command with the files as they were when it started', async () => {
     const file = join(project, '.env');
-    const started = ['first', 'second'].map((value) => {
+    const start = async (value: string) => {
       writeFileSync(file, `API_KEY=${value}\n`);
-      return startJob('sleep 30', project, false);
-    });
+      return startJob('sleep 30', project, false, undefined, (await envValues(project)).values);
+    };
+    const started = [await start('first'), await start('second')];
     writeFileSync(file, 'API_KEY=third\n');
     // Stopped and never read: what it printed can still be asked for.
     expect(killJob(started[0].id)).toBe(true);
     await vi.waitFor(() => expect(runningJobs(project)).toHaveLength(1), 10_000);
-    const before = envBefore('jobs', project);
+    const look = async (cwd: string) => lookBefore('jobs', { action: 'output' }, { cwd });
+    const before = await look(project);
     for (const value of ['first', 'second', 'third'])
-      expect(printedTaint('jobs', `API_KEY=${value}`, project, undefined, before), value).toMatch(/\.env/);
+      expect(await printedTaint('jobs', `API_KEY=${value}`, project, undefined, before), value).toMatch(/\.env/);
     // Another folder's jobs are not this conversation's, and a stopped folder's are forgotten.
-    expect(envBefore('jobs', home)).toHaveLength(1);
+    expect((await look(home)).values).toHaveLength(1);
     killJobsIn(project);
-    expect(envBefore('jobs', project)).toHaveLength(1);
+    expect((await look(project)).values).toHaveLength(1);
   });
 
   it('run without asking after a command whose output only looks like path: text', async () => {

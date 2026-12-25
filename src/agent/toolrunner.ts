@@ -17,7 +17,7 @@ import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
-import { callTaint, type EgressGuard, egressReason, envBefore, outputTaint, printedTaint } from './egress';
+import { callTaint, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
@@ -343,6 +343,11 @@ export class ToolRunner {
     let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
     try {
+      // Before the call starts, so that a stop during the look keeps it from running.
+      const before =
+        refused || this.host.egress.taint
+          ? undefined
+          : await lookBefore(name, args, this.host.policy.taintContext(tool));
       yield answer.start();
       // Telling a client that the call starts can be what finds it gone (`| head -1`), which stops the turn.
       if (opts.signal.aborted) {
@@ -356,8 +361,8 @@ export class ToolRunner {
         sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),
+        envAtStart: before?.values[0],
       };
-      const before = this.host.egress.taint ? [] : envBefore(name, this.host.cwd, tool);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
         refused ??
@@ -382,7 +387,7 @@ export class ToolRunner {
       const output = result.fullOutput ?? result.output;
       if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));
       // A command that failed has printed too (`cat "$f"; false`).
-      if (!this.host.egress.taint) this.host.egress.note(printedTaint(name, output, this.host.cwd, tool, before));
+      if (!this.host.egress.taint) this.host.egress.note(await printedTaint(name, output, this.host.cwd, tool, before));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
       if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(

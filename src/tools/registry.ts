@@ -12,6 +12,7 @@ import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
 import { headText, tailText } from '../util/text';
+import type { EnvValues } from './envvalues';
 import { registerBuiltin, registeredTool, type ToolTraits } from './traits';
 
 export {
@@ -48,6 +49,8 @@ export interface ToolContext {
    * failed one gets the note saying why and how to let it out.
    */
   offline?: Offline;
+  /** What the project's environment files hold as this call starts, for a background command's output (see Job). */
+  envAtStart?: EnvValues;
   /**
    * Whether deleting these absolute real paths (inside the project) can be undone, by /rewind or because they are
    * build output. Unset when checkpoints are off, and then `rm -r`/`rm -f` always asks.

@@ -193,19 +193,31 @@ describe('a variable that leads to a secret file', () => {
 });
 
 /** What shows that a project whose `.env` is this one line was read. */
-function valuesOf(line: string) {
+async function valuesOf(line: string) {
   const project = mkdtempSync(join(root, 'line-'));
   writeFileSync(join(project, '.env'), `${line}\n`);
-  return envValues(project);
+  return (await envValues(project)).values;
 }
 
 describe('one line of an environment file', () => {
   // A regular expression made from such a value is too large to run, and threw.
-  it('may be as long as a certificate', () => {
+  it('may be as long as a certificate', async () => {
     const line = `API_KEY=${'aB3/'.repeat(20_000)}`;
-    expect(envValueIn(line, valuesOf(line))).toBeDefined();
-    expect(envValueIn(`${line}x`, valuesOf(line))).toBeUndefined();
+    expect(envValueIn(line, await valuesOf(line))).toBeDefined();
+    expect(envValueIn(`${line}x`, await valuesOf(line))).toBeUndefined();
   });
+
+  // One pattern for a long run or a login took minutes for a line of a megabyte.
+  it.each(['a', 'a-', '$(', 'x://:', ':a'])(
+    'is checked fast when it is %j over and over',
+    async (text) => {
+      const line = `WORD=x://${text.repeat(200_000)}`;
+      const started = performance.now();
+      envValueIn(line, await valuesOf(line));
+      expect(performance.now() - started).toBeLessThan(2000);
+    },
+    5000,
+  );
 
   it.each([
     'HOOK=https://hooks.example.com/services/TABCDEF/BQWERTY/qwErtYuioPasdFghjKlzxCvb',
@@ -213,17 +225,17 @@ describe('one line of an environment file', () => {
     'KEY_PART=/abcdEFGHijklMNOPqrst/UVWXyzabcdEFGHijkl',
     'WORD=Etc/abcdefghijklmnopqrst',
     'WORD=correct.horse.battery',
-  ])('%s is no plain place', (line) => {
-    expect(envValueIn(line, valuesOf(line))).toBeDefined();
+  ])('%s is no plain place', async (line) => {
+    expect(envValueIn(line, await valuesOf(line))).toBeDefined();
   });
 
   it.each([
     ['AUTH0_DOMAIN=my-company.eu.auth0.com', 'connected to my-company.eu.auth0.com'],
     ['KEYCLOAK_REALM=my-company-production', 'deploying my-company-production'],
     ['PASSWORD_RESET_FROM=no-reply@example.com', 'mail from no-reply@example.com'],
-  ])('%s does not count for its value alone', (line, output) => {
-    expect(envValueIn(output, valuesOf(line))).toBeUndefined();
-    expect(envValueIn(line, valuesOf(line))).toBeDefined();
+  ])('%s does not count for its value alone', async (line, output) => {
+    expect(envValueIn(output, await valuesOf(line))).toBeUndefined();
+    expect(envValueIn(line, await valuesOf(line))).toBeDefined();
   });
 
   it.each([
@@ -245,8 +257,8 @@ describe('one line of an environment file', () => {
     ['CACHE=redis://:pw@localhost:6379', 'CACHE=redis://:pw@localhost:6379'],
     ['FEED=https://example.com/feed?id=ab12', 'FEED=https://example.com/feed?id=ab12'],
     ['AUTH_URL=https://login.example.com/start', 'AUTH_URL=https://login.example.com/start'],
-  ])('%s counts when %j is printed', (line, output) => {
-    expect(envValueIn(output, valuesOf(line))).toBeDefined();
+  ])('%s counts when %j is printed', async (line, output) => {
+    expect(envValueIn(output, await valuesOf(line))).toBeDefined();
   });
 
   it.each([
@@ -264,40 +276,26 @@ describe('one line of an environment file', () => {
     'HOST=192.168.1.10:8080',
     'TIMEOUT=300000',
     'MAX_AGE=86400000',
-  ])('%s gives nothing away', (line) => {
-    expect(envValueIn(`${line}\n${line.slice(line.indexOf('=') + 1)}`, valuesOf(line))).toBeUndefined();
+  ])('%s gives nothing away', async (line) => {
+    expect(envValueIn(`${line}\n${line.slice(line.indexOf('=') + 1)}`, await valuesOf(line))).toBeUndefined();
   });
 
-  it('an address under a secret name counts with its name only', () => {
+  it('an address under a secret name counts with its name only', async () => {
     const line = 'AUTH_URL=https://login.example.com/start';
-    expect(envValueIn('open https://login.example.com/start', valuesOf(line))).toBeUndefined();
+    expect(envValueIn('open https://login.example.com/start', await valuesOf(line))).toBeUndefined();
   });
 });
 
 describe('the search for environment files', () => {
-  it('leaves out the folders of the home folder, which macOS asks about', () => {
+  it('leaves out the folders of the home folder, which macOS asks about', async () => {
     writeFileSync(join(home, '.env'), 'WORD=invented\n');
-    expect([...envValues(home).keys()]).toEqual(['.env']);
-    expect([...envValues(secret).keys()]).toContain('.env');
-  });
-
-  it('ends when folders take long, after the project folder itself', () => {
-    const project = mkdtempSync(join(root, 'slow-'));
-    mkdirSync(join(project, 'sub'));
-    for (const file of ['.env', 'sub/.env']) writeFileSync(join(project, file), 'WORD=invented\n');
-    expect(envValues(project).size).toBe(2);
-    let now = 0;
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
-    try {
-      expect([...envValues(project).keys()]).toEqual(['.env']);
-    } finally {
-      clock.mockRestore();
-    }
+    expect([...(await envValues(home)).values.keys()]).toEqual(['.env']);
+    expect([...(await envValues(secret)).values.keys()]).toContain('.env');
   });
 });
 
 describe('what a command printed', () => {
-  const printed = (output: string, project = secret) => envValueIn(output, envValues(project));
+  const printed = async (output: string, project = secret) => envValueIn(output, (await envValues(project)).values);
 
   it.each([
     ENV.join('\n'),
@@ -313,13 +311,13 @@ describe('what a command printed', () => {
     'KEY: abc',
     'MAILGUN=abc1234',
     '{ "KEY": "abc" }',
-  ])('counts when it shows a secret of the project: %s', (output) => {
-    expect(printed(output)).toBe('ran a command that reads .env (an environment file)');
-    expect(printed(output, plain)).toBeUndefined();
+  ])('counts when it shows a secret of the project: %s', async (output) => {
+    expect(await printed(output)).toBe('ran a command that reads .env (an environment file)');
+    expect(await printed(output, plain)).toBeUndefined();
   });
 
-  it('names the file in a folder of the project', () => {
-    expect(printed('x\nSUB_TOKEN=word\n')).toMatch(/sub\/\.env\.local/);
+  it('names the file in a folder of the project', async () => {
+    expect(await printed('x\nSUB_TOKEN=word\n')).toMatch(/sub\/\.env\.local/);
   });
 
   it.each([
@@ -340,14 +338,14 @@ describe('what a command printed', () => {
     '> TZ=UTC NODE_OPTIONS=--max-old-space-size=4096 jest',
     '-----BEGIN INVENTED-----',
     '-----END INVENTED-----',
-  ])('does not count for an ordinary line: %j', (output) => {
-    expect(printed(output)).toBeUndefined();
+  ])('does not count for an ordinary line: %j', async (output) => {
+    expect(await printed(output)).toBeUndefined();
   });
 
-  it('counts for a command and a background one, not for other tools', () => {
-    expect(printedTaint('run_command', 'KEY=abc', secret)).toMatch(/\.env/);
-    expect(printedTaint('jobs', 'KEY=abc', secret)).toMatch(/\.env/);
-    expect(printedTaint('grep', 'KEY=abc', secret)).toBeUndefined();
+  it('counts for a command and a background one, not for other tools', async () => {
+    expect(await printedTaint('run_command', 'KEY=abc', secret)).toMatch(/\.env/);
+    expect(await printedTaint('jobs', 'KEY=abc', secret)).toMatch(/\.env/);
+    expect(await printedTaint('grep', 'KEY=abc', secret)).toBeUndefined();
   });
 });
 
@@ -357,6 +355,4 @@ it('counts for the model’s commands and for those typed after `!`', () => {
   expect(callTaint('run_command', { command }, { cwd: plain })).toBeUndefined();
   expect(userTaint(shellContext(command, 'x', 0), secret)).toMatch(/\.env/);
   expect(userTaint(shellContext(command, 'x', 0), plain)).toBeUndefined();
-  expect(userTaint(shellContext('cat "$F"', 'KEY=abc', 0), secret)).toMatch(/\.env/);
-  expect(userTaint(shellContext('cat "$F"', 'KEY=abc', 0), plain)).toBeUndefined();
 });
