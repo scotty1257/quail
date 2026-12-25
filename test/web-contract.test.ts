@@ -27,25 +27,19 @@ describe('the browser contract', () => {
 });
 
 describe('what a command asks the page to open', () => {
-  it('goes to the settings page, home, or shows the last output; connect explains where keys live', () => {
+  it('goes to the settings page, home, or shows the last output', () => {
     expect(surfaceAction('settings')).toEqual({ go: { page: 'settings' } });
     expect(surfaceAction('home')).toEqual({ go: { page: 'home' } });
     expect(surfaceAction('output')).toEqual({ show: 'output' });
     expect(surfaceAction('context')).toEqual({ show: 'context' });
     expect(surfaceAction('changes')).toEqual({ show: 'changes' });
-    expect(surfaceAction('connect', 'openrouter')).toEqual({
-      error: expect.stringMatching(/secret.*fly secrets set/i),
-    });
     expect(surfaceAction('elsewhere')).toEqual({ error: expect.stringMatching(/can't open/i) });
   });
 
-  it("says in a browser that a key is the server's secret, and in the app goes to where keys are set", () => {
-    expect(surfaceAction('connect', 'nvidia', false)).toEqual({
-      error:
-        'The model key is a secret on the server. Set it there with fly secrets set NVIDIA_API_KEY=… and restart Quail.',
-    });
-    expect(surfaceAction('connect', 'nvidia', true)).toEqual({ go: { page: 'settings', section: 'Keys' } });
-    expect(surfaceAction('settings', undefined, true)).toEqual({ go: { page: 'settings' } });
+  it('goes to where keys are set for /connect in the app, the one page that takes a key', () => {
+    expect(surfaceAction('connect', true)).toEqual({ go: { page: 'settings', section: 'Keys' } });
+    expect(surfaceAction('connect')).toEqual({ error: expect.stringMatching(/can't open/i) });
+    expect(surfaceAction('settings', true)).toEqual({ go: { page: 'settings' } });
   });
 });
 

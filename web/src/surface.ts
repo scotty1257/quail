@@ -6,10 +6,10 @@ export type SurfaceAction = { go: Route } | { show: 'output' | 'context' | 'chan
 /**
  * The page's answer to a command's `open`: /settings goes to the Settings page, /exit (`home`) leaves for home,
  * /output shows the last tool output in place, /context opens the context's breakdown at the ring by Send, and /diff
- * the Changes pane. /connect would take a provider key: in the desktop app (`inApp`) it goes to Settings' Keys, where
- * one is stored in the Keychain; on the cloud engine a key is a server secret, so the page says where it is set.
+ * the Changes pane. /connect takes a provider key in the desktop app alone (`inApp`): Settings' Keys, where one is stored
+ * in the Keychain. On quail web the engine answers it itself (src/llm/keyadvice.ts).
  */
-export function surfaceAction(surface: string, arg?: string, inApp = false): SurfaceAction {
+export function surfaceAction(surface: string, inApp = false): SurfaceAction {
   switch (surface) {
     case 'settings':
       return { go: { page: 'settings' } };
@@ -19,16 +19,10 @@ export function surfaceAction(surface: string, arg?: string, inApp = false): Sur
     case 'context':
     case 'changes':
       return { show: surface };
-    case 'connect': {
+    case 'connect':
       if (inApp) return { go: { page: 'settings', section: 'Keys' } };
-      const key = `${(arg || 'openrouter').toUpperCase()}_API_KEY`;
-      return {
-        error: `The model key is a secret on the server. Set it there with fly secrets set ${key}=… and restart Quail.`,
-      };
-    }
-    default:
-      return { error: `The page can't open ${surface}. Run the command in the terminal.` };
   }
+  return { error: `The page can't open ${surface}. Run the command in the terminal.` };
 }
 
 /**
