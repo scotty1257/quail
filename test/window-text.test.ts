@@ -467,6 +467,20 @@ describe('a summary asked of Ollama, which cuts a request that is too long witho
     expect(s.conversation.view.messages.at(-1)?.content).toBe('done');
   });
 
+  it('is made when Ollama adds an old memory error from its log to the refusal', async () => {
+    const said =
+      'request (40000 tokens) exceeds the available context size (32768 tokens), try increasing it\nggml_metal: failed to allocate buffer';
+    let refusals = 0;
+    ollama.responder = (body) => {
+      if (isSummary(body)) return { content: SUMMARY };
+      return refusals++ ? undefined : { error: { status: 400, message: said } };
+    };
+    const s = on('logged', reopened(19000));
+    const evs = await run(s, 'and now?');
+    expect(evs.some((e) => e.type === 'notice' && /making room and trying again/.test(e.text))).toBe(true);
+    expect(s.conversation.view.messages.at(-1)?.content).toBe('done');
+  });
+
   it('is not made when a reopened conversation fits, however near the window it is', async () => {
     ollama.window = 131072;
     const s = on('fits', reopened(115000), 131072);

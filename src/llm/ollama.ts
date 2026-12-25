@@ -98,7 +98,9 @@ export function mapOllamaError(e: unknown, host: string): Error {
       `The model process in Ollama stopped (${msg}). It most often runs out of memory: pick a smaller model with /model or lower num_ctx in config.toml, and check the Ollama log if it keeps happening.`,
       'server',
     );
-  if (NOT_ENOUGH_MEMORY.test(msg))
+  // Ollama adds the last memory error in its log, however old, below a refusal: the refusal is what happened.
+  const refusal = msg.split('\n')[0];
+  if (NOT_ENOUGH_MEMORY.test(msg) && (NOT_ENOUGH_MEMORY.test(refusal) || !contextOverflow(refusal)))
     return new BackendError(
       `${msg} — pick a smaller model with /model or lower num_ctx in config.toml, or close other apps using memory.`,
       'server',
