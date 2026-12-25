@@ -103,6 +103,8 @@ export function inTerminal(script: string, o: { scrollback?: number; width?: num
     entry: { entryPoints: ['web/src/terminal/emulator.ts'] },
     body: `<div id=t style="width:${o.width ?? 640}px;height:400px"></div>`,
     script: `
+    // The same pixels on every screen: at a scale of 1 a thin line is spread over two rows, in a paler colour.
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2 });
     const copies = [];
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => void copies.push(text) } });
     document.execCommand = (command) => void copies.push('execCommand ' + command);
