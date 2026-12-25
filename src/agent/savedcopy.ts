@@ -4,6 +4,7 @@ import {
   type AboutColumns,
   aboutColumns,
   emptyConversation,
+  endSending,
   type LoadedSession,
   loadSessionById,
   renameSession,
@@ -142,7 +143,7 @@ export class SavedCopy {
   }
 
   private write(snapshot: Snapshot): string | undefined {
-    if (this.gone) return;
+    if (this.gone) return this.endSent();
     const now = { ...snapshot, words: { ...snapshot.words, sent: this.sent } };
     const all = aboutColumns(now.about);
     const changed = this.seen ? changedColumns(this.seen.about, all) : all;
@@ -162,6 +163,13 @@ export class SavedCopy {
     if (saved !== 'deleted') return this.wrote(saved, now, about);
     this.gone = true;
     this.notice = DELETED;
+    this.endSent();
+  }
+
+  /** The messages were sent, though no saved conversation holds them: no other window may send them again. */
+  private endSent(): undefined {
+    this.sent.forEach(endSending);
+    this.sent = [];
   }
 
   private writeAbout(seen: Seen, now: Snapshot, changed: AboutColumns): undefined {

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -447,6 +448,17 @@ describe('a command being prepared, with two engines on the conversation', () =>
     expect(reloaded.handedBack()).toEqual([]);
   });
 
+  it('is not called unsent by a Stop, to the page that sent it, when the other one had taken it', async () => {
+    const { page, command, other } = await both();
+    page.leave();
+    const reloaded = await openPage(hubs[0], page.sessionId);
+    await other.press('queue.recall', '/slow one');
+    await reloaded.ask('turn.interrupt');
+    expect(await reloaded.ask('request.outcome', { asked: command.requestId })).toMatchObject({
+      result: { reply: { ok: true, result: { ran: true, turn: true } } },
+    });
+  });
+
   it('is not in the queue any more once a Stop handed it back', async () => {
     const { page, other } = await both();
     page.leave();
@@ -533,6 +545,20 @@ describe('a command being prepared, with two engines on the conversation', () =>
     await page.ended(2);
     expect(page.turns().at(-1)).toBe('next');
     expect(command.reply()).toMatchObject({ ok: true });
+  });
+});
+
+describe('a message that an engine was sending when it was killed', () => {
+  it('is handed back by a delete in a window that was open all along', async () => {
+    const page = await chat();
+    const about = store.aboutColumns({ mode: 'chat', model: 'small', title: 'trip', egress: '' });
+    const words = { messages: [{ role: 'user', content: 'trip' }] };
+    const { id, uid } = store.saveNewConversation({ id: 'trip', cwd: folder }, about, words);
+    store.noteSending({ uid, id: 'a' }, '{"id":"a","text":"and the hotel"}');
+    const ended = spawnSync('true').pid;
+    store.getDb().prepare("UPDATE sending_messages SET sender = 'killed', pid = ?").run(ended);
+    const waited = [{ sessionId: id, items: ['and the hotel'] }];
+    expect(await page.ask('sessions.delete', { sessionIds: [id] })).toMatchObject({ result: { waited } });
   });
 });
 

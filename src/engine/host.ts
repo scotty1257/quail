@@ -155,6 +155,8 @@ interface RunningTurn {
 interface SentCommand extends Pick<Input, 'images' | 'asked'> {
   line: string;
   requestId: string;
+  /** Another engine had taken it when Stop came to hand it back (interrupt), so it can't be said to be unsent. */
+  takenElsewhere?: boolean;
 }
 
 /** The one conversation this host serves. */
@@ -1158,7 +1160,7 @@ export class SessionHost {
       this.sayOf(live, message);
       return this.startCommand(live, goes);
     }
-    const ours = next !== undefined && !message && this.claim(live, next);
+    const ours = next !== undefined && !message && !sent.takenElsewhere && this.claim(live, next);
     // Ended by Stop, not by another engine that took it (letGoOf): what waits behind it is the owner's to send, whoever
     // has the command.
     this.freed(live, next !== undefined && writing.signal.aborted);
@@ -1611,8 +1613,11 @@ export class SessionHost {
     }
     const asked = stopped && this.leftBehind(stopped.requestId);
     // Handed back only by the engine that has it: another one may have sent it (claim).
-    if (!input || !stopped || asked === undefined || !this.claim(live, input))
+    if (!input || !stopped || asked === undefined) return ok<'turn.interrupt'>({ interrupted: true });
+    if (!this.claim(live, input)) {
+      stopped.takenElsewhere = true;
       return ok<'turn.interrupt'>({ interrupted: true });
+    }
     const { line, images } = stopped;
     const unsent = { text: line, ...optional({ images }), message: stoppedNotice(line), asked };
     return ok<'turn.interrupt'>({ interrupted: true, unsent });

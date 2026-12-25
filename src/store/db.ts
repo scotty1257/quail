@@ -637,6 +637,14 @@ function unsent(handle: DB, uid?: string): Waited[] {
   );
 }
 
+/**
+ * Puts the messages back whose sender was killed, in every conversation, for a caller that reads what waits in one
+ * without changeQueue.
+ */
+export function returnAllUnsent(): void {
+  if (unsent(getDb()).length) inTransaction(() => returnUnsent(getDb()));
+}
+
 /** In front of those that wait, since it was the next to go. A conversation that is gone keeps nothing: false. */
 function putBack(handle: DB, { uid, id }: Waited): boolean {
   const noted = handle.prepare('DELETE FROM sending_messages WHERE uid = ? AND id = ? RETURNING message').get(uid, id);
@@ -648,8 +656,9 @@ function putBack(handle: DB, { uid, id }: Waited): boolean {
          THEN '[' || ?1 || ',' || substr(queued, 2) ELSE '[' || ?1 || ']' END WHERE uid = ?2`,
     )
     .run(noted.message, uid);
-  // It waits there again, so whoever takes it next is the first (claimMessage).
-  if (back.changes) handle.prepare('DELETE FROM claimed_messages WHERE uid = ? AND id = ?').run(uid, id);
+  // Nobody sent it, so whoever takes it next is the first (claimMessage): also a window that lists it still when the
+  // conversation is gone.
+  handle.prepare('DELETE FROM claimed_messages WHERE uid = ? AND id = ?').run(uid, id);
   return back.changes > 0;
 }
 

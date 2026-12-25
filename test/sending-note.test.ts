@@ -99,6 +99,16 @@ describe('a message noted as being sent', () => {
     expect(store.claimMessage(uid, 'a')).toBe(true);
   });
 
+  it('can be taken by a window that lists it still when its conversation was deleted before its process ended', () => {
+    const uid = waitingIn(null);
+    store.claimMessage(uid, 'a');
+    store.noteSending({ uid, id: 'a' }, HOTEL);
+    store.deleteSessionsById(['chat']);
+    notedBy(endedPid());
+    look(uid);
+    expect(store.claimMessage(uid, 'a')).toBe(true);
+  });
+
   it('is gone with a conversation that was deleted', () => {
     const uid = waitingIn();
     store.noteSending({ uid, id: 'a' }, HOTEL);
@@ -152,6 +162,17 @@ describe('the save that puts it in the conversation', () => {
     next.save(snapshot('and the hotel'));
     expect(notes()).toBe(0);
     expect(store.loadSessionById('next')?.messages).toHaveLength(1);
+  });
+
+  it('ends the note also when the conversation was deleted: the message was sent, and no other window may send it', () => {
+    const copy = holding();
+    store.deleteSessionsById(['chat']);
+    copy.save(snapshot('first', 'and the hotel'));
+    expect(notes()).toBe(0);
+    store.noteSending({ uid: 'chat', id: 'b' }, HOTEL);
+    copy.holds({ uid: 'chat', id: 'b' });
+    copy.save(snapshot('first', 'and the hotel', 'and the train'));
+    expect(notes()).toBe(0);
   });
 
   it('ends the note also when the conversation goes on as a second copy', () => {

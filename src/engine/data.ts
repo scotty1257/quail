@@ -451,6 +451,8 @@ async function sessionsDelete(ctx: DataContext, sessionIds: string[]): Promise<D
  * messages, so each is claimed here. Called in one transaction, or that window could send one between the two.
  */
 function deleteHandingBack(ids: string[]): DataResult {
+  // One that a killed engine was sending waits too.
+  store.returnAllUnsent();
   const waiting = ids.flatMap(waitingIn);
   const waited = waiting.map(handedBack);
   if (Buffer.byteLength(JSON.stringify(waited)) > MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES) {
