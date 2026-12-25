@@ -284,6 +284,7 @@ function SkillsSection({
 /** One MCP server: its name, what it runs or reaches, how it is running, any note, and its switch. */
 function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowContext }): ReactNode {
   const from = server.origin === 'config' ? undefined : `from ${server.origin.replace(/^plugin:/, 'plugin ')}`;
+  const name = nameInOneLine(server.name);
   const open = isEditing(ctx, 'server', server.name);
   const row = useExtensionRow();
   const opener = useRef<HTMLButtonElement>(null);
@@ -294,7 +295,7 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
         data-row="extension"
         label={
           <span className="row-title">
-            {server.name} {server.trust && <Badge variant="warning" label="Runs tools without asking" />}
+            {name} {server.trust && <Badge variant="warning" label="Runs tools without asking" />}
           </span>
         }
         description={
@@ -314,7 +315,7 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
                 <OpenButton
                   opener={opener}
                   label="Edit"
-                  name={`Edit the ${server.name} server`}
+                  name={`Edit the ${name} server`}
                   open={open}
                   onOpen={() => ctx.setEditing(open ? undefined : { kind: 'server', key: server.name })}
                 />
@@ -322,7 +323,7 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
               {/* Its open editor takes the switch's place. */}
               {!open && (
                 <EnableSwitch
-                  label={`Use the ${server.name} server`}
+                  label={`Use the ${name} server`}
                   on={server.enabled}
                   target={serverTarget(server)}
                   ctx={ctx}

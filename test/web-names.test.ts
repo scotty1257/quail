@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { MockupSummary } from '../src/mockup/limits';
 import { attachmentFrom } from '../web/src/attachment';
 import type { MockupSource } from '../web/src/mockup/link';
-import { extensionsList, pluginRow, skillRow } from './fake-extensions';
+import { extensionsList, pluginRow, serverRow, skillRow } from './fake-extensions';
 import { fakePage } from './mounted-page';
 
 /*
@@ -33,6 +33,7 @@ let views: {
   pane: typeof import('../web/src/views/Mockups').MockupsPane;
   compare: typeof import('../web/src/views/MockupCompare').MockupCompare;
   output: typeof import('../web/src/views/Conversation').LastOutput;
+  shots: typeof import('../web/src/views/ScreenshotPicker').ShotGrid;
 };
 
 beforeAll(async () => {
@@ -48,6 +49,7 @@ beforeAll(async () => {
     pane: (await import('../web/src/views/Mockups')).MockupsPane,
     compare: (await import('../web/src/views/MockupCompare')).MockupCompare,
     output: (await import('../web/src/views/Conversation')).LastOutput,
+    shots: (await import('../web/src/views/ScreenshotPicker')).ShotGrid,
   };
 });
 afterEach(() => page.close());
@@ -110,6 +112,21 @@ describe('a name on the page reads as it is written, on one line', () => {
     expect(markup).toContain(`Use the ${SHOWN} plugin`);
     expect(markup).toContain(`${SHOWN}: no name`);
     expect(markup).not.toContain('\u202E');
+  });
+
+  it('an MCP server, in its row and on its buttons', () => {
+    const list = extensionsList({ servers: [serverRow({ name: NAME, editable: true })] });
+    const actions = new Proxy({}, { get: () => () => new Promise(() => {}) }) as never;
+    const markup = html(createElement(views.extensions, { list, actions, changed: false }));
+    expect(markup).toContain(`<span class="row-title">${SHOWN} `);
+    expect(markup).toContain(`Edit the ${SHOWN} server`);
+    expect(markup).toContain(`Use the ${SHOWN} server`);
+    expect(markup).not.toContain('\u202E');
+  });
+
+  it('a window to take a screenshot of', () => {
+    const sources = [{ id: 'w1', name: NAME, kind: 'window' as const, thumbnail: '' }];
+    expectShown(html(createElement(views.shots, { sources, onPick: () => {} })), 1);
   });
 
   it('a recent folder', () => {

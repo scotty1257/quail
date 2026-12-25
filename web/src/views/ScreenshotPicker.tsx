@@ -3,6 +3,7 @@ import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 
 import { type ReactNode, useEffect, useId, useState } from 'react';
+import { nameInOneLine } from '../../../src/util/text';
 import { imageFiles, sourceGroups } from '../capture';
 import type { CaptureSource, DesktopBridge } from '../desktop';
 
@@ -126,7 +127,7 @@ export function ShotGrid({
                   <span className="shot-thumb">
                     {s.thumbnail && <img className="shot-image" src={s.thumbnail} alt="" />}
                   </span>
-                  <span className="shot-name">{s.name}</span>
+                  <span className="shot-name">{nameInOneLine(s.name)}</span>
                 </button>
               </li>
             ))}
