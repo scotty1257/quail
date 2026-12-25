@@ -202,6 +202,8 @@ describe('an install for the whole machine asks where nothing else stops it', ()
     'make install DESTDIR=out',
     'make install DESTDIR=out PREFIX=/usr',
     'DESTDIR=out make install',
+    'DESTDIR=out make install PREFIX=/usr',
+    'DESTDIR=$PWD/out cmake --install build --prefix /usr',
     'DESTDIR=out ninja -C build install',
     'DESTDIR=$PWD/out cmake --install build',
     'make install PREFIX=$PWD/out',
@@ -240,6 +242,8 @@ describe('an install into a system folder asks by the folder, in the sandbox too
     'npm i -g --prefix /usr/local typescript',
     'make install DESTDIR=/usr/local',
     'DESTDIR=/usr/local make install',
+    'DESTDIR=out make install DESTDIR=/usr/local', // make goes by its own words first
+    'DESTDIR=out meson install --destdir /usr/local',
     'cmake --install build --prefix /opt/tool',
     'cargo install --path . --root ~/.cargo',
     'GOBIN=/usr/local/bin go install ./cmd/tool',

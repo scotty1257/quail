@@ -58,13 +58,24 @@ const MAX_WORDS = 64;
 /** The most times a line's variables are filled in: each can have many values, which hold others with many more. */
 const MAX_FILLED = 20_000;
 
+/** Variables that can be several words, like the lists a line makes: in `out/$@` only the first is in out. */
+const SEVERAL_WORDS = /^(?:[@*]|argv)$/;
+
+/** Whether a command stores a list, or an entry of one: `read -a NAME`, zsh's `set -A NAME`, `mapfile NAME`. */
+const storesList = ([program, ...args]: string[]) =>
+  program === 'mapfile' ||
+  program === 'readarray' ||
+  (program === 'read' && args.some((a) => /^-[^-]*a/i.test(a))) ||
+  (program === 'set' && args.some((a) => /^[-+]A/.test(a)));
+
 /** A path with a `..` in it, which can lead out of the folder it is put after. */
 const CLIMBS = /(?:^|\/)\.\.(?:\/|$)/;
 
 /**
  * What a word can turn into once its variables are filled in, or undefined when its start can't be told, or when it can
  * turn into more than quail lists. A variable further on that can't be told stays as it is, like a glob does (`/etc/$x`).
- * In `src/$x` only a `..` leads out of src, so such an `x` also counts as each word of the line that has one.
+ * In `src/$x` only a `..` leads out of src, so such an `x` also counts as each word of the line that has one. Where `x`
+ * can be several words, all but the first stand on their own, so then each path elsewhere on the line counts as well.
  */
 export type FillIn = (word: string) => string[] | undefined;
 
@@ -75,7 +86,7 @@ export type FillIn = (word: string) => string[] | undefined;
  * One that has none there is empty, and can't be told without an `environment`.
  */
 export function fillsIn(line: ShellLine, cwd: string, environment?: NodeJS.ProcessEnv): FillIn {
-  const { values, unknown } = settings(line);
+  const { values, unknown, lists } = settings(line);
   // bash splits a value at its spaces, or at what IFS says: then at anything that is not part of a path.
   const apart = [values.has('ifs') || unknown.has('ifs') ? /[^\w./~${}-]+/ : /\s+/];
   const letters = [...(values.get('ifs') ?? [])].join('').replace(/[^\w.~]/g, '');
@@ -91,15 +102,18 @@ export function fillsIn(line: ShellLine, cwd: string, environment?: NodeJS.Proce
     return loadsMore || !environment || SET_BY_ZSH.test(name) ? undefined : [before ?? ''];
   };
   let climbing: string[] = [];
+  let elsewhere: string[] = [];
   let left = MAX_FILLED;
   const fillIn = (word: string, steps: number): string[] | undefined => {
     const [, before = '', bare, braced, rest = ''] = PLAIN_VARIABLE.exec(word) ?? [];
     const name = bare ?? braced;
-    const found = name === undefined ? undefined : valuesOf(name);
+    const isSeveral = name !== undefined && (SEVERAL_WORDS.test(name) || lists.has(name.toLowerCase()));
+    const found = name === undefined || isSeveral ? undefined : valuesOf(name);
     if (!found && startsUnwritten(word)) return;
-    if (!found && (name === undefined || !climbing.length)) return [word];
+    const others = isSeveral ? elsewhere : [];
+    if (!found && (name === undefined || !(climbing.length || others.length))) return [word];
     if (!steps || left-- <= 0) return;
-    const words = new Set<string>(found ? [] : [word]);
+    const words = new Set<string>(found ? [] : [word, ...others]);
     for (const value of found ?? climbing)
       for (const part of pieces(before, value, rest, apart)) {
         const filled = fillIn(part, steps - 1);
@@ -108,6 +122,13 @@ export function fillsIn(line: ShellLine, cwd: string, environment?: NodeJS.Proce
       }
     return [...words];
   };
+  if (lists.size || /\$(?:[@*{]|argv)/.test(line.texts[0])) {
+    // A list's first word is read as a program (see settings), so one in a group counts too.
+    const words = line.commands.flatMap(({ argv, nested }) => (nested ? argv : argv.slice(1)));
+    elsewhere = [...new Set(words.flatMap((word) => fillIn(word, MAX_STEPS) ?? []))].filter((word) =>
+      /^[/~]/.test(word),
+    );
+  }
   if (line.texts[0].includes('..')) {
     const words = line.commands.flatMap(({ argv }) => argv.flatMap((word) => fillIn(word, MAX_STEPS) ?? []));
     // Of `NAME=../x` and `--from=../x/$f` the path, as far as it is written.
@@ -133,9 +154,9 @@ function pieces(before: string, value: string, rest: string, apart: RegExp[]): S
 
 /**
  * What a line sets its variables to, by their names in lower case (the reader gives a command's first word that way,
- * and `for D in a b` is read as a command), and those it gives a value that can't be read off it.
+ * and `for D in a b` is read as a command), those it gives a value that can't be read off it, and which are lists.
  */
-function settings(line: ShellLine): { values: Map<string, Set<string>>; unknown: Set<string> } {
+function settings(line: ShellLine): { values: Map<string, Set<string>>; unknown: Set<string>; lists: Set<string> } {
   const values = new Map<string, Set<string>>();
   const add = (name: string, more: string[]) => {
     const key = name.toLowerCase();
@@ -144,12 +165,14 @@ function settings(line: ShellLine): { values: Map<string, Set<string>>; unknown:
     values.set(key, known);
   };
   const unknown = new Set<string>();
+  const lists = new Set<string>();
   const loops = new Set(line.loopVariables.map((name) => name.toLowerCase()));
   const listed = new Set<string>();
   for (const { argv } of line.commands) {
     for (const word of argv) {
       const [, name, key, plus, value] = SETS.exec(word) ?? [];
       if (name === undefined) continue;
+      if (key) lists.add(name.toLowerCase());
       if (key || plus) unknown.add(name.toLowerCase());
       else add(name, [value]);
     }
@@ -165,11 +188,13 @@ function settings(line: ShellLine): { values: Map<string, Set<string>>; unknown:
       for (const [name] of argv
         .slice(1)
         .join(' ')
-        .matchAll(/[A-Za-z_]\w*/g))
+        .matchAll(/[A-Za-z_]\w*/g)) {
         unknown.add(name.toLowerCase());
+        if (storesList(argv)) lists.add(name.toLowerCase());
+      }
   }
   for (const name of loops) if (!listed.has(name)) unknown.add(name);
   // An array's words are read as a command of their own: `A=(a b)`.
-  for (const [, name] of line.texts[0].matchAll(/\b([A-Za-z_]\w*)\+?=\(/g)) unknown.add(name.toLowerCase());
-  return { values, unknown };
+  for (const [, name] of line.texts[0].matchAll(/\b([A-Za-z_]\w*)\+?=\(/g)) lists.add(name.toLowerCase());
+  return { values, unknown, lists };
 }

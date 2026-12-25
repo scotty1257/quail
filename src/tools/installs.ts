@@ -197,7 +197,9 @@ export function installFolders(argv: string[], before: string[] = []): string[] 
   const options = args.slice(0, args.indexOf('--') >>> 0); // what follows `--` is for another program, or a name
   if (options.some((a) => (installer.says ?? ONLY_SAYS).test(a))) return;
   const inFront = installer.inFront ? valuesOf(before, installer.inFront) : [];
-  const named = [...inFront, ...(installer.folders?.(args) ?? [])];
+  // What is staged leaves the prefix alone: `DESTDIR=out make install PREFIX=/usr` writes to out/usr.
+  const placing = inFront.length ? args.filter((arg) => !/^(?:--)?prefix(?:=|$)/i.test(arg)) : args;
+  const named = [...inFront, ...(installer.folders?.(placing) ?? [])];
   if (named.length) return named;
   return installer.widely?.(args) === false ? undefined : [];
 }
