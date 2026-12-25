@@ -2515,6 +2515,28 @@ button.row-title:disabled {
 }
 
 /*
+ * The tick boxes here repeat down the whole list, so they are quieter than one in a form: a hairline edge, and 16px
+ * beside a mouse. A touch screen keeps Astryx's 20px. A row's box is centred on the title's first line.
+ */
+:is(.session-lead, .session-select) .astryx-checkbox-indicator::before {
+  inset: 1px;
+  border-radius: calc(var(--radius-inner) - 1px);
+}
+
+@media (pointer: fine) {
+  :is(.session-lead, .session-select) .astryx-checkbox-indicator {
+    width: var(--spacing-4);
+    height: var(--spacing-4);
+  }
+}
+
+.session-lead > .astryx-checkbox-input {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+}
+
+/*
  * A row's title is in ink: as links in the accent, every title made the list a column of blue. The accent comes up
  * under the pointer and with the keyboard's focus, as the title is what opens the conversation.
  */

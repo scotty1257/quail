@@ -1060,6 +1060,16 @@ describe('the browser stylesheet', () => {
     expect(Number(themeValue('quail-tick-path'))).toBeGreaterThanOrEqual(Math.hypot(4.5, 5) + Math.hypot(2.5, 2.5));
   });
 
+  it('draws the tick boxes on the Conversations page small and fine-edged for a mouse, and centred on the title', () => {
+    const box = ':is(.session-lead, .session-select) .astryx-checkbox-indicator';
+    const mouse = rulesOf(CSS).filter((r) => r.selectors.includes(box));
+    expect(mouse.map((r) => r.at)).toEqual([['@media (pointer: fine)']]);
+    expect(declared(box, 'width')).toBe('var(--spacing-4)');
+    expect(declared(box, 'height')).toBe('var(--spacing-4)');
+    expect(declaredAtTop(`${box}::before`, 'inset')).toBe('1px');
+    expect(declaredAtTop('.session-lead > .astryx-checkbox-input', 'height')).toBe('1lh');
+  });
+
   it.each(THEMES)('reads accent words and ink on the accent and its tint at 4.5:1 in the %s theme', (theme) => {
     const body = token('color-background-body')[theme];
     const muted = composite(token('color-accent-muted')[theme], body);
