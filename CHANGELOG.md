@@ -715,6 +715,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - The setting "Weather location" is now "Your location", and says what uses it.
 - A project that a parent folder's .gitignore covers is listed without its own ignored files, such as build output.
 - An instruction file a little over the limit is given to the model whole, and a doc file that is a link to nothing is named as that.
+- Answers show `&amp;` and `&lt;` as the characters they stand for, break lines at `<br>`, follow a table's column alignment and hide link definitions that a link uses. A list of sources at the end of an answer shows every line, also as bullets, under a bold title, when an address is on the next line and when the answer cites them.
+- A link in an answer keeps its address while the answer streams, also when two numbers stand for the same address.
+- `/help` reads right to its end.
+- The image viewer scrolls to its buttons in a very short window.
+- Arabic, Hebrew and other right-to-left text reads from the right in answers, titles, your messages and every text box. Code, the box you edit a command in and an MCP server's boxes stay left to right.
 
 ## [0.4.0] - 2026-12-11
 
