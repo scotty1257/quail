@@ -42,10 +42,10 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail` | Coding agent inside a git repo; personal assistant (memory, notes, todos, web) anywhere else |
 | `quail code` / `quail chat` | Pick the coding agent or the personal assistant outright |
 | `quail work [prompt]` | Documents and research in the current folder: notes, drafts, reports. quail reads, edits and creates files, runs commands (pandoc, git, a script) and reads the web. Edits and commands ask first, as in code mode; shift+tab turns auto mode on. It has no repo map, test checks or plan mode. `quail work -c` continues the newest work conversation here |
-| `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` |
-| `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather |
-| `quail cmd "…"` | Suggest a shell command. Better: the `??` widget (below) |
-| `quail code --auto -p "…"` | Headless run for scripts, cron or git hooks. The answer goes to stdout, tool activity to stderr. Add `--output-format json` or `stream-json` for machine-readable output |
+| `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` (up to 10 million characters). Piped text is never taken for your own words: it isn't remembered, searched for or read for `@` mentions |
+| `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather. It takes no words of its own |
+| `quail cmd "…"` | Suggest a shell command. It uses the first 8,000 characters of piped text. Better: the `??` widget (below) |
+| `quail code --auto -p "…"` | Headless run for scripts, cron or git hooks. The answer goes to stdout, tool activity to stderr. Add `--output-format json` or `stream-json` for machine-readable output (`"estimated": true` in its usage marks token counts the provider didn't report). The prompt needs no quotes and may start with a dash, and piped text goes with it. In a `while read` loop or a git hook, add `< /dev/null`, or quail reads the loop's input |
 | `quail code --worktree[=name]` | Work in an isolated git worktree on branch `quail/<name>` |
 | `quail code --plan` | Start in plan mode: investigate read-only, then approve a plan |
 | `quail trust` | Trust this project's settings, shell command templates, instructions, agents, skills and project-provided language servers |
@@ -102,7 +102,7 @@ mkdir -p ~/.local/share/quail/voice && git clone https://github.com/naklecha/car
 
 Until the voice is there, quail reads with macOS `say`. Settings, under `[voice]`: `engine` (`caramel` | `say`), `name` (Caramel-2: `caramel-2-female` or `caramel-2-male`, default `caramel-2-female`; with `say`, a `say -v '?'` voice), `tone` (Caramel-2: `normal`, `thinking`, `happy`, `excited`, `serious` or `shout`), `bestOf` (Caramel-2 takes to make and keep the cleanest of, 1–4; 1 is one take, about twice as fast), `rate` (`say`: words per minute) and `ttsModel` (the Caramel-2 repo folder; empty uses the path above). `QUAIL_VOICE_DIR` moves the voice folder for both models.
 
-**Talking in the Quail app and quail web.** When the engine can both transcribe (the whisper model above) and speak (Caramel-2), the message box shows a mic button and a Talk switch. Mic: tap to record, tap again or press Enter to put the words at the cursor, Esc to cancel. Talk: quail listens until you stop speaking, sends what you said, reads the answer aloud with the mic closed, then listens again; Esc or a tap on "Speaking" stops it, an approval pauses it, and it turns off after two minutes of silence. Answers to spoken messages are written for listening: short sentences, no tables or code unless you ask. On Home, Talk opens a new conversation in the mode and project you picked and starts listening there. Settings ▸ Voice ▸ Read answers aloud speaks every finished answer on that device. The audio goes only to your quail engine, which transcribes and speaks on its own machine (your Mac, or the quail web container, which has both models built in). `quail web` logs at startup whether voice is on and, if not, what is missing; `[voice] input = false` turns the controls off.
+**Talking in the Quail app and quail web.** When the engine can both transcribe (the whisper model above) and speak (Caramel-2), the message box shows a mic button and a Talk switch. Mic: tap to record, tap again or press Enter to put the words at the cursor, Esc to cancel. Talk: quail listens until you stop speaking, sends what you said, reads the answer aloud with the mic closed, then listens again; Esc or a tap on "Speaking" stops it, an approval pauses it, and it turns off after two minutes of silence. Answers to spoken messages are written for listening: short sentences, no tables or code unless you ask. On Home, Talk opens a new conversation in the mode and project you picked and starts listening there. Settings ▸ Voice ▸ Read answers aloud on this device speaks every finished answer there. The audio goes only to your quail engine, which transcribes and speaks on its own machine (your Mac, or the quail web container, which has both models built in). `quail web` logs at startup whether voice is on and, if not, what is missing; `[voice] input = false` turns the controls off.
 
 **Keys:**
 - `enter` sends.
@@ -132,6 +132,7 @@ Code mode can read, search, edit and write files and run commands. Reading is al
 - `kill`, `pkill` and `killall` (`kill -0`, which only checks that a process is running, doesn't ask)
 - system commands such as `launchctl`, `diskutil` and `shutdown` (`launchctl list` and the other launchctl commands that only print don't ask)
 - writes outside the project
+- the first call after one that the model wrote as text and that didn't run. A headless `--auto` run stops there; open the conversation with `quail -c` and allow one such call to go on
 - `fetch_url` to this machine or your local network (localhost, private and link-local addresses, `.local` names)
 
 In auto mode, commands quail approves on its own run in a **macOS sandbox** (`sandbox-exec`). They can write only inside the project, temp folders and package caches. Network access stays on so installs work. `sandbox = false` in config.toml runs them without it. If the sandbox blocks a command (it tried to write somewhere else, say `npm install -g`), quail asks whether to run it again without the sandbox: once, or, for a package-manager install with plain package names (`npm install -g node-gyp`, `brew install jq`), for every command starting the same way this session. Deny rules, hooks and the network-after-secrets check still apply, and headless runs never rerun. Command output also carries short hints for common setup snags: npm install scripts that need approving, `npx` refusing to install, pip's externally-managed environment, and a missing tool's Homebrew formula.
@@ -195,7 +196,7 @@ fast  = "hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M"   # ti
 
 **Background commands.** `run_command background=true` starts dev servers and watchers without blocking the turn. The model reads their output and stops them with the `jobs` tool. You can do the same with `/jobs`, `/jobs <n>` and `/jobs kill <n>`. When a background job ends, the model is told on its next step. Jobs are stopped when quail exits.
 
-**Worktrees.** `quail code --worktree` (or `--worktree=name`) creates `.quail/worktrees/<name>` on branch `quail/<name>` and works there, so your checkout is never touched. That folder is added to `.git/info/exclude`. On exit, a worktree with no changes is removed. One with changes or commits is kept, and quail prints how to merge or discard it.
+**Worktrees.** `quail code --worktree` (or `--worktree=name`) creates `.quail/worktrees/<name>` on branch `quail/<name>` and works there, so your checkout is never touched. With `-c` it goes on with the project's last code conversation. That folder is added to `.git/info/exclude`. On exit, a worktree with no changes is removed. One with changes or commits is kept, and quail prints how to merge or discard it.
 
 **Fresh git status.** The code-mode system prompt never changes during a session, and is the same in every project, so the model server can keep reusing it from its cache. The project's details (working directory, test command, instructions, file list, repo map) come with your first message, and again after compaction; the current branch, `git status` and the files created or deleted since are sent with later messages, only when they've changed.
 
@@ -221,9 +222,9 @@ match   = "edit_file|write_file"
 command = "npx prettier --write \"$QUAIL_FILE\""
 ```
 
-- **Rules** are `tool` or `tool(pattern)`. For files, the pattern is a glob on the project-relative path. For `run_command` it's the command, and a compound command (`a && b`) is allowed only if every part matches. For `fetch_url` it's the URL as it will be requested (no user info or `#fragment`): `*` stays within the host or one path segment and `**` spans segments, so `fetch_url(https://*.example.com/**)` allows that domain and nothing else. Commands with `$(…)`, backticks or redirects are never allowed automatically. When quail asks for approval, "always allow … in this project" saves a narrow rule such as `run_command(npm run*)`. Dangerous commands still ask.
+- **Rules** are `tool` or `tool(pattern)`. For files, the pattern is a glob on the project-relative path. For `run_command` it's the command, and a compound command (`a && b`) is allowed only if every part matches. For `fetch_url` it's the URL as it will be requested (no user info or `#fragment`): `*` stays within the host or one path segment and `**` spans segments, so `fetch_url(https://*.example.com/**)` allows that domain and nothing else. A pattern works only on a tool that has something to match; for an MCP tool that is its `path`. Commands with `$(…)`, backticks or redirects are never allowed automatically. When quail asks for approval, "always allow … in this project" saves a narrow rule such as `run_command(npm run*)`. Dangerous commands still ask.
 - **Checks** are how quail verifies the model's work. If `afterEdit` fails, the errors go back right away. If `verify` fails, the model can't finish: it gets the failure output and has to fix it, up to `maxRounds` times.
-- **Hooks** run for the tools their `match` names. It's a regular expression on the whole tool name (`edit_file|write_file`, `mcp_.*`), not a glob, and an invalid one makes the hook run for every tool. `timeout` is how many seconds a hook may run, a number above 0 (default 60). Hooks get event JSON on stdin and `QUAIL_EVENT`, `QUAIL_SESSION_ID`, `QUAIL_TOOL`, `QUAIL_FILE`, `QUAIL_COMMAND` and `QUAIL_PROJECT_DIR` as environment variables, on top of quail's whole environment: like a command you type, a hook sees every variable exported in your shell, API keys and tokens included. That is why a project's hooks wait for `/trust`; checks (`afterEdit`, `verify`) run the same way. What the exit code does:
+- **Hooks** run for the tools their `match` names. It's a regular expression on the whole tool name (`edit_file|write_file`, or `github_.*` for the tools of an MCP server named `github`), not a glob, and an invalid one makes the hook run for every tool. `timeout` is how many seconds a hook may run, a number above 0 (default 60). Hooks get event JSON on stdin and `QUAIL_EVENT`, `QUAIL_SESSION_ID`, `QUAIL_TOOL`, `QUAIL_FILE`, `QUAIL_COMMAND` and `QUAIL_PROJECT_DIR` as environment variables, on top of quail's whole environment: like a command you type, a hook sees every variable exported in your shell, API keys and tokens included. That is why a project's hooks wait for `/trust`; checks (`afterEdit`, `verify`) run the same way. What the exit code does:
   - **0:** for `UserPromptSubmit`, stdout is added to the prompt.
   - **2:** the hook blocks the action. A `PreToolUse` hook stops the call, a `PostToolUse` hook sends its stderr to the model as feedback, and a `Stop` hook makes the model keep going.
   - **Anything else:** quail shows you a warning and carries on.
@@ -259,6 +260,8 @@ Each entry of `tool_calls`, and each `tool_end` event below, has `is_error`, and
 quail code -p "run the tests and fix failures" --allow "run_command(npm test*)" --allow "edit_file(src/**)" --output-format json
 ```
 
+quail doesn't start with a `--deny` rule it can't use, and `--deny` wins when a rule is in both. A flag that takes one value is refused when it is given twice.
+
 The exit code is 0 on success, 1 on an error, and 2 if a call was skipped because it needed approval.
 
 quail also includes a **code map** in its context: the project's definitions with their signatures, most-used files first, so the model knows where things are without reading everything (the repo map under [Code intelligence](#code-intelligence)).
@@ -271,7 +274,7 @@ Assistant mode has memory, notes, todos and **Apple Reminders**. "Remind me at 5
 
 On the Mac, "make a note that the boiler code is 4412" adds a note to Apple's **Notes app**, in your default folder. quail shows you the note and asks first. It keeps its own copy so it can find the note later without reading the rest of your notes: a change you make in the Notes app doesn't reach that copy, and deleting a note through quail removes only the copy. The first time, macOS asks whether quail may control Notes; you can change the answer in System Settings → Privacy & Security → Automation.
 
-quail remembers lasting things you tell it about yourself (who you are, a standing preference such as "I prefer metric units", a relationship, a routine, a goal, a long-running project) and anything you ask it to remember ("remember that the bins go out on Thursdays"), and brings them into every new chat. It does not remember questions you ask, facts it looks up, the task at hand, or anything it said itself. In code, work and ask mode it saves only what you ask it to remember. It saves as you talk, without asking, and says so in one line ("Remembered 1 thing about you", or "Updated…" when a fact replaced an older one); `/memory undo` takes the last change back. Set `memory.capture = "ask"` under `[memory]` to review them when a chat ends instead, or `"off"`. quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto"). Memory recalls by keyword; with `models.embed` set it also searches by meaning.
+quail remembers lasting things you tell it about yourself (who you are, a standing preference such as "I prefer metric units", a relationship, a routine, a goal, a long-running project) and anything you ask it to remember ("remember that the bins go out on Thursdays"), and brings them into every new chat. It does not remember questions you ask, facts it looks up, the task at hand, or anything it said itself. In code, work and ask mode it saves only what you ask it to remember. It saves as you talk, without asking, and says so in one line ("Remembered 1 thing about you", or "Updated…" when a fact replaced an older one); `/memory undo` takes the last change back, and `/memory undo #12` the last change to memory 12 (in a shell, `quail memory undo 12`). Set `memory.capture = "ask"` under `[memory]` to review them when a chat ends instead, or `"off"`. quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto"). Memory recalls by keyword; with `models.embed` set it also searches by meaning.
 
 Each memory has a kind (identity, preference, relationship, routine, goal, project, fact) and the people it mentions. `/memory` lists them by kind; `/memory edit <id> <text>`, `forget <id>`, `history <id>`, `undo`, `people` and `profile` look after them, and `quail memory export` writes the whole journal, which `quail memory import <path>` reads back. quail also keeps a short summary of each longer conversation, so "what did we decide about the trip?" finds it, and a short profile of you that rides with every message. `/memory profile rebuild` rebuilds the profile from what quail remembers; in quail web and the desktop app, the Rebuild button on the Memory page's Profile section does the same. Notes and todos live in the same local SQLite database (`~/.local/share/quail/quail.db`). Write free-form instructions for its personality in `~/.config/quail/persona.md`.
 
@@ -322,7 +325,7 @@ for the local address directly to approve it. Redirects are followed for at most
 
 Once search works, the model uses `web_search` and `fetch_url` itself when a question needs real-world facts, and cites what it read. In ask and chat mode, `/web` cycles through three settings:
 - `auto` (the default): the model decides when to search.
-- `always`: before each answer, quail searches and reads the top pages, and the answer cites them as [1], [2]. Use this if your small model makes up facts instead of searching. A question about a market price or a company's figures is the exception: `quote` and `company` answer those, with no search first.
+- `always`: before each answer, quail plans a search from the words you typed (for a custom command, the line you typed) and reads the top pages, and the answer cites them as [1], [2]. Use this if your small model makes up facts instead of searching. A question about a market price or a company's figures is the exception: `quote` and `company` answer those, with no search first.
 - `off`: no web search.
 
 ### Location: where you are, what's nearby, how to get there
@@ -587,7 +590,7 @@ OpenRouter image model and saves the result in the project.
 `quail serve` starts an HTTP API on 127.0.0.1 (port 4317, or `--port <n>`) and prints a token. Start it in the directory
 you want sessions to work in: a session's `cwd` must be that directory or inside it.
 
-- `POST /sessions` with `{mode, cwd, model, auto}` creates a session and returns `{id, mode, model, auto}`.
+- `POST /sessions` with `{mode, cwd, model, auto}` creates a session and returns `{id, mode, model, auto, settingsProblems}`; `settingsProblems` lists the rules, hooks and checks it can't use, as texts.
 - `POST /sessions/:id/messages` with `{input}` streams the turn as server-sent events.
 - `GET /sessions/:id` returns the transcript; `DELETE /sessions/:id` stops and removes the session.
 
@@ -735,7 +738,7 @@ quail eval compare before.json after.json    # saved runs are in ~/.local/share/
 - `--runs K` (default 1) runs every task K times. Run i sends seed i at the temperature in your config, so the runs differ from each other. Ollama doesn't give the same output twice even with the same seed, so rerunning an eval won't reproduce it exactly. The summary shows how many runs of each task passed (k/K), the mean pass rate (pass@1), and the share of tasks that passed every run (pass^K).
 - `--suite live` runs the live coding tasks from `quail bench live` (they include the eval's code tasks). It can be mixed with the other suites: `--suite live,ask`.
 - `quail eval compare a.json b.json` takes, for each model in both files, every task in both files and averages each task's runs. It reports the mean change in pass rate (b − a) with a 95% interval. When the whole interval is above zero, b is better; when it's all below zero, b is worse; otherwise it says "no clear change". It also lists the tasks that moved. About ten runs per task are needed to tell a real 10-point change from noise.
-- `--record <dir>` keeps one JSON file per run, at `<dir>/<model>/<task>/run-<i>.json`. Each file has the result, the conversation (without the system prompt), each tool call with its result, the number of steps, what ended the turn (finished, step limit, timeout or error), a unified diff of what the model changed, and `check`: whether the hidden check passed and, when it failed, the test command's exit status and the failing tests with their assertion messages (cut to about 3000 characters). Use it to read back why a run failed.
+- `--record <dir>` keeps one JSON file per run, at `<dir>/<model>/<task>/run-<i>.json`. Each file has the result, the conversation (without the system prompt), each tool call with its result, the number of steps, what ended the turn (finished, step limit, timeout, error, refused calls, a watchdog, an empty or cut-off answer, or a call that needed approval), a unified diff of what the model changed, and `check`: whether the hidden check passed and, when it failed, the test command's exit status and the failing tests with their assertion messages (cut to about 3000 characters). Use it to read back why a run failed.
 
 #### Diff quality and the v06 suite
 
@@ -804,7 +807,8 @@ Other settings worth knowing:
 | `QUAIL_DATA_DIR` | Where the database, history, telemetry, checkpoints and caches live (default `~/.local/share/quail`) |
 | `QUAIL_DB` | The SQLite database file (default `quail.db` in the data folder; `:memory:` works) |
 | `QUAIL_PROJECTS_DIR` | Where `quail web` clones repositories and starts chats (default `projects/` in the data folder) |
-| `QUAIL_DEVICE` | This device's name in the memory journal (default: the host name) |
+| `NO_COLOR` | Set to anything, takes the colours out of what quail prints |
+| `QUAIL_DEVICE` | This device's name in the memory journal (default: the host name the memory database first saw) |
 | `QUAIL_PROFILES_DIR` | Where `quail profile` keeps model profiles (default `profiles/` in the config folder) |
 | `QUAIL_TELEMETRY` | `0` turns off the local request log (`quail stats` and bench then have nothing to read) |
 | `QUAIL_SERVE_TOKEN` | The API token for `quail serve` instead of a random one each start |
@@ -965,6 +969,8 @@ baseUrl = "http://localhost:8000/v1"
 apiKey = "..."
 ```
 
+quail reads providers when it starts, so restart it after you edit them.
+
 `quail models` shows each provider and whether it's connected.
 
 ## Built for small models
@@ -1099,7 +1105,7 @@ code = "llama/ornith"
 - When `old_string` doesn't match, the error shows the closest lines in the file, with line numbers, so the model can copy them exactly.
 - A successful edit echoes the changed lines, so the next edit doesn't need another read.
 - Placeholders such as `// ... existing code ...` are rejected.
-- `write_file` won't overwrite an existing file longer than `edits.maxRewriteLines` (40 by default).
+- `write_file` won't overwrite an existing file longer than `edits.maxRewriteLines` (40 by default), or one the model hasn't been shown in full.
 - `write_file` with `append: true` adds to the end of a file, so a long new file can be written in parts. It asks for approval exactly as a plain write does.
 - A long failing test run (vitest, jest, node:test, pytest, unittest or cargo) reaches the model as each failing test's name, first error and first stack frame in your project. The full output is saved to a file named in the result.
 - Aider-style `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks written as text are applied as edits.
