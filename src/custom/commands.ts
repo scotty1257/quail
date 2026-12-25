@@ -9,6 +9,7 @@ import { ignoredThink, readAskedThink } from '../llm/thinklevels';
 import { commandsDir } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { commandReadTaint } from '../tools/classify';
+import { isEnvFile } from '../tools/sensitive';
 import { tildify } from '../util/format';
 import { readSmallFile } from '../util/smallfile';
 import { nameSlug } from '../util/text';
@@ -152,7 +153,9 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
   const words = args.split(/\s+/).filter(Boolean);
   // Judged before they run and after: a part may delete the file it read, or make it.
   const reads = () => shell.map((part) => shellPartRead(part, args, words, cwd)).find(Boolean);
-  const before = trusted ? reads() : undefined;
+  const before = trusted && shell.length ? reads() : undefined;
+  const envBefore = trusted && shell.length && !before ? envLines(cwd) : undefined;
+  let output = ''; // what the shell parts printed
   let text = '';
   let at = 0;
   let usesArgs = false; // when the template doesn't place its arguments, they go at the end
@@ -161,10 +164,13 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
     usesArgs ||= m[2] !== undefined || m[0] === '$ARGUMENTS' || (m[1] !== undefined && SHELL_ARGS.test(m[1]));
     text += c.body.slice(at, m.index);
     at = m.index + m[0].length;
-    text += await placeholderValue(m, args, words, cwd, trusted);
+    const value = await placeholderValue(m, args, words, cwd, trusted);
+    text += value;
+    if (m[1] !== undefined) output += value;
   }
   text += c.body.slice(at);
-  const read = before ?? (trusted ? reads() : undefined);
+  const read =
+    before ?? (envBefore ? (reads() ?? envLineIn(output, envBefore) ?? envLineIn(output, envLines(cwd))) : undefined);
   if (args && !usesArgs) text += `\n\n${args}`;
   const pins = pinsOf(c, trusted);
   const notices = [
@@ -240,20 +246,14 @@ const SHELL_ARGS = /\$\{?(ARGUMENTS\b|[1-9])/;
 const SYNTAX = /['"`\\$;&|<>(){}#\r\n]/g;
 /** An argument as a shell part names it: `$1`, `${1}`, or with an operator, as in `${1:-a.txt}` (group 3). */
 const SHELL_ARG = /\$(?:([1-9])(?!\d)|ARGUMENTS\b|\{(ARGUMENTS\b|[1-9](?!\d))([^{}]*)\})/g;
-/** A value the shell cuts or changes (`${1%.bak}`, `${f/x/y}`, `${1:2}`, `${!1}`); `${@:2}` only leaves words out. */
-const CHANGED = /\$\{(?:!|\w+(?:[%#/^,@]|:(?![-=+?]))|[@*][%#/^,@])/;
-/** Another variable than an argument's, right beside more text: `.$f`, `$dir/$1`. */
-const JOINED = /[\w.~/-]\$(?:[A-Za-z_@*]|\{)|\$(?:[A-Za-z_]\w*|[@*]|\{[^{}]*\})[\w.~/$-]/;
-/** What runs text as a command: `eval`, `| sh`, `bash -c`. */
-const RUNS_TEXT = /\b(?:eval|source|(?:ba|z|da|k)?sh)\b|\s-\w*c\b/;
-
-const UNCLEAR_READ = "ran a command that puts a file's name together, so quail can't tell what it read";
+/** What runs text as a command: `eval`, `| sh`, `sh <`, `bash -c`; not `bash script.sh`. */
+const RUNS_TEXT = /\b(?:eval|source)\b|\|\s*(?:ba|z|da|k)?sh\b|\b(?:ba|z|da|k)?sh\s+(?:-\w*c\b|<)/;
 
 /**
  * What a shell part reads that the egress guard counts, with the arguments as typed (`cat $1` reads whatever they
  * name). Where quail can't tell which argument goes where (`$@`, `shift`, a variable of the part's own, a value with
- * quotes in it), every argument counts as a file the part reads, and for `eval` or `sh -c` as a command too. Where the
- * shell makes a name out of an argument (CHANGED, JOINED) it can be any file, so that counts as it is.
+ * quotes in it), every argument counts as a file the part reads, and for `eval` or `sh -c` as a command too. A name
+ * the shell puts together (`.$f`, `${1%x}`) can't be judged here: envLineIn looks at what came out.
  */
 function shellPartRead(part: string, args: string, words: string[], cwd: string): string | undefined {
   const value = (digit?: string) => (digit ? (words[Number(digit) - 1] ?? '') : args).replace(SYNTAX, ' ');
@@ -265,11 +265,58 @@ function shellPartRead(part: string, args: string, words: string[], cwd: string)
   const unclear = /\$(?!\()|\b(?:shift|set|eval|ARGUMENTS)\b/.test(rest) || args.search(SYNTAX) >= 0;
   if (unclear) lines.push(`cat ${[...words, args].map(quoted).join(' ')}`);
   if (RUNS_TEXT.test(part)) lines.push(args);
-  const read = lines.map((line) => commandReadTaint(line, cwd)).find(Boolean);
-  if (read || !words.length) return read;
-  // An argument's own place is filled in above, so only what stands beside another variable is unknown.
-  const others = part.replace(SHELL_ARG, (whole, _digit, _braced, operator?: string) => (operator ? whole : 'x'));
-  return CHANGED.test(part) || JOINED.test(others) ? UNCLEAR_READ : undefined;
+  return lines.map((line) => commandReadTaint(line, cwd)).find(Boolean);
+}
+
+/** A setting's name that says its value is a secret, whatever it looks like. */
+const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|PWD|PW$|PIN$|CRED|AUTH|SALT|PRIVATE/i;
+/** A value that gives nothing away: none, a switch, a small number, the usual words, this machine's address. */
+const ORDINARY =
+  /^(?:|true|false|yes|no|on|off|\d{1,5}|development|production|staging|testing|test|dev|prod|local|debug|info|warn|warning|error|(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?\/?)$/i;
+
+/** A setting's value, without its quotes or the comment after it. */
+const settingValue = (setting: string) =>
+  setting
+    .replace(/^[^=]*=\s*/, '')
+    .replace(/\s+#.*$/, '')
+    .replace(/^["']|["']$/g, '');
+
+/** Whether a line of an environment file holds nothing to keep back: `PORT=3000`, `NODE_ENV=test`, `API_KEY=`. */
+function isOrdinary(line: string): boolean {
+  const name = /^(?:export\s+)?([\w.-]+)\s*=/.exec(line)?.[1];
+  const value = settingValue(line);
+  return name !== undefined && ORDINARY.test(value) && (value === '' || !SECRET_NAME.test(name));
+}
+
+/**
+ * The project's own environment files (`.env`, `.env.local`), by name, with the lines and long values that would show
+ * one was read. A folder of that name, or a file too big for one, is left out. For one look only: never kept or logged.
+ */
+function envLines(cwd: string): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const name of namesIn(cwd).filter(isEnvFile)) {
+    const file = readSmallFile(join(cwd, name), MAX_TRUST_FILE);
+    if (!file || !('text' in file)) continue;
+    const lines = file.text.split('\n').map((line) => line.trim());
+    const settings = lines.filter((line) => line.length >= 6 && !line.startsWith('#') && !isOrdinary(line));
+    found.set(name, [...settings, ...settings.map(settingValue).filter((value) => value.length >= 16)]);
+  }
+  return found;
+}
+
+/** The names in a folder; none when it is gone or can't be read. */
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
+/** Why `output` counts as reading an environment file: a line of one is in it, however the shell part named the file. */
+function envLineIn(output: string, files: Map<string, string[]>): string | undefined {
+  for (const [name, lines] of files)
+    if (lines.some((line) => output.includes(line))) return `ran a command that reads ${name} (an environment file)`;
 }
 
 /** A shell part with every default in the place of its argument: `${1:-a.txt}` as `a.txt`, one in another included. */

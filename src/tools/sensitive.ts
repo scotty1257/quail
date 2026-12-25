@@ -232,8 +232,11 @@ function secretReason(abs: string, real: string | undefined, cwd: string, search
   if (search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
     return `${shown} (${search ? 'a folder that holds secrets' : 'a secret file'})`;
   const name = basename(real);
-  if (ENV_FILE.test(name) && !ENV_EXAMPLE.test(name)) return `${shown} (an environment file)`;
+  if (isEnvFile(name)) return `${shown} (an environment file)`;
 }
+
+/** Whether a file of this name is an environment file that may hold secrets (`.env.local`, not `.env.example`). */
+export const isEnvFile = (name: string): boolean => ENV_FILE.test(name) && !ENV_EXAMPLE.test(name);
 
 /**
  * Like secretPathReason, and also when a secret location is inside the folder being searched. It names every one that is

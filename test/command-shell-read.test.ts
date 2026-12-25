@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,6 +40,10 @@ describe('what a custom command’s shell part read (#546)', () => {
     ['cat "${1:-${2:-.env}}"', ''],
     ['echo "$ARGUMENTS" | sh', 'cat .e""nv'],
     ['rm .env; echo KEY=abc > .env; cat .env', ''],
+    ['f=".$1"; cat "$f"', 'env'],
+    ['cat "$(basename "$1" .txt)"', '.env.txt'],
+    ['echo "$1" | xargs -I{} cat .{}', 'env'],
+    ['grep -rhn "$ARGUMENTS" .', 'KEY'],
   ])('counts for `%s` with %j', async (part, args) => {
     const { text, read } = await ran(part, args);
     expect(text).toContain('KEY=abc');
@@ -55,6 +59,13 @@ describe('what a custom command’s shell part read (#546)', () => {
     ['grep -rn "$ARGUMENTS" .', 'foo bar'],
     ["awk '{print $1}' a.txt", 'a.txt'],
     ['cat "${@:2}"', 'x a.txt'],
+    // Everyday ones that cut or join text: network calls would ask for the rest of the conversation.
+    ['git log "v${1#v}"..HEAD', 'v1.2'],
+    ['git log -${1:-5}', '3'],
+    ['b=main; git log "$b..$1"', 'topic'],
+    ['for f in $ARGUMENTS; do cat "$PWD/$f"; done', 'a.txt'],
+    ['grep -c "$1" a.txt', 'env'],
+    ['bash x.sh "$1"', 'env'],
     ['for f in $ARGUMENTS; do wc -l "$f"; done', 'a.txt'],
   ])('does not count for `%s` with %j', async (part, args) => {
     expect((await ran(part, args)).read).toBeUndefined();
@@ -68,5 +79,49 @@ describe('what a custom command’s shell part read (#546)', () => {
       source: 'user',
     } as unknown as CustomCommand;
     expect((await expandCommand(command, '', cwd)).read).toBeDefined();
+  });
+
+  /** What counts when a part whose words say nothing prints a file that `.env` is a copy of. */
+  async function printed(env: string, args = 'copy.txt') {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-shell-read-')));
+    writeFileSync(join(cwd, '.env'), env);
+    writeFileSync(join(cwd, 'copy.txt'), env);
+    const command = { name: '/x', body: '!`cat "$1"`', source: 'user' } as unknown as CustomCommand;
+    return (await expandCommand(command, args, cwd)).read;
+  }
+
+  it.each([
+    'NODE_ENV=development',
+    'PORT=3000',
+    'export LOG_LEVEL="info"',
+    'DEBUG=true # while testing',
+    'HOST=127.0.0.1',
+    'BASE_URL=http://localhost:3000/',
+    'API_KEY=',
+    '# the key goes here',
+  ])('does not take an ordinary line for a secret: %s', async (line) => {
+    expect(await printed(`${line}\n`)).toBeUndefined();
+  });
+
+  it.each([
+    'KEY=abc',
+    'DB_PASSWORD=test',
+    'LOGIN_PIN=4711',
+    'REDIS=redis://:pw@localhost:6379',
+    'APP_ID=k3-xx-91',
+    'PORT=3000\r\nSTRIPE=sk_test_1',
+  ])('takes any other for one: %s', async (line) => {
+    expect(await printed(`${line}\n`)).toBe('ran a command that reads .env (an environment file)');
+  });
+
+  it('runs as before when .env is a folder or huge, and when the project folder is gone', async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-shell-read-')));
+    const command = { name: '/x', body: '!`echo hello`', source: 'user' } as unknown as CustomCommand;
+    mkdirSync(join(cwd, '.env'));
+    writeFileSync(join(cwd, '.env.local'), 'A=hello-hello\n'.repeat(200_000));
+    expect(await expandCommand(command, '', cwd)).toMatchObject({ text: expect.stringContaining('hello') });
+    writeFileSync(join(cwd, 'file'), '');
+    for (const gone of [join(cwd, 'missing'), join(cwd, 'file')])
+      expect((await expandCommand(command, '', gone)).read).toBeUndefined();
   });
 });
