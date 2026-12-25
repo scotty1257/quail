@@ -6,6 +6,7 @@ import {
   type RevisionAction,
   refusal,
   STILL_WORKING,
+  STOPPED_BEFORE_SENT,
 } from '../agent/revise';
 import type { Session } from '../agent/session';
 import { untouchedLines } from '../git/checkpoints';
@@ -51,6 +52,9 @@ const CHANGED = 'The conversation changed while quail was getting ready, so noth
  * Steps 1 and 2 wait on other things (a hook, git), and another client or command can change the conversation
  * meanwhile. So before step 2 and again before step 3 the conversation must be the one the revision was planned
  * against: the same session, and no change since (its generation). Otherwise it is refused as `changed`.
+ *
+ * The owner can stop a message that is ready too. That refuses the revision for as long as nothing has changed. Once
+ * files are back it goes through, or they would no longer fit the conversation: `send` then stops the message.
  */
 export async function reviseConversation(
   host: CommandHost,
@@ -69,27 +73,29 @@ export async function reviseConversation(
     return same ? undefined : refusal('changed', CHANGED);
   };
 
-  let send: (() => void) | undefined;
+  let message: ReadyMessage | undefined;
   if (plan.action !== 'delete') {
     const ready = await readyToSend(host, plan);
     if ('refused' in ready) return refusal('send', ready.refused);
-    send = ready.send;
+    message = ready;
   }
+  const stoppedOrOvertaken = () => (message?.stop?.aborted ? refusal('send', STOPPED_BEFORE_SENT) : overtaken());
   let said: string;
+  let restored = 0;
   /** What a retry's restore left alone (nested repositories), in /rewind's words. */
   let left: string[] = [];
   if (plan.action === 'retry') {
-    const before = overtaken();
+    const before = stoppedOrOvertaken();
     if (before) return before;
-    const files = await restoreTurnFiles(s, at);
+    const files = await restoreTurnFiles(s, at, stoppedOrOvertaken);
     if ('ok' in files) return files;
-    const { restored } = files;
+    restored = files.restored;
     said = `Retrying${restored ? ` — restored ${restored} file${restored === 1 ? '' : 's'} first` : ''}.`;
     left = files.left;
   } else {
     said = [whatHappened(plan), await filesLeft(s, plan)].filter(Boolean).join(' ');
   }
-  const now = overtaken();
+  const now = restored ? overtaken() : stoppedOrOvertaken();
   if (now) return now;
   // A message about to be sent again keeps its saved conversation, even when it was the first.
   cutConversation(s, at, { resending: plan.action !== 'delete' });
@@ -97,16 +103,19 @@ export async function reviseConversation(
   host.notice(said, plan.action === 'retry' ? 'info' : 'ok');
   // A nested repository's files were not restored: the retry starts from them as they are, and the owner should know.
   if (left.length) host.notice(left.join(' '), 'warn');
-  send?.();
+  message?.send();
   return { ok: true, action: plan.action, turn: plan.turn.number, later: plan.later };
 }
+
+/** A message that is ready to go, as CommandHost.prepare gives it. */
+type ReadyMessage = { send: () => void; stop?: AbortSignal };
 
 /**
  * The message of a retry or an edit, ready to go: checked by the front end when it can (host.prepare), otherwise
  * handed to its normal submit. Pasted images ride along as they were; @file mentions in the owner's own words are
  * attached again.
  */
-async function readyToSend(host: CommandHost, plan: Revision): Promise<{ send: () => void } | { refused: string }> {
+async function readyToSend(host: CommandHost, plan: Revision): Promise<ReadyMessage | { refused: string }> {
   const images = plan.turn.images?.length ? { images: plan.turn.images as string[] } : undefined;
   const own = plan.own ? { own: true, ...(plan.unread.length ? { unread: plan.unread } : {}) } : undefined;
   if (host.prepare) return host.prepare(plan.text, images || own ? { ...images, ...own } : undefined);
@@ -131,9 +140,14 @@ const UNKNOWN_POSITIONS_RETRY =
  * Put the files back as they were before the turn at `at` (/retry), and return how many changed and the sentences
  * for what the restore left alone (a nested repository), as /rewind says them. /retry has no
  * dialog, so a file that may hold the owner's changes is never overwritten or deleted here: that is a refusal which
- * names /rewind, where the owner sees what would be lost. No checkpoint means nothing to restore.
+ * names /rewind, where the owner sees what would be lost. No checkpoint means nothing to restore. `halted` is asked
+ * last, when comparing the files is done and none has been touched.
  */
-async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: number; left: string[] } | Refusal> {
+async function restoreTurnFiles(
+  s: Session,
+  at: number,
+  halted: () => Refusal | undefined,
+): Promise<{ restored: number; left: string[] } | Refusal> {
   const cps = s.history;
   // A reopened conversation reads its checkpoints back in the background: this waits, or there are none to restore.
   if ((await cps.checkpoints()).length && !s.conversation.view.numbering.known)
@@ -150,6 +164,8 @@ async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: num
         `Didn't retry: ${files} may hold changes of yours from during or since the turn (${named}), and retrying would overwrite or delete ${them}. /rewind shows what would be lost and can keep ${them}.`,
       );
     }
+    const now = halted();
+    if (now) return now;
     const done = await cps.restore(cp);
     return { restored: done.changed.length, left: untouchedLines(done.untouched, '/retry') };
   } catch (e) {

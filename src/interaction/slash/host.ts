@@ -93,12 +93,15 @@ export interface CommandHost {
    * that can refuse it (attaching @files and images, checking the model can see images, the UserPromptSubmit
    * hooks). Resolves to `send`, which starts the turn without asking any of that again, or to `refused`, the
    * sentence to show; then nothing has been changed. Without it the message goes through `submit`, unchecked.
+   *
+   * `stop` is aborted when the owner stops the message once it is ready. A command that has changed nothing yet gives
+   * it up. One that has goes on, and `send` starts the turn as a stopped one.
    */
   prepare?(
     text: string,
     /** `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. */
     opts?: { images?: string[]; own?: boolean; unread?: string[] },
-  ): Promise<{ send: () => void } | { refused: string }>;
+  ): Promise<{ send: () => void; stop?: AbortSignal } | { refused: string }>;
   /**
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined
    * when they pressed Esc. Only a front end that can hand its prompt box over has it; without it /edit says so.

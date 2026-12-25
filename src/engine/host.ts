@@ -629,16 +629,18 @@ export class SessionHost {
   }
 
   /**
-   * Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. Returns the
-   * turn's id, or undefined when the message waits.
+   * Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. One that was
+   * `stopped` on its way ends as it starts, as a turn does that is stopped before the model answers. Returns the turn's
+   * id, or undefined when the message waits.
    */
-  private startTurn(live: Live, input: Input): string | undefined {
+  private startTurn(live: Live, input: Input, stopped?: AbortSignal): string | undefined {
     if (held(live)) {
       live.queue.push(joining(input));
       this.queueChanged(live);
       return;
     }
     const turn = this.newTurn(live);
+    if (stopped?.aborted) turn.controller.abort();
     turn.done = this.runTurn(live, turn, input);
     return turn.turnId;
   }
@@ -715,13 +717,10 @@ export class SessionHost {
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     if (cmd === '/say') return failure('unavailable', this.hubServed ? SAY_ON_AN_OLD_PAGE : SAY_NOT_HERE);
     // A command that is no built-in takes its place at once: a message read with it from the socket would go first.
-    const outcome = findBuiltin(cmd) ? await runCommand(this.commandHost(live, sender, requestId), line) : 'unknown';
-    this.contextChanged(live);
-    if (outcome === 'ran') {
-      // Sent while /retry or /edit got its message ready, and that one did not go after all.
-      this.runQueued(live);
-      return ok<'command.invoke'>({ ran: true });
-    }
+    const outcome = findBuiltin(cmd)
+      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand(host, line))
+      : 'unknown';
+    if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
     const cwd = live.session.cwd;
     const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
@@ -765,7 +764,7 @@ export class SessionHost {
     if (held(live)) {
       live.queue.push(joining({ text: '', line, images, writing }));
       this.queueChanged(live);
-    } else this.prepare(live, writing);
+    } else this.prepare(live, writing, 'preparing');
     const written = await unlessStopped(writing.signal, () => work(writing.signal)).catch((e) => ({
       error: messageOf(e),
     }));
@@ -802,15 +801,15 @@ export class SessionHost {
     });
     live.working.set(stop, { phase, ended, end });
     // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
-    if (phase !== 'preparing') this.statusChanged(live, { busy: true });
+    if (phase === 'compacting') this.statusChanged(live, { busy: true });
   }
 
   /**
-   * Holds the conversation for a command that writes its message, and names it to the clients unless that is done
+   * Holds the conversation for a command that gets a message ready, and says so to the clients unless that is done
    * already: most commands only fill in a text, and their turn starts at once.
    */
-  private prepare(live: Live, writing: AbortController): void {
-    this.hold(live, writing, 'preparing');
+  private prepare(live: Live, writing: AbortController, phase: 'preparing' | 'resending'): void {
+    this.hold(live, writing, phase);
     setImmediate(() => {
       if (live.working.has(writing) && !live.closing) this.statusChanged(live, { busy: true });
     });
@@ -885,17 +884,38 @@ export class SessionHost {
   }
 
   /**
-   * The front end a slash command sees in a client. It holds the conversation while a message is got ready to be sent
-   * again (`readying`), so that Stop gives the message up before the command has changed anything.
+   * Runs a command with the front end it sees in a client. A message that it gets ready to be sent again (/retry, /edit)
+   * holds the conversation from then until it is sent or the command ends without: the model's server and hooks may keep
+   * it waiting, and then the command still has files to put back and the conversation to cut. What is sent meanwhile
+   * waits, nothing closes the conversation, and Stop gives the message up (CommandHost.prepare).
    */
-  private commandHost(live: Live, sender: Sender, requestId: string): CommandHost {
+  private async withCommandHost<T>(
+    live: Live,
+    sender: Sender,
+    requestId: string,
+    run: (host: CommandHost) => Promise<T>,
+  ): Promise<T> {
     const stop = new AbortController();
-    const host = this.clientHost(live, sender, requestId, stop.signal);
-    return { ...host, prepare: (text, o) => this.readying(live, stop, () => host.prepare(text, o)) };
+    const host = this.clientHost(live, sender, requestId, stop);
+    const prepare: ClientHost['prepare'] = async (text, o) => {
+      if (live.closing) stop.abort();
+      this.prepare(live, stop, 'resending');
+      const ready = await unlessStopped(stop.signal, () => host.prepare(text, o));
+      return ready ?? { refused: STOPPED_BEFORE_SENT };
+    };
+    try {
+      return await run({ ...host, prepare, busy: () => held(live, stop) });
+    } finally {
+      this.contextChanged(live);
+      if (live.working.has(stop)) {
+        this.release(live, stop);
+        this.freed(live, stop.signal);
+      }
+    }
   }
 
-  /** What commandHost's commands do: everything goes out as frames to whoever is watching. */
-  private clientHost(live: Live, sender: Sender, requestId: string, stop: AbortSignal): ClientHost {
+  /** What a client's commands do: everything goes out as frames to whoever is watching. `stop` ends their message. */
+  private clientHost(live: Live, sender: Sender, requestId: string, stop: AbortController): ClientHost {
     const effect = (e: Omit<Extract<Controller, { kind: 'client.effect' }>, 'kind'>) =>
       this.sendEvent(live, { controller: { kind: 'client.effect', ...e } }, live.turn?.turnId, undefined, requestId);
     const say = (markdown: string) =>
@@ -947,12 +967,16 @@ export class SessionHost {
         const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
         const ready = await readyMessage(live.session, draft, messageSender(sender));
         if ('refused' in ready) return ready;
-        if (stop.aborted) return { refused: STOPPED_BEFORE_SENT };
-        const hooked = await live.session.promptHook(ready.text, stop);
+        if (stop.signal.aborted) return { refused: STOPPED_BEFORE_SENT };
+        const hooked = await live.session.promptHook(ready.text, stop.signal);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords, notAttached } = ready;
         const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread, notAttached };
-        return { send: () => void this.startTurn(live, input) };
+        const send = () => {
+          this.release(live, stop);
+          this.startTurn(live, input, stop.signal);
+        };
+        return { send, stop: stop.signal };
       },
       setAuto: (on) => {
         live.session.auto = on;
@@ -993,38 +1017,6 @@ export class SessionHost {
       },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
     };
-  }
-
-  /**
-   * The message of /retry, /edit or session.revise, once `work` has it ready. The model's server can be asked whether
-   * the model sees images, and the UserPromptSubmit hooks run: meanwhile quail is working, what is sent waits, and Stop
-   * ends it. Most messages are ready at once, and hold nothing.
-   */
-  private async readying<T extends object>(
-    live: Live,
-    stop: AbortController,
-    work: () => Promise<T>,
-  ): Promise<T | { refused: string }> {
-    const holding = setImmediate(() => (live.closing ? stop.abort() : this.hold(live, stop, 'resending')));
-    let ready: T | { refused: string } = { refused: STOPPED_BEFORE_SENT };
-    try {
-      ready = (await unlessStopped(stop.signal, work)) ?? ready;
-      return ready;
-    } finally {
-      clearImmediate(holding);
-      if (live.working.has(stop)) {
-        this.release(live, stop);
-        if ('refused' in ready) this.freed(live, stop.signal);
-        else this.idleUnlessSent(live);
-      }
-    }
-  }
-
-  /** Tells the clients that quail is idle, unless a message that is ready is sent at once: then it works on. */
-  private idleUnlessSent(live: Live): void {
-    setImmediate(() => {
-      if (!held(live) && !live.closing) this.statusChanged(live, { busy: false });
-    });
   }
 
   /**
@@ -1081,15 +1073,9 @@ export class SessionHost {
     sender: Sender,
     requestId: string,
   ): Promise<Served> {
-    const outcome = await reviseConversation(this.commandHost(live, sender, requestId), {
-      action: params.action,
-      ...optional({ turn: params.turn, text: params.text }),
-    });
-    // A cut changes the count. After a refusal nothing changed and this sends nothing, so it need not ask which.
-    this.contextChanged(live);
+    const ask = { action: params.action, ...optional({ turn: params.turn, text: params.text }) };
+    const outcome = await this.withCommandHost(live, sender, requestId, (host) => reviseConversation(host, ask));
     if (outcome.ok) return ok<'session.revise'>({ action: outcome.action, turn: outcome.turn, later: outcome.later });
-    // Sent while this message was got ready, to go after it.
-    this.runQueued(live);
     // The engine's sentence names the terminal's key; a page has a Stop button.
     if (outcome.reason === 'busy') return busy('quail is still working. Stop it, then try again.');
     return failure(REFUSAL_CODES[outcome.reason], outcome.message);
@@ -1402,7 +1388,7 @@ export class SessionHost {
     if (index < 0) return;
     const [next] = live.queue.splice(index, 1);
     this.queueChanged(live);
-    if (next.writing) this.prepare(live, next.writing);
+    if (next.writing) this.prepare(live, next.writing, 'preparing');
     else this.startTurn(live, next);
   }
 
@@ -1469,6 +1455,8 @@ export class SessionHost {
     this.broker.cancelAll(live.session.id);
     await running?.done;
     await Promise.all(commands.map(([, { ended }]) => ended));
+    // A retry whose files were back already has sent its message, which ends as it starts.
+    await live.turn?.done;
     live.session.save();
     this.saveQueue(live);
   }
@@ -1664,9 +1652,12 @@ function waitingDecision(live: Live, decisionIds: readonly string[]): 'A questio
   return decisionIds.length > 0 && decisionIds.every(asked) ? 'A question' : 'An approval';
 }
 
-/** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */
-function held(live: Live): boolean {
-  return live.turn !== undefined || live.working.size > 0;
+/**
+ * Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. A command
+ * leaves out what it holds itself (`own`).
+ */
+function held(live: Live, own?: AbortController): boolean {
+  return live.turn !== undefined || live.working.size > (own && live.working.has(own) ? 1 : 0);
 }
 
 /** The command that holds the conversation while its message is written, if one does. One that was stopped is none. */

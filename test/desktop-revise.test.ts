@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { prepareMessage } from '../src/agent/ready';
 import type { StoredMessage } from '../src/agent/request';
 import { typedWords } from '../src/attachments';
@@ -10,6 +10,7 @@ import { commandLineDraft } from '../src/cli/draft';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
+import { Checkpoints } from '../src/git/checkpoints';
 import type { Block, Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
@@ -621,7 +622,7 @@ describe('session.revise when something else is going on', () => {
     await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0, generation });
     const [first, second] = await Promise.all([
       a.call('session.revise', { sessionId, action: 'delete', turn: 2 }),
-      b.call('session.revise', { sessionId, action: 'edit', turn: 3, text: 'third, changed' }),
+      b.call('session.revise', { sessionId, action: 'delete', turn: 3 }),
     ]);
     expect(first.ok && first.result).toEqual({ action: 'delete', turn: 2, later: 1 });
     expect(second.ok).toBe(false);
@@ -635,6 +636,21 @@ describe('session.revise when something else is going on', () => {
     expect(b.texts()).toEqual(a.texts());
     expect(savedTexts(sessionId)).toEqual(['first']);
     expect(fake.requests).toHaveLength(3);
+  });
+
+  it('an edit holds the conversation until it is sent: a delete from another client at the same time is refused', async () => {
+    const { a, sessionId, generation } = await threeTurns();
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0, generation });
+    fake.script = [{ content: 'three, again' }];
+    const [edited, deleted] = await Promise.all([
+      a.call('session.revise', { sessionId, action: 'edit', turn: 3, text: 'third, changed' }),
+      b.call('session.revise', { sessionId, action: 'delete', turn: 2 }),
+    ]);
+    expect(edited.ok).toBe(true);
+    expect(deleted).toMatchObject({ ok: false, error: { code: 'busy' } });
+    await waitFor(() => a.texts().includes('three, again'), 'the new answer');
+    expect(savedTexts(sessionId)).toEqual(['first', 'second', 'third, changed']);
   });
 
   it('an edit a UserPromptSubmit hook blocks is refused before the cut, and the hook runs once for one that goes ahead', async () => {
@@ -884,6 +900,103 @@ describe('a turn that wrote files, in the hub', () => {
     expect(a.texts()).toContain('Retrying — restored 1 file first.');
     expect(existsSync(join(cwd, 'two.txt'))).toBe(false);
     expect(existsSync(join(cwd, 'one.txt'))).toBe(true);
+  });
+
+  describe('while a retry puts the files back', () => {
+    afterEach(() => void vi.restoreAllMocks());
+
+    /**
+     * A second client, and a retry that has `compared` the files with the checkpoint or has them `back`. It goes on
+     * from there with `goOn`.
+     */
+    async function retrying(at: 'compared' | 'back') {
+      const { a, sessionId, cwd } = await twoWritingTurns();
+      const b = client();
+      await b.result('session.attach', { sessionId, afterSeq: 0 });
+      const { until, release } = held();
+      onTestFinished(release);
+      let reached = 0;
+      const pause = async <T>(done: Promise<T>) => {
+        const result = await done;
+        reached += 1;
+        await until;
+        return result;
+      };
+      const { planRestore, restore } = Checkpoints.prototype;
+      if (at === 'compared')
+        vi.spyOn(Checkpoints.prototype, 'planRestore').mockImplementation(function (this: Checkpoints, ...args) {
+          return pause(planRestore.apply(this, args));
+        });
+      else
+        vi.spyOn(Checkpoints.prototype, 'restore').mockImplementation(function (this: Checkpoints, ...args) {
+          return pause(restore.apply(this, args));
+        });
+      const asked = fake.requests.length;
+      fake.script = [{ content: 'again' }, { content: 'and more' }];
+      const retried = a.call('session.revise', { sessionId, action: 'retry' });
+      await waitFor(() => reached === 1, `the retry to have the files ${at}`);
+      const goOn = () => {
+        release();
+        return retried;
+      };
+      return { a, b, sessionId, goOn, wrote: join(cwd, 'two.txt'), requests: () => fake.requests.length - asked };
+    }
+    const outcomes = (a: ReturnType<typeof client>) =>
+      a.events().flatMap((f) => (f.controller?.kind === 'turn.ended' ? [f.controller.outcome] : []));
+
+    it.each(['compared', 'back'] as const)('a message sent with the files %s waits behind it', async (at) => {
+      const { a, b, sessionId, goOn, wrote } = await retrying(at);
+      expect(await b.result('turn.submit', { sessionId, text: 'third', queue: true })).toEqual({ queued: true });
+      expect((await goOn()).ok).toBe(true);
+      await waitFor(() => a.texts().includes('and more'), 'the message that waited to be answered');
+      expect(savedTexts(sessionId)).toEqual(['first', 'second', 'third']);
+      expect(existsSync(wrote)).toBe(false);
+    });
+
+    it('Stop before the files are touched leaves them and the conversation as they were', async () => {
+      const { a, b, sessionId, goOn, wrote, requests } = await retrying('compared');
+      expect((await b.result('session.snapshot', { sessionId })).busy).toBe(true);
+      expect(await b.result('turn.interrupt', { sessionId, turnId: null })).toEqual({ interrupted: true });
+      expect(await goOn()).toMatchObject({ ok: false, error: { message: expect.stringContaining('as it was') } });
+      expect(readFileSync(wrote, 'utf8')).toBe('two');
+      expect(a.userBlocks()).toHaveLength(2);
+      expect(a.texts().at(-1)).toBe('2');
+      expect(requests()).toBe(0);
+    });
+
+    it('Stop once the files are back stops the message as it starts, so files and conversation still fit', async () => {
+      const { a, b, sessionId, goOn, wrote, requests } = await retrying('back');
+      expect(await b.result('turn.interrupt', { sessionId, turnId: null })).toEqual({ interrupted: true });
+      expect((await goOn()).ok).toBe(true);
+      await waitFor(() => outcomes(a).at(-1) === 'interrupted', 'the message to be stopped');
+      expect(existsSync(wrote)).toBe(false);
+      expect(savedTexts(sessionId)).toEqual(['first', 'second']);
+      expect(a.texts()).not.toContain('2');
+      expect(requests()).toBe(0);
+    });
+
+    it('closing the conversation waits for the retry, and the model is asked nothing', async () => {
+      const { a, b, sessionId, goOn, requests } = await retrying('back');
+      const closed = b.result('session.close', { sessionId });
+      await goOn();
+      await closed;
+      expect(a.events().at(-1)?.controller?.kind).toBe('session.closed');
+      expect(savedTexts(sessionId)).toEqual(['first', 'second']);
+      expect(requests()).toBe(0);
+    });
+
+    it('a delete of the conversation and a second Retry are refused', async () => {
+      const { a, b, sessionId, goOn, requests } = await retrying('back');
+      expect(await b.call('sessions.delete', { sessionIds: [sessionId] })).toMatchObject({ ok: false });
+      expect(await b.call('session.revise', { sessionId, action: 'retry' })).toMatchObject({
+        ok: false,
+        error: { code: 'busy' },
+      });
+      expect((await goOn()).ok).toBe(true);
+      await waitFor(() => a.texts().includes('again'), 'the retried answer');
+      expect(Checkpoints.prototype.restore).toHaveBeenCalledTimes(1);
+      expect(requests()).toBe(1);
+    });
   });
 
   it('delete says the files are as the turn left them, and that /rewind puts them back', async () => {
