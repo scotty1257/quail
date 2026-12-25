@@ -17,6 +17,10 @@ describe('whether a text has all the words of another', () => {
     expect(hasAllWords('OWNER one\n', 'H\nOWNER two\n')).toBe(false);
   });
 
+  it('no, when it only has each of them somewhere', () => {
+    expect(hasAllWords('fix the build\n', 'When the build fails, fix a path first.\n')).toBe(false);
+  });
+
   it('no, for a text without a word', () => {
     expect(hasAllWords('---\n', '--- a line')).toBe(false);
   });

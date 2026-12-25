@@ -4,11 +4,13 @@ const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}_]+/gu) ?? []
 /** Each two words that follow one another. */
 const pairsOf = (words: string[]) => words.slice(1).map((word, i) => `${words[i]} ${word}`);
 
-/** Whether every word of `text` is in `now` too, in any order. No for a text without a word. */
+/**
+ * Whether `now` has all the words of `text`, one after the other as there. Each somewhere is not enough: those of a
+ * short note are all in many a long file by chance. No for a text without a word.
+ */
 export function hasAllWords(text: string, now: string): boolean {
-  const words = wordsOf(text);
-  const has = new Set(wordsOf(now));
-  return words.length > 0 && words.every((word) => has.has(word));
+  const inARow = (of: string) => ` ${wordsOf(of).join(' ')} `;
+  return wordsOf(text).length > 0 && inARow(now).includes(inARow(text));
 }
 
 /**
