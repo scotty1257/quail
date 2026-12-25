@@ -72,7 +72,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 
 - `/code`, `/work` and `/chat` move the conversation you're in to that mode (work mode is for documents and research in this folder; switching says when it turns plan mode off). Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
-- `/retry` undoes the last turn (files included) and sends your message again.
+- `/retry` undoes the last turn (files included) and sends your message again. A file that `/export` wrote stays while you haven't changed it, here and with `/rewind`.
 - `/edit [n]` puts a message you sent back in the prompt to change and send again; `/delete [n]` deletes a message, its answer and everything after it, once you say yes. With no number they take your last message; a number that names none lists the latest ones. Neither touches files: they say which files the dropped turns changed, and `/rewind` puts those back if you want. In quail web and the desktop app, the buttons under each of your messages do the same: Edit puts it back in the message box (Send replaces it and what follows, Cancel leaves it), Delete asks first and says how many messages go with it, and Retry runs the last one again.
 - `/diff` shows what changed this session (in quail web and the Quail app it opens the Changes pane), `/diff turn` since the last turn began, `/diff git` against `HEAD`.
 - `/context` opens a panel showing where the context goes: a grid of the usable budget, then the tokens and share of the system prompt, tool schemas, messages and added context, the free space and the compaction buffer, and the point where quail starts summarizing. Press enter on a row for its parts, largest first, and esc to go back. In quail web and the desktop app, the ring by Send opens the same view.
@@ -177,7 +177,7 @@ model: gpt-oss:20b
 You are a careful reviewer. …
 ```
 
-Subagents use the session's current model, so nothing has to swap in. To use a different one, set `models.agent` or `model:` in the agent file; `think: true` or `false` there sets its thinking.
+Subagents use the session's current model, so nothing has to swap in. To use a different one, set `models.agent` or `model:` in the agent file; `think:` there sets its thinking and takes `true`, `false`, `low`, `medium` or `high`.
 
 A project's own agents (`.quail/agents/`) load only once you `/trust` the project, and changing one needs `/trust` again: until then a cloned repository can't replace `explore` or `general` with its own prompt, tools or model, and its agents don't appear in `/agents`.
 
@@ -404,7 +404,7 @@ Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 
 `/review error handling` runs it. `$ARGUMENTS` is replaced with what you type after the command, `$1`…`$9` with its individual words (split on spaces; quotes don't group them), and `$$` or `\$` with a literal `$`, so write `$$5` for a price. Each `` !`cmd` `` is replaced with the command's output. Shell parts can read the full arguments from `$ARGUMENTS` and the words from their positional parameters; arguments are never spliced into shell code.
 
-A project command's shell parts stay off until you trust the project with `/trust` or `quail trust`; the rest of the prompt still works. Trust covers the exact command files, so changing, adding or removing one asks again. Commands in your own config directory need no project trust.
+A project command's shell parts stay off until you trust the project with `/trust` or `quail trust`; the rest of the prompt still works. Trust covers the exact command files, so changing, adding or removing one asks again. Until then a project's command also runs on your conversation's model, not the one it names. Commands in your own config directory need no project trust.
 
 ### Skills
 
@@ -1044,7 +1044,8 @@ to re-reading the prompt (prefill), not to writing the answer. quail is built so
   whole prompt when thinking switches; quail notices, remembers it per model and keeps thinking fixed for that model
   only (`quail doctor` lists them). When the router's own switch caused it, quail web and the desktop app show a small
   "Thinking changed" chip with the details in its tooltip; when your switch did, they say so in full. A watchdog (a time
-  limit, `watchdog.requestSec`, a decode cap and a loop detector) cancels runaway requests and retries once without
+  limit, `watchdog.requestSec`, three times as long while a hosted provider signals that it is still busy, a decode
+  cap and a loop detector) cancels runaway requests and retries once without
   thinking. The decode cap (`watchdog.maxTokens`, 32768, plus the reasoning budget at low or medium thinking) applies to
   local models only: a hosted model thinks as long as its provider allows. The loop detector reads tool-call arguments
   too, so a `write_file` that repeats one block is stopped long before the cap.

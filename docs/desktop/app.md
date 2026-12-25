@@ -75,6 +75,9 @@ doesn't count); a folder that is gone, or that you made Quail forget, goes back 
 as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder only: a folder on another
 volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder quail may use.
 
+**The terminal pane.** Its shell keeps running while you look at another page. Closing the pane or the window ends it;
+those, Reload and ⌘Q ask first while a command is running.
+
 **Everything the terminal has on this Mac.** The local model and `/model`, the MCP servers in config.toml, screen
 control, Reminders and the sandbox all work in the app, through the same engine. One part of `/model` is the
 terminal's alone: the app's model picker (Model on the home page, or the model's name under the composer) lists,
