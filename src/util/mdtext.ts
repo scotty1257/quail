@@ -119,23 +119,42 @@ export const planText = (plan: string): string => writtenOut(plainBreaks(plan), 
 /**
  * Makes a plan's tokens show every word of it, where an answer may leave some out. A character named by its number
  * (`&#27;`) is written out: marked turns it into the character itself in the words of its tokens, while code and
- * addresses show the number. The address and the title of a link or a picture follow it, and every link definition is
+ * addresses show the number. An address in the words is followed by the one a browser opens, when that reads otherwise
+ * (withAddresses). The address and the title of a link or a picture follow it, and every link definition is
  * shown: a phone has no pointer to hold over a link. What the renderers draw only a part of stands as it was written:
  * maths (TeX has remarks, unused macros and unseen words), a table with more cells in a row than in its head, and a
  * fence with more than a language after it.
  */
 export function showWholePlan(tokens: Token[], marked: Pick<Marked, 'walkTokens'>): void {
+  // The words of the links, which have their address after them already.
+  const linkWords = new Set<Token>();
   marked.walkTokens(tokens, (token) => {
     if (isMathToken(token)) asWritten(token, token.type === 'math' ? 'codespan' : 'code');
     else if (token.type === 'table' && hasMoreCells(token as Tokens.Table)) asWritten(token, 'code');
     else if (token.type === 'code' && /\s/.test(token.lang?.trim() ?? '')) asWritten(token, 'code');
     else if (token.type === 'def') asWords(token);
-    else if (token.type === 'link') showAddress(token as Tokens.Link);
-    else if (token.type === 'image')
+    else if (token.type === 'link') {
+      showAddress(token as Tokens.Link);
+      marked.walkTokens((token as Tokens.Link).tokens, (t) => void linkWords.add(t));
+    } else if (token.type === 'image')
       token.text = `${token.text} (${inAscii(token.href)}${token.title ? ` "${token.title}"` : ''})`.trim();
     if (token.type === 'text' || token.type === 'image') token.text = writtenOut(token.text, { prose: true });
+    if (token.type === 'text' && !linkWords.has(token)) token.text = withAddresses(token.text);
   });
 }
+
+/** An address among words, without the punctuation after it. */
+const ADDRESS = /\b[a-z][a-z\d+.-]*:\/\/[^\s<>]*[^\s<>.,;:!?)\]"'*]/gi;
+
+/**
+ * Plain words with what a browser opens after each address in them that reads otherwise. Marked makes no link of an
+ * address whose host starts with a letter that is not ASCII, or of one in a link definition.
+ */
+const withAddresses = (words: string): string =>
+  words.replace(ADDRESS, (address) => {
+    const opened = inAscii(address);
+    return opened === address ? address : `${address} (${opened})`;
+  });
 
 /**
  * Puts a link's address and title after its words. The address alone is not said twice, but only where its words are

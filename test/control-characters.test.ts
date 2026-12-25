@@ -712,6 +712,24 @@ describe('a plan on its approval card', () => {
     expect(wordsOf(await draw('[docs](notes/\u0430.md)'))).toContain('docs (notes/%D0%B0.md)');
   });
 
+  it.each(cards)('gives the address a browser opens after one that is no link, %s', async (_, draw) => {
+    const [address, shown] = ['https://\u0430pple.test/a', 'https://xn--pple-43d.test/a'];
+    const drawn = {
+      [`Open ${address}, then go on`]: `Open ${address} (${shown}), then go on`,
+      [`- **${address}**`]: `${address} (${shown})`,
+      [`[d]: ${address} (a title)`]: `[d]: ${address} (${shown}) (a title)`,
+      // Said once: a link has its address after its words already, and one in ASCII is what a browser opens.
+      'Open https://quail.\u0442\u0435st/a now':
+        'Open https://quail.\u0442\u0435st/a (https://quail.xn--st-mlc5c/a) now',
+      '[d]: https://quail.test/a': '[d]: https://quail.test/a',
+    };
+    for (const [text, line] of Object.entries(drawn)) {
+      const words = wordsOf(await draw(text));
+      expect(words, text).toContain(line);
+      expect(words, text).not.toMatch(/\) \(https:/);
+    }
+  });
+
   it.each(cards)('says an address once when it is the words of its link, %s', async (_, draw) => {
     for (const text of ['<https://quail.test/a>', 'https://quail.test/a', '<a@quail.test>'])
       expect((await draw(text)).replace(/<[^>]*>/g, ''), text).not.toMatch(/\((https|mailto):/);
