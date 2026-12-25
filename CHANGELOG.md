@@ -761,6 +761,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Holding a key down no longer allows more than one call when the terminal is slow to send its repeats, in terminals with the kitty keyboard protocol (kitty, Ghostty, VS Code and others).
 - Holding Enter a moment too long on `/rewind`, `/delete`, `/resume` or `/model` no longer picks the first entry of the list it opened, and a held key no longer answers "Remember these".
 - Holding Command+Return with the focus in a mockup allows one call, however slow the app is at that moment.
+- An answer cut off in the middle of a tool call no longer shows the call's raw markup. The words before it stay, and a reopened or shared chat says "Cut off in a tool call, which was not run". In auto mode, quail asks before running that call when the model makes it again.
+- Each model now gets as much of a long message as it has room for. A larger model reads all of it even when it was shortened for a small one, and switching models no longer makes quail summarize it away.
+- `??` no longer offers a command from data right after an option such as `-d'`. Commands for MCP tools are checked as strictly as quail's own under more argument names.
+- In auto mode, quail also asks before a call that the model wrote as text and that didn't run comes back after `/chat`, `/work` or `/code`. `/clear` ends that.
 
 ## [0.4.0] - 2026-12-11
 
