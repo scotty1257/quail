@@ -459,7 +459,7 @@ function deleteHandingBack(ids: string[]): DataResult {
       'The messages waiting in that conversation are too long to hand back. Open it and send or remove them, then delete it.',
     );
   }
-  for (const { uid, queue } of waiting) for (const { id } of queue) if (uid && id) store.claimMessage(uid, id);
+  for (const { uid, queue } of waiting) store.claimMessages(uid, queue);
   return ok<'sessions.delete'>({ deleted: store.deleteSessionsById(ids), ...(waited.length ? { waited } : {}) });
 }
 

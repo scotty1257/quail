@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { parseCliArgs } from '../src/cli/args';
+import { sessionsCommand } from '../src/cli/sessions';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import { savedQueue } from '../src/engine/input';
@@ -823,6 +825,20 @@ describe('a queued message, with two engines on the conversation', () => {
       });
       expect(await second.result('queue.send', hotel(id))).toEqual({ turnId: null });
       expect(waiting(second)).toEqual({ kind: 'queue.updated', items: [] });
+      expect(asked()).toEqual([]);
+    });
+
+    it.each([
+      ['rm', (id: string) => ['rm', id]],
+      ['prune', () => ['prune', '1']],
+    ])('is not sent after quail sessions %s said that it was not', async (_how, words) => {
+      const { id, second } = await both('and the hotel');
+      backdate(id);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await sessionsCommand(config(), parseCliArgs(['sessions', ...words(id)]));
+      expect(log).toHaveBeenLastCalledWith('1 message was still waiting there, not sent: and the hotel');
+      log.mockRestore();
+      expect(await second.result('queue.send', hotel(id))).toEqual({ turnId: null });
       expect(asked()).toEqual([]);
     });
 

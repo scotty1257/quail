@@ -33,12 +33,27 @@ function waitingLine(message: Input): string {
 }
 
 /**
- * After a delete: prints the messages that still waited in the conversations that are gone, out of `queues`
- * (store.savedQueues, read before it). Neither `rm` nor `prune` asks first, so nothing else has the words now.
+ * Runs `remove`, which deletes conversations, and returns the messages that still waited in the ones that are gone.
+ * They are printed as not sent, so another window that has one open may not send it (store.claimMessages). One
+ * transaction, or that window could send one between the two.
  */
-function printUnsent(queues: Map<string, string>) {
-  const gone = [...queues].filter(([id]) => !store.hasSession(id));
-  const waiting = gone.flatMap(([, saved]) => savedQueue(saved)).map(waitingLine);
+function removing<T>(remove: () => T): { removed: T; unsent: Input[] } {
+  return store.inTransaction(() => {
+    const queues = store.savedQueues();
+    const removed = remove();
+    const unsent = queues.flatMap(({ id, uid, queued }) => {
+      if (store.hasSession(id)) return [];
+      const queue = savedQueue(queued);
+      store.claimMessages(uid, queue);
+      return queue;
+    });
+    return { removed, unsent };
+  });
+}
+
+/** Prints what `removing` returned. Neither `rm` nor `prune` asks first, so nothing else has the words now. */
+function printUnsent(unsent: Input[]) {
+  const waiting = unsent.map(waitingLine);
   const note = unsentNote(waiting);
   const were = waiting.length === 1 ? 'was' : 'were';
   if (note) console.log(`${countOf(waiting.length, 'message')} ${were} still waiting there, ${note}`);
@@ -90,10 +105,10 @@ async function sessions(args: string[]) {
   }
   if (action === 'rm' || action === 'delete') {
     if (!rest.length) fail('Usage: quail sessions rm <id> [<id>…] (the first 8 characters are enough)');
-    const queues = store.savedQueues();
-    const { deleted, ambiguous, missing } = store.deleteSessions(rest);
+    const { removed, unsent } = removing(() => store.deleteSessions(rest));
+    const { deleted, ambiguous, missing } = removed;
     if (deleted) console.log(`Deleted ${deleted} session${deleted === 1 ? '' : 's'}.`);
-    printUnsent(queues);
+    printUnsent(unsent);
     const kept = [
       ...ambiguous.map(
         ({ prefix, ids }) =>
@@ -112,10 +127,9 @@ async function sessions(args: string[]) {
     const days = wholeNumber(rest[0], 1);
     if (days === undefined)
       fail('Usage: quail sessions prune <days> — deletes sessions not used for that many days, except pinned ones');
-    const queues = store.savedQueues();
-    const { deleted, keptPinned } = store.pruneSessions(days);
-    console.log(pruneLine(deleted, keptPinned, days));
-    return printUnsent(queues);
+    const { removed, unsent } = removing(() => store.pruneSessions(days));
+    console.log(pruneLine(removed.deleted, removed.keptPinned, days));
+    return printUnsent(unsent);
   }
   fail('Usage: quail sessions [list [n] | search <words> | rm <id…> | prune <days>]');
 }

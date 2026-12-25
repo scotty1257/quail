@@ -537,6 +537,11 @@ export function claimMessage(uid: string, id: string): boolean {
   return getDb().prepare('INSERT OR IGNORE INTO claimed_messages (uid, id) VALUES (?, ?)').run(uid, id).changes > 0;
 }
 
+/** Notes it of each of these messages, for a delete that hands them back: no window that lists one may send it then. */
+export function claimMessages(uid: string | null, messages: readonly { id?: string }[]): void {
+  for (const { id } of messages) if (uid && id) claimMessage(uid, id);
+}
+
 /** Takes the note back (claimMessage): the message waits in the conversation `uid` again. */
 export function unclaimMessage(uid: string, id: string): void {
   getDb().prepare('DELETE FROM claimed_messages WHERE uid = ? AND id = ?').run(uid, id);
@@ -1026,13 +1031,13 @@ export function pruneSessions(days: number): { deleted: number; keptPinned: numb
 }
 
 /**
- * What is queued in the saved conversations, as saveQueue took it (JSON text, unchecked: savedQueue checks it), by
- * conversation. One with nothing queued is not in it, nor is it read: SQLite finds the others by sessions_queued. Only
- * `quail sessions rm` and `prune` ask, once each; a list that needs just how many asks queuedCounts.
+ * What is queued in the saved conversations that have anything queued, each as queuedIn returns it. The others are not
+ * read: SQLite finds these by sessions_queued. Only `quail sessions rm` and `prune` ask, once each; a list that needs
+ * just how many asks queuedCounts.
  */
-export function savedQueues(): Map<string, string> {
-  const rows = getDb().prepare('SELECT id, queued FROM sessions WHERE queued IS NOT NULL').all();
-  return new Map((rows as { id: string; queued: string }[]).map((row) => [row.id, row.queued]));
+export function savedQueues(): { id: string; uid: string | null; queued: string }[] {
+  const rows = getDb().prepare('SELECT id, uid, queued FROM sessions WHERE queued IS NOT NULL').all();
+  return rows as { id: string; uid: string | null; queued: string }[];
 }
 
 /** How many sessions there are, and the database size in bytes. */
