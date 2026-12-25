@@ -141,6 +141,55 @@ describe('the status line', () => {
     expect(tips(bar({ busy: true }))).toContain(`Thinking: Low · ${THINK_BUSY_TIP}`);
   });
 
+  /** What a dot's attributes draw: a solid dot, a ring, or nothing anyone can see. */
+  const drawnAs = (attrs: string) => {
+    if (attrs.includes('fill="currentColor"')) return 'full';
+    return attrs.includes('stroke="currentColor"') && /stroke-width="0?\.?[1-9]/.test(attrs) ? 'ring' : 'invisible';
+  };
+
+  /** The dots under the brain, in the order drawn: 'full' for a filled one, 'ring' for a hollow one. */
+  const dots = (out: string) => {
+    const svg = /<svg class="think-dots"[^>]*>(.*?)<\/svg>/.exec(out)?.[1] ?? '';
+    return [...svg.matchAll(/<circle([^>]*)>/g)].map(([, attrs]) => drawnAs(attrs));
+  };
+
+  it.each([
+    ['Off', false, ['ring', 'ring', 'ring']],
+    ['Low', 'low', ['full', 'ring', 'ring']],
+    ['Medium', 'medium', ['full', 'full', 'ring']],
+    ['High', 'high', ['full', 'full', 'full']],
+  ] as const)('counts the level in dots under the brain: %s', (label, think, drawn) => {
+    const out = control(bar({ think }), `Thinking: ${label}`);
+    // The brain first, then the dots, in a column: under it, not beside it.
+    expect(out).toMatch(/<svg[^>]*class="[^"]*iconoir-brain\b.*<svg class="think-dots"/);
+    expect(declared('.think-icon', 'flex-direction')).toBe('column');
+    expect(dots(out)).toEqual(drawn);
+    // The name says the level already, so a screen reader is not told about the dots.
+    expect(out).toMatch(/<svg class="think-dots"[^>]*aria-hidden="true"/);
+  });
+
+  it('fills every dot for a model that only turns thinking on', () => {
+    const thinkLevels: StatusLine['thinkLevels'] = ['off', 'high'];
+    expect(dots(control(bar({ think: true, thinkLevels }), 'Thinking: On'))).toEqual(['full', 'full', 'full']);
+    expect(dots(control(bar({ think: false, thinkLevels }), 'Thinking: Off'))).toEqual(['ring', 'ring', 'ring']);
+  });
+
+  it('keeps the dots while a turn runs, when the button is off and dimmed', () => {
+    const out = control(bar({ busy: true, think: 'medium' }), 'Thinking: Medium');
+    expect(out).toMatch(/^<button[^>]*(disabled|aria-disabled="true")/);
+    expect(dots(out)).toEqual(['full', 'full', 'ring']);
+  });
+
+  it.each(THEMES)('draws thinking in the accent while it is on, at 3:1 over the composer, in %s', (theme) => {
+    expect(control(bar({ think: 'low' }), 'Thinking: Low')).toContain('<span class="think-icon" data-on="">');
+    expect(control(bar({ think: false }), 'Thinking: Off')).toContain('<span class="think-icon">');
+    // Off takes the button's own grey, which the test above measures.
+    expect(declared('.think-icon', 'color')).toBeUndefined();
+    const glass = paint('var(--quail-composer-glass)', theme, token('color-background-body')[theme]);
+    const ink = paint(declared('.think-icon[data-on]', 'color') ?? '', theme, glass);
+    expect(contrast(ink, glass)).toBeGreaterThanOrEqual(3);
+  });
+
   it('puts them first, mode, model then thinking, and keeps the switches after them as they were', () => {
     const out = bar({ mode: 'code' });
     const order = ['Mode: code', 'Model: Ornith 1.5 35B-A3B', 'Thinking: Low', '>Auto<', '>Plan<'];

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import type { AppIcon } from '../web/src/icons';
 import { Conversations, type ThinkLevel } from '../web/src/store';
-import { THINK_BUSY_TIP, thinkButtonLabel, thinkItems, thinkLine } from '../web/src/thinkmenu';
+import { THINK_BUSY_TIP, thinkButtonLabel, thinkDots, thinkItems, thinkLine } from '../web/src/thinkmenu';
 import { ThinkMenu } from '../web/src/views/ThinkMenu';
 
 /** The rows the menu was last given: Astryx draws them only once the menu is open. */
@@ -101,6 +101,19 @@ describe('thinkButtonLabel', () => {
 
   it('is plain "Thinking" when no item is current', () => {
     expect(thinkButtonLabel(thinkItems({ think: false, thinkLevels: ['low', 'high'] }))).toBe('Thinking');
+  });
+});
+
+describe('thinkDots', () => {
+  it.each([
+    [undefined, 0],
+    [false, 0],
+    ['low', 1],
+    ['medium', 2],
+    ['high', 3],
+    [true, 3],
+  ] as const)('fills the dots for %s: %i', (think, dots) => {
+    expect(thinkDots(think)).toBe(dots);
   });
 });
 

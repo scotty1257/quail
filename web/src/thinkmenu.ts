@@ -1,7 +1,7 @@
 /**
  * The Thinking menu's own logic, kept out of React so tests can call it: which items the conversation's model offers,
- * which is current, and the command a pick sends. The engine decides the levels (`status.changed.thinkLevels`); the
- * page offers those and no others.
+ * which is current, how many dots its icon fills, and the command a pick sends. The engine decides the levels
+ * (`status.changed.thinkLevels`); the page offers those and no others.
  */
 import type { StatusLine, ThinkLevel } from './store';
 
@@ -33,6 +33,17 @@ export function thinkItems(status: Pick<StatusLine, 'think' | 'thinkLevels'>): T
     label: isSwitch && level === 'high' ? 'On' : LABELS[level],
     current: level === current,
   }));
+}
+
+/** How many of the three dots under the button's brain are filled at each level. */
+const DOTS: Record<ThinkLevel, number> = { off: 0, low: 1, medium: 2, high: 3 };
+
+/**
+ * The filled dots for the status line's `think`, 0 to 3. The count is the level's own, not its place among the levels
+ * the model offers, so two dots mean medium whichever model runs, and a plain switch's On fills all three.
+ */
+export function thinkDots(think: StatusLine['think']): number {
+  return DOTS[currentLevel(think)];
 }
 
 /** The command that sets the level, sent through `command.invoke` as the model button sends `/model <id>`. */
