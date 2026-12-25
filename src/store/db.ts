@@ -429,6 +429,7 @@ function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: 
     )
     .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
   saveImages(getDb(), at.id, words.messages);
+  reclaimSoon(getDb()); // what was deleted before may wait for a save (reclaimSlice)
   return { id: at.id, uid, rev };
 }
 

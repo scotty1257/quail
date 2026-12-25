@@ -206,8 +206,8 @@ export class Conversation {
 
   /**
    * This conversation as it is saved now, after another window went on with it (Session.catchUp). Messages that were
-   * only added there are added here, after bytes that stay as they were sent, with the images a save leaves out;
-   * anything else (a cut, a compaction) makes it the saved conversation, loaded whole.
+   * only added there are added here, after bytes that stay as they were sent; anything else (a cut, a compaction) makes
+   * it the saved conversation, loaded whole. `saved` has its images put back (sessionImages).
    */
   goneOn(saved: SavedConversation, o: { newestCheckpointCount?: number } = {}): Conversation {
     const theirs = Conversation.load(saved, o);

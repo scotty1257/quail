@@ -2195,8 +2195,8 @@ export class Session {
    * Leaves the conversation's pictures out for a model that can't see them, and gives them back to one that can: a
    * request with one fails, and each carries them all. Asks the model's server, but only when there are any, and takes
    * no answer that isn't there at once: a message without an image never waits long for it, and `signal` ends the wait.
-   * Changes sent bytes only after a switch, which has to read the conversation again anyway. The owner is told what was left
-   * out. Every way to a request on another model passes here first: a turn, a /compact, a handover and its way back.
+   * Changes sent bytes only after a switch, which has to read the conversation again anyway. The owner is told what was
+   * left out. Every way to a request on another model passes here first: a turn, a /compact, a handover and its way back.
    * The size last counted had the pictures in it, so without them the conversation is taken for its words, or it would
    * be compacted for room it doesn't need. The frozen prefix is part of that size, so this comes once it is settled.
    */
