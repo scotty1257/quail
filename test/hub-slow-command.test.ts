@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
+import { savedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
@@ -274,14 +275,18 @@ describe('a command that takes a moment to write its message', () => {
       });
     });
 
-    it('is named with why when it fails, as nobody else hears of it', async () => {
+    it('goes on waiting when it fails, with its pictures, and the conversation says why', async () => {
       const page = await openPage();
-      void page.ask('command.invoke', { line: '/tools:ask' }).catch(() => {});
+      void page.ask('command.invoke', { line: '/tools:ask', images }).catch(() => {});
       await vi.waitFor(() => expect(page.preparing()?.command).toBe('/tools:ask'), WAIT);
       await page.reload();
       prompted.reject(new Error('no such file'));
       await vi.waitFor(() => expect(page.preparing()).toEqual({ busy: false }), WAIT);
-      expect(page.notices()).toEqual([expect.stringMatching(/^\/tools:ask was not sent\. .*no such file/)]);
+      expect(page.notices()).toEqual([
+        expect.stringMatching(/^\/tools:ask was not sent and still waits\. .*no such file/),
+      ]);
+      expect(page.queue()).toEqual(['/tools:ask']);
+      expect(await page.ask('queue.recall')).toMatchObject({ result: { text: '/tools:ask', images } });
     });
   });
 
@@ -332,7 +337,7 @@ describe('a command that takes a moment to write its message', () => {
     await command;
   });
 
-  it('does not keep the conversation from closing, and is not saved half written', async () => {
+  it('does not keep the conversation from closing, and waits in it unwritten', async () => {
     const page = await openPage();
     fake.script = [{ content: 'Hello.' }, { content: 'one two three', delayMs: 15 }];
     await page.say('first');
@@ -342,9 +347,10 @@ describe('a command that takes a moment to write its message', () => {
     await slowStarted();
     await page.say('after');
     expect(await page.ask('session.close')).toMatchObject({ ok: true });
-    expect(await command).toMatchObject({ ok: false, error: { code: 'cancelled' } });
-    const saved = store.listSessions('', 5).map((s) => store.loadSession(s.id)?.queued ?? '');
-    expect(saved.join()).toContain('after');
-    expect(saved.join()).not.toContain('/slow');
+    // It waits there, so its page is not given the line back.
+    expect(await command).toMatchObject({ ok: true, result: { ran: true, turn: true } });
+    const [saved] = store.listSessions('', 5).map((s) => savedQueue(store.loadSession(s.id)?.queued ?? null));
+    expect(saved.map((input) => input.line ?? input.text)).toEqual(['/slow', 'after']);
+    expect(saved[0].text).toBe('');
   });
 });

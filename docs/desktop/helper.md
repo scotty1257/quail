@@ -441,7 +441,7 @@ fails, the reply is `invalid` with why, and what waits behind it runs.
 A page that was loaded again since it sent such a command never gets that reply. So when the client that sent it has
 gone, the reply to the `turn.interrupt` that stops it carries it in `unsent`: its line as `text`, its `images`, the
 `message` that says why, and in `asked` the id its client gave that request. The client puts it in its message box. Only
-the first of several stops gets it. When such a command fails, a `notice` in the conversation names it and says why. A
+the first of several stops gets it. When such a command fails, it goes on waiting, and a `notice` says so and why. A
 client whose connection only dropped learns from `request.outcome` what became of a request it made, so it leaves out one
 that `asked` names as its own.
 
@@ -462,6 +462,13 @@ replay from the saved conversation the frame comes again, last but for the queue
 A message that is stopped before a `UserPromptSubmit` hook has let it through is not sent: it waits in the queue, ahead of
 the rest, for a client to send. Its `turn.ended` then has `queued: true`, and a client takes the message out of the
 conversation, with the notices of that turn.
+
+Such a command is saved with the messages that wait from the moment it is sent. When the conversation closes or the
+engine stops before its message is written, it waits there under its line, with its images, as any message that waited.
+The reply is then `ok` without a `turnId`, so a client doesn't put the line back in its box as well. It is `cancelled`
+only when nothing keeps the command, as in a conversation that was deleted. Its message is written when a client sends
+it: `queue.send` replies once that is done, with the turn it started. One that fails or is stopped goes on waiting, and
+the reply is `invalid` or `cancelled`.
 
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
 (`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is

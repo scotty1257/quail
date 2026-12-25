@@ -54,10 +54,14 @@ export interface Input {
   kept?: boolean;
   /**
    * In the queue: a command whose message is still being written (SessionHost.write). It keeps the command's place, and
-   * `text` is empty until then. Aborting it ends the writing.
+   * `text` is empty until then. Aborting it ends the writing. Not saved: one whose engine stopped comes back unwritten.
    */
   writing?: AbortController;
 }
+
+/** Whether it is a command with no message yet: one being written, or one whose engine stopped before it was. */
+export const isUnwritten = (input: Input): input is Input & { line: string } =>
+  input.line !== undefined && input.text === '';
 
 /**
  * A queued message as `sender` may send it on: its mentions reach only what both it and `sender` may attach. The one who
@@ -109,13 +113,14 @@ const savedInputSchema = z
 
 /**
  * The messages waiting in a conversation as its saved row holds them (store.changeQueue), or null when none wait. What
- * the hooks said of a message is not kept: they are asked again when it is sent. A command still being written has no
- * message to keep.
+ * the hooks said of a message is not kept: they are asked again when it is sent. A command still being written is kept
+ * as its line and pictures, and is written when the owner sends it (isUnwritten).
  */
 export function queueToSave(queue: readonly Input[]): string | null {
-  const written = queue.filter((input) => !input.writing);
-  return written.length
-    ? JSON.stringify(written.map(({ hooked: _asked, heldWith: _held, kept: _kept, ...input }) => input))
+  return queue.length
+    ? JSON.stringify(
+        queue.map(({ hooked: _asked, heldWith: _held, kept: _kept, writing: _writing, ...input }) => input),
+      )
     : null;
 }
 
@@ -148,8 +153,8 @@ export function stillWaiting(queue: readonly Input[], other: readonly Input[], k
 /**
  * The queue `here` brought together with the one in the saved conversation, which another engine may have open too.
  * `known` are the messages (Input.id) both held when they last agreed: one of those that is missing on either side was
- * sent, dropped or taken along there and is gone, and any other is new and joins. The order here stays, so a command
- * still being written, which is in no saved queue, keeps its place; a new one goes after the one it follows there.
+ * sent, dropped or taken along there and is gone, and any other is new and joins. The order here stays; a new one goes
+ * after the one it follows there.
  */
 export function sharedQueue(here: readonly Input[], saved: readonly Input[], known: ReadonlySet<string>): Input[] {
   const mine = new Set(here.map(({ id }) => id));

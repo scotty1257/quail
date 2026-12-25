@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
-import { type Input, queueToSave, savedQueue, sharedQueue } from '../src/engine/input';
+import { type Input, isUnwritten, queueToSave, savedQueue, sharedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { activeRecords } from '../src/store/memory';
@@ -644,13 +644,16 @@ describe('sharedQueue: the messages waiting here and in the saved conversation, 
     expect(ids(sharedQueue(queue(...here), queue(...saved), new Set(known)))).toEqual(both);
   });
 
-  it('keeps a command that is still being written in its place, though no saved queue has it', () => {
+  it('keeps a command that is still being written in its place, and saves it as its line', () => {
     const [before, after] = queue('before', 'after');
-    const slow: Input = { id: 'slow', text: '', line: '/slow', writing: new AbortController() };
+    const slow: Input = { id: 'slow', text: '', line: '/slow', images: ['aGk='], writing: new AbortController() };
+    const { writing: _writing, ...unwritten } = slow;
     const here = [before, slow, after];
-    expect(savedQueue(queueToSave(here))).toEqual([before, after]);
-    expect(sharedQueue(here, [before, after], new Set(['before', 'after']))).toEqual(here);
-    expect(sharedQueue(here, [], new Set(['before', 'after']))).toEqual([slow]);
+    expect(savedQueue(queueToSave(here))).toEqual([before, unwritten, after]);
+    expect([before, slow, unwritten].map(isUnwritten)).toEqual([false, true, true]);
+    // The one here is the one that is being written, whatever the saved one says.
+    expect(sharedQueue(here, [before, unwritten, after], new Set(['before', 'slow', 'after']))).toEqual(here);
+    expect(sharedQueue(here, [before], new Set(['before', 'slow', 'after']))).toEqual([before]);
   });
 });
 

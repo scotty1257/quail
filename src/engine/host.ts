@@ -53,6 +53,7 @@ import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import {
   type Input,
+  isUnwritten,
   queueLabel,
   queueToSave,
   type Sender,
@@ -162,10 +163,12 @@ interface Live {
   /**
    * Commands that are changing the conversation right now (/compact while its summary is written): the controller
    * Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
-   * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
+   * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it. `input` is the
+   * command whose message is being written (SessionHost.write): no client lists it as waiting, and it is saved ahead of
+   * the queue, so it waits in the conversation when the engine stops.
    */
-  working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void>; end: () => void }>;
-  /** The commands whose message is being written (write), by what stops it: in the queue, or in `working` too. */
+  working: Map<AbortController, { phase: WorkingPhase; input?: Input; ended: Promise<void>; end: () => void }>;
+  /** The commands whose message is being written for the client that sent it (write), by what stops it. */
   writing: Map<AbortController, SentCommand>;
   /** What to say of each copy a client was asked to make, by its id, until the client says its clipboard took it. */
   copies: Map<string, string>;
@@ -182,6 +185,8 @@ interface Live {
   queueSaved: { uid: string | undefined; ids: ReadonlySet<string> };
   /** The conversation is closing (retire): what waits is saved with it, and nothing more in the queue starts. */
   closing: boolean;
+  /** Settles once a closing conversation is saved. */
+  retired?: Promise<void>;
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
   prompts: Map<
     string,
@@ -354,6 +359,8 @@ export class SessionHost {
     const live = this.live;
     if (!live) return;
     await this.retire(live);
+    // The process may exit right after this: the replies to commands that waited for the save go out first.
+    await new Promise((resolve) => setImmediate(resolve));
     this.forget(live);
   }
 
@@ -697,7 +704,7 @@ export class SessionHost {
    * only when the owner says so. Those held back together with it follow it, as after any turn. They go on this client's
    * word too, so each attaches no more than this client may.
    */
-  private sendQueued(live: Live, at: QueuedName, sender: Sender): Served {
+  private async sendQueued(live: Live, at: QueuedName, sender: Sender): Promise<Served> {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
     // Another engine on the same conversation may have sent it already, or be sending it now.
     const isListed = queuedIndex(live.queue, at) !== undefined;
@@ -707,12 +714,17 @@ export class SessionHost {
       const after = isListed && !isTurnShown ? () => this.takenElsewhere(live) : undefined;
       return ok<'queue.send'>({ turnId: null }, after);
     }
-    if (live.queue[index].writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
-    const input = this.take(live, index);
-    if (!input) return ok<'queue.send'>({ turnId: null }, () => this.takenElsewhere(live));
+    const named = live.queue[index];
+    if (named.writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
     // Sending one says nothing about the ones held back at another time, so those still wait.
     const goes = (queued: Input) => ({ ...sentBy(queued, sender), heldWith: undefined });
-    live.queue = live.queue.map((queued) => (queued.heldWith === input.heldWith ? goes(queued) : queued));
+    const followersGo = () => {
+      live.queue = live.queue.map((queued) => (queued.heldWith === named.heldWith ? goes(queued) : queued));
+    };
+    if (isUnwritten(named)) return this.writeWaiting(live, index, followersGo);
+    const input = this.take(live, index);
+    if (!input) return ok<'queue.send'>({ turnId: null }, () => this.takenElsewhere(live));
+    followersGo();
     const turn = this.newTurn(live);
     return ok<'queue.send'>({ turnId: turn.turnId }, () => {
       this.queueChanged(live);
@@ -724,6 +736,44 @@ export class SessionHost {
   private takenElsewhere(live: Live): void {
     this.queueChanged(live);
     this.emitEvent(live, undefined, { type: 'notice', text: TAKEN_ELSEWHERE, tone: 'info' });
+  }
+
+  /**
+   * Writes the message of a waiting command that came back unwritten with a saved conversation, as its engine had
+   * stopped meanwhile, and runs it. It holds the conversation until then. One that fails or is stopped goes on waiting
+   * for the owner in its place, as no page has its line any more. `followersGo` lets those held back with it follow it.
+   */
+  private async writeWaiting(live: Live, index: number, followersGo = () => {}): Promise<Served> {
+    const [waiting] = live.queue.splice(index, 1);
+    const { cmd } = parseSlash(waiting.line ?? '');
+    const writing = new AbortController();
+    this.prepare(live, writing, 'preparing', { ...waiting, writing });
+    this.queueChanged(live);
+    const work = this.writerOf(live, waiting.line ?? '');
+    const written = work ? await writtenBy(work, writing.signal) : { error: this.unknownCommand(live, cmd) };
+    if (live.closing) {
+      this.release(live, writing);
+      return failure('cancelled', closedBefore(cmd));
+    }
+    const input = live.working.get(writing)?.input;
+    this.release(live, writing);
+    const message = written && 'text' in written ? written : undefined;
+    if (input && !message) {
+      const { writing: _ended, ...again } = input;
+      live.queue.splice(index, 0, ...heldBack([again]));
+      this.queueChanged(live);
+      this.freed(live, writing.signal.aborted);
+      return notWritten(cmd, written);
+    }
+    // Another engine sent or dropped it meanwhile.
+    if (!input || !message || !this.claim(live, input)) {
+      this.freed(live, false);
+      return ok<'queue.send'>({ turnId: null });
+    }
+    this.sayOf(live, message);
+    followersGo();
+    const { writing: _done, heldWith: _held, ...goes } = input;
+    return ok<'queue.send'>({ turnId: this.startTurn(live, { ...goes, text: message.text }) ?? null });
   }
 
   private queueChanged(live: Live): void {
@@ -742,31 +792,33 @@ export class SessionHost {
    * and all.
    */
   private syncQueue(live: Live): boolean {
-    const { queue: here, session } = live;
+    const { queue: listed, session } = live;
+    const here = [...beingWritten(live), ...listed];
+    let queue = here;
     try {
       if (session.savedUid === undefined) {
-        this.awaitSave(live);
-        this.keepUnsaid(live);
+        queue = this.awaitSave(live, here);
+        this.keepUnsaid(live, queue);
       }
       const uid = session.savedUid;
       store.noteOpen(this.engine, live.closing ? undefined : uid);
-      if (uid !== undefined && uid === live.queueSaved.uid) this.shareQueue(live, uid);
-      else if (uid !== undefined) this.moveQueue(live, uid);
+      if (uid !== undefined && uid === live.queueSaved.uid) queue = this.shareQueue(live, queue, uid);
+      else if (uid !== undefined) queue = this.moveQueue(live, queue, uid);
     } catch {
       // The database is busy, full or read-only. The queue goes on without it, until the next change or the close.
       return false;
     }
-    return live.queue.length !== here.length || live.queue.some((input, i) => input !== here[i]);
+    letGoOf(live, new Set(queue));
+    live.queue = queue.filter((input) => !beingWritten(live).includes(input));
+    return live.queue.length !== listed.length || live.queue.some((input, i) => input !== listed[i]);
   }
 
   /**
    * A conversation that nothing was said in gets a row as soon as a message waits in it, as quail may be killed at any
    * moment. Not while another conversation keeps what waits here (awaitSave).
    */
-  private keepUnsaid(live: Live): void {
-    if (live.queueSaved.uid !== undefined) return;
-    const waiting = live.queue.find((input) => !input.writing);
-    if (waiting) live.session.keepUnsaid(queueLabel(waiting));
+  private keepUnsaid(live: Live, [waiting]: Input[]): void {
+    if (waiting && live.queueSaved.uid === undefined) live.session.keepUnsaid(queueLabel(waiting));
   }
 
   /**
@@ -782,16 +834,14 @@ export class SessionHost {
   }
 
   /** The conversation is still the one that keeps the queue, for this engine and any other that has it open. */
-  private shareQueue(live: Live, uid: string): void {
-    const { queue: here, queueSaved: saved } = live;
+  private shareQueue(live: Live, here: Input[], uid: string): Input[] {
     let queue = here;
     const found = store.changeQueue(uid, (kept) => {
-      queue = sharedQueue(here, keptQueue(kept), saved.ids);
+      queue = sharedQueue(here, keptQueue(kept), live.queueSaved.ids);
       return queueToSave(queue);
     });
-    if (!found) return;
-    live.queue = queue;
-    live.queueSaved = { uid, ids: savedIds(queue) };
+    if (found) live.queueSaved = { uid, ids: savedIds(queue) };
+    return queue;
   }
 
   /**
@@ -800,9 +850,9 @@ export class SessionHost {
    * engine that has that one open keeps it, and sends what it queued there itself. When that one's row is gone (every
    * message was deleted), each lists what waited until one sends or saves it (store.claimMessage).
    */
-  private awaitSave(live: Live): void {
-    const { queue: here, queueSaved: saved } = live;
-    if (saved.uid === undefined) return;
+  private awaitSave(live: Live, here: Input[]): Input[] {
+    const { queueSaved: saved } = live;
+    if (saved.uid === undefined) return here;
     const others = store.openElsewhere(saved.uid, this.engine);
     let queue = here;
     const found = store.changeQueue(saved.uid, (kept) => {
@@ -810,8 +860,8 @@ export class SessionHost {
       queue = stillWaiting(here, others ? [] : there, saved.ids);
       return queueToSave(stillWaiting(there, here, saved.ids));
     });
-    live.queue = queue;
     if (others && found) live.queueSaved = { uid: undefined, ids: new Set() };
+    return queue;
   }
 
   /**
@@ -819,8 +869,8 @@ export class SessionHost {
    * here goes along, except what came from another engine that still has the first one open: that may be about to send
    * it.
    */
-  private moveQueue(live: Live, uid: string): void {
-    const { queue: here, queueSaved: from } = live;
+  private moveQueue(live: Live, here: Input[], uid: string): Input[] {
+    const { queueSaved: from } = live;
     let along = here;
     let queue = here;
     store.inTransaction(() => {
@@ -842,19 +892,23 @@ export class SessionHost {
         return queueToSave(queue);
       });
     });
-    live.queue = queue;
     live.queueSaved = { uid, ids: savedIds(queue) };
+    return queue;
+  }
+
+  /** Takes a message out of the queue, to send it or to hand it back; undefined when another engine took it (claim). */
+  private take(live: Live, index: number): Input | undefined {
+    const [input] = live.queue.splice(index, 1);
+    return this.claim(live, input) ? input : undefined;
   }
 
   /**
-   * Takes a message out of the queue, to send it or to hand it back, or returns undefined when another engine on the
-   * same conversation took it first: a moment after both listed it, or since the conversation is gone.
+   * Takes a message out of the saved conversation: only the one who does may send it or hand it back. False when another
+   * engine on the same conversation took it first: a moment after both listed it, or since the conversation is gone.
    */
-  private take(live: Live, index: number): Input | undefined {
-    const [input] = live.queue.splice(index, 1);
-    const { id } = input;
+  private claim(live: Live, { id }: Input): boolean {
     const { uid, ids } = live.queueSaved;
-    if (!uid || !id || !ids.has(id)) return input;
+    if (!uid || !id || !ids.has(id)) return true;
     let there = true;
     try {
       store.inTransaction(() => {
@@ -870,7 +924,21 @@ export class SessionHost {
     } catch {
       // As in syncQueue: the queue goes on without the database.
     }
-    return there ? input : undefined;
+    return there;
+  }
+
+  /**
+   * Whether a command that was being written when the conversation closed waits in it, or another engine took it from
+   * there: its sender is not given the line back then. A conversation that is gone or was never saved keeps nothing.
+   */
+  private keptAtClose({ queueSaved: { uid, ids } }: Live, { id }: Input): boolean {
+    if (!uid || !id || !ids.has(id)) return false;
+    try {
+      const found = store.changeQueue(uid, (kept) => kept);
+      return found || !store.claimMessage(uid, id);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -914,75 +982,121 @@ export class SessionHost {
     const { cmd, args } = parseSlash(sent.line);
     const prompt = promptCommandNamed(cmd, mcpPromptCommands());
     if (prompt) return this.write(live, sent, (signal) => expandPromptCommand(prompt, args, signal));
-    // A project skill waiting for /trust is named, not unknown: /help may have listed it before it was edited.
+    return failure('invalid', this.unknownCommand(live, cmd));
+  }
+
+  /** A project skill waiting for /trust is named, not unknown: /help may have listed it before it was edited. */
+  private unknownCommand(live: Live, cmd: string): string {
     const cwd = live.session.cwd;
-    return failure(
-      'invalid',
-      waitingSkillNotice(cmd, scanSkills(cwd).waiting, cwd) ?? `Unknown command ${cmd}. Type /help for the list.`,
-    );
+    return waitingSkillNotice(cmd, scanSkills(cwd).waiting, cwd) ?? `Unknown command ${cmd}. Type /help for the list.`;
+  }
+
+  /** What writes the message of a command that takes a moment; undefined when there is no such command any more. */
+  private writerOf(live: Live, line: string): Writer | undefined {
+    const { cmd, args } = parseSlash(line);
+    const cwd = live.session.cwd;
+    const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
+    if (custom) return (signal) => expandCommand(custom, args, cwd, signal);
+    const prompt = promptCommandNamed(cmd, mcpPromptCommands());
+    return prompt && ((signal) => expandPromptCommand(prompt, args, signal));
   }
 
   /**
    * Writes the message of a command that takes a moment, and runs it in the place the command was sent: what is sent
    * meanwhile waits behind it. With nothing running the command holds the conversation, so quail is working and Stop
    * ends it; else its line waits in the queue, and holds the conversation once its turn comes (runQueued). A command
-   * that fails or is stopped gives its place up, and its sender gets the line back with why. When the sender has left,
-   * the client that stops it gets the line (interrupt), and why it failed is said in the conversation.
+   * that is stopped gives its place up, and its sender gets the line back with why; so does one that fails. When the
+   * sender has left, the client that stops it gets the line (interrupt), and one that fails goes on waiting.
+   *
+   * It is saved with the messages that wait from the start, so it isn't lost when the engine stops. One place has it at
+   * a time: only the engine that takes it out of there (claim) runs it or gives it back to its sender, who is told that
+   * it waits when it is still there.
    */
-  private async write(live: Live, sent: SentCommand, work: (signal: AbortSignal) => Promise<Written>): Promise<Served> {
+  private async write(live: Live, sent: SentCommand, work: Writer): Promise<Served> {
     const { line, images } = sent;
     const { cmd } = parseSlash(line);
     const writing = new AbortController();
     live.writing.set(writing, sent);
+    const input = joining({ text: '', line, images, writing });
     if (held(live)) {
-      live.queue.push(joining({ text: '', line, images, writing }));
+      live.queue.push(input);
       this.queueChanged(live);
-    } else this.prepare(live, writing, 'preparing');
-    const written = await unlessStopped(writing.signal, () => work(writing.signal)).catch((e) => ({
-      error: messageOf(e),
-    }));
-    const next = live.working.has(writing);
-    live.writing.delete(writing);
-    this.release(live, writing);
-    if (live.closing) return failure('cancelled', `The conversation was closed before ${cmd} was ready.`);
-    const at = live.queue.findIndex((input) => input.writing === writing);
-    // It was taken back out of the queue, which ended the writing.
-    if (!next && at < 0) return ok<'command.invoke'>({ ran: true, turn: true });
-    if (written && 'text' in written) {
-      if (written.notice) this.emitEvent(live, undefined, { type: 'notice', text: written.notice });
-      if (next) return this.startCommand(live, { text: written.text, line, images });
-      const { writing: _done, ...waiting } = live.queue[at];
-      live.queue[at] = { ...waiting, text: written.text };
+    } else {
+      this.prepare(live, writing, 'preparing', input);
       this.refreshQueue(live);
-      return ok<'command.invoke'>({ ran: true, turn: true });
     }
-    if (written && this.leftBehind(sent.requestId) !== undefined)
-      this.emitEvent(live, undefined, { type: 'notice', text: `${line} was not sent. ${written.error}` });
-    if (next) this.freed(live, writing.signal);
-    else {
-      live.queue.splice(at, 1);
+    const written = await writtenBy(work, writing.signal);
+    live.writing.delete(writing);
+    const elsewhere = ok<'command.invoke'>({ ran: true, turn: true });
+    if (live.closing) {
+      this.release(live, writing);
+      await live.retired;
+      return this.keptAtClose(live, input) ? elsewhere : failure('cancelled', closedBefore(cmd));
+    }
+    const holds = live.working.has(writing);
+    const next = live.working.get(writing)?.input;
+    this.release(live, writing);
+    const at = live.queue.findIndex((queued) => queued.writing === writing);
+    const message = written && 'text' in written ? written : undefined;
+    if (at >= 0 && message) {
+      this.sayOf(live, message);
+      const { writing: _done, ...waiting } = live.queue[at];
+      live.queue[at] = { ...waiting, text: message.text };
+      this.refreshQueue(live);
+      return elsewhere;
+    }
+    const waiting = at >= 0 ? live.queue[at] : next;
+    if (waiting && written && 'error' in written && this.leftBehind(sent.requestId) !== undefined) {
+      // No page has its line any more, so it goes on waiting in its place.
+      const { writing: _ended, ...again } = waiting;
+      if (at >= 0) live.queue.splice(at, 1, ...heldBack([again]));
+      else live.queue.unshift(...heldBack([again]));
       this.queueChanged(live);
+      if (live.queue.some(({ id }) => id === again.id)) this.sayStillWaits(live, line, written.error);
+      if (holds) this.freed(live, false);
+      return elsewhere;
     }
-    return written ? failure('invalid', written.error) : failure('cancelled', stoppedNotice(line));
+    if (at >= 0) {
+      const ours = this.take(live, at);
+      this.queueChanged(live);
+      return ours ? notWritten(cmd, written) : elsewhere;
+    }
+    // Taken back out of the queue, here or by another engine, which ended the writing.
+    if (!holds) return elsewhere;
+    const ours = next !== undefined && this.claim(live, next);
+    if (ours && message) {
+      this.sayOf(live, message);
+      return this.startCommand(live, { text: message.text, line, images });
+    }
+    this.freed(live, ours && writing.signal.aborted);
+    return ours ? notWritten(cmd, written) : elsewhere;
   }
 
-  /** A command holds the conversation until `release`: a client shows quail working, and Stop aborts `stop`. */
-  private hold(live: Live, stop: AbortController, phase: WorkingPhase): void {
+  /** What there is to tell the owner of a message a command wrote. */
+  private sayOf(live: Live, { notice }: { notice?: string }): void {
+    if (notice) this.emitEvent(live, undefined, { type: 'notice', text: notice });
+  }
+
+  /**
+   * A command holds the conversation until `release`: a client shows quail working, and Stop aborts `stop`. `input` is
+   * the command whose message is being written meanwhile.
+   */
+  private hold(live: Live, stop: AbortController, phase: WorkingPhase, input?: Input): void {
     let end = () => {};
     const ended = new Promise<void>((resolve) => {
       end = resolve;
     });
-    live.working.set(stop, { phase, ended, end });
+    live.working.set(stop, { phase, ended, end, ...(input ? { input } : {}) });
     // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
     if (phase === 'compacting') this.statusChanged(live, { busy: true });
   }
 
   /**
-   * Holds the conversation for a command that gets a message ready, and says so to the clients unless that is done
+   * Holds the conversation for a command that gets a message ready (`input`, when it waits as one), and says so to the clients unless that is done
    * already: most commands only fill in a text, and their turn starts at once.
    */
-  private prepare(live: Live, writing: AbortController, phase: 'preparing' | 'resending'): void {
-    this.hold(live, writing, phase);
+  private prepare(live: Live, writing: AbortController, phase: 'preparing' | 'resending', input?: Input): void {
+    this.hold(live, writing, phase, input);
     setImmediate(() => {
       if (live.working.has(writing) && !live.closing) this.statusChanged(live, { busy: true });
     });
@@ -995,10 +1109,11 @@ export class SessionHost {
   }
 
   /** The command that held the conversation started no turn: what waits runs next, or after Stop waits for the owner. */
-  private freed(live: Live, stopped: AbortSignal): void {
+  private freed(live: Live, stopped: boolean): void {
     this.statusChanged(live, { busy: held(live) });
-    if (stopped.aborted) this.holdQueue(live);
+    if (stopped) this.holdQueue(live);
     else this.runQueued(live);
+    this.dropUnsaid(live);
   }
 
   /** Runs what a command of the owner's wrote as a turn, or queues it, and says which. */
@@ -1082,7 +1197,7 @@ export class SessionHost {
       this.contextChanged(live);
       if (live.working.has(stop)) {
         this.release(live, stop);
-        this.freed(live, stop.signal);
+        this.freed(live, stop.signal.aborted);
       }
     }
   }
@@ -1189,7 +1304,7 @@ export class SessionHost {
           return await run(stop.signal);
         } finally {
           this.release(live, stop);
-          this.freed(live, stop.signal);
+          this.freed(live, stop.signal.aborted);
         }
       },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
@@ -1394,14 +1509,17 @@ export class SessionHost {
     const meant = turnId === undefined || (turn?.turnId ?? null) === turnId;
     if (!meant) return ok<'turn.interrupt'>({ interrupted: false });
     if (!turn && !live.working.size) return ok<'turn.interrupt'>({ interrupted: false });
-    const stopped = preparing(live);
+    const [stop, stopped] = [...live.writing].find(([writing]) => isPreparing(live, writing)) ?? [];
+    const input = stop && live.working.get(stop)?.input;
     for (const stop of live.working.keys()) stop.abort();
     if (turn) {
       turn.controller.abort();
       this.broker.cancelAll(live.session.id);
     }
     const asked = stopped && this.leftBehind(stopped.requestId);
-    if (!stopped || asked === undefined) return ok<'turn.interrupt'>({ interrupted: true });
+    // Handed back only by the engine that has it: another one may have sent it (claim).
+    if (!input || !stopped || asked === undefined || !this.claim(live, input))
+      return ok<'turn.interrupt'>({ interrupted: true });
     const { line, images } = stopped;
     const unsent = { text: line, ...optional({ images }), message: stoppedNotice(line), asked };
     return ok<'turn.interrupt'>({ interrupted: true, unsent });
@@ -1605,7 +1723,7 @@ export class SessionHost {
 
   /**
    * Start the oldest message that waits for quail and not for the owner, when nothing holds the conversation. A command
-   * still being written holds it from now on, so nothing goes before it.
+   * still being written holds it from now on, so nothing goes before it; one that came back unwritten is written now.
    */
   private runQueued(live: Live): void {
     if (held(live) || this.live !== live || live.closing) return;
@@ -1613,11 +1731,33 @@ export class SessionHost {
     this.refreshQueue(live);
     const index = live.queue.findIndex((input) => !input.heldWith);
     if (index < 0) return;
+    const { writing } = live.queue[index];
+    if (writing) {
+      this.prepare(live, writing, 'preparing', live.queue.splice(index, 1)[0]);
+      this.queueChanged(live);
+      return;
+    }
+    if (isUnwritten(live.queue[index])) {
+      void this.writeFollower(live, index);
+      return;
+    }
     const next = this.take(live, index);
     this.queueChanged(live);
-    if (!next) this.runQueued(live);
-    else if (next.writing) this.prepare(live, next.writing, 'preparing');
-    else this.startTurn(live, next);
+    if (next) this.startTurn(live, next);
+    else this.runQueued(live);
+  }
+
+  /** writeWaiting for a command whose turn came by itself: nobody waits for a reply, so the conversation says why. */
+  private async writeFollower(live: Live, index: number): Promise<void> {
+    const { line } = live.queue[index];
+    const served = await this.writeWaiting(live, index);
+    if (served.ok || served.error.code !== 'invalid') return;
+    this.sayStillWaits(live, line ?? '', served.error.message);
+  }
+
+  /** A command could not be prepared and nobody waits for the reply that says so. */
+  private sayStillWaits(live: Live, line: string, why: string): void {
+    this.emitEvent(live, undefined, { type: 'notice', text: `${line} was not sent and still waits. ${why}` });
   }
 
   /**
@@ -1670,15 +1810,25 @@ export class SessionHost {
 
   /**
    * Stops a running turn and any command changing the conversation (/compact), settles the turn's decisions 'no',
-   * and waits for them to end, so the session can be saved as they left it, with the messages still queued.
+   * and waits for them to end, so the session can be saved as they left it, with the messages still queued. A command
+   * whose message was still being written is one of those from here on.
    */
-  private async retire(live: Live): Promise<void> {
+  private retire(live: Live): Promise<void> {
+    live.retired ??= this.end(live);
+    return live.retired;
+  }
+
+  private async end(live: Live): Promise<void> {
     live.closing = true;
     this.withdrawPrompts(live);
     const running = live.turn;
     running?.controller.abort();
     const commands = [...live.working];
-    for (const [stop] of commands) stop.abort();
+    live.queue = [...beingWritten(live), ...live.queue];
+    for (const [stop, command] of commands) {
+      command.input = undefined;
+      stop.abort();
+    }
     for (const { writing } of live.queue) writing?.abort();
     this.broker.cancelAll(live.session.id);
     await running?.done;
@@ -1687,14 +1837,13 @@ export class SessionHost {
     await live.turn?.done;
     live.session.save();
     this.syncQueue(live);
-    const firstWaiting = () => live.queue.find((input) => !input.writing);
-    const waiting = firstWaiting();
+    const [waiting] = live.queue;
     // An empty one that nothing waits in any more goes, but not while another window may go on in it.
     if (!waiting && this.openInAnother(live)) return;
     if (!live.session.keepUnsaid(waiting && queueLabel(waiting))) return;
     this.syncQueue(live);
     // Another window had taken what waited here (store.claimMessage).
-    if (!firstWaiting()) live.session.keepUnsaid(undefined);
+    if (!live.queue.length) live.session.keepUnsaid(undefined);
   }
 
   /** Whether another running engine has the conversation open too; assumed when the database can't say. */
@@ -1802,8 +1951,20 @@ const keptQueue = (saved: string | null): Input[] =>
   heldBack(savedQueue(saved)).map((input) => ({ ...input, kept: true }));
 
 /** The names of the messages that the saved conversation holds when `queue` was saved in it (queueToSave). */
-const savedIds = (queue: Input[]): Set<string> =>
-  new Set(queue.flatMap(({ id, writing }) => (id && !writing ? [id] : [])));
+const savedIds = (queue: Input[]): Set<string> => new Set(queue.flatMap(({ id }) => (id ? [id] : [])));
+
+/** The command that holds the conversation while its message is written (Live.working), if one does. */
+const beingWritten = (live: Live): Input[] => [...live.working.values()].flatMap(({ input }) => (input ? [input] : []));
+
+/** Ends the writing of each command that is not in `queue` any more: another engine sent or dropped it. */
+function letGoOf(live: Live, queue: ReadonlySet<Input>): void {
+  for (const input of live.queue) if (!queue.has(input)) input.writing?.abort();
+  for (const [writing, command] of live.working) {
+    if (!command.input || queue.has(command.input)) continue;
+    command.input = undefined;
+    writing.abort();
+  }
+}
 
 /** The frame that lists the messages waiting in a conversation. */
 const queueFrame = ({ queue }: Live) => {
@@ -1853,6 +2014,21 @@ type ClientHost = CommandHost & Required<Pick<CommandHost, 'prepare'>>;
 
 /** What a command wrote for the model, with what to tell the owner of it, or why it could not. */
 type Written = { text: string; notice?: string } | { error: string };
+
+/** Writes a command's message: runs its shell parts, or asks its MCP server. */
+type Writer = (signal: AbortSignal) => Promise<Written>;
+
+/** What `work` wrote, or undefined once `signal` ends it. */
+const writtenBy = (work: Writer, signal: AbortSignal): Promise<Written | undefined> =>
+  unlessStopped(signal, () => work(signal)).catch((e) => ({ error: messageOf(e) }));
+
+const closedBefore = (cmd: string) => `The conversation was closed before ${cmd} was ready.`;
+
+/** The reply for a command that has no message: why it could not write one, or that the owner stopped it. */
+const notWritten = (cmd: string, written: Written | undefined): Served =>
+  written && 'error' in written
+    ? failure('invalid', written.error)
+    : failure('cancelled', `You stopped ${cmd} before its message was ready, so it was not sent.`);
 
 /** Each phase in words: the command that starts it, and what quail is doing and will have done. */
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
@@ -1918,9 +2094,13 @@ function held(live: Live, own?: AbortController): boolean {
 }
 
 /** The command that holds the conversation while its message is written, if one does. One that was stopped is none. */
-function preparing(live: Live): SentCommand | undefined {
-  return [...live.writing].find(([stop]) => live.working.has(stop) && !stop.signal.aborted)?.[1];
+function preparing(live: Live): Input | undefined {
+  return [...live.working].find(([stop]) => isPreparing(live, stop))?.[1].input;
 }
+
+/** Whether `stop` ends the writing of a command that holds the conversation, and hasn't yet. */
+const isPreparing = (live: Live, stop: AbortController): boolean =>
+  live.working.get(stop)?.input !== undefined && !stop.signal.aborted;
 
 /** What is said of a command that was stopped before its message was written. */
 const stoppedNotice = (line: string) =>

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1255,6 +1255,44 @@ describe('a page that slept through an engine restart', () => {
       .transcript.blocks.filter((b) => b.kind === 'user')
       .map((b) => (b as { text: string }).text);
     expect(users).toEqual(['one', 'two', 'three', 'four']);
+  });
+});
+
+describe('a page that is open while the engine restarts and a command is prepared (#534)', () => {
+  it('shows it waiting in the conversation, and does not get its line back in the box as well', async () => {
+    vi.stubEnv('SHELL', '/bin/sh');
+    vi.stubEnv('QUAIL_CONFIG_DIR', process.env.QUAIL_DATA_DIR);
+    const commands = join(process.env.QUAIL_DATA_DIR ?? '', 'commands');
+    mkdirSync(commands);
+    // It ends by itself after some seconds, so a run that is killed leaves no shell behind.
+    const gate = 'touch started; i=0; while [ ! -e gate ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done';
+    writeFileSync(join(commands, 'slow.md'), `Slow $ARGUMENTS !\`${gate}; echo opened\``);
+    const cwd = project();
+    fake.script = [{ content: 'Hello.' }];
+    const { conversations, connection, sockets } = page();
+    const id = await conversations.open({ cwd, mode: 'chat' });
+    await conversations.submit(id, 'first');
+    await waitFor(() => (conversations.get(id)?.transcript.outcome ? 1 : undefined), 'turn one');
+    const queue = () => conversations.get(id)?.queue ?? [];
+    const errors: string[] = [];
+    const box = createComposer({ connection, onError: (m) => errors.push(m) });
+    box.setContext({ sessionId: id, held: false, queue: [] });
+    const disconnect = box.connect({ focus: () => {} });
+
+    box.type('/slow one', 9);
+    const sent = box.submit();
+    await waitFor(() => (existsSync(join(cwd, 'started')) ? 1 : undefined), 'the shell part');
+    await newHub({});
+    await sent;
+    sockets[0].drop();
+    await waitFor(() => (queue().length ? 1 : undefined), 'what waits');
+
+    expect(queue()).toEqual(['/slow one']);
+    expect(conversations.get(id)?.queueForOwner).toEqual([0]);
+    expect(box.getSnapshot().text).toBe('');
+    expect(errors).toEqual([]);
+    writeFileSync(join(cwd, 'gate'), '');
+    disconnect();
   });
 });
 

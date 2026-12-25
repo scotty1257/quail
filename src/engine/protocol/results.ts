@@ -339,7 +339,10 @@ export type MethodResults = {
   'session.setAuto': { auto: boolean; planMode: boolean; warning?: string };
   /** The recalled message, or `text: null` when none is queued under that name any more. */
   'queue.recall': { text: string; images?: string[] } | { text: null; images?: undefined };
-  /** The turn it started, or null when no message is queued under that name any more. */
+  /**
+   * The turn it started, or null when no message is queued under that name any more. For a command whose message was
+   * not written before its engine stopped, the reply comes once it is.
+   */
   'queue.send': { turnId: string | null };
   'decision.answer': { accepted: true };
   /**
@@ -349,7 +352,7 @@ export type MethodResults = {
   'command.list': { commands: CommandEntry[]; own?: OwnCommand[] };
   /**
    * `turn` when the command became a turn (a custom command, a skill, an MCP prompt), and `turnId` (1.25) that turn's
-   * id, unless it waits in the queue.
+   * id, unless it waits in the queue, also of a conversation that closed before the command's message was written.
    */
   'command.invoke': { ran: true; turn?: true; turnId?: string };
   /** False when no copy waits under that id: it was said already. */
