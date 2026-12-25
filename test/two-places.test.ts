@@ -20,7 +20,7 @@ import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { capturedUpto, setCapturedUpto } from '../src/store/memory';
 import { startupNotices } from '../src/ui/transcript';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { WAITS_FOR_GATE } from './shell-gate';
 
 /**
@@ -377,11 +377,26 @@ describe('turns added elsewhere', () => {
     expect(page.notices().filter((text) => /^Nothing was sent: .* faraway runs in/.test(text))).toHaveLength(1);
     expect(page.events('queue.updated').at(-1)).toMatchObject({ items: ['third'] });
 
-    await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
+    // Send is no choice of a model: it waits again, once and in its place, also with another one behind it.
+    const send = async () => {
+      const { turnId } = await page.result('queue.send', { sessionId: id, index: 0, text: 'third' });
+      await page.ended(turnId);
+    };
+    const release = held();
+    fake.listing = release.until;
     const { turnId } = await page.result('queue.send', { sessionId: id, index: 0, text: 'third' });
+    await page.result('turn.submit', { sessionId: id, text: 'fourth', queue: true });
+    release.release();
     await page.ended(turnId);
+    await send();
+    expect(page.events('queue.updated').at(-1)).toMatchObject({ items: ['third', 'fourth'] });
+    expect(fake.requests).toHaveLength(length);
+
+    await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
+    await send();
+    await waitFor(() => (saved(id).length === 4 ? true : undefined), 'the message behind it');
     expect(fake.requests.at(-1)?.model).toBe('faraway');
-    expect(saved(id)).toEqual(['first', 'from the terminal', 'third']);
+    expect(saved(id)).toEqual(['first', 'from the terminal', 'third', 'fourth']);
   });
 
   it.each([{ action: 'delete', turn: 1 }, { action: 'edit', turn: 1, text: 'new' }, { action: 'retry' }])(

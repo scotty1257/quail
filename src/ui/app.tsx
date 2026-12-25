@@ -261,8 +261,8 @@ export function App({
     if (exiting.current) return;
     const { unsent, heldBack } = sessionRef.current;
     const text = queue.current.ended(unsent);
-    const back = [...(text === undefined ? [] : [text]), ...(heldBack ? queue.current.recallAll() : [])];
-    if (back.length) putBack.current?.(back.join('\n'));
+    // Without a message of its own what ended was no turn (`!cmd`), and `heldBack` is still that of the turn before it.
+    if (text !== undefined) putBack.current?.([text, ...(heldBack ? queue.current.recallAll() : [])].join('\n'));
     showQueue();
   };
   /**
