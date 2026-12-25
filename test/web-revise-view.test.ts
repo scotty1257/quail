@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -246,6 +247,16 @@ describe('the words of an edit that was not sent', () => {
     press('Edit message');
     press('Discard');
     expect(done).toEqual(['used', 'gone']);
+  });
+
+  // On a phone three long ones covered the whole conversation, with the first out of reach above the page.
+  it('scroll together once they take up too much of the page', () => {
+    const { html } = show(true);
+    expect(html).toMatch(/^<div class="kept-edits">/);
+    const css = readFileSync('web/src/app.css', 'utf8');
+    const rule = /^\.kept-edits \{([^}]*)\}/m.exec(css)?.[1];
+    expect(rule).toMatch(/max-height: max\(calc\(var\(--viewport-height, 100dvh\) \* 0\.4\)/);
+    expect(rule).toContain('overflow-y: auto');
   });
 
   it('say so when their message changed, and offer the message box, also while Quail works', () => {

@@ -143,26 +143,30 @@ export function KeptEdits({
   onUse: (edit: KeptEdit) => void;
   onDiscard: (edit: KeptEdit) => void;
 }): ReactNode {
-  return edits.map(({ edit, there }, i) => (
-    <section className="editing-bar kept-edit" key={`${i}:${edit.turn}`} aria-label="A change that was not sent">
-      <div className="editing-bar-text">
-        <p dir="auto">{keptLine(edit, there)}</p>
-        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: long words scroll, and the keyboard has to reach them. */}
-        <p className="kept-edit-words" dir="auto" tabIndex={0}>
-          {edit.text}
-        </p>
-      </div>
-      <Button
-        size="sm"
-        variant="ghost"
-        label={there ? 'Edit message' : 'Add to message box'}
-        isDisabled={there && off !== undefined}
-        tooltip={there ? off : undefined}
-        onClick={() => onUse(edit)}
-      />
-      <Button size="sm" variant="ghost" label="Discard" onClick={() => onDiscard(edit)} />
-    </section>
-  ));
+  return (
+    <div className="kept-edits">
+      {edits.map(({ edit, there }, i) => (
+        <section className="editing-bar kept-edit" key={`${i}:${edit.turn}`} aria-label="A change that was not sent">
+          <div className="editing-bar-text">
+            <p dir="auto">{keptLine(edit, there)}</p>
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: long words scroll, and the keyboard has to reach them. */}
+            <p className="kept-edit-words" dir="auto" tabIndex={0}>
+              {edit.text}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            label={there ? 'Edit message' : 'Add to message box'}
+            isDisabled={there && off !== undefined}
+            tooltip={there ? off : undefined}
+            onClick={() => onUse(edit)}
+          />
+          <Button size="sm" variant="ghost" label="Discard" onClick={() => onDiscard(edit)} />
+        </section>
+      ))}
+    </div>
+  );
 }
 
 /** The part of the composer Edit works through: it fills the box, sends in its place, and hears the box change. */

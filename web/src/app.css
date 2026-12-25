@@ -3742,6 +3742,15 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/* The edits that were not sent. Several scroll together: on a phone three long ones covered the whole conversation. */
+.kept-edits {
+  display: grid;
+  gap: var(--spacing-2);
+  max-height: max(calc(var(--viewport-height, 100dvh) * 0.4), calc(var(--spacing-12) * 5));
+  overflow-y: auto;
+  border-radius: var(--spacing-2);
+}
+
 /* The words of an edit that was not sent: they scroll when they are long, and on a phone the buttons go below. */
 .kept-edit {
   flex-wrap: wrap;
