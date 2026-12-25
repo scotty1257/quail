@@ -579,11 +579,15 @@ export function Viewer({
         onEdit={setEditing}
         onSave={(e) => {
           const request = flagSave(e);
-          if (request) source.sendFlag(request);
           setEditing(undefined);
+          if (!request) return;
+          // The words come back when they were lost, unless another flag is being written by then.
+          void source.sendFlag(request).then((answered) => {
+            if (!answered) setEditing((open) => open ?? e);
+          });
         }}
         onRemove={(id) => {
-          source.sendFlag({ id, remove: true });
+          void source.sendFlag({ id, remove: true });
           setEditing(undefined);
         }}
       />

@@ -209,7 +209,7 @@ describe('a request made while the connection is away', () => {
     const said: string[] = [];
     const viewer = sessionViewerSource(page.connection, 's1', undefined, (m) => said.push(m));
     const mockups = sessionMockupSource(page.connection, 's1', undefined, (m) => said.push(m));
-    viewer.sendFlag({ target: 'f1', text: 'Too thin' });
+    const flag = viewer.sendFlag({ target: 'f1', text: 'Too thin' });
     mockups.pick('home', 'B');
     mockups.point('home', 'B', { tag: 'h1', text: 'Hello', path: 'body > h1' });
     void viewer.sendClip(null);
@@ -223,6 +223,8 @@ describe('a request made while the connection is away', () => {
       late('take your pick', 'Press Use this again'),
       late('take the element you pointed at', 'Point at it again'),
     ]);
+    // The editor opens again with the words (Viewer.tsx).
+    expect(await flag).toBe(false);
   });
 
   it.each([

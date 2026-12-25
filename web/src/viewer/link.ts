@@ -29,7 +29,8 @@ export interface ViewerSource {
   /** The owner's clip (null: off); settles when the engine has answered, like sendCamera. */
   sendClip(c: Clip | null): Promise<void>;
   sendSelection(names: string[]): void;
-  sendFlag(f: { id?: number; target?: string; text?: string; remove?: boolean }): void;
+  /** Resolves with false when the engine never answered, so the words can be offered again. */
+  sendFlag(f: { id?: number; target?: string; text?: string; remove?: boolean }): Promise<boolean>;
 }
 
 /** What sessionViewerSource needs of a Connection. */
@@ -136,7 +137,17 @@ export function sessionViewerSource(
         () => {},
       ),
     sendSelection: (selection) => void connection.request('viewer.select', { sessionId, selection }).catch(() => {}),
-    sendFlag: (f) => void connection.request('viewer.flag', { sessionId, ...f }).catch(saysLost(lost)),
+    sendFlag: (f) => {
+      let answered = true;
+      const say = saysLost((message) => {
+        answered = false;
+        lost(message);
+      });
+      return connection
+        .request('viewer.flag', { sessionId, ...f })
+        .then(() => {}, say)
+        .then(() => answered);
+    },
     /** Stops listening to the connection and the store: the pane that used it has gone. */
     close: () => {
       stopStore?.();

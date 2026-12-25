@@ -188,6 +188,8 @@ async function page(start: Partial<ConversationState> = {}) {
   const asked: { method: string; params: Record<string, unknown> }[] = [];
   const parts: { arrive: () => void; fail: (e: Error) => void }[] = [];
   let state: ConversationState = { ...emptyConversation(), ...start };
+  /** What becomes of a flag the owner saves: the engine takes it, unless a test says why not. */
+  let flagFails: Error | undefined;
   const connection = {
     onEvent: (fn: (f: unknown) => void) => {
       events.add(fn);
@@ -201,6 +203,7 @@ async function page(start: Partial<ConversationState> = {}) {
     capabilities: [],
     request: async (method: string, params: Record<string, unknown>) => {
       asked.push({ method, params });
+      if (method === 'viewer.flag' && flagFails) throw flagFails;
       return method === 'session.diff' ? { heading: 'No changes', patch: '' } : {};
     },
     requestBinary: () => {
@@ -234,6 +237,25 @@ async function page(start: Partial<ConversationState> = {}) {
     const file = { path: `/p/${meshId}.stl`, size: 1, mtimeMs: 1, openedAt };
     change({ viewer: { scene: newScene(file, part), meshId } });
   };
+  /** One piece of the open part selected, as a click on it does. */
+  const select = (piece: string) =>
+    act(async () => {
+      const { viewer } = state;
+      if (viewer?.scene) change({ viewer: { ...viewer, scene: { ...viewer.scene, selection: [piece] } } });
+    });
+  const flagsFail = (e: Error | undefined) => {
+    flagFails = e;
+  };
+  /** The words in the flag editor, or undefined while it is closed. */
+  const flagField = () =>
+    node.querySelector('.view3d-flag-text')?.querySelector('input') as (FakeNode & { value: string }) | undefined;
+  const writeFlag = (text: string) =>
+    act(async () => {
+      const field = flagField();
+      if (!field) throw new Error('The flag editor is closed');
+      field.value = text;
+      field.dispatchEvent(new FakeEvent('input'));
+    });
   /** The engine's summary of one set with a version for each letter, changed at `changedAt`. */
   const showMockup = (changedAt: number, letters: Letter[] = ['A']) => {
     const versions = letters.map((letter) => ({ letter, width: 'phone' as const, changedAt }));
@@ -310,6 +332,10 @@ async function page(start: Partial<ConversationState> = {}) {
   };
   return {
     open,
+    select,
+    flagsFail,
+    flagWords: () => flagField()?.value,
+    writeFlag,
     showMockup,
     clearMockups,
     askSnapshot,
@@ -424,6 +450,26 @@ describe('a snapshot asked for right after opening a part', () => {
     await p.reconnect();
     await p.partsArrive();
     expect(p.snapshots()).toEqual([['first', 'mesh-1']]);
+  });
+});
+
+describe('a flag the owner writes', () => {
+  it('opens again with its words when the connection lost it, and stays closed when the engine has it', async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.partsArrive();
+    await p.select('f1');
+    await p.press('Add flag');
+    await p.writeFlag('Too thin here');
+    p.flagsFail(new RequestError('offline', 'The connection dropped.'));
+    await p.press('Save');
+    await act(settle);
+    expect(p.flagWords()).toBe('Too thin here');
+
+    p.flagsFail(undefined);
+    await p.press('Save');
+    await act(settle);
+    expect(p.flagWords()).toBeUndefined();
   });
 });
 
