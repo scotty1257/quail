@@ -251,7 +251,8 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
   if (customCmd && !findCommand(cmd)) {
-    const { text, pins, notice: leftOut } = await expandCommand(customCmd, args, s.cwd);
+    const { text, pins, notice: leftOut, read } = await expandCommand(customCmd, args, s.cwd);
+    if (read) s.egress.note(read);
     if (leftOut) notice(leftOut, 'warn');
     const run = { text, display: line, typed: line, label: line, ...pins };
     if (busy) host.enqueue(run);

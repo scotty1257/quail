@@ -1159,6 +1159,37 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     expect(said[0]).toContain('askNetworkAfterSecrets = false');
   });
 
+  it('counts what a command’s own shell part read, as for a `!` command (#546)', async () => {
+    const { cwd, sessionId } = await openProject();
+    writeFileSync(join(cwd, '.env'), 'KEY=abc\n');
+    writeFileSync(join(commandsDir(), 'show.md'), 'Check this: !`cat .env`');
+    writeFileSync(join(commandsDir(), 'changes.md'), 'Review this: !`ls`');
+    const { egress } = (host as unknown as { live: { session: Session } }).live.session;
+    await call('command.invoke', { sessionId, line: '/changes' });
+    await turnsEnded(1);
+    expect(egress.taint).toBeUndefined();
+    await call('command.invoke', { sessionId, line: '/show' });
+    await turnsEnded(2);
+    expect(egress.taint).toBe('ran a command that reads .env (an environment file)');
+  });
+
+  it('counts what a shell part read by the arguments typed after the command, and stays on its own model then', async () => {
+    const { cwd, sessionId } = await openProject();
+    writeFileSync(join(cwd, '.env'), 'KEY=abc\n');
+    writeFileSync(join(commandsDir(), 'first.md'), 'Check this: !`cat "$1"`');
+    writeFileSync(join(commandsDir(), 'every.md'), '---\nmodel: hosted/m1\n---\nCheck this: !`cat ${ARGUMENTS}`');
+    const { egress } = (host as unknown as { live: { session: Session } }).live.session;
+    await call('command.invoke', { sessionId, line: '/first a.txt .env' });
+    await turnsEnded(1);
+    expect(egress.taint).toBeUndefined();
+    setProviders({ ...DEFAULT_PROVIDERS, hosted: { baseUrl: 'http://hosted.invalid/v1', apiKey: 'test-key' } });
+    onTestFinished(() => setProviders(DEFAULT_PROVIDERS));
+    await call('command.invoke', { sessionId, line: "/every it's .env" });
+    await turnsEnded(2);
+    expect(egress.taint).toBe('ran a command that reads .env (an environment file)');
+    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'small']);
+  });
+
   it('says why a retried picture no longer goes to the command’s model, when the conversation’s can’t see it (#500)', async () => {
     const real = globalThis.fetch;
     vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {

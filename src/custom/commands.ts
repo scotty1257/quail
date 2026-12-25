@@ -8,6 +8,7 @@ import type { Think } from '../llm/backend';
 import { ignoredThink, readAskedThink } from '../llm/thinklevels';
 import { commandsDir } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
+import { commandReadTaint } from '../tools/classify';
 import { tildify } from '../util/format';
 import { readSmallFile } from '../util/smallfile';
 import { nameSlug } from '../util/text';
@@ -135,6 +136,8 @@ export interface Expansion {
   text: string;
   pins?: TurnPins;
   notice?: string;
+  /** What its shell parts read that the egress guard counts, as a command run with `!` does (EgressGuard.note). */
+  read?: string;
 }
 
 /**
@@ -164,7 +167,10 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
     ...(c.badThink === undefined ? [] : [ignoredThink(c.badThink, c.file ? tildify(c.file) : `${c.name}'s file`)]),
     ...(trusted ? [] : [leftOutNotice(c, shell, cwd)]),
   ];
-  return { text, pins, ...(notices.length ? { notice: notices.join(' ') } : {}) };
+  const read = trusted
+    ? shell.map((part) => commandReadTaint(withArguments(part, args, words), cwd)).find(Boolean)
+    : undefined;
+  return { text, pins, ...(notices.length ? { notice: notices.join(' ') } : {}), ...(read ? { read } : {}) };
 }
 
 /** What a command's file asks its turn to run on. */
@@ -228,6 +234,15 @@ function leftOutNotice(c: CustomCommand, shell: string[], cwd: string): string {
 
 /** A shell part that reads the arguments: `$ARGUMENTS`, `${ARGUMENTS}`, `$1`…`$9` or `${1}`…`${9}`. */
 const SHELL_ARGS = /\$\{?(ARGUMENTS\b|[1-9])/;
+
+/**
+ * A shell part with the arguments in place, to judge what it reads (`cat $1` reads whatever was typed). For that only:
+ * the shell gets them as variables. It never reads their quotes and operators as syntax, so those are left out here.
+ */
+const withArguments = (part: string, args: string, words: string[]): string =>
+  part.replace(/\$(\{?)(ARGUMENTS\b|[1-9])\}?/g, (_, _brace, name: string) =>
+    (name === 'ARGUMENTS' ? args : (words[Number(name) - 1] ?? '')).replace(/['"`\\$;&|<>(){}#\r\n]/g, ' '),
+  );
 
 const run = promisify(execFile);
 

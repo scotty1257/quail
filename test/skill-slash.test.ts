@@ -165,6 +165,19 @@ describe('typing /<skill-name>', () => {
   });
 });
 
+it('a custom command’s shell part that reads a secret counts for the conversation, as `!` does (#546)', async () => {
+  userCommand('show', 'Check this: !`cat $1`');
+  const host = fakeHost();
+  const note = vi.fn();
+  Object.assign(host.s, { egress: { note } });
+  writeFileSync(join(host.s.cwd, '.env'), 'KEY=abc\n');
+  writeFileSync(join(host.s.cwd, 'a.txt'), 'plain\n');
+  await runSlash('/show a.txt', host);
+  expect(note).not.toHaveBeenCalled();
+  await runSlash('/show .env', host);
+  expect(note).toHaveBeenCalledWith('ran a command that reads .env (an environment file)');
+});
+
 describe("a project's command named like a skill of the owner's (#500)", () => {
   function clash() {
     userSkill('release', 'Cut a release', 'Bump the version.');

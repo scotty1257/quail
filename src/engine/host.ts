@@ -715,7 +715,8 @@ export class SessionHost {
       : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
     if (!custom && !skill) return this.invokePrompt(live, line, cmd, images);
     if (skill) return this.startCommand(live, { text: skillMessage(skill, args), line, images });
-    const { text, pins, notice } = await expandCommand(custom!, args, cwd);
+    const { text, pins, notice, read } = await expandCommand(custom!, args, cwd);
+    if (read) live.session.egress.note(read);
     if (notice) this.emitEvent(live, undefined, { type: 'notice', text: notice });
     return this.startCommand(live, { text, line, images, pins });
   }
