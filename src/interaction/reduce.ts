@@ -157,9 +157,11 @@ function startTurn(
 
 /**
  * A turn is over: nothing streams any more, and the message it started with gets its number, when the turn says one
- * (the message is in the conversation now, so session.revise can name it).
+ * (the message is in the conversation now, so session.revise can name it). One that was not sent and is `queued` again
+ * leaves the conversation, with the notices about it: the queue shows it, and that it was not sent.
  */
-function endTurn(blocks: Block[], line: { turnId: string; turn?: number }): Block[] {
+function endTurn(blocks: Block[], line: { turnId: string; turn?: number; queued?: true }): Block[] {
+  if (line.queued) return blocks.filter((b) => b.turnId !== line.turnId || (b.kind !== 'user' && b.kind !== 'notice'));
   return blocks.map((b) => {
     if (b.kind === 'user' && b.turnId === line.turnId && line.turn !== undefined) return { ...b, turn: line.turn };
     return stopStreaming(b);

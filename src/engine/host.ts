@@ -1321,6 +1321,7 @@ export class SessionHost {
     const firstTitle = session.title === null ? titleFromText(label ?? text) : null;
     if (firstTitle) this.statusChanged(live, { title: firstTitle });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
+    let queued: true | undefined;
     try {
       const toSend = gather ? await unlessStopped(turn.controller.signal, gather) : text;
       // Stopped while it was gathered: there is nothing to send, and nothing of the turn is kept to say so.
@@ -1349,7 +1350,10 @@ export class SessionHost {
         }
         // Stopped before a hook had let it through: it waits, ahead of the rest, for the owner to send, edit or drop.
         // A briefing has no words of theirs to keep.
-        if (session.unsent && !gather) live.queue.unshift(joining(input));
+        if (session.unsent && !gather) {
+          live.queue.unshift(joining(input));
+          queued = true;
+        }
       }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
     } catch (e) {
@@ -1365,7 +1369,7 @@ export class SessionHost {
     // blocked was never stored and gets none, so the next one is not numbered one too high on the page.
     const typed = lastTyped(session);
     const stored = typed > typedBefore ? { turn: typed } : {};
-    this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored });
+    this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored, ...optional({ queued }) });
     // A first message that was refused or blocked was never stored, so there is nothing for its title to name.
     if (firstTitle && live.session.title === null) this.statusChanged(live, { title: '' });
     // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped

@@ -456,6 +456,10 @@ While a command that holds the conversation writes its message, the `status.chan
 message, or a `busy` without `command` says that none came. A command that is ready at once is not announced. After a
 replay from the saved conversation the frame comes again, last but for the queue and the open questions.
 
+A message that is stopped before a `UserPromptSubmit` hook has let it through is not sent: it waits in the queue, ahead of
+the rest, for a client to send. Its `turn.ended` then has `queued: true`, and a client takes the message out of the
+conversation, with the notices of that turn.
+
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
 (`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is
 left out when there are none. In `images` it says how many images each of them has, and leaves it out when none has any.

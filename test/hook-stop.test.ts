@@ -194,12 +194,15 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     const a = await stopped();
     expect(a.ended()[0]).toMatchObject({ outcome: 'interrupted' });
     expect(a.ended()[0]).not.toHaveProperty('turn');
+    // The page takes it out of the conversation, so that it does not stand there as sent and in the queue as well.
+    expect(a.ended()[0]).toHaveProperty('queued', true);
     expect(a.queue()).toMatchObject(WAITS);
 
     letThrough();
     await a.ask('turn.submit', { sessionId: a.sessionId, text: NEXT });
     await vi.waitFor(() => expect(a.ended()).toHaveLength(2), 5000);
     expect(a.ended()[1]).toMatchObject({ outcome: 'done', turn: 1 });
+    expect(a.ended()[1]).not.toHaveProperty('queued');
     expect(sentToModels()).not.toContain(SECRET);
     expect(a.queue()).toMatchObject(WAITS);
   });

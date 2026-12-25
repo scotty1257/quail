@@ -193,6 +193,20 @@ describe('a compaction the engine never reported finished', () => {
     expect(state.outcome).toBe('interrupted');
   });
 
+  it('drops a message that waits again, with why it was not sent, and keeps what stands around it', () => {
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'Hello.' } },
+      { seq: 2, controller: { kind: 'turn.ended', turnId: 't1', outcome: 'done', turn: 1 } },
+      { seq: 3, controller: { kind: 'turn.started', turnId: 't2', input: 'Keep going.' } },
+      { seq: 4, controller: { kind: 'command.output', markdown: 'Help.' } },
+      { seq: 5, event: { type: 'notice', text: 'This message was not sent.', ends: true } },
+      { seq: 6, controller: { kind: 'turn.ended', turnId: 't2', outcome: 'interrupted', queued: true } },
+    ]);
+    expect(state.blocks.map((b) => b.kind)).toEqual(['user', 'output']);
+    expect(state.blocks[0]).toMatchObject({ text: 'Hello.', turn: 1 });
+    expect(state.outcome).toBe('interrupted');
+  });
+
   it('leaves a finished compaction where it is, at the next request and at the end of the turn', () => {
     const state = replay([
       ...started,

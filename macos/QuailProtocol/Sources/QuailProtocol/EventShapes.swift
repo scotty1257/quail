@@ -105,6 +105,8 @@ let controllerFields: [String: [Field]] = [
         req("kind", .literal("turn.ended")), req("turnId", .string),
         req("outcome", .oneOf(["done", "interrupted", "error"])),
         opt("turn", .sequence),
+        // 1.25: the message was not sent and waits in the queue again.
+        opt("queued", .bool),
     ],
     "approval.requested": [
         req("kind", .literal("approval.requested")), req("decisionId", .string), req("tool", .string),

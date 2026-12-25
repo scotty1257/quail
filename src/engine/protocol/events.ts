@@ -617,6 +617,11 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * names a message by it. Absent when the turn stored none: a message a hook blocked, a `!` shell run.
      */
     turn: z.number().int().positive().optional(),
+    /**
+     * 1.25: the message was not sent and waits in the queue again: it was stopped before a UserPromptSubmit hook had
+     * let it through. A client takes it out of the conversation, as it shows in the queue.
+     */
+    queued: z.literal(true).optional(),
   }),
   z.strictObject({
     kind: z.literal('approval.requested'),

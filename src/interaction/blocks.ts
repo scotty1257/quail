@@ -166,7 +166,7 @@ export const isReplayedTurn = (turnId: string) => turnId.startsWith('saved-');
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
   | { kind: 'turn.started'; turnId: string; input: string; line?: string }
-  | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error'; turn?: number }
+  | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error'; turn?: number; queued?: true }
   | {
       kind: 'approval.requested';
       decisionId: string;
