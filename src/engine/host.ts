@@ -1068,7 +1068,9 @@ export class SessionHost {
       this.sayOf(live, message);
       return this.startCommand(live, { text: message.text, line, images });
     }
-    this.freed(live, ours && writing.signal.aborted);
+    // Ended by Stop, not by another engine that took it (letGoOf): what waits behind it is the owner's to send, whoever
+    // has the command.
+    this.freed(live, next !== undefined && writing.signal.aborted);
     return ours ? notWritten(cmd, written) : elsewhere;
   }
 

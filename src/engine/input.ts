@@ -158,11 +158,18 @@ export function stillWaiting(queue: readonly Input[], other: readonly Input[], k
  */
 export function sharedQueue(here: readonly Input[], saved: readonly Input[], known: ReadonlySet<string>): Input[] {
   const mine = new Set(here.map(({ id }) => id));
-  const queue = stillWaiting(here, saved, known);
+  const queue = stillWaiting(here, saved, known).map((input) => asWritten(input, saved));
   saved.forEach((input, i) => {
     if (mine.has(input.id) || (input.id !== undefined && known.has(input.id))) return;
     const before = queue.findIndex(({ id }) => id === saved[i - 1]?.id);
     queue.splice(before + 1, 0, input);
   });
   return queue;
+}
+
+/** A command that waits here unwritten, with its message once another engine has written it: that is not done twice. */
+function asWritten(input: Input, saved: readonly Input[]): Input {
+  if (!isUnwritten(input) || input.writing) return input;
+  const text = saved.find(({ id }) => id === input.id)?.text;
+  return text ? { ...input, text } : input;
 }

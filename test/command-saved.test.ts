@@ -486,6 +486,30 @@ describe('a command being prepared, with two engines on the conversation', () =>
     expect(await page.say('next')).toEqual({ turnId: 't2' });
   });
 
+  it('leaves what waits behind it to the owner after Stop, also when the other one had dropped it', async () => {
+    const { page, command, other } = await both();
+    await page.say('after');
+    await other.press('queue.recall', '/slow one');
+    await page.ask('turn.interrupt');
+    await vi.waitFor(() => expect(command.reply()).toMatchObject({ ok: true }), WAIT);
+    await vi.waitFor(() => expect(page.forOwner()).toEqual(['after']), WAIT);
+    expect(page.turns()).toEqual(['first']);
+  });
+
+  it('is not prepared again by the other one once its message is written', async () => {
+    const page = await chat();
+    fake.script = [{ hang: true }, { content: 'Done.' }];
+    await page.say('long one');
+    await preparing(page);
+    const other = await openPage(newHub(), page.sessionId);
+    await vi.waitFor(() => expect(other.queue()).toEqual(['/slow one']), WAIT);
+    openGate();
+    await vi.waitFor(() => expect(waitsInRow(page.sessionId)[0].text).toMatch(WRITTEN), WAIT);
+    expect(await other.press('queue.send', '/slow one')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(slowRuns()).toBe(1), WAIT);
+    expect(slowStarts()).toBe(1);
+  });
+
   it('is no longer waited for once this one hears that the other one took it', async () => {
     const { page, command, other } = await both();
     await other.press('queue.recall', '/slow one');
