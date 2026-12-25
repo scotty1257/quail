@@ -28,6 +28,18 @@ async function inBracket(h: FileHistory, call: Parameters<FileHistory['begin']>[
 const paths = (lines: string[]) => lines.map((l) => l.split('\t').at(-1));
 
 describe('FileHistory', () => {
+  it('leaves it to the tool to say that a path below a file is wrong', async () => {
+    const cwd = tempDir('fh-below');
+    writeFileSync(join(cwd, 'notes'), 'a file');
+    const h = openFileHistory({ cwd, conversation: 'c', checkpoints: true });
+    await h.startTurn('write below a file', 0);
+    for (const path of ['notes/a.md', 'notes/sub/a.md']) {
+      const end = await h.begin({ name: 'write_file', risk: 'write', path: join(cwd, path) });
+      await end();
+    }
+    expect((await h.startTurn('the next one', 1)).checkpoint).toBe(true);
+  });
+
   it("counts what a bracketed call changed as quail's, and what changed outside one as someone else's", async () => {
     const { cwd, history } = project('fh-bracket');
     writeFileSync(join(cwd, 'b.txt'), 'b0\n');

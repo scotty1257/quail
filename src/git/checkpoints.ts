@@ -12,6 +12,7 @@ import {
   realpathSync,
   renameSync,
   rmdirSync,
+  type Stats,
   statSync,
   utimesSync,
 } from 'node:fs';
@@ -1483,8 +1484,16 @@ export class Checkpoints {
    */
   private gitCanAdd(rel: string): boolean {
     const folders = withParents(rel).slice(0, -1);
-    const isLink = (folder: string) => !!lstatSync(join(this.cwd, folder), { throwIfNoEntry: false })?.isSymbolicLink();
-    return !this.inNestedRepo(rel) && !folders.some(isLink);
+    return !this.inNestedRepo(rel) && !folders.some((folder) => this.onDisk(folder)?.isSymbolicLink());
+  }
+
+  /** What stands at a project path: a link itself, not what it leads to. Undefined for nothing, and below a file. */
+  private onDisk(rel: string): Stats | undefined {
+    try {
+      return lstatSync(join(this.cwd, rel));
+    } catch {
+      return undefined;
+    }
   }
 
   /** Files that differ between a checkpoint and the current work tree. */
