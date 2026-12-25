@@ -5,7 +5,7 @@ import type { Mockups } from '../mockup/mockups';
 import type { Letter } from '../mockup/store';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { decide, type Rules } from '../settings';
-import { writeOwnerFile } from '../tools/edit';
+import { SavedMeanwhile, writeOwnerFile } from '../tools/edit';
 import { writeAskReason } from '../tools/fs';
 import { displayPath, foldCase } from '../tools/sensitive';
 
@@ -52,7 +52,8 @@ function homeFolderReason(root: string, real: string): string | undefined {
  * `.quail/`, a secret location, or a path it can't resolve); in the home folder it must not go into a dot folder,
  * `Library` or `bin` (homeFolderReason); no deny rule on write_file may cover it. An ask rule does not stop it: the
  * owner's click is the human answer an ask rule waits for. An existing file is reported, not replaced, unless the
- * owner confirmed (`overwrite`). The write is recorded for /undo, and the model is told in the next <context>.
+ * owner confirmed (`overwrite`) and it is still the file they were asked about: `asked` holds what each reported file
+ * was, by its real path. The write is recorded for /undo, and the model is told in the next <context>.
  *
  * The real target is worked out once; every check is made on it and the write goes to it (writeOwnerFile, which also
  * refuses a folder on the way that changed since).
@@ -65,8 +66,9 @@ export async function keepMockup(o: {
   letter: Letter;
   path: string;
   overwrite: boolean;
+  asked: Map<string, string>;
 }): Promise<KeepOutcome> {
-  const { place, set, letter, path } = o;
+  const { place, set, letter, path, asked } = o;
   const page = place.mockups?.html(set, letter);
   if (!page) return { refused: `There is no ${set} ${letter} to keep.` };
   if (path.trim() === '') return { refused: `Type a file name. ${AGAIN}` };
@@ -95,17 +97,20 @@ export async function keepMockup(o: {
   }
   if (existing?.isDirectory()) return { refused: `${shown} is a folder. Choose a file name.` };
   if (existing && !existing.isFile()) return { refused: `${shown} isn't a regular file. ${AGAIN}` };
-  if (existing && !o.overwrite) return { exists: true, path: shown };
 
+  const replaces = o.overwrite ? asked.get(real) : undefined;
+  asked.delete(real);
   let written: Awaited<ReturnType<typeof writeOwnerFile>>;
   try {
-    written = await writeOwnerFile(place.history.conversation, real, Buffer.from(page.html, 'utf8'), {
-      overwrite: o.overwrite,
-    });
+    written = await writeOwnerFile(place.history.conversation, real, Buffer.from(page.html, 'utf8'), { replaces });
   } catch (e) {
+    if (e instanceof SavedMeanwhile) return { refused: `${e.message}. Press Save to try again.` };
     return { refused: `quail couldn't save ${shown} (${(e as Error).message}). ${AGAIN}` };
   }
-  if ('exists' in written) return { exists: true, path: shown };
+  if ('exists' in written) {
+    if (written.exists) asked.set(real, written.exists);
+    return { exists: true, path: shown };
+  }
   place.mockups?.ownerKept(set, letter, shown);
   return { kept: true, path: shown };
 }

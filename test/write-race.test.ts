@@ -77,8 +77,10 @@ describe('a file changed in the instant before quail replaces it (#500)', () => 
   it('a file the owner chose to overwrite is not, when it is no longer the one it was', async () => {
     const file = join(tempDir('proj'), 'a.html');
     writeFileSync(file, 'one\n');
+    const asked = await writeOwnerFile('', file, Buffer.from('two\n'));
+    const replaces = 'exists' in asked ? asked.exists : undefined;
     race.asWritten = () => writeFileSync(file, SAVED);
-    await expect(writeOwnerFile('', file, Buffer.from('two\n'), { overwrite: true })).rejects.toThrow(
+    await expect(writeOwnerFile('', file, Buffer.from('two\n'), { replaces })).rejects.toThrow(
       'changed outside quail just now',
     );
     expect(readFileSync(file, 'utf8')).toBe(SAVED);

@@ -128,6 +128,8 @@ interface Waiting {
 export class MockupBridge implements MockupLink {
   private mockups?: Mockups;
   private readonly waiting = new Map<string, Waiting>();
+  /** The files Keep asked about, by real path: a hash of what each held then, which Replace may write over. */
+  private readonly askedToReplace = new Map<string, string>();
   /** The last summary sent, as JSON; clients start with none, so a conversation with no mockups sends nothing. */
   private announced = JSON.stringify(summaryOf(emptyStore()));
 
@@ -267,6 +269,7 @@ export class MockupBridge implements MockupLink {
       letter: p.letter,
       path: p.path,
       overwrite: p.overwrite === true,
+      asked: this.askedToReplace,
     });
     if ('refused' in outcome) return failure('invalid', outcome.refused);
     return ok<'mockup.keep'>(outcome);

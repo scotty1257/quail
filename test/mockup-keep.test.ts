@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -266,6 +275,36 @@ describe('Keep', () => {
 
     await me.result('command.invoke', { sessionId, line: '/undo' });
     await waitFor(() => readFileSync(file, 'utf8') === 'mine', 'the old page to come back');
+  });
+
+  it.each([
+    ['changed', (file: string) => writeFileSync(file, 'mine, saved since'), 'mine, saved since'],
+    ['deleted', (file: string) => unlinkSync(file), undefined],
+  ])('writes nothing over a file that was %s after it asked, and asks again (#540)', async (how, meanwhile, left) => {
+    const { keep } = await withMockups();
+    const file = join(project, 'page.html');
+    const now = () => (existsSync(file) ? readFileSync(file, 'utf8') : undefined);
+    writeFileSync(file, 'mine');
+    await keep('page.html');
+    meanwhile(file);
+    const error = refusal(await keep('page.html', { overwrite: true }));
+    expect(error?.message).toBe(
+      `page.html was ${how} after quail asked about it, so nothing was saved. Press Save to try again.`,
+    );
+    expect(now()).toBe(left);
+
+    const again = await keep('page.html');
+    expect(again.ok && again.result).toMatchObject(left === undefined ? { kept: true } : { exists: true });
+    await keep('page.html', { overwrite: true });
+    expect(now()).toBe(PAGE_B);
+  });
+
+  it('asks before it replaces a file it has not asked about, whatever the pane says', async () => {
+    const { keep } = await withMockups();
+    writeFileSync(join(project, 'page.html'), 'mine');
+    const reply = await keep('page.html', { overwrite: true });
+    expect(reply.ok && reply.result).toEqual({ exists: true, path: 'page.html' });
+    expect(readFileSync(join(project, 'page.html'), 'utf8')).toBe('mine');
   });
 
   it('refuses an empty path, a NUL and a path of 501 characters', async () => {

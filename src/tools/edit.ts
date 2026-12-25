@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
 import { access, chmod, link, mkdir, open, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
@@ -19,7 +19,7 @@ import { READ_LIMIT, READ_MAX_CHARS, rel, splitLineSuffix, writeAskReason } from
 import { notFoundHint } from './nearfiles';
 import { newInPlace } from './places';
 import { type Stub, stubsIn } from './pystub';
-import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
+import { type AskedAbout, defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 import { readTaintReason } from './sensitive';
 
 // ── reading and writing files ───────────────────────────────────────────────
@@ -38,9 +38,8 @@ type Loaded =
  * back would replace every byte it can't decode (a Latin-1 "é", say) with U+FFFD and corrupt the file.
  */
 async function load(abs: string, path: string): Promise<Loaded> {
-  let bytes: Buffer;
   try {
-    bytes = await readPlainFile(abs);
+    return decoded(await readPlainFile(abs), path);
   } catch (e) {
     if (e instanceof SpecialFileError)
       return { state: 'unusable', error: specialFileNote(path, e.kind), summary: 'not a regular file' };
@@ -50,6 +49,10 @@ async function load(abs: string, path: string): Promise<Loaded> {
       return { state: 'unusable', error: `${path} is a directory.`, summary: 'is a directory' };
     return { state: 'unusable', error: `Couldn't read ${path}: ${err.message}`, summary: 'unreadable' };
   }
+}
+
+/** The bytes of a file as the edit tools see them (see load). */
+function decoded(bytes: Buffer, path: string): Loaded {
   if (textEncoding(bytes) !== 'utf-8')
     return {
       state: 'unusable',
@@ -112,13 +115,47 @@ function checkStillReal(dir: string): void {
 }
 
 /** The file is no longer the one that was read or compared: someone saved it in the instant before it was replaced. */
-class SavedMeanwhile extends Error {}
+export class SavedMeanwhile extends Error {}
 
 /** A `lastLook` that reads `abs` once more, and stops the write when what is there is no longer `known`. */
 const stillThere = (abs: string, known: FileSide) => async () => {
   if (sameSide(await readSide(abs, Number.POSITIVE_INFINITY), known)) return;
   throw new SavedMeanwhile(`${basename(abs)} changed outside quail just now, so quail left it alone`);
 };
+
+/** The file a question about changing `path` is about to be asked for, for its preview and for the call once allowed. */
+export async function fileAskedAbout(cwd: string, path: string): Promise<AskedAbout> {
+  const abs = targetPath(cwd, path);
+  // One that can't be read has no diff to show: whatever can be read there later is something else.
+  const side = await readSide(abs, Number.POSITIVE_INFINITY).catch((): FileSide => ({ kind: 'other' }));
+  return { abs, side };
+}
+
+/** What was at `abs` when the owner was asked. Undefined when nobody was, or about another path (they changed it). */
+const sideAsked = (ctx: ToolContext, abs: string): FileSide | undefined =>
+  ctx.askedAbout?.abs === abs ? ctx.askedAbout.side : undefined;
+
+/** The file a preview is made from: the one the call is held to afterwards, when there is one. */
+async function loadShown(ctx: ToolContext, abs: string, path: string): Promise<Loaded> {
+  const asked = sideAsked(ctx, abs);
+  if (asked?.kind === 'missing') return { state: 'missing' };
+  return asked?.kind === 'file' ? decoded(asked.bytes, path) : load(abs, path);
+}
+
+/** The answer to a call whose file isn't the one the owner was asked about: nothing is written, and both hear why. */
+async function changedWhileAsked(abs: string, path: string): Promise<ToolResult> {
+  const gone = (await readSide(abs, 0).catch(() => undefined))?.kind === 'missing';
+  return {
+    output: gone
+      ? `${path} is gone: it was deleted while the user was asked about this call, so nothing was written. Don't create it again unless they want it.`
+      : `${path} changed while the user was asked about this call, so nothing was written: they allowed a change to the file as it was. Read it again, then change what is there now.`,
+    isError: true,
+    summary: gone ? 'deleted while you were asked' : 'changed while you were asked',
+    ownerNotice: gone
+      ? `Nothing was written: ${path} was deleted while quail was asking you. The model was told so.`
+      : `Nothing was written: ${path} changed while quail was asking you. The model was told to read it again.`,
+  };
+}
 
 /** What writeAtomic did. `otherNames`: how many more hard links the file had, which still have its old content. */
 type Written = { exists: true } | { exists: false; otherNames: number };
@@ -502,22 +539,26 @@ function hardLinkNote(path: string, otherNames: number): string {
  * Writes bytes the owner chose to write (a kept mockup) and records the change for /undo in `conversation`, as
  * write_file's commit does. `abs` must already be the checked real target (realTarget after writeAskReason); the
  * write fails if a folder on the way stops being that real folder (writeAtomic). The file there now is read without
- * following a symlink and without waiting on a fifo, and must be a regular file. Without `overwrite` an existing file
- * is never replaced, even one that appears after the caller looked: `{ exists }` comes back with nothing written.
+ * following a symlink and without waiting on a fifo, and must be a regular file. An existing file is only replaced
+ * when it is still the one the owner agreed to replace: `replaces` is the hash that came back with `exists` when they
+ * were asked. Without it nothing is written over a file, even one that appears after this looked.
  * Throws when the file can't be read or written, or was saved again meanwhile, with nothing recorded.
  */
 export async function writeOwnerFile(
   conversation: string,
   abs: string,
   data: Buffer,
-  o: { overwrite: boolean },
-): Promise<{ created: boolean } | { exists: true }> {
+  { replaces }: { replaces?: string } = {},
+): Promise<{ created: boolean } | { exists: string | undefined }> {
   const before = await readRegularFile(abs);
-  if (before !== null && !o.overwrite) return { exists: true };
+  if (before !== null && replaces === undefined) return { exists: contentHash(before) };
   if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
+  if (replaces !== undefined && (before === null || contentHash(before) !== replaces))
+    throw new SavedMeanwhile(
+      `${basename(abs)} was ${before ? 'changed' : 'deleted'} after quail asked about it, so nothing was saved`,
+    );
   const lastLook = stillThere(abs, sideOf(before));
-  if ((await writeAtomic(abs, data, { exclusive: before === null && !o.overwrite, lastLook })).exists)
-    return { exists: true };
+  if ((await writeAtomic(abs, data, { exclusive: before === null, lastLook })).exists) return { exists: undefined };
   remember({ conversation, path: abs, before, after: data, order: ++changesMade });
   return { created: before === null };
 }
@@ -545,6 +586,12 @@ async function readRegularFile(abs: string): Promise<Buffer | null> {
 }
 
 // ── diff rendering ──────────────────────────────────────────────────────────
+
+/** The lines a change takes out and puts in, each with its sign, in order. */
+const changedOnly = (before: string, after: string): string[] =>
+  structuredPatch('', '', before.replace(/\r\n/g, '\n'), after.replace(/\r\n/g, '\n'), '', '', { context: 0 })
+    .hunks.flatMap((hunk) => hunk.lines)
+    .filter((line) => /^[+-]/.test(line));
 
 export function renderDiff(
   path: string,
@@ -1428,6 +1475,29 @@ function applyAll(text: string, a: EditArgs & { path: string }, made: MadeEdit[]
   return { ok: true, result: cur, fuzzy, count, edits: applied };
 }
 
+/** The lines an edit takes out of `file` and puts in, without where they are; undefined when it can't be made there. */
+function editedLines(a: EditArgs & { path: string }, file: Loaded, made: MadeEdit[]): string[] | undefined {
+  if (file.state !== 'text') return;
+  const m = applyAll(file.text, a, made);
+  return m.ok === true ? changedOnly(file.text, m.result) : undefined;
+}
+
+/**
+ * Whether an edit of `file` is still the change the owner was shown. What they saved elsewhere in the file stays, so
+ * only the lines the edit itself takes out and puts in have to be the same.
+ */
+function makesShownEdit(a: EditArgs & { path: string }, ctx: ToolContext, abs: string, file: Loaded): boolean {
+  const asked = sideAsked(ctx, abs);
+  if (!asked || isSide(file, asked)) return true;
+  const made = madeIn(ctx.conversation, abs);
+  const shown = asked.kind === 'file' ? editedLines(a, decoded(asked.bytes, a.path), made) : undefined;
+  return isDeepStrictEqual(shown, editedLines(a, file, made));
+}
+
+/** Whether a file that was just read is what was at its path before. */
+const isSide = (file: Loaded, side: FileSide): boolean =>
+  file.state !== 'unusable' && sameSide(side, sideOf(file.state === 'text' ? file.bytes : null));
+
 export const editFileTool = defineTool({
   name: 'edit_file',
   description:
@@ -1451,7 +1521,7 @@ export const editFileTool = defineTool({
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
-    const file = await load(abs, a.path);
+    const file = await loadShown(ctx, abs, a.path);
     if (file.state !== 'text') return;
     const m = applyAll(file.text, a, madeIn(ctx.conversation, abs));
     return m.ok === true ? renderDiff(a.path, file.text, m.result).text : undefined;
@@ -1459,6 +1529,7 @@ export const editFileTool = defineTool({
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
+    if (!makesShownEdit(a, ctx, abs, file)) return changedWhileAsked(abs, a.path);
     if (file.state === 'missing') {
       const placed = await fileOfPlace(a.path, ctx);
       const next = placed
@@ -1664,7 +1735,7 @@ export const writeFileTool = defineTool({
   // An append asks exactly as a plain write does: it changes the same file, so the same path rules apply.
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
-    const file = await load(targetPath(ctx.cwd, a.path), a.path);
+    const file = await loadShown(ctx, targetPath(ctx.cwd, a.path), a.path);
     if (file.state === 'unusable') return;
     const before = file.state === 'text' ? file.text : '';
     return renderDiff(a.path, before, a.append ? appended(before, a.content) : a.content, 40).text;
@@ -1686,6 +1757,8 @@ export const writeFileTool = defineTool({
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
+    const asked = sideAsked(ctx, abs);
+    if (asked && !isSide(file, asked)) return changedWhileAsked(abs, a.path);
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     // The owner's yes to this write is not one to showing the file, which may have changed while they were asked.
     const refused = writeProblem(a, abs, file, { ...ctx, readBlocked: undefined });

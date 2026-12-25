@@ -10,9 +10,17 @@ import { inOneLook } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { ASK_USER } from '../tools/ask';
-import { targetPath } from '../tools/edit';
+import { fileAskedAbout, targetPath } from '../tools/edit';
 import { capOutput, capSummarised, scratchRoot } from '../tools/output';
-import { type PlanStep, type Risk, type ToolContext, type ToolDef, type ToolResult, traitsOf } from '../tools/registry';
+import {
+  type AskedAbout,
+  type PlanStep,
+  type Risk,
+  type ToolContext,
+  type ToolDef,
+  type ToolResult,
+  traitsOf,
+} from '../tools/registry';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
@@ -289,6 +297,7 @@ export class ToolRunner {
       return;
     }
     let editNote = '';
+    let askedAbout: AskedAbout | undefined;
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -306,6 +315,7 @@ export class ToolRunner {
         yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
+      askedAbout = asked.askedAbout;
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
         // Esc while the hooks judged it.
@@ -363,6 +373,7 @@ export class ToolRunner {
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),
         envAtStart: before?.values[0],
+        askedAbout,
       };
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
@@ -415,6 +426,8 @@ export class ToolRunner {
       });
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
       result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined }; // for the guard only
+      if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
+      result = { ...result, ownerNotice: undefined };
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
       if (traits.writesPath && !result.isError) {
@@ -647,7 +660,7 @@ export class ToolRunner {
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge.
+   * editedCall to judge, and `askedAbout` the file their yes is about.
    */
   private async askToRun(
     tool: ToolDef,
@@ -656,16 +669,19 @@ export class ToolRunner {
     need: Approval,
     label: string,
     opts: CallOptions,
-  ): Promise<{ declined: ApprovalAnswer } | { edit?: Record<string, unknown> }> {
-    const preview = await tool.preview?.(args as never, this.host.ctx(opts.signal)).catch(() => undefined);
+  ): Promise<{ declined: ApprovalAnswer } | { edit?: Record<string, unknown>; askedAbout?: AskedAbout }> {
+    const isDiff = tool.preview && traitsOf(tool).writesPath && typeof args.path === 'string';
+    const askedAbout = isDiff ? await fileAskedAbout(this.host.cwd, String(args.path)) : undefined;
+    const ctx = { ...this.host.ctx(opts.signal), askedAbout };
+    const preview = await tool.preview?.(args as never, ctx).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.
-    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {} };
+    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, askedAbout };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
-    return {};
+    return { askedAbout };
   }
 
   /** exit_plan: show the plan for approval, and tell the model what the user decided. */

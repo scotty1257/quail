@@ -33,6 +33,12 @@ let dir = '';
 let conversation = '';
 let n = 0;
 
+/** Asks to write over `target`, which it answers with the file it would replace. */
+async function askedAbout(target: string): Promise<string | undefined> {
+  const asked = await writeOwnerFile(conversation, target, Buffer.from('any'));
+  return 'exists' in asked ? asked.exists : undefined;
+}
+
 beforeEach(() => {
   dir = temp('quail-ownerfile-');
   race.beforeLink = undefined;
@@ -43,7 +49,7 @@ beforeEach(() => {
 describe('writeOwnerFile', () => {
   it('creates a file, its folders too, and /undo removes it', async () => {
     const target = join(dir, 'a', 'b.html');
-    expect(await writeOwnerFile(conversation, target, Buffer.from('new'), { overwrite: false })).toEqual({
+    expect(await writeOwnerFile(conversation, target, Buffer.from('new'))).toEqual({
       created: true,
     });
     expect(readFileSync(target, 'utf8')).toBe('new');
@@ -54,18 +60,19 @@ describe('writeOwnerFile', () => {
   it('answers exists for a file made between the check and the write, and leaves it and no temp file', async () => {
     const target = join(dir, 'b.html');
     race.beforeLink = () => writeFileSync(target, 'theirs');
-    expect(await writeOwnerFile(conversation, target, Buffer.from('mine'), { overwrite: false })).toEqual({
-      exists: true,
+    expect(await writeOwnerFile(conversation, target, Buffer.from('mine'))).toEqual({
+      exists: undefined, // it can't say which file that was
     });
     expect(readFileSync(target, 'utf8')).toBe('theirs');
     expect(readdirSync(dir)).toEqual(['b.html']);
     expect(await undoLast(conversation)).toBeUndefined();
   });
 
-  it('with overwrite replaces the file, and /undo puts it back', async () => {
+  it('replaces the file it asked about, and /undo puts it back', async () => {
     const target = join(dir, 'b.html');
     writeFileSync(target, 'old');
-    expect(await writeOwnerFile(conversation, target, Buffer.from('new'), { overwrite: true })).toEqual({
+    const replaces = await askedAbout(target);
+    expect(await writeOwnerFile(conversation, target, Buffer.from('new'), { replaces })).toEqual({
       created: false,
     });
     expect(readFileSync(target, 'utf8')).toBe('new');
@@ -76,7 +83,7 @@ describe('writeOwnerFile', () => {
   it('refuses a fifo in the target place rather than waiting on it', async () => {
     const target = join(dir, 'pipe.html');
     execFileSync('mkfifo', [target]);
-    await expect(writeOwnerFile(conversation, target, Buffer.from('x'), { overwrite: true })).rejects.toThrow(
+    await expect(writeOwnerFile(conversation, target, Buffer.from('x'), { replaces: 'any' })).rejects.toThrow(
       /isn't a regular file/,
     );
   });
@@ -84,7 +91,8 @@ describe('writeOwnerFile', () => {
   it('leaves nothing to undo when the file already holds those bytes', async () => {
     const target = join(dir, 'x.html');
     writeFileSync(target, 'same');
-    expect(await writeOwnerFile(conversation, target, Buffer.from('same'), { overwrite: true })).toEqual({
+    const replaces = await askedAbout(target);
+    expect(await writeOwnerFile(conversation, target, Buffer.from('same'), { replaces })).toEqual({
       created: false,
     });
     expect(await undoLast(conversation)).toBeUndefined();
@@ -95,7 +103,7 @@ describe('writeOwnerFile', () => {
     writeFileSync(join(outside, 'x.html'), 'theirs');
     const target = join(dir, 'x.html');
     symlinkSync(join(outside, 'x.html'), target);
-    await expect(writeOwnerFile(conversation, target, Buffer.from('x'), { overwrite: true })).rejects.toThrow();
+    await expect(writeOwnerFile(conversation, target, Buffer.from('x'), { replaces: 'any' })).rejects.toThrow();
     expect(readFileSync(join(outside, 'x.html'), 'utf8')).toBe('theirs');
   });
 
@@ -103,9 +111,9 @@ describe('writeOwnerFile', () => {
     const outside = temp('quail-ownerfile-out-');
     symlinkSync(outside, join(dir, 'd'));
     // The caller resolved d/a.html when d did not exist; now d leads out.
-    await expect(
-      writeOwnerFile(conversation, join(dir, 'd', 'a.html'), Buffer.from('x'), { overwrite: false }),
-    ).rejects.toThrow(/moved while quail was writing/);
+    await expect(writeOwnerFile(conversation, join(dir, 'd', 'a.html'), Buffer.from('x'))).rejects.toThrow(
+      /moved while quail was writing/,
+    );
     expect(readdirSync(outside)).toEqual([]);
   });
 
@@ -117,9 +125,7 @@ describe('writeOwnerFile', () => {
       symlinkSync(outside, join(dir, 'd'));
     };
     // The temp file moved away with the real folder, so the link through the symlink finds nothing to link.
-    await expect(
-      writeOwnerFile(conversation, join(dir, 'd', 'a.html'), Buffer.from('x'), { overwrite: false }),
-    ).rejects.toThrow();
+    await expect(writeOwnerFile(conversation, join(dir, 'd', 'a.html'), Buffer.from('x'))).rejects.toThrow();
     expect(readdirSync(outside)).toEqual([]);
     expect(await undoLast(conversation)).toBeUndefined();
   });

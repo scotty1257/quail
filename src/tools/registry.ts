@@ -1,6 +1,7 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { FileSide } from '../git/fileside';
 import type { CardDisplay } from '../interaction/card';
 import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
@@ -49,6 +50,8 @@ export interface ToolContext {
    * failed one gets the note saying why and how to let it out.
    */
   offline?: Offline;
+  /** The file as it was when the owner was asked about this call (fileAskedAbout). Unset when nobody was asked. */
+  askedAbout?: AskedAbout;
   /** What the project's environment files hold as this call starts, for a background command's output (see Job). */
   envAtStart?: EnvValues;
   /**
@@ -92,6 +95,12 @@ export interface ToolContext {
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
   mockups?: Mockups;
+}
+
+/** What was at the real path `abs` when a question about changing it opened: the diff the owner saw was made from it. */
+export interface AskedAbout {
+  abs: string;
+  side: FileSide;
 }
 
 /** A change to a file: hashes of what it held before ('' when there was no file) and what it holds now. */
@@ -147,6 +156,8 @@ export interface ToolResult {
    * repeated-call guard tells an edit that made something new from one that undoes another. It stays with the guard.
    */
   wrote?: WroteFile;
+  /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */
+  ownerNotice?: string;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**
