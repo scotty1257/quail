@@ -6,13 +6,16 @@
 
 import { folded } from '../store/match';
 
-/** `local`: on this machine (quail's llama-server, Ollama, a server on localhost). `remote`: a hosted provider. */
+/**
+ * `local`: on this machine (quail's llama-server, Ollama, a server on localhost). `remote`: a hosted provider, Ollama's
+ * cloud, or an Ollama on another computer.
+ */
 export type ModelLocation = 'local' | 'remote';
 
 /**
  * What a model costs: `free` for a local model and a zero-priced hosted one, US$ per million prompt and completion
- * tokens when the provider's catalogue says, and `unknown` for a hosted model no catalogue prices (a configured
- * `[providers.x] models` entry).
+ * tokens when the provider's catalogue says, and `unknown` for a remote model no catalogue prices (a configured
+ * `[providers.x] models` entry, an Ollama on another computer).
  */
 export type ModelCost = 'free' | 'unknown' | { prompt: number; completion: number };
 

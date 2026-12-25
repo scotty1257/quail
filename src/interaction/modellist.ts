@@ -144,17 +144,20 @@ function folderChoice(m: LocalModel): ModelChoice {
   return withDetail(localChoice(m), joined([m.status === 'loaded' && 'loaded', m.vision && 'vision']));
 }
 
-/** Ollama's installed chat models (embedders are left out): on this machine, so local and free, except its cloud's. */
+/**
+ * Ollama's installed chat models (embedders are left out): local and free, except its cloud's and those of an Ollama on
+ * another computer (`host`), which run elsewhere at a price quail isn't told.
+ */
 async function ollamaChoices(host: string): Promise<ModelChoice[]> {
   const all = await listModels(host);
   const caps = await Promise.all(all.map((m) => modelCapabilities(host, m.name)));
   return all
     .map((m, i) => ({ m, caps: caps[i] }))
     .filter(({ caps }) => !caps.length || caps.includes('completion'))
-    .map(({ m, caps }) => ollamaChoice(m, caps));
+    .map(({ m, caps }) => ollamaChoice(m, caps, isLocalHost(host)));
 }
 
-function ollamaChoice(m: ModelInfo, caps: string[]): ModelChoice {
+function ollamaChoice(m: ModelInfo, caps: string[], ollamaHere: boolean): ModelChoice {
   const cloud = isOllamaCloud(m.name);
   const detail = joined([
     m.params,
@@ -162,9 +165,10 @@ function ollamaChoice(m: ModelInfo, caps: string[]): ModelChoice {
     caps.includes('vision') && 'vision',
     !caps.includes('tools') && 'no tools',
   ]);
-  const where = cloud
-    ? ({ location: 'remote', cost: 'unknown' } as const)
-    : ({ location: 'local', cost: 'free' } as const);
+  const where =
+    ollamaHere && !cloud
+      ? ({ location: 'local', cost: 'free' } as const)
+      : ({ location: 'remote', cost: 'unknown' } as const);
   return { id: m.name, label: m.name, lab: labOf(m.name), ...where, detail };
 }
 

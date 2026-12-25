@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { listModelChoices, offeredModels, PICKER_CATALOGUE_MAX_AGE_MS } from '../src/interaction/modellist';
-import { filterModels } from '../src/interaction/models';
+import { filterModels, modelHint } from '../src/interaction/models';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import { EMPTY_FILTER, pickerRows } from '../web/src/modelpicker';
 import { FakeOllama } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 
@@ -126,6 +127,23 @@ describe('listModelChoices', () => {
       ['eyes:latest', 'unknown'],
     ]);
     ollama.cloud = [];
+  });
+
+  it('lists the models of an Ollama on another computer as remote, with their size and no word of a price', async () => {
+    const studio = 'http://studio.test:11434';
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) =>
+      real(String(input instanceof Request ? input.url : input).replace(studio, ollama.host), init),
+    );
+    const { models } = await listModelChoices({ ...macConfig(), host: studio });
+    vi.unstubAllGlobals();
+    const big = models.filter((m) => m.id === 'big');
+    expect(big).toMatchObject([{ location: 'remote', cost: 'unknown' }]);
+    // The terminal's row, then the page's.
+    expect(modelHint(big[0])).toBe('remote · 0.0 GB');
+    expect(pickerRows(big, EMPTY_FILTER).rows[0].hint).toBe('remote · 0.0 GB');
+    // quail's own llama-server is still on this Mac.
+    expect(filterModels(models, { location: 'local' }).map((m) => m.id)).toEqual(['local/qwen3-coder', 'local/ornith']);
   });
 
   it('adds the hosted catalogue once a key is set, with its prices, and the Mac lists both', async () => {
