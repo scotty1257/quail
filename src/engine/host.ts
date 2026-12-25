@@ -27,6 +27,7 @@ import { type ReplayBody, replayFrames, withoutOpenCalls } from '../interaction/
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, findBuiltin, PAGE_SHORTCUTS, type PickItem, runCommand } from '../interaction/slash';
+import { INTERRUPTED } from '../interaction/strip';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, promptCommandNamed } from '../mcp/prompts';
@@ -1357,8 +1358,10 @@ export class SessionHost {
     } catch (e) {
       // An interrupt that lands while the model answers makes the request throw. The owner stopped that turn: it
       // ends as interrupted, as one stopped at an approval does, so the queue waits for them.
-      outcome = turn.controller.signal.aborted ? 'interrupted' : 'error';
-      this.emitEvent(live, turnId, { type: 'notice', text: messageOf(e) });
+      const { aborted } = turn.controller.signal;
+      outcome = aborted ? 'interrupted' : 'error';
+      // As the terminal says it: what a stopped step throws ("This operation was aborted") names no stop.
+      this.emitEvent(live, turnId, { type: 'notice', text: aborted ? INTERRUPTED : messageOf(e) });
     }
     if (live.turn === turn) live.turn = undefined;
     // The number of the message the turn stored, said only now that it is in the conversation: a message a hook

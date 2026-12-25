@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { SPOKEN_CONTEXT } from '../src/agent/spoken';
@@ -18,6 +19,7 @@ import { replay } from '../src/interaction/reduce';
 import { stripContext } from '../src/interaction/strip';
 import { forgetThinkMarks, rememberAlwaysThinks } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { killAllLsp } from '../src/lsp';
 import { startMcp, stopMcp } from '../src/mcp';
 import { skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
@@ -439,6 +441,24 @@ describe('session host', () => {
     await host.handle(other);
     expect(replyFor(other.requestId)).toMatchObject({ ok: true, result: { interrupted: false } });
     expect(await waitForController('turn.ended')).toMatchObject({ turnId: 't1', outcome: 'done' });
+  });
+
+  it('says "Interrupted" for a step that Stop ended, and not what the step threw', async () => {
+    const cwd = codeProject();
+    writeFileSync(join(cwd, 'a.ts'), 'export {};\n');
+    const server = fileURLToPath(new URL('./fixtures/fake-lsp-held.mjs', import.meta.url));
+    const control = projectDir(); // holds nothing that lets the server finish starting
+    const lsp = { ts: `${process.execPath} ${server} ${control}` };
+    host = new SessionHost({ config: { ...testConfig(), lsp }, send: (f) => frames.push(f) });
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    fake.script = [call('code_nav', { action: 'diagnostics', path: 'a.ts' })];
+    await submit(sessionId, 'check a.ts');
+    await waitFor(() => existsSync(join(control, 'starts')) || undefined, 'the language server to be started');
+    await host.handle(request('turn.interrupt', { sessionId }));
+    expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'interrupted' });
+    const notices = frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event.text] : []));
+    expect(notices.at(-1)).toBe('Interrupted');
+    killAllLsp();
   });
 
   // An interrupt that lands while the model is answering makes the request throw; the turn was stopped, not broken.
