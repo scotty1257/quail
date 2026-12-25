@@ -18,10 +18,10 @@ beforeAll(async () => {
 });
 afterAll(() => llama.close());
 
-/** A reply: its text, a real run_command call, or real calls of any tools. */
-type Written = string | { command: string } | [tool: string, args: object][];
+/** A reply: its text, whole or cut at the token limit, a real run_command call, or real calls of any tools. */
+type Written = string | { cutAt: string } | { command: string } | [tool: string, args: object][];
 
-const realCalls = (reply: Exclude<Written, string>) =>
+const realCalls = (reply: { command: string } | [string, object][]) =>
   (Array.isArray(reply) ? reply : [['run_command', reply] as const]).map(([name, args]) => ({
     function: { name, arguments: { ...args } },
   }));
@@ -29,9 +29,11 @@ const realCalls = (reply: Exclude<Written, string>) =>
 /** Runs a turn in code mode for each input, with `script` as the replies; says what was asked and what the model was told. */
 async function turn(script: Written[], set?: (s: Session) => void, answers: ApprovalAnswer[] = [], inputs = ['go']) {
   llama.reset();
-  llama.script = script.map((reply) =>
-    typeof reply === 'string' ? { content: reply } : { content: '', tool_calls: realCalls(reply) },
-  );
+  llama.script = script.map((reply) => {
+    if (typeof reply === 'string') return { content: reply };
+    if ('cutAt' in reply) return { content: reply.cutAt, doneReason: 'length' };
+    return { content: '', tool_calls: realCalls(reply) };
+  });
   const models = { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: '', fast: 'fake/m' };
   const local = { ...DEFAULTS.local, start: false };
   const config: Config = { ...structuredClone(DEFAULTS), local, grounding: 'off', checkpoints: false, models };
@@ -177,6 +179,18 @@ it.each<[string, Written[], ApprovalAnswer[]]>([
   const script: Written[] = [[['task', { task: 'look', agent: 'general' }]], ...child, 'No report.', [run(quoted)]];
   const { asked } = await turn([...script, [run('echo b > b.txt')], 'Done.'], inAuto, [...answers]);
   expect(asked).toEqual([...answers.map(() => quoted), quoted]);
+});
+
+it('asks in auto mode when a call that the token limit cut out of the text comes back (#533)', async () => {
+  const half = { cutAt: command(quoted).split('</parameter>')[0] };
+  const later: Written[] = [[run(quoted)], [run('echo b > b.txt')], 'Done.'];
+  expect((await turn([half, ...later], inAuto, [], ['go', 'continue'])).asked).toEqual([quoted]);
+  const edited: Written = [['write_file', { path: 'w.txt', content: 'w' }]];
+  const { asked } = await turn([edited, half, ...later], (s) => {
+    s.auto = true;
+    s.settings.checks.finishGate = true;
+  });
+  expect(asked).toEqual([quoted]);
 });
 
 it('still asks in auto mode after a yes to a read that asks for another reason (#490)', async () => {

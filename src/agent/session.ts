@@ -1897,6 +1897,7 @@ export class Session {
           // Here, since the model can hear of the reply in more ways than one: a plan in it approved, a check, a hook.
           for (const call of state.thoughtOf) state.textNotRun(toolAsked(call, state.byName));
           state.leftOutCall = !!ev.stats.leftOutCall;
+          if (state.leftOutCall) state.sentBack = 'now';
           for (const [i, raw] of (ev.stats.unreadArguments ?? []).entries())
             if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
           const reload = await this.reloadCause(ev.stats.metrics, step, prevUse, sentAt);
