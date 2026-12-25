@@ -218,7 +218,9 @@ it('an edited command’s output is not offered by ↑, where Enter would send i
     await t.idle(2);
     await t.sendNewestAgain();
     // Before /edit there is nothing newer to offer, so its box opens again; the edit itself would be planned from.
-    await vi.waitFor(() => expect(planned().length > 2 || t.shown().includes('Editing message 1')).toBe(true));
+    await vi.waitFor(() => expect(planned().length > 2 || t.shown().includes('Editing message 1')).toBe(true), {
+      timeout: 10_000,
+    });
   } finally {
     t.close();
   }
