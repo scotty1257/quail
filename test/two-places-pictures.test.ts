@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from 'zod';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { savedConversation } from '../src/interaction/lifecycle';
+import { resumeSession, savedConversation } from '../src/interaction/lifecycle';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { defineTool } from '../src/tools/registry';
@@ -164,5 +164,67 @@ describe('what goes with turns that another window added', () => {
     expect(here.grounding).toBe('off');
     here.save();
     expect(open(here.id).grounding).toBe('off');
+  });
+
+  it('is not /web always, where /web off was typed in this window', async () => {
+    const here = open();
+    await type(here, 'Hello.');
+    const other = open(here.id);
+    here.chooseWeb('off');
+    other.chooseWeb('always');
+    await type(other, 'What is a quail?');
+    here.catchUp();
+    expect(here.grounding).toBe('off');
+    here.chooseWeb('auto');
+    expect(here.grounding).toBe('auto');
+  });
+
+  it('is not an older /web always, where the database refused to save the /web off of this window', async () => {
+    const first = open();
+    first.chooseWeb('always');
+    await type(first, 'Hello.');
+    const here = open(first.id);
+    const other = open(first.id);
+    const locked = vi.spyOn(store.getDb(), 'prepare').mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    here.chooseWeb('off');
+    locked.mockRestore();
+    await type(other, 'What is a quail?');
+    await type(here, 'And a partridge?');
+    expect(here.grounding).toBe('off');
+    expect(open(first.id).grounding).toBe('off');
+  });
+
+  it('is not /web auto, where the conversation was resumed in a run that is off', async () => {
+    const first = open();
+    await type(first, 'Hello.');
+    const run = open();
+    run.chooseWeb('off');
+    const saved = store.loadSessionById(first.id);
+    if (!saved) throw new Error('not saved');
+    const here = resumeSession(run, saved);
+    const other = open(first.id);
+    other.chooseWeb('auto');
+    await type(other, 'What is a quail?');
+    here.catchUp();
+    expect(here.grounding).toBe('off');
+  });
+});
+
+describe('the size a conversation is reopened with', () => {
+  it('passes for the server’s count after a reply, and not in the middle of a turn, where part is an estimate', async () => {
+    // What decides how much room is kept free for a summary on Ollama, which cuts a longer request (summaryRoom).
+    const counted = (s: Session) => (s as unknown as { ownCount: number }).ownCount;
+    const here = open();
+    await type(here, 'Hello.');
+    const first = here.lastPromptTokens;
+    expect(counted(open(here.id))).toBe(first);
+    let midTurn: Session | undefined;
+    await say(here, 'const x = 0x3fa9; '.repeat(3000), undefined, () => {
+      midTurn = open(here.id);
+    });
+    expect(midTurn?.lastPromptTokens).toBeGreaterThan(first);
+    expect(midTurn && counted(midTurn)).toBe(0);
   });
 });

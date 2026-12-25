@@ -759,11 +759,14 @@ export class Session {
     this.counted = { tokens, messages: this.conversation.view.messages.length, model: this.model };
   }
 
-  /** Goes on from the count saved with the conversation: its model's own, when that wrote the last reply. */
+  /**
+   * Goes on from the count saved with the conversation: its model's own, when that wrote the last message. One saved in
+   * the middle of a turn is partly quail's estimate (snapshot), which must not pass for a count (summaryRoom).
+   */
   private takeCount(tokens = 0) {
     this.lastPromptTokens = tokens;
     const { messages } = this.conversation.view;
-    if (tokens && answeredBy(messages) === this.model)
+    if (tokens && messages.at(-1)?.role === 'assistant' && answeredBy(messages) === this.model)
       this.countedBy.set(this.model, { tokens, messages, estimated: false });
   }
 
@@ -946,8 +949,9 @@ export class Session {
     this.conversation = this.conversation.goneOn(newer, { newestCheckpointCount: this.history.adopt(newer.id) });
     this.title = newer.title;
     this.textHeldBack = this.placedHeldBack(newer.textHeldBack);
-    // Only a choice made elsewhere: /resume in a run that turned search off has kept it off here whatever was saved.
-    if (newer.grounding && newer.grounding !== this.webChoice) {
+    // An off here stays, typed here or kept by /resume in a run that was off: only /web in this window ends it.
+    const keptOff = this.webChoice === 'off' || (this.grounding === 'off' && this.config.grounding !== 'off');
+    if (newer.grounding && !keptOff) {
       this.webChoice = newer.grounding;
       applySetting(this, 'grounding');
     }
