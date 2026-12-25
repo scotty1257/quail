@@ -198,6 +198,37 @@ describe("a project's command named like a skill of the owner's (#500)", () => {
     expect(command).toBeUndefined();
   });
 
+  /** What waits for /trust in a project that also has an allow rule, which is off until the project is trusted. */
+  function clashWithRule() {
+    const { cwd } = clash().s;
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), '[permissions]\nallow = ["run_command(ls)"]\n');
+    return { cwd, skill: join(skillsDir(), 'release'), command: join(cwd, '.quail', 'commands', 'release.md') };
+  }
+  const untrusted = (cwd: string) => loadSettings(structuredClone(DEFAULTS), cwd).untrusted;
+  const CHANGED = '.quail/commands/release.md changed since you last trusted this project';
+
+  it('is not called changed when the skill is newer than the owner’s /trust', () => {
+    const { cwd, skill } = clashWithRule();
+    rmSync(skill, { recursive: true });
+    trustProject(cwd);
+    expect(untrusted(cwd)).toBeUndefined();
+    userSkill('release', 'Cut a release');
+    expect(loadCommands(cwd)).toEqual([]);
+    expect(untrusted(cwd)).toContain('.quail/commands/release.md takes the name of a skill of yours');
+    expect(untrusted(cwd)).not.toContain('changed since');
+  });
+
+  it('keeps the project’s trust when only the skill is gone, and not when its own file changed', () => {
+    const { cwd, skill, command } = clashWithRule();
+    trustProject(cwd);
+    rmSync(skill, { recursive: true });
+    expect(untrusted(cwd)).toBeUndefined();
+    writeFileSync(command, 'Something else.');
+    expect(untrusted(cwd)).toContain(CHANGED);
+    rmSync(command);
+    expect(untrusted(cwd)).toContain(CHANGED);
+  });
+
   it('waits for /trust with the name of a skill from one of the owner’s plugins too', () => {
     vi.stubEnv('HOME', temp('quail-skillslash-home-'));
     installPlugins({ sp: { skills: { release: '---\ndescription: Cut a release\n---\nBump it.' } } });

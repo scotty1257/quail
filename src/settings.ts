@@ -401,15 +401,33 @@ function fileHashes(v: unknown): Record<string, string> {
 }
 
 /**
+ * The trust files that aren't as the last /trust covered them, by path: added, changed or removed since. A command file
+ * that is no trust file any more, because the user's command or skill of its name is gone, counts as it is on disk.
+ */
+function notCovered(cwd: string, files: TrustFile[], before: TrustRecord['files']): string[] {
+  const now = new Map(files.map((f) => [f.path, f]));
+  const hashNow = (path: string) => {
+    const file = now.get(path) ?? (path.startsWith(`${PROJECT_COMMANDS_DIR}/`) ? trustFile(cwd, path) : undefined);
+    return file && hash(file.text);
+  };
+  return [...new Set([...Object.keys(before), ...now.keys()])].sort().filter((p) => before[p] !== hashNow(p));
+}
+
+const NO_NAMES: OwnNames = { commands: new Set(), skills: new Set() };
+
+/**
  * The trust files added, changed or removed since this project directory was last trusted, by path; none when it
- * was never trusted here or the record predates per-file hashes.
+ * was never trusted here or the record predates per-file hashes. A command file that needs trust only for its name is
+ * not said to be new: it may have been there all along, and the user's command or skill of that name came later.
  */
 function changedSinceTrust(cwd: string, files: TrustFile[]): string[] {
   const before = readTrust().projects[trustPlace(cwd).key]?.files ?? {};
   if (!Object.keys(before).length) return [];
-  const now = Object.fromEntries(files.map((f) => [f.path, hash(f.text)]));
-  const paths = [...new Set([...Object.keys(before), ...Object.keys(now)])].sort();
-  return paths.filter((p) => before[p] !== now[p]);
+  const onlyNamed = (path: string) => {
+    const file = files.find((f) => f.path === path && path.startsWith(`${PROJECT_COMMANDS_DIR}/`));
+    return file !== undefined && !Object.values(commandNeeds(file, NO_NAMES)).some(Boolean);
+  };
+  return notCovered(cwd, files, before).filter((path) => before[path] !== undefined || !onlyNamed(path));
 }
 
 /** The trust files changed since this project was last trusted (see changedSinceTrust), for `quail doctor`. */
@@ -427,9 +445,13 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 function trustedRecord(cwd: string, files: TrustFile[] = trustFiles(cwd)): TrustRecord | undefined {
   const { key, root } = trustPlace(cwd);
   const rec = readTrust().projects[key];
-  if (!rec?.hashes.includes(trustHash(files)) || !rootBelongs(rec, root, cwd)) return undefined;
-  return rec;
+  if (!rec || !(rec.hashes.includes(trustHash(files)) || coveredAsItIs(cwd, files, rec))) return undefined;
+  return rootBelongs(rec, root, cwd) ? rec : undefined;
 }
+
+/** Whether the last /trust covered every one of `files` as it is, with at most more command files (see notCovered). */
+const coveredAsItIs = (cwd: string, files: TrustFile[], { files: before }: TrustRecord): boolean =>
+  Object.keys(before).length > 0 && !notCovered(cwd, files, before).length;
 
 /**
  * The project instruction files to put in the system prompt, by path: only once the project is trusted with them as
