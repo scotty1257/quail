@@ -676,11 +676,12 @@ export class SessionHost {
    * words is the one, and none at all means it has gone to quail already.
    */
   private recall(live: Live, at?: QueuedName): Served {
+    const isListed = queuedIndex(live.queue, at) !== undefined;
     // One that another engine on the same conversation sent has gone to quail too.
     this.refreshQueue(live);
     const index = queuedIndex(live.queue, at);
-    if (index === undefined) return ok<'queue.recall'>({ text: null });
-    const input = this.take(live, index);
+    if (index === undefined && !isListed) return ok<'queue.recall'>({ text: null });
+    const input = index === undefined ? undefined : this.take(live, index);
     if (!input) return ok<'queue.recall'>({ text: null }, () => this.takenElsewhere(live));
     input.writing?.abort();
     // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
@@ -699,9 +700,13 @@ export class SessionHost {
   private sendQueued(live: Live, at: QueuedName, sender: Sender): Served {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
     // Another engine on the same conversation may have sent it already, or be sending it now.
-    this.showNews(live);
+    const isListed = queuedIndex(live.queue, at) !== undefined;
+    const isTurnShown = this.showNews(live);
     const index = queuedIndex(live.queue, at);
-    if (index === undefined) return ok<'queue.send'>({ turnId: null });
+    if (index === undefined) {
+      const after = isListed && !isTurnShown ? () => this.takenElsewhere(live) : undefined;
+      return ok<'queue.send'>({ turnId: null }, after);
+    }
     if (live.queue[index].writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
     const input = this.take(live, index);
     if (!input) return ok<'queue.send'>({ turnId: null }, () => this.takenElsewhere(live));
@@ -1578,15 +1583,17 @@ export class SessionHost {
     if (this.live && !held(this.live)) this.showNews(this.live, o);
   }
 
-  private showNews(live: Live, o?: { reopened?: boolean }): void {
+  /** Takes it in and draws it, as `catchUp` does, and brings the queue up to date. Whether there was anything to draw. */
+  private showNews(live: Live, o?: { reopened?: boolean }): boolean {
     const notice = live.session.catchUp(o);
     if (notice) this.redraw(live);
     this.refreshQueue(live);
-    if (!notice) return;
+    if (!notice) return false;
     this.viewer?.follow(live.session.viewer3d);
     this.mockups?.follow(live.session.mockups);
     this.statusChanged(live);
     this.emitEvent(live, undefined, { type: 'notice', text: notice, tone: 'info' });
+    return true;
   }
 
   /** Draws the transcript again from the conversation as it is now. */

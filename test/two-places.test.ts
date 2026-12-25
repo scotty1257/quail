@@ -462,6 +462,7 @@ describe('a queued message, with two engines on the conversation', () => {
     fake.script = [];
     return { id, hub, first, second };
   }
+  const TAKEN_ELSEWHERE = 'That message was already sent or removed in another window.';
   const queued = (id: string) => store.loadSessionById(id)?.queued ?? null;
   const waiting = (c: ReturnType<typeof client>) => {
     const frame = c.events('queue.updated').at(-1);
@@ -486,9 +487,24 @@ describe('a queued message, with two engines on the conversation', () => {
     const again = await first.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' });
     expect(again).toEqual({ turnId: null });
     expect(waiting(first)).toEqual({ kind: 'queue.updated', items: [] });
+    // The turn shows where it went, so nothing more is said of it.
     expect(first.shown()).toEqual(['first', 'long one', 'and the hotel']);
+    expect(first.notices()).not.toContain(TAKEN_ELSEWHERE);
     expect(saved(id)).toEqual(['first', 'long one', 'and the hotel']);
     expect(rows()).toHaveLength(1);
+  });
+
+  it.each([
+    ['Send', 'queue.send', { turnId: null }],
+    ['Edit or Remove', 'queue.recall', { text: null }],
+  ])('dropped by one is said to be gone when it is pressed in the other (%s)', async (_how, method, nothing) => {
+    const { id, first, second } = await both('and the hotel');
+    const hotel = { sessionId: id, index: 0, text: 'and the hotel' };
+    await second.result('queue.recall', hotel);
+    // The second press is on a list that no longer has it.
+    for (const _press of [1, 2]) expect(await first.result(method, hotel)).toEqual(nothing);
+    expect(waiting(first)).toEqual({ kind: 'queue.updated', items: [] });
+    expect(first.notices().filter((text) => text === TAKEN_ELSEWHERE)).toHaveLength(1);
   });
 
   it('that the other is just sending is not sent again, also before a word of its turn is saved', async () => {
@@ -906,7 +922,7 @@ describe('a queued message, with two engines on the conversation', () => {
         store.deleteSessionsById([id]);
         expect(await first.result('queue.send', hotel(id))).toEqual({ turnId: null });
         expect(asked()).toHaveLength(how === 'queue.send' ? 1 : 0);
-        expect(first.notices()).toContain('That message was already sent or removed in another window.');
+        expect(first.notices()).toContain(TAKEN_ELSEWHERE);
       },
     );
 
