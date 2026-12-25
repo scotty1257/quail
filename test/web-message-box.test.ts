@@ -477,6 +477,29 @@ describe('a composer the owner has left', () => {
     ]);
   });
 
+  it('says of a message that did not come out of the queue that it is still there, its conversation gone or not', async () => {
+    const errors: string[] = [];
+    const takingFromA = () => {
+      let refuse: (e: Error) => void = () => {};
+      const a = composer('a', { request: () => new Promise((_, reject) => (refuse = reject)) });
+      const taking = a.c.takeQueued(0);
+      a.leave();
+      return async () => {
+        refuse(new Error('busy'));
+        await taking;
+      };
+    };
+    const fail = takingFromA();
+    composer('b', { onError: (m) => errors.push(m) });
+    await fail();
+    const again = takingFromA();
+    moveHome('a', undefined);
+    composer('b', { onError: (m) => errors.push(m) });
+    await again();
+    const left = 'A message in another conversation is still in its queue. busy';
+    expect(errors).toEqual([left, left]);
+  });
+
   it('follows the owner to a new conversation when its own is gone, below what is there, and says where it is', async () => {
     const errors: string[] = [];
     const fail = sendingFromA(errors);

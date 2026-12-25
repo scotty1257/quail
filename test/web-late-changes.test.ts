@@ -47,7 +47,8 @@ function away() {
         onerror: null,
         send: (text) => {
           const frame = JSON.parse(text);
-          if (frame.kind === 'request') asked.push({ requestId: frame.requestId, method: frame.method, params: frame.params });
+          if (frame.kind === 'request')
+            asked.push({ requestId: frame.requestId, method: frame.method, params: frame.params });
         },
         close() {},
       };
@@ -70,6 +71,14 @@ function away() {
     connection,
     signIn,
     methods: () => asked.map((a) => a.method),
+    /** The engine refuses every request it was sent. */
+    refuseAll: () => {
+      for (const { requestId } of asked) {
+        const error = { code: 'notFound', message: 'No such piece.' };
+        sockets.at(-1)?.onmessage?.({ data: JSON.stringify({ kind: 'reply', requestId, ok: false, error }) });
+      }
+    },
+    drop: () => sockets.at(-1)?.onclose?.({ code: 1006 }),
     /** The engine answers the first request it was sent. */
     answer: (result: unknown) =>
       sockets.at(-1)?.onmessage?.({
@@ -227,6 +236,27 @@ describe('a request made while the connection is away', () => {
     expect(await flag).toBe(false);
   });
 
+  it('says that a flag, a pick or a pointed element was lost with the connection, and nothing of one refused', async () => {
+    const lostBy = async (what: 'refuseAll' | 'drop') => {
+      const page = away();
+      const said: string[] = [];
+      page.back(1000);
+      const viewer = sessionViewerSource(page.connection, 's1', undefined, (m) => said.push(m));
+      const mockups = sessionMockupSource(page.connection, 's1', undefined, (m) => said.push(m));
+      const flag = viewer.sendFlag({ target: 'f1', text: 'Too thin' });
+      mockups.pick('home', 'B');
+      mockups.point('home', 'B', { tag: 'h1', text: 'Hello', path: 'body > h1' });
+      page[what]();
+      const answered = await flag;
+      await new Promise((r) => setTimeout(r, 0));
+      return { answered, said };
+    };
+    // What the engine refuses is gone from the page by then: the version, or the piece.
+    expect(await lostBy('refuseAll')).toEqual({ answered: true, said: [] });
+    const dropped = 'The connection dropped.';
+    expect(await lostBy('drop')).toEqual({ answered: false, said: [dropped, dropped, dropped] });
+  });
+
   it.each([
     ['session.setAuto', { auto: false }, 'change auto mode'],
     ['command.invoke', { line: '/plan on' }, 'run the command'],
@@ -272,13 +302,16 @@ describe('a request made while the connection is away', () => {
     ['viewer.clip', { clip: null }],
     ['mockup.open', { name: 'home' }],
     ['mockup.keep', { name: 'home', letter: 'B' }],
-  ] as const)('a message goes though a %s before it came too late, as that is nothing to its work', async (method, params) => {
-    const page = away();
-    ask(page, method, { sessionId: 's1', ...params }).catch(() => {});
-    ask(page, 'turn.submit', { sessionId: 's1', text: 'make the handle longer' }).catch(() => {});
-    page.back(HOUR);
-    expect(page.methods()).toEqual(['turn.submit']);
-  });
+  ] as const)(
+    'a message goes though a %s before it came too late, as that is nothing to its work',
+    async (method, params) => {
+      const page = away();
+      ask(page, method, { sessionId: 's1', ...params }).catch(() => {});
+      ask(page, 'turn.submit', { sessionId: 's1', text: 'make the handle longer' }).catch(() => {});
+      page.back(HOUR);
+      expect(page.methods()).toEqual(['turn.submit']);
+    },
+  );
 
   it('a message pressed just as the connection is back stays behind the change that waits for its conversation', async () => {
     const page = away();
