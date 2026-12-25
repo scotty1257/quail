@@ -720,6 +720,22 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/help` reads right to its end.
 - The image viewer scrolls to its buttons in a very short window.
 - Arabic, Hebrew and other right-to-left text reads from the right in answers, titles, your messages and every text box. Code, the box you edit a command in and an MCP server's boxes stay left to right.
+- Retry on the page is made whole or not at all: a message, Stop, a close or a delete that arrives while files are being put back no longer leaves the files and the conversation apart.
+- In auto mode, a call that the model wrote as text and that didn't run still asks when it comes back in your next turn, after a subagent, or after a yes to something else.
+- Words you type in an Extensions form or a Settings key after pressing Save are kept, and the form says they aren't saved yet. It no longer says so once you have typed the saved words back.
+- If a conversation is deleted on another device while you rename it, the page says so and shows the title you typed.
+- A built-in command, or one of your own, typed in full runs with one Enter on the page.
+- A new conversation in the app and on quail web says when a project's commands, hooks and rules wait for `/trust`, and names the project's files as plain text.
+- Changing the speech engine says which saved voice it can't use, even if the connection dropped.
+- An MCP server you switched off stays off when you save its form.
+- `/perf`, `quail stats` and Health say when a provider doesn't report its cache, instead of "0%".
+- Errors that name a server no longer show a user name, password or key from its address, also when the server repeats it or an MCP server can't start.
+- `quail doctor` no longer says to start Ollama when its address is the problem.
+- Focus rings in the side panes and "Actual size" in the image viewer are no longer cut off on a phone, and the 3D viewer's buttons wrap with large text.
+- A 3D part replaced while its pane is hidden no longer keeps the model waiting 15 seconds.
+- `/memory`, `quail memory list`, `/todos` and the file you export from Memory show your words as you saved them, with every `*`, `#`, `$` and line break.
+- Memory and Projects clear an old error when you try something else, and a screen reader hears a second "Nothing to undo."
+- While you compose a word with an input method, Enter and Escape no longer send a command, close a form or an edit, decline an approval, or stop quail reading aloud.
 
 ## [0.4.0] - 2026-12-11
 
