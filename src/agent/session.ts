@@ -524,6 +524,8 @@ export class Session {
    * check it, or Stop came before they had let it through (#542). The front end gives it back to the owner.
    */
   unsent = false;
+  /** It is `unsent` until the owner chooses a model (secretHeldBack), so what waits behind it must not go either. */
+  heldBack = false;
   /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
   stoppedBy?: TurnGuard;
   /**
@@ -740,7 +742,10 @@ export class Session {
     return Math.min(numCtx(this.config, model), this.serverWindow.get(model) ?? Number.POSITIVE_INFINITY, guessed);
   }
 
-  /** The model's server refuses a request longer than its window. Ollama doesn't: it cuts it and says nothing. */
+  /**
+   * The model's server is known to refuse a request longer than its window. So does an Ollama that knows
+   * `truncate: false`, which quail sends; a build that doesn't cuts the request and says nothing.
+   */
   private get refusesTooLong(): boolean {
     return remoteModel(this.model) !== undefined;
   }
@@ -1144,7 +1149,7 @@ export class Session {
   /**
    * The history a summary can be asked for as a continuation: all of it, or everything before the latest turn when
    * that turn is what no longer fits (the server has read the rest, so it is still a cache hit). Undefined when
-   * neither leaves room for a reply: Ollama would truncate the request and cut the summary off at num_ctx. Measured
+   * neither leaves room for a reply: Ollama cuts the summary off at num_ctx. Measured
    * on gpt-oss:20b (num_ctx 32768) after an escalation: prompts of 32384 and 32087 tokens got summary requests that
    * both stopped at exactly 32768 tokens, so compaction came back unfinished and the history stayed too big.
    */
@@ -1160,8 +1165,9 @@ export class Session {
 
   /**
    * Tokens to keep free when a summary of the first `count` messages is asked for: a whole reply's room, or at the
-   * start of a turn SUMMARY_ROOM. Ollama cuts the start of a request that is too long and says nothing, so the summary
-   * would lack what it cut; for it, the part that its server has not counted may be a quarter larger than estimated.
+   * start of a turn SUMMARY_ROOM. An Ollama build that doesn't know `truncate: false` cuts the start of a request that is
+   * too long and says nothing (refusesTooLong), so the summary would lack what it cut; for Ollama, the part that its
+   * server has not counted may be a quarter larger than estimated.
    */
   private summaryRoom(count: number, starts: boolean): number {
     const kept = this.replyRoom(this.numCtx);
@@ -1199,7 +1205,7 @@ export class Session {
   /**
    * Make room for the next request, as much as it needs: a summary, then digests of old tool output, then whole old
    * turns. The last resort leaves the middle out of the longest texts (shortenToFit), and says so: for Ollama, which
-   * would cut the request without a word, and after a server's refusal. A server that refuses is asked first, because
+   * may cut the request without a word, and after a server's refusal. A server that refuses is asked first, because
    * quail's estimate may be wrong. The latest turn is never dropped.
    */
   private async *makeRoom(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
@@ -1993,6 +1999,7 @@ export class Session {
    */
   async *run(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
     this.unsent = true;
+    this.heldBack = false;
     try {
       yield* this.turnEvents(input, opts);
     } finally {
@@ -2009,6 +2016,7 @@ export class Session {
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const held = await this.secretHeldBack(opts.signal);
     if (held) {
+      this.heldBack = true;
       yield { type: 'notice', text: held, ends: true };
       return;
     }
@@ -3085,7 +3093,9 @@ export class Session {
     const last = answeredBy(this.conversation.view.messages);
     // The model there was on the same server, so it has read it all.
     if (last && server !== undefined && server === serverOf(host, last)) return;
-    return `Nothing was sent: in the other window this conversation ${taint}, and ${model} runs ${placeOf(host, model)}. Choose the model you want with /model, this one or another, and send it again.`;
+    // The owner decides on these names, so what can't be seen in them is written out.
+    const [read, asked, place] = [taint, model, placeOf(host, model)].map(inOneLine);
+    return `Nothing was sent: in the other window this conversation ${read}, and ${asked} runs ${place}. Choose the model you want with /model, this one or another, and send it again.`;
   }
 
   /**

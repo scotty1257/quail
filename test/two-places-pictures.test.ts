@@ -6,8 +6,9 @@ import { z } from 'zod';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { resumeSession, savedConversation } from '../src/interaction/lifecycle';
+import { reviseConversation } from '../src/interaction/revise';
 import { cmdCompact } from '../src/interaction/slash/history';
-import type { CommandContext } from '../src/interaction/slash/host';
+import type { CommandContext, CommandHost } from '../src/interaction/slash/host';
 import { cmdModel } from '../src/interaction/slash/model';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
@@ -281,6 +282,49 @@ describe('a secret that was read in the other window', () => {
     await cmdCompact({ host, arg: '' } as unknown as CommandContext);
     expect(host.notice).toHaveBeenLastCalledWith(expect.stringMatching(/^Nothing was sent/), 'warn');
     expect(fake.requests).toHaveLength(length);
+  });
+
+  it('names the model on one line where the owner decides on it', async () => {
+    const here = await secretRead();
+    here.model = 'far\naway\u202e';
+    fake.cloud = [here.model];
+    expect(await type(here, 'Thanks.')).toEqual([expect.stringContaining('and far\\naway\\u202e runs')]);
+  });
+
+  it('is not cut out of the conversation by a /retry or an edit that would only be held back', async () => {
+    const here = await secretRead();
+    here.catchUp();
+    here.model = 'faraway';
+    const { messages } = here.conversation.view;
+    const host = windowOf(here) as unknown as CommandHost;
+    for (const ask of [{ action: 'retry' }, { action: 'edit', turn: 1, text: 'Hi.' }] as const)
+      expect(await reviseConversation(host, ask)).toMatchObject({ ok: false, message: /^Nothing was sent/ });
+    expect(here.conversation.view.messages).toEqual(messages);
+  });
+
+  it('stops nothing where the model of this window read one itself', async () => {
+    const here = open();
+    here.model = 'faraway';
+    writeFileSync(join(data, '.env'), 'KEY=abc-secret-1\n');
+    fake.script = [
+      { tool_calls: [{ function: { name: 'read_file', arguments: { path: join(data, '.env') } } }] },
+      { content: 'Read.' },
+    ];
+    await type(here, 'Read it.');
+    await type(open(here.id), 'And this window?');
+    expect(await type(here, 'Thanks.')).not.toContainEqual(expect.stringMatching(/^Nothing was sent/));
+    expect(here.unsent).toBe(false);
+    expect(lastSent()).toContain('Thanks.');
+  });
+
+  it('is asked about once: a choice of the model holds for what the other window does next', async () => {
+    const here = await secretRead();
+    here.model = 'faraway';
+    await type(here, 'Thanks.');
+    await cmdModel({ host: windowOf(here), arg: 'faraway' } as unknown as CommandContext);
+    await type(open(here.id), 'One more.');
+    expect(await type(here, 'Thanks.')).not.toContainEqual(expect.stringMatching(/^Nothing was sent/));
+    expect(here.unsent).toBe(false);
   });
 
   it('goes to a model of this machine as before', async () => {

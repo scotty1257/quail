@@ -254,12 +254,16 @@ export function App({
   const exiting = useRef(false);
   /**
    * Puts the message of a turn that has ended back in the prompt when Stop came before it was sent. Leaving stops the
-   * turn too, and then the message is said with the rest on the way out (unsentNote).
+   * turn too, and then the message is said with the rest on the way out (unsentNote). One that waits for the owner to
+   * choose a model takes the follow-ups with it: each would only be held back in its turn, with the same notice.
    */
   const giveBack = () => {
     if (exiting.current) return;
-    const text = queue.current.ended(sessionRef.current.unsent);
-    if (text !== undefined) putBack.current?.(text);
+    const { unsent, heldBack } = sessionRef.current;
+    const text = queue.current.ended(unsent);
+    const back = [...(text === undefined ? [] : [text]), ...(heldBack ? queue.current.recallAll() : [])];
+    if (back.length) putBack.current?.(back.join('\n'));
+    showQueue();
   };
   /**
    * Starts the next follow-up, if it is ready. Not while something runs, which drains the queue as it ends: two turns

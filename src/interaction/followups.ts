@@ -104,6 +104,13 @@ export class FollowupQueue {
     return this.items.at(-1)?.readying?.again ? undefined : toEdit(this.items.pop());
   }
 
+  /** Every follow-up, removed, oldest first, as the texts to put back in the input box (see recall). */
+  recallAll(): string[] {
+    const back = this.items.filter((f) => !f.readying?.again);
+    this.items = this.items.filter((f) => f.readying?.again);
+    return back.flatMap((f) => toEdit(f) ?? []);
+  }
+
   /**
    * Quail is leaving: ends what the follow-ups wait for. They keep their places, to be said as not sent (`waiting`).
    * One that is sent again is left alone: its command would take the stop for the user's, and ask again.

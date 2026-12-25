@@ -97,6 +97,10 @@ export async function reviseConversation(
   /** Why the revision cannot go on, when a turn started or the conversation changed while it waited. */
   const overtaken = () => (host.busy() ? refusal('busy', STILL_WORKING) : changed());
 
+  // Before anything is cut: the message would come back unsent, and the answer it had would be gone.
+  const held = plan.action === 'delete' ? undefined : await s.secretHeldBack();
+  if (held) return refusal('send', held);
+
   let message: ReadyMessage | undefined;
   const stoppedOrOvertaken = () => (message?.stop?.aborted ? refusal('send', STOPPED_BEFORE_SENT) : overtaken());
   if (plan.action !== 'delete') {
