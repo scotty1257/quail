@@ -64,6 +64,20 @@ export function effectiveMcpServers(
   return mergeMcpServers(config, state, plugins).servers;
 }
 
+/** The addresses of the servers this process has started (noteStarted). */
+const started = new Set<string>();
+
+/** Keeps the address of a server that is being started, for startedServerUrls. */
+export function noteStarted({ url }: McpServerConfig): void {
+  if (url) started.add(url);
+}
+
+/**
+ * The address of every server started since quail started. One can go on serving an open conversation when no list has
+ * it any more: it was removed, its plugin was turned off, or another server took its name.
+ */
+export const startedServerUrls = (): string[] => [...started];
+
 /** The enabled servers as the record startMcpServersFrom takes. */
 export function enabledServerRecord(servers: EffectiveServer[]): Record<string, McpServerConfig> {
   return Object.fromEntries(servers.filter((s) => s.cfg.enabled !== false).map((s) => [s.name, s.cfg]));

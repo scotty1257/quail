@@ -14,7 +14,7 @@ import { createSession } from '../src/modes';
 import { configPath } from '../src/paths';
 import { startupNotices } from '../src/ui/transcript';
 import { FakeOllama } from './fake-ollama';
-import { put } from './fake-plugins';
+import { installPlugins, put } from './fake-plugins';
 import { realTempDir } from './helpers';
 
 /*
@@ -161,6 +161,32 @@ it('a server on this machine is out of reach of an offline command once it is sa
   expect(localServicePorts(config)).toContain(7431);
   await app.result('extensions.mcp.remove', { name: 'web' });
   expect(localServicePorts(config)).toContain(7431);
+});
+
+describe('the port of a plugin’s server on this machine stays out of reach of an offline command', () => {
+  /** Turns on a plugin whose server, plug-web, is at `port`. Nothing answers there. */
+  async function pluginOn(port: number) {
+    installPlugins({ plug: { mcp: { web: { type: 'http', url: `http://localhost:${port}/mcp` } } } });
+    start();
+    const app = appWindow();
+    await app.result('extensions.enable', { kind: 'plugin', id: 'plug@market', enabled: true });
+    expect(localServicePorts(config)).toContain(port);
+    return app;
+  }
+
+  it('when the plugin is turned off, as an open conversation may still use the server', async () => {
+    const app = await pluginOn(7432);
+    await app.result('extensions.enable', { kind: 'plugin', id: 'plug@market', enabled: false });
+    expect(localServicePorts(config)).toContain(7432);
+  });
+
+  it('when a server in config.toml takes its name', async () => {
+    const app = await pluginOn(7433);
+    const own = '[mcp.servers.plug-web]\nurl = "http://localhost:7434/mcp"\n';
+    writeFileSync(configPath(), `${readFileSync(configPath(), 'utf8')}${own}`);
+    await app.result('extensions.restart', {});
+    expect(localServicePorts(config)).toEqual(expect.arrayContaining([7433, 7434]));
+  });
 });
 
 describe('a pattern on a tool of a server that takes no path', () => {

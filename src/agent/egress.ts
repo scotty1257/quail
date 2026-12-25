@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Message, ToolCall } from 'ollama';
 import type { Config } from '../config';
-import { effectiveMcpServers } from '../extensions/mcpservers';
+import { effectiveMcpServers, startedServerUrls } from '../extensions/mcpservers';
 import { resolveToolName } from '../llm/toolnames';
 import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
@@ -128,7 +128,9 @@ export function localServicePorts(config: Config): number[] {
     ...Object.values(config.providers ?? {}).map((p) => p?.baseUrl),
     // Plugin servers count too; turned-off ones stay in, since a service on that port may still be running.
     ...effectiveMcpServers(config).map((s) => s.cfg.url),
+    // And those no list has any more, which an open conversation may still use.
     ...(config.pastServerUrls ?? []),
+    ...startedServerUrls(),
   ];
   const ports = new Set<number>();
   for (const raw of urls) {

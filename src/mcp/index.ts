@@ -1,6 +1,6 @@
 import type { Config } from '../config';
 import { noteServerTools } from '../config/namedtools';
-import { effectiveMcpServers, enabledServerRecord } from '../extensions/mcpservers';
+import { effectiveMcpServers, enabledServerRecord, noteStarted } from '../extensions/mcpservers';
 import type { ToolDef } from '../tools/registry';
 import { aboutLine } from './about';
 import { McpClient } from './client';
@@ -121,6 +121,7 @@ type StartOutcome = { ok: true } | { ok: false; error: string } | { superseded: 
 async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): Promise<StartOutcome> {
   clients.get(name)?.stop(RESTARTED);
   const c = new McpClient(name, cfg);
+  noteStarted(cfg);
   clients.set(name, c);
   configKeys.set(name, serverKey(cfg));
   failedAtStart.delete(name);
