@@ -681,6 +681,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Tests that pass after every edit are no longer refused at their seventh run in a long refactor. Edits that undo each other, and tests that keep failing the same way, are still stopped as early as before.
 - When a window has more than 150 elements, a scroll or a key that only moves (Tab, the arrows, Page Down) is no longer refused as having no effect when what it changed comes after them. A click, Return, Delete or a shortcut is still stopped at the third, and quail now tells the model that it may have worked and where to look.
 - `quail sessions rm` and `quail sessions prune` print the messages that were still waiting in the conversations they delete, in full, also through a pipe.
+- `/rewind` asks before it deletes or replaces a file whose name changed only in upper or lower case, also with accents, and "keep" keeps it. When you used a file's old name again after quail renamed it, "keep" keeps both files.
+- `/rewind` stops and changes nothing when it would touch a file it did not list first, and no longer overwrites a file you save just as it starts.
+- `/rewind` asks before it deletes a file of yours that quail renamed, moved or changed in a later turn, and before it deletes or overwrites an ignored file of yours that quail edited, copied out or moved over another file. Its question says how many files would be overwritten, deleted or put back.
+- `/rewind` keeps a new file you made while it was ignored, and no longer keeps every new file after quail's record of ignored files is damaged. Files you make during a turn whose checkpoint failed are no longer deleted without a question.
+- `/rewind` and `/retry` put back everything quail changed in a turn, also when it edited an ignored file such as `.env.local` later in that turn. Before, the earlier changes stayed without a word.
+- `/rewind` and `/retry` no longer take copies quail made with their dates kept (`cp -p`, an unpacked archive) for yours.
+- `/rewind` and the first checkpoint no longer freeze quail in a project with thousands of generated files or accented names, and quail pauses less before each tool call in projects with very many ignored files.
+- Editing an ignored file inside a nested git repository, or in a folder that later becomes a link or a repository, no longer stops checkpoints for the rest of the session.
 
 ## [0.4.0] - 2026-12-11
 
