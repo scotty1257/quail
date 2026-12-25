@@ -6,12 +6,15 @@ import {
   type RevisionAction,
   refusal,
   STILL_WORKING,
+  type UserTurn,
 } from '../agent/revise';
 import type { Session } from '../agent/session';
+import { pinsNow } from '../custom/commands';
 import { FilesChanged, untouchedLines } from '../git/checkpoints';
 import { trimCapture } from '../memory/capture';
 import { displayText } from '../util/text';
 import type { CommandHost } from './slash/host';
+import { readPins } from './turnpins';
 
 /** A revision that was made: which message it cut at, and how many of the owner's later messages went with it. */
 export interface Revised {
@@ -128,12 +131,21 @@ export async function reviseConversation(
 async function readyToSend(host: CommandHost, plan: Revision): Promise<{ send: () => void } | { refused: string }> {
   const images = plan.turn.images?.length ? { images: plan.turn.images as string[] } : undefined;
   const own = plan.own ? { own: true, ...(plan.unread.length ? { unread: plan.unread } : {}) } : undefined;
-  // The same message again is shown as it was, and runs on what its command named; an edit's new text is the owner's.
-  const { label, pins } = plan.action === 'retry' ? plan.turn : {};
+  // The same message again is shown as it was, and runs on what its command names; an edit's new text is the owner's.
+  const label = plan.action === 'retry' ? plan.turn.label : undefined;
+  const pins = plan.action === 'retry' ? retryPins(plan.turn, host.session().cwd) : undefined;
   const opts = { ...images, ...own, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
   if (host.prepare) return host.prepare(plan.text, Object.keys(opts).length ? opts : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }
+
+/**
+ * What a retry of a command's message runs on: what the command's file names now, not what it named then, or a model
+ * that is gone would fail every retry after the file was corrected. When the command itself is gone, only the thinking
+ * stays: no file names the model any more.
+ */
+const retryPins = ({ label, pins }: UserTurn, cwd: string) =>
+  readPins((label && pinsNow(label, cwd)) || { think: pins?.think });
 
 /** `the message after it` or `the 3 messages after it`. */
 const after = (n: number) => (n === 1 ? 'the message after it' : `the ${n} messages after it`);

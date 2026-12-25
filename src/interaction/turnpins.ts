@@ -33,7 +33,7 @@ export const readyOn = ({ cwd, config, settings, model }: ReadySession, pins?: T
  * Give the session what `pins` names for one turn, and return what puts the conversation's own back when that turn is
  * over. A model without a level gets the one it starts at, as after /model: the conversation's was chosen for another.
  * The session knows the turn is a command's meanwhile: its saves go on naming the conversation's model
- * (Session.ownModel), and the message is stored with the pins, so that a retry runs on them again.
+ * (Session.ownModel), and the message is stored with the pins, so that quail knows where the conversation has been sent.
  */
 export function pinForTurn(
   s: Pick<Session, 'model' | 'think' | 'config' | 'mode' | 'pins' | 'awayFrom'>,

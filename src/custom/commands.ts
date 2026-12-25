@@ -159,12 +159,28 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
   }
   text += c.body.slice(at);
   if (args && !usesArgs) text += `\n\n${args}`;
-  const pins = { model: trusted ? c.model : undefined, think: c.think };
+  const pins = pinsOf(c, trusted);
   const notices = [
     ...(c.badThink === undefined ? [] : [ignoredThink(c.badThink, c.file ? tildify(c.file) : `${c.name}'s file`)]),
     ...(trusted ? [] : [leftOutNotice(c, shell, cwd)]),
   ];
   return { text, pins, ...(notices.length ? { notice: notices.join(' ') } : {}) };
+}
+
+/** What a command's file asks its turn to run on. */
+const pinsOf = (c: CustomCommand, trusted: boolean): TurnPins => ({
+  model: trusted ? c.model : undefined,
+  think: c.think,
+});
+
+/**
+ * What the command typed as `line` names for its turn, as its file and the project's trust are now. For a retry, so that
+ * a corrected `model:`, or one taken out, counts. Undefined when `line` is no custom command (any more).
+ */
+export function pinsNow(line: string, cwd: string): TurnPins | undefined {
+  const name = parseSlash(line).cmd.toLowerCase();
+  const command = loadCommands(cwd).find((c) => c.name === name);
+  return command && pinsOf(command, !command.model || commandTrusted(command, cwd));
 }
 
 async function placeholderValue(

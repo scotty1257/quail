@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1085,6 +1085,43 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     await call('session.revise', { sessionId, action: 'edit', turn: 1, text: 'Just a pancake.' });
     await turnsEnded(ended + 3);
     expect(asked().at(-1)).toEqual(OWN);
+  });
+
+  it('retries one on the model its file names by then, so a corrected name helps (#500)', async () => {
+    const recipe = (front: string) =>
+      writeFileSync(join(commandsDir(), 'recipe.md'), `---\ndescription: A recipe\n${front}---\nWrite: $ARGUMENTS`);
+    recipe('model: gone\n');
+    const sessionId = await openQuiet();
+    fake.responder = ({ model }) =>
+      model === 'gone' ? { error: { status: 404, message: 'model not found' } } : { content: 'A recipe.' };
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(1);
+    for (const [turn, front] of [
+      [2, 'model: big\n'],
+      [3, ''],
+    ] as const) {
+      recipe(front);
+      await call('session.revise', { sessionId, action: 'retry' });
+      await turnsEnded(turn);
+    }
+    expect(fake.requests.map((r) => r.model)).toEqual(['gone', 'big', 'small']);
+  });
+
+  it('retries a project’s command on the model it names only while the project is trusted (#500)', async () => {
+    const { cwd, sessionId } = await openProject();
+    const commands = join(cwd, '.quail', 'commands');
+    mkdirSync(commands, { recursive: true });
+    writeFileSync(join(commands, 'ask.md'), '---\nmodel: big\n---\nAnswer $ARGUMENTS');
+    fake.responder = () => ({ content: 'An answer.' });
+    await call('command.invoke', { sessionId, line: '/ask this' });
+    await turnsEnded(1);
+    trustProject(cwd);
+    await call('session.revise', { sessionId, action: 'retry' });
+    await turnsEnded(2);
+    rmSync(join(process.env.QUAIL_DATA_DIR ?? '', 'trusted.json'));
+    await call('session.revise', { sessionId, action: 'retry' });
+    await turnsEnded(3);
+    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'big', 'small']);
   });
 
   it('checks a retried picture against the command’s model, which can see it (#500)', async () => {
