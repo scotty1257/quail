@@ -61,10 +61,15 @@ pane (web/src/views/Terminal.tsx)                 main process (electron/termina
 - **Many colours and links:** ghostty has room for 103 styles in a page of rows and moves a page that needs more, and
   its allocator hands the freed memory to the next page as it was. That gave wrong text, a failed write, or a new width
   that never came back. So once a terminal may have used more (`styles.ts`), the freed memory is zeroed after each write
-  (`memory.ts`), and a new width reads the rows, empties the terminal and writes them again (`rewrap.ts`): 10 to 25 ms
-  for 1,000 rows, up to 0.4 s for 40,000. After a slow one, the next waits until the size has rested for 120 ms. The
-  same goes for accents that come apart from their letter. Every link gets the same short address (`codes.ts`), because
-  several in a row took hundreds of megabytes; the library can't give an address back anyway.
+  (`memory.ts`), and for a new width the rows are read and written again (`rewrap.ts`): 10 to 25 ms for 1,000 rows, up
+  to 0.4 s for 40,000. After a slow one, the next waits until the size has rested for 120 ms. The same goes for accents
+  that come apart from their letter. Every link gets the same short address (`codes.ts`), because several in a row took
+  hundreds of megabytes; the library can't give an address back anyway.
+- **Lost memory:** when such a page goes, being the oldest, the library never uses most of its memory again: 66 MB for
+  40,000 lines, which also counted as scrollback, so that a new width dropped rows. Only a new instance of the WASM is
+  rid of it. So the rows move to one (`emulator.ts`): at a new width from 40 MB on, 0.5 s after the last output from
+  128 MB on, and at once from 320 MB on. The program's settings move too, except margins at the left and right. If
+  there is no memory for another instance, the rows are written again in the one there is.
 - **Links:** a ⌘-click opens http and https addresses only, through the existing link handler. After the pane's width
   changes, nobody can say which of the rows already in the scrollback ran on into the next (unless they were written
   again, as above), so an address that may or may not go on past the pane's edge there is no link: a wrong address is

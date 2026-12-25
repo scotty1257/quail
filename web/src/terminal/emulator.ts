@@ -22,9 +22,10 @@ import { arrowKeys, encodeKey, pastedText, wheelRows } from './input';
 import { cellText, clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addLinks } from './links';
 import { type Allocator, zeroAsWritten } from './memory';
+import type { GridSize } from './pane';
 import { followRedraw } from './redraw';
 import { reflow } from './reflow';
-import { rewrap } from './rewrap';
+import { empty, put, type Taken, take } from './rewrap';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import { addSelection } from './selection';
 import { outgrowth } from './styles';
@@ -95,17 +96,21 @@ interface Library {
 }
 
 /**
- * The WASM, compiled once per page, in an instance for one terminal. In a shared one the library gives a new terminal
- * the memory of a closed one as it was: it showed the closed one's text, and failed for good on an emoji.
+ * Makes instances of the WASM, compiled once per page. Each terminal has one for itself: in a shared one the library
+ * gives a new terminal the memory of a closed one as it was: it showed the closed one's text, and failed for good on
+ * an emoji.
  */
-async function loadGhostty(): Promise<Library> {
-  // The library's debug log, which a release build doesn't write; nothing reads it here.
-  const instance = await WebAssembly.instantiate(await compiled(), { env: { log: () => {} } });
-  return { ghostty: new Ghostty(instance), wasm: instance.exports as unknown as Allocator };
+async function loadLibrary(): Promise<() => Library> {
+  const module = await compiled();
+  return () => {
+    // The library's debug log, which a release build doesn't write; nothing reads it here.
+    const instance = new WebAssembly.Instance(module, { env: { log: () => {} } });
+    return { ghostty: new Ghostty(instance), wasm: instance.exports as unknown as Allocator };
+  };
 }
 
 /** The stand-ins for characters of several code points, the same for every terminal in the page (clusters.ts). */
-const loadClusters = once(async () => clusterTable(layOut((await loadGhostty()).ghostty)));
+const loadClusters = once(async () => clusterTable(layOut((await loadLibrary())().ghostty)));
 
 /** What ghostty makes of a few characters at the start of a row, tried in a small terminal that nobody sees. */
 function layOut(ghostty: Ghostty): (text: string) => LaidOut[] | undefined {
@@ -125,70 +130,128 @@ function layOut(ghostty: Ghostty): (text: string) => LaidOut[] | undefined {
 }
 
 /**
- * The WASM, making a terminal whose cells come in the colours `setColors` was last given (colors.ts) and which is kept
- * from the library's faults (`guarded`). The library can do neither, but lets a page hand it the `Ghostty` that makes
- * its terminal, which it does as it opens.
+ * From how many bytes on the rows move to a new instance: when they are written again anyway, for a new width; once the
+ * output rests; and in any case. A page is only lost when the scrollback is full, which takes more than the first.
  */
-function ownGrid(
-  library: Library,
-  clusters: Clusters,
-  colors: TerminalColors,
-): { ghostty: Ghostty; setColors(colors: TerminalColors): void; history(): History } {
-  let recolor = themed(colors);
-  let history: History | undefined;
-  const ghostty: Ghostty = Object.create(library.ghostty);
-  ghostty.createTerminal = (cols, rows, config) => {
-    const grid = library.ghostty.createTerminal(cols, rows, { ...config, ...colorSlots() });
-    history = guarded(grid, library.wasm, clusters);
-    const getLine = grid.getLine.bind(grid);
-    const getScrollbackLine = grid.getScrollbackLine.bind(grid);
-    // Both answer cells of their own each time, so changing them changes nothing the grid keeps.
-    grid.getLine = (y) => getLine(y)?.map(recolor) ?? null;
-    grid.getScrollbackLine = (y) => getScrollbackLine(y)?.map(recolor) ?? null;
-    return grid;
-  };
-  return {
-    ghostty,
-    history() {
-      if (!history) throw new Error('The terminal is not open yet.');
-      return history;
-    },
-    setColors(next) {
-      recolor = themed(next);
-    },
-  };
+const MOVED_AT = { newWidth: 40 << 20, rest: 128 << 20, output: 320 << 20 };
+/** How long there has been no output when it rests. */
+const REST_MS = 500;
+
+/** One of the library's terminals, alone in an instance of the WASM, and what follows it from the start. */
+interface Core {
+  terminal: GhosttyTerminal;
+  /** The terminal as it is without what stands in for its methods. */
+  grid: StyledGrid;
+  history: History;
+  /** Has the memory zeroed that is freed from now on (memory.ts). */
+  zeroFreed(): void;
+  memory(): number;
 }
 
 /**
- * Stands in for a new grid's `write` and `resize`, and returns the history of its rows (history.ts). Some characters go
- * to it as stand-ins (clusters.ts) and links without their addresses (codes.ts). Once a page may have outgrown its room
- * (styles.ts), freed memory is zeroed after each write (memory.ts) and a new width writes the rows again (rewrap.ts).
+ * The library, making a terminal that is kept from its faults and whose cells come in the colours `setColors` was last
+ * given (colors.ts). The library can do neither, but lets a page hand it the `Ghostty` that makes its terminal, which
+ * it does as it opens. Some characters go to the terminal as stand-ins (clusters.ts) and links without their addresses
+ * (codes.ts). Once a page may have outgrown its room (styles.ts), freed memory is zeroed after each write (memory.ts),
+ * and the rows are written again (rewrap.ts) for a new width, and to move them once the library has lost much memory.
  */
-function guarded(grid: GhosttyTerminal, wasm: Allocator, clusters: Clusters): History {
-  const zeroFreed = zeroAsWritten(grid, wasm);
-  const history = followRows(grid);
-  const inner = styledGrid(grid, clusters);
+function ownGrid(makeLibrary: () => Library, clusters: Clusters, colors: TerminalColors) {
+  let recolor = themed(colors);
   const whole = wholeCodes();
   const outgrowing = outgrowth();
   const standIns = clusters.writer();
-  const redraw = followRedraw(grid);
   let outgrown = false;
-  grid.write = (data) => {
-    if (typeof data !== 'string') return inner.write(data);
-    const output = standIns.write(redraw.follow(whole(data)));
-    outgrown = outgrowing(output, standIns.leftOver());
-    if (outgrown) zeroFreed();
-    inner.write(output);
+  let start: (size: GridSize) => Core;
+  let core: Core;
+  /** What the rows of the instances before this one add to its history. */
+  const earlier = { added: 0, dropped: 0 };
+  /** What the core took when its rows had just been written: moving them again is no use before it takes well more. */
+  let settled = 0;
+
+  const history: History = {
+    runsOn: (y) => core.history.runsOn(y),
+    added: () => earlier.added + core.history.added(),
+    dropped: () => earlier.dropped + core.history.dropped(),
   };
-  grid.resize = (cols, rows) => {
-    const size = { cols, rows };
-    redraw.resized(() => {
-      if (cols === grid.cols) inner.resize(cols, rows);
-      else if (outgrown) rewrap(inner, history, size, standIns.unfinished());
-      else reflow(inner, history, size);
-    });
+  /** Writes the rows again: in a new instance if `renewed`, and then the old one goes with all the memory it has lost. */
+  const rewrite = (size: GridSize, renewed: boolean): void => {
+    const [added, dropped] = [history.added(), history.dropped()];
+    const sameWidth = size.cols === core.grid.cols;
+    const taken = take(core.grid, core.history, size, standIns.unfinished());
+    let next: Core | undefined;
+    try {
+      if (renewed) next = filled(start(size), taken);
+    } catch {
+      // There is no memory for another, so the rows stay in the one there is.
+    }
+    if (!next) empty(core.grid, size);
+    core = next ?? filled(core, taken);
+    const gone = sameWidth ? taken.kept - core.grid.getScrollbackLength() : taken.kept + size.rows;
+    Object.assign(earlier, { added: added - core.history.added(), dropped: dropped + gone - core.history.dropped() });
+    settled = core.memory();
   };
-  return history;
+  const filled = (into: Core, taken: Taken): Core => {
+    into.zeroFreed();
+    put(into.grid, into.history, taken);
+    return into;
+  };
+  const tidy = (limit: number): void => {
+    const { cols, rows } = core.grid;
+    if (outgrown && core.memory() > Math.max(limit, settled * 1.5)) rewrite({ cols, rows }, true);
+  };
+
+  const own: Partial<GhosttyTerminal> = {
+    write(data) {
+      if (typeof data !== 'string') return core.grid.write(data);
+      tidy(MOVED_AT.output);
+      const output = standIns.write(redraw.follow(whole(data)));
+      outgrown = outgrowing(output, standIns.leftOver());
+      if (outgrown) core.zeroFreed();
+      core.grid.write(output);
+    },
+    resize(cols, rows) {
+      redraw.resized(() => {
+        if (cols === core.grid.cols) core.grid.resize(cols, rows);
+        else if (outgrown) rewrite({ cols, rows }, core.memory() > MOVED_AT.newWidth);
+        else reflow(core.grid, core.history, { cols, rows });
+      });
+    },
+    // Both answer cells of their own each time, so changing them changes nothing the grid keeps.
+    getLine: (y) => core.terminal.getLine(y)?.map(recolor) ?? null,
+    getScrollbackLine: (y) => core.terminal.getScrollbackLine(y)?.map(recolor) ?? null,
+  };
+  const terminal = new Proxy({} as GhosttyTerminal, {
+    get(_, name: keyof GhosttyTerminal) {
+      if (name in own) return own[name];
+      const value: unknown = core.terminal[name];
+      return typeof value === 'function' ? value.bind(core.terminal) : value;
+    },
+  });
+  const redraw = followRedraw(terminal);
+
+  // The library's own of these is kept for as long as the terminal is, for its keys.
+  const ghostty: Ghostty = Object.create(makeLibrary().ghostty);
+  ghostty.createTerminal = (cols = 80, rows = 24, config) => {
+    start = (size) => {
+      const { ghostty: library, wasm } = makeLibrary();
+      const made = library.createTerminal(size.cols, size.rows, { ...config, ...colorSlots() });
+      const zeroFreed = zeroAsWritten(made, wasm);
+      const followed = followRows(made);
+      const memory = () => wasm.memory.buffer.byteLength;
+      return { terminal: made, grid: styledGrid(made, clusters), history: followed, zeroFreed, memory };
+    };
+    core = start({ cols, rows });
+    return terminal;
+  };
+  return {
+    ghostty,
+    history,
+    /** For when the output rests: gives back what memory the library has lost, if that is much. */
+    tidy: () => tidy(MOVED_AT.rest),
+    setColors(next: TerminalColors) {
+      recolor = themed(next);
+    },
+  };
 }
 
 /** The grid as it is now, whatever stands in for its methods later. Its joined characters come as stand-ins. */
@@ -217,7 +280,7 @@ function styledGrid(grid: GhosttyTerminal, clusters: Clusters): StyledGrid {
 /** Draws a terminal in `parent`, sized to it. */
 export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): Promise<Emulator> {
   const clusters = await loadClusters();
-  const grid = ownGrid(await loadGhostty(), clusters, o.colors);
+  const grid = ownGrid(await loadLibrary(), clusters, o.colors);
   const term = new Terminal({
     ghostty: grid.ghostty,
     theme: o.colors,
@@ -245,7 +308,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       showFrozen = frozenPicture(parent);
     }
   };
-  const history = grid.history();
+  const { history } = grid;
   const cellsOf = (y: number) => rowCells(term, y).map(clusters.restore);
   drawClusters(parent, clusters);
   const selection = addSelection(term, parent, cellsOf);
@@ -294,8 +357,18 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   term.onData(() => {
     if (!writing) term.scrollToBottom();
   });
+  let resting: ReturnType<typeof setTimeout> | undefined;
   return {
-    write: (data) => attempt(() => write(data)),
+    write(data) {
+      attempt(() => write(data));
+      clearTimeout(resting);
+      resting = setTimeout(() => {
+        attempt(() => {
+          grid.tidy();
+          followDropped();
+        });
+      }, REST_MS);
+    },
     onData(fn) {
       const listening = term.onData(fn);
       return () => listening.dispose();
@@ -367,6 +440,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       keys.ownerOf = fn;
     },
     dispose() {
+      clearTimeout(resting);
       selection.dispose();
       scrollbar.dispose();
       forgetListeners();

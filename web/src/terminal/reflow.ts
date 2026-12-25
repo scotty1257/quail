@@ -4,7 +4,7 @@
  * cursor on another character, where what the program writes next then lands. So the cursor is sent back to its own.
  */
 
-import { changedModes, endOf, isTaken, moveTo, type StyledGrid, shellRows, styleSet, waitAfter } from './cells';
+import { changedModes, endOf, isWaiting, moveTo, type StyledGrid, shellRows, styleSet, waitAfter } from './cells';
 import type { History } from './history';
 
 /** Gives the grid a new size. */
@@ -40,8 +40,7 @@ function cursorsLine(grid: StyledGrid, history: History): Line {
         .map((cell) => cell.width)
         .filter((width) => width > 0);
     if (y === cursors) {
-      // On the last cell with a character in it, the cursor waits to go on in the next row.
-      const waits = x === cells.length - 1 && !rest.runsOn && isTaken(cells.at(-1));
+      const waits = isWaiting(grid);
       line.before = line.widths.length + widthsOf(0, waits ? end : Math.min(x, end)).length;
       line.gap = waits ? 0 : Math.max(0, x - end);
     }

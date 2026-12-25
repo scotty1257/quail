@@ -33,22 +33,30 @@ export interface StyledGrid extends Grid {
   getScrollbackGraphemeString(y: number, x: number): string;
 }
 
+/** One of the switches a program can set. */
+export interface Mode {
+  mode: number;
+  ansi: boolean;
+}
+
 /** The modes that would change where the text goes, and how each is while it is written. */
-const MODES = [
+const TEXT_MODES = [
   { mode: 4, ansi: true, wanted: false }, // Text pushes the rest of the row along.
   { mode: 69, ansi: false, wanted: false }, // Margins at the left and right.
   { mode: 7, ansi: false, wanted: true }, // Text goes on in the next row.
   { mode: 6, ansi: false, wanted: false }, // Rows count from the top of the part that scrolls.
 ];
 /** The one that changes with the saved cursor. */
-export const ORIGIN = MODES[3];
+export const ORIGIN = TEXT_MODES[3];
+
+const REVERSE_WRAP: Mode = { mode: 45, ansi: false };
 
 /** Those that a program has set another way. */
-export const changedModes = (grid: StyledGrid): typeof MODES =>
-  MODES.filter((m) => grid.getMode(m.mode, m.ansi) !== m.wanted);
+export const changedModes = (grid: StyledGrid): typeof TEXT_MODES =>
+  TEXT_MODES.filter((m) => grid.getMode(m.mode, m.ansi) !== m.wanted);
 
 /** The codes that turn modes on or off. */
-export const switched = (modes: typeof MODES, on: (m: (typeof MODES)[number]) => boolean): string =>
+export const switched = <M extends Mode>(modes: M[], on: (m: M) => boolean): string =>
   modes.map((m) => `\x1b[${m.ansi ? '' : '?'}${m.mode}${on(m) ? 'h' : 'l'}`).join('');
 
 /** A row that was read: its cells, the characters of several code points by their cell, and whether it goes on. */
@@ -81,7 +89,7 @@ const FLAGS = [1, 3, 4, 9, 7, 8, 5, 2];
 export const PLAIN = '\x1b[0m';
 
 /** Whether a character is in a cell, or the empty half of a wide one. */
-export const isTaken = (cell: StyledCell | undefined): boolean =>
+const isTaken = (cell: StyledCell | undefined): boolean =>
   cell !== undefined && (cell.codepoint !== 0 || cell.width === 0);
 
 /** Where the text in a row ends: nothing was written after it. */
@@ -90,6 +98,20 @@ export const endOf = (cells: StyledCell[]): number => cells.findLastIndex(isTake
 /** Writes codes, then sends the cursor to a cell. */
 export function moveTo(grid: StyledGrid, cell: { x: number; y: number }, codes = ''): void {
   grid.write(`${codes}\x1b[${cell.y + 1};${cell.x + 1}H`);
+}
+
+/**
+ * Whether the cursor waits on the last cell to go on in the next row, which it does once a character was written there.
+ * In the mode where steps back cross rows, the first one only ends the waiting. It leaves the cursor a step back else.
+ */
+export function isWaiting(grid: StyledGrid): boolean {
+  const { x } = grid.getCursor();
+  if (x < grid.cols - 1) return false;
+  const crosses = grid.getMode(REVERSE_WRAP.mode);
+  grid.write(`${switched([REVERSE_WRAP], () => true)}\x1b[D`);
+  const waits = grid.getCursor().x === x;
+  grid.write(switched([REVERSE_WRAP], () => crosses));
+  return waits;
 }
 
 /** The codes for the style that is set. Only a cell can say what it is, so one is overwritten with it. */
@@ -116,8 +138,11 @@ export function waitAfter(grid: StyledGrid, y: number, { cells, cluster }: Omit<
 const colorOf = (cell: StyledCell): number => (cell.fg_r << 16) | (cell.fg_g << 8) | cell.fg_b;
 const backgroundOf = (cell: StyledCell): number => (cell.bg_r << 16) | (cell.bg_g << 8) | cell.bg_b;
 
-/** Turns cells into text with the codes for their styles. It starts without a style and keeps the last one. */
-export function styledText() {
+/**
+ * Turns cells into text with the codes for their styles, for rows as wide as these or not. It starts without a style
+ * and keeps the last one.
+ */
+export function styledText(sameWidth = false) {
   const { fgColor, bgColor } = colorSlots();
   let flags = 0;
   let color = fgColor;
@@ -143,20 +168,30 @@ export function styledText() {
 
   return {
     styleOf,
-    /** The cells from one to before another, less what is empty at the end of the row. */
-    row(cells: StyledCell[], cluster: (x: number) => string, from = 0, to = cells.length): string {
-      const end = to === cells.length ? endOf(cells) : to;
-      const last = cells.at(-1);
+    /** The cells from one to before another, less what is empty at the end of the line. */
+    row({ cells, cluster, runsOn }: Row, from = 0, to = cells.length): string {
+      const tail = cells.at(-1);
+      const erased = tail ? backgroundOf(tail) : bgColor;
+      const last = cells.findLastIndex((cell) => isTaken(cell) || backgroundOf(cell) !== erased);
+      const end = runsOn ? cells.length : last + 1;
+      // The end of a line was erased with a colour, and is again: before the text, since after a text that ends at the
+      // edge the code would erase its last character. In rows as wide as these it can come after, and then it also
+      // takes back the colour that ghostty fills a row with when a coloured line goes on there.
+      const continued = !startsLine;
+      const colored = erased !== bgColor;
+      const erase = (style: StyledCell | undefined) => (style ? `${styleOf(style)}\x1b[K` : '');
       let text = '';
-      // A row coloured to its end was erased with that colour, and is again, before the text comes.
-      if (startsLine && to === cells.length && end < to && last && backgroundOf(last) !== bgColor) {
-        text += `${styleOf(last)}\x1b[K`;
-      }
-      for (let x = from; x < end; x++) {
+      if (!sameWidth && colored && !continued && from === 0 && end < cells.length) text += erase(tail);
+      const stop = to === cells.length ? end : to;
+      for (let x = from; x < stop; x++) {
         const cell = cells[x];
         if (cell.width > 0) text += styleOf(cell) + cellText(cell, () => cluster(x));
       }
-      if (end > from) startsLine = false;
+      if (stop > from) startsLine = false;
+      // The row before goes on in this empty one, and only a character takes the cursor there: a wide space, since that
+      // row may have a last cell left that was too narrow for a wide character.
+      else if (sameWidth && continued && from === 0) text += '\u3000\r';
+      if (sameWidth && (colored || continued) && to === cells.length && end < cells.length) text += erase(tail);
       return text;
     },
     /** A line break, without a style: the new row would take on its background. */

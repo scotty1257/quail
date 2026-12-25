@@ -1140,18 +1140,16 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     'says once that the library failed (%s), and asks nothing more of it',
     async (failing) => {
       const got = await inTerminal(`
-        const instantiate = WebAssembly.instantiate;
         let broken = false;
         let calls = 0;
-        WebAssembly.instantiate = async (...from) => {
-          const { exports } = await instantiate(...from);
+        eachInstance((exports) => {
           const fails = (...with_) => {
             if (!broken) return exports.${failing}(...with_);
             calls++;
             throw new WebAssembly.RuntimeError('memory access out of bounds');
           };
-          return { exports: { ...exports, ${failing}: fails } };
-        };
+          return { ...exports, ${failing}: fails };
+        });
         const failures = [];
         const { emu: next, box: at } = await another((e) => failures.push(e.message));
         next.write('before');
@@ -1182,16 +1180,14 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     'keeps the newest rows in view when it failed and its pane gets lower, with %s',
     async (_name, lines) => {
       const got = await inTerminal(`
-      const instantiate = WebAssembly.instantiate;
       let broken = false;
-      WebAssembly.instantiate = async (...from) => {
-        const { exports } = await instantiate(...from);
+      eachInstance((exports) => {
         const write = (...with_) => {
           if (broken) throw new WebAssembly.RuntimeError('memory access out of bounds');
           return exports.ghostty_terminal_write(...with_);
         };
-        return { exports: { ...exports, ghostty_terminal_write: write } };
-      };
+        return { ...exports, ghostty_terminal_write: write };
+      });
       const { emu: next, box: at } = await another(() => {});
       Object.assign(at.style, { overflow: 'hidden', paddingBottom: '4px' });
       next.write(Array.from({ length: ${lines} }, (_, i) => 'line ' + i).join('\\r\\n'));
@@ -1219,11 +1215,11 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     const got = await inPage({
       ...page,
       script: `
-        const instantiate = WebAssembly.instantiate;
+        const { Instance } = WebAssembly;
         let tries = 0;
-        WebAssembly.instantiate = async (...from) => {
+        WebAssembly.Instance = function (...from) {
           if (++tries === 1) throw new RangeError('Out of memory');
-          return instantiate(...from);
+          return new Instance(...from);
         };
         const colors = new Proxy({}, { get: () => '#777777' });
         const open = async () => {
@@ -1241,12 +1237,7 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
   it('lets go of the memory of a closed terminal', async () => {
     const got = await inTerminal(`
       const memories = [];
-      const instantiate = WebAssembly.instantiate;
-      WebAssembly.instantiate = async (...from) => {
-        const made = await instantiate(...from);
-        memories.push(new WeakRef((made.instance ?? made).exports.memory));
-        return made;
-      };
+      eachInstance(({ memory }) => void memories.push(new WeakRef(memory)));
       for (let i = 0; i < 50; i++) {
         const { emu: next, box: at } = await another();
         next.write('a line of output that a command printed\\r\\n'.repeat(5000));
@@ -1259,9 +1250,10 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       gc();
       return { opened: memories.length, kept: memories.filter((m) => m.deref()).length };
     `);
-    expect(got.opened).toBe(50);
-    // The last one may still be on the stack.
-    expect(got.kept).toBeLessThanOrEqual(1);
+    // Each has two instances, one of them for its keys.
+    expect(got.opened).toBe(100);
+    // The last ones may still be on the stack.
+    expect(got.kept).toBeLessThanOrEqual(2);
   }, 60_000);
 
   /* Characters of several code points, by what the library stores for each: one cell, one or two columns wide. */
@@ -1582,6 +1574,156 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       return seen;
     `);
     expect(got).toEqual(['────│x', '────│x', '────│x', '────│x']);
+  }, 60_000);
+
+  /** Page code to `print` a log of `lines` coloured lines in the terminal `next`; `memory()` is what it takes, in MB. */
+  const log = (lines: number) => `
+    const LINES = ${lines};
+    const memories = [];
+    eachInstance(({ memory }) => void memories.push(new WeakRef(memory)));
+    const memory = () => Math.round(memories.at(-1).deref().buffer.byteLength / 2 ** 20);
+    const { emu: next, box: at } = await another();
+    const text = (i) => 'line ' + i + ' of a coloured log';
+    const print = (from, to) => {
+      for (let i = from; i < to; i += 100)
+        next.write(Array.from({ length: 100 }, (_, k) => '\\x1b[38;5;' + ((i + k) % 256) + 'm' + text(i + k) + '\\x1b[0m\\r\\n').join(''));
+    };
+    const rows = () => {
+      const { scrollback, screen } = next.text();
+      const all = [...scrollback, ...screen].filter(Boolean);
+      return { kept: all.length, wrong: all.filter((row, i) => row !== text(LINES - all.length + i)).length };
+    };`;
+
+  it('takes no more memory after a very long coloured output than after a long one, and keeps its rows at a new width', async () => {
+    const got = await inTerminal(`
+      ${log(300_000)}
+      print(0, 40_000);
+      const long = memory();
+      print(40_000, LINES);
+      const before = rows();
+      const flooded = memory();
+      await new Promise((r) => setTimeout(r, 800));
+      const rested = { rows: rows(), memory: memory() };
+      at.style.width = '500px';
+      next.fit();
+      const narrower = rows();
+      await wait();
+      gc();
+      await wait();
+      gc();
+      return { long, before, flooded, rested, narrower, left: memories.filter((m) => m.deref()).length };
+    `);
+    expect(got.before.wrong).toBe(0);
+    expect(got.before.kept).toBeGreaterThan(30_000);
+    expect(got.flooded).toBeLessThan(330);
+    expect(got.rested.rows).toEqual(got.before);
+    expect(got.rested.memory).toBeLessThan(got.long * 1.5);
+    expect(got.narrower).toEqual(got.before);
+    // The one for its keys, the one with the rows, and one that may still be on the stack.
+    expect(got.left).toBeLessThanOrEqual(3);
+  }, 60_000);
+
+  it('goes on in the memory it has when there is none for another terminal', async () => {
+    const got = await inTerminal(`
+      ${log(120_000)}
+      print(0, LINES);
+      const { Instance } = WebAssembly;
+      let tries = 0;
+      WebAssembly.Instance = function () {
+        tries++;
+        throw new RangeError('Out of memory');
+      };
+      const seen = [rows()];
+      await new Promise((r) => setTimeout(r, 800));
+      seen.push(rows());
+      for (const width of ['400px', '640px']) {
+        at.style.width = width;
+        next.fit();
+        seen.push(rows());
+      }
+      next.write('$ a command');
+      return { tries, seen, last: next.text().screen.filter(Boolean).at(-1) };
+    `);
+    expect(got.tries).toBe(3);
+    // It may have to let old rows go, but what it keeps is right.
+    expect(got.seen.map((rows: { wrong: number }) => rows.wrong)).toEqual([0, 0, 0, 0]);
+    expect(Math.min(...got.seen.map((rows: { kept: number }) => rows.kept))).toBeGreaterThan(500);
+    expect(got.last).toBe('$ a command');
+  }, 60_000);
+
+  it("keeps a program's settings, the view and the selection when the rows move to other memory", async () => {
+    const got = await inTerminal(`
+      ${log(120_000)}
+      const answers = [];
+      next.onData((data) => answers.push(data));
+      const cursor = () => { answers.length = 0; next.write('\\x1b[6n'); return answers.join(''); };
+      print(0, LINES);
+      // Part of the screen scrolls, tab stops, a saved cursor, bracketed pastes, the arrows' mode, a bold red pen.
+      next.write('\\x1b[?2004h\\x1b[?1h\\x1b[3g\\x1b[5G\\x1bH\\x1b[11G\\x1bH\\x1b[3;9r\\x1b[7;4H\\x1b7\\x1b[2;3H\\x1b[1;31m');
+      const canvas = at.querySelector('canvas');
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -3000, bubbles: true, cancelable: true }));
+      const grid = canvas.getBoundingClientRect();
+      for (const [type, x, y] of [['mousedown', 1, 30], ['mousemove', 90, 60], ['mouseup', 90, 60]])
+        at.querySelector('div[aria-hidden]').dispatchEvent(new MouseEvent(type, { clientX: grid.left + x, clientY: grid.top + y, bubbles: true, cancelable: true }));
+      const picture = () => canvas.toDataURL();
+      await wait();
+      const before = { selected: next.getSelection(), picture: picture(), instances: memories.length };
+      await new Promise((r) => setTimeout(r, 800));
+      const after = { selected: next.getSelection(), picture: picture(), instances: memories.length };
+      const at1 = cursor();
+      next.write('\\r\\tT\\tU\\x1b8S\\x1b[9;1H\\nlast');
+      const screen = next.text(0).screen;
+      next.focus();
+      return {
+        same: [before.selected === after.selected && before.selected !== '', before.picture === after.picture],
+        moved: after.instances - before.instances,
+        at1,
+        rows: [1, 5, 8].map((y) => screen[y]),
+      };
+    `);
+    expect(got.same).toEqual([true, true]);
+    expect(got.moved).toBe(1);
+    expect(got.at1).toBe('\x1b[2;3R');
+    // Row 2 is above what scrolls; the saved place was in row 7, which has gone up by one since.
+    expect(got.rows[0]).toMatch(/^lineT\d{5}U/);
+    expect(got.rows[1]).toMatch(/^linS/);
+    expect(got.rows[2]).toBe('last');
+  }, 60_000);
+
+  it('looks the same and goes on in the same cell after the rows move to other memory', async () => {
+    const got = await inTerminal(`
+      ${log(120_000)}
+      const { emu: still, box: stillAt } = await another();
+      const { cols } = still.fit();
+      const full = '$ ' + 'x'.repeat(cols - 2);
+      const screens = {
+        'a full row, with the cursor waiting at its end': full,
+        'a full row, with the cursor in the empty one it goes on in': full + ' \\r\\x1b[K',
+        'a wide character that did not fit, erased': 'x'.repeat(cols - 1) + '漢\\r\\x1b[K',
+        'rows coloured to their end': '\\x1b[44mblue\\x1b[K\\x1b[0m\\r\\n\\x1b[41m\\x1b[K\\x1b[0m\\r\\nplain',
+      };
+      const seen = {};
+      for (const [name, screen] of Object.entries(screens)) {
+        print(0, LINES);
+        const instances = memories.length;
+        for (const emu of [next, still]) emu.write('\\x1b[2J\\x1b[H' + screen);
+        await new Promise((r) => setTimeout(r, 800));
+        const moved = memories.length - instances;
+        for (const emu of [next, still]) emu.write('Y');
+        await wait();
+        const [a, b] = [next, still].map((emu) => emu.text(0).screen.join('\\n'));
+        const [c, d] = [at, stillAt].map((box) => box.querySelector('canvas').toDataURL());
+        seen[name] = { moved, sameText: a === b, samePicture: c === d };
+      }
+      return seen;
+    `);
+    const same = { moved: 1, sameText: true, samePicture: true };
+    expect(got).toEqual({
+      'a full row, with the cursor waiting at its end': same,
+      'a full row, with the cursor in the empty one it goes on in': same,
+      'a wide character that did not fit, erased': same,
+      'rows coloured to their end': same,
+    });
   }, 60_000);
 
   it('still tells lines apart when old rows go while a colour code is half written', async () => {

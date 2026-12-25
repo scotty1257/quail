@@ -94,6 +94,8 @@ app.whenReady().then(async () => {
  * `size` (its columns and rows), `box` (its element) and `sent`, what it has sent the shell so far. `mouse(type, col, row)`
  * sends a mouse event to whatever is over that cell of the screen, as the real mouse would. The page's clipboard is a stub that records into `copies`: a test must never touch the clipboard of the Mac it runs on.
  * `another(onFail)` opens a second emulator like it in an element of its own, `{ emu, box }`.
+ * `eachInstance(fn)` calls `fn` with the exports of every instance of the library made from there on, and what `fn`
+ * returns, if anything, takes their place; a throw makes the instance fail.
  * `scrollback` is the emulator's own option, and `width` the pane's, in pixels.
  */
 export function inTerminal(script: string, o: { scrollback?: number; width?: number } = {}): Promise<any> {
@@ -117,6 +119,13 @@ export function inTerminal(script: string, o: { scrollback?: number; width?: num
       const made = await open(at, onFail);
       made.fit();
       return { emu: made, box: at };
+    };
+    const eachInstance = (fn) => {
+      const { Instance } = WebAssembly;
+      WebAssembly.Instance = function (...from) {
+        const { exports } = new Instance(...from);
+        return { exports: fn(exports) ?? exports };
+      };
     };
     const emu = await open(box);
     const size = emu.fit();
