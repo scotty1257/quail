@@ -109,6 +109,16 @@ describe('a message noted as being sent', () => {
     expect(store.claimMessage(uid, 'a')).toBe(true);
   });
 
+  it('counts among those that wait, for a list, as soon as its process has ended', () => {
+    const uid = waitingIn(null);
+    store.noteSending({ uid, id: 'a' }, HOTEL);
+    expect(store.queuedCounts().get('chat')).toBeUndefined();
+    notedBy(endedPid());
+    expect(store.queuedCounts().get('chat')).toBe(1);
+    look(uid);
+    expect(store.queuedCounts().get('chat')).toBe(1);
+  });
+
   it('is gone with a conversation that was deleted', () => {
     const uid = waitingIn();
     store.noteSending({ uid, id: 'a' }, HOTEL);

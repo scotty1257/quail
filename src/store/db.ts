@@ -585,11 +585,18 @@ export const QUEUED_COUNTS = `SELECT id, ${QUEUED_COUNT} AS count FROM sessions 
 
 /**
  * How many messages are queued in each saved conversation that has any. A list asks on every read, and five queued
- * pictures of 4 MB took it 14 to 46 ms to read; the counts come from the index in well under one.
+ * pictures of 4 MB took it 14 to 46 ms to read; the counts come from the index in well under one. One whose sender was
+ * killed counts before an engine puts it back (returnUnsent): a list only reads, so a busy database doesn't hold it up.
  */
 export function queuedCounts(): Map<string, number> {
   const rows = getDb().prepare(QUEUED_COUNTS).all() as { id: string; count: number }[];
-  return new Map(rows.map((row) => [row.id, row.count]));
+  const counts = new Map(rows.map((row) => [row.id, row.count]));
+  const find = getDb().prepare('SELECT id FROM sessions WHERE uid = ?');
+  for (const { uid } of unsent(getDb())) {
+    const row = find.get(uid) as { id: string } | undefined;
+    if (row) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /** This process, in what it notes: a later one can have its pid. */
