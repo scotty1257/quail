@@ -40,6 +40,8 @@ export interface RunningTool {
 /** Per-turn overrides: what the transcript shows, pasted images, and a custom command's model or thinking. */
 export interface TurnOptions {
   display?: string;
+  /** What was in the input box, where it goes back when a stop kept it from being sent. */
+  typed?: string;
   images?: string[];
   model?: string;
   think?: boolean;
@@ -134,8 +136,8 @@ export const redrawPause = (chars: number): number => LIVE_DRAW_MS + chars / 2_0
 /**
  * A conversation turn and a `!cmd` run, with the live state the UI shows while they go: the streaming reply and
  * thinking, the running tool, the spinner's phase and counts, and the approval the agent is waiting on. Finished
- * pieces go into the transcript as they complete. `onIdle` runs when quail is free again (to start a queued
- * follow-up); `finished` rings the bell after a long turn.
+ * pieces go into the transcript as they complete. `onStart` gets each turn's message as it was typed; `onIdle` runs when
+ * quail is free again (to start a queued follow-up); `finished` rings the bell after a long turn.
  */
 export function useTurn({
   sessionRef,
@@ -145,6 +147,7 @@ export function useTurn({
   rerender,
   finished,
   refreshStatus,
+  onStart,
   onIdle,
   exit,
 }: {
@@ -155,6 +158,7 @@ export function useTurn({
   rerender: () => void;
   finished: (wallSeconds: number, answer: string) => void;
   refreshStatus: () => void;
+  onStart: (typed: string) => void;
   onIdle: () => void;
   exit: () => void;
 }) {
@@ -193,6 +197,7 @@ export function useTurn({
     const s = sessionRef.current;
     cancelCapture(s.id);
     if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
+    onStart(opts.typed ?? opts.display ?? text);
     const ac = new AbortController();
     abortRef.current = ac;
     setBusy(true);

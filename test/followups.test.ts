@@ -26,6 +26,19 @@ describe('follow-up queue', () => {
     expect(drainNext(q, { turn, shell })).toBe(false);
     expect(shell).not.toHaveBeenCalled();
   });
+  it('gives a message that Stop kept from being sent back as it was typed, once', () => {
+    const q = new FollowupQueue();
+    q.push({ text: 'Review the code in src.', typed: '/review src', display: '/review src' });
+    q.push({ text: 'second' });
+    const turn = vi.fn((_text: string, o: { typed?: string }) => q.started(o.typed ?? ''));
+    drainNext(q, { turn, shell: vi.fn() });
+    expect(q.waiting()).toEqual(['second']);
+    expect(q.waiting(true)).toEqual(['/review src', 'second']);
+    expect(q.ended(true)).toBe('/review src');
+    expect(q.waiting(true)).toEqual(['second']);
+    q.started('third');
+    expect(q.ended(false)).toBeUndefined();
+  });
   it('runs a queued !cmd in the shell instead of sending it to the model', () => {
     const q = new FollowupQueue();
     q.push({ text: 'npm test', typed: '!npm test', shell: true });

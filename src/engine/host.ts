@@ -1343,6 +1343,9 @@ export class SessionHost {
           this.emitEvent(live, turnId, projectEvent(event));
           if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
         }
+        // Stopped before a hook had let it through: it waits, ahead of the rest, for the owner to send, edit or drop.
+        // A briefing has no words of theirs to keep.
+        if (session.unsent && !gather) live.queue.unshift(joining(input));
       }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
     } catch (e) {
@@ -1461,7 +1464,7 @@ export class SessionHost {
     await Promise.all(commands.map(([, { ended }]) => ended));
     // A retry whose files were back already has sent its message, which ends as it starts.
     await live.turn?.done;
-    live.session.save();
+    live.session.save({ wait: queueToSave(live.queue) !== null });
     this.saveQueue(live);
   }
 

@@ -2,6 +2,7 @@ import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { type Config, DEFAULTS } from '../src/config';
+import type { FollowupQueue } from '../src/interaction/followups';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import type { FakeOllama } from './fake-ollama';
@@ -22,8 +23,11 @@ export async function until(done: () => boolean, what: string, ms = 10_000) {
 }
 
 /** The app on a terminal of this size, with what it wrote and the rows of its last frame. */
-export async function fullscreenApp(fake: FakeOllama, o: { columns: number; rows: number; mode?: 'chat' | 'code' }) {
-  const { columns, rows, mode = 'chat' } = o;
+export async function fullscreenApp(
+  fake: FakeOllama,
+  o: { columns: number; rows: number; mode?: 'chat' | 'code'; followups?: FollowupQueue },
+) {
+  const { columns, rows, mode = 'chat', followups } = o;
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
   const stdout = Object.assign(new PassThrough(), { isTTY: true, columns, rows }) as unknown as NodeJS.WriteStream;
@@ -49,7 +53,7 @@ export async function fullscreenApp(fake: FakeOllama, o: { columns: number; rows
   };
   const cwd = tempDir('small-terminal-cwd');
   const session = createSession({ config, mode, cwd, model: 'small' });
-  const ink = render(createElement(App, { session, version: 'test', fullscreen: true }), {
+  const ink = render(createElement(App, { session, version: 'test', fullscreen: true, followups }), {
     stdin,
     stdout,
     debug: true,

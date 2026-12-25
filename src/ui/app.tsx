@@ -185,7 +185,11 @@ export function App({
     rerender: () => rerender(),
     finished: (wall, answer) => finished(wall, answer),
     refreshStatus: () => refreshStatus(),
-    onIdle: () => drainQueue(),
+    onStart: (typed) => queue.current.started(typed),
+    onIdle: () => {
+      giveBack();
+      drainQueue();
+    },
     exit,
   });
   const { stdout, staticKey, reprint, redraw, clearScreen, finished, suspend } = useTerminalChrome({
@@ -244,6 +248,15 @@ export function App({
     startNext();
   };
   const exiting = useRef(false);
+  /**
+   * Puts the message of a turn that has ended back in the prompt when Stop came before it was sent. Leaving stops the
+   * turn too, and then the message is said with the rest on the way out (unsentNote).
+   */
+  const giveBack = () => {
+    if (exiting.current) return;
+    const text = queue.current.ended(sessionRef.current.unsent);
+    if (text !== undefined) putBack.current?.(text);
+  };
   /**
    * Starts the next follow-up, if it is ready. Not while something runs, which drains the queue as it ends: two turns
    * at once would both write to the conversation. Nor while quail is leaving, which stops the turn too: what still

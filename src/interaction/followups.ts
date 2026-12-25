@@ -42,8 +42,8 @@ export interface Followup {
 
 /** The run options a follow-up carries into `runTurn`. */
 function turnOptions(f: Followup) {
-  const { display, images, ownWords, unread, line, model, think } = f;
-  return { display, images, ownWords, unread, line, model, think };
+  const { display, typed, images, ownWords, unread, line, model, think } = f;
+  return { display, typed, images, ownWords, unread, line, model, think };
 }
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;
@@ -57,6 +57,8 @@ function toEdit(f: Followup | undefined): string | undefined {
 /** A FIFO of follow-ups with the views the prompt needs. */
 export class FollowupQueue {
   private items: Followup[] = [];
+  /** The message of the turn that runs, as it was typed. */
+  private sent?: string;
 
   get length(): number {
     return this.items.length;
@@ -105,9 +107,25 @@ export class FollowupQueue {
     for (const f of this.items) if (!f.readying?.again) f.readying?.stop.abort();
   }
 
-  /** What was not sent, as it was typed, oldest first. */
-  waiting(): string[] {
-    return this.items.map(asTyped);
+  /** A turn starts with a message that was typed as `typed`. */
+  started(typed: string): void {
+    this.sent = typed;
+  }
+
+  /** The turn has ended. Returns its message, to put back in the input box, when it was `unsent` (Session.unsent). */
+  ended(unsent: boolean): string | undefined {
+    const { sent } = this;
+    this.sent = undefined;
+    return unsent ? sent : undefined;
+  }
+
+  /**
+   * What was not sent, as it was typed, oldest first: the running turn's message when it is `unsent` (Session.unsent),
+   * and the follow-ups.
+   */
+  waiting(unsent = false): string[] {
+    const running = unsent && this.sent !== undefined ? [this.sent] : [];
+    return [...running, ...this.items.map(asTyped)];
   }
 
   /** One line per waiting follow-up, oldest first; none for one that only keeps its place (Readying). */

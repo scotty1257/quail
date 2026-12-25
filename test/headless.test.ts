@@ -142,6 +142,38 @@ describe('quail -p', () => {
     ]);
   });
 
+  it.each([
+    ['SIGINT', 1],
+    ['SIGTERM', 143],
+  ] as const)(
+    'sends and saves nothing, and fails, when %s comes before a hook has let the message through',
+    async (signal, code) => {
+      const { home, cwd } = dirs();
+      const started = join(home, 'started');
+      writeConfig(
+        home,
+        `${testConfig()}\n[[hooks]]\nevent = "UserPromptSubmit"\ncommand = "touch '${started}'; exec sleep 30"\n`,
+      );
+      fake.requests = [];
+      const child = spawn(process.execPath, [bundle, '-m', 'small', '-p', 'call Fake Customer'], {
+        cwd,
+        env: envFor(home),
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let said = '';
+      child.stderr.on('data', (chunk) => (said += chunk));
+      const ended = once(child, 'close');
+      await vi.waitFor(() => expect(existsSync(started)).toBe(true), 20_000);
+      child.kill(signal);
+      expect((await ended)[0]).toBe(code);
+      if (signal === 'SIGINT') expect(said).toContain('This message was not sent');
+      expect(fake.requests).toEqual([]);
+      const db = new DatabaseSync(join(home, '.local', 'share', 'quail', 'quail.db'), { readOnly: true });
+      expect(db.prepare('SELECT messages FROM sessions').all()).toEqual([]);
+      db.close();
+    },
+  );
+
   it('says which file named in the prompt was not attached, in the events of stream-json', async () => {
     const { home, cwd } = dirs();
     fake.script.push({ content: 'ok' });

@@ -160,7 +160,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     fail((e as Error)?.stack ?? String(e));
   }
   current.save();
-  const unsent = unsentNote(followups.waiting());
+  const unsent = unsentNote(followups.waiting(current.unsent));
   if (unsent) process.stdout.write(`\n${unsent}\n`);
   if (interactive && current.conversation.view.messages.length)
     process.stdout.write(

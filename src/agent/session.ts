@@ -314,6 +314,8 @@ function ownersMessage(content: string, opts: MessageOptions): StoredMessage {
 /** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
 export interface PromptHook {
   outcome: Awaited<ReturnType<typeof runHooks>> | undefined;
+  /** Stop ended the hooks, so none of them can be taken to have let the message through. */
+  stopped?: boolean;
 }
 
 /** The notice when older tool output was compacted (digested, or removed where no digest came back) to make room. */
@@ -325,6 +327,9 @@ const LARGER_WINDOW_ADVICE =
 
 /** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
 export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
+
+const STOPPED_BEFORE_HOOK =
+  'This message was not sent: you stopped it before the UserPromptSubmit hook had let it through.';
 
 export class Session {
   /** Models seen re-reading the prompt on a think toggle this session: the router leaves them alone. */
@@ -434,8 +439,13 @@ export class Session {
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
-  /** The message of the turn that has begun, until it is in the conversation (saveAtExit). */
+  /** The message of the turn that has begun, from when it may be sent until it is in the conversation (saveAtExit). */
   private arriving?: StoredMessage;
+  /**
+   * The last message sent is in no conversation, so that no request can carry it: the UserPromptSubmit hooks still
+   * check it, or Stop came before they had let it through (#542). The front end gives it back to the owner.
+   */
+  unsent = false;
   /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
   stoppedBy?: TurnGuard;
   /**
@@ -700,9 +710,10 @@ export class Session {
     if (this.settingsNotice && texts.includes(this.settingsNotice.text)) this.settingsNotice = undefined;
   }
 
-  save() {
+  /** Saves the conversation; one that nothing was said in only when messages `wait` in it to be sent. */
+  save({ wait = false } = {}) {
     const { messages } = this.conversation.view;
-    if (!messages.length || this.ephemeral) return;
+    if ((!messages.length && !wait) || this.ephemeral) return;
     // What you typed, without the context quail added to it.
     if (!this.title) this.title = titleFrom(messages);
     this.store();
@@ -1674,7 +1685,7 @@ export class Session {
    * quail. It is done here, not by each front end, so the terminal, the hub and headless runs cannot differ.
    */
   async *run(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
-    this.arriving = ownersMessage(input, opts);
+    this.unsent = true;
     try {
       yield* this.turnEvents(input, opts);
     } finally {
@@ -1692,6 +1703,19 @@ export class Session {
     const startModel = this.model;
     this.turn = opts.spoken ? { spoken: true } : {};
     this.stoppedBy = undefined;
+    // Before anything else reads the message, as the model does that plans a web search for it: a hook may refuse it.
+    const { outcome: h, stopped } = opts.hooked ?? (await this.promptHook(input, opts.signal));
+    if (stopped) {
+      yield { type: 'notice', text: STOPPED_BEFORE_HOOK, ends: true };
+      return;
+    }
+    this.unsent = false;
+    for (const w of h?.warnings ?? []) yield { type: 'notice', text: w };
+    if (h?.block) {
+      yield { type: 'notice', text: blockedByHook(h.block) };
+      return;
+    }
+    this.arriving = ownersMessage(input, opts);
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     await this.learnContextWindows(opts.signal);
     // A provider with a start command is started now, and a local/… model stops what quail started for one.
@@ -1721,16 +1745,8 @@ export class Session {
     if (opts.spoken) extra = withSpokenContext(extra);
     if (hasInputBlock(opts.ownWords)) extra = withPipedNote(extra);
 
-    const h = (opts.hooked ?? (await this.promptHook(input, opts.signal))).outcome;
-    if (h) {
-      for (const w of h.warnings) yield { type: 'notice', text: w };
-      if (h.block) {
-        yield { type: 'notice', text: blockedByHook(h.block) };
-        return;
-      }
-      if (h.context.length)
-        extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
-    }
+    if (h?.context.length)
+      extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
 
     // The conversation puts the compaction summary in front when no message carries it any more.
     const userMsg = ownersMessage(extra ? `${extra}\n\n${input}` : input, opts);
@@ -2892,7 +2908,9 @@ export class Session {
    */
   async promptHook(input: string, signal: AbortSignal = new AbortController().signal): Promise<PromptHook> {
     if (this.ephemeral) return { outcome: undefined };
-    return { outcome: await this.runHook('UserPromptSubmit', signal, { prompt: input }) };
+    const outcome = await this.runHook('UserPromptSubmit', signal, { prompt: input });
+    // Stop kills a hook, so it couldn't block the message: the rule the tool runner has for a call.
+    return { outcome, stopped: !!outcome && !outcome.block && signal.aborted };
   }
 
   /**
