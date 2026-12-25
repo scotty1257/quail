@@ -3,10 +3,13 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { localServicePorts } from '../src/agent/egress';
 import { type Config, currentIssues, DEFAULTS, loadConfig } from '../src/config';
+import { knownTools, noteServerTools } from '../src/config/namedtools';
+import { flagProblem } from '../src/config/rules';
 import { configChecks } from '../src/doctor/setup';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
+import { takesPath } from '../src/mcp/tools';
 import { createSession } from '../src/modes';
 import { configPath } from '../src/paths';
 import { startupNotices } from '../src/ui/transcript';
@@ -191,5 +194,37 @@ describe('a pattern on a tool of a server that takes no path', () => {
     const env = ['[mcp.servers.alpha.env]', 'FAKE_MCP_PATH = "1"'];
     start('[permissions]', 'deny = ["alpha_echo(secrets/**)", "alpha_boom(*)"]', ...table('alpha'), ...env);
     expect(await appWindow().notices()).toEqual([]);
+  });
+
+  it.each([
+    ['a parameter', { properties: { path: { type: 'string' } } }],
+    ['no list of parameters', {}],
+    ['any other parameter', { properties: { id: {} }, additionalProperties: true }],
+    ['one from a definition', { properties: { id: {} }, $ref: '#/$defs/File' }],
+    ['one from a part', { properties: { id: {} }, allOf: [{ $ref: '#/$defs/File' }] }],
+    ['one of two forms', { properties: {}, anyOf: [{ properties: { path: {} } }, { properties: { url: {} } }] }],
+  ])('counts as taking one for %s', (_, schema) => {
+    expect(takesPath({ name: 'fake', inputSchema: { type: 'object', ...schema } })).toBe(true);
+  });
+
+  it('counts as taking none when every parameter is listed, also for a path inside another one', () => {
+    const target = { type: 'object', properties: { path: { type: 'string' } } };
+    for (const more of [{}, { additionalProperties: false }])
+      expect(takesPath({ name: 'fake', inputSchema: { type: 'object', properties: { target }, ...more } })).toBe(false);
+  });
+
+  it('is not said of a name that two servers give a tool, when one of the tools takes a path', () => {
+    noteServerTools('two', new Map([['two_a_b', false]]));
+    expect(knownTools().takesPattern('two_a_b')).toBe(false);
+    noteServerTools('two_a', new Map([['two_a_b', true]]));
+    expect(knownTools().takesPattern('two_a_b')).toBe(true);
+  });
+
+  it('is not said as well of a rule whose server is gone', () => {
+    noteServerTools('past', new Map([['past_do', false]]));
+    const servers = { past: { command: 'fake' } };
+    expect(flagProblem('--allow', ['past_do(fake)'], { mcp: { servers } })).toContain(NOTHING);
+    expect(flagProblem('--allow', ['past_do(fake)'], {})).toMatch(/^--allow names a tool quail doesn't have, /);
+    expect(flagProblem('--allow', ['past_do(fake)'], {})).not.toContain(NOTHING);
   });
 });

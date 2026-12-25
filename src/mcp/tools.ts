@@ -87,12 +87,26 @@ function schemaFor(input: Json | undefined): z.ZodObject {
   return z.looseObject({});
 }
 
+/** Where a schema can have parameters that are not in its own `properties`. */
+const MORE_PARAMETERS = [
+  '$ref',
+  'allOf',
+  'anyOf',
+  'oneOf',
+  'then',
+  'else',
+  'dependentSchemas',
+  'patternProperties',
+  'additionalProperties',
+];
+
 /**
  * Whether a call of an MCP tool can have a `path`, all that a permission rule's pattern is matched with for one. A
- * schema that doesn't list its parameters may take it.
+ * schema that doesn't list all its parameters may take it.
  */
 export function takesPath({ inputSchema }: McpTool): boolean {
-  return !isJsonObject(inputSchema?.properties) || Object.hasOwn(inputSchema.properties, 'path');
+  if (!isJsonObject(inputSchema?.properties) || Object.hasOwn(inputSchema.properties, 'path')) return true;
+  return MORE_PARAMETERS.some((key) => !!inputSchema[key]);
 }
 
 /**

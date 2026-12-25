@@ -48,11 +48,15 @@ export function parseRule(rule: string): { tool: string; pattern?: string } | un
 export const coversEveryCall = (pattern: string | undefined): boolean =>
   !pattern || pattern === '*' || pattern === '**';
 
-/** The rules in `rules`, by their place from 1, whose pattern is on a tool that has nothing to match it with. */
+/**
+ * The rules in `rules`, by their place from 1, whose pattern is on a tool that has nothing to match it with. One for a
+ * tool of a server that is gone is left to unknownTools: the tool's name alone wouldn't help it.
+ */
 function uselessPatterns(rules: unknown[], tools: KnownTools): number[] {
   return rules.flatMap((rule, i) => {
     const parsed = typeof rule === 'string' ? parseRule(rule) : undefined;
-    return parsed && !coversEveryCall(parsed.pattern) && !tools.takesPattern(parsed.tool) ? [i + 1] : [];
+    if (!parsed || coversEveryCall(parsed.pattern) || tools.takesPattern(parsed.tool)) return [];
+    return tools.has(parsed.tool) ? [i + 1] : [];
   });
 }
 

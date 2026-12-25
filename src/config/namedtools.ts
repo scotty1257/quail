@@ -37,9 +37,14 @@ export function knownTools(config: { mcp?: unknown } = {}): KnownTools {
     // Any other character of a server's tool is a _ in its name (mcpToolName): `fs_read ` and `fs_read,fs_write` are none.
     has: (name) => OWN.has(name) || (/^[\w-]+$/.test(name) && ofServers().some((prefix) => name.startsWith(prefix))),
     serverPrefixes: ofServers,
-    takesPattern: (name) =>
-      OWN.has(name) ? WITH_PATTERN.has(name) : ![...toolsOf.values()].some((tools) => tools.get(name) === false),
+    takesPattern: (name) => (OWN.has(name) ? WITH_PATTERN.has(name) : mayTakePath(name)),
   };
+}
+
+/** Whether a server's tool may take a path. Two servers can each have a tool of one name: then one that does counts. */
+function mayTakePath(name: string): boolean {
+  const known = [...toolsOf.values()].flatMap((tools) => tools.get(name) ?? []);
+  return !known.length || known.includes(true);
 }
 
 /** The tools of each MCP server when it last started, by the names rules have for them, and whether each takes a path. */
