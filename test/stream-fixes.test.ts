@@ -2,6 +2,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -280,14 +282,24 @@ describe('AGENT-6: a long tool call streaming in', () => {
   });
 });
 
+/**
+ * The heap in use once everything that nothing holds on to is collected. Without that, the filter's short-lived copies
+ * of the reply (about 120 MB here) count too, and how many are gone depends on how busy the Mac is.
+ */
+function heldMemory(): number {
+  setFlagsFromString('--expose-gc');
+  (runInNewContext('gc') as () => void)();
+  return process.memoryUsage().heapUsed;
+}
+
 describe('ToolCallFilter over a long reply', () => {
   // Each piece it returned was a slice of the reply so far, which kept that whole copy in memory (92 MB here).
   it('returns pieces that do not hold on to the reply they came from', () => {
     const f = new ToolCallFilter(new Map());
     const line = `${'a line of the answer '.repeat(5)}\n`;
-    const before = process.memoryUsage().heapUsed;
+    const before = heldMemory();
     const pieces = Array.from({ length: 1500 }, () => f.push(line));
-    const grown = process.memoryUsage().heapUsed - before;
+    const grown = heldMemory() - before;
     expect(pieces.join('')).toBe(line.repeat(1500));
     expect(grown / 1e6).toBeLessThan(40);
   });
