@@ -371,8 +371,11 @@ export class Session {
    * another may get more or less of a long message (countedTokens).
    */
   private counted = { tokens: 0, messages: 0, model: '' };
-  /** The last count of each model's server, and the messages it covers: for when the model gets the conversation back. */
-  private countedBy = new Map<string, { tokens: number; messages: readonly StoredMessage[] }>();
+  /**
+   * The last count of each model's server, and the messages it covers: for when the model gets the conversation back.
+   * `estimated` when the server's reply had no count, so the number is quail's.
+   */
+  private countedBy = new Map<string, { tokens: number; messages: readonly StoredMessage[]; estimated: boolean }>();
   /**
    * The context window a model's server named when it refused a request as too long, for one smaller than `[context]`
    * says: without it, compaction would aim at a size the server still refuses.
@@ -933,13 +936,32 @@ export class Session {
    */
   private summarisable(): readonly StoredMessage[] | undefined {
     const { messages } = this.conversation.view;
-    const kept = this.replyRoom(this.numCtx);
-    // Before a turn's first step, the last reply is what filled the window. In a turn it is tool output, which can go.
-    const starts = latestTurn(messages) === messages.length - 1;
-    const room = this.numCtx - (starts ? Math.min(kept, SUMMARY_ROOM) : kept);
-    if (this.promptTokens() <= room) return messages;
     const latest = latestTurn(messages);
-    return latest > 0 && this.promptTokens(latest) <= room ? messages.slice(0, latest) : undefined;
+    // Before a turn's first step, the last reply is what filled the window. In a turn it is tool output, which can go.
+    const starts = latest === messages.length - 1;
+    const fits = (count: number) => this.promptTokens(count) <= this.numCtx - this.summaryRoom(count, starts);
+    if (fits(messages.length)) return messages;
+    return latest > 0 && fits(latest) ? messages.slice(0, latest) : undefined;
+  }
+
+  /**
+   * Tokens to keep free when a summary of the first `count` messages is asked for: a whole reply's room, or at the
+   * start of a turn SUMMARY_ROOM. Ollama cuts the start of a request that is too long and says nothing, so the summary
+   * would lack what it cut; for it, the part that its server has not counted may be a quarter larger than estimated.
+   */
+  private summaryRoom(count: number, starts: boolean): number {
+    const kept = this.replyRoom(this.numCtx);
+    if (!starts) return kept;
+    const uncounted = this.refusesTooLong ? 0 : Math.max(0, this.promptTokens(count) - this.ownCount);
+    return Math.min(kept, SUMMARY_ROOM + Math.ceil(uncounted / 3));
+  }
+
+  /** What this model's own server counted of the conversation as it is now; 0 when it never did, or it was changed. */
+  private get ownCount(): number {
+    const own = this.countedBy.get(this.model);
+    const now = this.conversation.view.messages;
+    const same = own?.messages.every((m, i) => now[i] && sameFor(this.model, m, now[i]));
+    return own && same && !own.estimated ? own.tokens : 0;
   }
 
   /**
@@ -2380,7 +2402,11 @@ export class Session {
     this.answeredBy = this.model;
     // After the reply is stored: the count covers it.
     this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
-    this.countedBy.set(this.model, { tokens: this.counted.tokens, messages: this.conversation.view.messages });
+    this.countedBy.set(this.model, {
+      tokens: this.counted.tokens,
+      messages: this.conversation.view.messages,
+      estimated: !!stats.metrics.promptEstimated,
+    });
     this.underestimate = 1;
     // The server took more than the window it once named: it was started again with a larger one, or a router sent the
     // request to another provider.

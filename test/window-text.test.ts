@@ -2,11 +2,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { StoredMessage } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { loadSessionById } from '../src/store/db';
+import { FakeOllama } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 
 /**
@@ -365,5 +367,62 @@ describe('a turn handed to a heavy model', () => {
     }
     for (const [i, sent] of byHeavy.slice(1).entries()) expect(sent.slice(0, byHeavy[i].length)).toEqual(byHeavy[i]);
     expect(summaries()).toEqual([]);
+  });
+});
+
+describe('a summary asked of Ollama, which cuts a request that is too long without a word', () => {
+  const ollama = new FakeOllama();
+  beforeAll(() => ollama.start());
+  afterAll(() => ollama.close());
+  beforeEach(() => {
+    ollama.reset();
+    ollama.window = 32768;
+    ollama.responder = (body) => (isSummary(body) ? { content: SUMMARY } : undefined);
+  });
+  const facts = (tokens: number, seed: number) =>
+    Array.from({ length: tokens }, (_, i) => `Fact ${(i + seed) * 7919} is ${i * i + seed}.`)
+      .join('\n')
+      .slice(0, tokens * 4);
+  const on = (model: string, messages?: StoredMessage[]) =>
+    createSession({
+      config: {
+        ...structuredClone(DEFAULTS),
+        host: ollama.host,
+        grounding: 'off',
+        checkpoints: false,
+        context: { default: 32768 },
+        local: { ...DEFAULTS.local, start: false },
+        models: { ...DEFAULTS.models, code: model, chat: model, heavy: '', fast: model },
+      },
+      mode: 'chat',
+      cwd: mkdtempSync(join(tmpdir(), 'quail-window-')),
+      model,
+      messages,
+    });
+  const asked = () => ollama.requests.filter(isSummary);
+
+  it('has the start of a conversation it has not counted, also when that is a third longer than estimated', async () => {
+    ollama.tokensOf = (text) => Math.ceil(text.length / 3.075); // quail estimates 4.1 characters a token
+    const s = on('dense', [
+      { role: 'user', kind: 'owner', content: `OPENING ${facts(5600, 1)}` },
+      { role: 'assistant', content: facts(5600, 2) },
+      { role: 'user', kind: 'owner', content: facts(5600, 3) },
+      { role: 'assistant', content: facts(5600, 4) },
+    ]);
+    await run(s, 'and now?');
+    expect(asked()).toHaveLength(1);
+    expect(JSON.stringify(asked()[0].messages)).toContain('OPENING');
+    expect(ollama.cut.every((n) => n === 0)).toBe(true);
+  });
+
+  it('still comes from the cache when it counted the conversation itself', async () => {
+    const s = on('counted');
+    ollama.script = [{ content: facts(3000, 2) }, { content: facts(9500, 3) }];
+    await run(s, `OPENING ${facts(9000, 1)}`);
+    await run(s, 'go on');
+    await run(s, 'and now?');
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0].messages.at(-1)?.content).toMatch(/^\[compaction\]/);
+    expect(ollama.cut.every((n) => n === 0)).toBe(true);
   });
 });

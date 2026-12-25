@@ -109,6 +109,8 @@ export function held(): { until: Promise<void>; release: () => void } {
   return { until, release };
 }
 
+const fourToAToken = (text: string) => Math.ceil(text.length / 4);
+
 export class FakeOllama {
   script: Reply[] = [];
   requests: FakeRequest[] = [];
@@ -117,6 +119,14 @@ export class FakeOllama {
   /** Whether the final chunk says how many tokens the prompt and the reply were. */
   reportsCounts = true;
   host = '';
+  /**
+   * Cut a prompt longer than this many tokens as Ollama does, without a word: the oldest messages after the system
+   * prompt go until the rest fits, and the counts are of what is left. `cut` has how many went, by request.
+   */
+  window?: number;
+  cut: number[] = [];
+  /** The tokens of a rendered prompt or reply; a test can make some text denser than quail estimates. */
+  tokensOf = fourToAToken;
   /** Answer some requests without consuming the script (e.g. compaction requests). */
   responder?: (req: FakeRequest) => Reply | undefined;
   /** Set by tests to observe aborted streams. */
@@ -180,6 +190,13 @@ export class FakeOllama {
         }
         if (req.url !== '/api/chat') return res.writeHead(404).end();
         this.requests.push(j);
+        const whole = j.messages.length;
+        if (this.window) {
+          const first = j.messages.findIndex((m: { role: string }) => m.role !== 'system');
+          while (this.tokensOf(renderFake(j)) > this.window && j.messages.length > first + 1)
+            j.messages.splice(first, 1);
+        }
+        this.cut.push(whole - j.messages.length);
         const r = this.responder?.(j) ?? this.script.shift() ?? { content: 'done' };
         if (r.error)
           return res
@@ -220,7 +237,7 @@ export class FakeOllama {
         if (!(await send('content', r.content ?? ''))) return;
         if (r.truncate) return res.end();
         if (r.streamError) return res.end(`${JSON.stringify({ error: r.streamError })}\n`);
-        const promptTokens = Math.ceil(prompt.length / 4);
+        const promptTokens = this.tokensOf(prompt);
         const cached = Math.floor(common / 4);
         res.end(
           JSON.stringify({
@@ -228,7 +245,9 @@ export class FakeOllama {
             message: { role: 'assistant', content: '', tool_calls: r.tool_calls },
             done: true,
             done_reason: r.doneReason ?? 'stop',
-            ...(this.reportsCounts ? { prompt_eval_count: promptTokens, eval_count: 10 } : {}),
+            ...(this.reportsCounts
+              ? { prompt_eval_count: promptTokens, eval_count: this.window ? this.tokensOf(r.content ?? '') : 10 }
+              : {}),
             ...(this.reportCached ? { prompt_eval_cached_count: cached } : {}),
             prompt_eval_duration: Math.max(1, promptTokens - cached) * 1e6, // 1 ms per evaluated token
             eval_duration: 1e8,
@@ -274,6 +293,9 @@ export class FakeOllama {
     this.ps = [];
     this.psCalls = 0;
     this.reportsCounts = true;
+    this.window = undefined;
+    this.cut = [];
+    this.tokensOf = fourToAToken;
     this.capabilities = ['completion', 'tools', 'thinking'];
     this.showing = undefined;
     this.stuck = [];
