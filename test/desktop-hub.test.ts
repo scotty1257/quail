@@ -738,8 +738,8 @@ describe('the session hub', () => {
       await a.result('turn.submit', { sessionId, text: 'count' });
       await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
       const markdown = String((await a.result('session.share', { sessionId, format: 'markdown' })).text);
-      expect(markdown).toContain('> 🔧 `read_file` {"file_path":"a.txt"}');
-      expect(markdown).toContain('> 🔧 `calculate` {"expression":"6*7"}');
+      expect(markdown).toContain('> 🔧 `read_file` `{"file_path":"a.txt"}`');
+      expect(markdown).toContain('> 🔧 `calculate` `{"expression":"6*7"}`');
       expect(markdown).not.toMatch(/`Read`|>Read<|call_tool/);
       await a.result('command.invoke', { sessionId, line: '/export html' });
       const page = String(controllerOf(a.events(), 'client.effect')?.text);

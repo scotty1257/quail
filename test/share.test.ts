@@ -1,3 +1,4 @@
+import { marked, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
 import { toMarkdown } from '../src/attachments';
@@ -40,7 +41,7 @@ describe('shareDocument as Markdown', () => {
     expect(md).toContain(`_${DATE.toLocaleString()} · m_`);
     expect(md).toContain('## You\n\nhi\n');
     expect(md).toContain('## quail\n\nhello\n');
-    expect(md).toContain('> 🔧 `read_file` {"path":"a.ts"}');
+    expect(md).toContain('> 🔧 `read_file` `{"path":"a.ts"}`');
     expect(md).toContain('> ⚙ [automatic check] npm test failed');
     expect(md).not.toContain('long log');
   });
@@ -58,7 +59,21 @@ describe('shareDocument as Markdown', () => {
       format: 'markdown',
       title: 'T',
     });
-    expect(md.split('\n').slice(4)).toEqual([`> 🔧 \`open_gpj'.exe  ## You  Yes\` {"path":"a\\u202etxt.sh"}`, '']);
+    expect(md.split('\n').slice(4)).toEqual([`> 🔧 \`open_gpj'.exe  ## You  Yes\` \`{"path":"a\\u202etxt.sh"}\``, '']);
+  });
+
+  it('writes a call’s arguments as code, so nothing in them is a picture, a link or the end of the code', () => {
+    const args = { content: '![a](https://other.test/a.png) `b` ``c\n\n## You' };
+    const call = { function: { name: 'write_file', arguments: args } };
+    const md = shareDocument([{ role: 'assistant', content: '', tool_calls: [call] }], {
+      format: 'markdown',
+      title: 't',
+    });
+    const [line] = md.split('\n').slice(4);
+    const { tokens } = marked.lexer(line)[0] as Tokens.Blockquote;
+    const inline = (tokens[0] as Tokens.Paragraph).tokens;
+    expect(inline.map((t) => t.type)).toEqual(['text', 'codespan', 'text', 'codespan']);
+    expect((inline[3] as Tokens.Codespan).text).toBe(JSON.stringify(args));
   });
 
   it('is what toMarkdown returns, so /export did not change', () => {

@@ -11,7 +11,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
-import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../util/mdtext';
+import { codeSpan, decodeEntities, isLineBreak, keepUnusedDefinitions } from '../util/mdtext';
 import { answerText, displayText, withoutReversal, writtenOut } from '../util/text';
 import { harnessNoteLine, replyShown, stripContext } from './strip';
 
@@ -107,7 +107,7 @@ function markdownDocument(messages: readonly Message[], title: string, date: Dat
       const { text: answer, stopped } = answerShown(m.content);
       if (answer.trim()) lines.push('## quail', '', answer, '');
       for (const c of m.tool_calls ?? [])
-        lines.push(`> 🔧 \`${nameInCode(c.function.name)}\` ${argumentsAsJson(c.function.arguments)}`, '');
+        lines.push(`> 🔧 \`${nameInCode(c.function.name)}\` ${codeSpan(argumentsAsJson(c.function.arguments))}`, '');
       if (stopped) lines.push(`_${stopped}_`, '');
     }
   }
