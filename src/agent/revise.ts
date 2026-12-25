@@ -319,8 +319,8 @@ export function titleFromText(text: string): string | null {
 }
 
 /**
- * The title a conversation gets from its first message that has one: what the owner typed, or the message's label for a
- * prompt quail wrote. A picture or piped text sent with nothing typed has none, so a later message names it.
+ * The title a conversation gets from its first message that has one: what the owner typed, or what is shown for a
+ * prompt they didn't write (shownText). A picture or piped text sent with nothing typed has none, so a later message names it.
  */
 export function titleFrom(messages: readonly Message[]): string | null {
   for (const m of messages) {
@@ -331,7 +331,7 @@ export function titleFrom(messages: readonly Message[]): string | null {
   return null;
 }
 
-/** The text a message names its conversation by: its label, else the owner's stored words, else what it holds. */
+/** The text a message names its conversation by: what is shown in its place (shownInstead), else the owner's stored words, else what it holds. */
 function titleSource(m: Message): string {
   const shown = shownText(m);
   const { ownWords } = m as StoredMessage;

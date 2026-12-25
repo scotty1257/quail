@@ -165,6 +165,16 @@ const AGAIN = [
 ];
 const EXPANDED = 'Tell me the news about quails.\nbuild-key-7';
 
+const LINE_KEPT = { title: '/news quails', typedLine: '/news quails', label: undefined };
+
+/** What the newest conversation keeps of its first message. The line typed for a command is there once. */
+function firstKept() {
+  const { id } = store.listSessions(undefined, 1)[0];
+  const saved = store.loadSessionById(id);
+  const first = saved?.messages.find((m): m is StoredMessage => m.role === 'user');
+  return { title: saved?.title, typedLine: first?.typedLine, label: first?.label };
+}
+
 describe('a search for a command that is sent again or edited is planned from the typed line too', () => {
   it('in the terminal', async () => {
     const t = terminal();
@@ -174,6 +184,7 @@ describe('a search for a command that is sent again or edited is planned from th
       await t.idle(1);
       await t.type('/retry');
       await t.idle(2);
+      expect(firstKept()).toEqual(LINE_KEPT);
       await t.type('/edit');
       await t.shows('Editing message 1');
       await t.type(' and cranes');
@@ -194,8 +205,10 @@ describe('a search for a command that is sent again or edited is planned from th
       const sessionId = (await page.ask('session.open', { cwd: root, mode: 'chat' }))?.sessionId;
       await page.ask('command.invoke', { sessionId, line: '/news quails' });
       await page.ended(1);
+      expect(firstKept()).toEqual(LINE_KEPT);
       await page.ask('session.revise', { sessionId, action: 'retry' });
       await page.ended(2);
+      expect(firstKept()).toEqual(LINE_KEPT);
       await page.ask('session.revise', { sessionId, action: 'edit', turn: 1, text: `${EXPANDED} and cranes` });
       await page.ended(3);
       await page.ask('turn.submit', { sessionId, text: 'thanks' });

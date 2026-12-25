@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { prepareMessage } from '../src/agent/ready';
-import type { StoredMessage } from '../src/agent/request';
-import { isTypedAsItStands, planRevision, userTurns } from '../src/agent/revise';
+import { type StoredMessage, shownText } from '../src/agent/request';
+import { isTypedAsItStands, planRevision, titleFrom, userTurns } from '../src/agent/revise';
 import { inputBlock, typedWords } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { suggestMemories } from '../src/memory';
@@ -147,6 +147,35 @@ describe('what counts as typed of a message a command wrote', () => {
     expect(resent(old)).toEqual({ role: 'user', kind: 'owner', content: WROTE });
     expect(typedWords(resent(old, `${WROTE}\nand cranes`))).toBe('and cranes');
     expect(typedWords(resent(old, 'How tall is a heron?'))).toBe('How tall is a heron?');
+  });
+});
+
+describe('what a transcript and a title show for a message', () => {
+  const plain = (more: Partial<StoredMessage>): StoredMessage => ({
+    role: 'user',
+    content: 'Quail wrote this.',
+    ...more,
+  });
+
+  it.each<[string, Partial<StoredMessage>, string]>([
+    ['the line typed for a command', { typedLine: LINE }, LINE],
+    ['the name of a briefing', { typedLine: '', label: "Today's briefing" }, "Today's briefing"],
+    [
+      'its own text, once it was edited',
+      { typedLine: `${LINE}\nNow`, ownWords: 'Quail wrote this.' },
+      'Quail wrote this.',
+    ],
+    ['its own text, when nobody typed anything', { typedLine: '' }, 'Quail wrote this.'],
+    ['its own text, in a conversation from before', {}, 'Quail wrote this.'],
+    ['its own text, when the line cannot be read', { typedLine: 7 as never }, 'Quail wrote this.'],
+  ])('is %s', (_what, more, shown) => {
+    expect(shownText(plain(more))).toBe(shown);
+    expect(titleFrom([plain(more)])).toBe(shown);
+  });
+
+  it('is the command only until the message is edited, and then no command is read for it either', () => {
+    expect(userTurns([wrote()])).toMatchObject([{ command: LINE }]);
+    expect(userTurns([wrote({ ownWords: WROTE })])[0]).not.toHaveProperty('command');
   });
 });
 

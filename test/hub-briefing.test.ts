@@ -97,14 +97,20 @@ describe("today's briefing while it gathers its data", () => {
     expect(page.controllers('turn.started')).toHaveLength(2);
   });
 
-  it('is saved as something nobody typed, so no search is planned from its name', async () => {
+  it('is saved as something nobody typed, so no search is planned from its name, also when it is sent again', async () => {
     const { page, sessionId } = await openBriefing();
-    fake.script = [{ content: 'Good morning.' }];
+    const kept = () => store.loadSessionById(sessionId)?.messages.find((m) => m.role === 'user');
+    const nobodyTyped = { typedLine: '', label: "Today's briefing" };
+    fake.script = [{ content: 'Good morning.' }, { content: 'Good morning again.' }];
     gathered.resolve('BRIEFING DATA');
     await ended(page);
-    const sent = store.loadSessionById(sessionId)?.messages.find((m) => m.role === 'user');
-    expect(sent).toMatchObject({ typedLine: '' });
-    expect(sent).not.toHaveProperty('ownWords');
+    expect(kept()).toMatchObject(nobodyTyped);
+    expect(kept()).not.toHaveProperty('ownWords');
+    await page.result('session.revise', { sessionId, action: 'retry' });
+    await ended(page, 2);
+    expect(kept()).toMatchObject(nobodyTyped);
+    expect(kept()).not.toHaveProperty('ownWords');
+    expect(page.controllers('turn.started').at(-1)).toMatchObject({ input: "Today's briefing" });
   });
 
   it('stops at once, asks the model nothing, and stays stopped when the data comes after all', async () => {
