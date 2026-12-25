@@ -113,6 +113,8 @@ describe('write_file over a file that is there', () => {
     { path: 'data.txt', old_string, new_string },
   ];
   const zeros = (n: number) => '0,0\n'.repeat(n);
+  /** Takes lines out of data.txt; `sed -i` is spelled differently on macOS and Linux. */
+  const cutLines = (range: string) => `sed ${range}d data.txt > cut.txt && mv cut.txt data.txt`;
 
   it.each([
     ['the lines read', 35, [read({ limit: 16 })]],
@@ -125,7 +127,7 @@ describe('write_file over a file that is there', () => {
       [read({ limit: 13 }), edit('t,v', `t,v\n${'1,1\n'.repeat(11)}1,1`), read({ offset: 14, limit: 12 })],
     ],
     ['rows that an edit took out', 55, [read({ limit: 21 }), edit(`t,v\n${zeros(20)}`, 't,v\n')]],
-    ['rows from before a command took some out', 50, [read({ limit: 36 }), run("sed -i '' 2,15d data.txt")]],
+    ['rows from before a command took some out', 50, [read({ limit: 36 }), run(cutLines('2,15'))]],
   ])('refuses to write back %s in a file whose lines repeat, however often it tries', async (_what, length, shown) => {
     const tries = [1, 2, 3].map((n) => reply(write(`t,v\n${zeros(12)}try ${n}\n`)));
     const { after, answers } = await turn(`t,v\n${zeros(length - 1)}`, [...shown.map((c) => reply(c)), ...tries]);
@@ -344,7 +346,7 @@ describe('write_file over a file that is there', () => {
   it.each<[string, Call, Record<string, unknown>]>([
     ['the text of an edit', edit('t,v', 't,w'), cutOut],
     ['the file of an edit', ['edit_file', { path: 'other.txt', old_string: 'x', new_string: 'y' }], cutOut],
-    ['a command', run('cp other.txt more.txt'), { command: "sed -i '' 2,21d data.txt" }],
+    ['a command', run('cp other.txt more.txt'), { command: cutLines('2,21') }],
   ])('goes by what the owner made of %s before it ran', async (_what, call, change) => {
     const { after } = await turn(
       `t,v\n${zeros(34)}`,

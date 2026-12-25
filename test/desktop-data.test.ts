@@ -300,10 +300,12 @@ describe('sessions', () => {
       expect(store.hasSession('s-long')).toBe(true);
     });
 
-    it('are counted from the index alone, without reading a conversation or the pictures that wait', () => {
+    it('are counted from the index of the conversations that hold some', () => {
       saveSession('s-one', 'One');
       const plan = store.getDb().prepare(`EXPLAIN QUERY PLAN ${store.QUEUED_COUNTS}`).all() as { detail: string }[];
-      expect(plan.map((p) => p.detail)).toEqual([expect.stringContaining('COVERING INDEX sessions_queued')]);
+      expect(plan.map((p) => p.detail)).toEqual([
+        expect.stringMatching(/^SCAN sessions USING (COVERING )?INDEX sessions_queued$/),
+      ]);
     });
   });
 

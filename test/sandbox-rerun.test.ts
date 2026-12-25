@@ -11,7 +11,8 @@ import { realTempDir, stubHome } from './helpers';
 
 /**
  * The rerun dialog end to end: an auto-mode code session whose run_command is the real tool's definition with a fake
- * run that reports a sandbox block whenever it is sandboxed, so the flow is the same on every platform.
+ * run that reports a sandbox block whenever it is sandboxed. Where there is no sandbox, auto mode asks before an install
+ * for the whole machine runs at all.
  */
 const fake = new FakeOllama();
 
@@ -95,23 +96,26 @@ async function turn(
 const toolResults = (s: Session) => s.conversation.view.messages.filter((m) => m.role === 'tool').map((m) => m.content);
 
 describe('a command the sandbox blocked', () => {
-  it('asks the user to run it again outside the sandbox; yes reruns it and the model gets one result', async () => {
-    const s = await session();
-    const asked = await turn(s, [install], 'yes');
-    expect(asked).toHaveLength(1);
-    expect(asked[0].sandboxBlocked).toEqual({
-      path: '/opt/homebrew/lib/node_modules/node-gyp',
-      prefix: 'npm install -g',
-      network: undefined,
-    });
-    expect(runs).toEqual([
-      { command: 'npm install -g node-gyp 2>&1 | tail -8', sandboxed: true },
-      { command: 'npm install -g node-gyp 2>&1 | tail -8', sandboxed: false },
-    ]);
-    const results = toolResults(s);
-    expect(results).toHaveLength(1);
-    expect(results[0]).toBe("[ran outside the sandbox with the user's approval]\nadded 1 package\n[exit 0]");
-  });
+  it.runIf(canSandbox)(
+    'asks the user to run it again outside the sandbox; yes reruns it and the model gets one result',
+    async () => {
+      const s = await session();
+      const asked = await turn(s, [install], 'yes');
+      expect(asked).toHaveLength(1);
+      expect(asked[0].sandboxBlocked).toEqual({
+        path: '/opt/homebrew/lib/node_modules/node-gyp',
+        prefix: 'npm install -g',
+        network: undefined,
+      });
+      expect(runs).toEqual([
+        { command: 'npm install -g node-gyp 2>&1 | tail -8', sandboxed: true },
+        { command: 'npm install -g node-gyp 2>&1 | tail -8', sandboxed: false },
+      ]);
+      const results = toolResults(s);
+      expect(results).toHaveLength(1);
+      expect(results[0]).toBe("[ran outside the sandbox with the user's approval]\nadded 1 package\n[exit 0]");
+    },
+  );
 
   it('offers no "don\'t ask again" when a PATH folder is inside the project', async () => {
     vi.stubEnv('PATH', `${join(project, 'node_modules', '.bin')}:/usr/bin:/bin`);
@@ -121,7 +125,7 @@ describe('a command the sandbox blocked', () => {
     expect(s.unsandboxed).toEqual([]);
   });
 
-  it('keeps the hint and says the user declined when they say no', async () => {
+  it.runIf(canSandbox)('keeps the hint and says the user declined when they say no', async () => {
     const s = await session();
     await turn(s, [install], { feedback: 'skip it' });
     expect(runs.map((r) => r.sandboxed)).toEqual([true]);
@@ -131,27 +135,30 @@ describe('a command the sandbox blocked', () => {
     expect(result).toContain('The user said: skip it');
   });
 
-  it('"don\'t ask again" runs later commands with that prefix outside the sandbox from the start', async () => {
-    const s = await session();
-    await turn(s, [install], 'always');
-    runs = [];
-    const asked = await turn(
-      s,
-      [
-        call('run_command', { command: 'npm install -g typescript' }),
-        // Another command on the line doesn't match the prefix: sandboxed, and the dialog again.
-        call('run_command', { command: 'npm install -g x && touch y' }),
-      ],
-      'no',
-    );
-    expect(runs).toEqual([
-      { command: 'npm install -g typescript', sandboxed: false },
-      { command: 'npm install -g x && touch y', sandboxed: true },
-    ]);
-    expect(asked).toHaveLength(1);
-  });
+  it.runIf(canSandbox)(
+    '"don\'t ask again" runs later commands with that prefix outside the sandbox from the start',
+    async () => {
+      const s = await session();
+      await turn(s, [install], 'always');
+      runs = [];
+      const asked = await turn(
+        s,
+        [
+          call('run_command', { command: 'npm install -g typescript' }),
+          // Another command on the line doesn't match the prefix: sandboxed, and the dialog again.
+          call('run_command', { command: 'npm install -g x && touch y' }),
+        ],
+        'no',
+      );
+      expect(runs).toEqual([
+        { command: 'npm install -g typescript', sandboxed: false },
+        { command: 'npm install -g x && touch y', sandboxed: true },
+      ]);
+      expect(asked).toHaveLength(1);
+    },
+  );
 
-  it('returns the hint without a dialog in a headless run (fail closed)', async () => {
+  it.runIf(canSandbox)('returns the hint without a dialog in a headless run (fail closed)', async () => {
     const s = await session();
     const asked = await turn(s, [install], 'yes', false);
     expect(asked).toEqual([]);

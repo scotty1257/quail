@@ -341,7 +341,10 @@ describe('the guard of a command', () => {
     expect(killJob(job.id)).toBe(true);
     await new Promise<void>((resolve) =>
       readFile(__filename, () => {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, KILL_GRACE_MS + 1500);
+        const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+        sleep(KILL_GRACE_MS + 1000);
+        // On a busy machine the guard takes longer, and until it is done quail's own SIGKILL is right.
+        for (let i = 0; i < 50 && guardsOf(pgid).length; i++) sleep(100);
         resolve();
       }),
     );

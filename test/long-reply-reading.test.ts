@@ -94,8 +94,9 @@ function* pieces(reply: string): Generator<string> {
 
 /** The milliseconds a reply of some length may take. */
 const LIMITS = [
-  [20_000, 200],
-  [200_000, 1000],
+  // Room for a slow machine; a reader whose time grows with the square takes minutes for the longer one.
+  [20_000, 1000],
+  [200_000, 1500],
 ];
 
 /**

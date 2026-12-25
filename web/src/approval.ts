@@ -216,8 +216,8 @@ export function keepHeldAllowFromMenu(page: Pick<Window, 'addEventListener' | 'r
   const take = (e: KeyboardEvent) => {
     if (e.repeat && isAllowKey(e)) e.preventDefault();
   };
-  page.addEventListener('keydown', take, true);
-  return () => page.removeEventListener('keydown', take, true);
+  page.addEventListener('keydown', take, { capture: true });
+  return () => page.removeEventListener('keydown', take, { capture: true });
 }
 
 /**

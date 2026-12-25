@@ -255,7 +255,8 @@ describe('an install into a system folder asks by the folder, in the sandbox too
     'openssl req -x509 -newkey rsa:2048 -keyout /etc/ssl/private/a.key -out a.crt',
     "echo '@daily x' >> /var/spool/cron/crontabs/me",
   ])('%s', (command) => {
-    expect(asksInSandbox(command)).toMatch(/system path|programs are installed/);
+    // On Linux /etc/ssl/private and /var/spool/cron can't be looked into, which is a reason to ask as well.
+    expect(asksInSandbox(command)).toMatch(/system path|programs are installed|can't tell where \/(etc|var)\//);
   });
 
   it.each([

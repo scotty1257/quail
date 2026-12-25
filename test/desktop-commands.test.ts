@@ -11,7 +11,7 @@ import { stripContext } from '../src/interaction/strip';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { agentsDir, commandsDir, skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
-import { autoModeWarning } from '../src/startup';
+import { autoModeWarning, CONTAINER_AUTO_WARNING } from '../src/startup';
 import { loadSessionById } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
@@ -84,7 +84,11 @@ function controllers<K extends Controller['kind']>(kind: K): Extract<Controller,
 }
 
 const noticeEvents = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event] : []));
-const notices = () => noticeEvents().map((e) => e.text);
+/** What was said, without what every auto conversation starts with where there is no macOS sandbox. */
+const notices = () =>
+  noticeEvents()
+    .map((e) => e.text)
+    .filter((text) => text !== CONTAINER_AUTO_WARNING);
 
 async function waitFor<T>(pick: () => T | undefined | false, what: string): Promise<T> {
   const deadline = Date.now() + TIMEOUT_MS;
@@ -802,7 +806,8 @@ describe('/auto and /plan typed while a decision waits (#414)', () => {
 
   it("gives the terminal's warning where auto mode can't run commands unasked, from the command and the switch", async () => {
     const sessionId = await open(homedir());
-    const warned = () => notices().filter((n) => n === autoModeWarning({ ...SANDBOXED, auto: true })).length;
+    const warning = autoModeWarning({ ...SANDBOXED, auto: true });
+    const warned = () => noticeEvents().filter((e) => e.text === warning).length;
     await call('command.invoke', { sessionId, line: '/auto on' });
     expect(warned()).toBe(1);
     await call('command.invoke', { sessionId, line: '/auto off' });

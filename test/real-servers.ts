@@ -47,7 +47,10 @@ export function refuseRealSockets(): void {
   Socket.prototype.connect = function (this: Socket, ...args: unknown[]) {
     const address = addressOf(args);
     if (!address || !REAL_SERVERS.has(address)) return connect.apply(this, args);
-    return this.destroy(refusal(address));
+    // Later, once whoever connects listens: Node 22's http listens for the error only after connect has returned.
+    const error = refusal(address);
+    process.nextTick(() => this.destroy(error));
+    return this;
   } as typeof Socket.prototype.connect;
 }
 

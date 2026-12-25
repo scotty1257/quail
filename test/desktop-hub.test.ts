@@ -23,6 +23,7 @@ import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { decodePart } from '../src/model3d/wire';
+import { canSandbox } from '../src/sandbox';
 import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
 import { activeRecords, addRecord } from '../src/store/memory';
@@ -260,7 +261,8 @@ describe('the session hub', () => {
     ['that names its output after -o', 'zig cc a.c -o ~/bin/cat', expect.stringContaining('programs are installed')],
     ['that replaces your jobs', 'crontab no-such-file.txt', expect.stringContaining('scheduled jobs')],
   ])('auto mode through the hub asks before a command %s, and not before an ordinary one', async (_, line, reason) => {
-    await autoModeAsks('. ./.env; echo $WORD > b.txt', line, reason);
+    // Without a sandbox to cut the network off, reading .env is a reason to ask by itself.
+    await autoModeAsks(canSandbox ? '. ./.env; echo $WORD > b.txt' : 'echo one > b.txt', line, reason);
   });
 
   it('auto mode through the hub asks before an install for the whole machine when no sandbox stops it', async () => {
