@@ -943,6 +943,16 @@ describe('the menu', () => {
     expect(p.snap().rows.map((r) => r.label)).toEqual(['src/']);
   });
 
+  it('shows a path in the menu on one line, in the order it is written, and puts the path itself in the message', async () => {
+    const p = composer({ answer: () => ({ paths: ['a\u202Egpj\n.exe'] }) });
+    p.c.focused(0);
+    p.c.type('look at @a');
+    await tick();
+    const [row] = p.snap().rows;
+    expect(row.label).toBe('a\\u202egpj\\n.exe');
+    expect(JSON.stringify(row)).toContain('a\u202Egpj');
+  });
+
   it('does not open when the paths come back after the box lost the focus', async () => {
     const engine = later();
     const p = composer({ answer: engine.answer });

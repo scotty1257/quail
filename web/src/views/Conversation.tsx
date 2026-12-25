@@ -683,19 +683,7 @@ function ConversationView({
               />
               {showOutput && (
                 <Card className="command-output" role="region" aria-label="Last tool output">
-                  {state.lastOutput ? (
-                    <>
-                      <Text as="p" type="supporting">
-                        {withoutReversal(state.lastOutput.name)}{' '}
-                        <CallLabel tool={state.lastOutput.name} label={state.lastOutput.label} />
-                      </Text>
-                      <pre className="code">{withoutReversal(state.lastOutput.text) || '(no output)'}</pre>
-                    </>
-                  ) : (
-                    <Text as="p" type="supporting">
-                      No tool has run in this conversation yet.
-                    </Text>
-                  )}
+                  <LastOutput output={state.lastOutput} />
                   <Button variant="ghost" size="sm" label="Close" onClick={() => setOutputAt(undefined)} />
                 </Card>
               )}
@@ -878,6 +866,24 @@ function Followed({
     <div ref={content} className="chat-messages">
       {children}
     </div>
+  );
+}
+
+/** The last tool's output in full, under the call it came from (/output). */
+export function LastOutput({ output }: { output?: { name: string; label: string; text: string } }): ReactNode {
+  if (!output)
+    return (
+      <Text as="p" type="supporting">
+        No tool has run in this conversation yet.
+      </Text>
+    );
+  return (
+    <>
+      <Text as="p" type="supporting">
+        {withoutReversal(output.name)} <CallLabel tool={output.name} label={output.label} />
+      </Text>
+      <pre className="code">{withoutReversal(output.text) || '(no output)'}</pre>
+    </>
   );
 }
 
