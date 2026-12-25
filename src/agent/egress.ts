@@ -460,6 +460,9 @@ export class EgressGuard {
    */
   private owned = new Map<string, WrittenFile>();
 
+  /** Another window's turns brought the taint, and the owner has not chosen a model since (Session.secretHeldBack). */
+  fromElsewhere = false;
+
   /** What tainted the conversation, or undefined. */
   get taint(): string | undefined {
     return this.first;
@@ -570,6 +573,7 @@ export class EgressGuard {
 
   /** A fresh conversation (/clear). */
   reset() {
+    this.fromElsewhere = false;
     this.first = undefined;
     this.judging.clear();
     this.seen = new WeakSet();

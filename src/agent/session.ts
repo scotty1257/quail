@@ -942,6 +942,7 @@ export class Session {
   catchUp(o: { reopened?: boolean } = {}): string | undefined {
     if (this.ephemeral) return;
     const before = this.snapshot();
+    const hadRead = this.policy.egressTaint() !== undefined;
     const saved = this.savedCopy.newer(before, o.reopened ? this.id : undefined);
     if (!saved) return;
     const newer = { ...saved, messages: sessionImages(saved.id, saved.messages) };
@@ -958,6 +959,7 @@ export class Session {
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
     this.noteRead(newer.egress);
+    if (!hadRead && this.egress.taint) this.egress.fromElsewhere = true;
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.takeCount(newer.promptTokens);
     this.savedCopy.read(newer, this.snapshot(), before);
@@ -2005,6 +2007,11 @@ export class Session {
     this.settingsNotice = undefined;
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
+    const held = await this.secretHeldBack(opts.signal);
+    if (held) {
+      yield { type: 'notice', text: held, ends: true };
+      return;
+    }
     const startModel = this.model;
     const { awayFrom } = this;
     this.turn = opts.spoken ? { spoken: true } : {};
@@ -3061,6 +3068,24 @@ export class Session {
     if (!this.policy.egressTaint()) return;
     const listed = listModels(this.config.host).catch(() => undefined);
     await within(this.whereLimitMs, listed, signal);
+  }
+
+  /**
+   * Why nothing goes to this session's model until the owner chooses one with /model or /heavy: another window read a
+   * secret with a model of its own, and this one runs elsewhere. Nobody chose to send the secret there.
+   */
+  async secretHeldBack(signal?: AbortSignal): Promise<string | undefined> {
+    if (!this.egress.fromElsewhere) return;
+    await this.learnWhereModelsRun(signal);
+    const { host } = this.config;
+    const model = routeModel(this.config, this.model);
+    const taint = this.policy.egressTaint();
+    if (!taint || runsHere(host, model)) return;
+    const server = serverOf(host, model);
+    const last = answeredBy(this.conversation.view.messages);
+    // The model there was on the same server, so it has read it all.
+    if (last && server !== undefined && server === serverOf(host, last)) return;
+    return `Nothing was sent: in the other window this conversation ${taint}, and ${model} runs ${placeOf(host, model)}. Choose the model you want with /model, this one or another, and send it again.`;
   }
 
   /**

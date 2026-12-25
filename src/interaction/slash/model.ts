@@ -55,7 +55,8 @@ function switchModel(ctx: CommandContext, model: string): void {
  * the model a profile routes the name to, since that is the one that gets them.
  */
 function sayMoved(host: CommandContext['host'], model: string, { here = '', more = '' }): void {
-  const { config } = host.session();
+  const { config, egress } = host.session();
+  egress.fromElsewhere = false; // the owner chose who gets the conversation, with what another window read in it
   const routed = routeModel(config, model);
   const r = remoteModel(routed);
   if (r && missingKey(r)) {

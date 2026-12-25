@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,9 @@ import { z } from 'zod';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { resumeSession, savedConversation } from '../src/interaction/lifecycle';
+import { cmdCompact } from '../src/interaction/slash/history';
+import type { CommandContext } from '../src/interaction/slash/host';
+import { cmdModel } from '../src/interaction/slash/model';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { defineTool } from '../src/tools/registry';
@@ -82,6 +85,16 @@ async function say(s: Session, text: string, images?: string[], during?: () => u
   }
   return notices;
 }
+
+/** As much of a front end as /model and /compact need. */
+const windowOf = (s: Session) => ({
+  session: () => s,
+  notice: vi.fn(),
+  refresh: () => {},
+  busy: () => false,
+  resetTranscript: async () => {},
+  working: (_: string, work: (signal: AbortSignal) => Promise<void>) => work(new AbortController().signal),
+});
 
 const lastSent = () => JSON.stringify(fake.requests.at(-1)?.messages);
 const picturesUnder = (id: string) =>
@@ -226,5 +239,64 @@ describe('the size a conversation is reopened with', () => {
     });
     expect(midTurn?.lastPromptTokens).toBeGreaterThan(first);
     expect(midTurn && counted(midTurn)).toBe(0);
+  });
+});
+
+describe('a secret that was read in the other window', () => {
+  /** The conversation open twice, where the other window's model just read a .env file. */
+  async function secretRead(): Promise<Session> {
+    const here = open();
+    await type(here, 'Hello.');
+    const other = open(here.id);
+    writeFileSync(join(data, '.env'), 'KEY=abc-secret-1\n');
+    const read = { function: { name: 'read_file', arguments: { path: join(data, '.env') } } };
+    fake.script = [{ tool_calls: [read] }, { content: 'Read.' }];
+    await type(other, 'Read it.');
+    expect(lastSent()).toContain('abc-secret-1');
+    return here;
+  }
+
+  it('does not go to this window’s model in Ollama’s cloud until the owner chooses the model again', async () => {
+    const here = await secretRead();
+    here.model = 'faraway';
+    const { length } = fake.requests;
+    expect(await type(here, 'Thanks.')).toEqual([
+      expect.stringMatching(/^Nothing was sent: in the other window .*\.env.* faraway runs in Ollama's cloud/),
+    ]);
+    expect(here.unsent).toBe(true);
+    expect(fake.requests).toHaveLength(length);
+    expect(await type(here, 'Thanks.')).toHaveLength(1);
+    expect(fake.requests).toHaveLength(length);
+    await cmdModel({ host: windowOf(here), arg: 'faraway' } as unknown as CommandContext);
+    await type(here, 'Thanks.');
+    expect(here.unsent).toBe(false);
+    expect(lastSent()).toContain('abc-secret-1');
+  });
+
+  it('does not go there with /compact either', async () => {
+    const here = await secretRead();
+    here.model = 'faraway';
+    const { length } = fake.requests;
+    const host = windowOf(here);
+    await cmdCompact({ host, arg: '' } as unknown as CommandContext);
+    expect(host.notice).toHaveBeenLastCalledWith(expect.stringMatching(/^Nothing was sent/), 'warn');
+    expect(fake.requests).toHaveLength(length);
+  });
+
+  it('goes to a model of this machine as before', async () => {
+    const here = await secretRead();
+    expect(await type(here, 'Thanks.')).toEqual([]);
+    expect(lastSent()).toContain('abc-secret-1');
+  });
+
+  it('does not go to a heavy or a command’s model elsewhere either', async () => {
+    const here = await secretRead();
+    here.catchUp();
+    await here.learnWhereModelsRun();
+    expect(here.sendsOutTo('faraway')).toEqual({
+      taint: expect.stringContaining('.env'),
+      place: "in Ollama's cloud",
+    });
+    expect(here.sendsOutTo('small')).toBeUndefined();
   });
 });

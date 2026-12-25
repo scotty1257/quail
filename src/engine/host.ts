@@ -1897,7 +1897,7 @@ export class SessionHost {
     );
     // The next queued message runs once this turn has ended. After a stop the terminal goes on with its queue too; a
     // client can show what waits and offer to send it, so here that is left to the owner.
-    if (outcome === 'interrupted') this.holdQueue(live);
+    if (outcome === 'interrupted' || unsent) this.holdQueue(live);
     else this.runQueued(live);
     this.dropUnsaid(live);
   }

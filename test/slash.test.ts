@@ -27,6 +27,8 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     conversation: Conversation.load(),
     history: { noteExport: vi.fn() },
     catchUp: () => undefined,
+    secretHeldBack: async () => undefined,
+    egress: {},
     ...session,
   } as unknown as Session;
   const host: SlashHost = {

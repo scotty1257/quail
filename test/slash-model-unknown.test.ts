@@ -7,7 +7,7 @@ import { MODEL_NAME_CHECK_MS } from '../src/interaction/slash/model';
 /** A host whose model list is `offered`, recording what `/model` says and whether the status line was refreshed. */
 function setup(offered: OfferedModels | Error) {
   const config = structuredClone(DEFAULTS);
-  const s = { config, mode: 'chat', model: config.models.chat };
+  const s = { config, mode: 'chat', model: config.models.chat, egress: {} };
   const said: [string, string | undefined][] = [];
   const refresh = vi.fn();
   const host = {

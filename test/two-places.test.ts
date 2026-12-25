@@ -359,6 +359,31 @@ describe('turns added elsewhere', () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it('with a secret in them wait on a page whose model runs elsewhere, until the owner chooses the model', async () => {
+    fake.cloud = ['faraway'];
+    const id = await chat();
+    const page = client(newHub(undefined, { models: { ...models, embed: '', heavy: 'faraway' } }));
+    await page.result('session.open', { cwd: root, resume: id });
+    await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
+    const there = terminal(id);
+    there.egress.note('read .env');
+    await say(there, 'from the terminal');
+    const { length } = fake.requests;
+
+    await page.turn(id, 'third');
+    // Long enough for a queue that went on by itself.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.requests).toHaveLength(length);
+    expect(page.notices().filter((text) => /^Nothing was sent: .* faraway runs in/.test(text))).toHaveLength(1);
+    expect(page.events('queue.updated').at(-1)).toMatchObject({ items: ['third'] });
+
+    await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
+    const { turnId } = await page.result('queue.send', { sessionId: id, index: 0, text: 'third' });
+    await page.ended(turnId);
+    expect(fake.requests.at(-1)?.model).toBe('faraway');
+    expect(saved(id)).toEqual(['first', 'from the terminal', 'third']);
+  });
+
   it.each([{ action: 'delete', turn: 1 }, { action: 'edit', turn: 1, text: 'new' }, { action: 'retry' }])(
     'are not cut by a change asked of a page that has not shown them ($action)',
     async (ask) => {

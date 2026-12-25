@@ -30,6 +30,8 @@ function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost
     config: structuredClone(DEFAULTS),
     model: 'small',
     catchUp: () => undefined,
+    secretHeldBack: async () => undefined,
+    egress: {},
     rename(this: Session, title: string) {
       this.title = title;
     },
