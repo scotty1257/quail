@@ -785,6 +785,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - The words of an edited message that could not be sent stay above the message box until you use or discard them, also when you leave the conversation or the message has changed on another device.
 - When you switch to a model with a smaller context window, or a turn is handed to one, a message too long for it is shortened to what it has room for instead of being summarized away; switching back gives the larger model the whole message again. The notice about it appears once a turn.
 - A screen reader now says when the change to a message was not sent, and names each kept change by its message.
+- `/rewind` also asks before it takes away the words of an ignored note that quail merged into another file and then emptied or replaced. When a file and a folder of the same name can't both come back, it says so.
 
 ## [0.4.0] - 2026-12-11
 
