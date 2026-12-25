@@ -5,6 +5,7 @@ import type { Message } from 'ollama';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { switchMode } from '../src/interaction/lifecycle';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { setTelemetry } from '../src/telemetry';
@@ -26,8 +27,16 @@ const realCalls = (reply: { command: string } | [string, object][]) =>
     function: { name, arguments: { ...args } },
   }));
 
-/** Runs a turn in code mode for each input, with `script` as the replies; says what was asked and what the model was told. */
-async function turn(script: Written[], set?: (s: Session) => void, answers: ApprovalAnswer[] = [], inputs = ['go']) {
+/** What the owner does: sends a message, or a command that gives the session that goes on. */
+type Input = string | ((s: Session) => Session);
+
+/** Runs a turn in code mode for each message, with `script` as the replies; says what was asked and what the model was told. */
+async function turn(
+  script: Written[],
+  set?: (s: Session) => void,
+  answers: ApprovalAnswer[] = [],
+  inputs: Input[] = ['go'],
+) {
   llama.reset();
   llama.script = script.map((reply) => {
     if (typeof reply === 'string') return { content: reply };
@@ -38,7 +47,7 @@ async function turn(script: Written[], set?: (s: Session) => void, answers: Appr
   const local = { ...DEFAULTS.local, start: false };
   const config: Config = { ...structuredClone(DEFAULTS), local, grounding: 'off', checkpoints: false, models };
   const cwd = mkdtempSync(join(tmpdir(), 'quail-doubt-'));
-  const session = createSession({ config, mode: 'code', cwd, model: 'fake/m' });
+  let session = createSession({ config, mode: 'code', cwd, model: 'fake/m' });
   set?.(session);
   const asked: string[] = [];
   const events: AgentEvent[] = [];
@@ -46,8 +55,11 @@ async function turn(script: Written[], set?: (s: Session) => void, answers: Appr
     asked.push(label);
     return answers.shift() ?? 'yes';
   };
-  for (const input of inputs)
-    for await (const ev of session.run(input, { signal: new AbortController().signal, approve })) events.push(ev);
+  for (const input of inputs) {
+    if (typeof input === 'string')
+      for await (const ev of session.run(input, { signal: new AbortController().signal, approve })) events.push(ev);
+    else session = input(session);
+  }
   const { messages } = session.conversation.view;
   return { asked, cwd, messages, events, requests: llama.requests };
 }
@@ -168,6 +180,21 @@ it('asks in auto mode when a call from the text comes back in the next turn, unt
   const inputs = ['go', 'go on', 'and on'];
   expect((await turn([command(quoted), ...later], inAuto, no, inputs)).asked).toEqual([quoted, quoted]);
   expect((await turn([inDoubt, inDoubt, ...later], inAuto, [], inputs)).asked).toEqual([quoted]);
+});
+
+it('asks in auto mode after a change of mode, which goes on with the conversation (#490)', async () => {
+  const script: Written[] = [command(quoted), [run(quoted)], 'Done.'];
+  const changed: Input = (s) => switchMode(switchMode(s, 'chat'), 'code');
+  expect((await turn(script, inAuto, ['no'], ['go', changed, 'go on'])).asked).toEqual([quoted, quoted]);
+});
+
+it('does not ask in auto mode after /clear, which starts another conversation (#490)', async () => {
+  const cleared: Input = (s) => {
+    s.clear();
+    return s;
+  };
+  const script: Written[] = [command(quoted), [run(quoted)], 'Done.'];
+  expect((await turn(script, inAuto, ['no'], ['go', cleared, 'go on'])).asked).toEqual([quoted]);
 });
 
 it.each<[string, Written[], ApprovalAnswer[]]>([

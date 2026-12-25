@@ -748,6 +748,7 @@ export class Session {
    */
   clear(o: { archiveAs?: string } = {}) {
     this.egress.reset();
+    this.textHeldBack = false;
     // A new conversation: a new lineage, so the next request is not compared with the last one.
     this.conversation = Conversation.load();
     this.perf = new SessionPerf();
