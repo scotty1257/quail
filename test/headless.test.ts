@@ -752,6 +752,30 @@ describe('quail -p --auto after a read outside the project', () => {
   }, 60_000);
 });
 
+describe('quail -p --auto after a command written as text', () => {
+  it('skips it and says how to go on, in later runs of the conversation too', async () => {
+    const { home, cwd } = dirs();
+    const asText =
+      '<tool_call>\n<function=run_command>\n<parameter=command>\necho a > a.txt\n</parameter>\n</function>\n</tool_call>';
+    fake.script = [{ content: asText }, { content: 'stopped' }];
+    const send = async (args: string[]) =>
+      quail(home, cwd, ['-m', 'small', '--auto', 'code', ...args]).catch((e: { code: number; stderr: string }) => e);
+
+    const how = /skipped run_command .*To go on, open the conversation with `quail -c` and allow one such call\./;
+    expect((await send(['-p', 'make a.txt'])) as { stderr: string }).toMatchObject({
+      stderr: expect.stringMatching(how),
+    });
+    fake.script = [
+      { tool_calls: [{ function: { name: 'run_command', arguments: { command: 'echo a > a.txt' } } }] },
+      { content: 'stopped' },
+    ];
+    expect((await send(['-c', '-p', 'go on'])) as { stderr: string }).toMatchObject({
+      stderr: expect.stringMatching(how),
+    });
+    expect(existsSync(join(cwd, 'a.txt'))).toBe(false);
+  }, 60_000);
+});
+
 describe('quail -p --auto with a command the sandbox refuses', () => {
   it.skipIf(!canSandbox)(
     'exits 2 and lists the command as skipped, since nobody can be asked',

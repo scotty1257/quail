@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import { RECOVERED_REASON } from '../agent/approval';
 import type { NoticeTone } from '../agent/events';
 import { type Draft, readyMessage } from '../agent/ready';
 import type { AgentEvent, Session } from '../agent/session';
@@ -14,6 +15,9 @@ import { displayText } from '../util/text';
 import { lookForReader, onClosedPipe } from './closedpipe';
 import { nothingToSend } from './draft';
 import { fail } from './fail';
+
+/** Added when quail asks because of a call written as text: it does so in every later run too, until someone says yes. */
+const ALLOW_ONE = 'To go on, open the conversation with `quail -c` and allow one such call.';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
 export type OutputFormat = 'text' | 'json' | 'stream-json';
@@ -241,7 +245,9 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
           skipped.push(`${ev.name} ${ev.label}`);
           const reason = sandboxBlocked
             ? "the sandbox blocked it, and a headless run can't ask to run it outside the sandbox"
-            : (declinedReason ?? 'headless runs only change files or run commands with --auto');
+            : declinedReason === RECOVERED_REASON
+              ? `${declinedReason}. ${ALLOW_ONE}`
+              : (declinedReason ?? 'headless runs only change files or run commands with --auto');
           if (format === 'text')
             process.stderr.write(`quail: skipped ${displayText(`${ev.name} ${ev.label}`)} — ${reason}\n`);
         }

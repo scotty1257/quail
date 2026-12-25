@@ -719,7 +719,7 @@ export class ToolRunner {
     // Stop while the question waited settles it as 'no'. That is an interrupt, not a skip: telling the model nobody
     // answered would run it on after the user asked to stop. Checked before the answer is read, whatever it is.
     if (opts.signal.aborted) {
-      yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
       return 'stop';
     }
     // Recorded as a call that changed nothing, so a model that keeps asking the same question is stopped as a repeat.
