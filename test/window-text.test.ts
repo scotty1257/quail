@@ -261,6 +261,15 @@ describe('a small and a large model taking turns after a long message', () => {
     },
   );
 
+  it('is summarized from the cache when the owner stays with the small one until its window is full', async () => {
+    const s = open({}, { mode: 'code' });
+    await visit(s, 'large', LONG, { reply: 300 });
+    for (let i = 0; !summaries().length && i < 9; i++) await visit(s, 'small', `more ${i}`, { reply: 3000 });
+    const [asked] = summaries().map(sentIn);
+    expect(asked.at(-1)?.content).toMatch(/^\[compaction\]/); // not the turns as text, cut to half the room
+    expect(small.refused).toBe(0);
+  });
+
   it('keeps the message through visits with tool steps', async () => {
     const s = open({}, { mode: 'code' });
     const o = { reply: 300, reads: 2, size: 300 };

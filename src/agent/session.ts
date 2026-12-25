@@ -933,7 +933,10 @@ export class Session {
    */
   private summarisable(): readonly StoredMessage[] | undefined {
     const { messages } = this.conversation.view;
-    const room = this.numCtx - this.replyRoom(this.numCtx);
+    const kept = this.replyRoom(this.numCtx);
+    // Before a turn's first step, the last reply is what filled the window. In a turn it is tool output, which can go.
+    const starts = latestTurn(messages) === messages.length - 1;
+    const room = this.numCtx - (starts ? Math.min(kept, SUMMARY_ROOM) : kept);
     if (this.promptTokens() <= room) return messages;
     const latest = latestTurn(messages);
     return latest > 0 && this.promptTokens(latest) <= room ? messages.slice(0, latest) : undefined;
@@ -2986,6 +2989,14 @@ const INSTALLED_LIMIT_MS = 5000;
 
 /** The most of a window kept free for the reply (see replyRoom): the decode cap's default before it rose to 32768. */
 const REPLY_ROOM = 8192;
+
+/**
+ * The most of a window kept free when a turn starts with the request for a summary: the 2048 tokens that may take, and
+ * as many for its instruction and an estimate that is off. With a whole reply's room, a conversation that used its
+ * window up to there (keepsTexts) was past it after one more reply. It was then summarized from a text cut to half the
+ * room, which the server had to read anew.
+ */
+const SUMMARY_ROOM = 4096;
 
 /**
  * The share of the usual room that messages get when they are cut again for the same model, so the next cut is further
