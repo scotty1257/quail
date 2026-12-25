@@ -111,6 +111,8 @@ export class FakeOllama {
   capabilities = ['completion', 'tools', 'thinking'];
   /** The models that also see pictures. */
   vision: string[] = [];
+  /** Answer /api/tags once this settles, as a server that is busy does. */
+  listing?: Promise<void>;
   private server?: Server;
   /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
   private lastPrompt = new Map<string, string>();
@@ -122,7 +124,8 @@ export class FakeOllama {
       req.on('end', async () => {
         const j = body ? JSON.parse(body) : {};
         if (req.url === '/idle') return res.end();
-        if (req.url === '/api/tags')
+        if (req.url === '/api/tags') {
+          await this.listing;
           return res.end(
             JSON.stringify({
               models: [
@@ -131,6 +134,7 @@ export class FakeOllama {
               ],
             }),
           );
+        }
         if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
         if (req.url === '/api/embed') return res.writeHead(404).end('{"error":"model not found"}');
         if (req.url === '/api/show')
@@ -244,6 +248,7 @@ export class FakeOllama {
     this.responder = undefined;
     this.thinkInTemplate = false;
     this.ps = [];
+    this.listing = undefined;
     this.psCalls = 0;
     this.capabilities = ['completion', 'tools', 'thinking'];
     this.vision = [];

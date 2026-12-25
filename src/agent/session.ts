@@ -266,6 +266,8 @@ export class Session {
   auto: boolean;
   /** Sampling seed for every request this session makes; unset in normal use (set by `quail eval --runs`). */
   seed?: number;
+  /** How long Ollama may take to say where its models run, in ms (learnWhereModelsRun). */
+  whereLimitMs = 5000;
   /** The first wait before asking a busy or unreachable hosted provider again; each later wait doubles it. */
   hostedRetryMs = 2000;
   /** The model that last replied here since the conversation was opened: it has read the pictures it was sent. */
@@ -1057,10 +1059,10 @@ export class Session {
     interactive?: boolean,
     tell?: (notice: string) => void,
   ): Promise<ToolResult> {
-    await this.learnWhereModelsRun();
+    await this.learnWhereModelsRun(signal);
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
-    if (child.kept) tell?.(child.kept);
+    if (child.kept && !signal.aborted) tell?.(child.kept);
     return runSubagent(child, { name, task, parentModel: this.model, signal, progress, approve, interactive });
   }
 
@@ -2034,9 +2036,10 @@ export class Session {
   sendsOutTo(model: string): { taint: string; place: string } | undefined {
     const { host } = this.config;
     const to = routeModel(this.config, model);
-    if (runsHere(host, to)) return;
+    const own = routeModel(this.config, this.model);
+    if (to === own || runsHere(host, to)) return;
     const server = serverOf(host, to);
-    if (server !== undefined && server === serverOf(host, routeModel(this.config, this.model))) return;
+    if (server !== undefined && server === serverOf(host, own)) return;
     const taint = this.policy.egressTaint();
     return taint ? { taint, place: placeOf(host, to) } : undefined;
   }
@@ -2044,9 +2047,12 @@ export class Session {
   /**
    * Asks Ollama where its models run, once the conversation has read a secret: until it has said so, sendsOutTo takes
    * them to run elsewhere. For a command's model and a subagent's; the heavy one is looked up on its way (escalationTarget).
+   * A stop, or an Ollama that takes too long, ends the wait, and what it hasn't said stays unknown.
    */
-  async learnWhereModelsRun(): Promise<void> {
-    if (this.policy.egressTaint()) await listModels(this.config.host).catch(() => undefined);
+  async learnWhereModelsRun(signal?: AbortSignal): Promise<void> {
+    if (!this.policy.egressTaint()) return;
+    const listed = listModels(this.config.host).catch(() => undefined);
+    await within(this.whereLimitMs, listed, signal);
   }
 
   /**
