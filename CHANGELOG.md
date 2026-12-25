@@ -794,6 +794,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/rewind` also asks before it takes away lines that quail moved out of an ignored note into another file, when most of the note is still there.
 - When you switch back and forth between a large and a small model after a long message, the small one keeps the text it already has for several visits instead of reading everything again each time, and the message is summarized away much later when tools are used.
 - The output of a `!` command is saved as soon as the command ends, so closing quail right after it no longer loses it.
+- On Ollama, a long conversation you reopen no longer loses its beginning without a word when it turns out longer than the context window: quail says so, makes room and tries again.
 
 ## [0.4.0] - 2026-12-11
 

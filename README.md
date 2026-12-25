@@ -971,6 +971,8 @@ apiKey = "..."
 
 quail reads providers when it starts, so restart it after you edit them.
 
+For models in Ollama, use their plain names instead of a provider at Ollama's `/v1` address. quail can't set the context window through that address, and Ollama drops the start of a conversation that is too long there without saying so.
+
 `quail models` shows each provider and whether it's connected.
 
 ## Built for small models
