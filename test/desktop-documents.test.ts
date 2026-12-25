@@ -623,6 +623,36 @@ describe('asSaveRequest', () => {
     expect(lstatSync(file).isSymbolicLink()).toBe(false);
   });
 
+  it('names a file or a folder on one line in every reason, in the order the name is written', () => {
+    // The narrow space macOS puts in a screenshot's name is ordinary, and stays.
+    const [name, shown] = ['9.38\u202Fa\u202Efdp\nb', '9.38\u202Fa\\u202efdp\\nb'];
+    const odd = join(dir, name);
+    mkdirSync(odd);
+    const file = join(odd, `${name}.md`);
+    const reasons: string[] = [];
+    const say = (answer: { ok: boolean; error?: string }) => reasons.push(answer.error ?? 'none');
+    say(readDocument(odd));
+    say(readDocument(file));
+    writeFileSync(file, Buffer.from([0xff, 0xfe, 0x41]));
+    say(readDocument(file));
+    writeFileSync(file, 'x'.repeat(MAX_DOCUMENT_BYTES + 1));
+    say(readDocument(file));
+    say(saveDocument(odd, 'new', undefined));
+    writeFileSync(file, 'old');
+    say(saveDocument(file, 'new', 1));
+    chmodSync(file, 0o444);
+    say(saveDocument(file, 'new', undefined));
+    const loop = join(odd, 'loop.md');
+    symlinkSync('loop.md', loop);
+    say(saveDocument(loop, 'new', undefined));
+    say(saveDocument(join(odd, 'gone', 'plan.md'), 'new', undefined));
+    expect(reasons).toHaveLength(9);
+    for (const reason of reasons) {
+      expect(reason).toContain(shown);
+      expect(reason).not.toMatch(/[\n\u202E]/);
+    }
+  });
+
   it('says why when the folder a link names is gone, and keeps the link', () => {
     const link = join(dir, 'link.md');
     mkdirSync(join(dir, 'gone'));

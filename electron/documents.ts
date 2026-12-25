@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { nameInOneLine } from '../src/util/text';
 import type { DocumentRead, DocumentSaved } from '../web/src/desktop';
 import { routePath } from '../web/src/router';
 import { fileText, pageText } from './textform';
@@ -176,21 +177,24 @@ function realPath(path: string): string | undefined {
 export function readDocument(path: string): DocumentRead {
   try {
     const stat = statSync(path);
-    if (!stat.isFile()) return { ok: false, error: `${path} is not a file.` };
+    if (!stat.isFile()) return { ok: false, error: `${nameInOneLine(path)} is not a file.` };
     if (stat.size > MAX_DOCUMENT_BYTES)
-      return { ok: false, error: `${basename(path)} is too big to open (over ${MAX_DOCUMENT_BYTES >> 20} MB).` };
+      return {
+        ok: false,
+        error: `${nameInOneLine(basename(path))} is too big to open (over ${MAX_DOCUMENT_BYTES >> 20} MB).`,
+      };
     try {
       return { ok: true, text: pageText(utf8Text(path)), mtimeMs: stat.mtimeMs };
     } catch (e) {
       if (e instanceof TypeError)
         return {
           ok: false,
-          error: `${basename(path)} is not UTF-8 text, and saving it here would damage its accented characters. Open it in another editor, or convert it to UTF-8 first.`,
+          error: `${nameInOneLine(basename(path))} is not UTF-8 text, and saving it here would damage its accented characters. Open it in another editor, or convert it to UTF-8 first.`,
         };
       throw e;
     }
   } catch (e) {
-    return { ok: false, error: `Quail could not read ${path}: ${reason(e)}` };
+    return { ok: false, error: `Quail could not read ${nameInOneLine(path)}: ${reason(e)}` };
   }
 }
 
@@ -266,7 +270,7 @@ export function saveDocument(
   const changed = (now: number, file?: string): DocumentSaved => ({
     ok: false,
     ask: { kind: 'changed', mtimeMs: now, ...(file === undefined ? {} : { file }) },
-    error: `${basename(path)} changed on disk since you opened it.`,
+    error: `${nameInOneLine(basename(path))} changed on disk since you opened it.`,
   });
   let target = path;
   let mode = before?.mode;
@@ -278,7 +282,7 @@ export function saveDocument(
     target = realpathSync(path);
     const stat = statSync(target);
     // Reading or copying a named pipe waits for a writer, which here would freeze the app.
-    if (!stat.isFile()) return { ok: false, error: `${path} is not a file.` };
+    if (!stat.isFile()) return { ok: false, error: `${nameInOneLine(path)} is not a file.` };
     const other = before && target !== before.file ? target : undefined;
     if (other !== overFile || (mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)) return changed(stat.mtimeMs, other);
     if (other) {
@@ -289,13 +293,13 @@ export function saveDocument(
       if (guard === 'locked')
         return {
           ok: false,
-          error: `${basename(path)} is locked. In Finder, choose File ▸ Get Info and turn off Locked, then save again.`,
+          error: `${nameInOneLine(basename(path))} is locked. In Finder, choose File ▸ Get Info and turn off Locked, then save again.`,
         };
       if (guard === 'readOnly' && !overReadOnly)
         return {
           ok: false,
           ask: { kind: 'readOnly', mtimeMs: stat.mtimeMs },
-          error: `${basename(path)} is read-only.`,
+          error: `${nameInOneLine(basename(path))} is read-only.`,
         };
       mode = stat.mode & 0o7777;
       // A file too big to open is not copied: it is written afresh, without its attributes.
@@ -306,7 +310,10 @@ export function saveDocument(
     }
   } catch (e) {
     if (errorCode(e) === 'ELOOP')
-      return { ok: false, error: `Quail could not save ${path}: it is a link that leads back to itself.` };
+      return {
+        ok: false,
+        error: `Quail could not save ${nameInOneLine(path)}: it is a link that leads back to itself.`,
+      };
     // A file deleted since it was read is written afresh, and one that isn't UTF-8 any more has no form to keep.
     if (errorCode(e) === 'ENOENT') {
       gone = true;
@@ -332,7 +339,10 @@ export function saveDocument(
     return { ok: true, mtimeMs: statSync(target).mtimeMs };
   } catch (e) {
     const forbiddenBy = discard(temp);
-    return { ok: false, error: `Quail could not save ${path}: ${saveFailure(e, target, written, forbiddenBy)}` };
+    return {
+      ok: false,
+      error: `Quail could not save ${nameInOneLine(path)}: ${saveFailure(e, target, written, forbiddenBy)}`,
+    };
   }
 }
 
@@ -349,7 +359,7 @@ function writeBack(
 ): DocumentSaved {
   const failed = (e: unknown): DocumentSaved => ({
     ok: false,
-    error: `Quail could not save ${path}: ${saveFailure(e, target, false)}`,
+    error: `Quail could not save ${nameInOneLine(path)}: ${saveFailure(e, target, false)}`,
   });
   let file: number;
   try {
@@ -383,7 +393,7 @@ const folderOf = (path: string): string => realpathSync(dirname(path));
  */
 const folderMoved = (path: string): DocumentSaved => ({
   ok: false,
-  error: `Quail could not save ${path}: its folder leads to another place than when you opened it. Copy your text, or put the folder back and save again.`,
+  error: `Quail could not save ${nameInOneLine(path)}: its folder leads to another place than when you opened it. Copy your text, or put the folder back and save again.`,
 });
 
 /**
@@ -429,10 +439,10 @@ function discard(temp: string): 'file' | 'folder' | undefined {
  */
 function saveFailure(e: unknown, target: string, written: boolean, forbiddenBy?: 'file' | 'folder'): string {
   const code = errorCode(e);
-  if (code === 'ENOENT') return `the folder ${dirname(target)} does not exist.`;
+  if (code === 'ENOENT') return `the folder ${nameInOneLine(dirname(target))} does not exist.`;
   if (written && code === 'EACCES')
     return forbiddenBy === 'folder'
-      ? `an access list on its folder forbids replacing it. Run chmod -N "${dirname(target)}" in a terminal to remove that list, then save again.`
+      ? `an access list on its folder forbids replacing it. Run chmod -N "${nameInOneLine(dirname(target))}" in a terminal to remove that list, then save again.`
       : 'an access list forbids replacing it. Run chmod -N on it in a terminal to remove its list, then save again.';
   return reason(e);
 }
@@ -494,5 +504,5 @@ function reason(e: unknown): string {
   const code = errorCode(e);
   if (code === 'ENOENT') return 'it does not exist.';
   if (code === 'EACCES' || code === 'EPERM') return 'permission denied.';
-  return e instanceof Error ? e.message : String(e);
+  return nameInOneLine(e instanceof Error ? e.message : String(e));
 }
