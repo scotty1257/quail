@@ -60,6 +60,11 @@ describe('startupNotices', () => {
     ]);
   });
 
+  it('names a worktree on one line, in the order its branch and its path are written', () => {
+    const s = session({ worktree: { branch: 'a\u202Eb', path: '/tmp/❤️\u202E\n✓ c' } });
+    expect(startupNotices(s, { mcp: [] })).toEqual([['Working in worktree a\\u202eb (/tmp/❤️\\u202e\\n✓ c)', 'info']]);
+  });
+
   it('leaves out the setup warnings in one-shot ask mode', () => {
     const s = session({
       settings: { untrusted: 'untrusted' },

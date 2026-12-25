@@ -17,7 +17,7 @@ import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import type { Risk, ToolResult } from '../tools/registry';
 import { tildify } from '../util/format';
-import { displayText } from '../util/text';
+import { displayText, nameInOneLine } from '../util/text';
 import type { Tone } from './components';
 import { truncateEnd } from './graphemes';
 import { detab, renderMarkdown } from './markdown';
@@ -164,7 +164,11 @@ export function startupNotices(
       `config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`,
       'warn',
     ]);
-  if (s.worktree) out.push([`Working in worktree ${s.worktree.branch} (${tildify(s.worktree.path)})`, 'info']);
+  if (s.worktree)
+    out.push([
+      `Working in worktree ${nameInOneLine(s.worktree.branch)} (${nameInOneLine(tildify(s.worktree.path))})`,
+      'info',
+    ]);
   return out;
 }
 
