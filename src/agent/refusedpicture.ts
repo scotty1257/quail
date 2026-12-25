@@ -179,9 +179,12 @@ function refusedSays(fault: PictureFault, count: number, inLast: boolean): strin
   return `${kept} To send ${them} again, ${inLast ? 'use /retry' : `attach ${them} to a new message`}.`;
 }
 
+/** A server's message with a full stop where it has none, so that a sentence can follow it. */
+export const asSentence = (text: string) => text.trimEnd().replace(/(?<![.!?])$/, '.');
+
 /** The server's error with what became of the pictures after it. */
 export function withPictureNews(e: BackendError, says: string): BackendError {
-  return new BackendError(`${e.message.trimEnd().replace(/(?<![.!?])$/, '.')} ${says}`, e.kind, e.status);
+  return new BackendError(`${asSentence(e.message)} ${says}`, e.kind, e.status);
 }
 
 /**

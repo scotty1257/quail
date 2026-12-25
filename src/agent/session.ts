@@ -106,6 +106,7 @@ import { announcesNextStep, browserTools, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
+  asSentence,
   leaveOutAfterRefusal,
   leaveOutUnseen,
   pictureFault,
@@ -1289,7 +1290,7 @@ export class Session {
       }
       yield this.stopped('step-limit', this.stepLimitNotice(opts));
     } catch (e) {
-      throw this.afterRefusal(e);
+      throw this.namesCommandFile(this.afterRefusal(e));
     } finally {
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.add(...danglingResults(this.conversation.view.messages));
@@ -1611,7 +1612,24 @@ export class Session {
   /** The notice that ends a turn the model didn't finish, and the record of which guard ended it. */
   private stopped(by: TurnGuard, text: string): AgentEvent {
     this.stoppedBy = by;
-    return { type: 'notice', text, ends: true };
+    return { type: 'notice', text: this.modelAdvice(text), ends: true };
+  }
+
+  /**
+   * `text` with where the model is set, when it advises /model (or is `about` the model) in a turn on the one a custom
+   * command's file names: that command's next run would take the file's again, whatever /model says.
+   */
+  private modelAdvice(text: string, about = /(^|[\s(])\/model\b/.test(text)): string {
+    const named = this.pins?.model;
+    if (!about || !named || this.model !== routeModel(this.config, named)) return text;
+    return `${asSentence(text)} This command's file names the model, so change its \`model:\` line instead.`;
+  }
+
+  /** The error that ends a turn, with modelAdvice where it is about the model. */
+  private namesCommandFile(e: unknown): unknown {
+    if (!(e instanceof BackendError)) return e;
+    const says = this.modelAdvice(e.message, e.kind === 'model_not_found' || undefined);
+    return says === e.message ? e : new BackendError(says, e.kind, e.status);
   }
 
   /** A runaway request was cancelled: retry it once without thinking (on Ollama the only hard limit on reasoning). */

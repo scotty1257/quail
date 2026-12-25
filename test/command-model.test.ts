@@ -238,3 +238,24 @@ describe('a command that names a hosted model once the conversation has read a s
     expect(ollama.requests.map((r) => r.model)).toEqual(['big']);
   });
 });
+
+describe('advice about the model in a command’s turn (#500)', () => {
+  const FILE = "This command's file names the model, so change its `model:` line instead.";
+
+  it('points at the command’s file, where /model would change nothing', async () => {
+    const s = session();
+    ollama.responder = () => ({ error: { status: 404, message: "model 'gone' not found" } });
+    await expect(turn(s, 'Plan it', { model: 'gone' })).rejects.toThrow(FILE);
+    ollama.responder = () => ({ content: '' });
+    expect(notices(await turn(s, 'Plan it', { model: 'big' })).map((n) => n.text)).toContainEqual(
+      expect.stringMatching(/\/model\..*file names the model, so change its `model:` line instead\.$/),
+    );
+  });
+
+  it('stays as it is on the conversation’s own model', async () => {
+    const s = session();
+    ollama.responder = () => ({ content: '' });
+    for (const pins of [{}, { think: true }])
+      expect(JSON.stringify(notices(await turn(s, 'Plan it', pins)))).not.toContain('file names the model');
+  });
+});
