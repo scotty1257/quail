@@ -839,7 +839,7 @@ function unseenCodeDanger(cmd: string, line: ShellLine, { cwd, root, sandboxed }
   return (
     firstReason(runs.commands, ({ argv }) => changesJobs(argv)) ??
     (cwd !== undefined && root !== undefined ? installedWriteReason(runs, cwd, root) : undefined) ??
-    (sandboxed ? undefined : wideInstallReason(runs))
+    (sandboxed ? undefined : wideInstallReason(runs, cwd))
   );
 }
 
@@ -852,9 +852,15 @@ function firstReason<T>(items: T[], reasonFor: (item: T) => string | undefined):
 }
 
 /** Why a line installs or removes programs outside the project, wherever they go, or undefined. */
-function wideInstallReason(line: ShellLine): string | undefined {
+function wideInstallReason(line: ShellLine, cwd = '.'): string | undefined {
+  const fillIn = fillsIn(line, cwd, process.env);
+  // `make install DESTDIR=$X` with nothing in X names no folder, and installs for the machine.
+  const isNamed = (folder: string) => !!fillIn(folder)?.every((filled) => filled !== '');
   return firstReason(invocations(line.commands), (forms) => {
-    const installs = forms.find((argv) => installFolders(argv, forms[0])?.length === 0);
+    const installs = forms.find((argv) => {
+      const folders = installFolders(argv, forms[0]);
+      return folders && !(folders.length && folders.every(isNamed));
+    });
     return installs && `uses ${installs[0]} to install or remove programs for the whole machine, not only this project`;
   });
 }
@@ -1428,9 +1434,12 @@ function editedByYq(args: string[]): string[] {
   return files.length ? files : operands.slice(-1); // `yq -i --from-file EXPRESSIONS FILE`
 }
 
+/** The folder git makes for a URL when it is given none: `x` for `https://host/x.git`. */
+const repositoryName = (url: string) => url.replace(/\/+$|\.git\/*$/, '').replace(/^.*[/:]/, '');
+
 /**
- * `git clone URL DIR`, `git init DIR` and `git worktree add DIR` make a folder. Without DIR a clone takes its name from
- * the URL, and init makes `.git`.
+ * `git clone URL DIR`, `git submodule add URL DIR`, `git init DIR` and `git worktree add DIR` make a folder. Without DIR
+ * the first two take its name from the URL, and init makes `.git`.
  */
 function writtenByGit(args: string[]): string[] {
   const { subcommand, args: words } = gitSubcommand(['git', ...args]) ?? { subcommand: '', args: [] };
@@ -1439,11 +1448,18 @@ function writtenByGit(args: string[]): string[] {
       words,
       /^(?:-[bocuj]|--(?:branch|origin|config|upload-pack|jobs|depth|reference|filter))$/,
     );
-    const name = url?.replace(/\/+$|\.git\/*$/, '').replace(/^.*[/:]/, '');
-    return name === undefined ? [] : [folder ?? name];
+    return url === undefined ? [] : [folder ?? repositoryName(url)];
   }
   if (subcommand === 'init') return [positionals(words, /^(?:-b|--initial-branch)$/)[0] ?? '.git'];
-  if (subcommand === 'worktree' && words[0] === 'add') return positionals(words.slice(1), /^-[bB]$/).slice(0, 1);
+  if (subcommand === 'worktree') {
+    const [does, ...folders] = positionals(words, /^(?:-[bB]|--reason)$/);
+    if (does === 'add') return folders.slice(0, 1);
+    return /^(?:move|remove)$/.test(does ?? '') ? folders : []; // what it moves is gone from there
+  }
+  if (subcommand === 'submodule') {
+    const [does, url, folder] = positionals(words, /^(?:-b|--(?:branch|name|reference|depth|ref-format))$/);
+    return does === 'add' && url !== undefined ? [folder ?? repositoryName(url)] : [];
+  }
   // `git diff --output=FILE` and its kind have no `-o` for it, and `git commit -o` is another option.
   return valuesOf(words, ['archive', 'format-patch'].includes(subcommand) ? OUTPUT : /^--out[a-z]*(?:=|$)(.*)$/);
 }
@@ -1504,8 +1520,14 @@ const WRITERS = new Map<string, Writes>([
   ['yq', (args) => (args.some((a) => /^(?:-[^-opIs]*i|--in-?place)/.test(a)) ? editedByYq(args) : [])],
   ['truncate', operandsOf],
   ['patch', (args) => [...operandsOf(args), ...valuesOf(args, /^(?:-d|--dir[a-z]*=?)(.*)$/)]],
-  // -D saves the headers, -c the cookies.
-  ['curl', (args) => valuesOf(args, /^(?:-[^-AbcCdDeEFhHKmoPQrtTuUwxXyYz]*[oDc]|--(?:o|du|cookie-j)[a-z-]*=?)(.*)$/)],
+  [
+    'curl',
+    (args) => [
+      // -D saves the headers, -c the cookies.
+      ...valuesOf(args, /^(?:-[^-AbcCdDeEFhHKmoPQrtTuUwxXyYz]*[oDc]|--(?:o|du|cookie-j|std|etag-s)[a-z-]*=?)(.*)$/),
+      ...valuesOf(args, /^--trace(?:-ascii)?(?:=|$)(.*)$/), // `--trace-time` takes no file
+    ],
+  ],
   ['wget', (args) => valuesOf(args, /^(?:-[^-aABDeiIloOPQRtTUwX]*[aoOP]|--(?:o|di|a[a-z]*-)[a-z-]*=?)(.*)$/)],
   ['sort', (args) => valuesOf(args, /^(?:-[^-kStTo]*o|--o[a-z-]*=?)(.*)$/)],
   ['unzip', (args) => valuesOf(args, /^-d(.*)$/)],
@@ -1570,13 +1592,31 @@ const UNTOLD = '$';
 
 /** The folder a command is told to run in: `env -C DIR cp x y`, `git -C DIR clone URL`, `go build -C DIR -o FILE`. */
 function runsIn(forms: string[][]): string | undefined {
+  const folders = new Set<string>();
   for (const argv of forms) {
     const [program, ...args] = argv;
     // go takes its `-C` right after the subcommand.
     const own = { env: wrappedCommand(argv)?.own ?? args, git: gitSubcommand(argv)?.globals, go: args.slice(1, 3) };
-    const folders = valuesOf(own[program as keyof typeof own] ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
-    if (folders.length) return folders.length === 1 ? folders[0] : UNTOLD; // git's second starts from its first
+    const named = valuesOf(own[program as keyof typeof own] ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
+    for (const folder of named) folders.add(folder);
   }
+  return folders.size > 1 ? UNTOLD : [...folders][0]; // the second starts from the first
+}
+
+/** Whether a word is a path of its own, wherever it is read from. */
+const isWhole = (word: string) => /^[/~]/.test(word);
+
+/** The folder each command is told to run in, by its invocation: its own, or that of the command whose words hold it. */
+function foldersRunIn(commands: Command[]): Map<number, string | undefined> {
+  const folders = new Map<number, string | undefined>();
+  const holders = new Map(commands.map(({ invocation, heldBy }) => [invocation, heldBy]));
+  // In the line's order, so a command comes before those in its words.
+  for (const [invocation, forms] of formsByInvocation(commands)) {
+    const own = runsIn(forms);
+    const outer = folders.get(holders.get(invocation) ?? -1);
+    folders.set(invocation, own !== undefined && outer !== undefined && !isWhole(own) ? UNTOLD : (own ?? outer));
+  }
+  return folders;
 }
 
 /** Stands for the words xargs adds to its command: any path the rest of the line names. No line can hold a NUL. */
@@ -1611,17 +1651,23 @@ function fedForms(forms: string[][]): string[][] {
 
 /** Every file or folder a line touches that quail can tell: what it redirects to, and what its commands write. */
 function touchedWords(line: ShellLine): Touched[] {
-  const commands = invocations(line.commands);
-  const written = line.redirects.filter(writesTo).map(({ target }): Touched => ({ word: target, does: 'writes' }));
-  const touched = commands.flatMap((forms) => {
-    const folder = runsIn(forms);
-    return fedForms(forms).flatMap((argv) => {
+  const commands = [...formsByInvocation(line.commands)];
+  const folders = foldersRunIn(line.commands);
+  const from = (t: Touched, invocation = -1): Touched => {
+    const folder = folders.get(invocation);
+    return folder === undefined ? t : { ...t, folder };
+  };
+  const written = line.redirects
+    .filter(writesTo)
+    .map(({ target, heldBy }) => from({ word: target, does: 'writes' }, heldBy));
+  const touched = commands.flatMap(([invocation, forms]) =>
+    fedForms(forms).flatMap((argv) => {
       const installed = (installFolders(argv, forms[0]) ?? []).map((word) => ({ word, does: 'writes' }));
-      return [...touchedBy(argv), ...installed].map((t) => (folder === undefined ? t : { ...t, folder }));
-    });
-  });
+      return [...touchedBy(argv), ...installed].map((t) => from(t, invocation));
+    }),
+  );
   // The command xargs runs can be a script of its own, so its stand-ins are looked for in every command.
-  const fed = [...new Set(commands.flatMap(standIns))];
+  const fed = [...new Set(commands.flatMap(([, forms]) => standIns(forms)))];
   return [...written, ...touched].map((t) => ({
     ...t,
     word: fed.reduce((w, name) => w.replaceAll(name, FED), t.word),
@@ -1643,7 +1689,6 @@ function leadsOf({ word, folder }: Touched, cwd: string, fillIn: FillIn): Lead[]
   if (word.startsWith(FED)) return;
   const words = fillIn(word);
   const starts = folder === undefined ? [cwd] : foldersNamed(folder, cwd, fillIn);
-  const isWhole = (filled: string) => /^[/~]/.test(filled);
   // `$PWD/$x`: an `x` quail can't tell may hold a `..`, so this could be any path on the line.
   if (startsUnwritten(word) && words?.some((filled) => /.[$`]/s.test(filled))) return;
   // find's `{}` is any file it finds.
@@ -1753,11 +1798,13 @@ const PRINTS_NO_MATCH = /^(?:-[A-Za-z]*[lv]|--(?:files-with|inv)[a-z-]*$)/;
  */
 function anyPath(line: ShellLine, cwd: string, fed: boolean, fillIn: FillIn): Lead[] {
   const xargs = new Set(line.commands.filter(({ argv }) => argv[0] === 'xargs').map(({ invocation }) => invocation));
+  // The words of `a=(/etc/hosts b)` are read as a command, whose first word is no program.
+  const holdsList = line.texts[0].includes('=(');
   const words = line.commands
     .filter(({ invocation }) => !fed || !xargs.has(invocation))
-    .flatMap(({ argv }) => {
+    .flatMap(({ argv, nested }) => {
       const patterns = argv[0] === 'find' || argv.some((a) => PRINTS_NO_MATCH.test(a)) ? patternWords(argv) : undefined;
-      return argv.filter((w, i) => (i > 0 || SETS.test(w)) && !patterns?.has(i));
+      return argv.filter((w, i) => (i > 0 || SETS.test(w) || (nested && holdsList)) && !patterns?.has(i));
     });
   const filled = new Set(words.flatMap((w) => fillIn(w) ?? [w]));
   return [...filled].flatMap((w) => wordPaths(w, cwd).map((path) => ({ ...path, from: cwd })));
@@ -2790,8 +2837,15 @@ export function commandRunsCode(cmd: string): string | undefined {
 }
 
 /** The forms of each invocation, outermost first (`sudo rm x`, then `rm x`). */
-function invocations(commands: Command[]): string[][][] {
+const invocations = (commands: Command[]): string[][][] => [...formsByInvocation(commands).values()];
+
+/** The same, by the invocation's number. */
+function formsByInvocation(commands: Command[]): Map<number, string[][]> {
   const groups = new Map<number, string[][]>();
-  for (const { invocation, argv } of commands) groups.set(invocation, [...(groups.get(invocation) ?? []), argv]);
-  return [...groups.values()];
+  for (const { invocation, argv } of commands) {
+    const forms = groups.get(invocation);
+    if (forms) forms.push(argv);
+    else groups.set(invocation, [argv]);
+  }
+  return groups;
 }

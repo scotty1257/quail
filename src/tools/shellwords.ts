@@ -34,6 +34,8 @@ export interface Command extends Statement {
   repeats?: boolean;
   /** It is in a group (`{ … }`, `( … )`) or in a nested script, so it can be part of a function's body. */
   nested?: boolean;
+  /** The invocation whose words hold it: `sh -c 'touch x'` for the `touch`. It starts in the folder that one runs in. */
+  heldBy?: number;
 }
 
 /** A function a line defines: `cat() { … }`, `function cat { … }`. It takes its name from any program. */
@@ -56,6 +58,8 @@ export interface Redirect {
   unresolved: boolean;
   /** The file descriptor before the operator, in `2>err` or `2>&1`. Absent for the default (stdout). */
   fd?: string;
+  /** The invocation whose words hold it (see Command.heldBy). */
+  heldBy?: number;
 }
 
 export interface ShellLine {
@@ -122,6 +126,8 @@ export function parseShellLine(line: string): ShellLine {
   if (!aware.found.diverged) return shellLine(line, literal);
   const { commands, redirects, invocations } = literal.found;
   const seen = new Set(redirects.map((r) => JSON.stringify(r)));
+  const later = <T extends { heldBy?: number }>(item: T): T =>
+    item.heldBy === undefined ? item : { ...item, heldBy: item.heldBy + invocations };
   const both = shellLine(line, {
     ...literal,
     opaque: literal.opaque || aware.opaque,
@@ -129,8 +135,11 @@ export function parseShellLine(line: string): ShellLine {
     tooDeep: literal.tooDeep || aware.tooDeep,
     found: {
       ...literal.found,
-      commands: [...commands, ...aware.found.commands.map((c) => ({ ...c, invocation: c.invocation + invocations }))],
-      redirects: [...redirects, ...aware.found.redirects.filter((r) => !seen.has(JSON.stringify(r)))],
+      commands: [
+        ...commands,
+        ...aware.found.commands.map((c) => later({ ...c, invocation: c.invocation + invocations })),
+      ],
+      redirects: [...redirects, ...aware.found.redirects.filter((r) => !seen.has(JSON.stringify(r))).map(later)],
       feedsInput: literal.found.feedsInput || aware.found.feedsInput,
       globRunsCode: literal.found.globRunsCode || aware.found.globRunsCode,
       functions: [...literal.found.functions, ...aware.found.functions.map((f) => functionLater(f, invocations))],
@@ -185,6 +194,7 @@ function readLine(line: string, literal: boolean): Reading {
     commands: [],
     redirects: [],
     invocations: 0,
+    heldBy: undefined,
     feedsInput: false,
     globRunsCode: false,
     functions: [],
@@ -227,6 +237,8 @@ interface Found {
   commands: Command[];
   redirects: Redirect[];
   invocations: number;
+  /** The invocation whose words are being read as a script, if any (see Command.heldBy). */
+  heldBy: number | undefined;
   feedsInput: boolean;
   globRunsCode: boolean;
   functions: FunctionDefinition[];
@@ -412,6 +424,8 @@ class Reader {
   private parens = 0;
   /** How many `{ … }` groups are open. */
   private braces = 0;
+  /** For each `case` that is open, how many `(` were when it started. */
+  private cases: number[] = [];
   /** The functions whose body starts at the bracket at `at`, until it ends. */
   private body: { functions: FunctionDefinition[]; at: number } | undefined;
   /** The word before was `case`. */
@@ -473,11 +487,12 @@ class Reader {
         if (c === '(' && this.opensFunction()) this.defineFunctions(EMPTY_PARENS.lastIndex);
         if (c === '(' && this.redirectTarget !== undefined) this.found.overlaps = true; // `<(…)` runs beside its command
         this.endStatement();
-        if (c === '(' && s[this.i - 1] === '(') this.arithmetic ??= this.parens - 1;
-        this.meetGroup(c, this.parens, this.i);
+        this.i++;
+        if (c === ')' && this.cases.at(-1) === this.parens) continue; // `a)` ends a pattern, and no group
+        if (c === '(' && s[this.i - 2] === '(') this.arithmetic ??= this.parens - 1;
+        this.meetGroup(c, this.parens, this.i - 1);
         this.parens = Math.max(0, this.parens + (c === '(' ? 1 : -1));
         if (this.arithmetic !== undefined && this.parens <= this.arithmetic) this.arithmetic = undefined;
-        this.i++;
         continue;
       }
       const redirection = operatorAt(s, this.i, REDIRECTIONS);
@@ -672,7 +687,9 @@ class Reader {
       this.redirectTarget = undefined;
       if (HERE_DOCS.has(operator)) this.openHereDoc(operator, w);
       else {
-        this.found.redirects.push({ operator, target: w.text, unresolved: w.expands, fd: this.fd });
+        const { heldBy } = this.found;
+        const redirect = { operator, target: w.text, unresolved: w.expands, fd: this.fd };
+        this.found.redirects.push(heldBy === undefined ? redirect : { ...redirect, heldBy });
         if (operator.includes('>') && !operator.endsWith('|') && this.src[w.start] === '!')
           this.forcedWrites.push(w.start);
         // Only `2>&1` and a plain `>/dev/null` leave the line readable to the safe check; anything else may write.
@@ -708,7 +725,11 @@ class Reader {
       if (w.text === 'function') this.namesFunction = true;
       if (LOOPS.has(w.text)) this.found.looped = true;
       this.startsCase = w.text === 'case';
-      if (this.startsCase) this.strayBrackets = true;
+      if (this.startsCase) {
+        this.strayBrackets = true;
+        this.cases.push(this.parens);
+      }
+      if (w.text === 'esac') this.cases.pop();
       this.setsVariable = SETS_VARIABLE.has(w.text);
       return;
     }
@@ -1024,6 +1045,7 @@ function readScript(code: string, depth: number, found: Found) {
 function collect(statement: Statement, depth: number, found: Found, nested = depth > 0) {
   if (depth > MAX_DEPTH) throw new TooDeep();
   const invocation = found.invocations++;
+  const { heldBy } = found;
   if (found.backgrounded) found.overlaps = true;
   const expanded = expandWords(statement.argv);
   const unresolved = statement.unresolved || expanded === undefined;
@@ -1040,10 +1062,13 @@ function collect(statement: Statement, depth: number, found: Found, nested = dep
         ...(unresolved && { unresolved: true }),
         ...(found.looped && { repeats: true }),
         ...(nested && { nested: true }),
+        ...(heldBy !== undefined && { heldBy }),
       });
+      found.heldBy = invocation;
       for (const code of [...embeddedScripts(argv, list), ...variableScripts(argv)]) readScript(code, depth + 1, found);
       for (const inner of findExecCommands(argv))
         collect({ argv: inner, raw: statement.raw, unresolved }, depth + 1, found);
+      found.heldBy = heldBy;
     }
 }
 

@@ -37,6 +37,8 @@ describe('a function that never calls itself runs', () => {
     'main() { case $MODE in build) build;; *) ls;; esac; }; build() { npm run build; }; main',
     'main() { case "$1" in build) npm run build;; *) ls;; esac; }; main build',
     'case x in x) ls;; esac; cleanup() { ls; }; trap cleanup EXIT',
+    'f() ( case $X in a) ls;; esac ); f',
+    'f() ( case $X in (a) ls;; b) ls;; esac; ls ); f',
     'time { ls; }; f() { ls; }; { f; }',
   ])('%j', (command) => {
     expect(asks(command)).toBeUndefined();
@@ -65,6 +67,10 @@ describe('one that may call itself asks', () => {
     'f()\n{\n  ls\n  f\n}\nf',
     'f() { echo } ; { f | f & } ; }; f', // to bash the body goes on after `echo }`
     'f() { ls; }; { f; }; g() { f; g; }; g',
+    'f() ( case $X in a) f;; esac ); f', // the `)` of a pattern does not end the body
+    'f() ( case $X in a) ls;; esac; f ); f',
+    'f() ( case $X in (a) ls;; b) f | f & ;; esac ); f',
+    'f() ( case $X in a) case $Y in b) ls;; esac;; esac; f ); f',
   ])('%j', (command) => {
     expect(asks(command)).toMatch(/may call itself/);
   });

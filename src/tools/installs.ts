@@ -24,19 +24,32 @@ interface Installer {
   widely?: (args: string[]) => boolean;
   /** The folders it is told to use instead. */
   folders?: (args: string[]) => string[];
+  /** The options with which it only says what it would do, or what is there. Without this they are ONLY_SAYS. */
+  says?: RegExp;
 }
 
-const first = (names: RegExp) => (words: string[]) => names.test(words[0] ?? '');
+/**
+ * Where the subcommand stands when it is one of `names`, or -1. Options come before it, and any of them may have taken
+ * the next word: `cargo --color always install x`.
+ */
+function subcommandAt(args: string[], names: RegExp): number {
+  const at = args.findIndex((arg, i) => !/^[-+]/.test(arg) && (names.test(arg) || !/^-[^=]*$/.test(args[i - 1] ?? '')));
+  return names.test(args[at] ?? '') ? at : -1;
+}
+
+const first = (names: RegExp) => (_: string[], args: string[]) => subcommandAt(args, names) !== -1;
 const some = (names: RegExp) => (words: string[]) => words.some((word) => names.test(word));
 const folder = (option: RegExp) => (args: string[]) => valuesOf(args, option);
 
 const ADDS_OR_REMOVES =
   /^(?:i|in|ins|install|add|un|uninstall|unlink|rm|r|remove|up|update|upgrade|reinstall|ln|link|dedupe)$/;
 
-/** `-g`, `--global`, and npm's `--location=global`, which can be two words. */
+/** `-g`, `--global`, `--global=true`, and npm's `--location=global`, which can be two words. */
 const isGlobal = (args: string[]) =>
-  args.some((a) => a === '--global' || (/^-[A-Za-z]+$/.test(a) && a.includes('g'))) ||
-  valuesOf(args, /^--location(?:=|$)(.*)$/).includes('global');
+  args.some((arg) => {
+    const [option, value] = arg.split('=', 2);
+    return value !== 'false' && (option === '--global' || (/^-[A-Za-z]+$/.test(option) && option.includes('g')));
+  }) || valuesOf(args, /^--location(?:=|$)(.*)$/).includes('global');
 
 /** Subcommands whose other words are for what they run: `npm test -- -g add` looks for the tests about adding. */
 const RUNS_A_SCRIPT = /^(?:run|run-script|test|t|start|exec|x|dlx)$/;
@@ -44,8 +57,17 @@ const RUNS_A_SCRIPT = /^(?:run|run-script|test|t|start|exec|x|dlx)$/;
 const nodePackages: Installer = {
   // `npm link` puts the package where the global ones are.
   changes: (words, args) =>
-    isGlobal(args) ? !RUNS_A_SCRIPT.test(words[0]) && some(ADDS_OR_REMOVES)(words) : first(/^(?:link|ln)$/)(words),
+    !RUNS_A_SCRIPT.test(words[0]) &&
+    (isGlobal(args) ? some(ADDS_OR_REMOVES)(words) : first(/^(?:link|ln)$/)(words, args)),
   folders: (args) => (isGlobal(args) ? valuesOf(args, /^--(?:prefix|global-dir)(?:=|$)(.*)$/) : []),
+};
+
+const yarn: Installer = {
+  changes: (_, args) => {
+    const at = subcommandAt(args, /^global$/);
+    return at !== -1 && subcommandAt(args.slice(at + 1), ADDS_OR_REMOVES) !== -1;
+  },
+  says: /^--help$/, // it has no dry run
 };
 
 /** Without one of these options pip leaves the machine's own Python alone, or the packages go in an active venv. */
@@ -57,7 +79,11 @@ const pythonPackages: Installer = {
   folders: folder(/^(?:-t|--(?:ta[a-z]*|prefix|root)(?:=|$))(.*)$/),
 };
 
+/** ONLY_SAYS for apt and dpkg, which have several names for a dry run. */
+const SAYS_AS_APT = /^--(?:help|dry-run|simulate|just-print|recon|no-act)$/;
+
 const systemPackages: Installer = {
+  says: SAYS_AS_APT,
   changes: some(/^(?:install|reinstall|remove|purge|autoremove|upgrade|full-upgrade|dist-upgrade|add|del)$/),
 };
 
@@ -70,6 +96,7 @@ function makeFolders(args: string[]): string[] {
 const make: Installer = {
   changes: (words, args) => some(/^(?:un)?install(?:-strip)?$/)(words) && !args.some((a) => /^-[^-CfIoW]*n/.test(a)),
   folders: makeFolders,
+  says: /^--(?:help|dry-run|just-print|recon)$/,
 };
 
 /** Programs that install, by their names without a version (`pip3.12`). */
@@ -77,11 +104,15 @@ const INSTALLERS = new Map<string, Installer>([
   ['npm', nodePackages],
   ['pnpm', nodePackages],
   ['bun', nodePackages],
-  ['yarn', { changes: ([scope, does]) => scope === 'global' && ADDS_OR_REMOVES.test(does ?? '') }],
+  ['yarn', yarn],
   ['corepack', { changes: first(/^(?:enable|disable)$/), folders: folder(/^--install-directory(?:=|$)(.*)$/) }],
   [
     'deno',
-    { changes: (words, args) => isGlobal(args) && words[0] === 'install', folders: folder(/^--root(?:=|$)(.*)$/) },
+    {
+      changes: (words, args) => isGlobal(args) && words[0] === 'install',
+      folders: folder(/^--root(?:=|$)(.*)$/),
+      says: /^$/, // after the script, `--help` is for the script
+    },
   ],
   ['pip', pythonPackages],
   ['uv-pip', pythonPackages],
@@ -91,7 +122,14 @@ const INSTALLERS = new Map<string, Installer>([
     { changes: first(/^(?:install|install-all|uninstall|uninstall-all|upgrade|upgrade-all|inject|reinstall)$/) },
   ],
   ['setup.py', { changes: some(/^(?:install|develop)$/), folders: folder(/^--(?:prefix|root|home)(?:=|$)(.*)$/) }],
-  ['cargo', { changes: first(/^(?:install|uninstall)$/), folders: folder(/^--root(?:=|$)(.*)$/) }],
+  [
+    'cargo',
+    {
+      changes: first(/^(?:install|uninstall)$/),
+      folders: folder(/^--root(?:=|$)(.*)$/),
+      says: /^--(?:help|dry-run|list)$/,
+    },
+  ],
   ['go', { changes: first(/^install$/) }],
   [
     'gem',
@@ -99,7 +137,13 @@ const INSTALLERS = new Map<string, Installer>([
   ],
   ['brew', { changes: first(/^(?:install|reinstall|uninstall|remove|rm|upgrade|link|unlink|cleanup|autoremove)$/) }],
   ...['apt', 'apt-get', 'apk', 'dnf', 'yum'].map((name): [string, Installer] => [name, systemPackages]),
-  ['dpkg', { changes: (_, args) => args.some((a) => /^(?:-[irP]|--(?:install|remove|purge))$/.test(a)) }],
+  [
+    'dpkg',
+    {
+      changes: (_, args) => args.some((a) => /^(?:-[irP]|--(?:install|remove|purge))$/.test(a)),
+      says: SAYS_AS_APT,
+    },
+  ],
   ['make', make],
   ['gmake', make],
   ['ninja', make],
@@ -113,13 +157,14 @@ const INSTALLERS = new Map<string, Installer>([
   ['meson', { changes: first(/^install$/), folders: folder(/^--destdir(?:=|$)(.*)$/) }],
 ]);
 
-/** Options with which an installer only says what it would do, or what is there. */
-const ONLY_SAYS = /^--(?:dry-run|simulate|just-print|recon|list|help)$/;
+/** Options with which an installer only says what it would do. An option that only another one has doesn't count. */
+const ONLY_SAYS = /^--(?:help|dry-run)$/;
 
 /** The name in INSTALLERS of what a command runs, and its arguments: `python3 -m pip install x` runs pip. */
 function installerNamed([program = '', ...args]: string[]): [string, string[]] {
   const name = program.replace(/(?<![\d.])[\d.]+$/, '');
-  if (name === 'uv' && /^(?:pip|tool)$/.test(args[0])) return [`uv-${args[0]}`, args.slice(1)];
+  const uv = name === 'uv' ? subcommandAt(args, /^(?:pip|tool)$/) : -1;
+  if (uv !== -1) return [`uv-${args[uv]}`, args.slice(uv + 1)];
   if (name !== 'python') return [name, args];
   const module = args.indexOf('-m');
   if (module !== -1) return installerNamed(args.slice(module + 1));
@@ -136,7 +181,9 @@ export function installFolders(argv: string[], before: string[] = []): string[] 
   const installer = INSTALLERS.get(name);
   // `cargo +nightly install`: a word with a `+` picks the toolchain.
   const words = args.filter((word) => !/^[-+]/.test(word));
-  if (!installer?.changes(words, args) || args.some((a) => ONLY_SAYS.test(a))) return;
+  if (!installer?.changes(words, args)) return;
+  const own = args.slice(0, args.indexOf('--') >>> 0); // what follows `--` is for another program, or a name
+  if (own.some((a) => (installer.says ?? ONLY_SAYS).test(a))) return;
   const named = name === 'go' ? valuesOf(before, /^GOBIN=(.+)$/) : (installer.folders?.(args) ?? []);
   if (named.length) return named;
   return installer.widely?.(args) === false ? undefined : [];

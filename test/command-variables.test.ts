@@ -187,6 +187,20 @@ describe('a file named by a variable is where the variable leads', () => {
     expect(commandReadTaint(command, project)).toBeUndefined();
   });
 
+  it.each([
+    'a=(/etc/hosts); touch $a',
+    'a=("/etc/hosts"); touch $a',
+    'local -a a=(/etc/hosts); touch $a',
+    'a=(src); a+=(/etc/hosts); touch $a',
+    'a=(/etc/hosts); b=$a; touch $b',
+  ])('the first word of a list counts as the others do: %s', (command) => {
+    expect(asks(command)).toMatch(/system path/);
+  });
+
+  it.each(['a=(src out); mkdir -p $a', 'a=(/etc/hosts); cat $a; touch out'])('but %s runs', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+
   it('and a system file that is only read does not make the copies of it ask', () => {
     expect(asks('S=/usr/share/dict; T=out; for f in a b; do cp "$S/$f" "$T/$f"; done')).toBeUndefined();
   });
