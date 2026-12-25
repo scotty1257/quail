@@ -162,6 +162,19 @@ const STARTS_WORK: Partial<Record<Method, string>> = {
   'session.revise': 'The conversation was not changed',
 };
 
+/** The changes to a conversation that no work in it depends on: its name, or how something in it is shown. */
+const APART_FROM_WORK: ReadonlySet<Method> = new Set([
+  'sessions.rename',
+  'sessions.pin',
+  'viewer.camera',
+  'viewer.clip',
+  'mockup.open',
+  'mockup.keep',
+]);
+
+/** Whether what starts work stays back when this change before it came too late. */
+export const holdsWork = (method: Method): boolean => !APART_FROM_WORK.has(method);
+
 /** Why a request that starts work may not go after the press that came too late, or undefined when it may. */
 export function heldBackText(method: Method, { notDone }: Press): string | undefined {
   const held = STARTS_WORK[method];

@@ -258,6 +258,21 @@ describe('a request made while the connection is away', () => {
     expect(page.methods()).toEqual(['turn.submit']);
   });
 
+  it.each([
+    ['sessions.rename', { title: 'Garden shed' }],
+    ['sessions.pin', { pinned: true }],
+    ['viewer.camera', { camera: {} }],
+    ['viewer.clip', { clip: null }],
+    ['mockup.open', { name: 'home' }],
+    ['mockup.keep', { name: 'home', letter: 'B' }],
+  ] as const)('a message goes though a %s before it came too late, as that is nothing to its work', async (method, params) => {
+    const page = away();
+    ask(page, method, { sessionId: 's1', ...params }).catch(() => {});
+    ask(page, 'turn.submit', { sessionId: 's1', text: 'make the handle longer' }).catch(() => {});
+    page.back(HOUR);
+    expect(page.methods()).toEqual(['turn.submit']);
+  });
+
   it('is too late as well when the clock was set back meanwhile', async () => {
     const page = away();
     const asked = ask(page, 'sessions.rename');

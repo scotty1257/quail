@@ -4,7 +4,7 @@ import type { Frame } from '../../src/engine/protocol/frames';
 import type { Method, methodSchemas } from '../../src/engine/protocol/intents';
 import type { MethodResult, RequestOutcome } from '../../src/engine/protocol/results';
 import { ONCE_METHODS, PROTOCOL } from '../../src/engine/protocol/version';
-import { heldBackText, isLate, LATE, type Press, pressOf, tooLateText } from './late';
+import { heldBackText, holdsWork, isLate, LATE, type Press, pressOf, tooLateText } from './late';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 /** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
@@ -732,12 +732,13 @@ function browserSocket(url: string): WebSocketLike {
 
 /**
  * Why a request that waited for the connection is not sent, or undefined when it is. A change that waited too long is
- * not, and neither is a message or a command that came after one in its conversation: `notDone` remembers the first.
+ * not, and neither is a message or a command that came after one its work depends on: `notDone` remembers the first of
+ * each conversation.
  */
 function whyLate({ method, sessionId, press, asked }: Outgoing, notDone: Map<string, Press>): string | undefined {
   const before = sessionId === undefined ? undefined : notDone.get(sessionId);
   if (press && isLate(asked)) {
-    if (sessionId !== undefined && !before) notDone.set(sessionId, press);
+    if (sessionId !== undefined && !before && holdsWork(method)) notDone.set(sessionId, press);
     return tooLateText(press);
   }
   return before && heldBackText(method, before);

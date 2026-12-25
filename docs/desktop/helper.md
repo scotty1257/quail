@@ -520,7 +520,9 @@ A client whose connection is away should not hold a change for long: a newer one
 and a conversation it deletes may be continued there. `web/src/late.ts` says of every method whether the page may send it
 late. Most changes go out up to a minute after they were pressed, by the clock, and then the owner is asked to press
 again. A message, an approval, a Stop for a turn and an edit that sends `was` say what they are for, so they go whenever
-the connection is back. After a sign-out no change is held for the next sign-in.
+the connection is back. A message or a command stays back when a change before it in its conversation came too late: it
+would run without that change (auto mode off, say). A new name or a turned 3D part holds nothing back, as no work depends
+on it. After a sign-out no change is held for the next sign-in.
 
 A command that sent the client a `client.effect` (a copy, a file to save, a pane to open) is the exception. The hub sends
 an effect once and keeps it nowhere, so for such a command the reply told is an `unavailable` error that says to run it
