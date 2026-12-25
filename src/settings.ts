@@ -35,7 +35,7 @@ export interface Rules {
 export interface TrustNeeds {
   /** One entry per thing that stays off, in the words of the untrusted notice. */
   needs: string[];
-  /** The project was trusted before and changed since (or its language servers did). */
+  /** The project was trusted before: it, its language servers or the user's own names changed since. */
   again: boolean;
   /** Said when settings.toml is among the needs: trust covers the hooks as written, not the scripts they call. */
   caveat?: string;
@@ -624,7 +624,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
     const needs = changed.length
       ? [...needsTrust, `${changed.join(', ')} changed since you last trusted this project`]
       : needsTrust;
-    const again = trusted || changed.length > 0;
+    const again = trusted || readTrust().projects[trustPlace(cwd).key] !== undefined;
     const caveat = needs.includes(SETTINGS_NEED) ? SCRIPTS_CAVEAT : undefined;
     const note = oldTrustNote();
     out.untrusted = untrustedNotice(needs, again, caveat, note);

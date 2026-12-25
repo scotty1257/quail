@@ -229,6 +229,8 @@ describe("a project's command named like a skill of the owner's (#500)", () => {
     expect(loadCommands(cwd)).toEqual([]);
     expect(untrusted(cwd)).toContain('.quail/commands/release.md takes the name of a skill of yours');
     expect(untrusted(cwd)).not.toContain('changed since');
+    // Trusted before, so it is asked for again.
+    expect(loadSettings(structuredClone(DEFAULTS), cwd).trustNeeds?.again).toBe(true);
   });
 
   it('keeps the project’s trust when only the skill is gone, and not when its own file changed', () => {
