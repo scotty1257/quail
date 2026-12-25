@@ -6,6 +6,7 @@ import { standaloneText } from '../src/agent/continuation';
 import type { AgentEvent } from '../src/agent/session';
 import { Watchdog } from '../src/agent/watchdog';
 import { type Config, DEFAULTS } from '../src/config';
+import { CUT_CALL_NOTE } from '../src/interaction/strip';
 import { calibration, resetCalibrationCache } from '../src/llm/calibration';
 import { chatStream, complete } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
@@ -274,12 +275,23 @@ describe('a reply the provider stopped', () => {
       hosted.script = [{ content, doneReason: why }, { content: 'never asked for' }];
       const evs = await run(s);
       expect(() => readFileSync(join(s.cwd, 'a.txt'))).toThrow();
-      expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content });
-      expect(evs.flatMap((e) => (e.type === 'text' ? [e.text] : [])).join('')).toBe(content);
+      // The call is left out of the answer, on screen and in what is stored (#533).
+      const words = 'I write it.\n\nThen I che';
+      expect(s.conversation.view.messages.at(-1)?.content).toBe(`${words}\n\n${CUT_CALL_NOTE}`);
+      expect(evs.flatMap((e) => (e.type === 'text' ? [e.text] : [])).join('')).toBe(words);
       expect(evs.at(-1)).toMatchObject({ type: 'notice', ends: true });
       expect(hosted.requests).toHaveLength(1);
     },
   );
+
+  it('says that it was stopped when it was nothing but a call in its text', async () => {
+    const s = await session();
+    const content = '<tool_call>{"name": "write_file", "arguments": {"path": "a.txt", "content": "hel';
+    hosted.script = [{ content, doneReason: 'content_filter' }, { content: 'never asked for' }];
+    expect(notices(await run(s))).toEqual([expect.stringContaining('content filter stopped this answer')]);
+    expect(s.conversation.view.messages.at(-1)?.content).toBe(CUT_CALL_NOTE);
+    expect(hosted.requests).toHaveLength(1);
+  });
 
   it('is not sent back for a call that the model may only have thought of: the owner is told that it was stopped', async () => {
     const s = await session();
