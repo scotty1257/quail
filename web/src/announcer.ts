@@ -1,7 +1,8 @@
 /**
  * What the page tells a screen reader about the conversation on screen while the focus stays where it is: that quail
  * finished, waits for an approval or failed, that an edit was not sent, and that the page is offline. The busy line and
- * the streaming answer say nothing of these, so an owner who can't see the page had to go and look. views/Announcements.tsx draws the words.
+ * the streaming answer say nothing of these, so an owner who can't see the page had to go and look.
+ * views/Announcements.tsx draws the words.
  */
 
 import { splitArgs } from '../../src/interaction/approvalargs';
