@@ -4,7 +4,7 @@ import type { Frame } from '../../src/engine/protocol/frames';
 import type { Method, methodSchemas } from '../../src/engine/protocol/intents';
 import type { MethodResult, RequestOutcome } from '../../src/engine/protocol/results';
 import { ONCE_METHODS, PROTOCOL } from '../../src/engine/protocol/version';
-import { HOLDS_MS, LATE, type Press, pressOf, tooLateText } from './late';
+import { heldBackText, isLate, LATE, type Press, pressOf, tooLateText } from './late';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 /** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
@@ -168,6 +168,7 @@ export interface Follower {
  */
 interface Outgoing {
   requestId: string;
+  method: Method;
   text: string;
   sessionId?: string;
   press?: Press;
@@ -384,6 +385,7 @@ export class Connection {
     }
     const request = {
       requestId,
+      method,
       text: JSON.stringify({ kind: 'request', requestId, method, params }),
       ...sessionOf(params),
       press: pressOf(method, params),
@@ -405,12 +407,17 @@ export class Connection {
     waiting?.reject(why);
   }
 
-  /** Puts a request on the socket, unless it has failed meanwhile or is a change that waited for one too long. */
-  private transmit({ requestId, text, press, asked }: Outgoing): void {
+  /**
+   * Puts a request on the socket, unless it has failed meanwhile or came too late (whyLate). `notDone` has the first
+   * change of each conversation that did, among the requests that waited for the same socket.
+   */
+  private transmit(request: Outgoing, notDone = new Map<string, Press>()): void {
+    const { requestId, text } = request;
     const waiting = this.pending.get(requestId);
     if (!waiting) return;
-    if (press && Date.now() - asked > HOLDS_MS) {
-      this.fail(requestId, new RequestError('late', tooLateText(press)));
+    const late = whyLate(request, notDone);
+    if (late !== undefined) {
+      this.fail(requestId, new RequestError('late', late));
       return;
     }
     waiting.sent = true;
@@ -597,9 +604,10 @@ export class Connection {
     // attached to. So what was asked of a followed conversation while offline waits for that conversation's attach
     // to answer; the rest (an open, a list) goes now.
     const waiting: Outgoing[] = [];
+    const notDone = new Map<string, Press>();
     for (const request of this.queued.splice(0)) {
       if (request.sessionId !== undefined && this.followers.has(request.sessionId)) waiting.push(request);
-      else this.transmit(request);
+      else this.transmit(request, notDone);
     }
     const attaches = [...this.followers].map(([sessionId, follower]) =>
       this.request('session.attach', {
@@ -621,7 +629,7 @@ export class Connection {
     // A socket that dropped meanwhile failed these with the rest (failWaiting), so only the same, open socket sends.
     void Promise.allSettled(attaches).then(() => {
       if (this.socket !== socket || this.state !== 'ready') return;
-      for (const request of waiting) this.transmit(request);
+      for (const request of waiting) this.transmit(request, notDone);
     });
   }
 
@@ -720,6 +728,19 @@ function browserSocket(url: string): WebSocketLike {
   ).WebSocket(url);
   socket.binaryType = 'arraybuffer';
   return socket;
+}
+
+/**
+ * Why a request that waited for the connection is not sent, or undefined when it is. A change that waited too long is
+ * not, and neither is a message or a command that came after one in its conversation: `notDone` remembers the first.
+ */
+function whyLate({ method, sessionId, press, asked }: Outgoing, notDone: Map<string, Press>): string | undefined {
+  const before = sessionId === undefined ? undefined : notDone.get(sessionId);
+  if (press && isLate(asked)) {
+    if (sessionId !== undefined && !before) notDone.set(sessionId, press);
+    return tooLateText(press);
+  }
+  return before && heldBackText(method, before);
 }
 
 /** The conversation a request's params name, for holding it back until that conversation is attached again. */

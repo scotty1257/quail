@@ -30,6 +30,12 @@ export type Lateness =
  */
 export const HOLDS_MS = 60_000;
 
+/**
+ * Whether what was `asked` (Date.now) at that time has waited too long. A clock that was set back since says nothing of
+ * how long it was, so a difference that large either way counts.
+ */
+export const isLate = (asked: number): boolean => Math.abs(Date.now() - asked) > HOLDS_MS;
+
 const press = (notDone: string, again: string): Press => ({ notDone, again });
 
 /** Every method the page can ask for, and whether it may go late. A new one goes in here (the compiler asks for it). */
@@ -143,6 +149,24 @@ export function pressOf(method: Method, params: unknown): Press | undefined {
   if (typeof how === 'object') return how;
   const namesTurn = typeof (params as { turnId?: unknown } | null)?.turnId === 'string';
   return method === 'turn.interrupt' && !namesTurn ? STOP_COMMAND : undefined;
+}
+
+/**
+ * What starts work, and what the page calls it when it is not sent. It would run under what the owner changed before it
+ * (auto mode off, plan mode, an edit), so when such a change came too late, this does not go either.
+ */
+const STARTS_WORK: Partial<Record<Method, string>> = {
+  'turn.submit': 'Your message was not sent',
+  'command.invoke': 'Your command was not run',
+  'queue.send': 'The queued message was not sent',
+  'session.revise': 'The conversation was not changed',
+};
+
+/** Why a request that starts work may not go after the press that came too late, or undefined when it may. */
+export function heldBackText(method: Method, { notDone }: Press): string | undefined {
+  const held = STARTS_WORK[method];
+  if (!held) return undefined;
+  return `The connection was away for more than a minute, so Quail did not ${notDone}. ${held} either, because it came after that. Do both again if you still want to.`;
 }
 
 /** What the page says of a press that HOLDS_MS kept from going out. */

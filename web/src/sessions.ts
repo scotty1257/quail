@@ -5,7 +5,7 @@
 import type { SessionGlance, SessionRow } from '../../src/engine/protocol/results';
 import { folded, literally, writtenForms } from '../../src/store/match';
 import { type Connection, connectionDropped, DROPPED } from './connection';
-import { HOLDS_MS, LATE, tooLateText } from './late';
+import { isLate, LATE, tooLateText } from './late';
 import { listed } from './listed';
 import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
@@ -683,7 +683,7 @@ export async function deleteEach(
     const askedAt = Date.now();
     const refused = await deleteOne(request, id, outcome);
     onProgress(i + 1);
-    const why = Date.now() - askedAt > HOLDS_MS ? DELETE_TOO_LATE : connectionDropped(refused) && DROPPED;
+    const why = isLate(askedAt) ? DELETE_TOO_LATE : connectionDropped(refused) && DROPPED;
     if (!why) continue;
     outcome.failed.push(...ids.slice(i + 1).map((rest) => ({ id: rest, reason: why, code: 'offline' })));
     break;

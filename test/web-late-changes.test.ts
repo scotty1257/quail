@@ -219,6 +219,52 @@ describe('a request made while the connection is away', () => {
       late('take the element you pointed at', 'Point at it again'),
     ]);
   });
+
+  it.each([
+    ['session.setAuto', { auto: false }, 'change auto mode'],
+    ['command.invoke', { line: '/plan on' }, 'run the command'],
+    ['session.revise', { action: 'delete', turn: 2 }, 'change the conversation'],
+  ] as const)('a message sent after a %s that came too late does not go without it', async (method, params, what) => {
+    const page = away();
+    ask(page, method, { sessionId: 's1', ...params }).catch(() => {});
+    const message = ask(page, 'turn.submit', { sessionId: 's1', text: 'delete the old logs' });
+    const elsewhere = ask(page, 'turn.submit', { sessionId: 's2', text: 'hello' });
+    page.back(HOUR);
+    expect(page.methods()).toEqual(['turn.submit']);
+    expect(await failedWith(message)).toMatchObject({
+      code: 'late',
+      message: `The connection was away for more than a minute, so Quail did not ${what}. Your message was not sent either, because it came after that. Do both again if you still want to.`,
+    });
+    expect(await failedWith(elsewhere)).toBeUndefined();
+  });
+
+  it('a command sent within the minute does not go without the change before it that came too late', async () => {
+    const page = away();
+    ask(page, 'session.setAuto', { sessionId: 's1', auto: false }).catch(() => {});
+    slept += 40_000;
+    const command = ask(page, 'command.invoke', { sessionId: 's1', line: '/review' });
+    const stop = ask(page, 'turn.interrupt', { sessionId: 's1', turnId: 't4' });
+    page.back(30_000);
+    expect(page.methods()).toEqual(['turn.interrupt']);
+    expect(await failedWith(command)).toMatchObject({ code: 'late' });
+    expect(await failedWith(stop)).toBeUndefined();
+  });
+
+  it('a message sent before the change that came too late still goes', async () => {
+    const page = away();
+    ask(page, 'turn.submit', { sessionId: 's1', text: 'hello' }).catch(() => {});
+    ask(page, 'session.setAuto', { sessionId: 's1', auto: true }).catch(() => {});
+    page.back(HOUR);
+    expect(page.methods()).toEqual(['turn.submit']);
+  });
+
+  it('is too late as well when the clock was set back meanwhile', async () => {
+    const page = away();
+    const asked = ask(page, 'sessions.rename');
+    page.back(-HOUR);
+    expect(page.methods()).toEqual([]);
+    expect(await failedWith(asked)).toMatchObject({ code: 'late' });
+  });
 });
 
 describe('after a sign-out', () => {
