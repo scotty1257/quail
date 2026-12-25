@@ -699,6 +699,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Two tool calls that a server sends together without ids both run.
 - Stopping just as a tool finishes no longer leaves an "interrupted" row for a tool that never started, and a command that failed or timed out still shows as failed when you reopen the conversation.
 - In a reopened conversation, quail asks before network calls in one more case where an MCP file server had read files.
+- A custom command or MCP prompt that is still being prepared shows above the terminal's message box. Esc brings it back, and `/clear` waits for it.
+- `/retry` and `/edit` of a message with an image show that quail is asking the server whether the model sees images, in the terminal and on the page. Stop or Esc ends the wait and leaves the conversation and files as they were; what you send meanwhile waits its turn.
+- Stop works at once on the page while quail asks whether the model sees images, and a message without an image no longer waits for that answer.
+- Esc and Stop end everything a custom command's shell part started, so `npm test | tail` no longer runs on after you take the command back.
+- A message you take back with Esc no longer opens the file list, so one Enter sends it and the next Esc brings back the next one.
+- What you type while an edited message waits is still in the prompt after you leave the edit.
 
 ## [0.4.0] - 2026-12-11
 
