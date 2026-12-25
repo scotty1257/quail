@@ -76,6 +76,28 @@ describe('a rewind asks about a file into which quail put the words of an ignore
     expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
   });
 
+  it.each([
+    ['emptied', ''],
+    ['replaced with something else', 'moved to the README\n'],
+  ])('when the ignored one was %s instead', async (_how, left) => {
+    const { read, put, cps, turn, merge } = project({ 'notes.txt': NOTES });
+    const cp = await turn(() => {
+      merge('notes.txt', 'README.md');
+      put('notes.txt', left);
+    });
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toEqual(['README.md']);
+    await cps.restore(cp, { keep: conflicts });
+    expect(read('README.md')).toBe(README + NOTES);
+  });
+
+  it('and emptied in a later turn', async () => {
+    const { put, cps, turn, merge } = project({ 'notes.txt': NOTES });
+    const cp = await turn(() => merge('notes.txt', 'README.md'));
+    await turn(() => put('notes.txt', ''));
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
   it('in two turns, going back to before the first', async () => {
     const { at, put, cps, turn, merge } = project({ 'notes.txt': NOTES });
     const cp = await turn(() => merge('notes.txt', 'README.md'));
@@ -129,6 +151,40 @@ describe('a rewind does not ask about', () => {
   it('a file that has the words, while the ignored one is there still', async () => {
     const { cps, turn, merge } = project({ 'notes.txt': NOTES });
     const cp = await turn(() => merge('notes.txt', 'README.md'));
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it.each([
+    ['added to', `${NOTES}Water the plants\n`],
+    ['changed in one place', NOTES.replace('Monday', 'Friday')],
+  ])('a file that has the words, when the ignored one was only %s', async (_how, left) => {
+    const { put, cps, turn, merge } = project({ 'notes.txt': NOTES });
+    const cp = await turn(() => {
+      merge('notes.txt', 'README.md');
+      put('notes.txt', left);
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it('what a file that every command writes again said before, but for its first times', async () => {
+    const status = (n: number) => `status of run${n} is fine\n`;
+    const { put, cps, turn } = project({ 'coverage.txt': status(0) });
+    const again = [1, 2, 3].map((n) => () => put('coverage.txt', status(n * 11)));
+    await turn(...again);
+    const cp = await turn(() => {
+      put('README.md', README + status(33));
+      put('coverage.txt', 'done\n');
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it('what else changed when a report was written again', async () => {
+    const report = (n: number) => `passed ${n} tests\nin ${n * 7} ms\n`;
+    const { put, cps, turn } = project({ 'coverage.txt': report(120) });
+    const cp = await turn(() => {
+      put('coverage.txt', report(121));
+      put('README.md', `${README}All 121 tests passed in 847 ms.\n`);
+    });
     expect((await cps.planRestore(cp)).conflicts).toEqual([]);
   });
 

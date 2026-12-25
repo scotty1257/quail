@@ -125,6 +125,9 @@ const MAX_HIDDEN_SEEN = 2000;
 const MAX_HIDDEN_TEXTS = 500;
 const MAX_HIDDEN_TEXT_BYTES = 64 * 1024;
 
+/** How often an ignored file may lose its text to a new one before quail takes it for a status file (see textsGone). */
+const MAX_REWRITES = 3;
+
 /** Up to which size a file in view is searched for the words of those. A bundle or a lock file is no place for them. */
 const MAX_MERGED_BYTES = 1024 * 1024;
 
@@ -221,6 +224,8 @@ export class Checkpoints {
   private editedOutside = new Set<string>();
   /** What the ignored files said before the last tool call (see readHidden). */
   private hiddenTexts = new Map<string, HiddenText>();
+  /** How many tool calls replaced the text of an ignored file, by path (see textsGone). */
+  private rewrites = new Map<string, number>();
   /** Where hiddenFiles starts: the first ignored files and folders at the last snapshot, but for build folders. */
   private ignored: string[] = [];
   /**
@@ -1176,7 +1181,7 @@ export class Checkpoints {
   }
 
   /**
-   * What the small ones of these ignored files say, for the time after a tool call has deleted one (see
+   * What the small ones of these ignored files say, for the time after a tool call has deleted or emptied one (see
    * withHiddenWords). In memory only: they are ignored for a reason, as a file with keys is, so no checkpoint gets
    * them. A file is read again only when it changed since the last call.
    */
@@ -1186,7 +1191,7 @@ export class Checkpoints {
       try {
         const file = lstatSync(join(this.cwd, path), { bigint: true });
         if (!file.isFile() || file.size > MAX_HIDDEN_TEXT_BYTES) return;
-        const version = `${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
+        const version = versionOf(file);
         const known = this.hiddenTexts.get(path);
         if (known?.version === version) return texts.set(path, known);
         const bytes = await readFile(join(this.cwd, path));
@@ -1199,13 +1204,36 @@ export class Checkpoints {
   }
 
   /**
+   * Those of these texts that a tool call took out of their file: it deleted the file, or half of the text or more is
+   * not in it now (#549). Only a file that changed is read, so a call that left them alone costs a look at each.
+   *
+   * What a file said that many calls write anew is not looked for after the first few times: it is a status or a
+   * report, and the search costs up to a second when a thousand files changed. A deleted file always counts.
+   */
+  private async textsGone(texts: Map<string, HiddenText>): Promise<string[]> {
+    const gone = await mapLimit([...texts], 16, async ([path, { version, text }]) => {
+      try {
+        if (versionOf(lstatSync(join(this.cwd, path), { bigint: true })) === version) return false;
+        if (tookOneOf([text])('', textOf(await readSide(join(this.cwd, path), MAX_MERGED_BYTES)))) return false;
+      } catch {
+        return true;
+      }
+      if (!this.onDisk(path)) return true;
+      const times = (this.rewrites.get(path) ?? 0) + 1;
+      this.rewrites.set(path, times);
+      return times <= MAX_REWRITES;
+    });
+    return [...texts.values()].filter((_, i) => gone[i]).map(({ text }) => text);
+  }
+
+  /**
    * The files in view that hold the words of an ignored file of the owner's which went during a tool call, and did not
    * hold them at the conversation's first checkpoint: quail merged a note into the README, or moved local settings
    * over the shared ones and edited them (#537). It may have copied them in an earlier call or turn than it deleted
-   * them, so this looks at every file that differs from that checkpoint. That is only when a small ignored file went.
+   * them, so this looks at every file that differs from that checkpoint. That is only when a small one lost its text.
    */
   private async withHiddenWords(after: string, texts: Map<string, HiddenText>): Promise<string[]> {
-    const went = [...texts].filter(([path]) => !this.onDisk(path)).map(([, { text }]) => text);
+    const went = await this.textsGone(texts);
     const first = this.list.at(0);
     if (!went.length || !first) return [];
     const changes = await this.changesBetween(first.sha, after);
@@ -2106,8 +2134,7 @@ export class Checkpoints {
    */
   private async putBackCopies(cp: Checkpoint, keep: string[]) {
     const bySha = this.lastCopiesOf(cp, keep);
-    const refuse = (path: string, blocker: string) => {
-      const why = `${path} can't be put back while ${blocker} is in the way; move it and try again`;
+    const refuse = (why: string) => {
       throw new RestoreError(why, [], [], '', this.gitDir, true);
     };
     const back = [...bySha.values()].flat();
@@ -2115,10 +2142,15 @@ export class Checkpoints {
       // git would make room for it: a file standing where it needs a folder would be deleted.
       const isBlocker = (at: string) => !!this.onDisk(at) && (at === path || !this.onDisk(at)?.isDirectory());
       const blocker = withParents(path).find(isBlocker);
-      if (blocker) refuse(path, blocker);
+      if (blocker) refuse(`${path} can't be put back while ${blocker} is in the way; move it and try again`);
     }
     const clash = inTheWay(back, back);
-    if (clash) refuse(clash.path, clash.kept);
+    // Neither is there to be moved. The checkpoint of the turn that deleted one has that one.
+    if (clash)
+      refuse(
+        `${clash.path} and ${clash.kept} can't both be put back, since a file and a folder can't have the same name; ` +
+          'to get one of them, rewind to the turn that deleted it',
+      );
     for (const [sha, paths] of bySha)
       for (const chunk of chunks(paths)) await this.git(['--literal-pathspecs', 'checkout', sha, '--', ...chunk]);
   }
@@ -2601,6 +2633,9 @@ const NEVER_HELD = new RegExp(
     .map((e) => e.replaceAll('.', '\\.').replaceAll('*', '.*'))
     .join('|')})$`,
 );
+
+/** What tells whether a file is the same still, with the same content. */
+const versionOf = (file: BigIntStats) => `${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
 
 /** The text of a file; empty for what has none. */
 const textOf = (side: FileSide) => (side.kind === 'file' && !isBinary(side.bytes) ? side.bytes.toString() : '');

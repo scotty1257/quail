@@ -141,6 +141,21 @@ describe("a rewind asks about a file of the owner's that quail deleted in a late
     expect((await cps.planRestore(first)).conflicts).toEqual(['list.md']);
   });
 
+  it('and says so when a file and a folder of the same name cannot both come back', async () => {
+    const { at, put, read, cps, turn, first } = await afterOneTurn();
+    put('ideas', IDEAS);
+    await turn(() => rmSync(at('ideas')));
+    mkdirSync(at('ideas'));
+    put('ideas/list.md', 'one\ntwo\n');
+    await turn(() => rmSync(at('ideas'), { recursive: true }));
+    const { conflicts } = await cps.planRestore(first);
+    expect([...conflicts].sort()).toEqual(['ideas', 'ideas/list.md']);
+    const refused = cps.restore(first, { keep: conflicts });
+    await expect(refused).rejects.toThrow(/^Nothing was rewound: ideas\S* and ideas\S* can't both be put back/);
+    await expect(refused).rejects.not.toThrow(/move it/);
+    expect([read('made.md'), read('ideas')]).toEqual(['made by quail\n', 'none']);
+  });
+
   it('and changes nothing when something stands where it was', async () => {
     const { at, put, read, cps, turn, first } = await afterOneTurn();
     mkdirSync(at('notes'));
