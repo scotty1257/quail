@@ -65,6 +65,8 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   const notice = host.notice;
   const shown = relative(s.cwd, conflict.path);
   const path = shown.startsWith('..') || isAbsolute(shown) ? tildify(conflict.path) : shown;
+  // Comparing the file took a moment. The change stays the next one to undo (cmdUndo).
+  if (!stillIdle(ctx)) return;
   const stillSame = sameConversation(ctx);
   const choice = await host.confirm({
     title: `${path} changed after quail's edit, so /undo would overwrite those changes`,
@@ -252,6 +254,7 @@ export async function cmdRewind(ctx: CommandContext) {
       "Rewind can't be used here: this conversation was summarized before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
       'warn',
     );
+  if (!stillIdle(ctx)) return;
   const stillSame = sameConversation(ctx);
   /** Whether the list still holds: the conversation may have gone on while the owner chose, here or in another window. */
   const upToDate = async () => {
@@ -274,6 +277,8 @@ export async function cmdRewind(ctx: CommandContext) {
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
   }
+  // Comparing the files took a moment too.
+  if (!stillSame()) return;
   const choice = await host.confirm({
     title: `Rewinding to before “${cp.label}” would ${conflictEffects(shown)}`,
     patch: shown.map(conflictPatch).join('\n'),

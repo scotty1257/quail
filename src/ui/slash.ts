@@ -205,27 +205,21 @@ export function commandHostFor(
   return { host, settle };
 }
 
-/** One wrapper per neutral handler, so commands that share a handler (/resume and /sessions) share a `run`. */
-const wrappers = new Map<CommandHandler, SlashCommand['run']>();
-function inkRun(handler: CommandHandler): SlashCommand['run'] {
-  let run = wrappers.get(handler);
-  if (!run) {
-    run = async (ctx: SlashContext) => {
-      let blocked = () => {};
-      const asked = new Promise<void>((r) => {
-        blocked = r;
-      });
-      const { host, settle } = commandHostFor(ctx, () => blocked());
-      const done = Promise.resolve(handler({ host, cmd: ctx.cmd, args: ctx.args, arg: ctx.arg, rest: ctx.rest }));
-      // Past the first question the command carries on without a caller to report to: an error becomes a notice.
-      const finished = done.finally(settle);
-      await Promise.race([finished, asked]);
-      finished.catch((e: Error) => ctx.notice(e.message, 'error'));
-    };
-    wrappers.set(handler, run);
-  }
-  return run;
-}
+/** A neutral handler as a command of this app: run against the Ink host, and done for its caller once it asks. */
+const inkRun =
+  (handler: CommandHandler): SlashCommand['run'] =>
+  async (ctx: SlashContext) => {
+    let blocked = () => {};
+    const asked = new Promise<void>((r) => {
+      blocked = r;
+    });
+    const { host, settle } = commandHostFor(ctx, () => blocked());
+    const done = Promise.resolve(handler({ host, cmd: ctx.cmd, args: ctx.args, arg: ctx.arg, rest: ctx.rest }));
+    // Past the first question the command carries on without a caller to report to: an error becomes a notice.
+    const finished = done.finally(settle);
+    await Promise.race([finished, asked]);
+    finished.catch((e: Error) => ctx.notice(e.message, 'error'));
+  };
 
 /** The built-in commands, in the order /help lists them: the catalogue's metadata paired with each handler. */
 export const SLASH_COMMANDS: SlashCommand[] = BUILTIN_COMMANDS.map(({ descriptor: d, run }) => ({

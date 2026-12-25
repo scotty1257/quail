@@ -94,7 +94,6 @@ describe('the slash-command registry', () => {
     expect(findCommand('/quit')?.name).toBe('/exit');
     expect(findCommand('/hooks')?.name).toBe('/permissions');
     expect(findCommand('/memories')?.name).toBe('/memory');
-    expect(findCommand('/sessions')?.run).toBe(findCommand('/resume')?.run);
   });
 
   it('answers an unknown command as before', async () => {

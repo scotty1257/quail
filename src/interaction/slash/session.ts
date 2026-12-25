@@ -14,7 +14,7 @@ import { resumeSession, switchMode, waitingNotice } from '../lifecycle';
 import { caughtUp } from '../revise';
 import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
 import { replyShown } from '../strip';
-import type { CommandContext } from './host';
+import { type CommandContext, stillIdle } from './host';
 
 /** What each switch says once it is done; `model` is the " Model → x." part, empty when the model stayed. */
 const SWITCHED: Record<'code' | 'work' | 'chat', (model: string) => string> = {
@@ -71,6 +71,8 @@ export async function cmdResume(ctx: CommandContext) {
     if (waiting) notice(waiting, 'info');
   };
   if (cmd === '/resume' && arg) return load(arg);
+  // The search took a moment, and choosing takes the owner another: a turn begun in either keeps its conversation.
+  if (!stillIdle(ctx)) return;
   const id = await host.pick({
     title: arg ? `Sessions mentioning “${arg}”` : 'Resume a session',
     items: sessions.map((x) => ({
@@ -80,7 +82,7 @@ export async function cmdResume(ctx: CommandContext) {
       detail: store.lineUnder(x),
     })),
   });
-  if (id !== undefined) await load(id);
+  if (id !== undefined && stillIdle(ctx)) await load(id);
 }
 
 export function cmdCopy(ctx: CommandContext) {

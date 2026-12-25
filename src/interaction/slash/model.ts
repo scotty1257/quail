@@ -149,6 +149,7 @@ export async function cmdModel(ctx: CommandContext) {
         current: s.model,
         catalogueMaxAgeMs: PICKER_CATALOGUE_MAX_AGE_MS,
       });
+      if (!stillIdle(ctx)) return;
       for (const warning of warnings) notice(warning, 'warn');
       const row = (m: ModelChoice): PickItem => ({ label: m.label, value: m.id, hint: modelHint(m, s.model) });
       const inFolder = new Set(local.map((m) => `local/${m.id}`));
@@ -164,8 +165,8 @@ export async function cmdModel(ctx: CommandContext) {
         }));
       const others: PickItem[] = [...models.filter((m) => !inFolder.has(m.id)).map(row), ...connectItems];
       const select = (v: string) => {
-        if (v.startsWith('__connect:')) return host.open('connect', v.slice('__connect:'.length));
-        switchModel(ctx, v);
+        if (!v.startsWith('__connect:')) return switchModel(ctx, v);
+        if (stillIdle(ctx)) host.open('connect', v.slice('__connect:'.length));
       };
       if (host.browseModels) return host.browseModels({ local, others, select });
       // A plain list where the front end has no model browser: installed models first, as the browser lists them.

@@ -1,15 +1,19 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
+import { openFileHistory } from '../src/agent/filehistory';
 import type { Session } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
+import * as modellist from '../src/interaction/modellist';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
 import { INTERRUPTED_NOTE } from '../src/interaction/strip';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import * as store from '../src/store/db';
+import { undoLast, writeFileTool } from '../src/tools/edit';
 import { FakeOpenAI } from './fake-openai';
+import { stubHome, tempDir, toolCtx } from './helpers';
 
 /** A CommandHost that records what each command asks of the front end. */
 function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost> = {}) {
@@ -340,6 +344,202 @@ describe('commands without the terminal UI', () => {
       timed.mockRestore();
       store.closeDb();
     }
+  });
+
+  describe('when something else starts before the owner is asked, or while they choose', () => {
+    let busy = false;
+    const start = () => {
+      busy = true;
+    };
+    const again = (line: string) => [
+      [
+        `quail started working before ${line} could finish, so nothing was changed. Run ${line} again when quail is done.`,
+        'warn',
+      ],
+    ];
+    /** quail made first.txt, then changed a.txt, which the owner has saved since: /undo has to ask about that one. */
+    async function editedThenChanged() {
+      stubHome(tempDir('home'));
+      while (await undoLast('')); // the undo stack is shared by every test in the file
+      const proj = tempDir('proj');
+      const file = join(proj, 'a.txt');
+      writeFileSync(file, 'two\n');
+      const write = (path: string, content: string) =>
+        writeFileTool.run({ path, content } as never, toolCtx(proj) as never);
+      await write('first.txt', 'by quail\n');
+      await write('a.txt', 'three\n');
+      writeFileSync(file, 'mine\n');
+      return { proj, file };
+    }
+    beforeEach(() => {
+      busy = false;
+      store.getDb(join(mkdtempSync(join(tmpdir(), 'quail-slash-db-')), 'quail.db'));
+      store.saveSession({ id: 'one', mode: 'chat', model: 'm', title: 'The kitchen', cwd: '/x' }, [
+        { role: 'user', content: 'hello' },
+      ]);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      store.closeDb();
+    });
+
+    it('/sessions <words> opens no list over a turn that started while it searched', async () => {
+      const search = store.searchSessions;
+      vi.spyOn(store, 'searchSessions').mockImplementation(async (...asked) => {
+        start();
+        return search(...asked);
+      });
+      const { host, calls } = recordingHost({}, { busy: () => busy });
+      expect(await runCommand(host, '/sessions  kitchen')).toBe('ran');
+      expect(host.pick).not.toHaveBeenCalled();
+      expect(calls.notices).toEqual(again('/sessions'));
+    });
+
+    it('/sessions opens no conversation over a turn that started while its list was open', async () => {
+      const pick = vi.fn(async () => {
+        start();
+        return 'one';
+      });
+      const { host, calls } = recordingHost({}, { busy: () => busy, pick });
+      await runCommand(host, '/sessions kitchen');
+      expect(pick).toHaveBeenCalledTimes(1);
+      expect(host.replaceSession).not.toHaveBeenCalled();
+      expect(calls.notices).toEqual(again('/sessions'));
+    });
+
+    it('/resume and /sessions open the same list while quail is idle, and what is picked', async () => {
+      const lists = [];
+      for (const line of ['/resume', '/sessions', '/sessions kitchen']) {
+        const { host, calls } = recordingHost({ mode: 'chat' }, { pick: vi.fn(async () => 'gone') });
+        await runCommand(host, line);
+        lists.push(vi.mocked(host.pick).mock.calls[0][0].items);
+        expect(calls.notices).toEqual([['Session not found', 'error']]);
+      }
+      expect(lists[0].map((i) => i.value)).toEqual(['one']);
+      expect(lists).toEqual([lists[0], lists[0], lists[0]]);
+    });
+
+    it('says nothing of it when the list is only closed', async () => {
+      const pick = vi.fn(async () => {
+        start();
+        return undefined;
+      });
+      const { host, calls } = recordingHost({}, { busy: () => busy, pick });
+      await runCommand(host, '/sessions kitchen');
+      expect(calls.notices).toEqual([]);
+    });
+
+    it('/rewind offers no turns once another one runs', async () => {
+      const checkpoints = async () => {
+        start();
+        return [{ sha: 'abc', label: 'first', time: 1, messageCount: 0 }];
+      };
+      const history = { checkpointing: true, checkpoints } as never;
+      const { host, calls } = recordingHost({ history }, { busy: () => busy });
+      await runCommand(host, '/rewind');
+      expect(host.pick).not.toHaveBeenCalled();
+      expect(calls.notices).toEqual(again('/rewind'));
+    });
+
+    it('/rewind asks nothing about changed files once a turn began while it compared them', async () => {
+      const restore = vi.fn();
+      const history = {
+        checkpointing: true,
+        checkpoints: async () => [{ sha: 'abc', label: 'first', time: 1, messageCount: 0 }],
+        planRestore: async () => ({ conflicts: ['a.txt'] }),
+        conflicts: async () => {
+          start();
+          const side = (text: string) => ({ kind: 'file', bytes: Buffer.from(text) });
+          return [{ path: 'a.txt', now: side('mine'), restored: side('old') }];
+        },
+        restore,
+      } as never;
+      const { host, calls } = recordingHost({ history }, { busy: () => busy, pick: vi.fn(async () => 'abc') });
+      await runCommand(host, '/rewind');
+      expect(host.confirm).not.toHaveBeenCalled();
+      expect(restore).not.toHaveBeenCalled();
+      expect(calls.notices).toEqual(again('/rewind'));
+    });
+
+    it.each(['before it asks', 'while it asks'])(
+      '/undo keeps its change for the next one when a turn begins %s',
+      async (when) => {
+        const { proj, file } = await editedThenChanged();
+        const history = openFileHistory({ cwd: proj, conversation: '', checkpoints: false });
+        const undo = history.undo.bind(history);
+        vi.spyOn(history, 'undo').mockImplementationOnce(async () => {
+          const found = await undo();
+          if (when === 'before it asks') start();
+          return found;
+        });
+        const confirm = vi.fn(async () => {
+          start();
+          return 'overwrite';
+        });
+        const { host, calls } = recordingHost({ cwd: proj, history }, { busy: () => busy, confirm });
+        await runCommand(host, '/undo');
+        expect(confirm).toHaveBeenCalledTimes(when === 'before it asks' ? 0 : 1);
+        expect(calls.notices).toEqual(again('/undo'));
+        expect(readFileSync(file, 'utf8')).toBe('mine\n');
+
+        // The next /undo asks about the same change; it does not go on to the one before it.
+        busy = false;
+        confirm.mockImplementation(async () => 'overwrite');
+        await runCommand(host, '/undo');
+        expect(readFileSync(file, 'utf8')).toBe('two\n');
+        expect(readFileSync(join(proj, 'first.txt'), 'utf8')).toBe('by quail\n');
+      },
+    );
+
+    it.each(['browser', 'list'])('/model connects no provider from its %s once a turn runs', async (kind) => {
+      const choices = { models: [], local: [], warnings: [] };
+      vi.spyOn(modellist, 'listModelChoices').mockResolvedValue(choices as never);
+      const choose = () => {
+        start();
+        return '__connect:nvidia';
+      };
+      const over: Partial<CommandHost> =
+        kind === 'browser' ? { browseModels: ({ select }) => select(choose()) } : { pick: vi.fn(async () => choose()) };
+      const { host, calls } = recordingHost({}, { busy: () => busy, ...over });
+      await runCommand(host, '/model');
+      expect(host.open).not.toHaveBeenCalled();
+      expect(calls.notices).toEqual(again('/model'));
+    });
+
+    it.each(['browser', 'list'])(
+      '/model opens no %s once a turn runs, and changes no model under one',
+      async (kind) => {
+        const choices = {
+          models: [{ id: 'other', label: 'other', lab: 'unknown', location: 'remote', cost: 'free' }],
+          local: [],
+          warnings: [],
+        };
+        const list = vi.spyOn(modellist, 'listModelChoices').mockImplementation(async () => {
+          start();
+          return choices as never;
+        });
+        const browseModels = kind === 'browser' ? vi.fn<NonNullable<CommandHost['browseModels']>>() : undefined;
+        const { host, s, calls } = recordingHost({}, { busy: () => busy, ...(browseModels ? { browseModels } : {}) });
+        await runCommand(host, '/model');
+        expect(browseModels ?? host.pick).not.toHaveBeenCalled();
+        expect(calls.notices).toEqual(again('/model'));
+
+        busy = false;
+        list.mockResolvedValue(choices as never);
+        vi.mocked(host.pick).mockImplementation(async () => {
+          start();
+          return 'other';
+        });
+        browseModels?.mockImplementation(({ select }) => {
+          start();
+          select('other');
+        });
+        await runCommand(host, '/model');
+        expect(browseModels ?? host.pick).toHaveBeenCalledTimes(1);
+        expect(s.model).toBe('small');
+        expect(calls.notices).toEqual([...again('/model'), ...again('/model')]);
+      },
+    );
   });
 
   it('/export saves through the host instead of writing a file itself', async () => {

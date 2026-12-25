@@ -99,7 +99,6 @@ afterEach(() => {
 
 const ESC = '\x1b';
 const CTRL_C = '\x03';
-const DOWN = '\x1b[B';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(check: () => boolean, what: string, ms = 10_000) {
   const end = Date.now() + ms;
@@ -534,11 +533,8 @@ describe('a choice made while quail works, in the terminal (#409)', { timeout: 3
       await a.type('hello');
       await until(() => fake.requests.length > 0, 'the turn');
       models.go();
-      await until(() => a.plain().includes('Choose a model'), 'the picker');
-      await wait(200);
-      await a.send(DOWN);
-      await a.send('\r');
       await until(() => a.plain().includes('quail started working before /model could finish'), 'the refusal');
+      expect(a.plain()).not.toContain('Choose a model');
       expect(a.session.model).toBe('small');
     } finally {
       list.held = Promise.resolve();
@@ -560,10 +556,8 @@ describe('a choice made while quail works, in the terminal (#409)', { timeout: 3
       await a.type('/rewind');
       await a.type('!sleep 4');
       checkpoints.go();
-      await until(() => a.plain().includes('Rewind to before'), 'the list');
-      await wait(LET_GO_MS); // or it would be the Enter that ran /rewind, still held down
-      await a.send('\r');
       await until(() => a.plain().includes('quail started working before /rewind could finish'), 'the refusal');
+      expect(a.plain()).not.toContain('Rewind to before');
       expect(a.read('a.txt')).toBe('v2');
     } finally {
       await a.send(ESC);
