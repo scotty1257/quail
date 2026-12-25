@@ -385,12 +385,14 @@ describe('checkpoints: names in notices are made safe to print', () => {
   const NASTY = 'x\x1b]0;TITLE\x07y\nz';
   const UNSAFE = /[\x00-\x1f\x7f-\x9f]/;
 
-  it('strips escapes and line breaks from a name, in both notices', () => {
+  it('keeps a name on one line, as it is written, in both notices', () => {
     expect(nestedRepoNotice([NASTY])).toBe(
-      "Checkpoints don't cover xy z/: it is a git repository of its own, so /rewind can't restore files in it. Commit there before a risky change.",
+      "Checkpoints don't cover x\\u001b]0;TITLE\\u0007y\\nz/: it is a git repository of its own, so /rewind can't restore files in it. Commit there before a risky change.",
     );
-    expect(leftOutNotice([NASTY, 'b'])).toMatch(/^Checkpoints leave out xy z and b because/);
-    expect(nestedRepoNotice(['a\x9b31mred', 'tab\tbed'])).toMatch(/^Checkpoints don't cover ared\/ and tab bed\/:/);
+    expect(leftOutNotice([NASTY, 'b'])).toMatch(/^Checkpoints leave out x\\u001b\]0;TITLE\\u0007y\\nz and b because/);
+    expect(nestedRepoNotice(['a\x9b31mred', 'tab\tbed'])).toMatch(
+      /^Checkpoints don't cover a\\u009b31mred\/ and tab\\tbed\/:/,
+    );
   });
 
   it('a nested repository with such a name is announced on one clean line', async () => {
@@ -400,7 +402,9 @@ describe('checkpoints: names in notices are made safe to print', () => {
     const cps = new Checkpoints(cwd);
     expect(await cps.snapshot('t', 0)).toBeDefined();
     const notice = cps.takeWarning() ?? '';
-    expect(notice).toMatch(/^Checkpoints don't cover xy z\/: it is a git repository of its own/);
+    expect(notice).toMatch(
+      /^Checkpoints don't cover x\\u001b\]0;TITLE\\u0007y\\nz\/: it is a git repository of its own/,
+    );
     expect(notice).not.toMatch(UNSAFE);
   });
 

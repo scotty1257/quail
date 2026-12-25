@@ -289,13 +289,13 @@ describe('what /retry says', () => {
   }
 
   // A file name is whatever its maker typed: an escape sequence in one would retitle the terminal.
-  it('names the files it would overwrite with escapes and line breaks taken out', async () => {
+  it('names the files it would overwrite on one line, as they are written', async () => {
     const { host, restore } = retryHost({ conflicts: ['x\x1b]0;TITLE\x07y\nz', 'b.txt'] });
     await runSlash('/retry', host);
     expect(restore).not.toHaveBeenCalled();
     expect(host.s.cutTo).not.toHaveBeenCalled();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toMatch(
-      /^Didn't retry: 2 files may hold changes of yours from during or since the turn \(xy z, b\.txt\), and/,
+      /^Didn't retry: 2 files may hold changes of yours from during or since the turn \(x\\u001b\]0;TITLE\\u0007y\\nz, b\.txt\), and/,
     );
   });
 

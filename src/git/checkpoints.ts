@@ -23,7 +23,7 @@ import { promisify } from 'node:util';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { codeSpan } from '../util/mdtext';
-import { displayText } from '../util/text';
+import { nameInOneLine } from '../util/text';
 import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide, sameConflicts } from './fileside';
 import { hasAllWords, linesTakenOut, tookOneOf } from './words';
 
@@ -2585,9 +2585,10 @@ export class RestoreError extends Error {
     gitDir: string,
     nothingChanged = false,
   ) {
-    // Names and git's own words reach a notice: made safe to print, like the names in the other notices.
-    const list = (paths: string[]) => paths.slice(0, 10).map(displayText).join(', ') + (paths.length > 10 ? ', …' : '');
-    const reason = displayText(why);
+    // Names and git's own words reach a notice: on one line and as they are written, like the names in the others.
+    const list = (paths: string[]) =>
+      paths.slice(0, 10).map(nameInOneLine).join(', ') + (paths.length > 10 ? ', …' : '');
+    const reason = nameInOneLine(why);
     const head = nothingChanged
       ? `Nothing was rewound: ${reason}. Run /rewind again to see the files as they are now.`
       : `Rewind stopped partway (${reason}). ` +
@@ -2651,12 +2652,11 @@ function asGitPrints(name: string): string {
 const LEFT_OUT_NAMED = 3;
 
 /**
- * `a, b and c`, or the first few names and how many more: `a, b, c and 2 more`. Each name is made safe to print: a
- * file or folder name can hold an escape sequence that retitles the terminal, or a line break that starts a line
- * the reader takes for quail's own.
+ * `a, b and c`, or the first few names and how many more: `a, b, c and 2 more`. Each name is on one line, with
+ * what can't be seen in it written out: a file or folder name can hold any character, a line break among them.
  */
 function nameList(names: string[]): string {
-  const paths = names.map(displayText);
+  const paths = names.map(nameInOneLine);
   const named = paths.length > LEFT_OUT_NAMED ? paths.slice(0, LEFT_OUT_NAMED) : paths.slice(0, -1);
   const last = paths.length > LEFT_OUT_NAMED ? `${paths.length - LEFT_OUT_NAMED} more` : paths.at(-1);
   return named.length ? `${named.join(', ')} and ${last}` : `${last}`;

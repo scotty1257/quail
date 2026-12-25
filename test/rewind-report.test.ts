@@ -116,9 +116,11 @@ describe('file names in what /rewind says', () => {
     expect(codeSpans(r.lines)).toEqual(expect.arrayContaining(['eviltxt.sh', 'notes.md']));
   });
 
-  it('and out of a rewind that stopped', () => {
-    const err = new RestoreError('git said no', [NASTY], [NASTY, 'b.txt'], 'abc123', '/shadow.git');
+  it('a rewind that stopped names each on one line, as it is written', () => {
+    const err = new RestoreError(`git could not write ${NASTY}`, [NASTY], [NASTY, '❤️ b.txt'], 'abc123', '/shadow.git');
     expect(err.message).not.toMatch(UNSAFE);
-    expect(err.message).toContain('Restored: xy z. Not restored: xy z, b.txt.');
+    const shown = 'x\\u001b]0;TITLE\\u0007y\\nz';
+    expect(err.message).toContain(`Rewind stopped partway (git could not write ${shown}).`);
+    expect(err.message).toContain(`Restored: ${shown}. Not restored: ${shown}, ❤️ b.txt.`);
   });
 });

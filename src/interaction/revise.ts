@@ -13,7 +13,7 @@ import type { Session } from '../agent/session';
 import { pinsNow } from '../custom/commands';
 import { FilesChanged, untouchedLines } from '../git/checkpoints';
 import { trimCapture } from '../memory/capture';
-import { displayText } from '../util/text';
+import { nameInOneLine } from '../util/text';
 import type { CommandHost } from './slash/host';
 import { readPins } from './turnpins';
 
@@ -210,7 +210,7 @@ async function restoreTurnFiles(
     const { conflicts } = await cps.planRestore(cp);
     if (conflicts.length) {
       const [files, them] = conflicts.length === 1 ? ['1 file', 'it'] : [`${conflicts.length} files`, 'them'];
-      const named = `${conflicts.slice(0, 5).map(displayText).join(', ')}${conflicts.length > 5 ? ', …' : ''}`;
+      const named = `${conflicts.slice(0, 5).map(nameInOneLine).join(', ')}${conflicts.length > 5 ? ', …' : ''}`;
       return refusal(
         'files',
         `Didn't retry: ${files} may hold changes of yours from during or since the turn (${named}), and retrying could lose them. /rewind shows what would be lost and can keep ${them}.`,
