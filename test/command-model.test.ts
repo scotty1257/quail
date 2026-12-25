@@ -221,6 +221,14 @@ describe('a command that names a hosted model once the conversation has read a s
     expect(readyOn(s, { model }).model).toBe('small');
   });
 
+  it('names the file it read on one line', () => {
+    const s = session('small');
+    s.egress.note('read a secret (~/.ssh/one\ntwo)');
+    const { unpin, kept: said } = pinForTurn(s, { model: 'hosted/m1' });
+    unpin();
+    expect(said).toContain('this conversation read a secret (~/.ssh/one\\ntwo), and hosted/m1 runs at hosted.');
+  });
+
   it('its message is held to the rules that the session just brought back', () => {
     const older = { rules: 'older' };
     const back = { rules: 'back' };

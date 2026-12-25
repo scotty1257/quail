@@ -55,7 +55,7 @@ import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import type { CompactedCount, Memory, SavedAt } from '../store/db';
 import { firstLines } from '../util/count';
-import { headText } from '../util/text';
+import { headText, nameInOneLine } from '../util/text';
 import { groundTurn } from './grounding';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
@@ -936,7 +936,7 @@ export function createSession(o: {
     if (taint) {
       yield {
         type: 'notice',
-        text: `Skipped the automatic web search: this conversation ${taint}, and searching could send part of it out. /clear starts fresh.`,
+        text: `Skipped the automatic web search: this conversation ${nameInOneLine(taint)}, and searching could send part of it out. /clear starts fresh.`,
       };
       return context;
     }

@@ -86,7 +86,7 @@ import {
 import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
-import { inOneLine, normalizeText } from '../util/text';
+import { inOneLine, nameInOneLine, normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { untilStopped, within } from '../util/within';
 import { type Approval, approvalFor } from './approval';
@@ -2932,7 +2932,8 @@ export class Session {
     const server = serverOf(host, to);
     if (server !== undefined && server === serverOf(host, own)) return;
     const taint = this.policy.egressTaint();
-    return taint ? { taint, place: placeOf(host, to) } : undefined;
+    // Said in a notice, and it may name a file.
+    return taint ? { taint: nameInOneLine(taint), place: placeOf(host, to) } : undefined;
   }
 
   /**

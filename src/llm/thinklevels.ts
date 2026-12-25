@@ -1,5 +1,5 @@
 import type { Config, Mode } from '../config';
-import { displayText } from '../util/text';
+import { displayText, nameInOneLine } from '../util/text';
 import type { Think } from './backend';
 import { alwaysThinks, providerKind } from './client';
 import { cachedOpenRouterModel } from './openrouter';
@@ -116,7 +116,7 @@ export function readAskedThink(word: string): { think?: Think; badThink?: string
 /** What to say about a `think:` word that readAskedThink refused; `where` is the file to change. */
 export function ignoredThink(word: string, where: string): string {
   const shown = displayText(word.slice(0, 40)).replaceAll('`', "'");
-  return `\`think: ${shown}\` in ${where} is ignored: write off, low, medium, high, true or false.`;
+  return `\`think: ${shown}\` in ${nameInOneLine(where)} is ignored: write off, low, medium, high, true or false.`;
 }
 
 /**

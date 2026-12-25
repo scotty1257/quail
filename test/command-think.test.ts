@@ -69,6 +69,12 @@ describe('what think: takes in a file', () => {
     },
   );
 
+  it('names the file on one line, as it is written', async () => {
+    writeFileSync(join(commandsDir(), 'plan\nit.md'), file('think: maximum'));
+    const { notice } = await expandCommand(loadCommands(cwd)[0], '', cwd);
+    expect(notice).toContain(`in ${join(commandsDir(), 'plan\\nit.md')} is ignored`);
+  });
+
   it('says nothing about a file without the line, or with one it knows', async () => {
     expect((await expandCommand(command('model: big'), '', cwd)).notice).toBeUndefined();
     expect((await expandCommand(command('think: low'), '', cwd)).notice).toBeUndefined();

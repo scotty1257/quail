@@ -11,7 +11,7 @@ import { commandReadTaint } from '../tools/classify';
 import { envValueIn, envValues } from '../tools/envvalues';
 import { tildify } from '../util/format';
 import { readSmallFile } from '../util/smallfile';
-import { inOneLine, nameSlug } from '../util/text';
+import { headText, inOneLine, nameSlug } from '../util/text';
 import { skillSlashName } from './skillcommand';
 import { onOneLine, parseFrontmatter, scanSkills, withoutComment } from './skills';
 
@@ -244,7 +244,7 @@ function commandTrusted(c: CustomCommand, cwd: string | undefined): boolean {
 function leftOutNotice(c: CustomCommand, shell: string[], cwd: string): string {
   // The project's own words, which the owner is asked to allow: what can't be seen in them is written out.
   const where = c.file ? inOneLine(relative(cwd, c.file)) : 'the project';
-  const quoted = (s: string) => `\`${inOneLine(s.length > 200 ? `${s.slice(0, 199)}…` : s)}\``;
+  const quoted = (s: string) => `\`${inOneLine(s.length > 200 ? `${headText(s, 199)}…` : s)}\``;
   const parts = shell.slice(0, 3).map(quoted).join(', ');
   const ran = [
     ...(shell.length ? [`without its shell commands (${parts}${shell.length > 3 ? ', …' : ''})`] : []),

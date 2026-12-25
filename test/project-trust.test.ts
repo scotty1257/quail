@@ -601,6 +601,12 @@ describe('project commands that name a model', () => {
     expect(notice).toContain('not on `a\\u202eb`');
   });
 
+  it('are cut between characters, not inside one', async () => {
+    const dir = project({ '.quail/commands/both.md': `Look: !\`${'x'.repeat(198)}🐦 and more\`` });
+    const { notice } = await expandCommand(command(dir, '/both'), '', dir);
+    expect(notice).toContain(`(\`${'x'.repeat(198)}…\`)`);
+  });
+
   it('are what /trust asks about, and changing one asks again', async () => {
     const dir = project({ '.quail/commands/ask.md': ASK, '.quail/commands/hi.md': 'Say hi' });
     expect(untrusted(dir)).toMatch(/^\.quail\/commands\/ask\.md names the model it runs on\. .*\/trust/);
