@@ -224,8 +224,8 @@ export class Checkpoints {
   private editedOutside = new Set<string>();
   /** What the ignored files said before the last tool call (see readHidden). */
   private hiddenTexts = new Map<string, HiddenText>();
-  /** How many tool calls replaced the text of an ignored file, by path (see textsGone). */
-  private rewrites = new Map<string, number>();
+  /** How many tool calls in a row replaced the text of an ignored file, and what the last one left (see textsGone). */
+  private rewrites = new Map<string, { times: number; left: string }>();
   /** Where hiddenFiles starts: the first ignored files and folders at the last snapshot, but for build folders. */
   private ignored: string[] = [];
   /**
@@ -1208,19 +1208,23 @@ export class Checkpoints {
    * not in it now (#549). Only a file that changed is read, so a call that left them alone costs a look at each.
    *
    * What a file said that many calls write anew is not looked for after the first few times: it is a status or a
-   * report, and the search costs up to a second when a thousand files changed. A deleted file always counts.
+   * report, and the search costs up to a second when a thousand files changed. A deleted file always counts, and so
+   * does a text that no call left there: the owner has filled in a note again that quail emptied.
    */
   private async textsGone(texts: Map<string, HiddenText>): Promise<string[]> {
     const gone = await mapLimit([...texts], 16, async ([path, { version, text }]) => {
+      let left: string;
       try {
-        if (versionOf(lstatSync(join(this.cwd, path), { bigint: true })) === version) return false;
+        left = versionOf(lstatSync(join(this.cwd, path), { bigint: true }));
+        if (left === version) return false;
         if (tookOneOf([text])('', textOf(await readSide(join(this.cwd, path), MAX_MERGED_BYTES)))) return false;
       } catch {
         return true;
       }
       if (!this.onDisk(path)) return true;
-      const times = (this.rewrites.get(path) ?? 0) + 1;
-      this.rewrites.set(path, times);
+      const last = this.rewrites.get(path);
+      const times = last?.left === version ? last.times + 1 : 1;
+      this.rewrites.set(path, { times, left });
       return times <= MAX_REWRITES;
     });
     return [...texts.values()].filter((_, i) => gone[i]).map(({ text }) => text);

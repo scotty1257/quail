@@ -91,6 +91,19 @@ describe('a rewind asks about a file into which quail put the words of an ignore
     expect(read('README.md')).toBe(README + NOTES);
   });
 
+  it('and when quail had emptied it many times, and the owner filled it in again', async () => {
+    const { put, cps, turn, merge } = project({ 'notes.txt': 'one two three\n' });
+    for (const next of ['four five six\n', 'seven eight nine\n', 'ten eleven twelve\n', NOTES]) {
+      await turn(() => put('notes.txt', ''));
+      put('notes.txt', next);
+    }
+    const cp = await turn(() => {
+      merge('notes.txt', 'README.md');
+      put('notes.txt', '');
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
   it('and emptied in a later turn', async () => {
     const { put, cps, turn, merge } = project({ 'notes.txt': NOTES });
     const cp = await turn(() => merge('notes.txt', 'README.md'));
