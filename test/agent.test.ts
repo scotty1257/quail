@@ -179,6 +179,7 @@ describe('agent loop', () => {
     ['an argument the tool doesn’t have', { cmd: 'echo edited' }, 'run_command has no argument named cmd'],
     ['a layer round the arguments', { arguments: { command: 'echo edited' } }, 'no argument named arguments'],
     ['nothing at all', {}, 'the change is empty'],
+    ['a change that is missing', undefined as never, 'the change is empty'],
   ])('runs neither the command nor the edit when the user changed it to %s, and goes on', async (_what, edit, why) => {
     const s = await session('code', { sandbox: false });
     const first = call('run_command', { command: 'echo one > ran.txt' });
@@ -196,9 +197,23 @@ describe('agent loop', () => {
     expect(end).toMatchObject({ label: 'echo one > ran.txt', result: { isError: true } });
     expect(evs.flatMap((e) => (e.type === 'notice' ? [e.text] : [])).join('\n')).toContain(why);
     const told = String(fake.requests[1].messages.at(-1)?.content);
-    for (const words of [why, 'The user changed this run_command call', JSON.stringify(edit), 'This is not a no'])
+    for (const words of [why, 'The user changed this run_command call', JSON.stringify(edit ?? {}), 'This is not a no'])
       expect(told).toContain(words);
     expect(told).not.toContain('declined');
+  });
+
+  it('says only that the call was stopped when the turn is stopped as a change that can’t be used comes in', async () => {
+    const s = await session('code', { sandbox: false });
+    fake.script = [call('run_command', { command: 'echo one > ran.txt' })];
+    const stop = new AbortController();
+    const approve = async (): Promise<ApprovalAnswer> => {
+      stop.abort();
+      return { edit: { command: 5 } };
+    };
+    const evs = await collect(s.run('run it', { signal: stop.signal, approve }));
+    expect(existsSync(join(s.cwd, 'ran.txt'))).toBe(false);
+    expect(evs.find((e) => e.type === 'tool_end')).toMatchObject({ result: { summary: 'interrupted' } });
+    expect(evs.flatMap((e) => (e.type === 'notice' ? [e.text] : [])).join('\n')).not.toContain('goes on with the task');
   });
 
   it('runs neither in auto mode, where a command still asks', async () => {

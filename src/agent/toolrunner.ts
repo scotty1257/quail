@@ -299,8 +299,14 @@ export class ToolRunner {
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
       }
+      // Esc while the approval was open: the call must not run after the user asked to stop.
+      if (opts.signal.aborted) {
+        yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+        return 'stop';
+      }
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
+        // Esc while the hooks judged it.
         if (opts.signal.aborted) {
           yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
           return 'stop';
@@ -324,11 +330,6 @@ export class ToolRunner {
       }
       // A read that asks for a reason of its own (a rule, a secret) says nothing of the call from the text.
       if (need.reason === RECOVERED_REASON) state.answered(true);
-    }
-    // Esc while the approval was open: the call must not run after the user asked to stop.
-    if (opts.signal.aborted) {
-      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
-      return 'stop';
     }
 
     // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
@@ -646,7 +647,8 @@ export class ToolRunner {
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
-    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit };
+    // A change that is missing is an empty one, never a yes to the call as it was.
+    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {} };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
     return {};
   }
