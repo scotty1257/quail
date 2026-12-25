@@ -70,7 +70,8 @@ describe('a Stop for a message that is got ready to be sent again', () => {
   const frame = (seq: number, controller: object, turnId?: string) =>
     ({ v: 1, kind: 'event', sessionId: 's', seq, controller, ...(turnId ? { turnId } : {}) }) as never;
   const busy = (seq: number, on: boolean) => frame(seq, { kind: 'status.changed', busy: on });
-  const started = (seq: number) => frame(seq, { kind: 'turn.started', turnId: 't1', input: 'hi' }, 't1');
+  const started = (seq: number, turnId = 't1') => frame(seq, { kind: 'turn.started', turnId, input: 'hi' }, turnId);
+  const ended = (seq: number, turnId: string) => frame(seq, { kind: 'turn.ended', turnId, outcome: 'done' }, turnId);
   /** The Stops that reach the engine for a press while quail works and no turn runs, once `after` has happened. */
   async function stops(after: never[]) {
     const waiting = applyFrame(emptyConversation(), busy(1, true), 0);
@@ -87,6 +88,12 @@ describe('a Stop for a message that is got ready to be sent again', () => {
 
   it('stops its turn when that began before the Stop arrived', async () => {
     expect(await stops([started(2)])).toEqual([null, 't1']);
+  });
+
+  it('stops its turn too when the conversation has earlier turns, which are drawn again first', async () => {
+    const redrawn = [frame(2, { kind: 'transcript.reset' }), started(3, 'saved-1'), ended(4, 'saved-1')];
+    expect(await stops([...redrawn, started(5)])).toEqual([null, 't1']);
+    expect(await stops([...redrawn, busy(5, false), started(6)])).toEqual([null]);
   });
 
   it('stops no message that runs after it, or after another command', async () => {

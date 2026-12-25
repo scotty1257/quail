@@ -1,6 +1,12 @@
 import type { ViewerState } from '../../src/engine/protocol/results';
-import type { Block, ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
-import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
+import {
+  type Block,
+  type ControllerLine,
+  EMPTY_TRANSCRIPT,
+  isReplayedTurn,
+  type Frame as ReplayFrame,
+  type TranscriptState,
+} from '../../src/interaction/blocks';
 import { cardPlacement } from '../../src/interaction/card';
 import { reduce } from '../../src/interaction/reduce';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
@@ -253,10 +259,13 @@ function preparingAfter(s: ConversationState, f: EventFrame): Block | undefined 
   return { id, kind: 'user', turnId: id, text: c.command, ...(f.at === undefined ? {} : { at: f.at }) };
 }
 
-/** What holds the conversation after a frame, if no turn does. A hold begins with a status frame that says busy. */
+/**
+ * What holds the conversation after a frame, if no turn does. A hold begins with a status frame that says busy. The
+ * earlier turns that a retry or an edit has drawn again, before its message starts, don't end it.
+ */
 function holdingAfter(s: ConversationState, f: EventFrame): string | undefined {
   const c = f.controller;
-  if (c?.kind === 'turn.started') return undefined;
+  if (c?.kind === 'turn.started') return isReplayedTurn(c.turnId) ? s.holding : undefined;
   if (c?.kind !== 'status.changed' || typeof c.busy !== 'boolean') return s.holding;
   return c.busy && runningAfter(s, f) === undefined ? `holding-${f.seq}` : undefined;
 }
