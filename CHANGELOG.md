@@ -776,6 +776,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `edit_file` finds text in files with carriage returns inside their lines.
 - A terminal title without its end no longer hides lines of a file or an output from the model.
 - `write_file` no longer creates a file called `data.txt:3` when the model names a line of `data.txt`.
+- What you type on the page while an edited message is on its way stays in the message box, and Enter sends it as a message of its own.
+- Stop also works when a retried or edited message has just begun to run.
+- A llama-server that hangs holds a message with an image for 5 seconds at most, not 10.
 
 ## [0.4.0] - 2026-12-11
 
