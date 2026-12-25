@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasAllWords, tookOneOf } from '../src/git/words';
+import { hasAllWords, linesTakenOut, tookOneOf } from '../src/git/words';
 
 const NOTE = 'Call the plumber on Monday\nOrder seeds for spring\n';
 const README = '# Shop\n\nInstall it with npm, then open the app.\n';
@@ -71,5 +71,21 @@ describe('whether a change put the words of another file into this one', () => {
     const test = tookOneOf(['Paint the garden fence\n', NOTE]);
     expect(test(README, README + NOTE)).toBe(true);
     expect(test(README + NOTE, README + NOTE)).toBe(false);
+  });
+});
+
+describe('the lines that were taken out of a text', () => {
+  const list = '- [ ] call the plumber\n- [ ] order seeds\nmilk\n';
+
+  it('are those that went, but for a line of one word', () => {
+    expect(linesTakenOut(list, '- [ ] call the plumber\n')).toEqual(['order seeds']);
+  });
+
+  it.each([
+    ['nothing went', `${list}\n`],
+    ['only their order or marks changed', '* order seeds\n* milk\n* call the plumber\n'],
+    ['a line is new', '- [ ] call the plumber\n- [ ] order bulbs\nmilk\n'],
+  ])('are none when %s', (_what, now) => {
+    expect(linesTakenOut(list, now)).toEqual([]);
   });
 });

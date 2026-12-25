@@ -14,6 +14,7 @@ import { tempDir } from './helpers';
 vi.setConfig({ testTimeout: 30_000 });
 
 const README = '# Shop\n\nInstall it with npm.\n';
+const LONGER = 'Paint the garden fence\nCall the plumber on Monday\nBuy two bags of soil\nOrder seeds for spring\n';
 const NOTES = 'Call the plumber on Monday\nOrder seeds for spring\n';
 
 /** A project that ignores notes and local settings, with these files, and what the tests do in it. */
@@ -104,6 +105,27 @@ describe('a rewind asks about a file into which quail put the words of an ignore
     expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
   });
 
+  it('when only a line was moved out of the ignored one', async () => {
+    const { put, cps, turn } = project({ 'notes.txt': LONGER });
+    const cp = await turn(() => {
+      put('README.md', `${README}- Order seeds for spring\n`);
+      put('notes.txt', LONGER.replace('Order seeds for spring\n', ''));
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
+  it('when its lines were moved out one by one, in many calls', async () => {
+    const lines = ['one is red', 'two is blue', 'three is green', 'four is grey', 'five is pink', 'six is black'];
+    const { put, cps, turn } = project({ 'notes.txt': [...lines, ...LONGER.split('\n'), 'a', 'b'].join('\n') });
+    const rest = (n: number) => [...lines.slice(n), ...LONGER.split('\n'), 'a', 'b'].join('\n');
+    await turn(...[1, 2, 3, 4].map((n) => () => put('notes.txt', rest(n))));
+    const cp = await turn(() => {
+      put('README.md', `${README}five is pink\n`);
+      put('notes.txt', rest(5));
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
   it('and emptied in a later turn', async () => {
     const { put, cps, turn, merge } = project({ 'notes.txt': NOTES });
     const cp = await turn(() => merge('notes.txt', 'README.md'));
@@ -175,6 +197,27 @@ describe('a rewind does not ask about', () => {
     const cp = await turn(() => {
       merge('notes.txt', 'README.md');
       put('notes.txt', left);
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  const log = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => `request ${from + i} took ${(from + i) * 3} ms`).join('\n');
+  it.each([
+    ['a log that was rotated', log(1, 40), log(3, 43), 'request 2 took 6 ms'],
+    [
+      'a lock file with a new version',
+      'a 1.0.0 ok\nb 2.0.0 ok\nc 3.0.0 ok',
+      'a 1.0.0 ok\nb 2.0.1 ok\nc 3.0.0 ok',
+      'b 2.0.0 ok',
+    ],
+    ['a line that was changed in one word', LONGER, LONGER.replace('spring', 'autumn'), 'Order seeds for spring'],
+    ['a line of one word', `${LONGER}milk`, LONGER, 'milk'],
+  ])('a file that quotes %s', async (_what, before, after, quoted) => {
+    const { put, cps, turn } = project({ 'notes.txt': before });
+    const cp = await turn(() => {
+      put('README.md', `${README}${quoted}\n`);
+      put('notes.txt', after);
     });
     expect((await cps.planRestore(cp)).conflicts).toEqual([]);
   });

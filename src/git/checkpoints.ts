@@ -24,7 +24,7 @@ import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { displayText } from '../util/text';
 import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide } from './fileside';
-import { hasAllWords, tookOneOf } from './words';
+import { hasAllWords, linesTakenOut, tookOneOf } from './words';
 
 const run = promisify(execFile);
 
@@ -1206,6 +1206,7 @@ export class Checkpoints {
   /**
    * Those of these texts that a tool call took out of their file: it deleted the file, or half of the text or more is
    * not in it now (#549). Only a file that changed is read, so a call that left them alone costs a look at each.
+   * Of a file that keeps more than half, the lines that were taken out of it, each by itself (#553).
    *
    * What a file said that many calls write anew is not looked for after the first few times: it is a status or a
    * report, and the search costs up to a second when a thousand files changed. A deleted file always counts, and so
@@ -1216,18 +1217,19 @@ export class Checkpoints {
       let left: string;
       try {
         left = versionOf(lstatSync(join(this.cwd, path), { bigint: true }));
-        if (left === version) return false;
-        if (tookOneOf([text])('', textOf(await readSide(join(this.cwd, path), MAX_MERGED_BYTES)))) return false;
+        if (left === version) return [];
+        const now = textOf(await readSide(join(this.cwd, path), MAX_MERGED_BYTES));
+        if (tookOneOf([text])('', now)) return linesTakenOut(text, now);
       } catch {
-        return true;
+        return [text];
       }
-      if (!this.onDisk(path)) return true;
+      if (!this.onDisk(path)) return [text];
       const last = this.rewrites.get(path);
       const times = last?.left === version ? last.times + 1 : 1;
       this.rewrites.set(path, { times, left });
-      return times <= MAX_REWRITES;
+      return times <= MAX_REWRITES ? [text] : [];
     });
-    return [...texts.values()].filter((_, i) => gone[i]).map(({ text }) => text);
+    return gone.flat();
   }
 
   /**
