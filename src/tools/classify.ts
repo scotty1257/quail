@@ -1700,6 +1700,17 @@ function leadsOf({ word, folder }: Touched, cwd: string, fillIn: FillIn): Lead[]
   );
 }
 
+/**
+ * Whether a word such as `$PWD/$f` can turn into several, of which only the first is in the folder: bash splits what
+ * `read` put in `f`, and a list has many. In quotes it stays one word, except for `$@`.
+ */
+function mayBeSeveral(word: string, line: ShellLine): boolean {
+  if (!/^\$.+\$/s.test(word)) return false;
+  if (/\$\{?@/.test(word)) return true;
+  const quoted = `"${word}"`;
+  return !line.texts[0].includes(quoted) || line.texts[0].replaceAll(quoted, '').includes(word);
+}
+
 /** System folders and /etc, by any of macOS's names for them. The volume finds /etc for /ETC. */
 const SYSTEM_FOLDERS = [
   ...['/etc', '/usr', '/bin', '/sbin', '/opt', '/nix', '/Library', '/Applications', '/System'],
@@ -1772,7 +1783,9 @@ function installedWriteReason(line: ShellLine, cwd: string, root: string): strin
     if (SOMEONES_FOLDER.test(word) && folders.has(word))
       return `${does} ${word}, and quail can't tell which folder that is`;
     // Words quail can't follow all lead to the same places, so they are looked up once for each verb.
-    const leads = leadsOf(touching, cwd, fillIn);
+    const own = leadsOf(touching, cwd, fillIn);
+    const isLoose = mayBeSeveral(word, line) && !!fillIn(word)?.some((filled) => /.[$`]/s.test(filled));
+    const leads = own && isLoose ? [...own, ...anyPath(line, cwd, false, fillIn)] : own;
     const place = leads ? `${does} ${word} in ${folder}` : `${does} ${isFed}`;
     if (looked.has(place)) continue;
     looked.add(place);
