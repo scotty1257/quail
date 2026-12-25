@@ -126,20 +126,22 @@ export const planText = (plan: string): string => writtenOut(plainBreaks(plan), 
  * fence with more than a language after it.
  */
 export function showWholePlan(tokens: Token[], marked: Pick<Marked, 'walkTokens'>): void {
-  // The words of the links, which have their address after them already.
-  const linkWords = new Set<Token>();
+  // The words that have their address after them already: those of a link, and code that showCodeAddress went through.
+  const addressed = new Set<Token>();
   marked.walkTokens(tokens, (token) => {
     if (isMathToken(token)) asWritten(token, token.type === 'math' ? 'codespan' : 'code');
     else if (token.type === 'table' && hasMoreCells(token as Tokens.Table)) asWritten(token, 'code');
     else if (token.type === 'code' && /\s/.test(token.lang?.trim() ?? '')) asWritten(token, 'code');
     else if (token.type === 'def') asWords(token);
+    else if (token.type === 'codespan' && !addressed.has(token))
+      addressed.add(showCodeAddress(token as Tokens.Codespan));
     else if (token.type === 'link') {
       showAddress(token as Tokens.Link);
-      marked.walkTokens((token as Tokens.Link).tokens, (t) => void linkWords.add(t));
+      marked.walkTokens((token as Tokens.Link).tokens, (t) => void addressed.add(t));
     } else if (token.type === 'image')
       token.text = `${token.text} (${inAscii(token.href)}${token.title ? ` "${token.title}"` : ''})`.trim();
     if (token.type === 'text' || token.type === 'image') token.text = writtenOut(token.text, { prose: true });
-    if (token.type === 'text' && !linkWords.has(token)) token.text = withAddresses(token.text);
+    if (token.type === 'text' && !addressed.has(token)) token.text = withAddresses(token.text);
   });
 }
 
@@ -170,6 +172,19 @@ function showAddress(link: Tokens.Link): void {
   link.tokens.push(text(' ('), shown, text(`${link.title ? ` "${link.title}"` : ''})`));
   // The terminal adds the address of a link whose words are something else: here it stands there already.
   link.text = link.href;
+}
+
+/**
+ * Puts what a browser opens for the addresses in a code span after it, when that reads otherwise: the code itself stays
+ * as it would be run. Returns the token that holds the code from then on.
+ */
+function showCodeAddress(token: Tokens.Codespan): Token {
+  const opened = (token.text.match(ADDRESS) ?? []).filter((a) => inAscii(a) !== a).map(inAscii);
+  if (!opened.length) return token;
+  const code = { ...token };
+  const words = ` (${opened.join(', ')})`;
+  Object.assign(token, { type: 'text', text: token.raw, tokens: [code, { type: 'text', raw: words, text: words }] });
+  return code;
 }
 
 /** An address up to its host, and the host: `https://user@` and `quail.test`. */

@@ -745,6 +745,8 @@ describe('a plan on its approval card', () => {
       [`Open ${address}, then go on`]: `Open ${address} (${shown}), then go on`,
       [`- **${address}**`]: `${address} (${shown})`,
       [`[d]: ${address} (a title)`]: `[d]: ${address} (${shown}) (a title)`,
+      [`Run \`curl ${address}\` and \`ls\``]: `Run curl ${address} (${shown}) and ls`,
+      '`http://\u0442\u0435st http://\u0442\u0435st/a`': '(http://xn--st-mlc5c, http://xn--st-mlc5c/a)',
       // Said once: a link has its address after its words already, and one in ASCII is what a browser opens.
       'Open https://quail.\u0442\u0435st/a now':
         'Open https://quail.\u0442\u0435st/a (https://quail.xn--st-mlc5c/a) now',
