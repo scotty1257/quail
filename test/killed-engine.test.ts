@@ -230,6 +230,12 @@ async function placesOf(sessionId: string, text: string, label = text) {
   return { again, places: { waits, said } };
 }
 
+/** What waits in any saved conversation. */
+function waitingAnywhere(): string[] {
+  const rows = getDb().prepare('SELECT queued FROM sessions').all() as { queued: string | null }[];
+  return rows.flatMap(({ queued }) => savedQueue(queued)).map(queueLabel);
+}
+
 /** The message goes to the model once, when the owner sends it from where it waits. */
 async function goesOnce(engine: Engine, line: string, text = line): Promise<void> {
   openGate();
@@ -428,8 +434,52 @@ describe('a message that waited and was sent', () => {
     await runs('hooked');
     await engine.quit();
     // The conversation it came from has an id of its own since /clear.
-    const rows = getDb().prepare('SELECT queued FROM sessions').all() as { queued: string | null }[];
-    expect(rows.flatMap(({ queued }) => savedQueue(queued)).map(queueLabel)).toEqual(['and the hotel']);
+    expect(waitingAnywhere()).toEqual(['and the hotel']);
+  }, 60_000);
+
+  it('waits where the owner sees it when they stop it after /clear, and in one place once quail is killed', async () => {
+    const id = await waitingIn('and the hotel');
+    slowHook();
+    const engine = await newEngine().open(id);
+    await vi.waitFor(() => expect(engine.waiting()).toEqual(['and the hotel']), WAIT);
+    await engine.ask('command.invoke', { line: '/clear' });
+    const turnId = await engine.press('and the hotel');
+    await runs('hooked');
+    await engine.ask('turn.interrupt', {});
+    expect(await engine.ended(turnId)).toMatchObject({ queued: true });
+    await vi.waitFor(() => expect(engine.waiting()).toEqual(['and the hotel']), WAIT);
+    await engine.kill();
+    expect(waitingAnywhere()).toEqual(['and the hotel']);
+  }, 60_000);
+
+  it('is gone everywhere once it is taken back after that', async () => {
+    const id = await waitingIn('and the hotel');
+    slowHook();
+    const engine = await newEngine().open(id);
+    await vi.waitFor(() => expect(engine.waiting()).toEqual(['and the hotel']), WAIT);
+    await engine.ask('command.invoke', { line: '/clear' });
+    const turnId = await engine.press('and the hotel');
+    await runs('hooked');
+    await engine.ask('turn.interrupt', {});
+    await engine.ended(turnId);
+    await vi.waitFor(() => expect(engine.waiting()).toEqual(['and the hotel']), WAIT);
+    await engine.ask('queue.recall', { index: 0, text: 'and the hotel' });
+    await engine.kill();
+    expect(waitingAnywhere()).toEqual([]);
+  }, 60_000);
+
+  it('is saved also when an earlier one was taken back out of a conversation nothing was said in', async () => {
+    slowHook();
+    const engine = await newEngine().open();
+    for (const [i, text] of ['and the hotel', 'and the train'].entries()) {
+      await engine.ask('turn.submit', { text });
+      await runs('hooked', i + 1);
+      await engine.ask('turn.interrupt', {});
+      await vi.waitFor(() => expect(engine.waiting()).toEqual([text]), WAIT);
+      if (i === 0) await engine.ask('queue.recall', { index: 0, text });
+    }
+    await engine.kill();
+    expect(waitingAnywhere()).toEqual(['and the train']);
   }, 60_000);
 
   it('waits again then also when it is a command that had just been written', async () => {

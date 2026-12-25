@@ -889,7 +889,9 @@ export class SessionHost {
       queue = stillWaiting(here, others ? [] : there, saved.ids);
       return queueToSave(stillWaiting(there, here, saved.ids));
     });
-    if (others && found) live.queueSaved = { uid: undefined, ids: new Set() };
+    // Gone too with nothing here that waited in it: what waits from now on is this conversation's own (keepUnsaid).
+    const isOver = !found && !here.some(({ id }) => id && saved.ids.has(id));
+    if ((others && found) || isOver) live.queueSaved = { uid: undefined, ids: new Set() };
     return queue;
   }
 
@@ -991,6 +993,12 @@ export class SessionHost {
   private waitsAgain(live: Live, { waited, ...input }: Input): boolean {
     try {
       if (waited && store.waitAgain(waited)) {
+        const { uid, ids } = live.queueSaved;
+        // Since /clear: it is listed here, and the earlier conversation keeps it until this one is saved (awaitSave).
+        if (live.session.savedUid === undefined && uid === waited.uid) {
+          live.queue.unshift({ ...input, id: waited.id });
+          live.queueSaved = { uid, ids: new Set([...ids, waited.id]) };
+        }
         this.syncQueue(live);
         const back = live.queue.findIndex(({ id }) => id === waited.id);
         if (back < 0) return false;
