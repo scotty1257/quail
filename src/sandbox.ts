@@ -532,10 +532,12 @@ async function readRest(outputs: Readable[]): Promise<void> {
 
 /**
  * Lets a daemon keep the output it was given: a closed pipe would end it at its next word. What it writes is thrown
- * away, and quail can quit.
+ * away, and quail can quit. The listeners go, since they would keep the command and all it wrote for as long as the
+ * daemon lives.
  */
 function leaveOpen(output: Readable) {
   output.removeAllListeners('data');
+  output.removeAllListeners('close');
   output.resume();
   (output as Socket).unref();
 }
@@ -590,6 +592,8 @@ export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedR
   let timedOut = false;
   let stoppedFor: SandboxedRun['stoppedFor'];
   const stop = (why: 'timeout' | 'abort') => {
+    // It has ended by itself, and quail only reads the last of its output: the result is its own.
+    if ((child.exitCode ?? child.signalCode) !== null && !group?.alive()) return;
     stoppedFor = why;
     if (why === 'timeout') timedOut = true;
     group?.stop();

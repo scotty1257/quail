@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
+import { spawnSandboxed } from '../src/sandbox';
 import { runCheck, runHooks } from '../src/settings';
 import { killJob, listJobs, runCommandTool, runningJobs, startJob } from '../src/tools/shell';
 import { tempDir } from './helpers';
@@ -158,6 +159,19 @@ describe('the output of a command that leaves a daemon', { timeout: DAEMON_MS + 
   it('is still waited for while a process of the command’s own writes it', async () => {
     const { cwd } = folder();
     expect(await run('(sleep 0.6; echo late) & echo early', cwd)).toMatch(/early.*late/);
+  });
+});
+
+describe('a command that has ended while quail still reads after a daemon', { timeout: DAEMON_MS + 10_000 }, () => {
+  it('is not stopped any more, and leaves nothing that would keep its output', async () => {
+    const { cwd } = folder({ chatty: true });
+    const late = new AbortController();
+    const run = spawnSandboxed(withDaemon('exit 3'), { cwd, signal: late.signal });
+    run.child.stdout.on('data', () => {});
+    run.child.on('exit', () => late.abort());
+    expect(await new Promise((resolve) => run.onEnded(resolve))).toBe(3);
+    expect(run.stoppedFor).toBeUndefined();
+    expect(run.child.stdout.listenerCount('close')).toBe(0);
   });
 });
 
