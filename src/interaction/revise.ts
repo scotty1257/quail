@@ -161,7 +161,7 @@ async function restoreTurnFiles(
       const named = `${conflicts.slice(0, 5).map(displayText).join(', ')}${conflicts.length > 5 ? ', …' : ''}`;
       return refusal(
         'files',
-        `Didn't retry: ${files} may hold changes of yours from during or since the turn (${named}), and retrying would overwrite or delete ${them}. /rewind shows what would be lost and can keep ${them}.`,
+        `Didn't retry: ${files} may hold changes of yours from during or since the turn (${named}), and retrying could lose them. /rewind shows what would be lost and can keep ${them}.`,
       );
     }
     const now = halted();

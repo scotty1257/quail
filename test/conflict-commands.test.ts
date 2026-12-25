@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
@@ -154,6 +154,48 @@ describe('/rewind with a conflict', () => {
     await promptOf(host).onChoose('overwrite');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
     expect(host.s.cutTo).toHaveBeenCalledWith(1, {});
+  });
+
+  /** The question of a rewind past two turns; the owner wrote ideas.md between them, and quail deleted it. */
+  async function deletedHost(alsoEdit: boolean) {
+    const cwd = tempDir('rewind-deleted');
+    const cps = openFileHistory({ cwd, conversation: '', checkpoints: true });
+    await cps.startTurn('first turn', 1);
+    await cps.endTurn();
+    const [cp] = await cps.checkpoints();
+    writeFileSync(join(cwd, 'ideas.md'), 'my ideas\n');
+    if (alsoEdit) writeFileSync(join(cwd, 'mine.md'), 'mine\n');
+    await cps.startTurn('second turn', 1);
+    const endCall = await cps.begin({ name: 'run_command', risk: 'exec' });
+    rmSync(join(cwd, 'ideas.md'));
+    await endCall();
+    await cps.endTurn();
+    const conversation = Conversation.load({ messages: [{ role: 'user', content: 'x' }] });
+    const host = fakeHost(cwd, { history: cps, conversation, cutTo: vi.fn(), save: vi.fn() });
+    await runSlash('/rewind', host);
+    await (vi.mocked(host.setPicker).mock.calls[0][0] as Picker).onSelect(cp.sha);
+    return { cwd, host, prompt: promptOf(host) };
+  }
+
+  it('offers to put back a file of the owner that quail deleted, and says when it did (#536)', async () => {
+    const { cwd, host, prompt } = await deletedHost(false);
+    expect(prompt.title).toBe('Rewinding to before “first turn” would lose 1 deleted file that may be yours');
+    expect(prompt.options[1].label).toBe('Rewind, and put that file back');
+    await prompt.onChoose('skip');
+    expect(readFileSync(join(cwd, 'ideas.md'), 'utf8')).toBe('my ideas\n');
+    expect(host.notice).toHaveBeenLastCalledWith(expect.stringMatching(/, put back 1 deleted file, /), 'ok');
+  });
+
+  it('and says of each file what keeping it means when others are there still', async () => {
+    const { cwd, host, prompt } = await deletedHost(true);
+    expect(prompt.title).toMatch(/would delete 1 file that may be yours and lose 1 deleted file that may be yours$/);
+    expect(prompt.options[1].label).toBe('Rewind, but keep that file as it is and put the deleted one back');
+    await prompt.onChoose('skip');
+    expect(readFileSync(join(cwd, 'mine.md'), 'utf8')).toBe('mine\n');
+    expect(host.notice).toHaveBeenLastCalledWith(
+      expect.stringMatching(/, kept 1 file as it was, put back 1 deleted file, /),
+      'ok',
+    );
   });
 
   it('refuses when the files changed again while the dialog was open', async () => {

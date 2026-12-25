@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import type { Conflict } from '../src/git/fileside';
 import { conflictEffects } from '../src/interaction/conflictpatch';
 import { conflictKey, conflictOptions, conflictPatch, renderConflicts } from '../src/ui/conflict';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
@@ -76,6 +77,27 @@ describe('what a rewind would do to the files it asks about', () => {
     );
     expect(conflictEffects([removed, made, changed, changed])).toBe(
       'overwrite 2 files that may hold changes of yours, delete 1 file that may be yours and put back 1 file deleted since',
+    );
+  });
+});
+
+describe('a file that is gone, of which a rewind would drop the last copy (#536)', () => {
+  const lost: Conflict = { path: 'ideas.md', now: file('mine\n'), restored: { kind: 'missing' }, gone: true };
+  const older: Conflict = { ...lost, restored: file('older\n') };
+
+  it('is counted by itself in what the rewind would do', () => {
+    expect(conflictEffects([lost])).toBe('lose 1 deleted file that may be yours');
+    expect(conflictEffects([lost, { ...older, path: 'b' }, { path: 'c', now: file('x'), restored: file('y') }])).toBe(
+      'overwrite 1 file that may hold changes of yours and lose 2 deleted files that may be yours',
+    );
+  });
+
+  it('is shown with what is in that copy', () => {
+    expect(conflictPatch(lost)).toContain('  deleted since; this is the only copy left\n');
+    expect(conflictPatch(lost)).toContain('\n-mine');
+    expect(conflictPatch(lost)).not.toContain('would be deleted');
+    expect(conflictPatch(older)).toContain(
+      '  deleted since; this is the only copy left, and an older one would come back\n',
     );
   });
 });

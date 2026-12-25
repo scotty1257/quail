@@ -23,7 +23,8 @@ import { promisify } from 'node:util';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { displayText } from '../util/text';
-import { type Conflict, type FileSide, MAX_DIFF_BYTES, readSide } from './fileside';
+import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide } from './fileside';
+import { hasAllWords } from './words';
 
 const run = promisify(execFile);
 
@@ -240,8 +241,11 @@ export class Checkpoints {
   /** By kind of notice: the list the owner was last told about, and the notice waiting to be taken (see announce). */
   private told = new Map<string, string>();
   private notices = new Map<string, string>();
-  /** By checkpoint: the paths the last plan of a rewind to it would change. The rewind touches no other (restoreNow). */
-  private planned = new Map<string, Set<string>>();
+  /**
+   * By checkpoint, the last plan of a rewind to it: the paths it would change, for the rewind touches no other
+   * (restoreNow), and the last copies of the owner's files that it would leave behind.
+   */
+  private planned = new Map<string, { paths: Set<string>; lastCopies: Map<string, LastCopy> }>();
   list: Checkpoint[] = [];
   /**
    * The conversation's saved checkpoints that this folder's repository doesn't hold, as far as is known (see resume).
@@ -1738,7 +1742,8 @@ export class Checkpoints {
    * What rewinding to `cp` would change (as changedSince lists it) and which of those paths were changed outside
    * quail since: after a turn ended, or between turns (before a later checkpoint was taken). Those are the conflicts
    * the user must see before anything is overwritten, with whatever ignored file stands where the rewind would put
-   * something (see unsavedInTheWay). A git failure throws, so the caller restores nothing.
+   * something (see unsavedInTheWay). And the owner's files that quail has deleted since, of which only a checkpoint the
+   * rewind drops has a copy (see lastCopies). A git failure throws, so the caller restores nothing.
    */
   planRestore(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[]; untouched: Untouched }> {
     return this.exclusive(() => this.planNow(cp));
@@ -1753,13 +1758,16 @@ export class Checkpoints {
     const changed = touched.map(statusLine);
     const rewinding = touched.map((c) => c.path);
     const planned = new Set(rewinding);
-    const outside = [await this.changedOutside(cp)];
-    const conflicts = new Set([...rewindConflicts(rewinding, outside), ...(await this.unsavedInTheWay(touched))]);
+    const { outside, deleted } = await this.changedOutside(cp);
+    const conflicts = new Set([...rewindConflicts(rewinding, [outside]), ...(await this.unsavedInTheWay(touched))]);
+    const goes = (path: string) => planned.has(path) && !conflicts.has(path);
+    const lastCopies = await this.notWithin([...conflicts], await this.lastCopies(cp, deleted, goes));
+    for (const path of lastCopies.keys()) conflicts.add(path);
     // The rewind puts back neither what it asks about nor what it leaves alone.
     const kept = changes.filter((c) => isKept(c.path)).map((c) => c.path);
     const renamed = sameWords(changes, new Set([...conflicts, ...kept]));
     for (const path of renamed) if (planned.has(path)) conflicts.add(path);
-    this.planned.set(cp.sha, planned);
+    this.planned.set(cp.sha, { paths: planned, lastCopies });
     return { changed, conflicts: [...conflicts], untouched };
   }
 
@@ -1767,22 +1775,62 @@ export class Checkpoints {
    * The paths changed outside quail since `cp` was taken, turn by turn: what differs between how quail left a turn and
    * the next checkpoint, or the disk now. And the paths to which quail's own turns then took such a change: a rewind
    * that deletes the owner's file under the name quail gave it loses it just the same (#494).
+   *
+   * `deleted` are those of them that went in a later turn, each with the checkpoint of that turn, which has the file.
+   * Not the ones quail only renamed, nor the ones that went between turns: the owner deleted those.
    */
-  private async changedOutside(cp: Checkpoint): Promise<string[]> {
+  private async changedOutside(cp: Checkpoint): Promise<{ outside: string[]; deleted: Map<string, LastCopy> }> {
     const owned = new Set<string>();
+    const deleted = new Map<string, LastCopy>();
     for (let i = Math.max(0, this.list.indexOf(cp)); i < this.list.length; i++) {
       const start = this.list[i].sha;
       const next = this.list.at(i + 1);
       const end = next ? next.settled : this.settled;
-      if (end && owned.size)
-        for (const path of await this.takenTo(start, await this.changesBetween(start, end), owned)) owned.add(path);
-      // No record of how the turn ended (its settle failed): everything since it began may be the user's, quail's own
-      // edits included. Asking about too much beats overwriting silently.
-      const from = end ?? start;
-      const changed = await this.names(next ? ['diff', from, next.sha] : ['diff', '--cached', from]);
-      for (const path of changed) owned.add(path);
+      const later = next?.sha ?? (await this.git(['write-tree'])).stdout.trim();
+      if (owned.size) {
+        const changes = await this.changesBetween(start, end ?? later);
+        const gone = changes.filter((c) => c.status === 'D' && c.was !== GITLINK_MODE && owned.has(c.path));
+        const renamed = gone.length ? await this.renamedBetween(start, end ?? later) : [];
+        for (const c of gone) if (!renamed.includes(c.path)) deleted.set(c.path, { sha: start, id: c.wasId });
+        for (const path of await this.takenTo(start, changes, owned)) owned.add(path);
+      }
+      // No record of how the turn ended (its settle failed, or the conversation was reopened after it): everything
+      // since it began may be the user's, quail's own edits included, and what went may be quail's doing. Asking about
+      // too much beats overwriting silently.
+      for (const path of await this.names(['diff', end ?? start, later])) {
+        owned.add(path);
+        if (end) deleted.delete(path); // the owner deleted it, or has made it again
+      }
     }
-    return [...owned];
+    return { outside: [...owned], deleted };
+  }
+
+  /** The paths that went between two trees and whose file has another name in the second, changed or not. */
+  private async renamedBetween(from: string, to: string): Promise<string[]> {
+    const { stdout } = await this.git(['diff', '-M', '--diff-filter=R', '--name-status', '-z', from, to]);
+    // `R<similarity>`, NUL, the old name, NUL, the new one, NUL.
+    return stdout.split('\0').filter((_, i) => i % 3 === 1);
+  }
+
+  /**
+   * Of the owner's `deleted` files, those whose words a rewind to `cp` would leave in no file: `cp` does not have them,
+   * under any name, and nor does the project now, but for the files the rewind changes unasked (`goes`) (#536).
+   */
+  private async lastCopies(
+    cp: Checkpoint,
+    deleted: Map<string, LastCopy>,
+    goes: (path: string) => boolean,
+  ): Promise<Map<string, LastCopy>> {
+    const gone = [...deleted].filter(([path]) => !this.onDisk(path));
+    if (!gone.length) return new Map();
+    const words = new Set([EMPTY_BLOB]);
+    // `<mode> <type> <id>`, TAB, the path.
+    for (const entry of (await this.git(['ls-tree', '-r', '-z', cp.sha])).stdout.split('\0'))
+      words.add(entry.split(/[ \t]/)[2]);
+    // `<mode> <id> <stage>`, TAB, the path.
+    for (const entry of (await this.git(['ls-files', '--stage', '-z'])).stdout.split('\0'))
+      if (!goes(entry.slice(entry.indexOf('\t') + 1))) words.add(entry.split(' ')[1]);
+    return new Map(gone.filter(([, copy]) => !words.has(copy.id)));
   }
 
   /**
@@ -1822,23 +1870,58 @@ export class Checkpoints {
   }
 
   /**
+   * Of these last copies, those whose words are not all in one of the files the rewind asks about already: a note that
+   * quail renamed and changed in one command is one question, not two.
+   */
+  private async notWithin(asked: string[], copies: Map<string, LastCopy>): Promise<Map<string, LastCopy>> {
+    if (!copies.size || !asked.length) return copies;
+    const texts = (await mapLimit(asked, 16, (path) => readSide(join(this.cwd, path)))).map(textOf);
+    const left = new Map<string, LastCopy>();
+    for (const [path, copy] of copies) {
+      const [side] = await this.sidesAt(copy.sha, [path]);
+      if (!texts.some((text) => hasAllWords(textOf(side), text))) left.set(path, copy);
+    }
+    return left;
+  }
+
+  /**
    * For each path, what is on disk now and what rewinding to `cp` would put there. A fixed number of git processes
    * however many paths there are (a branch switch can make hundreds of conflicts), and files over MAX_DIFF_BYTES are
-   * described rather than read.
+   * described rather than read. A file of the owner's that quail deleted is shown as the plan found its last copy.
    */
   conflicts(cp: Checkpoint, paths: string[]): Promise<Conflict[]> {
     return this.exclusive(async () => {
-      const restored = await this.sidesAt(cp, paths);
+      const restored = await this.sidesAt(cp.sha, paths);
       const now = await mapLimit(paths, 16, (p) => readSide(join(this.cwd, p)));
-      return paths.map((path, i) => ({ path, now: now[i], restored: restored[i] }));
+      const missing = paths.filter((_, i) => now[i].kind === 'missing');
+      const copies = new Map<string, FileSide>();
+      for (const [sha, lost] of this.lastCopiesOf(cp, missing))
+        for (const [i, side] of (await this.sidesAt(sha, lost)).entries()) copies.set(lost[i], side);
+      return paths.map((path, i): Conflict => {
+        const copy = copies.get(path);
+        return copy
+          ? { path, now: copy, restored: restored[i], gone: true }
+          : { path, now: now[i], restored: restored[i] };
+      });
     });
   }
 
-  /** What `cp` holds at each path, read by mode from one `ls-tree` and one `cat-file --batch`. */
-  private async sidesAt(cp: Checkpoint, paths: string[]): Promise<FileSide[]> {
+  /** Which of these paths the last plan of a rewind to `cp` has a last copy of, by the checkpoint that holds it. */
+  private lastCopiesOf(cp: Checkpoint, paths: string[]): Map<string, string[]> {
+    const lastCopies = this.planned.get(cp.sha)?.lastCopies;
+    const bySha = new Map<string, string[]>();
+    for (const path of paths) {
+      const sha = lastCopies?.get(path)?.sha;
+      if (sha) bySha.set(sha, [...(bySha.get(sha) ?? []), path]);
+    }
+    return bySha;
+  }
+
+  /** What a checkpoint's commit holds at each path, read by mode from one `ls-tree` and one `cat-file --batch`. */
+  private async sidesAt(sha: string, paths: string[]): Promise<FileSide[]> {
     const entries = new Map<string, { mode: string; type: string; oid: string; size: number }>();
     for (const chunk of chunks(paths)) {
-      const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', '-l', cp.sha, '--', ...chunk]);
+      const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', '-l', sha, '--', ...chunk]);
       for (const rec of stdout.split('\0')) {
         const m = /^(\d+) (\w+) ([0-9a-f]+) +(\S+)\t(.*)$/s.exec(rec);
         if (m) entries.set(m[5], { mode: m[1], type: m[2], oid: m[3], size: Number(m[4]) });
@@ -1875,12 +1958,15 @@ export class Checkpoints {
    * that is, but nested repositories, what stands where one was, and files the checkpoint may be missing (see
    * Untouched): the checkpoint holds no copy of them, so the rewind keeps its hands off them and `untouched` says
    * which they were. `changed` lists what it did restore or delete, and the kept paths.
+   *
+   * To keep a file that quail deleted since (see lastCopies) is to put its last copy back.
    */
   restore(cp: Checkpoint, opts: { keep?: string[] } = {}): Promise<Restored> {
     return this.exclusive(() => this.restoreNow(cp, opts.keep ?? []));
   }
 
   private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<Restored> {
+    await this.putBackCopies(cp, keepPaths);
     const changes = await this.changesNow(cp);
     const untouched = await this.untouchedBy(cp, changes);
     const isKept = keptTest(untouched);
@@ -1937,11 +2023,34 @@ export class Checkpoints {
    * a file without a question, and works for the rewind (#363). A rewind nobody planned has nothing to compare with.
    */
   private refuseUnplanned(cp: Checkpoint, changes: Change[], keep: Set<string>) {
-    const planned = this.planned.get(cp.sha);
+    const planned = this.planned.get(cp.sha)?.paths;
     const unseen = planned && changes.find((c) => !keep.has(c.path) && !planned.has(c.path));
     if (!unseen) return;
     const why = `${unseen.path} changed since the files were compared`;
     throw new RestoreError(why, [], [], '', this.gitDir, true);
+  }
+
+  /**
+   * Put back the last copies of the kept files that quail deleted, before the rewind does anything else: from then on
+   * they are kept files like any other. When something stands in the place of one, nothing is rewound.
+   */
+  private async putBackCopies(cp: Checkpoint, keep: string[]) {
+    const bySha = this.lastCopiesOf(cp, keep);
+    const refuse = (path: string, blocker: string) => {
+      const why = `${path} can't be put back while ${blocker} is in the way; move it and try again`;
+      throw new RestoreError(why, [], [], '', this.gitDir, true);
+    };
+    const back = [...bySha.values()].flat();
+    for (const path of back) {
+      // git would make room for it: a file standing where it needs a folder would be deleted.
+      const isBlocker = (at: string) => !!this.onDisk(at) && (at === path || !this.onDisk(at)?.isDirectory());
+      const blocker = withParents(path).find(isBlocker);
+      if (blocker) refuse(path, blocker);
+    }
+    const clash = inTheWay(back, back);
+    if (clash) refuse(clash.path, clash.kept);
+    for (const [sha, paths] of bySha)
+      for (const chunk of chunks(paths)) await this.git(['--literal-pathspecs', 'checkout', sha, '--', ...chunk]);
   }
 
   /** The permission bits of the regular files at these project-relative paths, read before a restore replaces them. */
@@ -2095,6 +2204,12 @@ function lastThat<T>(items: T[], test: (item: T) => boolean): T | undefined {
     else high = middle;
   }
   return items[low - 1];
+}
+
+/** Where the last copy of a deleted file is: the checkpoint that holds it, and the id of its content. */
+interface LastCopy {
+  sha: string;
+  id: string;
 }
 
 /** One path that differs between a checkpoint and the staged work tree: git's status letter and the mode on each side. */
@@ -2416,6 +2531,9 @@ const NEVER_HELD = new RegExp(
     .map((e) => e.replaceAll('.', '\\.').replaceAll('*', '.*'))
     .join('|')})$`,
 );
+
+/** The text of a file; empty for what has none. */
+const textOf = (side: FileSide) => (side.kind === 'file' && !isBinary(side.bytes) ? side.bytes.toString() : '');
 
 /** Whether no snapshot takes a file of this name, whatever the project ignores. */
 const isNeverHeld = (name: string) => NEVER_HELD.test(name);

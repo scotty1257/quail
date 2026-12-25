@@ -17,13 +17,16 @@ const megabytes = (side: FileSide) =>
   Math.round((side.kind === 'large' ? side.size : side.kind === 'file' ? side.bytes.length : 0) / 1024 / 1024);
 
 /** What happened to a path, in words, when a diff of its lines doesn't say it. */
-function conflictNotes({ now, restored }: Conflict): string[] {
+function conflictNotes({ now, restored, gone }: Conflict): string[] {
   const notes: string[] = [];
-  if (now.kind === 'missing') notes.push('deleted since; this puts it back');
+  if (gone) {
+    const older = restored.kind === 'missing' ? '' : ', and an older one would come back';
+    notes.push(`deleted since; this is the only copy left${older}`);
+  } else if (now.kind === 'missing') notes.push('deleted since; this puts it back');
   else if (now.kind === 'directory') notes.push('a directory now; this replaces it');
   else if (now.kind === 'symlink') notes.push(`a symlink now (→ ${now.target}); this replaces the link`);
   else if (now.kind === 'other') notes.push('no longer a regular file; this replaces it');
-  if (restored.kind === 'missing' && now.kind !== 'missing') notes.push('would be deleted');
+  if (restored.kind === 'missing' && now.kind !== 'missing' && !gone) notes.push('would be deleted');
   else if (restored.kind === 'directory') notes.push('would become a directory');
   else if (restored.kind === 'symlink') notes.push(`would become a symlink (→ ${restored.target})`);
   const large = [now, restored].find(tooLarge);
@@ -37,14 +40,16 @@ function conflictNotes({ now, restored }: Conflict): string[] {
  * yours and delete 1 file that may be yours". "May", since quail also asks where it can't tell whose a file is.
  */
 export function conflictEffects(conflicts: Conflict[]): string {
-  const files = (cs: Conflict[]) => `${cs.length} ${cs.length === 1 ? 'file' : 'files'}`;
+  const files = (cs: Conflict[], kind = '') => `${cs.length} ${kind}${cs.length === 1 ? 'file' : 'files'}`;
+  const lost = conflicts.filter((c) => c.gone);
   const back = conflicts.filter((c) => c.now.kind === 'missing');
-  const standing = conflicts.filter((c) => c.now.kind !== 'missing');
+  const standing = conflicts.filter((c) => !c.gone && c.now.kind !== 'missing');
   const deleted = standing.filter((c) => c.restored.kind === 'missing');
   const overwritten = standing.filter((c) => c.restored.kind !== 'missing');
   const effects: string[] = [];
   if (overwritten.length) effects.push(`overwrite ${files(overwritten)} that may hold changes of yours`);
   if (deleted.length) effects.push(`delete ${files(deleted)} that may be yours`);
+  if (lost.length) effects.push(`lose ${files(lost, 'deleted ')} that may be yours`);
   if (back.length) effects.push(`put back ${files(back)} deleted since`);
   return effects.length < 2 ? effects.join('') : `${effects.slice(0, -1).join(', ')} and ${effects.at(-1)}`;
 }

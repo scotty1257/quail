@@ -242,13 +242,12 @@ export async function cmdRewind(ctx: CommandContext) {
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
   }
-  const n = shown.length;
   const choice = await host.confirm({
     title: `Rewinding to before “${cp.label}” would ${conflictEffects(shown)}`,
     patch: shown.map(conflictPatch).join('\n'),
     choices: [
       { label: 'Cancel — leave the files and the conversation as they are', value: 'cancel' },
-      { label: `Rewind, but keep ${n === 1 ? 'that file as it is' : `those ${n} files as they are`}`, value: 'skip' },
+      { label: keepLabel(shown), value: 'skip' },
       { label: 'Overwrite — rewind everything, losing the changes shown', value: 'overwrite' },
     ],
   });
@@ -264,23 +263,33 @@ export async function cmdRewind(ctx: CommandContext) {
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
   }
-  await rewindTo(ctx, cp, choice === 'skip' ? shown.map((c) => c.path) : []);
+  await rewindTo(ctx, cp, choice === 'skip' ? shown : []);
+}
+
+/** The choice to keep the files a rewind asks about: as they are, or put back when they are gone (Conflict.gone). */
+function keepLabel(shown: Conflict[]): string {
+  const gone = shown.filter((c) => c.gone).length;
+  const there = shown.length - gone;
+  const those = (n: number) => (n === 1 ? 'that file' : `those ${n} files`);
+  if (!there) return `Rewind, and put ${those(gone)} back`;
+  const keep = `Rewind, but keep ${those(there)} as ${there === 1 ? 'it is' : 'they are'}`;
+  return gone ? `${keep} and put the deleted ${gone === 1 ? 'one' : 'ones'} back` : keep;
 }
 
 /** `n thing` or `n things`. */
 const plural = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}`;
 
 /**
- * Restore the files to `cp`, leaving the paths in `keep` as they are, and trim the conversation to match. The
+ * Restore the files to `cp`, keeping the ones in `keep` (see keepLabel), and trim the conversation to match. The
  * conversation is only touched once the files are back, so a failed restore leaves both as they were.
  */
-async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: string[] = []) {
+async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: Conflict[] = []) {
   const { host } = ctx;
   const s = host.session();
   const notice = host.notice;
   try {
-    const kept = new Set(keep);
-    const done = await s.history.restore(cp, { keep });
+    const kept = new Set(keep.map((c) => c.path));
+    const done = await s.history.restore(cp, { keep: [...kept] });
     const changed = done.changed.filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
     // A turn compaction summarised away has no index any more: the files go back, the conversation stays.
     const at = s.conversation.view.indexAt(cp.messageCount);
@@ -289,9 +298,11 @@ async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: string[] = []
     else s.save();
     await host.resetTranscript();
     const report = rewindReport(changed, done.untouched);
-    const left = keep.length
-      ? `, kept ${plural(keep.length, 'file')} as ${keep.length === 1 ? 'it was' : 'they were'}`
-      : '';
+    const gone = keep.filter((c) => c.gone).length;
+    const there = keep.length - gone;
+    const left =
+      (there ? `, kept ${plural(there, 'file')} as ${there === 1 ? 'it was' : 'they were'}` : '') +
+      (gone ? `, put back ${plural(gone, 'deleted file')}` : '');
     const conversation =
       at === undefined
         ? 'the conversation from before that turn was already summarized, so it was left as it is'

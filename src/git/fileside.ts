@@ -29,6 +29,8 @@ export interface Conflict {
   path: string;
   now: FileSide;
   restored: FileSide;
+  /** The file is not there now, since quail deleted it: `now` is the last copy of it, which keeping it puts back. */
+  gone?: true;
 }
 
 /**
