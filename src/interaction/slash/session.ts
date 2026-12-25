@@ -8,6 +8,7 @@ import { commandsDir, configPath, personaPath } from '../../paths';
 import * as store from '../../store/db';
 import { searchProvider } from '../../tools/web';
 import { ago, tildify } from '../../util/format';
+import { literalMarkdown } from '../../util/literalmarkdown';
 import { pickCopy } from '../copy';
 import { resumeSession, switchMode } from '../lifecycle';
 import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
@@ -143,13 +144,13 @@ export async function cmdMemory(ctx: CommandContext) {
   if (r.notice) host.notice(r.notice.text, r.notice.tone);
 }
 
+/** /todos: the open to-dos. Their words are someone's own, not Markdown. */
 export function cmdTodos(ctx: CommandContext) {
-  const todos = store.listTodos();
-  ctx.host.say(
-    todos.length
-      ? `**Todos**\n\n${todos.map((t) => `- [ ] ${t.text}${t.due ? ` _(due ${t.due})_` : ''} \`#${t.id}\``).join('\n')}`
-      : '_No open todos._',
-  );
+  const rows = store.listTodos().map((t) => {
+    const due = t.due ? ` _(due ${literalMarkdown(t.due)})_` : '';
+    return `- [ ] ${literalMarkdown(t.text)}${due} \`#${t.id}\``;
+  });
+  ctx.host.say(rows.length ? `**Todos**\n\n${rows.join('\n')}` : '_No open todos._');
 }
 
 /** Where a failing turn would go, for /config: nowhere when escalation is off or would leave a hosted model. */

@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { installFakeWindow } from './fake-dom';
+import { oneLine, SAVED_WORDS, shownInTerminal, shownOnPage } from './markdown-words';
 
 const win = installFakeWindow();
 vi.stubGlobal('CSS', { supports: () => false, escape: (s: string) => s });
@@ -99,6 +100,16 @@ describe('exporting memory', () => {
       '- Is a nurse',
       '- Is allergic to penicillin',
     ]);
+  });
+});
+
+describe('a memory in the exported file, which is Markdown', () => {
+  it.each(SAVED_WORDS)('reads as it was saved: %j', async (text) => {
+    const file = (await exported(() => ({ memories: [fact('1', text), fact('2', 'Lives in Porto')] }), '')) ?? '';
+    for (const shown of [shownInTerminal(file), shownOnPage(file)]) {
+      expect(shown).toContain(`${oneLine(text)} (fact, `);
+      expect(shown).toContain('Lives in Porto (fact, ');
+    }
   });
 });
 

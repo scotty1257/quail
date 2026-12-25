@@ -12,6 +12,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/engine/protocol/results';
 import { folded } from '../../../src/store/match';
+import { literalMarkdown } from '../../../src/util/literalmarkdown';
 import { firstField, useFocusAfterRow } from '../focus';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { rowAction, rowSubjects } from '../rowname';
@@ -572,7 +573,7 @@ export function MemoryPage({
   }
 
   function download(memories: MemoryRecord[]) {
-    const lines = memories.map((m) => `- ${m.text} (${m.kind}, ${shortDate(m.created)})`);
+    const lines = memories.map((m) => `- ${literalMarkdown(m.text)} (${m.kind}, ${shortDate(m.created)})`);
     const url = URL.createObjectURL(
       new Blob([`# What Quail remembers\n\n${lines.join('\n')}\n`], { type: 'text/markdown' }),
     );

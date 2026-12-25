@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { shownInTerminal, shownOnPage } from './markdown-words';
+import { oneLine, SAVED_WORDS, shownInTerminal, shownOnPage } from './markdown-words';
 
 /*
  * The lists of /memory are Markdown, and a memory's words in them are not: whatever a memory says is shown as it was
@@ -21,26 +21,6 @@ const { runMemoryCommand } = await import('../src/memory/commands');
 
 const run = async (...args: string[]) => (await runMemoryCommand(structuredClone(DEFAULTS), args)).markdown ?? '';
 
-const WORDS = [
-  'Likes *green* tea and **strong** coffee',
-  'Calls the file _notes_ or __init__.py, never snake_case',
-  'Types `npm test`, and ``` before code',
-  'Writes <b>bold</b> and <!-- notes -->',
-  'Reads &amp; and &lt; as they are, R&D too',
-  'Keeps [x](y), ![x](y), [x][y], [ ] and [1]',
-  '# is the first key of the code',
-  '- is how lists start',
-  '+ and > start a line too',
-  '1. is the first step',
-  '2) is the second',
-  'First line\nsecond line',
-  'First line\n\n- third line\n===\n:--',
-  'Splits with a | b\n| - | - |',
-  'Pays $x$ or $5 and $10, never \\(x\\) or \\[y\\]',
-  'Stores things in C:\\temp\\',
-  'Strikes ~~this~~ and ~that~',
-];
-
 beforeEach(() => {
   vi.stubEnv('QUAIL_DEVICE', 'here');
   store.closeDb();
@@ -51,15 +31,14 @@ describe.each([
   ['the terminal and quail memory', shownInTerminal],
   ['the page', shownOnPage],
 ])('a memory in a list, in %s', (_, shown) => {
-  const flat = (text: string) => text.replace(/\s+/g, ' ');
   const longestWord = (text: string) => text.split(/\W+/).reduce((a, b) => (b.length > a.length ? b : a));
 
-  it.each(WORDS)('shows as it was saved: %j', async (text) => {
+  it.each(SAVED_WORDS)('shows as it was saved: %j', async (text) => {
     const r = journal.addRecord({ text, source: 'user' });
-    expect(shown(await run())).toContain(`${flat(text)} #1`);
-    expect(shown(await run('search', longestWord(text)))).toContain(`${flat(text)} #1`);
+    expect(shown(await run())).toContain(`${oneLine(text)} #1`);
+    expect(shown(await run('search', longestWord(text)))).toContain(`${oneLine(text)} #1`);
     journal.editRecord(r.uid, 'Changed.');
-    expect(shown(await run('history', '1'))).toContain(`added: ${flat(text)}`);
+    expect(shown(await run('history', '1'))).toContain(`added: ${oneLine(text)}`);
   });
 
   it('shows the device, the past conversations, the people and the profile as they are, too', async () => {

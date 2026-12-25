@@ -9,7 +9,29 @@ import { Markdown } from '../web/src/markdown';
  * show the same.
  */
 
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** `text` as the two below give it: each run of white space, a line break too, is one space. */
+export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** Words someone may save, each with something in it that Markdown would read as its own. */
+export const SAVED_WORDS = [
+  'Likes *green* tea and **strong** coffee',
+  'Calls the file _notes_ or __init__.py, never snake_case',
+  'Types `npm test`, and ``` before code',
+  'Writes <b>bold</b> and <!-- notes -->',
+  'Reads &amp; and &lt; as they are, R&D too',
+  'Keeps [x](y), ![x](y), [x][y], [ ] and [1]',
+  '# is the first key of the code',
+  '- is how lists start',
+  '+ and > start a line too',
+  '1. is the first step',
+  '2) is the second',
+  'First line\nsecond line',
+  'First line\n\n- third line\n===\n:--',
+  'Splits with a | b\n| - | - |',
+  'Pays $x$ or $5 and $10, never \\(x\\) or \\[y\\]',
+  'Stores things in C:\\temp\\',
+  'Strikes ~~this~~ and ~that~',
+];
 
 /** What the terminal shows, and `quail` in a shell: wide enough that no line wraps. */
 export const shownInTerminal = (markdown: string): string =>
