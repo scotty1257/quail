@@ -46,10 +46,10 @@ const LOST_ON_THE_WAY: RequestOutcome = {
 };
 
 /**
- * Where the deletes asked for under one sign-in are kept, in place of a conversation's id: theirs are gone, and another
- * browser may not learn what waited in them.
+ * Where the requests for no conversation are kept, by the sign-in that made them: a delete, whose conversations are
+ * gone, and an undo in the memories. Another browser may not learn what waited in the one, or what the other undid.
  */
-export const deletesOf = (signIn: string) => `deletes ${signIn}`;
+export const madeUnder = (signIn: string) => `made under ${signIn}`;
 
 /** The place of an id in a conversation: a client may only speak of requests in one it follows. */
 const placeOf = (sessionId: string, requestId: string) => `${sessionId}\n${requestId}`;

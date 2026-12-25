@@ -6,7 +6,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
-import { activeRecords, addRecord } from '../src/store/memory';
+import { activeRecords, addRecord, forgetRecord } from '../src/store/memory';
 import { FakeOllama } from './fake-ollama';
 import { NO_LOCAL_SERVER } from './helpers';
 import { WAITS_FOR_GATE } from './shell-gate';
@@ -1130,6 +1130,36 @@ describe('a conversation deleted on another page or device', () => {
       () => JSON.stringify(a.conversations.get(sessionId)).includes('Still here.') || undefined,
       'an answer',
     );
+  });
+});
+
+describe('an undo in the memories whose reply the connection lost', () => {
+  const facts = () => activeRecords().map((r) => r.text);
+  /** Two facts, and an undo of the second that the engine hears. `meanwhile` happens before the page is back. */
+  async function undone(meanwhile: () => unknown = () => {}) {
+    for (const r of activeRecords()) forgetRecord(r.uid);
+    for (const text of ['Likes tea.', 'Has a dog.']) addRecord({ text, source: 'user' });
+    const back: (() => void)[] = [];
+    const a = page((_ms, fn) => back.push(fn));
+    await a.connection.request('memory.list', {});
+    a.sockets[0].cutAt = { method: 'memory.undo', heard: true };
+    const undoing = a.connection.request('memory.undo', {}).catch((e: Error) => e.message);
+    await waitFor(() => (back.length > 0 && facts().length === 1 ? 1 : undefined), 'the drop');
+    await meanwhile();
+    for (const open of back) open();
+    return undoing;
+  }
+
+  it('says what it undid once the page is back, so the owner does not press again and undo another', async () => {
+    expect(await undone()).toMatchObject({ notice: expect.stringContaining('Has a dog.') });
+    expect(facts()).toEqual(['Likes tea.']);
+  });
+
+  it('says that it can’t tell when the engine started again meanwhile', async () => {
+    expect(await undone(() => newHub({}))).toBe(
+      'Quail can’t tell whether that went through. Look at your facts before you do it again.',
+    );
+    expect(facts()).toEqual(['Likes tea.']);
   });
 });
 

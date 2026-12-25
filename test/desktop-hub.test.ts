@@ -25,6 +25,7 @@ import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { decodePart } from '../src/model3d/wire';
 import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
+import { activeRecords, addRecord } from '../src/store/memory';
 import { FakeOllama, held } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
 import { NO_LOCAL_SERVER } from './helpers';
@@ -1150,6 +1151,29 @@ describe('what became of a request whose reply was lost (request.outcome, protoc
       await remove('page-1');
       expect(store.hasSession('s-late')).toBe(true);
     });
+  });
+
+  it('repeats what an undo in the memories did to the browser that pressed it, and does not undo again', async () => {
+    const facts = () => activeRecords().map((r) => r.text);
+    for (const text of ['Likes tea.', 'Has a dog.']) addRecord({ text, source: 'user' });
+    const a = client('laptop');
+    const undo = { kind: 'request', requestId: 'page-1', method: 'memory.undo', params: {} } as const;
+    await a.conn.handle(undo);
+    expect(facts()).toEqual(['Likes tea.']);
+    a.conn.detach();
+    expect(await client('phone').result('request.outcome', { asked: 'page-1' })).toEqual({ reply: null });
+    expect(await client('laptop').result('request.outcome', { asked: 'page-1' })).toEqual({
+      reply: { ok: true, result: { notice: expect.stringContaining('Has a dog.') } },
+    });
+    expect(facts()).toEqual(['Likes tea.']);
+  });
+
+  it('refuses an undo that arrives after its page was told it never came', async () => {
+    addRecord({ text: 'Plays the cello.', source: 'user' });
+    const a = client();
+    expect(await a.result('request.outcome', { asked: 'page-1' })).toEqual({ reply: null });
+    await a.conn.handle({ kind: 'request', requestId: 'page-1', method: 'memory.undo', params: {} });
+    expect(activeRecords().map((r) => r.text)).toContain('Plays the cello.');
   });
 
   it('still knows the first of a long day of requests', async () => {

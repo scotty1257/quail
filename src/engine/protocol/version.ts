@@ -36,8 +36,8 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter(
 
 /**
  * The requests that change a conversation and would change it again if they were made twice (1.25), or do harm if they
- * came late: a Stop that arrives after its turn stops the next one, and a delete made again deletes a conversation that
- * was continued on another device meanwhile. The hub remembers its reply to each, so a client whose connection dropped
+ * came late: a Stop that arrives after its turn stops the next one, a delete made again deletes a conversation that was
+ * continued on another device meanwhile, and an undo made again takes back the change before. The hub remembers its reply to each, so a client whose connection dropped
  * before that reply asks for it (request.outcome) and never has to guess whether to ask again. Shared by the hub and the
  * browser client.
  */
@@ -50,6 +50,7 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'decision.answer',
   'turn.interrupt',
   'sessions.delete',
+  'memory.undo',
 ]);
 
 /**

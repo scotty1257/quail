@@ -171,7 +171,7 @@ export const methodSchemas = {
   /**
    * Hub (1.25): what the engine replied to an earlier request (`asked`, its requestId) that changes this conversation
    * (ONCE_METHODS), for a client whose connection dropped before the reply; without a sessionId, to an earlier
-   * sessions.delete of the same sign-in, as nobody can follow what is deleted. Read-only: a request the hub does not
+   * sessions.delete or memory.undo of the same sign-in, as neither has a conversation to follow. Read-only: a request the hub does not
    * know, because it never arrived or the engine has restarted since, is answered `reply: null` and is not run. Only a
    * client whose request ids are unique, across its own connections too, can rely on it.
    */

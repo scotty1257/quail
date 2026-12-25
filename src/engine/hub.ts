@@ -21,7 +21,7 @@ import { type ShownImage, singleQuoted, type ToolDef } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
 import { changesSaved, type DataContext, type DataRequest, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
-import { type Asked, deletesOf, RequestMemory } from './outcomes';
+import { type Asked, madeUnder, RequestMemory } from './outcomes';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
@@ -104,8 +104,8 @@ export interface HubClientOptions {
    */
   operator?: boolean;
   /**
-   * Names the sign-in the client came with, the same after a reconnect, so it can be told what became of its delete
-   * (request.outcome). The clients of a transport that serves one owner alone, as the desktop app's does, have none.
+   * Names the sign-in the client came with, the same after a reconnect, so it can be told what became of its delete or
+   * its undo (request.outcome). The clients of a transport that serves one owner alone, as the desktop app's does, have none.
    */
   signIn?: string;
 }
@@ -367,9 +367,8 @@ export class SessionHub {
       }
       case 'request.outcome':
         return this.tellOutcome(client, frame);
-      case 'sessions.delete':
-        return this.deleteOnce(client, frame);
     }
+    if (isDataRequest(frame) && ONCE_METHODS.has(frame.method)) return this.dataOnce(client, frame);
     if (isDataRequest(frame))
       return send(client, { kind: 'reply', requestId: frame.requestId, ...(await this.dataOutcome(client, frame)) });
     // Speech needs no conversation. Any client attached to the hub may use it, as any may submit a turn: the
@@ -430,14 +429,14 @@ export class SessionHub {
   }
 
   /**
-   * Serves a delete and keeps its reply for the page that asked, by its sign-in and the id of its request: only the
-   * reply has the messages that waited, and the page may have lost it with its connection. Another delete of the same
-   * conversation is another request, and is never answered with these. The messages are let go after a minute, and the
-   * reply then says that they are.
+   * Serves a delete or an undo in the memories, and keeps its reply for the page that asked, by its sign-in and the id
+   * of its request: only the reply says what was undone, or has the messages that waited, and the page may have lost it
+   * with its connection. Another delete of the same conversation is another request, and is never answered with these.
+   * The messages are let go after a minute, and the reply then says that they are.
    */
-  private async deleteOnce(client: Client, frame: Extract<DataRequest, { method: 'sessions.delete' }>): Promise<void> {
+  private async dataOnce(client: Client, frame: DataRequest): Promise<void> {
     const { requestId } = frame;
-    const place = deletesOf(client.signIn);
+    const place = madeUnder(client.signIn);
     if (this.asked.gaveBack(place, requestId)) return reply(client, requestId, 'cancelled', GAVE_BACK);
     const asked = this.asked.remember(place, requestId);
     const served = this.dataOutcome(client, frame).then((outcome) => {
@@ -454,9 +453,9 @@ export class SessionHub {
   }
 
   /**
-   * Answers request.outcome for a client that follows the conversation, or that asks about a delete of its own sign-in:
-   * the reply to that earlier request, waiting for it when the engine is still at work on it. One about another
-   * conversation, or a delete another browser asked for, is as unknown as one that never came.
+   * Answers request.outcome for a client that follows the conversation, or that asks about a delete or an undo of its
+   * own sign-in: the reply to that earlier request, waiting for it when the engine is still at work on it. One about
+   * another conversation, or one that another browser made, is as unknown as one that never came.
    */
   private async tellOutcome(
     client: Client,
@@ -465,7 +464,7 @@ export class SessionHub {
     const { sessionId, asked } = frame.params;
     if (sessionId !== undefined && !(this.conversations.has(sessionId) && client.following.has(sessionId)))
       return reply(client, frame.requestId, 'notFound', NOT_FOLLOWED);
-    const place = sessionId ?? deletesOf(client.signIn);
+    const place = sessionId ?? madeUnder(client.signIn);
     const result: MethodResult<'request.outcome'> = { reply: await this.asked.outcome(place, asked) };
     send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result });
   }

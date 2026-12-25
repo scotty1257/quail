@@ -70,9 +70,11 @@ const CANNOT_TELL_MESSAGE =
   'Quail can’t tell whether your last message arrived. Look for it in the conversation before you send it again.';
 const CANNOT_TELL_DELETE =
   'Quail can’t tell whether that went through. Look for it in the list before you do it again.';
+const CANNOT_TELL_UNDO = 'Quail can’t tell whether that went through. Look at your facts before you do it again.';
 
 function cannotTell(method: Method): string {
   if (method === 'turn.submit') return CANNOT_TELL_MESSAGE;
+  if (method === 'memory.undo') return CANNOT_TELL_UNDO;
   return method === 'sessions.delete' ? CANNOT_TELL_DELETE : CANNOT_TELL;
 }
 
