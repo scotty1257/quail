@@ -443,13 +443,15 @@ const ROOM_LIMIT_MS = 10_000;
 
 /**
  * Unload every loaded model except `keep`, so a big model has the GPU memory to itself. The wait for it ends after
- * ROOM_LIMIT_MS, as Ollama makes room itself when it must, and with `signal`; the unloading goes on.
+ * ROOM_LIMIT_MS, as Ollama makes room itself when it must, and with `signal`. After a stop nothing more is unloaded: the
+ * next message may use the model by then.
  */
 export async function makeRoomFor(host: string, keep: string, signal?: AbortSignal): Promise<void> {
   if (remoteModel(keep)) return; // hosted models don't need local GPU memory
-  const freed = loadedModels(host).then((loaded) =>
-    Promise.all(loaded.filter((m) => m !== keep).map((m) => unload(host, m))),
-  );
+  const freed = loadedModels(host).then((loaded) => {
+    const others = signal?.aborted ? [] : loaded.filter((m) => m !== keep);
+    return Promise.all(others.map((m) => unload(host, m)));
+  });
   await untilStopped(signal, within(ROOM_LIMIT_MS, freed));
 }
 

@@ -2627,7 +2627,8 @@ export class Session {
     state.watchdogRetried = false;
     state.hostedRetries = 0;
     state.refused.reset();
-    if (!remoteModel(heavy)) await makeRoomFor(this.config.host, from, signal); // the GPU is the small model's again
+    // The GPU is the small model's again, also when Stop ends the wait for that.
+    if (!remoteModel(heavy)) await untilStopped(signal, makeRoomFor(this.config.host, from));
     this.model = from;
     this.nextStep = 'retry';
     yield {
@@ -2714,7 +2715,7 @@ export class Session {
       state.heavyFailed = !hostedBusy(e, this.config, heavy);
     } finally {
       this.nextStep = prevStep;
-      if (local) await makeRoomFor(this.config.host, this.model, signal);
+      if (local) await untilStopped(signal, makeRoomFor(this.config.host, this.model)); // as in handBack
     }
     // A failed request (a bad key, the server down) is not the same as an empty answer: say what went wrong.
     if (failure !== undefined) {

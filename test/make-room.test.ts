@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { Ollama } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { makeRoomFor } from '../src/llm/client';
@@ -46,10 +47,23 @@ describe('makeRoomFor', () => {
     await freed;
   });
 
-  it('unloads what is loaded, also when the wait for it was stopped', async () => {
+  it('unloads what is loaded', async () => {
     fake.ps = ['small', 'big', 'other'];
-    await makeRoomFor(fake.host, 'big', AbortSignal.abort());
-    await vi.waitFor(() => expect(fake.unloaded.toSorted()).toEqual(['other', 'small']), 5000);
+    await makeRoomFor(fake.host, 'big');
+    expect(fake.unloaded.toSorted()).toEqual(['other', 'small']);
+  });
+
+  it('unloads nothing once it is stopped, as the next message may use the model by then', async () => {
+    const stop = new AbortController();
+    const list = vi.spyOn(Ollama.prototype, 'ps').mockImplementation(async () => {
+      stop.abort(); // Stop comes before Ollama has said what is loaded
+      return { models: [{ name: 'small' }] } as Awaited<ReturnType<Ollama['ps']>>;
+    });
+    const unloading = vi.spyOn(Ollama.prototype, 'generate');
+    await makeRoomFor(fake.host, 'big', stop.signal);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(list).toHaveBeenCalled();
+    expect(unloading).not.toHaveBeenCalled();
   });
 });
 
