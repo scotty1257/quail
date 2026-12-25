@@ -132,20 +132,49 @@ export function showWholePlan(tokens: Token[], marked: Pick<Marked, 'walkTokens'
     else if (token.type === 'def') asWords(token);
     else if (token.type === 'link') showAddress(token as Tokens.Link);
     else if (token.type === 'image')
-      token.text = `${token.text} (${token.href}${token.title ? ` "${token.title}"` : ''})`.trim();
+      token.text = `${token.text} (${inAscii(token.href)}${token.title ? ` "${token.title}"` : ''})`.trim();
     if (token.type === 'text' || token.type === 'image') token.text = writtenOut(token.text, { prose: true });
   });
 }
 
-/** Puts a link's address and title after its words; the address alone is not said twice. */
+/**
+ * Puts a link's address and title after its words. The address alone is not said twice, but only where its words are
+ * drawn as they are: in `[https://quail.test/_a_](https://quail.test/_a_)` the marks go, and it reads as another one.
+ */
 function showAddress(link: Tokens.Link): void {
   const text = (words: string): Tokens.Text => ({ type: 'text', raw: words, text: words });
-  const isItsWords = link.href === link.text || link.href === `mailto:${link.text}`;
+  const address = inAscii(link.href);
+  const words = link.tokens.length === 1 && link.tokens[0].type === 'text' ? link.tokens[0].text : undefined;
+  const isItsWords = words !== undefined && (address === words || address === `mailto:${words}`);
   if (isItsWords && !link.title) return;
-  const address: Tokens.Codespan = { type: 'codespan', raw: link.href, text: link.href };
-  link.tokens.push(text(' ('), address, text(`${link.title ? ` "${link.title}"` : ''})`));
+  const shown: Tokens.Codespan = { type: 'codespan', raw: address, text: address };
+  link.tokens.push(text(' ('), shown, text(`${link.title ? ` "${link.title}"` : ''})`));
   // The terminal adds the address of a link whose words are something else: here it stands there already.
   link.text = link.href;
+}
+
+/** An address up to its host, and the host: `https://user@` and `quail.test`. */
+const UP_TO_HOST = /^([a-z][a-z\d+.-]*:\/\/(?:[^/\\?#]*@)?)([^/\\?#:@]*)/i;
+
+/**
+ * An address with every letter that is not ASCII as a browser sends it: `xn--…` in the host, the name it is looked up
+ * by, and `%D0%B0` elsewhere. A Cyrillic `а` looks like the Latin one, and Hebrew or Arabic turns the order of the
+ * numbers and slashes between its letters round.
+ */
+function inAscii(address: string): string {
+  return address
+    .replace(UP_TO_HOST, (_, before: string, host: string) => `${before}${hostInAscii(host, address)}`)
+    .replace(/[^\x20-\x7e]+/g, encodeURIComponent);
+}
+
+/** `host` as a browser looks it up, or as it is when it is ASCII already or no browser would open its address. */
+function hostInAscii(host: string, address: string): string {
+  if (/^[\x20-\x7e]*$/.test(host)) return host;
+  try {
+    return new URL(address).hostname || host;
+  } catch {
+    return host;
+  }
 }
 
 /** Turns a token into code that holds its source. */

@@ -630,6 +630,7 @@ describe('a plan on its approval card', () => {
   const page = (text: string) => renderToStaticMarkup(createElement(Preview, { kind: 'plan', text }));
   const terminal = async (plan: string) =>
     stripVTControlCharacters(await terminalCard({ tool: exitPlanTool as never, preview: plan }));
+  const wordsOf = (drawn: string) => drawn.replace(/<[^>]*>/g, '').replaceAll('&amp;', '&');
   const cards: [string, (plan: string) => string | Promise<string>][] = [
     ['in the terminal', terminal],
     ['on the page', page],
@@ -670,13 +671,30 @@ describe('a plan on its approval card', () => {
   });
 
   it.each(cards)('says where a link in it goes and where a picture is, with nothing left out, %s', async (_, draw) => {
-    const words = async (text: string) => (await draw(text)).replace(/<[^>]*>/g, '').replaceAll('&amp;', '&');
+    const words = async (text: string) => wordsOf(await draw(text));
     expect(await words(`[docs](https://quail.test/${REVERSED}gpj)`)).toContain('docs (https://quail.test/\\u202egpj)');
     expect(await words('[docs](https://quail.test/&#8238;gpj)')).toContain('docs (https://quail.test/&#8238;gpj)');
     for (const address of ['https://quail.test/a', 'mailto:a@quail.test?subject=b', 'notes/a.md', 'javascript:a()'])
       for (const text of [`[docs](${address})`, `![docs](${address})`])
         expect(await words(text), text).toContain(`docs (${address})`);
     expect(await words('see [](https://quail.test/a)')).toContain('(https://quail.test/a)');
+  });
+
+  it.each(cards)('draws each address as it is, %s', async (_, draw) => {
+    // Markdown takes its marks out of a link's words, also when the words are the address.
+    for (const address of ['https://quail.test/_a_/b', 'https://quail.test/*a*', 'https://quail.test/`a`'])
+      expect(wordsOf(await draw(`[${address}](${address})`)), address).toContain(`(${address})`);
+    const lookAlikes = {
+      // A host as a browser looks it up; the rest, and a host no browser would open, as the escapes of an address.
+      'https://\u0430pple.test/a': 'https://xn--pple-43d.test/a',
+      'https://a@\u0430pple.test:8443/\u0430?\u0430#\u0430': 'https://a@xn--pple-43d.test:8443/%D0%B0?%D0%B0#%D0%B0',
+      'https://\u0430pple.test:99999/a': 'https://%D0%B0pple.test:99999/a',
+      'https://quail.test/א/1/ב/2': 'https://quail.test/%D7%90/1/%D7%91/2',
+    };
+    for (const [address, shown] of Object.entries(lookAlikes))
+      for (const text of [`[docs](${address})`, `![docs](${address})`, `<${address}>`, `[docs][d]\n\n[d]: ${address}`])
+        expect(wordsOf(await draw(text)), text).toContain(`(${shown})`);
+    expect(wordsOf(await draw('[docs](notes/\u0430.md)'))).toContain('docs (notes/%D0%B0.md)');
   });
 
   it.each(cards)('says an address once when it is the words of its link, %s', async (_, draw) => {
