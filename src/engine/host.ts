@@ -100,6 +100,11 @@ export interface HostOptions {
    * reply (a page that was loaded again); undefined while it is there. Absent (one client): it always is.
    */
   leftBehind?: (requestId: string) => string | undefined;
+  /**
+   * The id a client gave a request, by the one the request has here (SessionHub.renamed). It is saved with a message
+   * that waits (Input.asked). Absent for a client that is alone with the host: it can't ask what became of a request.
+   */
+  clientsId?: (requestId: string) => string | undefined;
   /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
@@ -147,9 +152,8 @@ interface RunningTurn {
 }
 
 /** A command as its client sent it, and the request it came with. */
-interface SentCommand {
+interface SentCommand extends Pick<Input, 'images' | 'asked'> {
   line: string;
-  images?: string[];
   requestId: string;
 }
 
@@ -275,6 +279,8 @@ export class SessionHost {
   private readonly config: Config;
   private readonly send: HostOptions['send'];
   private readonly sendEffect?: (frame: Frame, requestId: string) => void;
+  /** See HostOptions. */
+  private readonly clientsId: (requestId: string) => string | undefined;
   private readonly leftBehind: (requestId: string) => string | undefined;
   /** See HostOptions.toolsReplaced. */
   private readonly toolsReplaced?: () => void;
@@ -299,6 +305,7 @@ export class SessionHost {
     this.send = o.send;
     if (o.sendEffect) this.sendEffect = o.sendEffect;
     this.leftBehind = o.leftBehind ?? (() => undefined);
+    this.clientsId = o.clientsId ?? (() => undefined);
     if (o.toolsReplaced) this.toolsReplaced = o.toolsReplaced;
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
@@ -406,7 +413,13 @@ export class SessionHost {
       case 'turn.submit':
         return this.submit(
           live,
-          { text: frame.params.text, images: frame.params.images, spoken: frame.params.spoken, mentions: sender },
+          {
+            text: frame.params.text,
+            images: frame.params.images,
+            spoken: frame.params.spoken,
+            mentions: sender,
+            asked: this.clientsId(frame.requestId),
+          },
           frame.params.queue,
         );
       case 'turn.interrupt':
@@ -777,6 +790,18 @@ export class SessionHost {
     return ok<'queue.send'>({ turnId: this.startTurn(live, goes) ?? null });
   }
 
+  /**
+   * The reply to an earlier request, by the id its page gave it, when the message it brought still waits here or is a
+   * command being prepared. For a page whose reply was lost with the engine that owed it.
+   */
+  waitsFor(asked: string): MethodResult<'turn.submit'> | MethodResult<'command.invoke'> | undefined {
+    if (!this.live) return;
+    // Another engine on the same conversation may have sent it.
+    this.refreshQueue(this.live);
+    const input = [...beingWritten(this.live), ...this.live.queue].find((waiting) => waiting.asked === asked);
+    return input && (input.line === undefined ? { queued: true } : { ran: true, turn: true });
+  }
+
   private queueChanged(live: Live): void {
     this.syncQueue(live);
     this.emitController(live, live.turn?.turnId, queueFrame(live));
@@ -1022,13 +1047,14 @@ export class SessionHost {
       : 'unknown';
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
+    const command = { line, images, asked: this.clientsId(requestId) };
     const cwd = live.session.cwd;
     const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
     const skill = custom
       ? undefined
       : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
-    if (skill) return this.startCommand(live, { text: skillMessage(skill, args), line, images });
-    const sent = { line, images, requestId };
+    if (skill) return this.startCommand(live, { text: skillMessage(skill, args), ...command });
+    const sent = { ...command, requestId };
     if (!custom) return this.invokePrompt(live, sent);
     return this.write(live, sent, (signal) => expandCommand(custom, args, cwd, signal));
   }
@@ -1072,11 +1098,11 @@ export class SessionHost {
    * it waits when it is still there.
    */
   private async write(live: Live, sent: SentCommand, work: Writer): Promise<Served> {
-    const { line, images } = sent;
+    const { line, images, asked } = sent;
     const { cmd } = parseSlash(line);
     const writing = new AbortController();
     live.writing.set(writing, sent);
-    const input = joining({ text: '', line, images, writing });
+    const input = joining({ text: '', line, images, asked, writing });
     if (held(live)) {
       live.queue.push(input);
       this.queueChanged(live);

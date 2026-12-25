@@ -108,7 +108,7 @@ async function openPage(hub: SessionHub, resume?: string) {
   function send(method: string, params: Record<string, unknown>) {
     const requestId = `r${++n}`;
     void conn.handle({ kind: 'request', requestId, method, params } as never);
-    return { reply: () => replyTo(requestId) };
+    return { requestId, reply: () => replyTo(requestId) };
   }
   const ask = (method: string, params: Record<string, unknown>): Promise<Reply> => {
     const { reply } = send(method, params);
@@ -519,5 +519,94 @@ describe('a command being prepared, with two engines on the conversation', () =>
     await page.ended(2);
     expect(page.turns().at(-1)).toBe('next');
     expect(command.reply()).toMatchObject({ ok: true });
+  });
+});
+
+/*
+ * A page that loses its connection before the reply asks what became of its request (request.outcome). After a restart
+ * the engine that would have known is gone, and what waits has to say it.
+ */
+describe('the request that a waiting message came with', () => {
+  /** The conversation open in an engine of its own; `waitsFor` is what it knows of a request by its page's id. */
+  async function engineOn(sessionId: string): Promise<SessionHost> {
+    const host = new SessionHost({ config: testConfig(), send: () => {}, clientsId: (id) => id });
+    const params = { cwd: folder, mode: 'chat', resume: sessionId };
+    await host.handle({ kind: 'request', requestId: 'open', method: 'session.open', params } as never);
+    return host;
+  }
+  /** A page with a turn running, and the ids of its requests for what waits behind it. */
+  async function behindATurn(...lines: string[]) {
+    const page = await chat();
+    fake.script = [{ hang: true }];
+    await page.say('long one');
+    const requests: string[] = [];
+    for (const line of lines) {
+      const typed = { text: line, queue: true };
+      const { requestId, reply } = line.startsWith('/')
+        ? page.send('command.invoke', { line })
+        : page.send('turn.submit', typed);
+      requests.push(requestId);
+      await vi.waitFor(() => expect(page.queue()).toContain(line), WAIT);
+      if (line !== '/slow one') await vi.waitFor(() => expect(reply()?.ok).toBe(true), WAIT);
+    }
+    page.leave();
+    for (const hub of hubs) await hub.closeAll();
+    return { sessionId: page.sessionId, requests };
+  }
+
+  it('is answered after a restart in the shape its page expects', async () => {
+    writeFileSync(join(data, 'commands', 'quick.md'), 'Quick $ARGUMENTS');
+    const { sessionId, requests } = await behindATurn('and the hotel', '/quick one', '/slow one');
+    const host = await engineOn(sessionId);
+    expect(requests.map((id) => host.waitsFor(id))).toEqual([
+      { queued: true },
+      { ran: true, turn: true },
+      { ran: true, turn: true },
+    ]);
+    expect(host.waitsFor('never made')).toBeUndefined();
+    await host.closeAll();
+  });
+
+  it('is known while the command is written again', async () => {
+    const { sessionId, requests } = await behindATurn('/slow one');
+    shutGate();
+    const host = await engineOn(sessionId);
+    const params = { sessionId, index: 0, text: '/slow one' };
+    void host.handle({ kind: 'request', requestId: 'send', method: 'queue.send', params } as never);
+    await slowStarted();
+    expect(host.waitsFor(requests[0])).toEqual({ ran: true, turn: true });
+    openGate();
+    await host.closeAll();
+  });
+
+  it('is unknown once the message waits no more', async () => {
+    const { sessionId, requests } = await behindATurn('and the hotel');
+    const host = await engineOn(sessionId);
+    store.changeQueue(store.loadSessionById(sessionId)?.uid ?? '', () => null);
+    expect(host.waitsFor(requests[0])).toBeUndefined();
+    await host.closeAll();
+  });
+
+  it('does not name the message: two pages that number their requests from one use the same id', async () => {
+    const hub = newHub();
+    const { sessionId, say } = await chat(hub);
+    fake.script = [{ hang: true }];
+    await say('long one');
+    const other = await openPage(hub, sessionId);
+    n = 500;
+    await say('and the hotel');
+    n = 500;
+    await other.say('and the train');
+    expect(waitsInRow(sessionId).map(({ asked }) => asked)).toEqual(['r501', 'r501']);
+    await hub.closeAll();
+    fake.requests = [];
+    fake.script = [{ content: 'Booked.' }, { content: 'That too.' }];
+    const page = await openPage(newHub(), sessionId);
+    await vi.waitFor(() => expect(page.queue()).toHaveLength(2), WAIT);
+    // The one behind it follows, as it was held back with it.
+    await page.press('queue.send', 'and the hotel');
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(2), WAIT);
+    const sent = fake.requests.map(({ messages }) => messages.at(-1)?.content);
+    expect(sent).toEqual([expect.stringContaining('and the hotel'), expect.stringContaining('and the train')]);
   });
 });

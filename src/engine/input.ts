@@ -43,6 +43,11 @@ export interface Input {
    */
   id?: string;
   /**
+   * The id its page gave the request it came with, so that a page which lost the reply learns that it waits, also from
+   * an engine started since (SessionHost.waitsFor). It names the message for nobody else: a page may use an id again.
+   */
+  asked?: string;
+  /**
    * In the queue: only the owner starts it (SessionHost.sendQueued), whatever else ends. Stop left it waiting, or it
    * came back with a saved conversation, and may be weeks old. The messages held back at the same moment share the
    * value, and sending one of them lets just those follow it. Not saved: every message that comes back is held.
@@ -96,6 +101,7 @@ export const queueLabel = (input: Input) => input.line ?? input.text;
 const savedInputSchema = z
   .object({
     id: z.string().optional().catch(undefined),
+    asked: z.string().optional().catch(undefined),
     text: z.string(),
     images: z.array(z.string()).optional().catch(undefined),
     spoken: z.boolean().optional().catch(undefined),

@@ -859,6 +859,25 @@ describe('a connection that drops around a message', () => {
     expect(fake.requests.filter((r) => r.messages.at(-1)?.content.includes('hi'))).toHaveLength(1);
   });
 
+  it('knows that a message waits when its reply was lost and the engine restarted', async () => {
+    const late: (() => void)[] = [];
+    fake.script = [{ content: 'Hello.' }, { hang: true }];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    await w.send('hi');
+    await w.idle();
+    await w.send('a long one');
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('buy milk');
+    await waitFor(() => (late.length > 0 ? 1 : undefined), 'the drop');
+    await newHub({});
+    for (const open of late.splice(0)) open();
+    await sending;
+    expect(w.errors).toEqual([]);
+    expect(w.composer.getSnapshot().text).toBe('');
+    await waitFor(() => (w.at()?.queue.length ? 1 : undefined), 'what waits');
+    expect(w.at()?.queue).toEqual(['buy milk']);
+  });
+
   it('says that it cannot tell, too, when the connection never lasts long enough to ask', async () => {
     const late: (() => void)[] = [];
     fake.script = [{ content: 'Hello.' }];

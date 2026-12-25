@@ -465,7 +465,11 @@ export class SessionHub {
     if (sessionId !== undefined && !(this.conversations.has(sessionId) && client.following.has(sessionId)))
       return reply(client, frame.requestId, 'notFound', NOT_FOLLOWED);
     const place = sessionId ?? madeUnder(client.signIn);
-    const result: MethodResult<'request.outcome'> = { reply: await this.asked.outcome(place, asked) };
+    const waiting = (): RequestOutcome | undefined => {
+      const result = sessionId === undefined ? undefined : this.conversations.get(sessionId)?.host.waitsFor(asked);
+      return result && { ok: true, result };
+    };
+    const result: MethodResult<'request.outcome'> = { reply: await this.asked.outcome(place, asked, waiting) };
     send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result });
   }
 
@@ -641,6 +645,7 @@ export class SessionHub {
       ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       ...(this.briefing ? { briefing: this.briefing } : {}),
       viewers: () => [...(conversation?.clients ?? [])].map((c) => c.id),
+      clientsId: (requestId) => this.inFlight.get(requestId)?.requestId,
       toolsReplaced: () => this.stopUnusedServers(),
       send: (frame, o) => {
         if (frame.kind === 'reply') {

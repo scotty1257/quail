@@ -79,6 +79,17 @@ describe('the replies the hub remembers', () => {
     expect(await memory.outcome('other', 'b')).toEqual(ok());
   });
 
+  it('asks what waits only for a request it does not remember, which then has not been given back', async () => {
+    const memory = new RequestMemory();
+    memory.answered(memory.remember('s', 'known'), { ok: true, result: { turnId: 't1' } });
+    const waits = () => ({ ok: true as const, result: { queued: true } });
+    expect(await memory.outcome('s', 'known', waits)).toEqual({ ok: true, result: { turnId: 't1' } });
+    expect(await memory.outcome('s', 'earlier', waits)).toEqual({ ok: true, result: { queued: true } });
+    expect(memory.gaveBack('s', 'earlier')).toBe(false);
+    expect(await memory.outcome('s', 'never', () => undefined)).toBeNull();
+    expect(memory.gaveBack('s', 'never')).toBe(true);
+  });
+
   it('remembers which request it said never came, in that conversation alone, and keeps the replies it has', async () => {
     const memory = new RequestMemory();
     for (let i = 0; i < 64; i++) await done(memory, `r${i}`);

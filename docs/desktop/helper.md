@@ -518,7 +518,9 @@ and sends the edit again with that text to replace it. Without `was` an edit rep
 1.25 also adds `request.outcome` to the hub, which tells a client whose connection dropped before a reply came what that
 reply was. Its params are `sessionId` and `asked`, the `requestId` of the earlier request. The reply's `reply` is
 `{ "ok": true, "result": … }` or `{ "ok": false, "error": … }`, as the lost reply frame had them, or `null` when the hub
-knows of no such request in that conversation: it never arrived, or the engine has restarted since. It only reads: it
+knows of no such request in that conversation: it never arrived, or the engine has restarted since. After a restart it
+still knows the request of a message or a command that waits, by the id its client gave it, and answers `{ "queued": true }`
+or `{ "ran": true, "turn": true }`; so a client's ids must differ from those of every page before it. It only reads: it
 never runs the request, and it waits for one that is still at work.
 
 The hub remembers the last 4096 requests, in every conversation together, of the kinds that would do something again if

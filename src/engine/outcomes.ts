@@ -92,17 +92,24 @@ export class RequestMemory {
   }
 
   /**
-   * The reply to an earlier request in this conversation, waited for while the host is at work on it. Null when none
-   * is known: the client then takes it for one that never came and may make it again, so it is refused from here on. Its
+   * The reply to an earlier request in this conversation, waited for while the host is at work on it. For one that is
+   * not remembered, `waiting` says what a message that still waits was answered with: the engine that took the request
+   * may have stopped since. Null when none is known: the client then takes it for one that never came and may make it again, so it is refused from here on. Its
    * bytes can still be on their way, on a socket the server has not seen the end of.
    */
-  async outcome(sessionId: string, requestId: string): Promise<RequestOutcome | null> {
+  async outcome(
+    sessionId: string,
+    requestId: string,
+    waiting: () => RequestOutcome | undefined = () => undefined,
+  ): Promise<RequestOutcome | null> {
     const place = placeOf(sessionId, requestId);
     const asked = this.asked.get(place);
     if (asked) {
       await asked.served;
       if (asked.reply) return asked.actsOnPage && asked.reply.ok ? LOST_ON_THE_WAY : asked.reply;
     }
+    const told = waiting();
+    if (told) return told;
     this.givenBack.add(place);
     const [oldest] = this.givenBack;
     if (this.givenBack.size > MAX_GIVEN_BACK) this.givenBack.delete(oldest);
