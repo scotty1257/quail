@@ -1,11 +1,11 @@
 import { routeModel } from '../../config';
 import { saveModelChoice } from '../../config/edit';
 import { makeRoomFor } from '../../llm/client';
-import { isOllamaCloud, isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
+import { isOllamaCloud, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
 import { startingLevel, thinkOf } from '../../llm/thinklevels';
-import { managedLocal } from '../../models/llamastart';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
+import { isLocalHost } from '../../util/http';
 import { within } from '../../util/within';
 import { listModelChoices, type OfferedModels, offeredModels, PICKER_CATALOGUE_MAX_AGE_MS } from '../modellist';
 import { type ModelChoice, modelHint } from '../models';
@@ -30,15 +30,13 @@ export async function cmdHeavy(ctx: CommandContext) {
   if (!stillIdle(ctx)) return;
   s.model = target;
   host.refresh(); // the status line names the model
-  notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
+  sayMoved(host, target, { here: target === heavy ? ' (heavy — first reply loads it, may take a moment)' : '' });
 }
 
 /**
  * Moves the session to a model, by name (`/model <id>`, which a page's picker sends) or from the list, and says so
- * the same way for both. The status line is told, so every client's model button follows. A provider with no key
- * is the first thing to say, since nothing works until it is connected; otherwise a hosted model says where the
- * owner's messages now go, which matters most when a click moved a local conversation to a provider. Refused when a
- * turn started while the list was open or being read: the turn's next step would go to the other model.
+ * the same way for both. The status line is told, so every client's model button follows. Refused when a turn started
+ * while the list was open or being read: the turn's next step would go to the other model.
  */
 function switchModel(ctx: CommandContext, model: string): void {
   if (!stillIdle(ctx)) return;
@@ -47,6 +45,15 @@ function switchModel(ctx: CommandContext, model: string): void {
   s.model = model;
   s.think = thinkOf(startingLevel(s.config, model, s.mode)); // each model remembers its own level
   host.refresh();
+  sayMoved(host, model, { more: ` · /model save keeps it for ${s.mode} mode` });
+}
+
+/**
+ * Says which model answers from now on, for /model and /heavy. A provider with no key is the first thing to say, since
+ * nothing works until it is connected. Otherwise a hosted model says where the owner's messages now go, which matters
+ * most when a click moved a local conversation to a provider; `here` is what to say of one on this machine.
+ */
+function sayMoved(host: CommandContext['host'], model: string, { here = '', more = '' }): void {
   const r = remoteModel(model);
   if (r && missingKey(r)) {
     host.notice(
@@ -55,15 +62,8 @@ function switchModel(ctx: CommandContext, model: string): void {
     );
     return;
   }
-  const to = isOllamaCloud(model)
-    ? "Ollama's cloud"
-    : isRemote(model) && !managedLocal(s.config, model)
-      ? 'the provider'
-      : undefined;
-  host.notice(
-    `Model → ${model}${to ? ` (hosted: your messages go to ${to})` : ''} · /model save keeps it for ${s.mode} mode`,
-    'ok',
-  );
+  const to = isOllamaCloud(model) ? "Ollama's cloud" : r && !isLocalHost(r.baseUrl) ? 'the provider' : undefined;
+  host.notice(`Model → ${model}${to ? ` (hosted: your messages go to ${to})` : here}${more}`, 'ok');
 }
 
 /** How long a typed name waits for the model list before it goes through unchecked, as the engine's open check does. */

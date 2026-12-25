@@ -252,6 +252,60 @@ describe('commands without the terminal UI', () => {
     expect(host.refresh).toHaveBeenCalledTimes(2);
   });
 
+  describe('/heavy says where the messages go, in the words of /model', () => {
+    /** The notice of `line` in a conversation on `model`, with `heavy` as the heavy model and `code` as code mode's. */
+    async function noticeOf(line: string, o: { heavy: string; code?: string; model?: string }) {
+      const config = structuredClone(DEFAULTS);
+      config.host = 'http://127.0.0.1:1';
+      config.models = { ...config.models, code: o.code ?? 'small', heavy: o.heavy };
+      config.providers = {
+        ...config.providers,
+        mine: { kind: 'llama-server', baseUrl: 'http://127.0.0.1:1/v1' },
+        far: { kind: 'llama-server', baseUrl: 'http://gpu-box.test:8080/v1' },
+      };
+      setProviders(config.providers);
+      const session = { mode: 'code', config, model: o.model ?? 'small' } as never;
+      const { host, calls } = recordingHost(session, { offeredModels: async () => ({ ids: [o.heavy] }) });
+      await runCommand(host, line);
+      return calls.notices.at(-1);
+    }
+    beforeEach(() => vi.stubEnv('OPENROUTER_API_KEY', 'sk-test'));
+    afterEach(() => {
+      vi.stubEnv('OPENROUTER_API_KEY', '');
+      setProviders(DEFAULT_PROVIDERS);
+    });
+
+    it.each([
+      ['openrouter/qwen/qwen3-coder', 'the provider'],
+      ['far/seer', 'the provider'],
+      ['gpt-oss:120b-cloud', "Ollama's cloud"],
+    ])('for %s, and nothing about loading', async (heavy, to) => {
+      const said = `Model → ${heavy} (hosted: your messages go to ${to})`;
+      expect(await noticeOf('/heavy on', { heavy })).toEqual([said, 'ok']);
+      expect((await noticeOf(`/model ${heavy}`, { heavy }))?.[0]).toContain(said);
+    });
+
+    it('also when /heavy off goes back to a hosted model', async () => {
+      const code = 'openrouter/qwen/qwen3-coder';
+      const said = `Model → ${code} (hosted: your messages go to the provider)`;
+      expect(await noticeOf('/heavy off', { heavy: 'big', code, model: 'big' })).toEqual([said, 'ok']);
+    });
+
+    it('a provider with no key is named first', async () => {
+      vi.stubEnv('OPENROUTER_API_KEY', '');
+      expect(await noticeOf('/heavy on', { heavy: 'openrouter/qwen/qwen3-coder' })).toEqual([
+        "Model → openrouter/qwen/qwen3-coder, but openrouter isn't connected yet — /connect openrouter to add your key",
+        'warn',
+      ]);
+    });
+
+    it.each(['big', 'mine/seer'])('%s, on this machine, is loaded and goes nowhere', async (heavy) => {
+      const said = `Model → ${heavy} (heavy — first reply loads it, may take a moment)`;
+      expect(await noticeOf('/heavy on', { heavy })).toEqual([said, 'ok']);
+      expect((await noticeOf(`/model ${heavy}`, { heavy }))?.[0]).not.toContain('hosted');
+    });
+  });
+
   it('/heavy off says why nothing changes when the mode’s own model is the heavy one', async () => {
     const config = structuredClone(DEFAULTS);
     config.host = 'http://127.0.0.1:1';
