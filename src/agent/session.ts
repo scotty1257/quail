@@ -2061,6 +2061,7 @@ export class Session {
         seed: state.badToolCallRetried || state.cutOffRetried ? undefined : this.seed,
         maxTokens: cap > 0 ? cap : undefined,
         replayThinking: reasoning === 'preserve',
+        refuseTooLong: true,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
       })) {

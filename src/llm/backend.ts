@@ -69,6 +69,8 @@ export interface ChatRequest {
   templateKwargs?: Record<string, unknown>;
   /** Replay `thinking` on assistant messages to the server (the template decides what to render). */
   replayThinking?: boolean;
+  /** Ask for an error when the prompt is longer than the window, on a server that would cut it silently (Ollama). */
+  refuseTooLong?: boolean;
   signal?: AbortSignal;
 }
 
@@ -226,6 +228,7 @@ const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce
  * about 40000 tokens" or "your messages resulted in 40000 tokens"; Anthropic "prompt is too long: 210000 tokens >
  * 200000 maximum"; Gemini "input token count (1200000) exceeds the maximum number of tokens allowed (1048576)"; xAI
  * "maximum prompt length is 131072 but the request contains 537812 tokens"; Groq "reduce the length of the messages";
+ * Ollama "the input length (40000 tokens) exceeds the context length (32768)", or without the sizes;
  * Amazon Bedrock "Input is too long for requested model". A limit on the reply ("max_tokens is too large") is none.
  */
 export function contextOverflow(message: string): ContextOverflow | undefined {
@@ -236,7 +239,7 @@ export function contextOverflow(message: string): ContextOverflow | undefined {
   };
   return {
     tokens: count(
-      /(?:request \(|resulted in |requested (?:about )?|too long: |token count \(|request contains )(\d[\d,]*)/i,
+      /(?:request \(|input length \(|resulted in |requested (?:about )?|too long: |token count \(|request contains )(\d[\d,]*)/i,
     ),
     window: count(
       /(?:(?:context|prompt) (?:length|window|size) (?:is |of |\()|tokens > |tokens allowed \()(\d[\d,]*)/i,

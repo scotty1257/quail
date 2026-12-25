@@ -75,6 +75,8 @@ export interface ChatOptions {
   templateKwargs?: Record<string, unknown>;
   /** Tools the model may call that aren't declared (the long tail): recognized when written as text. */
   extraTools?: Tool[];
+  /** Refuse a prompt longer than the window instead of cutting its start (ChatRequest.refuseTooLong). */
+  refuseTooLong?: boolean;
   signal?: AbortSignal;
 }
 
@@ -158,6 +160,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       format: o.format,
       maxTokens: o.maxTokens,
       replayThinking: o.replayThinking,
+      refuseTooLong: o.refuseTooLong,
       templateKwargs: o.templateKwargs,
       signal: o.signal,
     })) {

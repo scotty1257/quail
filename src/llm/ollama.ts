@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Ollama, type ToolCall } from 'ollama';
+import { Ollama, type ChatRequest as OllamaChat, type ToolCall } from 'ollama';
 import { advice } from '../advice';
 import { holdsSignIn, shownAddress, withShownAddresses } from '../util/http';
 import {
@@ -23,6 +23,19 @@ import {
 import { calibration, recordColdPrefill } from './calibration';
 import { takesThinkLevels } from './thinklevels';
 import { estimatePrompt, estimateReply } from './tokens';
+
+/**
+ * A streamed chat request with a field the client's types lack. Without `truncate: false`, Ollama drops the oldest
+ * messages of a prompt that is longer than num_ctx and says nothing: the model answers without them, and the count it
+ * reports is of what was left. With it, Ollama answers with an error. A build that doesn't know the field ignores it.
+ */
+type OllamaRequest = OllamaChat & { stream: true; truncate?: false };
+
+/** The refusal of a prompt as too long, with the window quail asked for: Ollama's message may name no sizes. */
+function withWindow(e: Error, numCtx: number | undefined): Error {
+  if (!(e instanceof BackendError) || !e.overflow || e.overflow.window || !numCtx) return e;
+  return new BackendError(e.message, e.kind, e.status, e.code, { overflow: { ...e.overflow, window: numCtx } });
+}
 
 /** Fields newer Ollama builds add to the final chunk (not in the client's types yet). */
 interface DoneChunk {
@@ -154,7 +167,7 @@ export class OllamaBackend implements Backend {
 
     let stream;
     try {
-      stream = await api.chat({
+      const request: OllamaRequest = {
         model: req.model,
         messages,
         tools: req.tools,
@@ -164,10 +177,12 @@ export class OllamaBackend implements Backend {
         keep_alive:
           req.keepAlive !== undefined && /^-?\d+$/.test(req.keepAlive.trim()) ? Number(req.keepAlive) : req.keepAlive,
         options,
-      });
+        ...(req.refuseTooLong ? { truncate: false } : {}),
+      };
+      stream = await api.chat(request);
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
-      throw mapOllamaError(e, this.host);
+      throw withWindow(mapOllamaError(e, this.host), req.numCtx);
     }
 
     const onAbort = () => stream.abort();
@@ -196,7 +211,7 @@ export class OllamaBackend implements Backend {
       }
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
-      throw mapOllamaError(e, this.host);
+      throw withWindow(mapOllamaError(e, this.host), req.numCtx);
     } finally {
       req.signal?.removeEventListener('abort', onAbort);
     }

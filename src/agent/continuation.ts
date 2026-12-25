@@ -94,6 +94,8 @@ async function jsonReply(
       numCtx: requestCtx(s.config, s.model),
       keepAlive: keepAlive(s.config, s.model),
       replayThinking,
+      // A standalone request is cut to fit by the caller, and one a little too long is better cut than refused.
+      refuseTooLong: !req.standalone,
       signal: watch.signal,
     })) {
       if (ev.type !== 'done') {

@@ -442,4 +442,36 @@ describe('a summary asked of Ollama, which cuts a request that is too long witho
     expect(asked()[0].messages.at(-1)?.content).toMatch(/^\[compaction\]/);
     expect(ollama.cut.every((n) => n === 0)).toBe(true);
   });
+
+  /** A conversation of six messages that quail estimates at about `tokens`. */
+  const reopened = (tokens: number) =>
+    [1, 2, 3, 4, 5, 6].map((n): StoredMessage => {
+      const content = `PART${n} ${facts(Math.floor((tokens / 6) * 1.025), n)}`;
+      return n % 2 ? { role: 'user', kind: 'owner', content } : { role: 'assistant', content };
+    });
+
+  it.each([
+    [32768, 19000, 2.4],
+    [131072, 115000, 3.4],
+  ])('is made when a reopened conversation turns out longer than a window of %i', async (window, tokens, density) => {
+    ollama.window = window;
+    ollama.tokensOf = (text) => Math.ceil(text.length / density); // quail estimates 4.1 characters a token
+    const s = on(`reopened-${window}`, reopened(tokens), window);
+    const evs = await run(s, 'and now?');
+    expect(ollama.cut.every((n) => n === 0)).toBe(true);
+    expect(JSON.stringify(asked()[0].messages)).toContain('PART1');
+    expect(evs.filter((e) => e.type === 'notice').map((e) => e.text)[0]).toContain(
+      `longer than reopened-${window}'s context window (${window.toLocaleString('en-US')} tokens) — making room`,
+    );
+    expect(evs.some((e) => e.type === 'assistant')).toBe(true);
+    expect(s.conversation.view.messages.at(-1)?.content).toBe('done');
+  });
+
+  it('is not made when a reopened conversation fits, however near the window it is', async () => {
+    ollama.window = 131072;
+    const s = on('fits', reopened(115000), 131072);
+    await run(s, 'and now?');
+    expect(ollama.requests).toHaveLength(1);
+    expect(ollama.refused).toBe(0);
+  });
 });

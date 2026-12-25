@@ -87,6 +87,7 @@ export interface FakeRequest {
   think?: boolean | string;
   options?: Record<string, unknown>;
   format?: unknown;
+  truncate?: boolean;
   keep_alive?: string;
 }
 
@@ -125,6 +126,9 @@ export class FakeOllama {
    */
   window?: number;
   cut: number[] = [];
+  /** With `window`, a request with `truncate: false` is refused instead, and counted here; an old build cuts it too. */
+  refused = 0;
+  knowsTruncate = true;
   /** The tokens of a rendered prompt or reply; a test can make some text denser than quail estimates. */
   tokensOf = fourToAToken;
   /** Answer some requests without consuming the script (e.g. compaction requests). */
@@ -191,6 +195,13 @@ export class FakeOllama {
         if (req.url !== '/api/chat') return res.writeHead(404).end();
         this.requests.push(j);
         const whole = j.messages.length;
+        if (this.window && this.knowsTruncate && j.truncate === false && this.tokensOf(renderFake(j)) > this.window) {
+          this.refused++;
+          this.cut.push(0);
+          return res
+            .writeHead(400, { 'Content-Type': 'application/json' })
+            .end(JSON.stringify({ error: 'the input length exceeds the context length' }));
+        }
         if (this.window) {
           const first = j.messages.findIndex((m: { role: string }) => m.role !== 'system');
           while (this.tokensOf(renderFake(j)) > this.window && j.messages.length > first + 1)
@@ -295,6 +306,8 @@ export class FakeOllama {
     this.reportsCounts = true;
     this.window = undefined;
     this.cut = [];
+    this.refused = 0;
+    this.knowsTruncate = true;
     this.tokensOf = fourToAToken;
     this.capabilities = ['completion', 'tools', 'thinking'];
     this.showing = undefined;
