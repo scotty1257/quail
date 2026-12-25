@@ -442,9 +442,14 @@ export const offlineNote = (taint: string) =>
 /** The taint of a saved conversation that was compacted before quail saved what it had read (fails closed). */
 export const UNKNOWN_COMPACTED = 'was summarized before quail kept track of what it read';
 
+/** The taint saved with a command's output while the look at it (printedTaint) is under way (fails closed). */
+const NOT_CHECKED = 'ran a command whose output was not checked for secrets before quail closed';
+
 /** One conversation's taint: the first thing it read that shouldn't leave the machine. */
 export class EgressGuard {
   private first?: string;
+  /** Whether the conversation holds output that is still being judged (noteLater). */
+  private isJudging = false;
   /** User messages already looked at, by identity (compaction and rewind replace the array, not the objects). */
   private seen = new WeakSet<object>();
   /**
@@ -463,6 +468,21 @@ export class EgressGuard {
   /** Record a taint; the first one is kept, so the reason the user sees stays the same. */
   note(what: string | undefined) {
     if (what && !this.first) this.first = what;
+  }
+
+  /**
+   * Record what `judged` finds in output that the conversation holds already. A save meanwhile, such as the one when
+   * quail closes, counts the output as a secret (toSave); so does every later one if the judging fails.
+   */
+  async noteLater(judged: Promise<string | undefined>): Promise<void> {
+    this.isJudging = true;
+    this.note(await judged);
+    this.isJudging = false;
+  }
+
+  /** The taint to save with the conversation, '' for none: a resumed one takes that at its word (resume). */
+  get toSave(): string {
+    return this.first ?? (this.isJudging ? NOT_CHECKED : '');
   }
 
   /**

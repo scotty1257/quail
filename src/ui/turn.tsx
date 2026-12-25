@@ -464,8 +464,12 @@ export function useTurn({
           display: out ? out.split('\n').slice(-12).join('\n') : undefined,
         },
       });
-      if (before) s.egress.note(await printedTaint('run_command', out, s.cwd, undefined, before));
+      const judged = before && s.egress.noteLater(printedTaint('run_command', out, s.cwd, undefined, before));
       s.conversation.apply({ kind: 'append', messages: shellRunMessages(cmd, out, r.code) });
+      // Saved before the output is judged, which can take half a second: quail may be closed meanwhile.
+      s.save();
+      if (!judged) return;
+      await judged;
       s.save();
     } finally {
       setRunningTool(null);

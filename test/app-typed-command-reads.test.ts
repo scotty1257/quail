@@ -47,3 +47,33 @@ it('counts an environment file that the command printed and then moved away', { 
     a.stop();
   }
 });
+
+it.each([
+  ['nothing secret', 'echo printed', /^$/],
+  ['an environment file', 'echo printed; f=$(echo .env); cat $f', /reads \.env/],
+])('saves the output at once, before it is known to show %s', { timeout: 30_000 }, async (_, command, result) => {
+  const project = realTempDir('typed-command-project');
+  writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
+  const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
+  try {
+    const s = a.session;
+    s.cwd = project;
+    const saves: ReturnType<typeof loadSessionById>[] = [];
+    const save = s.save.bind(s);
+    s.save = () => {
+      save();
+      saves.push(loadSessionById(s.id));
+    };
+    await a.press(`!${command}\r`);
+    await until(() => saves.length > 1, 'both saves');
+    expect(saves[0]?.messages.at(-1)?.content).toContain('printed');
+    // Closed at this moment, the conversation counts as one that read a secret: nobody has looked yet.
+    const reopened = new EgressGuard();
+    reopened.resume([], { cwd: project, tools: [], saved: saves[0]?.egress });
+    expect(reopened.taint).toMatch(/not checked/);
+    expect(saves.at(-1)?.egress).toMatch(result);
+    expect(s.egress.taint ?? '').toMatch(result);
+  } finally {
+    a.stop();
+  }
+});

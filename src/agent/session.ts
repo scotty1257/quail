@@ -753,7 +753,7 @@ export class Session {
       saveSession(
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
         messages,
-        this.egress.taint ?? '',
+        this.egress.toSave,
         {
           pinned,
           summary,
