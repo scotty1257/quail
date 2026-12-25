@@ -779,6 +779,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - What you type on the page while an edited message is on its way stays in the message box, and Enter sends it as a message of its own.
 - Stop also works when a retried or edited message has just begun to run.
 - A llama-server that hangs holds a message with an image for 5 seconds at most, not 10.
+- A command, hook or check that starts a daemon no longer holds quail until the daemon ends: it finishes with its own result, and its time limit and Stop work at once. What a process prints after it has left the command's group (a daemon, `set -m; … &`) is not in the result.
 
 ## [0.4.0] - 2026-12-11
 
