@@ -16,7 +16,7 @@ import {
   statSync,
   utimesSync,
 } from 'node:fs';
-import { link, readdir, rm, writeFile } from 'node:fs/promises';
+import { link, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -24,7 +24,7 @@ import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { displayText } from '../util/text';
 import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide } from './fileside';
-import { hasAllWords } from './words';
+import { hasAllWords, tookOneOf } from './words';
 
 const run = promisify(execFile);
 
@@ -121,6 +121,13 @@ const IGNORED_LISTS = 100;
 /** How many ignored files and folders are looked at before each tool call (see hiddenFiles). */
 const MAX_HIDDEN_SEEN = 2000;
 
+/** Of how many of those the text is kept in memory, and up to which size: notes and settings (see readHidden). */
+const MAX_HIDDEN_TEXTS = 500;
+const MAX_HIDDEN_TEXT_BYTES = 64 * 1024;
+
+/** Up to which size a file in view is searched for the words of those. A bundle or a lock file is no place for them. */
+const MAX_MERGED_BYTES = 1024 * 1024;
+
 /** How many nested repositories a rewind asks for uncommitted work before naming the rest unasked (one git each). */
 const MAX_REPOS_ASKED = 8;
 
@@ -164,8 +171,9 @@ interface ToolMark {
   tree: string;
   /** When the call began (see Checkpoints.moment). */
   began: BigIntStats;
-  /** The ignored files on disk that quail did not make (see Checkpoints.hiddenFiles). */
+  /** The ignored files on disk that quail did not make (see Checkpoints.hiddenFiles), and what the small ones say. */
   hidden: HiddenFiles;
+  hiddenTexts: Map<string, HiddenText>;
 }
 
 /** From when to when a tool call ran (see Checkpoints.moment). */
@@ -178,6 +186,12 @@ interface ToolSpan {
 interface HiddenFiles {
   paths: string[];
   more: boolean;
+}
+
+/** The text of an ignored file, and what tells whether it is the same still. */
+interface HiddenText {
+  version: string;
+  text: string;
 }
 
 export class Checkpoints {
@@ -205,6 +219,8 @@ export class Checkpoints {
   private calls: ToolSpan[] = [];
   /** The files those calls made that hold the owner's words all the same, by id (see madeByCalls, noteReplaced). */
   private editedOutside = new Set<string>();
+  /** What the ignored files said before the last tool call (see readHidden). */
+  private hiddenTexts = new Map<string, HiddenText>();
   /** Where hiddenFiles starts: the first ignored files and folders at the last snapshot, but for build folders. */
   private ignored: string[] = [];
   /**
@@ -1049,7 +1065,10 @@ export class Checkpoints {
         await this.stage();
         const tree = (await this.git(['write-tree'])).stdout.trim();
         await this.markUserChanges(tree);
-        return { tree, began: this.moment(), hidden: this.hiddenFiles() };
+        const hidden = this.hiddenFiles();
+        this.hiddenTexts = await this.readHidden(hidden.paths);
+        // The moment last: what the owner saves while quail reads those is not the call's.
+        return { tree, hidden, hiddenTexts: this.hiddenTexts, began: this.moment() };
       } catch {
         return; // unattributed: the call's changes look like the user's, so a rewind asks about them
       }
@@ -1157,17 +1176,68 @@ export class Checkpoints {
   }
 
   /**
+   * What the small ones of these ignored files say, for the time after a tool call has deleted one (see
+   * withHiddenWords). In memory only: they are ignored for a reason, as a file with keys is, so no checkpoint gets
+   * them. A file is read again only when it changed since the last call.
+   */
+  private async readHidden(paths: string[]): Promise<Map<string, HiddenText>> {
+    const texts = new Map<string, HiddenText>();
+    await mapLimit(paths.slice(0, MAX_HIDDEN_TEXTS), 16, async (path) => {
+      try {
+        const file = lstatSync(join(this.cwd, path), { bigint: true });
+        if (!file.isFile() || file.size > MAX_HIDDEN_TEXT_BYTES) return;
+        const version = `${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
+        const known = this.hiddenTexts.get(path);
+        if (known?.version === version) return texts.set(path, known);
+        const bytes = await readFile(join(this.cwd, path));
+        if (!isBinary(bytes)) texts.set(path, { version, text: bytes.toString() });
+      } catch {
+        // gone, or closed to quail and so to its commands
+      }
+    });
+    return texts;
+  }
+
+  /**
+   * The files in view that hold the words of an ignored file of the owner's which went during a tool call, and did not
+   * hold them at the conversation's first checkpoint: quail merged a note into the README, or moved local settings
+   * over the shared ones and edited them (#537). It may have copied them in an earlier call or turn than it deleted
+   * them, so this looks at every file that differs from that checkpoint. That is only when a small ignored file went.
+   */
+  private async withHiddenWords(after: string, texts: Map<string, HiddenText>): Promise<string[]> {
+    const went = [...texts].filter(([path]) => !this.onDisk(path)).map(([, { text }]) => text);
+    const first = this.list.at(0);
+    if (!went.length || !first) return [];
+    const changes = await this.changesBetween(first.sha, after);
+    const paths = changes.filter((c) => c.status !== 'D').map((c) => c.path);
+    const before = await this.sidesAt(first.sha, paths);
+    const tookOne = tookOneOf(went);
+    // Compared as they are read, so that the rest of quail gets its turn between two of many files.
+    const took = await mapLimit([...paths.keys()], 16, async (i) => {
+      const now = await readSide(join(this.cwd, paths[i]), MAX_MERGED_BYTES);
+      return tookOne(textOf(before[i]), textOf(now));
+    });
+    return paths.filter((_, i) => took[i]);
+  }
+
+  /**
    * Of what changed during a tool call, the paths that may hold the owner's words, so that a rewind asks about them:
    * a file the call brought into view (foundNotMade, replacedByFound), and where it put what it took from a file the
-   * owner changed this turn (takenTo) or from one that was ignored (takenFromHidden). `span` is unset for a call that
-   * had others inside it: those were asked the last two themselves.
+   * owner changed this turn (takenTo) or from one that was ignored (takenFromHidden, withHiddenWords). `span` is unset
+   * for a call that had others inside it: those were asked the last ones themselves.
    */
-  private async ownersAmong(changes: Change[], before: ToolMark, span: ToolSpan | undefined): Promise<string[]> {
+  private async ownersAmong(
+    changes: Change[],
+    before: ToolMark,
+    after: string,
+    span: ToolSpan | undefined,
+  ): Promise<string[]> {
     const added = changes.filter((c) => c.status === 'A' && c.now !== GITLINK_MODE);
     const found = [...(await this.foundNotMade(changes, added)), ...(await this.replacedByFound(changes))];
     if (!span) return found;
     const taken = await this.takenTo(before.tree, changes, this.userTouched);
-    return [...found, ...taken, ...(await this.takenFromHidden(added, before.hidden, span))];
+    const fromHidden = await this.takenFromHidden(added, before.hidden, span);
+    return [...found, ...taken, ...fromHidden, ...(await this.withHiddenWords(after, before.hiddenTexts))];
   }
 
   /**
@@ -1289,7 +1359,7 @@ export class Checkpoints {
         await this.stage();
         const after = (await this.git(['write-tree'])).stdout.trim();
         const changes = after === before.tree ? [] : await this.changesBetween(before.tree, after);
-        const owners = await this.ownersAmong(changes, before, span);
+        const owners = await this.ownersAmong(changes, before, after, span);
         const changed = new Set(changes.map((c) => c.path));
         // Files of earlier calls are in the record already. Out of it, they differ from it like any change of the user's.
         const recorded = owners.filter((p) => !changed.has(p) && !this.userTouched.has(p));

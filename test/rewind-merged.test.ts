@@ -1,0 +1,184 @@
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { Checkpoints } from '../src/git/checkpoints';
+import { tempDir } from './helpers';
+
+/**
+ * No checkpoint holds an ignored file. When quail puts the owner's words from one into a file that was there before and
+ * deletes the ignored one, a rewind that puts that file back takes away the only copy of them (#537).
+ */
+
+// Several turns a test, some ten git commands each: past vitest's 5 s limit on a busy Mac.
+vi.setConfig({ testTimeout: 30_000 });
+
+const README = '# Shop\n\nInstall it with npm.\n';
+const NOTES = 'Call the plumber on Monday\nOrder seeds for spring\n';
+
+/** A project that ignores notes and local settings, with these files, and what the tests do in it. */
+function project(files: Record<string, string>) {
+  const cwd = tempDir('rewind-merged');
+  const at = (path: string) => join(cwd, path);
+  const read = (path: string) => (existsSync(at(path)) ? readFileSync(at(path), 'utf8') : 'none');
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(at(path)), { recursive: true });
+    writeFileSync(at(path), text);
+  };
+  const ignored = 'notes.txt\nnotes/\nold-notes/\n*.local.json\ncoverage.txt\n';
+  for (const [path, text] of Object.entries({ '.gitignore': ignored, 'README.md': README, ...files })) put(path, text);
+  const cps = new Checkpoints(cwd);
+  /** A turn in which quail makes these changes, one tool call each. */
+  const turn = async (...calls: (() => void)[]) => {
+    const cp = await cps.snapshot(`turn ${cps.list.length + 1}`, cps.list.length);
+    for (const call of calls) {
+      const mark = await cps.beginTool();
+      call();
+      await cps.endTool(mark);
+    }
+    await cps.settle();
+    return cp!;
+  };
+  const merge = (from: string, to: string) => appendFileSync(at(to), readFileSync(at(from)));
+  return { cwd, at, read, put, cps, turn, merge };
+}
+
+describe('a rewind asks about a file into which quail put the words of an ignored file that it deleted', () => {
+  it('in one command', async () => {
+    const { at, read, cps, turn, merge } = project({ 'notes.txt': NOTES });
+    const cp = await turn(() => {
+      merge('notes.txt', 'README.md');
+      rmSync(at('notes.txt'));
+    });
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toEqual(['README.md']);
+    await cps.restore(cp, { keep: conflicts });
+    expect(read('README.md')).toBe(README + NOTES);
+  });
+
+  it('when it was moved over the other file and changed', async () => {
+    const local = '{"apiKey":"k-1234","url":"https://a.example"}\n';
+    const { at, put, cps, turn } = project({ 'config.json': '{}\n', 'config.local.json': local });
+    const cp = await turn(() => {
+      renameSync(at('config.local.json'), at('config.json'));
+      rmSync(at('config.json')); // `sed -i` makes a new file
+      put('config.json', local.replace('a.example', 'b.example'));
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['config.json']);
+  });
+
+  it('in two commands', async () => {
+    const { at, cps, turn, merge } = project({ 'notes.txt': NOTES });
+    const cp = await turn(
+      () => merge('notes.txt', 'README.md'),
+      () => rmSync(at('notes.txt')),
+    );
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
+  it('in two turns, going back to before the first', async () => {
+    const { at, put, cps, turn, merge } = project({ 'notes.txt': NOTES });
+    const cp = await turn(() => merge('notes.txt', 'README.md'));
+    await turn(() => put('made.md', 'made by quail\n'));
+    await turn(() => rmSync(at('notes.txt')));
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
+  it('with the words the file had when it was deleted', async () => {
+    const { at, put, cps, turn, merge } = project({ 'notes.txt': 'nothing yet\n' });
+    const cp = await turn(() => put('made.md', 'made by quail\n'));
+    put('notes.txt', NOTES);
+    await turn(() => {
+      merge('notes.txt', 'README.md');
+      rmSync(at('notes.txt'));
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['README.md']);
+  });
+
+  it('also a new one, when the folder of the ignored ones was made again', async () => {
+    const { at, put, cps, turn } = project({ 'notes/a.md': NOTES, 'notes/b.md': 'Paint the garden fence\n' });
+    const cp = await turn(() => {
+      put('all-notes.md', `# All notes\n${NOTES}Paint the garden fence\n`);
+      rmSync(at('notes'), { recursive: true });
+      put('notes/index.md', 'moved to all-notes.md\n');
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['all-notes.md']);
+  });
+});
+
+describe('a rewind does not ask about', () => {
+  it('a file that has nothing of the ignored one that went', async () => {
+    const { at, put, cps, turn } = project({ 'coverage.txt': 'lines 81 percent\nbranches 70 percent\n' });
+    const cp = await turn(() => {
+      put('README.md', `${README}Run the tests with npm test.\n`);
+      rmSync(at('coverage.txt'));
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it('a file that has the one letter of a scratch file that went', async () => {
+    const { at, put, cps, turn } = project({ 'notes/scratch.md': 'x\n' });
+    const cp = await turn(() => {
+      put('x.ts', 'export const x = 1\n');
+      rmSync(at('notes'), { recursive: true });
+      put('notes/when.md', 'today\n');
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it('a file that has the words, while the ignored one is there still', async () => {
+    const { cps, turn, merge } = project({ 'notes.txt': NOTES });
+    const cp = await turn(() => merge('notes.txt', 'README.md'));
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it('a file that had the words before', async () => {
+    const { at, put, cps, turn } = project({ 'README.md': README + NOTES, 'notes.txt': NOTES });
+    const cp = await turn(() => {
+      put('README.md', `${README + NOTES}More to come.\n`);
+      rmSync(at('notes.txt'));
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it('what else changed when a folder of ignored files got another name', async () => {
+    const { at, put, cps, turn } = project({ 'notes/a.md': NOTES });
+    const cp = await turn(() => {
+      renameSync(at('notes'), at('old-notes'));
+      put('README.md', `${README}The old notes are in old-notes.\n`);
+    });
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+
+  it('a file that got the words of an ignored one quail had made', async () => {
+    const { at, put, cps, turn, merge } = project({});
+    const cp = await turn(
+      () => put('notes.txt', NOTES),
+      () => {
+        merge('notes.txt', 'README.md');
+        rmSync(at('notes.txt'));
+      },
+    );
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+  });
+});
+
+it('writes nothing of an ignored file into the checkpoints folder', async () => {
+  const { at, cps, turn } = project({ 'notes.txt': NOTES });
+  await turn(() => rmSync(at('notes.txt')));
+  const gitDir = (cps as unknown as { gitDir: string }).gitDir;
+  const objects = execFileSync('git', [
+    `--git-dir=${gitDir}`,
+    'cat-file',
+    '--batch-all-objects',
+    '--batch-check=%(objectname) %(objecttype)',
+  ]);
+  const blobs = objects
+    .toString()
+    .split('\n')
+    .filter((l) => l.endsWith(' blob'))
+    .map((l) => l.split(' ')[0]);
+  const texts = blobs.map((id) => execFileSync('git', [`--git-dir=${gitDir}`, 'cat-file', 'blob', id]).toString());
+  expect(texts.length).toBeGreaterThan(0);
+  expect(texts.filter((text) => text.includes('plumber'))).toEqual([]);
+});
