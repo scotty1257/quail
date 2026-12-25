@@ -768,6 +768,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A reopened conversation keeps its earlier checkpoints when it goes on in a folder without checkpoints or without git, or when quail quits right after opening it.
 - `/rewind` offers to put back a file you wrote that quail deleted in a later turn, instead of losing it without a word.
 - `/rewind` asks before it takes away the words of an ignored file that quail merged into another file and then deleted.
+- `write_file` no longer replaces a file the model has seen only part of, also when its lines repeat or when part of a long message was left out for the model. A short file is shown right away.
+- `write_file` and `read_file` no longer send the model back and forth over a long file or one that can't be shown whole. Parts printed with `cat` or `sed -n` count as read, and an edit you change in the approval is counted as it ran.
+- `code_nav` finds `session.run` in `Session`, finds the member in `connect(opts).close()` and `Parser().parse`, and says when it can't tell what a function returns. `grep` says when a match is further along a very long line.
+- `edit_file` and `write_file` no longer let a `...` or "existing code" line take the place of your code when a Python function becomes a class, when the `...` stands on the header's own line, or when another function with such a line is removed in the same edit.
+- `edit_file` accepts a new exception class without code in an edit that rewrites a function.
+- `edit_file` finds text in files with carriage returns inside their lines.
+- A terminal title without its end no longer hides lines of a file or an output from the model.
+- `write_file` no longer creates a file called `data.txt:3` when the model names a line of `data.txt`.
 
 ## [0.4.0] - 2026-12-11
 
