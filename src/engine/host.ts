@@ -698,7 +698,11 @@ export class SessionHost {
   /** Never throws, as Session.save doesn't: a throw while a conversation closes would end the engine, others and all. */
   private saveQueue(live: Live): void {
     try {
-      store.saveQueue(live.session.id, queueToSave(live.queue));
+      const { session } = live;
+      const queued = queueToSave(live.queue);
+      // A conversation that nothing was said in has no row to keep them in yet, and quail may be killed at any moment.
+      if (queued && !session.conversation.view.messages.length) session.save({ wait: true });
+      store.saveQueue(session.id, queued);
     } catch {
       // The database is busy, full or read-only. The queue goes on without it; its next change, or the close, saves it.
     }
@@ -1464,7 +1468,7 @@ export class SessionHost {
     await Promise.all(commands.map(([, { ended }]) => ended));
     // A retry whose files were back already has sent its message, which ends as it starts.
     await live.turn?.done;
-    live.session.save({ wait: queueToSave(live.queue) !== null });
+    live.session.save();
     this.saveQueue(live);
   }
 

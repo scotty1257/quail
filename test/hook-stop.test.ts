@@ -226,6 +226,14 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     expect(b.told('turn.started')).toEqual([]);
   });
 
+  it('still has it waiting when the engine is killed, and never closes the conversation', async () => {
+    const a = await stopped();
+    const b = engine();
+    await b.ask('session.attach', { sessionId: a.sessionId });
+    expect(b.queue()).toMatchObject(WAITS);
+    expect(b.told('turn.started')).toEqual([]);
+  });
+
   it('has it waiting, too, when the engine stops while the hook runs', async () => {
     const a = engine();
     const { sessionId } = await a.ask('session.open', { cwd: root, mode: 'chat' });
