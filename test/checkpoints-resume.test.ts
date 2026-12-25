@@ -1,10 +1,12 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openFileHistory } from '../src/agent/filehistory';
 import { type Config, DEFAULTS } from '../src/config';
 import { Checkpoints } from '../src/git/checkpoints';
 import { createSession } from '../src/modes';
+import { loadCheckpoints } from '../src/store/db';
 import { tempDir } from './helpers';
 
 const config = (): Config => ({ ...structuredClone(DEFAULTS), checkpoints: true, grounding: 'off' });
@@ -96,6 +98,80 @@ describe('checkpoints after /resume (#42)', () => {
     await cps.restore(cp);
     expect([readFileSync(at('a.txt'), 'utf8'), readFileSync(at('.env'), 'utf8')]).toEqual(['a0', 'KEY=mine']);
     expect(cps.saved.map((c) => c.label)).toEqual(['one', 'two']);
+  });
+
+  describe('are saved again with the conversation when it goes on', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    /** Where no checkpoint can be taken, or none can be read back: a folder to go on in, with that set up. */
+    const places: [string, () => string][] = [
+      ['a folder directly under home, which gets no checkpoints', () => mkdtempSync(join(homedir(), 'plain-'))],
+      [
+        'a new folder without git on the Mac',
+        () => {
+          vi.stubEnv('PATH', tempDir('resume-cp-no-git'));
+          return tempDir('resume-cp-new');
+        },
+      ],
+      [
+        'a new folder when quail can write no checkpoints',
+        () => {
+          const data = tempDir('resume-cp-data');
+          writeFileSync(join(data, 'checkpoints'), 'a file where the folder goes');
+          vi.stubEnv('QUAIL_DATA_DIR', data);
+          return tempDir('resume-cp-new');
+        },
+      ],
+    ];
+
+    it.each(places)('in %s', async (_where, goOnIn) => {
+      const project = new Checkpoints(tempDir('resume-cp-project'));
+      await project.snapshot('one', 0);
+      const cps = new Checkpoints(goOnIn());
+      await cps.resume(project.saved);
+      expect(await cps.snapshot('two', 1)).toBeUndefined();
+      expect(cps.saved).toEqual(project.list);
+      expect(cps.list).toEqual([]); // nothing to rewind to here
+    });
+
+    /** What keeps a snapshot from being taken in a folder that has some, given its checkpoint repository. */
+    const obstacles: [string, (gitDir: string) => void][] = [
+      ['git is missing', () => vi.stubEnv('PATH', tempDir('resume-cp-no-git'))],
+      ['git ran out of time in a large folder, and left its lock', (dir) => mkdirSync(join(dir, 'index.lock'))],
+      ['its checkpoints can only be read', (dir) => chmodSync(join(dir, 'info'), 0o500)],
+    ];
+
+    it.each(obstacles)('in the same folder, when %s', async (_what, getInTheWay) => {
+      const cwd = tempDir('resume-cp-same');
+      const first = new Checkpoints(cwd);
+      await first.snapshot('one', 0);
+      const cps = new Checkpoints(cwd);
+      getInTheWay((cps as unknown as { gitDir: string }).gitDir);
+      await cps.resume(first.saved);
+      expect(await cps.snapshot('two', 1)).toBeUndefined();
+      expect(cps.saved).toEqual(first.list);
+    });
+
+    it('and quail quits before it has read them all back', async () => {
+      const cwd = tempDir('resume-cp-quit');
+      const first = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
+      await first.history.startTurn('one', 2);
+      first.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'x' }] });
+      first.save();
+      const { messages } = first.conversation.view;
+      const resumed = createSession({
+        config: config(),
+        mode: 'code',
+        cwd,
+        model: 'small',
+        id: first.id,
+        messages: [...messages],
+      });
+      resumed.history.cut(1); // what an edit of an earlier message does to them counts too
+      resumed.save();
+      expect(loadCheckpoints(first.id)).toMatchObject([{ label: 'one', messageCount: 1 }]);
+      expect(await resumed.history.checkpoints()).toMatchObject([{ label: 'one', messageCount: 1 }]);
+    });
   });
 
   it('a /clear while the saved checkpoints are still being read keeps them out of the new conversation (#215)', async () => {

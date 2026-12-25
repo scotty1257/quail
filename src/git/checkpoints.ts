@@ -244,8 +244,9 @@ export class Checkpoints {
   private planned = new Map<string, Set<string>>();
   list: Checkpoint[] = [];
   /**
-   * The conversation's saved checkpoints that this folder's repository doesn't hold. One that goes on in a worktree has
-   * the project's here, and the other way round: neither can restore the other's, and saving must not lose them.
+   * The conversation's saved checkpoints that this folder's repository doesn't hold, as far as is known (see resume).
+   * One that goes on in a worktree has the project's here, and the other way round: neither can restore the other's,
+   * and saving must not lose them.
    */
   private elsewhere: Checkpoint[] = [];
   /** How many conversations this project's session has started with /clear; resume() compares it to drop a stale read. */
@@ -927,22 +928,27 @@ export class Checkpoints {
 
   /**
    * Take over the checkpoints a resumed session saved (#42). Those whose commits aren't here are only kept to be saved
-   * again (elsewhere). The settled tree is not carried over: what changed since the last saved turn is compared with
-   * that turn's snapshot, so edits made while the session was closed are conflicts, never casualties.
+   * again (elsewhere). So are all of them until that is known: the conversation can be saved before, when quail quits
+   * right away, and it stays unknown where there is no repository (a folder without checkpoints, git missing).
+   *
+   * The settled tree is not carried over: what changed since the last saved turn is compared with that turn's
+   * snapshot, so edits made while the session was closed are conflicts, never casualties.
    */
   resume(saved: Checkpoint[]): Promise<void> {
     const conversation = this.conversations;
+    const all = saved.map((cp) => ({ ...cp }));
+    this.elsewhere = all;
     return this.exclusive(async () => {
-      if (!saved.length || !(await this.init())) return;
+      if (!all.length || !(await this.init())) return;
       const kept: Checkpoint[] = [];
       const elsewhere: Checkpoint[] = [];
-      for (const cp of saved) {
+      for (const cp of all) {
         try {
           await this.git(['cat-file', '-e', `${cp.sha}^{commit}`]);
-          kept.push({ ...cp });
+          kept.push(cp);
         } catch {
           // in the repository of another folder, or gone with one that housekeeping removed
-          elsewhere.push({ ...cp });
+          elsewhere.push(cp);
         }
       }
       // /clear came while the list was being read: these belong to the conversation it replaced.
