@@ -460,6 +460,13 @@ describe('closing a window or a pane whose terminal runs a command', () => {
 });
 
 describe('Quit with unsaved changes in a document window', () => {
+  it('names the document on one line, in the order its name is written', async () => {
+    await launchApp();
+    editedDocument('a\u202Efdp\n.md');
+    await quit();
+    expect(fake.state.asked).toEqual(['Discard your changes to a\\u202efdp\\n.md?']);
+  });
+
   it('leaves the engine and window saving as they were after Cancel', async () => {
     const home = await launchApp();
     const doc = editedDocument('notes.md');

@@ -1153,6 +1153,11 @@ describe('menuTemplate', () => {
     });
     const openRecent = m.find('Open Recent').submenu as MenuItemConstructorOptions[];
     expect(openRecent.map((i) => i.label)).toEqual(['~/src/quail', '/Volumes/data/notes']);
+    const [odd] = menu({
+      recent: [{ path: '/Users/me/a\u202Egpj\n.exe', mode: 'code', openedAt: 1 }],
+      home: '/Users/me',
+    }).find('Open Recent').submenu as MenuItemConstructorOptions[];
+    expect(odd.label).toBe('~/a\\u202egpj\\n.exe');
     m.click('~/src/quail');
     m.click('/Volumes/data/notes');
     expect(m.sent).toEqual([

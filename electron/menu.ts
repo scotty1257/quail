@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron';
+import { inOneLine } from '../src/util/text';
 import type { DesktopCommand, RecentFolder, WindowState } from '../web/src/desktop';
 
 /**
@@ -219,7 +220,7 @@ function openRecent(
 ): MenuItemConstructorOptions[] {
   if (recent.length === 0) return [{ label: 'No recent folders', enabled: false }];
   return recent.map((f) => ({
-    label: withTilde(f.path, home),
+    label: inOneLine(withTilde(f.path, home)),
     click: () => send({ kind: 'openFolder', path: f.path, mode: f.mode }),
   }));
 }
