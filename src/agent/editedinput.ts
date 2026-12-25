@@ -33,7 +33,7 @@ export function editedText(turn: UserTurn, text: string): string {
  * other message: then the text itself says what was typed.
  */
 export function typedAfterEdit({ text: before, typedLine }: UserTurn, text: string): string | undefined {
-  if (typedLine === undefined || !sharesWords(before, text)) return undefined;
+  if (typedLine === undefined || !(sharesWords(before, text) || repeatsLine(before, text))) return undefined;
   // The line keeps its place when it is empty, or the next edit would take this one's words for it.
   const [line, ...earlier] = splitInput(typedLine).owned.split('\n');
   const kept = earlier.filter((passage) => passage && text.includes(passage));
@@ -80,7 +80,7 @@ function added(before: string, text: string): string[] {
     const from = at;
     at += part.value.length;
     if (!part.added) continue;
-    for (const run of newRuns(now.slice(from, at), said)) passages.push(text.slice(run[0].from, run.at(-1)?.to));
+    for (const run of newRuns(now.slice(from, at), said, text)) passages.push(text.slice(run[0].from, run.at(-1)?.to));
   }
   return passages.filter((passage) => HAS_WORD.test(passage));
 }
@@ -96,22 +96,44 @@ interface Said {
 /**
  * The runs of an added passage between the words that only repeat the old text. To a diff, a line that was moved or
  * copied is a new one, so a command's output in another order would count as typed. As in sharesWords, two words that
- * follow each other in the old text are a repeat, and so is a passage of one word that is there.
+ * follow each other in the old text are a repeat. So is what a line of the passage holds when none of it is new: a list
+ * of names keeps no two of them together once it is sorted another way.
  */
-function newRuns(passage: Token[], before: Said): Token[][] {
+function newRuns(passage: Token[], before: Said, text: string): Token[][] {
   const words = passage.filter((t) => HAS_WORD.test(t.token));
   const pairs = pairsOf(words.map((w) => w.token));
-  const isRepeat = (i: number) =>
-    words.length === 1
-      ? before.words.has(words[0].token)
-      : before.pairs.has(pairs[i - 1]) || before.pairs.has(pairs[i]);
-  const repeated = new Set(words.filter((_, i) => isRepeat(i)));
+  const repeated = new Set([
+    ...words.filter((_, i) => before.pairs.has(pairs[i - 1]) || before.pairs.has(pairs[i])),
+    ...byLine(words, text).flatMap((line) => (line.every((w) => before.words.has(w.token)) ? line : [])),
+  ]);
   const runs: Token[][] = [[]];
   for (const token of passage) {
     if (repeated.has(token)) runs.push([]);
     else runs.at(-1)?.push(token);
   }
   return runs.filter((run) => run.length > 0);
+}
+
+/** The words of a passage of `text`, line by line. */
+function byLine(words: Token[], text: string): Token[][] {
+  const lines: Token[][] = [];
+  let end = 0;
+  for (const word of words) {
+    const line = lines.at(-1);
+    if (line && !LINE_BREAK.test(text.slice(end, word.from))) line.push(word);
+    else lines.push([word]);
+    end = word.to;
+  }
+  return lines;
+}
+
+const LINE_BREAK = /[\r\n]/;
+
+/** Whether a line of `text` has only words that are in `before`: moved about, as when two columns are swapped. */
+function repeatsLine(before: string, text: string): boolean {
+  const old = new Set(wordsOf(before));
+  const lines = text.split(LINE_BREAK).map(wordsOf);
+  return lines.some((words) => words.length > 0 && words.every((word) => old.has(word)));
 }
 
 /** What was piped into a message, alone or after typed words, as the message holds it; undefined when nothing was. */

@@ -120,6 +120,16 @@ describe('what counts as typed of a message a command wrote', () => {
     expect(typedWords(resent(wrote({ content: text }), edited))).toBe(`${LINE}\nin Dutch\n, and list the gaps`);
   });
 
+  it.each([
+    ['one word a line, in another order', 'On call:\nClara\nBob\nAnn\nDmitri', 'On call:\nDmitri\nAnn\nBob\nClara'],
+    ['a list in a line, in another order', 'On call: Ann, Bob, Clara, Dmitri.', 'On call: Dmitri, Clara, Bob, Ann.'],
+    ['every two columns swapped', 'checking 4411\nsavings 9120\nloan 77', '4411 checking\n9120 savings\n77 loan'],
+  ])('is nothing of an output with %s, and what was typed under it', (_what, output, moved) => {
+    const names = wrote({ content: output });
+    expect(typedWords(resent(names, moved))).toBe(LINE);
+    expect(typedWords(resent(names, `${moved}\nWho of them is in Lisbon?`))).toBe(`${LINE}\nWho of them is in Lisbon?`);
+  });
+
   it('is nothing of a prompt quail wrote, but what an edit adds', () => {
     const briefing = wrote({ label: "Today's briefing", typedLine: '' });
     expect(typedWords(briefing)).toBe('');
