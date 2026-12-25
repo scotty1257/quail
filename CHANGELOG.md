@@ -749,6 +749,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A command whose backslashes can be read in two ways is no longer run: the model is told what to write instead. MCP tools that run commands are read as strictly as quail's own.
 - An edit with a forgotten backslash goes through more often, and you still see it before it is made.
 - `??` no longer offers half a command when the answer was cut off, or a command that is only part of the data another command sends.
+- A command you change with "Edit first" that quail can't run as changed is not run at all; before, the original ran. quail says why, and the model goes on with the task.
 
 ## [0.4.0] - 2026-12-11
 
