@@ -7,6 +7,7 @@ import { Conversation } from '../src/agent/conversation';
 import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
 import type { Session } from '../src/agent/session';
+import { stripContext } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { reviseConversation } from '../src/interaction/revise';
@@ -16,6 +17,7 @@ import * as store from '../src/store/db';
 import { capturedUpto, setCapturedUpto } from '../src/store/memory';
 import { complete } from '../src/ui/complete';
 import { type EditPrompt, helpList, type Picker, runSlash, type SlashHost } from '../src/ui/slash';
+import { typedMessage } from './helpers';
 
 beforeAll(() => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-revise-cmd-'));
@@ -48,6 +50,10 @@ const three = (): Message[] => [
   user('third question'),
   said('third answer'),
 ];
+
+/** The same turns as quail saves them now, with the owner's words marked as theirs. */
+const threeTyped = (): Message[] =>
+  three().map((m) => ((m as StoredMessage).kind === 'owner' ? typedMessage(stripContext(m.content), m.content) : m));
 
 function session(messages: Message[] = three(), patch: Partial<Config> = {}): Session {
   const cwd = mkdtempSync(join(tmpdir(), 'quail-revise-cmd-proj-'));
@@ -187,7 +193,7 @@ describe('revising a conversation', () => {
     const refused = { refused: 'small can’t see images. Pick a model that can with /model.' };
 
     it('is refused before the cut: an edit leaves the conversation and its saved copy untouched', async () => {
-      const s = session();
+      const s = session(threeTyped());
       const saved = JSON.stringify(store.loadSession(s.id));
       const prepare = vi.fn(async () => refused);
       const host = commandHost(s, { prepare });
@@ -647,7 +653,7 @@ describe('/edit and /delete in the terminal', () => {
   const pickerOf = (host: SlashHost) => vi.mocked(host.setPicker).mock.calls.at(-1)?.[0] as Picker;
 
   it('/edit opens the prompt box on the message; nothing is cut until Enter', async () => {
-    const s = session();
+    const s = session(threeTyped());
     const host = terminal(s);
     await runSlash('/edit 2', host);
     expect(editingOf(host)).toMatchObject({ title: 'Editing message 2', text: 'edit the file' });
@@ -660,7 +666,7 @@ describe('/edit and /delete in the terminal', () => {
   });
 
   it('a message the terminal would not send goes back in the box as typed, and nothing is cut', async () => {
-    const s = session();
+    const s = session(threeTyped());
     const prepareSend = vi
       .fn<SlashHost['prepareSend']>()
       .mockResolvedValueOnce({ refused: 'small can’t see images.' })
@@ -682,7 +688,7 @@ describe('/edit and /delete in the terminal', () => {
   });
 
   it('says in the box that a message keeps the image it was sent with', async () => {
-    const s = session([{ role: 'user', content: 'what is this?', images: ['aGk='] }, said('a picture')]);
+    const s = session([{ ...typedMessage('what is this?'), images: ['aGk='] }, said('a picture')]);
     const host = terminal(s);
     await runSlash('/edit', host);
     expect(editingOf(host).title).toBe('Editing message 1 (its image stays attached)');

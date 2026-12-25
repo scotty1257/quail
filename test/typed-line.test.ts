@@ -140,13 +140,13 @@ describe('what counts as typed of a message a command wrote', () => {
     expect(typedWords(resent(once, WROTE))).toBe('');
   });
 
-  // Saved by an older quail, which kept no line: there it stays as it was.
-  it('is nothing of a message saved without the line, and all of an edit of it', () => {
+  // Saved by an older quail, which kept no line.
+  it('is nothing of a message saved without the line, but what an edit adds', () => {
     const { typedLine: _, ...old } = wrote();
     expect(typedWords(old)).toBe('');
     expect(resent(old)).toEqual({ role: 'user', kind: 'owner', content: WROTE });
-    const text = `${WROTE}\nand cranes`;
-    expect(typedWords(resent(old, text))).toBe(text);
+    expect(typedWords(resent(old, `${WROTE}\nand cranes`))).toBe('and cranes');
+    expect(typedWords(resent(old, 'How tall is a heron?'))).toBe('How tall is a heron?');
   });
 });
 

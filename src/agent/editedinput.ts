@@ -32,7 +32,10 @@ export function editedText(turn: UserTurn, text: string): string {
  * commands' output or a calendar, and stays nobody's words. Undefined when nothing of the old text is left, and for any
  * other message: then the text itself says what was typed.
  */
-export function typedAfterEdit({ text: before, typedLine }: UserTurn, text: string): string | undefined {
+export function typedAfterEdit(turn: UserTurn, text: string): string | undefined {
+  const { text: before } = turn;
+  // Saved before quail kept the line, a message that isn't marked as the owner's has nothing in it that is.
+  const typedLine = turn.typedLine ?? (turn.own || turn.piped !== undefined ? undefined : '');
   if (typedLine === undefined || !(sharesWords(before, text) || repeatsLine(before, text))) return undefined;
   // The line keeps its place when it is empty, or the next edit would take this one's words for it.
   const [line, ...earlier] = splitInput(typedLine).owned.split('\n');
