@@ -107,7 +107,7 @@ function apart<Image>(box: Unsent<Image>, late: Unsent<Image>, text: string): Re
     images: box.attached.length - imagesIn(there),
   };
   const added = (late.returned ?? []).map((r) => ({ ...r, place: held.place, end: start + r.end }));
-  const returned = [...there, ...(start > 0 ? [held] : []), ...added];
+  const returned = [...there, ...(start > 0 || held.images > 0 ? [held] : []), ...added];
   return linesOf(text, returned).some(goesAlone) ? returned : box.returned;
 }
 

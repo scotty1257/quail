@@ -18,6 +18,7 @@ import {
   MAX_UNSENT_CHARS,
   mergeLate,
   moveHome,
+  nextSend,
   type Unsent,
   unsentStore,
 } from '../web/src/unsent';
@@ -486,6 +487,18 @@ describe('sending a line', () => {
       expect(opened).toEqual(lines);
       const kept = 'A command goes on its own, so the rest is still in the message box on New.';
       expect(said).toEqual([kept, kept, kept]);
+    });
+
+    it('keep their images when New’s box held only an image', async () => {
+      const failed = (text: string, image: string, place: number) => ({ text, attached: [image], place });
+      const box = [failed('/review the diff', 'R', 1), failed('look at the logs', 'L', 2)].reduce(mergeLate<string>, {
+        text: '',
+        attached: [],
+      });
+      const home = mergeLate({ text: '', attached: ['MINE'] }, { ...box, after: true, own: true });
+      const { send, left } = nextSend(home);
+      expect(send).toMatchObject({ text: '/review the diff', attached: ['MINE', 'R'] });
+      expect(left).toMatchObject({ text: 'look at the logs', attached: ['L'] });
     });
 
     it('stay apart when one was taken back out of the queue', async () => {
