@@ -780,6 +780,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Stop also works when a retried or edited message has just begun to run.
 - A llama-server that hangs holds a message with an image for 5 seconds at most, not 10.
 - A command, hook or check that starts a daemon no longer holds quail until the daemon ends: it finishes with its own result, and its time limit and Stop work at once. What a process prints after it has left the command's group (a daemon, `set -m; … &`) is not in the result.
+- A command you change with "Edit the command first" now goes through plan mode, your deny rules and your `PreToolUse` hooks like any other. When one stops it, nothing runs and quail says why. A build check you change runs as you changed it, instead of being turned off for the session.
 
 ## [0.4.0] - 2026-12-11
 
