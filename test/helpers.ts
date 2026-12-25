@@ -56,3 +56,9 @@ export const typedMessage = (words: string, content = words): StoredMessage => (
   content,
   ownWords: words,
 });
+
+/**
+ * Shell code that waits for a file called `go` in its folder. It ends when the folder goes too, so a run that is
+ * killed leaves no shell behind; a test that fails lets it go in `afterEach`.
+ */
+export const WAIT_FOR_GO = 'while [ -d "$PWD" ] && [ ! -e go ]; do sleep 0.05; done';

@@ -55,8 +55,8 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     session: () => session,
-    // `h` is the App as it was when the command was typed; what runs now has set the controller Esc aborts.
-    busy: () => h.busy || h.abortRef.current !== null,
+    // `h` is the App as it was when the command was typed; `isBusy` is asked now, and holds while quail is leaving too.
+    busy: () => h.busy || h.isBusy() || h.abortRef.current !== null,
     commands: () => h.commands,
     say: (md) => h.md(md),
     notice: (text, tone) => h.notice(text, tone),

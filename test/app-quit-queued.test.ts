@@ -1,17 +1,19 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type * as Ready from '../src/agent/ready';
 import { type Config, DEFAULTS } from '../src/config';
 import { FollowupQueue, unsentNote } from '../src/interaction/followups';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import { createSession } from '../src/modes';
 import { commandsDir } from '../src/paths';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
+import { WAIT_FOR_GO } from './helpers';
 
 /* Quitting the terminal app while a follow-up waits behind a turn, or while what was typed is still made ready. */
 const fake = new FakeOllama();
@@ -38,6 +40,12 @@ afterAll(async () => {
   await fake.close();
 });
 
+/** The folders of the apps a test opened. */
+const folders: string[] = [];
+afterEach(() => {
+  for (const folder of folders.splice(0)) writeFileSync(join(folder, 'go'), ''); // what a failed test left waiting
+});
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(check: () => boolean, what: string) {
   const end = Date.now() + 10_000;
@@ -48,17 +56,18 @@ async function until(check: () => boolean, what: string) {
 }
 
 /** The app in a chat, with what it leaves in the queue, and a way to type a line. */
-async function start() {
+async function start(capture: 'off' | 'ask' = 'off') {
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
     local: { ...DEFAULTS.local, start: false, port: 9 },
-    memory: { ...DEFAULTS.memory, capture: 'off' },
+    memory: { ...DEFAULTS.memory, capture },
     models: { ...DEFAULTS.models, chat: 'small', fast: 'small', heavy: 'small' },
   };
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-quit-cwd-'));
+  folders.push(cwd);
   const session = createSession({ config, mode: 'chat', cwd, model: 'small' });
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
@@ -80,7 +89,7 @@ async function start() {
     await wait(60);
   };
   await wait(200);
-  return { app, cwd, followups, type };
+  return { app, cwd, followups, session, type };
 }
 
 describe('quitting with something not sent yet', () => {
@@ -101,7 +110,7 @@ describe('quitting with something not sent yet', () => {
   it('says a command whose shell part still ran, and a message still being checked', async () => {
     vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-quit-own-')));
     mkdirSync(commandsDir(), { recursive: true });
-    writeFileSync(join(commandsDir(), 'slow.md'), 'Check $1: !`while [ ! -e go ]; do sleep 0.05; done; echo done`');
+    writeFileSync(join(commandsDir(), 'slow.md'), `Check $1: !\`${WAIT_FOR_GO}; echo done\``);
     fake.reset();
     const { app, cwd, followups, type } = await start();
     try {
@@ -114,10 +123,47 @@ describe('quitting with something not sent yet', () => {
       await wait(300);
       expect(fake.requests).toHaveLength(0);
     } finally {
-      writeFileSync(join(cwd, 'go'), '');
       vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
     }
   });
+});
+
+describe('sending a message again while quail is leaving', () => {
+  it.each(['/retry', '/edit'])(
+    '%s sends nothing once its hook ends behind the offer to remember things',
+    async (line) => {
+      fake.reset();
+      const facts = JSON.stringify({ facts: ['Lives in Porto'] });
+      fake.responder = (r) => ({ content: JSON.stringify(r).includes('"facts"') ? facts : 'Answered.' });
+      const { app, cwd, session, type } = await start('ask');
+      const answers = () => session.conversation.view.messages.filter((m) => m.role === 'assistant').length;
+      try {
+        for (const [i, line] of ['I live in Porto.', 'My name is Ann.'].entries()) {
+          await type(line);
+          await until(() => answers() === i + 1, 'the answer');
+          await wait(300);
+        }
+        const waits = `touch asked; ${WAIT_FOR_GO}; touch ended`;
+        session.settings.hooks.push({ event: 'UserPromptSubmit', command: waits });
+        await type(line);
+        if (line === '/edit') {
+          await wait(LET_GO_MS); // or it would be the Enter that ran /edit, still held down
+          await type(' with changes');
+        }
+        await until(() => existsSync(join(cwd, 'asked')), 'the hook');
+        await type('/exit');
+        await until(() => fake.requests.length === 3, 'the question what to remember');
+        await wait(300);
+        writeFileSync(join(cwd, 'go'), '');
+        await until(() => existsSync(join(cwd, 'ended')), 'the end of the hook');
+        await wait(300);
+        expect(fake.requests).toHaveLength(3);
+        expect(answers()).toBe(2);
+      } finally {
+        app.unmount();
+      }
+    },
+  );
 });
 
 describe('unsentNote', () => {

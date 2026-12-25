@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Ready from '../src/agent/ready';
 import { type Config, DEFAULTS } from '../src/config';
 import type * as Commands from '../src/custom/commands';
@@ -19,7 +19,7 @@ import { trustProject } from '../src/settings';
 import { loadSessionById } from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
-import { watchWrites } from './helpers';
+import { WAIT_FOR_GO, watchWrites } from './helpers';
 
 /*
  * Slash commands in the running terminal app, for what the page has to match (test/desktop-commands.test.ts): what a
@@ -91,6 +91,12 @@ beforeEach(async () => {
   fake.reset();
 });
 
+/** The project folders of the apps a test opened. */
+const folders: string[] = [];
+afterEach(() => {
+  for (const folder of folders.splice(0)) writeFileSync(join(folder, 'go'), ''); // what a failed test left waiting
+});
+
 const ESC = '\x1b';
 const CTRL_C = '\x03';
 const DOWN = '\x1b[B';
@@ -128,6 +134,7 @@ async function app() {
     models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
   };
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-commands-cwd-'));
+  folders.push(cwd);
   writeFileSync(join(cwd, 'a.txt'), 'v1\n');
   const session = createSession({ config, mode: 'code', cwd, model: 'small' });
   let current = session;
@@ -334,7 +341,7 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     async (line) => {
       vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
       mkdirSync(commandsDir(), { recursive: true });
-      writeFileSync(join(commandsDir(), 'slow.md'), 'Check this: !`while [ ! -e go ]; do sleep 0.05; done; cat .env`');
+      writeFileSync(join(commandsDir(), 'slow.md'), `Check this: !\`${WAIT_FOR_GO}; cat .env\``);
       const a = await app();
       try {
         writeFileSync(join(a.session.cwd, '.env'), 'KEY=abc\n');
@@ -357,7 +364,6 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
         expect(JSON.stringify(fake.requests[0].messages)).toContain('KEY=abc');
         expect(a.now().egress.taint).toBe('ran a command that reads .env (an environment file)');
       } finally {
-        writeFileSync(join(a.session.cwd, 'go'), ''); // or a failed test leaves its shell waiting for ever
         a.stop();
         vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
       }
@@ -369,7 +375,7 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     async (typed) => {
       vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
       mkdirSync(commandsDir(), { recursive: true });
-      writeFileSync(join(commandsDir(), 'slow.md'), 'Check this: !`while [ ! -e go ]; do sleep 0.05; done; echo done`');
+      writeFileSync(join(commandsDir(), 'slow.md'), `Check this: !\`${WAIT_FOR_GO}; echo done\``);
       const a = await app();
       try {
         fake.responder = () => ({ content: `${'Working on it. '.repeat(60)}All done.`, delayMs: 50 });
@@ -385,7 +391,6 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
         const sent = JSON.stringify(fake.requests[1].messages);
         expect(sent).toMatch(/a message meanwhile.*All done\..*Check this: /);
       } finally {
-        writeFileSync(join(a.session.cwd, 'go'), ''); // or a failed test leaves its shell waiting for ever
         a.stop();
         vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
       }
@@ -424,7 +429,7 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
       await a.type('the question');
       await until(() => a.plain().includes('Answered.'), 'the first answer');
       await until(() => a.plain().includes('Ask quail to build'), 'its end');
-      const waits = 'if grep -q "the question"; then touch asked; while [ ! -e go ]; do sleep 0.05; done; fi';
+      const waits = `if grep -q "the question"; then touch asked; ${WAIT_FOR_GO}; fi`;
       a.session.settings.hooks.push({ event: 'UserPromptSubmit', command: waits });
       fake.responder = () => ({ content: `${'Working on it. '.repeat(60)}All done.`, delayMs: 50 });
       await a.type(line);
@@ -442,7 +447,6 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
       expect(fake.requests).toHaveLength(2);
       expect(userTexts(1)).toEqual(['the question', 'a message meanwhile']);
     } finally {
-      writeFileSync(join(a.session.cwd, 'go'), ''); // or a failed test leaves its shell waiting for ever
       a.stop();
     }
   });
