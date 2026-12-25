@@ -2086,7 +2086,7 @@ export class Session {
       await abortableDelay(wait, opts.signal);
       return 'retry';
     }
-    if (failed === 'hand_back') return yield* this.handBack(state, (failure as Error).message);
+    if (failed === 'hand_back') return yield* this.handBack(state, (failure as Error).message, opts.signal);
     if (failed) {
       state.serverRestarted = true;
       const server = restartableServer(this.config, this.model)!;
@@ -2103,11 +2103,11 @@ export class Session {
       if (watch.waitedSec) {
         state.partial = '';
         if (state.handedOverFrom !== undefined)
-          return yield* this.handBack(state, `for ${watch.waitedSec}s it sent nothing but signals that it is busy`);
+          return yield* this.handBack(state, `for ${watch.waitedSec}s it sent nothing but signals that it is busy`, opts.signal);
         yield this.stopped('watchdog', waitedNotice(watch.waitedSec));
         return 'stop';
       }
-      return yield* this.afterTrip(tripped, state, limits.requestSec, cap);
+      return yield* this.afterTrip(tripped, state, limits.requestSec, cap, opts.signal);
     }
     state.partial = '';
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
@@ -2222,6 +2222,7 @@ export class Session {
     state: TurnState,
     stallSec: number,
     cap: number,
+    signal: AbortSignal,
   ): AsyncGenerator<AgentEvent, 'retry' | 'stop'> {
     state.partial = '';
     const what =
@@ -2233,7 +2234,7 @@ export class Session {
             ? `hit the ${cap}-token limit while thinking`
             : 'hit its output limit while thinking';
     if (state.watchdogRetried) {
-      if (state.handedOverFrom !== undefined) return yield* this.handBack(state, `it ${what} again`);
+      if (state.handedOverFrom !== undefined) return yield* this.handBack(state, `it ${what} again`, signal);
       yield this.stopped(
         'watchdog',
         `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
@@ -2349,7 +2350,7 @@ export class Session {
           return 'again';
         }
       } else if (state.handedOverFrom !== undefined && !opts.signal.aborted) {
-        yield* this.handBack(state, 'it sent an empty reply');
+        yield* this.handBack(state, 'it sent an empty reply', opts.signal);
         return 'again';
       }
     }
@@ -2357,7 +2358,7 @@ export class Session {
     // Said last: a failing check or a Stop hook sends an empty reply back to work like any other, and that run may
     // still finish. `ends` is a headless run's error, so it is only for a turn that is over.
     if (empty && outcome === 'done' && !opts.signal.aborted)
-      yield this.stopped('empty-reply', await this.emptyReplyNotice());
+      yield this.stopped('empty-reply', await this.emptyReplyNotice(opts.signal));
     return outcome;
   }
 
@@ -2547,7 +2548,7 @@ export class Session {
    * The notice for an empty reply that ended the turn without a retry on another model. It names the setting or
    * command that would change that, because the turn would otherwise just stop.
    */
-  private async emptyReplyNotice(): Promise<string> {
+  private async emptyReplyNotice(signal: AbortSignal): Promise<string> {
     const heavy = this.config.models.heavy;
     const again = `${this.model} sent an empty reply. Send your message again, or try another model with /model.`;
     if (!heavy) return `${again} Set models.heavy to let quail retry on a bigger model.`;
@@ -2555,13 +2556,17 @@ export class Session {
     const remote = remoteModel(heavy);
     if (remote && missingKey(remote))
       return `${this.model} sent an empty reply, and the heavy model ${heavy} needs an API key, which isn't set, so quail couldn't retry on it. ${connectAdvice(remote.provider)}, or send your message again.`;
-    if (remote) return again;
-    const installed = await listModels(this.config.host).then(
-      (ms) => ms.some((m) => m.name === heavy),
+    if (remote || (await this.isInstalled(heavy, signal)) !== false) return again;
+    return `${this.model} sent an empty reply, and the heavy model ${heavy} isn't installed, so quail couldn't retry on it. ${installHeavyAdvice(heavy)}, or send your message again.`;
+  }
+
+  /** Whether Ollama has `model`; undefined when it doesn't say within INSTALLED_LIMIT_MS, or `signal` ends the wait. */
+  private isInstalled(model: string, signal?: AbortSignal): Promise<boolean | undefined> {
+    const has = listModels(this.config.host).then(
+      (ms) => ms.some((m) => m.name === model),
       () => false,
     );
-    if (installed) return again;
-    return `${this.model} sent an empty reply, and the heavy model ${heavy} isn't installed, so quail couldn't retry on it. ${installHeavyAdvice(heavy)}, or send your message again.`;
+    return untilStopped(signal, within(INSTALLED_LIMIT_MS, has));
   }
 
   /**
@@ -2595,7 +2600,7 @@ export class Session {
    * The heavy model has the turn and can't answer: give it back to the model it came from, which carries on from what
    * is in the history. The turn doesn't move a second time (`escalated` stays set).
    */
-  private async *handBack(state: TurnState, why: string): AsyncGenerator<AgentEvent, 'retry'> {
+  private async *handBack(state: TurnState, why: string, signal: AbortSignal): AsyncGenerator<AgentEvent, 'retry'> {
     const heavy = this.model;
     const from = state.handedOverFrom ?? heavy;
     state.handedOverFrom = undefined;
@@ -2606,7 +2611,7 @@ export class Session {
     state.watchdogRetried = false;
     state.hostedRetries = 0;
     state.refused.reset();
-    if (!remoteModel(heavy)) await makeRoomFor(this.config.host, from); // the GPU is the small model's again
+    if (!remoteModel(heavy)) await makeRoomFor(this.config.host, from, signal); // the GPU is the small model's again
     this.model = from;
     this.nextStep = 'retry';
     yield {
@@ -2623,18 +2628,15 @@ export class Session {
    * local one (mayEscalateTo), it didn't fail this turn already, the model is installed or its API key is set, and the
    * conversation may leave for it (sendsOutTo). That last refusal is said once a turn.
    */
-  private async *escalationTarget(state: TurnState): AsyncGenerator<AgentEvent, string | undefined> {
+  private async *escalationTarget(
+    state: TurnState,
+    signal?: AbortSignal,
+  ): AsyncGenerator<AgentEvent, string | undefined> {
     const heavy = this.config.models.heavy;
     if (!heavy || this.model === heavy || !this.mayEscalateTo(heavy)) return;
     if (state.heavyRefused || state.heavyFailed) return;
     const remote = remoteModel(heavy);
-    const installed = remote
-      ? !missingKey(remote)
-      : await listModels(this.config.host).then(
-          (ms) => ms.some((m) => m.name === heavy),
-          () => false,
-        );
-    if (!installed) return;
+    if (!(remote ? !missingKey(remote) : await this.isInstalled(heavy, signal))) return;
     const out = this.sendsOutTo(heavy);
     if (out) {
       state.heavyRefused = true;
@@ -2669,7 +2671,7 @@ export class Session {
     const reason = state.pendingEscalation;
     state.pendingEscalation = undefined;
     if (reason === undefined) return;
-    const heavy = yield* this.escalationTarget(state);
+    const heavy = yield* this.escalationTarget(state, signal);
     if (!heavy) return;
     state.consulted = true;
     state.strikes = 0;
@@ -2678,7 +2680,7 @@ export class Session {
     const budget = Math.min(CONSULT_TOKENS, Math.floor(this.budgetFor(heavy) / 2));
     const messages = consultMessages(this.conversation.view.messages, reason, budget, tokens);
     const local = !remoteModel(heavy);
-    if (local) await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
+    if (local) await makeRoomFor(this.config.host, heavy, signal); // free the GPU before loading the big model
     const prevStep = this.nextStep;
     this.nextStep = 'consult';
     let advice: string | undefined;
@@ -2696,7 +2698,7 @@ export class Session {
       state.heavyFailed = !hostedBusy(e, this.config, heavy);
     } finally {
       this.nextStep = prevStep;
-      if (local) await makeRoomFor(this.config.host, this.model);
+      if (local) await makeRoomFor(this.config.host, this.model, signal);
     }
     // A failed request (a bad key, the server down) is not the same as an empty answer: say what went wrong.
     if (failure !== undefined) {
@@ -2720,7 +2722,7 @@ export class Session {
     const reason = state.pendingEscalation;
     state.pendingEscalation = undefined;
     if (reason === undefined) return;
-    const heavy = yield* this.escalationTarget(state);
+    const heavy = yield* this.escalationTarget(state, signal);
     if (!heavy) return;
     // Refused already this turn and the history hasn't shrunk since: don't ask for another summary.
     if (state.refusedHandover !== undefined && this.promptEstimate(heavy) >= state.refusedHandover) return;
@@ -2732,7 +2734,8 @@ export class Session {
     state.escalated = true;
     const from = this.model;
     state.handedOverFrom = from;
-    await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
+    await makeRoomFor(this.config.host, heavy, signal); // free the GPU before loading the big model
+    if (signal?.aborted) return;
     this.model = heavy;
     state.refused.reset();
     yield { type: 'escalated', from, to: heavy, reason };
@@ -2906,6 +2909,9 @@ export class Session {
     this.settings.rules.allow.push(rule);
   }
 }
+
+/** How long Ollama may take to say whether it has a model, in ms. */
+const INSTALLED_LIMIT_MS = 5000;
 
 /** The most of a window kept free for the reply (see replyRoom): the decode cap's default before it rose to 32768. */
 const REPLY_ROOM = 8192;

@@ -1,5 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
-import { within } from '../util/within';
+import { untilStopped, within } from '../util/within';
 import {
   abortError,
   type Backend,
@@ -438,11 +438,19 @@ export async function loadedModelsWithin(host: string, timeoutMs: number): Promi
   }
 }
 
-/** Unload every loaded model except `keep`, so a big model has the GPU memory to itself. */
-export async function makeRoomFor(host: string, keep: string): Promise<void> {
+/** How long a turn waits for the GPU to be freed, in ms. */
+const ROOM_LIMIT_MS = 10_000;
+
+/**
+ * Unload every loaded model except `keep`, so a big model has the GPU memory to itself. The wait for it ends after
+ * ROOM_LIMIT_MS, as Ollama makes room itself when it must, and with `signal`; the unloading goes on.
+ */
+export async function makeRoomFor(host: string, keep: string, signal?: AbortSignal): Promise<void> {
   if (remoteModel(keep)) return; // hosted models don't need local GPU memory
-  const loaded = await loadedModels(host);
-  await Promise.all(loaded.filter((m) => m !== keep).map((m) => unload(host, m)));
+  const freed = loadedModels(host).then((loaded) =>
+    Promise.all(loaded.filter((m) => m !== keep).map((m) => unload(host, m))),
+  );
+  await untilStopped(signal, within(ROOM_LIMIT_MS, freed));
 }
 
 export async function embed(host: string, model: string, input: string[]): Promise<number[][] | undefined> {

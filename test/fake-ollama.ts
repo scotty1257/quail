@@ -131,6 +131,11 @@ export class FakeOllama {
   capabilities = ['completion', 'tools', 'thinking'];
   /** Answer /api/show once this settles (see held), as a server that is busy loading a model does. */
   showing?: Promise<void>;
+  /** Paths it takes requests for and never answers, as a stuck server does, and the requests it left so. */
+  stuck: readonly string[] = [];
+  unanswered: string[] = [];
+  /** The models it was asked to unload. */
+  unloaded: string[] = [];
   private server?: Server;
   /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
   private lastPrompt = new Map<string, string>();
@@ -142,6 +147,7 @@ export class FakeOllama {
       req.on('end', async () => {
         const j = body ? JSON.parse(body) : {};
         if (req.url === '/idle') return res.end();
+        if (this.stuck.includes(req.url ?? '')) return void this.unanswered.push(req.url!);
         if (req.url === '/api/tags')
           return res.end(
             JSON.stringify({
@@ -151,6 +157,7 @@ export class FakeOllama {
               ],
             }),
           );
+        if (req.url === '/api/generate' && j.keep_alive === 0) this.unloaded.push(j.model);
         if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
         if (req.url === '/api/embed') return res.writeHead(404).end('{"error":"model not found"}');
         if (req.url === '/api/show') {
@@ -269,6 +276,9 @@ export class FakeOllama {
     this.reportsCounts = true;
     this.capabilities = ['completion', 'tools', 'thinking'];
     this.showing = undefined;
+    this.stuck = [];
+    this.unanswered = [];
+    this.unloaded = [];
   }
 
   close() {
