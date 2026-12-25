@@ -795,6 +795,20 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - When you switch back and forth between a large and a small model after a long message, the small one keeps the text it already has for several visits instead of reading everything again each time, and the message is summarized away much later when tools are used.
 - The output of a `!` command is saved as soon as the command ends, so closing quail right after it no longer loses it.
 - On Ollama, a long conversation you reopen no longer loses its beginning without a word when it turns out longer than the context window: quail says so, makes room and tries again.
+- A conversation open in two places, such as the terminal and the app, no longer loses what the other one added. If both add something at the same moment, one goes on as a second copy. A deleted conversation stays deleted, and opening an old one without saying anything leaves its date alone. Close every quail window before you update.
+- After `/clear`, `/rewind` or `/delete` in one window, what you type in another window is saved in the conversation you typed it in. When messages you deleted in one window are saved again because another window still had them, quail tells you there.
+- A message waiting in a conversation that is open in two windows is sent once, by the window it waits in, even if its conversation was deleted. One you sent, removed or got back by deleting the conversation is not sent by another window, and that window says so when you press Send, Edit or Remove.
+- Messages still waiting when you delete everything in a conversation, or clear it, are there again after quail closes, also when you stop its first new answer. The first Send or Drop on a message that an older quail left waiting works.
+- A waiting message is no longer lost when quail is killed or the Mac loses power just as it is sent: it waits again at the front. A slash command that was still being prepared waits again too, with its pictures.
+- If the connection drops and quail restarts just after you send a message that has to wait, the page now knows that it waits and doesn't put it back in the message box as well.
+- Deleting a conversation gives back a message that quail was sending when it was killed, instead of losing it. A message that `quail sessions rm` or `prune` prints as not sent is not sent by another window afterwards.
+- `/rewind`, `/retry` and `/edit` change nothing when the conversation went on in another window while they waited. They show the new turn and ask you to try again.
+- A second quail (terminal, `quail web` or the app) started right after an update waits for the first one to finish, and says what to do if that takes too long.
+- `/compact` is saved at once, so another window no longer splits off a second copy. What you say in a second copy is remembered too.
+- `/clear` while quail is saving memories no longer makes it read the old conversation again.
+- A model you picked before saying anything stays picked.
+- Deleting an open conversation in which nothing was said reports it as deleted, not as already gone. After a turn in another window, a conversation with a 3D part no longer asks before every network call.
+- On the page, a key typed right after you pick a path for an `@` mention no longer has the caret jump back.
 
 ## [0.4.0] - 2026-12-11
 
