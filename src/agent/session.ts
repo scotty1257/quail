@@ -38,7 +38,16 @@ import {
   visionAtOnce,
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
-import { isHosted, missingKey, placeOf, providerAway, remoteModel, runsHere, serverOf } from '../llm/providers';
+import {
+  isHosted,
+  missingKey,
+  ollamaLoads,
+  placeOf,
+  providerAway,
+  remoteModel,
+  runsHere,
+  serverOf,
+} from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import {
@@ -2981,7 +2990,7 @@ export class Session {
     state.hostedRetries = 0;
     state.refused.reset();
     // The GPU is the small model's again, also when Stop ends the wait for that.
-    if (!remoteModel(heavy)) await untilStopped(signal, makeRoomFor(this.config.host, from));
+    if (ollamaLoads(heavy)) await untilStopped(signal, makeRoomFor(this.config.host, from));
     this.model = from;
     this.nextStep = 'retry';
     yield {
@@ -3084,7 +3093,7 @@ export class Session {
     const tokens = (t: string) => estimateTokens(t, { model: heavy });
     const budget = Math.min(CONSULT_TOKENS, Math.floor(this.budgetFor(heavy) / 2));
     const messages = consultMessages(this.conversation.view.messages, reason, budget, tokens);
-    const local = !remoteModel(heavy);
+    const local = ollamaLoads(heavy);
     if (local) await makeRoomFor(this.config.host, heavy, signal); // free the GPU before loading the big model
     const prevStep = this.nextStep;
     this.nextStep = 'consult';

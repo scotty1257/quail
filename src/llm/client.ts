@@ -16,7 +16,7 @@ import { LlamaServerBackend } from './llamaserver';
 import { noteModelUse } from './modeluse';
 import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
-import { noteOllamaModel, type RemoteModel, remoteModel, runsHere } from './providers';
+import { noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
 import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from './toolparse';
@@ -454,7 +454,7 @@ const ROOM_LIMIT_MS = 10_000;
  * next message may use the model by then.
  */
 export async function makeRoomFor(host: string, keep: string, signal?: AbortSignal): Promise<void> {
-  if (remoteModel(keep)) return; // hosted models don't need local GPU memory
+  if (!ollamaLoads(keep)) return; // it needs no memory here
   const freed = loadedModels(host).then((loaded) => {
     const others = signal?.aborted ? [] : loaded.filter((m) => m !== keep);
     return Promise.all(others.map((m) => unload(host, m)));

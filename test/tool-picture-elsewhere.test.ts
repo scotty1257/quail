@@ -262,3 +262,40 @@ describe('a conversation that read a secret', TURNS, () => {
     expect(sent(ALIAS)).toHaveLength(1);
   });
 });
+
+describe('the models Ollama has loaded', TURNS, () => {
+  /** What is unloaded when a turn on `small` gets stuck and asks `heavy`, with `small` and an embedder loaded. */
+  async function unloadedFor(heavy: string, escalation: Config['escalation']) {
+    const s = session('small', {}, heavy);
+    s.config.escalation = escalation;
+    ollama.ps = ['small', 'embedder'];
+    const missing = (n: number) => call('read_file', { path: `missing${n}.txt` });
+    ollama.script = [missing(1), missing(2), { content: 'Look elsewhere.' }, { content: 'Done.' }];
+    await say(s, 'Look around.');
+    expect(sent(heavy).length).toBeGreaterThan(0);
+    return [...new Set(ollama.unloaded)].sort();
+  }
+
+  it.each((['handover', 'consult'] as const).flatMap((how) => [CLOUD, ALIAS].map((heavy) => [how, heavy] as const)))(
+    'stay loaded for a %s to %s, which needs no memory here',
+    async (how, heavy) => {
+      expect(await unloadedFor(heavy, how)).toEqual([]);
+    },
+  );
+
+  it('stay loaded when a cloud model fails and the turn goes back', async () => {
+    const s = session('small', {}, CLOUD);
+    ollama.ps = ['small', 'embedder'];
+    ollama.responder = (r) =>
+      r.model === CLOUD
+        ? { error: { status: 401, message: 'no access' } }
+        : (ollama.script.shift() ?? { content: 'Done.' });
+    ollama.script = [call('read_file', { path: 'a.txt' }), call('read_file', { path: 'b.txt' })];
+    expect((await say(s, 'Look around.')).join()).toContain('small carries on with the turn');
+    expect(ollama.unloaded).toEqual([]);
+  });
+
+  it.each(['handover', 'consult'] as const)('make room for a %s to a model here', async (how) => {
+    expect(await unloadedFor('big', how)).toContain('small');
+  });
+});

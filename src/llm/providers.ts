@@ -171,6 +171,9 @@ export function isOllamaCloud(model: string): boolean {
   return name !== undefined && (CLOUD_TAG.test(name) || ollamaRuns.get(tagged(name)) === 'cloud');
 }
 
+/** Whether Ollama loads `model` into its own memory: not one at a provider, nor one that runs in Ollama's cloud. */
+export const ollamaLoads = (model: string) => !isRemote(model) && !isOllamaCloud(model);
+
 /** Whether `model` runs on a hosted provider (see hostedModel) or in Ollama's cloud. */
 export const isHosted = (model: string) => hostedModel(model) !== undefined || isOllamaCloud(model);
 
