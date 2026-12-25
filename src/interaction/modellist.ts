@@ -1,6 +1,6 @@
 import type { Config } from '../config';
 import { listModels, type ModelInfo, modelCapabilities } from '../llm/client';
-import { listProviders, remoteModel } from '../llm/providers';
+import { isOllamaCloud, listProviders, remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { type LocalModel, listLocalModels } from '../models/local';
 import { isLocalHost } from '../util/http';
@@ -144,7 +144,7 @@ function folderChoice(m: LocalModel): ModelChoice {
   return withDetail(localChoice(m), joined([m.status === 'loaded' && 'loaded', m.vision && 'vision']));
 }
 
-/** Ollama's installed chat models (embedders are left out): on this machine, so local and free. */
+/** Ollama's installed chat models (embedders are left out): on this machine, so local and free, except its cloud's. */
 async function ollamaChoices(host: string): Promise<ModelChoice[]> {
   const all = await listModels(host);
   const caps = await Promise.all(all.map((m) => modelCapabilities(host, m.name)));
@@ -155,18 +155,22 @@ async function ollamaChoices(host: string): Promise<ModelChoice[]> {
 }
 
 function ollamaChoice(m: ModelInfo, caps: string[]): ModelChoice {
+  const cloud = isOllamaCloud(m.name);
   const detail = joined([
     m.params,
-    `${(m.size / 1e9).toFixed(1)} GB`,
+    !cloud && `${(m.size / 1e9).toFixed(1)} GB`,
     caps.includes('vision') && 'vision',
     !caps.includes('tools') && 'no tools',
   ]);
-  return { id: m.name, label: m.name, lab: labOf(m.name), location: 'local', cost: 'free', detail };
+  const where = cloud
+    ? ({ location: 'remote', cost: 'unknown' } as const)
+    : ({ location: 'local', cost: 'free' } as const);
+  return { id: m.name, label: m.name, lab: labOf(m.name), ...where, detail };
 }
 
 /** A `[providers.x] models` entry: free on a server on this machine, otherwise hosted at a price quail isn't told. */
 function configuredChoice(id: string): ModelChoice {
-  const onThisMachine = isLocalHost(remoteModel(id)?.baseUrl ?? '');
+  const onThisMachine = isLocalHost(remoteModel(id)?.baseUrl ?? '') && !isOllamaCloud(id);
   return {
     id,
     label: id,

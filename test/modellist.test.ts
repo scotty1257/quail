@@ -118,6 +118,16 @@ describe('listModelChoices', () => {
     expect(filterModels(models, { location: 'remote' })).toEqual([]);
   });
 
+  it('lists a model that Ollama runs in its cloud as remote, whatever it is called', async () => {
+    ollama.cloud = ['gpt-oss:120b-cloud', 'eyes:latest'];
+    const { models } = await listModelChoices(macConfig());
+    expect(filterModels(models, { location: 'remote' }).map((m) => [m.id, m.cost])).toEqual([
+      ['gpt-oss:120b-cloud', 'unknown'],
+      ['eyes:latest', 'unknown'],
+    ]);
+    ollama.cloud = [];
+  });
+
   it('adds the hosted catalogue once a key is set, with its prices, and the Mac lists both', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
     const { asked, fetchImpl } = catalogueFetch();

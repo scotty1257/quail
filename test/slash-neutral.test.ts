@@ -211,6 +211,14 @@ describe('commands without the terminal UI', () => {
     ]);
   });
 
+  it('/model <id> says that a model of Ollama’s cloud sends messages there', async () => {
+    const { host, calls } = recordingHost({ mode: 'chat', model: 'small' } as never, {
+      offeredModels: async () => ({ ids: ['gpt-oss:120b-cloud'] }),
+    });
+    await runCommand(host, '/model gpt-oss:120b-cloud');
+    expect(calls.notices.at(-1)?.[0]).toContain("(hosted: your messages go to Ollama's cloud)");
+  });
+
   it('/model <id> for a model on this machine names no provider', async () => {
     const { host, calls } = recordingHost({ mode: 'code', model: 'small' } as never, {
       offeredModels: async () => ({ ids: ['qwen3.5:4b'] }),

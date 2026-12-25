@@ -1,7 +1,7 @@
 import { routeModel } from '../../config';
 import { saveModelChoice } from '../../config/edit';
 import { makeRoomFor } from '../../llm/client';
-import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
+import { isOllamaCloud, isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
 import { startingLevel, thinkOf } from '../../llm/thinklevels';
 import { managedLocal } from '../../models/llamastart';
 import { configPath } from '../../paths';
@@ -55,9 +55,13 @@ function switchModel(ctx: CommandContext, model: string): void {
     );
     return;
   }
-  const hosted = isRemote(model) && !managedLocal(s.config, model);
+  const to = isOllamaCloud(model)
+    ? "Ollama's cloud"
+    : isRemote(model) && !managedLocal(s.config, model)
+      ? 'the provider'
+      : undefined;
   host.notice(
-    `Model → ${model}${hosted ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
+    `Model → ${model}${to ? ` (hosted: your messages go to ${to})` : ''} · /model save keeps it for ${s.mode} mode`,
     'ok',
   );
 }
