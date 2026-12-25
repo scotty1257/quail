@@ -60,6 +60,9 @@ const CONFIG = [
  */
 const HOLD_THEN_FG = 'echo WAIT""ING; (until [ -e "$BACK" ]; do sleep 0.05; done); fg\r';
 
+/** The key typed while the shell waits, under WAITING: once in a while bash says the line above of the subshell too. */
+const typedWhileWaiting = (key: string) => new RegExp(`^WAITING\\n(?:bash: child setpgid.*\\n)?${key}`, 'm');
+
 /** The text of a row of the screen. */
 const text = (cells: GhosttyCell[] | null) =>
   (cells ?? []).map((c) => (c.codepoint ? String.fromCodePoint(c.codepoint) : ' ')).join('');
@@ -119,7 +122,7 @@ describe.skipIf(ptyMissing !== undefined)(`ctrl+z and fg${ptyMissing ? ` (skippe
         pty.write(HOLD_THEN_FG);
         await shows(/^WAITING/m);
         pty.write('7');
-        await shows(/^WAITING\n7/m);
+        await shows(typedWhileWaiting('7'));
         comeBack();
         await shows(/› 7$/m);
         pty.write('8');
@@ -171,7 +174,7 @@ describe.skipIf(ptyMissing !== undefined)(`ctrl+z and fg${ptyMissing ? ` (skippe
         pty.write(`clear; ${HOLD_THEN_FG}`);
         await shows(/^WAITING/m);
         pty.write('y');
-        await shows(/^WAITING\ny/m);
+        await shows(typedWhileWaiting('y'));
         comeBack();
         await shows(/1\. Yes/);
         await new Promise((done) => setTimeout(done, 1000)); // longer than a key held down is waited for (LET_GO_MS)
