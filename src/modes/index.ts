@@ -775,6 +775,8 @@ export function createSession(o: {
   summary?: string;
   /** What compaction had taken from a resumed session (see SessionInit.compacted). */
   compacted?: CompactedCount | null;
+  /** The note of a call written as text that didn't run, saved with a resumed session (see Session.textHeldBack). */
+  textHeldBack?: number;
   /** A live conversation another session handed over (a mode switch; see SessionInit.conversation). */
   conversation?: Conversation;
   /**
@@ -970,6 +972,7 @@ export function createSession(o: {
     pinned: o.pinned,
     summary: o.summary,
     compacted: o.compacted,
+    textHeldBack: o.textHeldBack,
     conversation: o.conversation,
     history,
     viewer3d: o.viewer3d ?? newViewer(o.view3d),

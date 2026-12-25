@@ -114,6 +114,8 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'view3d', 'TEXT');
     // The mockups (JSON, checked against mockupStoreSchema when it is read back); NULL when there were never any.
     addColumn(handle, 'sessions', 'mockups', 'TEXT');
+    // Where the conversation holds a call written as text that didn't run (Session.textHeldBack); NULL for none.
+    addColumn(handle, 'sessions', 'text_held_back', 'TEXT');
     // Messages queued behind a turn and not sent yet (JSON, checked by savedQueue in src/engine/input.ts when it is read
     // back); NULL when none wait.
     addColumn(handle, 'sessions', 'queued', 'TEXT');
@@ -270,25 +272,27 @@ export interface SessionRow {
  * saved row has none, which is how a session saved before this was kept looks too. `kept.view3d` is the 3D viewer's
  * scene: undefined keeps the saved one (no part open yet, or a restore still running), null clears it (a restore
  * dropped it as unreadable or missing, and said so once). `kept.mockups` is the mockup store, saved the same way:
- * undefined keeps the saved one, null clears it (a restore dropped it as damaged).
+ * undefined keeps the saved one, null clears it (a restore dropped it as damaged). `kept.textHeldBack` is
+ * Session.textHeldBack: undefined clears the saved one, as the owner's yes does.
  */
 export function saveSession(
   s: Omit<SessionRow, 'created' | 'updated'>,
   messages: Message[],
   egress = '',
-  kept: SavedKept & { view3d?: Scene | null; mockups?: MockupStore | null } = {},
+  kept: SavedKept & { view3d?: Scene | null; mockups?: MockupStore | null; textHeldBack?: number } = {},
 ) {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, text_held_back) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
          updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
          pinned = excluded.pinned, summary = excluded.summary,
          checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints),
          compacted = COALESCE(excluded.compacted, sessions.compacted),
          view3d = COALESCE(excluded.view3d, sessions.view3d),
-         mockups = COALESCE(excluded.mockups, sessions.mockups)`,
+         mockups = COALESCE(excluded.mockups, sessions.mockups),
+         text_held_back = excluded.text_held_back`,
     )
     .run(
       s.id,
@@ -307,6 +311,7 @@ export function saveSession(
       // '' clears a saved scene a restore dropped (COALESCE keeps it otherwise); NULL leaves the column as it is.
       kept.view3d ? JSON.stringify(kept.view3d) : kept.view3d === null ? '' : null,
       kept.mockups ? JSON.stringify(kept.mockups) : kept.mockups === null ? '' : null,
+      kept.textHeldBack === undefined ? null : String(kept.textHeldBack),
     );
 }
 
@@ -397,6 +402,7 @@ type StoredSession = SessionRow & {
   compacted?: string | null;
   view3d?: string | null;
   mockups?: string | null;
+  text_held_back?: unknown;
   queued?: string | null;
 };
 
@@ -409,6 +415,8 @@ export type LoadedSession = SessionRow &
     view3d: string | null;
     /** The mockups as saved (JSON text, unchecked: Mockups.restoreSaved checks it); null for none. */
     mockups: string | null;
+    /** Session.textHeldBack as saved; absent for none, 0 (the call asks) when it can't be read. */
+    textHeldBack?: number;
     /** The messages still queued, as saveQueue took them (JSON text, unchecked: savedQueue checks it); null for none. */
     queued: string | null;
   };
@@ -512,6 +520,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     compacted: parseCompacted(row.compacted),
     view3d: row.view3d || null,
     mockups: row.mockups || null,
+    textHeldBack: readHeldBack(row.text_held_back),
     queued: row.queued || null,
   };
 }
@@ -579,6 +588,12 @@ function parseCompacted(raw: string | null | undefined): CompactedCount | null {
   } catch {
     return null;
   }
+}
+
+/** The stored Session.textHeldBack; what isn't a whole number counts as 0, the note that only an empty conversation ends. */
+function readHeldBack(raw: unknown): number | undefined {
+  if (raw == null) return undefined;
+  return typeof raw === 'string' && /^\d{1,15}$/.test(raw) ? Number(raw) : 0;
 }
 
 /** The stored pinned facts; NULL or damaged JSON gives undefined, so the session starts with none. */
@@ -659,7 +674,7 @@ export function archiveSession(id: string, archivedId: string): boolean {
   handle.exec('BEGIN IMMEDIATE');
   try {
     const columns =
-      'mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, pinned_at';
+      'mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, text_held_back, pinned_at';
     const copied = handle
       .prepare(`INSERT INTO sessions (id, ${columns}) SELECT ?, ${columns} FROM sessions WHERE id = ?`)
       .run(archivedId, id).changes;

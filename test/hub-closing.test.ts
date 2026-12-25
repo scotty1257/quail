@@ -26,6 +26,8 @@ interface HubSetup {
   capture?: 'auto' | 'off';
   idleCloseMs?: number;
   roots?: string[];
+  /** Code mode starts in auto mode. */
+  autoApprove?: boolean;
   /** When the MCP servers have started, which every open waits for. */
   ready?: Promise<void>;
 }
@@ -37,6 +39,7 @@ function newHub(o: HubSetup = {}): SessionHub {
     local: { ...DEFAULTS.local, start: false },
     grounding: 'off',
     checkpoints: false,
+    autoApprove: !!o.autoApprove,
     models: { ...models, embed: '' },
     memory: { capture: o.capture ?? 'off', remote: '' },
     compaction: { ...DEFAULTS.compaction, target: 0.01 }, // so /compact has something to take out of a short chat
@@ -104,6 +107,33 @@ async function toRemember(c: ReturnType<typeof client>, reading: () => unknown =
   await waitFor(() => c.events('turn.ended')[0], 'the turn');
   return sessionId;
 }
+
+it('asks in auto mode for a call that did not run before the idle close, once the conversation is open again (#490)', async () => {
+  hub = newHub({ idleCloseMs: 30, autoApprove: true });
+  const c = client();
+  const cwd = join(root, `p${++n}`);
+  mkdirSync(cwd);
+  const { sessionId } = await c.result('session.open', { cwd, mode: 'code' });
+  const args = { command: 'echo a > a.txt' };
+  const asText = `<tool_call>\n${JSON.stringify({ name: 'run_command', arguments: args })}\n</tool_call>`;
+  const real = { tool_calls: [{ function: { name: 'run_command', arguments: args } }] };
+  const answer = async (of: ReturnType<typeof client>, text: string, what: string) => {
+    const ended = of.events('turn.ended').length; // a page that opens it again is sent the earlier turn too
+    await of.result('turn.submit', { sessionId, text });
+    const asked = await waitFor(() => of.events('approval.requested')[0] ?? of.events('turn.ended')[ended], what);
+    if (asked.kind !== 'approval.requested') throw new Error(`the command ran without a question: ${what}`);
+    await of.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
+    await waitFor(() => of.events('turn.ended')[ended], 'the turn');
+  };
+  fake.script = [{ content: asText }, real, { content: 'Done.' }];
+  await answer(c, 'go', 'the call written as text');
+  c.conn.detach();
+  await waitFor(() => (hub.live().length === 0 ? true : undefined), 'the idle close');
+
+  const back = client();
+  await back.result('session.attach', { sessionId });
+  await answer(back, 'go on', 'the same call after the reopen');
+});
 
 describe('stopping the engine soon after an answer', () => {
   it('still remembers what the owner said', async () => {

@@ -72,7 +72,7 @@ export async function runSubagent(
     summary: `${child.model !== o.parentModel ? `${shortModel(child.model)} · ` : ''}${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
     display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
     ...(edited && { edited: true }),
-    ...(child.textHeldBack && { textHeldBack: true }),
+    ...(child.textHeldBack !== undefined && { textHeldBack: true }),
     ...(shown.size && { shownImages: [...shown.values()] }),
   };
 }

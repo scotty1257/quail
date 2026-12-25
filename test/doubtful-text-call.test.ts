@@ -5,9 +5,10 @@ import type { Message } from 'ollama';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { switchMode } from '../src/interaction/lifecycle';
+import { resumeSession, switchMode } from '../src/interaction/lifecycle';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
+import { getDb, loadSessionById } from '../src/store/db';
 import { setTelemetry } from '../src/telemetry';
 import { FakeOpenAI } from './fake-openai';
 
@@ -206,6 +207,68 @@ it('does not ask in auto mode after /clear, which starts another conversation (#
   };
   const script: Written[] = [command(quoted), [run(quoted)], 'Done.'];
   expect((await turn(script, inAuto, ['no'], ['go', cleared, 'go on'])).asked).toEqual([quoted]);
+});
+
+/** The owner opens the saved conversation again with /resume, after `change` to what is saved. */
+const reopened =
+  (change?: (id: string) => void): Input =>
+  (s) => {
+    change?.(s.id);
+    const saved = loadSessionById(s.id);
+    if (!saved) throw new Error('nothing was saved');
+    return resumeSession(s, saved);
+  };
+const saveHeldBackAs = (value: unknown) => (id: string) =>
+  void getDb()
+    .prepare('UPDATE sessions SET text_held_back = ? WHERE id = ?')
+    .run(value as string, id);
+
+it('asks in auto mode after /resume, until the owner says yes, which is saved too (#490)', async () => {
+  const again: Written[] = [[run(quoted)], 'Done.'];
+  const script = [command(quoted), ...again, [run('echo b > b.txt')], 'Done.'];
+  const inputs = ['go', reopened(), 'go on', reopened(), 'and on'];
+  expect((await turn(script, inAuto, ['no'], inputs)).asked).toEqual([quoted, quoted]);
+});
+
+it.each<[string, unknown, string[]]>([
+  ['asks for a saved note that cannot be read', 'soon', [quoted, quoted]],
+  ['asks for a saved note that points past the end', '4000', [quoted, quoted]],
+  ['does not ask for a conversation saved before the note was', null, [quoted]],
+])('%s, in auto mode after /resume (#490)', async (_, value, expected) => {
+  const inputs = ['go', reopened(saveHeldBackAs(value)), 'go on'];
+  expect((await turn([command(quoted), [run(quoted)], 'Done.'], inAuto, ['no'], inputs)).asked).toEqual(expected);
+});
+
+it('saves with each step whether later calls ask, so a killed turn keeps it (#490)', async () => {
+  const saved: (number | undefined)[] = [];
+  const script = [command(quoted), [run('echo b > b.txt')], [run('echo c > c.txt')], 'Done.'];
+  const watch = (s: Session) => {
+    const save = s.save.bind(s);
+    s.save = () => {
+      save();
+      saved.push(loadSessionById(s.id)?.textHeldBack);
+    };
+  };
+  await turn(script, watch, [declined]);
+  // At the start, after the no, after the yes, after the next call, and at the end.
+  expect(saved).toEqual([undefined, 0, undefined, undefined, undefined]);
+});
+
+it('asks in auto mode after a rewind that leaves the call, and not after one to before it (#490)', async () => {
+  const script: Written[] = ['Hello.', command(quoted), 'I leave it.', [run(quoted)], 'Done.'];
+  const rewound = (to: string): Input => {
+    return (s) => {
+      s.cutTo(s.conversation.view.messages.findIndex((m) => m.role === 'user' && m.content.endsWith(to)));
+      return s;
+    };
+  };
+  for (const [to, expected] of [
+    ['thanks', [quoted, quoted]],
+    ['go', [quoted]],
+  ] as const) {
+    const inputs = ['hello', 'go', 'thanks', rewound(to), reopened(), 'go on'];
+    expect((await turn(script, inAuto, ['no'], inputs)).asked, to).toEqual(expected);
+  }
 });
 
 it.each<[string, Written[], ApprovalAnswer[]]>([

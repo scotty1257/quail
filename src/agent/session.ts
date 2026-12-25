@@ -223,6 +223,8 @@ export interface SessionInit {
    * absent for a new conversation.
    */
   compacted?: CompactedCount | null;
+  /** The note saved with the session (Session.textHeldBack); absent for none, or when it was saved before the note was. */
+  textHeldBack?: number;
   /** A live conversation another Session handed over (a mode switch); the saved fields above are then not read. */
   conversation?: Conversation;
   /**
@@ -426,8 +428,12 @@ export class Session {
   /**
    * A call written as text didn't run, and the turn ended before the owner said yes to one (TurnState.sentBack). The next
    * turn's calls ask for it, as the later ones of that turn would have; so do the parent's when this is a subagent.
+   * It is the position (View.position) of the message whose turn it was, so a cut to before that ends it; undefined
+   * when there is no such call. Saved with the conversation.
    */
-  textHeldBack = false;
+  textHeldBack?: number;
+  /** The running turn, and the position of its message: what a save during it takes textHeldBack from. */
+  private running?: { state: TurnState; from: number };
   /** Cache reuse, prefill and decode totals for this session (/perf, status line). */
   perf = new SessionPerf();
   /** User turns run in this session. */
@@ -506,6 +512,10 @@ export class Session {
     this.egress.resume(messages, { cwd: ranIn, tools: this.tools, saved: o.egress, viewer3d: this.viewer3d });
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
+    // A position that this conversation can't vouch for could end the note at the wrong cut, so it holds for any (0).
+    const { view } = this.conversation;
+    const placed = view.numbering.known && (o.textHeldBack ?? 0) < view.position();
+    if (o.textHeldBack !== undefined) this.textHeldBack = placed ? o.textHeldBack : 0;
     // Code and work call the web tools themselves; automatic grounding is for ask and chat.
     this.grounding = isProjectMode(o.mode) ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
@@ -685,11 +695,20 @@ export class Session {
     this.store();
   }
 
+  /** Bring textHeldBack up to date with the running turn; the earliest call since the owner's last yes is the one kept. */
+  private noteHeldBack() {
+    if (!this.running) return;
+    const { state, from } = this.running;
+    const held = state.sentBack === 'now' || state.sentBack === 'asks';
+    this.textHeldBack = held ? (this.textHeldBack ?? from) : undefined;
+  }
+
   /**
    * Write the conversation to the database as it is now. Persistence never breaks the conversation, but a failure is
    * kept in `saveFailure` so the agent loop can tell the user: a silent failure once lost a 95-step turn whole.
    */
   private store() {
+    this.noteHeldBack();
     try {
       const { messages, pinned, summary, compacted } = this.conversation.view.saved;
       saveSession(
@@ -703,6 +722,7 @@ export class Session {
           compacted,
           view3d: this.viewer3d?.saved,
           mockups: this.mockups?.saved,
+          textHeldBack: this.textHeldBack,
         },
       );
       this.saveFailure = undefined;
@@ -749,7 +769,7 @@ export class Session {
    */
   clear(o: { archiveAs?: string } = {}) {
     this.egress.reset();
-    this.textHeldBack = false;
+    this.textHeldBack = undefined;
     // A new conversation: a new lineage, so the next request is not compared with the last one.
     this.conversation = Conversation.load();
     this.perf = new SessionPerf();
@@ -1383,6 +1403,7 @@ export class Session {
     if (derivedTitle) this.title = titleFrom(view.messages);
     const end = view.position();
     this.history.cut(end);
+    if (this.textHeldBack !== undefined && end <= this.textHeldBack) this.textHeldBack = undefined;
     this.lastPromptTokens = 0;
     if (this.ephemeral) return;
     if (view.messages.length || view.summary || o.resending) return this.store();
@@ -1679,12 +1700,14 @@ export class Session {
     if (opts.unread?.length) userMsg.unread = opts.unread;
     if (opts.label) userMsg.label = opts.label;
     if (opts.images?.length) userMsg.images = opts.images;
+    const from = this.conversation.view.position();
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
     this.save();
     // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.
     const state = new TurnState(this.callable());
-    if (this.textHeldBack) state.sentBack = 'now';
+    if (this.textHeldBack !== undefined) state.sentBack = 'now';
+    this.running = { state, from };
 
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {
@@ -1740,7 +1763,8 @@ export class Session {
     } finally {
       this.undoUnansweredRoom(state);
       this.guessedWindow = undefined;
-      this.textHeldBack = state.sentBack === 'now' || state.sentBack === 'asks';
+      this.noteHeldBack();
+      this.running = undefined;
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.add(...danglingResults(this.conversation.view.messages));
       // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).

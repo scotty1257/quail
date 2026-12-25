@@ -37,6 +37,8 @@ export interface SavedSession {
   mockups?: string | null;
   /** What compaction had taken from its front; null when saved before quail kept that. */
   compacted?: CompactedCount | null;
+  /** Where it holds a call written as text that didn't run (Session.textHeldBack); absent for none. */
+  textHeldBack?: number;
 }
 
 /**
@@ -55,6 +57,7 @@ export function savedConversation(saved: SavedSession | undefined) {
     pinned: saved.pinned,
     summary: saved.summary,
     compacted: saved.compacted,
+    textHeldBack: saved.textHeldBack,
     view3d: saved.view3d,
     savedMockups: saved.mockups,
   };

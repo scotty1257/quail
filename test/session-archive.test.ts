@@ -25,6 +25,7 @@ const saved = (id: string) =>
       checkpoints: [{ sha: 'a'.repeat(40), label: 'fix it', messageCount: 0, time: 1 }],
       compacted: { away: 4, turns: 2 },
       view3d: undefined,
+      textHeldBack: 5,
     },
   );
 
