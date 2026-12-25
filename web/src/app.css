@@ -5995,7 +5995,7 @@ button.row-title:disabled {
 
 /*
  * The weather card (WeatherView): a pixel scene of the quail out in the weather, the temperature, condition and place
- * over its sky, then a one-day forecast's facts and range or a row a day. The scene is a canvas of whole art pixels,
+ * over its sky, then a one-day forecast's facts and range, a row a day, or the facts and a tile an hour. The scene is a canvas of whole art pixels,
  * 4px each (--quail-pixel), 3px in a phone's column ([data-narrow], which the view sets from the card's width), as
  * many as cover the card; the card clips the last. The sky is one flat colour per kind (web/src/pixel/weatherscene.ts),
  * light in the light theme and dark in the dark, so the words over it are the page's own ink, which
@@ -6179,7 +6179,45 @@ button.row-title:disabled {
   padding-block: var(--spacing-1);
 }
 
-/* The day's icon: 14 by 14 art pixels at 2px each. */
+/* The words over the hours: "This morning". A hairline parts them from the facts, which are about now. */
+.weather-hours-heading {
+  margin: 0;
+  padding: var(--spacing-3) var(--spacing-5) 0;
+  border-block-start: var(--weather-hairline) solid var(--color-border);
+  color: var(--color-text-primary);
+  font-size: var(--quail-weather-size);
+  font-weight: var(--quail-weight-title);
+}
+
+/*
+ * A tile an hour, 1 to 24 of them. The columns are as many as fit, sharing the card's width, and further hours wrap to
+ * the next row, so the card never scrolls sideways. auto-fill keeps the columns no hour is in, so a lone tile has one
+ * column's width, not the card's.
+ */
+.weather-hours {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--spacing-12), 1fr));
+  gap: var(--spacing-3) var(--spacing-1);
+  align-items: start;
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-5) var(--spacing-3);
+  list-style: none;
+}
+
+/* The chance of rain is the last line of a tile, so the temperatures of a row line up with or without one. */
+.weather-hour {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-0-5);
+  white-space: nowrap;
+}
+
+.weather-hour-time {
+  color: var(--color-text-secondary);
+}
+
+/* The icon of a day or an hour: 14 by 14 art pixels at 2px each. */
 .weather-icon {
   inline-size: calc(var(--spacing-0-5) * 14);
   block-size: calc(var(--spacing-0-5) * 14);
@@ -6192,7 +6230,7 @@ button.row-title:disabled {
   font-size: var(--quail-secondary-size);
 }
 
-.weather[data-narrow] :is(.weather-facts, .weather-days) {
+.weather[data-narrow] :is(.weather-facts, .weather-days, .weather-hours-heading, .weather-hours) {
   padding-inline: var(--spacing-3);
 }
 

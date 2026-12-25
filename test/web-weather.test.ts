@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WEATHER_ICON_DARK, weatherIcon } from '../src/art/weather';
-import { WEATHER_KINDS, type WeatherDisplay } from '../src/interaction/weather';
+import { WEATHER_KINDS, type WeatherDisplay, type WeatherHour, type WeatherHours } from '../src/interaction/weather';
 import { PixelArt } from '../web/src/pixel/Art';
 import { QUAIL_ROOM, SCENE_H, type SceneRect, SKY, sceneShelter, weatherScene } from '../web/src/pixel/weatherscene';
 import { WeatherView } from '../web/src/views/WeatherView';
@@ -248,6 +248,129 @@ describe('the card for a week', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+});
+
+describe('the card for part of a day', () => {
+  const hour = (at: number, code: number, temp: number, rain?: number, day = true): WeatherHour => ({
+    hour: at,
+    temp,
+    code,
+    ...(rain === undefined ? {} : { rain }),
+    day,
+  });
+  const MORNING: WeatherHours = {
+    date: '2026-12-20',
+    part: 'morning',
+    list: [hour(9, 61, 42, 60), hour(10, 73, 43, 20), hour(11, 3, 45, 19)],
+  };
+  const today: WeatherDisplay = { ...ONE, hours: MORNING };
+  const tomorrow: WeatherDisplay = { ...WEEK, days: WEEK.days.slice(0, 2), hours: { ...MORNING, date: '2026-12-21' } };
+  const wholeDay = Array.from({ length: 24 }, (_, h) => hour(h, 0, 40 + h, undefined, h > 7 && h < 17));
+
+  it('keeps the weather now over the scene and the facts of one day, and drops the range', () => {
+    const view = card(today);
+    expect(view).toMatchObject({ temp: '46°', condition: 'Rain', place: 'Portland, OR', scene: 'rain' });
+    expect(view.facts).toEqual(card(ONE).facts);
+    expect(view.range).toBeUndefined();
+    expect(view.days).toEqual([]);
+  });
+
+  it('heads a tile an hour with the part of the day, each with its time, kind, temperature and chance', () => {
+    const { hours } = card(today, SOON, 'en-US');
+    expect(hours?.heading).toBe('This morning');
+    // Node's ICU puts a narrow space before AM; the page's text is whatever the reader's browser writes.
+    expect(hours?.tiles.map((t) => ({ ...t, time: t.time.replace(/\s/u, ' ') }))).toEqual([
+      { hour: 9, time: '9 AM', kind: 'rain', temp: '42°', rain: '60%' },
+      { hour: 10, time: '10 AM', kind: 'snow', temp: '43°', rain: '20%' },
+      { hour: 11, time: '11 AM', kind: 'cloudy', temp: '45°' },
+    ]);
+  });
+
+  it('writes the hours in the place’s own time, whatever the reader’s time zone', () => {
+    for (const timeZone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago'])
+      expect(weatherCard(today, { now: SOON, locale: 'en-GB', timeZone }).hours?.tiles.map((t) => t.time)).toEqual([
+        '09',
+        '10',
+        '11',
+      ]);
+  });
+
+  it('shows a moon in an hour after dark, and a sun in the same weather by day', () => {
+    const list = [hour(16, 0, 45), hour(17, 0, 44, undefined, false), hour(18, 2, 43, undefined, false)];
+    const view = card({ ...ONE, hours: { date: '2026-12-20', part: 'rest', list } });
+    expect(view.hours?.heading).toBe('Rest of today');
+    expect(view.hours?.tiles.map((t) => t.kind)).toEqual(['clear', 'night', 'night']);
+  });
+
+  it('names the date of a later day, with only the facts about now', () => {
+    const view = card(tomorrow);
+    expect(view.hours?.heading).toBe('Mon 21 Dec, morning');
+    expect(view.facts).toEqual([{ text: 'Feels like 43°' }, { text: '12 mph', icon: 'wind' }]);
+    expect(view.range).toBeUndefined();
+    expect(view.days).toEqual([]);
+    const rest = card({ ...tomorrow, hours: { date: '2026-12-21', part: 'rest', list: wholeDay } });
+    expect(rest.hours?.heading).toBe('Mon 21 Dec');
+    expect(rest.hours?.tiles).toHaveLength(24);
+  });
+
+  it('draws no empty line of facts for a later day when the forecast has no weather now', () => {
+    const { now: _, ...later } = tomorrow;
+    expect(card(later).facts).toEqual([]);
+    expect(draw(later)).not.toContain('weather-facts');
+  });
+
+  it('names today by its date once the forecast is over an hour old', () => {
+    const old = card(today, AT + 26 * 60 * 60_000);
+    expect(old.hours?.heading).toBe('Sun 20 Dec, morning');
+    expect(old.age).toBe('Forecast from Sun 20 Dec, 17:14');
+  });
+
+  it('reads the heading and then each hour to a screen reader, with its chance from 20%', () => {
+    expect(card(today).summary).toBe(
+      'Portland, Oregon: 46°, rain. Feels like 43°. 85% chance of rain. Wind 12 mph. Sunrise 7:49. Sunset 16:30. ' +
+        'This morning. 09: light rain, 42°, 60% chance of rain. 10: snow, 43°, 20% chance of snow. 11: overcast, 45°.',
+    );
+    expect(card(tomorrow).summary).toBe(
+      'Portland, Oregon: 46°, rain. Feels like 43°. Wind 12 mph. ' +
+        'Mon 21 Dec, morning. 09: light rain, 42°, 60% chance of rain. 10: snow, 43°, 20% chance of snow. 11: overcast, 45°.',
+    );
+  });
+
+  it('draws the heading and a tile an hour in place of the range and the day rows', () => {
+    const out = draw(today);
+    expect(out).toContain('class="weather-facts"');
+    expect(out).toMatch(/<p class="weather-hours-heading">This morning<\/p><ol class="weather-hours">/);
+    expect(count(out, '<li class="weather-hour">')).toBe(3);
+    expect(count(out, 'class="pixel-art weather-icon"')).toBe(3);
+    expect(out).not.toMatch(/weather-range|weather-days|weather-bar/);
+    const last = out.slice(out.lastIndexOf('<li class="weather-hour">'));
+    expect(last).toContain('45°');
+    expect(last).not.toContain('weather-wet');
+  });
+
+  it('draws each hour’s icon as a day’s: at frame 0 on a server', () => {
+    const still = renderToStaticMarkup(
+      createElement(PixelArt, { rows: weatherIcon('snow', 0), palette: WEATHER_ICON_DARK, className: 'weather-icon' }),
+    );
+    expect(draw(today)).toContain(still);
+  });
+
+  it('wraps the tiles onto more rows, never sideways, and leaves a lone tile its own width', () => {
+    // auto-fill keeps the empty columns; auto-fit would stretch one tile over the whole card.
+    expect(declared('.weather-hours', 'grid-template-columns')).toMatch(/^repeat\(auto-fill, minmax\(.+, 1fr\)\)$/);
+    expect(declared('.weather-hours', 'overflow-x')).toBeUndefined();
+    // The chance is a tile's last line and tiles start at the top, so temperatures line up with or without one.
+    expect(declared('.weather-hours', 'align-items')).toBe('start');
+    const wet = draw(today).match(/<li class="weather-hour">.*?<\/li>/)?.[0] ?? '';
+    expect(wet).toMatch(/42°<\/\w+><span class="weather-wet">60%<\/span><\/li>$/);
+  });
+
+  it('has no hours for a question about no part of a day', () => {
+    for (const w of [ONE, WEEK]) {
+      expect(card(w)).not.toHaveProperty('hours');
+      expect(draw(w)).not.toContain('weather-hour');
+    }
   });
 });
 

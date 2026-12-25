@@ -1,9 +1,16 @@
-import { type WeatherDay, type WeatherDisplay, type WeatherKind, weatherKind } from '../../src/interaction/weather';
+import {
+  partHeading,
+  type WeatherDay,
+  type WeatherDisplay,
+  type WeatherHours,
+  type WeatherKind,
+  weatherKind,
+} from '../../src/interaction/weather';
 
 /**
  * What the weather card (views/WeatherView.tsx) writes, worked out from a forecast alone so a test can read the card
  * without rendering it: the words over the scene, the facts and range of a one-day forecast, the rows of a longer one,
- * the age of an old one and the sentence a screen reader hears in place of the drawing.
+ * the tiles of part of a day, the age of an old one and the sentence a screen reader hears in place of the drawing.
  */
 
 /** A forecast older than this says when it was fetched: a reopened conversation can be days old. */
@@ -53,7 +60,7 @@ const CONDITION: Record<number, string> = {
 /** A WMO code in words, sentence case. */
 export const conditionWord = (code: number): string => CONDITION[code] ?? 'Cloudy';
 
-/** A fact under a one-day scene; `wet` draws it in the rain colour. */
+/** A fact under the scene; `wet` draws it in the rain colour. */
 export interface WeatherFact {
   text: string;
   wet?: boolean;
@@ -83,7 +90,19 @@ export interface WeatherDayRow extends RangeBar {
   high: string;
 }
 
-/** Everything the card writes. A one-day forecast has `facts` and `range`; a longer one has `days`, and neither. */
+/** One hour of part of a day. `time` is the hour as the reader's locale writes it. `rain` is shown only from 20%. */
+export interface WeatherHourTile {
+  hour: number;
+  time: string;
+  kind: WeatherKind;
+  temp: string;
+  rain?: string;
+}
+
+/**
+ * Everything the card writes. A one-day forecast has `facts` and `range`; a longer one has `days`, and neither. A
+ * forecast for part of a day has `facts` and `hours` instead of a range or days, however many days it holds.
+ */
 export interface WeatherCardView {
   /** The kind of sky the scene draws: the weather now, or today's when the forecast has no now. */
   scene: WeatherKind;
@@ -93,6 +112,8 @@ export interface WeatherCardView {
   facts: WeatherFact[];
   range?: RangeBar & { low: string; high: string };
   days: WeatherDayRow[];
+  /** The part of a day the question was about: "This morning", then a tile an hour. */
+  hours?: { heading: string; tiles: WeatherHourTile[] };
   /** "Forecast from Sun 20 Dec, 9:14 AM" once the forecast is over an hour old. */
   age?: string;
   /** The card in one paragraph, for a screen reader: the drawing and the rows are hidden from it. */
@@ -214,8 +235,18 @@ const clamp = (v: number) => Math.min(100, Math.max(0, v));
 /** A scale from `lo` to `hi`, in percent of the bar; a scale of one temperature puts it at the left. */
 const scale = (lo: number, hi: number) => (v: number) => clamp(((v - lo) / (hi - lo || 1)) * 100);
 
-/** "rain", or "snow" on a day whose weather is snow. */
+/** A chance of rain or snow under this many percent is left off a day's row and an hour's tile. */
+const SHOWN_CHANCE = 20;
+
+/** "rain", or "snow" when the weather of the day or the hour is snow. */
 const fallsAs = (code: number) => (weatherKind(code, true) === 'snow' ? 'snow' : 'rain');
+
+/** "85% chance of rain", or undefined when the forecast doesn't give a chance, which is not the same as 0%. */
+const chanceOf = ({ rain, code }: { rain?: number; code: number }) =>
+  rain === undefined ? undefined : `${rain}% chance of ${fallsAs(code)}`;
+
+/** The chance as a row or a tile writes it, "60%", as a part of it to spread; nothing under SHOWN_CHANCE. */
+const shownChance = (rain?: number) => (rain !== undefined && rain >= SHOWN_CHANCE ? { rain: `${rain}%` } : {});
 
 /**
  * A day's name: its short weekday and date as the reader's locale writes them ("Mon 21 Dec", "Mon, Dec 21"), with
@@ -257,6 +288,28 @@ export function forecastFrom(at: number, now: number, locale?: string, timeZone?
   return now - at > STALE_MS ? `Forecast from ${dayAndTime(at, locale, timeZone)}` : undefined;
 }
 
+/** A tile for each hour. The hours are the place's own, so they are written in UTC, as sunTime writes a sunset. */
+function hourTiles(hours: WeatherHours, locale?: string): WeatherHourTile[] {
+  const clock = new Intl.DateTimeFormat(locale, { hour: 'numeric', timeZone: 'UTC' });
+  return hours.list.map((h) => ({
+    hour: h.hour,
+    time: clock.format(Date.UTC(2000, 0, 1, h.hour)),
+    kind: weatherKind(h.code, h.day),
+    temp: degrees(h.temp),
+    ...shownChance(h.rain),
+  }));
+}
+
+/** The hours in words for a screen reader: the heading, then "9 AM: light rain, 42°, 60% chance of rain." an hour. */
+function hoursSaid({ heading, tiles }: NonNullable<WeatherCardView['hours']>, hours: WeatherHours): string[] {
+  const said = tiles.map(({ time, temp, rain }, i) => {
+    const hour = hours.list[i];
+    const parts = [conditionWord(hour.code).toLowerCase(), temp, rain && chanceOf(hour)];
+    return `${time}: ${parts.filter(Boolean).join(', ')}.`;
+  });
+  return [`${heading}.`, ...said];
+}
+
 /** The card a forecast draws, as words and places on a scale. */
 export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardView {
   const today = w.days[0];
@@ -266,10 +319,8 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
   const code = w.now?.code ?? today.code;
   const condition = conditionWord(code);
   const scene = w.now ? weatherKind(w.now.code, w.now.day) : weatherKind(today.code, true);
-  // Undefined when the forecast doesn't give a chance, which is not the same as 0%.
-  const chance = (d: WeatherDay) => (d.rain === undefined ? undefined : `${d.rain}% chance of ${fallsAs(d.code)}`);
-  const highAndChance = (d: WeatherDay) => [`high ${degrees(d.hi)}`, chance(d)].filter(Boolean).join(', ');
-  const todaysChance = chance(today);
+  const highAndChance = (d: WeatherDay) => [`high ${degrees(d.hi)}`, chanceOf(d)].filter(Boolean).join(', ');
+  const todaysChance = chanceOf(today);
 
   const lowest = Math.min(...w.days.map((d) => d.lo));
   const highest = Math.max(...w.days.map((d) => d.hi));
@@ -281,43 +332,58 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
     ...(first && w.now ? { now: at(w.now.temp) } : {}),
   });
 
-  const one = w.days.length === 1;
-  const facts: WeatherFact[] = one
-    ? [
+  const dayRows = !w.hours && w.days.length > 1;
+  const oneDay = !w.hours && !dayRows;
+  // Today's chance of rain and sunset would read as those of the later day whose hours are under them.
+  const todaysFacts = w.hours ? w.hours.date === today.date : oneDay;
+  const facts: WeatherFact[] = dayRows
+    ? []
+    : [
         ...(w.now ? [{ text: `Feels like ${degrees(w.now.feels)}` }] : []),
-        ...(todaysChance ? [{ text: todaysChance, wet: true }] : []),
+        ...(todaysFacts && todaysChance ? [{ text: todaysChance, wet: true }] : []),
         ...(w.now ? [{ text: `${w.now.wind} ${speed}`, icon: 'wind' as const }] : []),
-        ...(today.sunrise ? [{ text: sunTime(today.sunrise, clock.locale), icon: 'sunrise' as const }] : []),
-        { text: sunTime(today.sunset, clock.locale), icon: 'sunset' },
-      ]
-    : [];
-  const range = one
+        ...(todaysFacts && today.sunrise
+          ? [{ text: sunTime(today.sunrise, clock.locale), icon: 'sunrise' as const }]
+          : []),
+        ...(todaysFacts ? [{ text: sunTime(today.sunset, clock.locale), icon: 'sunset' as const }] : []),
+      ];
+  const range = oneDay
     ? { ...bar(today.lo, today.hi, true), low: `Low ${degrees(today.lo)}`, high: `High ${degrees(today.hi)}` }
     : undefined;
-  const days: WeatherDayRow[] = one
-    ? []
-    : w.days.map((d, i) => ({
+  const days: WeatherDayRow[] = dayRows
+    ? w.days.map((d, i) => ({
         ...bar(d.lo, d.hi, i === 0),
         date: d.date,
         name: dayName(d.date, i, clock.locale, stale),
         kind: weatherKind(d.code, true),
-        ...(d.rain !== undefined && d.rain >= 20 ? { rain: `${d.rain}%` } : {}),
+        ...shownChance(d.rain),
         low: degrees(d.lo),
         high: degrees(d.hi),
-      }));
+      }))
+    : [];
+  const hours = w.hours && {
+    heading: partHeading(
+      w.hours.part,
+      todaysFacts && !stale,
+      // Named as a stale day is, by its date alone: partHeading has its own words for today.
+      dayName(w.hours.date, 0, clock.locale, true),
+    ),
+    tiles: hourTiles(w.hours, clock.locale),
+  };
   const age = forecastFrom(w.at, clock.now, clock.locale, clock.timeZone);
 
   const said = [`${w.place}: ${degrees(temp)}, ${condition.toLowerCase()}.`];
   if (w.now) said.push(`Feels like ${degrees(w.now.feels)}.`);
-  if (one) said.push(`Low ${degrees(today.lo)}, ${highAndChance(today)}.`);
+  if (oneDay) said.push(`Low ${degrees(today.lo)}, ${highAndChance(today)}.`);
+  else if (todaysFacts && todaysChance) said.push(`${todaysChance}.`);
   if (w.now) said.push(`Wind ${w.now.wind} ${speed}.`);
-  if (one && today.sunrise) said.push(`Sunrise ${sunTime(today.sunrise, clock.locale)}.`);
-  if (one) said.push(`Sunset ${sunTime(today.sunset, clock.locale)}.`);
-  w.days.forEach((d, i) => {
-    if (one) return;
-    const name = days[i].name;
+  if (todaysFacts && today.sunrise) said.push(`Sunrise ${sunTime(today.sunrise, clock.locale)}.`);
+  if (todaysFacts) said.push(`Sunset ${sunTime(today.sunset, clock.locale)}.`);
+  days.forEach(({ name }, i) => {
+    const d = w.days[i];
     said.push(`${name}: ${conditionWord(d.code).toLowerCase()}, low ${degrees(d.lo)}, ${highAndChance(d)}.`);
   });
+  if (w.hours && hours) said.push(...hoursSaid(hours, w.hours));
   if (age) said.push(`${age}.`);
 
   return {
@@ -328,6 +394,7 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
     facts,
     range,
     days,
+    ...(hours ? { hours } : {}),
     ...(age ? { age } : {}),
     summary: said.join(' '),
   };

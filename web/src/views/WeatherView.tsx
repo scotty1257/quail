@@ -7,7 +7,15 @@ import { useFrame } from '../pixel/frame';
 import { SCENE_H, weatherScene } from '../pixel/weatherscene';
 import { type Theme, useTheme } from '../theme';
 import { useWidth } from '../usewidth';
-import { artPixel, artWidth, type RangeBar, type WeatherDayRow, type WeatherFact, weatherCard } from '../weather';
+import {
+  artPixel,
+  artWidth,
+  type RangeBar,
+  type WeatherDayRow,
+  type WeatherFact,
+  type WeatherHourTile,
+  weatherCard,
+} from '../weather';
 
 /** One frame of the scene and the icons: the mockup's 90 ms, slow enough that whole-pixel steps read as weather. */
 export const WEATHER_TICK_MS = 90;
@@ -76,7 +84,7 @@ const FACT_ICONS: Record<NonNullable<WeatherFact['icon']>, { Glyph: AppIcon; nam
   sunset: { Glyph: Sunset, name: 'Sunset' },
 };
 
-/** One fact of a one-day forecast: its words, or an icon and a number. */
+/** One fact under the scene: its words, or an icon and a number. */
 function Fact({ fact }: { fact: WeatherFact }): ReactNode {
   const icon = fact.icon && FACT_ICONS[fact.icon];
   return (
@@ -100,17 +108,24 @@ function Bar({ bar }: { bar: RangeBar }): ReactNode {
   );
 }
 
+/** The moving pixel icon of a day or an hour, on the card's one frame clock. */
+function KindIcon({ kind, theme, frame }: { kind: WeatherKind; theme: Theme; frame: number }): ReactNode {
+  const rows = useMemo(() => weatherIcon(kind, frame), [kind, frame]);
+  return (
+    <PixelArt
+      rows={rows}
+      palette={theme === 'light' ? WEATHER_ICON_LIGHT : WEATHER_ICON_DARK}
+      className="weather-icon"
+    />
+  );
+}
+
 /** One day's row: its name, its moving icon, its chance of rain, then low, bar and high. */
 function DayRow({ day, theme, frame }: { day: WeatherDayRow; theme: Theme; frame: number }): ReactNode {
-  const rows = useMemo(() => weatherIcon(day.kind, frame), [day.kind, frame]);
   return (
     <li className="weather-day">
       <span>{day.name}</span>
-      <PixelArt
-        rows={rows}
-        palette={theme === 'light' ? WEATHER_ICON_LIGHT : WEATHER_ICON_DARK}
-        className="weather-icon"
-      />
+      <KindIcon kind={day.kind} theme={theme} frame={frame} />
       <span className="weather-wet">{day.rain ?? ''}</span>
       <span className="weather-low">{day.low}</span>
       <Bar bar={day} />
@@ -119,11 +134,24 @@ function DayRow({ day, theme, frame }: { day: WeatherDayRow; theme: Theme; frame
   );
 }
 
+/** One hour's tile: its time, its moving icon and its temperature, then its chance of rain when it has one to show. */
+function HourTile({ tile, theme, frame }: { tile: WeatherHourTile; theme: Theme; frame: number }): ReactNode {
+  return (
+    <li className="weather-hour">
+      <span className="weather-hour-time">{tile.time}</span>
+      <KindIcon kind={tile.kind} theme={theme} frame={frame} />
+      <span>{tile.temp}</span>
+      {tile.rain && <span className="weather-wet">{tile.rain}</span>}
+    </li>
+  );
+}
+
 /**
  * The weather card under a weather call (docs/superpowers/specs/2026-12-21-weather-card-design.md): a pixel scene of
  * Home's quail out in the weather now, with the temperature, condition and place over its sky, then a one-day
- * forecast's facts and range, or a row a day on one shared scale. The drawing is hidden from screen readers, which
- * read the card's summary instead. `now`, `locale` and `timeZone` are the reader's clock; a test passes them.
+ * forecast's facts and range, a row a day on one shared scale, or, for a question about part of a day, the facts and a
+ * tile an hour (2026-12-25-hourly-weather-tiles-design.md). The drawing is hidden from screen readers, which read the
+ * card's summary instead. `now`, `locale` and `timeZone` are the reader's clock; a test passes them.
  */
 export function WeatherView({
   weather,
@@ -156,25 +184,36 @@ export function WeatherView({
             <span className="weather-place">{view.place}</span>
           </p>
         </div>
-        {view.range ? (
-          <>
-            <ul className="weather-facts">
-              {view.facts.map((f) => (
-                <Fact key={f.icon ?? f.text} fact={f} />
-              ))}
-            </ul>
-            <p className="weather-range">
-              <span className="weather-low">{view.range.low}</span>
-              <Bar bar={view.range} />
-              <span>{view.range.high}</span>
-            </p>
-          </>
-        ) : (
+        {view.facts.length > 0 && (
+          <ul className="weather-facts">
+            {view.facts.map((f) => (
+              <Fact key={f.icon ?? f.text} fact={f} />
+            ))}
+          </ul>
+        )}
+        {view.range && (
+          <p className="weather-range">
+            <span className="weather-low">{view.range.low}</span>
+            <Bar bar={view.range} />
+            <span>{view.range.high}</span>
+          </p>
+        )}
+        {view.days.length > 0 && (
           <ol className="weather-days">
             {view.days.map((d) => (
               <DayRow key={d.date} day={d} theme={theme} frame={frame} />
             ))}
           </ol>
+        )}
+        {view.hours && (
+          <>
+            <p className="weather-hours-heading">{view.hours.heading}</p>
+            <ol className="weather-hours">
+              {view.hours.tiles.map((t) => (
+                <HourTile key={t.hour} tile={t} theme={theme} frame={frame} />
+              ))}
+            </ol>
+          </>
         )}
         {view.age && <p className="weather-age">{view.age}</p>}
       </div>
