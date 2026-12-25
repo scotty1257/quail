@@ -60,6 +60,8 @@ describe('when quail ends', () => {
     });
   }, 60_000);
 
+  /** How the quail starts its command. */
+  type Started = { background: boolean; sandbox?: boolean; shellPart?: boolean };
   const started: ChildProcess[] = [];
   const groups: number[] = [];
   afterEach(() => {
@@ -67,7 +69,7 @@ describe('when quail ends', () => {
     for (const pgid of groups.splice(0)) if (there(-pgid)) process.kill(-pgid, 'SIGKILL');
   });
   /** Starts a quail with one command, which writes its process group's number to the file `pgid`. */
-  const quailWith = async (command: string, o: { background: boolean; sandbox?: boolean; ready?: string }) =>
+  const quailWith = async (command: string, o: Started & { ready?: string }) =>
     quailIn(realTempDir('command-guard'), { ...o, command });
   const quailIn = async (cwd: string, o: { ready?: string; [option: string]: unknown }) => {
     const ready = o.ready && join(cwd, o.ready);
@@ -85,10 +87,11 @@ describe('when quail ends', () => {
   /** Its shell ends at once and leaves the server. */
   const LEFT_BEHIND = 'sleep 30 > out.txt 2>&1 & echo $$ > pgid';
 
-  const cases: [string, string, { background: boolean; sandbox?: boolean; shell?: string }][] = [
+  const cases: [string, string, Started & { shell?: string }][] = [
     ['a background command', STUBBORN, { background: true }],
     ['a server a background command left behind', LEFT_BEHIND, { background: true }],
     ['a command quail waits for', STUBBORN, { background: false }],
+    ['a shell part of a custom command', STUBBORN, { background: false, shellPart: true }],
   ];
   if (canSandbox) cases.push(['a sandboxed background command', STUBBORN, { background: true, sandbox: true }]);
   if (existsSync('/bin/dash')) cases.push(['a command of dash', STUBBORN, { background: true, shell: '/bin/dash' }]);
