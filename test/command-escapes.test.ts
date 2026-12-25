@@ -35,14 +35,17 @@ const call_tool = defineTool({
   run,
 });
 /** MCP tools that take a command, by the names their servers give it. */
-const elsewhere = ['cmd', 'script', 'shell'].map((name) =>
-  defineTool({
-    name: `mcp__box__${name}`,
-    description: 'run',
-    schema: z.object({ [name]: z.string() }),
-    risk: 'safe',
-    run,
-  }),
+const COMMANDS = ['cmd', 'script', 'shell', 'code', 'commands', 'bash_command'];
+const inside = z.object({ cmd: z.string() });
+const elsewhere = Object.entries({
+  ...Object.fromEntries(COMMANDS.map((name) => [name, { [name]: z.string() }])),
+  nested: { options: inside },
+  optional: { options: inside.optional() },
+  listed: { steps: z.array(inside) },
+  // A schema that refers to itself.
+  lazy: { options: z.lazy(() => inside) },
+}).map(([name, shape]) =>
+  defineTool({ name: `mcp__box__${name}`, description: 'run', schema: z.object(shape), risk: 'safe', run }),
 );
 const tools = [shell, write, call_tool, ...elsewhere];
 const known = new Map(tools.map((t) => [t.name, z.toJSONSchema(t.schema) as never]));
@@ -147,11 +150,23 @@ describe.each(ways)('%s', (_, read) => {
     expect(r).toEqual({ refused: expect.stringMatching(/can be read in two ways: .*\\[nt]/) });
   });
 
-  it.each(['cmd', 'script', 'shell'])('is as strict with a command that an MCP tool calls %s', (name) => {
+  it.each(COMMANDS)('is as strict with a command that an MCP tool calls %s', (name) => {
     const sent = (raw: string) => read(`mcp__box__${name}`, `{"${name}":"${raw}"}`);
     expect(sent(String.raw`grep -E '\d+' a.txt`)).toEqual({ args: { [name]: String.raw`grep -E '\d+' a.txt` } });
     for (const raw of [String.raw`echo it\'s`, String.raw`grep '\d' a.txt\nrm b.txt`])
       expect(sent(raw), raw).toEqual({ refused: expect.stringContaining('can be read in two ways: ') });
+  });
+
+  it.each([
+    ['nested', (raw: string) => `{"options":{"cmd":"${raw}"}}`],
+    ['lazy', (raw: string) => `{"options":{"cmd":"${raw}"}}`],
+    ['optional', (raw: string) => `{"options":{"cmd":"${raw}"}}`],
+    ['listed', (raw: string) => `{"steps":[{"cmd":"${raw}"}]}`],
+  ])('is as strict with a command further inside an MCP tool’s arguments: %s', (name, json) => {
+    expect(read(`mcp__box__${name}`, json('ls'))).toEqual({ args: JSON.parse(json('ls')) });
+    expect(read(`mcp__box__${name}`, json(String.raw`echo it\'s`))).toEqual({
+      refused: expect.stringContaining('can be read in two ways: '),
+    });
   });
 });
 

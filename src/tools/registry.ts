@@ -401,9 +401,18 @@ function isNonEmptyStringArray(v: unknown): v is string[] {
 }
 
 /** What quail's tools and MCP servers' call an argument that holds a shell command. */
-const COMMAND_ARGUMENTS = ['command', 'cmd', 'script', 'shell'];
+const COMMAND_ARGUMENTS = ['command', 'commands', 'cmd', 'script', 'shell', 'code', 'bash_command'];
 
-const takesCommand = (shape: object): boolean => COMMAND_ARGUMENTS.some((name) => name in shape);
+/** Whether a tool's arguments are or hold a command, also one in an object among them (`input.cmd`). */
+function takesCommand(schema: unknown, depth = 0): boolean {
+  if (depth > 6) return false; // a server's schema can refer to itself
+  const within = (inner: unknown) => takesCommand(inner, depth + 1);
+  if (schema instanceof z.ZodArray) return within(schema.element);
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return within(schema.unwrap());
+  if (schema instanceof z.ZodDefault || schema instanceof z.ZodLazy) return within(schema.unwrap());
+  if (!(schema instanceof z.ZodObject)) return false;
+  return COMMAND_ARGUMENTS.some((name) => name in schema.shape) || Object.values(schema.shape).some(within);
+}
 
 /**
  * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see typeToRead
@@ -427,7 +436,7 @@ export function parseArgs(
   const required = requiredArguments(t);
   const inner = innerArguments(written, shape);
   const unsure = [doubtIn(written), doubtIn(inner)].reduce(strongerDoubt, doubt);
-  if (unsure && (unsure.anywhere || takesCommand(shape))) return { ok: false, error: doubtfulArguments(t, unsure) };
+  if (unsure && (unsure.anywhere || takesCommand(t.schema))) return { ok: false, error: doubtfulArguments(t, unsure) };
   const repairs: string[] = inner ? ['arguments in arguments'] : [];
   const named = renameAliases(inner ?? written, shape, required, repairs);
   const first = t.schema.safeParse(named);
