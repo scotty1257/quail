@@ -739,6 +739,16 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Changing the width of the app's terminal no longer removes output above a long command or leaves copies of the command behind.
 - Very long coloured output no longer keeps hundreds of megabytes in the app's terminal, and a new width no longer drops most of its scrollback.
 - Line-drawing characters still work after the terminal's width changes just as they reach the edge.
+- A chat that outgrows the model's context window no longer gets stuck: quail makes room, and `/compact` works on a chat that is already too long. When a server refuses a chat as too long, quail no longer drops earlier turns or shortens your message in the saved chat. It makes room once, and if that isn't enough it leaves the chat as it was and says what to do.
+- Your message is no longer shortened beside a long tool call when there is room for it. Words left out of a long message for a small model are sent again when you switch to a model with room for them.
+- The context meter fills, and long chats are summarized in time, with providers that don't report token usage. `/perf` and the JSON of `quail -p` mark token counts that are estimates.
+- `/compact` says there is nothing to compact yet instead of making a short chat longer, and rules you keep repeating are no longer the first dropped.
+- When a provider is busy, quail waits as long as it asks (up to two minutes) and tells you how long; for longer waits it stops and says when to try again. A hosted provider that is busy but still answering is waited for up to three times as long.
+- An answer that a provider stops part way says so and why, is asked for once more at most, and keeps the part that arrived. A tool call in it is never run. Servers that don't stream now work.
+- A small mistake in the model's JSON no longer loses a remembered fact, a conversation summary, your profile or a web search.
+- A command whose backslashes can be read in two ways is no longer run: the model is told what to write instead. MCP tools that run commands are read as strictly as quail's own.
+- An edit with a forgotten backslash goes through more often, and you still see it before it is made.
+- `??` no longer offers half a command when the answer was cut off, or a command that is only part of the data another command sends.
 
 ## [0.4.0] - 2026-12-11
 
