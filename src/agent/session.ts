@@ -3023,9 +3023,9 @@ export class Session {
   /**
    * What stops the conversation going to `model`, the heavy one or the one a custom command's file names (pinForTurn):
    * it read a secret or a file outside the project (the egress guard, `[permissions] askNetworkAfterSecrets`) and
-   * `model` runs at a provider that hasn't had it yet. A hosted session model at the same provider has already sent it
-   * everything, so that move sends nothing new out. Both are looked up as the profile routes them: between turns the
-   * session's own may still be a name for another model.
+   * `model` doesn't run on this machine, as far as quail knows (runsHere). A session model on the same server has
+   * already sent it everything, so that move sends nothing new out. Both are looked up as the profile routes them:
+   * between turns the session's own may still be a name for another model.
    */
   sendsOutTo(model: string): { taint: string; place: string } | undefined {
     const { host } = this.config;

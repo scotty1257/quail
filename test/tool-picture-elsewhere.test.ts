@@ -194,3 +194,58 @@ describe('a model that sees images and runs elsewhere', TURNS, () => {
     expect(session('small').mayEscalateTo(CLOUD)).toBe(true);
   });
 });
+
+describe('a conversation that read a secret', TURNS, () => {
+  const STUDIO = 'http://studio.test:11434';
+  const failing = [call('read_file', { path: 'missing1.txt' }), call('read_file', { path: 'missing2.txt' })];
+
+  /** A turn on `model` that fails twice, which asks for the heavy model, after the conversation read a secret. */
+  async function stuck(model: string, heavy: string, escalation: Config['escalation'], host = ollama.host) {
+    const s = session(model, { egress: 'read a secret (~/.ssh/id_ed25519)' }, heavy);
+    s.config.escalation = escalation;
+    s.config.host = host;
+    serverFor(model).script = [...failing, { content: 'Done.' }];
+    return say(s, 'Look around.');
+  }
+
+  /** An Ollama at another address, which is the fake on this machine. */
+  function ollamaElsewhere() {
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) =>
+      real(String(input instanceof Request ? input.url : input).replace(STUDIO, ollama.host), init),
+    );
+  }
+
+  const refusal = (heavy: string, place: string) =>
+    `Didn't send this conversation to ${heavy}: it read a secret (~/.ssh/id_ed25519), and ${heavy} runs ${place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+
+  it.each(
+    (['handover', 'consult'] as const).flatMap((how) => [
+      [how, CLOUD, "in Ollama's cloud"] as const,
+      [how, ALIAS, "in Ollama's cloud"] as const,
+      [how, 'far/seer', 'at far'] as const,
+    ]),
+  )('a %s to %s is refused, and nothing is sent to it', async (how, heavy, place) => {
+    expect(await stuck('near/seer', heavy, how)).toContain(refusal(heavy, place));
+    expect(sent(heavy)).toEqual([]);
+    expect(sent('near/seer')).toHaveLength(3);
+  });
+
+  it('nor to an Ollama on another computer', async () => {
+    ollamaElsewhere();
+    expect(await stuck('near/seer', 'big', 'handover', STUDIO)).toContain(refusal('big', `at ${STUDIO}`));
+    expect(sent('big')).toEqual([]);
+  });
+
+  it('a model on this Mac still gets it', async () => {
+    const told = await stuck('near/seer', 'big', 'handover');
+    expect(told.join()).not.toContain("Didn't send");
+    expect(sent('big')).toHaveLength(1);
+  });
+
+  it('so does one where the conversation went already', async () => {
+    const told = await stuck(CLOUD, ALIAS, 'handover');
+    expect(told.join()).not.toContain("Didn't send");
+    expect(sent(ALIAS)).toHaveLength(1);
+  });
+});
