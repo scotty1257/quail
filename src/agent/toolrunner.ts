@@ -21,7 +21,7 @@ import {
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
-import type { Approval } from './approval';
+import { type Approval, RECOVERED_REASON } from './approval';
 import { callTaint, type EgressGuard, egressReason, outputTaint } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
@@ -301,7 +301,8 @@ export class ToolRunner {
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
       }
-      state.answered(true);
+      // A read that asks for a reason of its own (a rule, a secret) says nothing of the call from the text.
+      if (need.reason === RECOVERED_REASON) state.answered(true);
       if (asked.edit) {
         args = asked.edit.args;
         answer.label = tool.label?.(args as never) ?? answer.label;
@@ -395,6 +396,8 @@ export class ToolRunner {
         if (fed.notice) yield { type: 'notice', text: fed.notice };
         result = fed.result;
       }
+      // What the subagent says of a call that didn't run can bring it back here.
+      if (result.textHeldBack) state.sentBack = 'now';
       // A subagent's edits get the same automatic check as the parent's own.
       if (result.edited) {
         this.host.markEdited();

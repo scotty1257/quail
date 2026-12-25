@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
@@ -26,8 +26,8 @@ const realCalls = (reply: Exclude<Written, string>) =>
     function: { name, arguments: { ...args } },
   }));
 
-/** Runs a turn in code mode whose replies are `script`; says what was asked and what the model was told. */
-async function turn(script: Written[], set?: (s: Session) => void, answers: ApprovalAnswer[] = []) {
+/** Runs a turn in code mode for each input, with `script` as the replies; says what was asked and what the model was told. */
+async function turn(script: Written[], set?: (s: Session) => void, answers: ApprovalAnswer[] = [], inputs = ['go']) {
   llama.reset();
   llama.script = script.map((reply) =>
     typeof reply === 'string' ? { content: reply } : { content: '', tool_calls: realCalls(reply) },
@@ -44,7 +44,8 @@ async function turn(script: Written[], set?: (s: Session) => void, answers: Appr
     asked.push(label);
     return answers.shift() ?? 'yes';
   };
-  for await (const ev of session.run('go', { signal: new AbortController().signal, approve })) events.push(ev);
+  for (const input of inputs)
+    for await (const ev of session.run(input, { signal: new AbortController().signal, approve })) events.push(ev);
   const { messages } = session.conversation.view;
   return { asked, cwd, messages, events, requests: llama.requests };
 }
@@ -155,6 +156,34 @@ it('asks in auto mode for a call in doubt that stood in a plan the owner approve
     s.planMode = true;
   });
   expect(asked).toEqual(['plan', quoted]);
+});
+
+it('asks in auto mode when a call from the text comes back in the next turn, until the owner says yes (#490)', async () => {
+  const no: ApprovalAnswer[] = ['no'];
+  const later: Written[] = [[run(quoted)], [run('echo b > b.txt')], 'Done.', [run('echo c > c.txt')], 'Done.'];
+  const inputs = ['go', 'go on', 'and on'];
+  expect((await turn([command(quoted), ...later], inAuto, no, inputs)).asked).toEqual([quoted, quoted]);
+  expect((await turn([inDoubt, inDoubt, ...later], inAuto, [], inputs)).asked).toEqual([quoted]);
+});
+
+it.each<[string, Written[], ApprovalAnswer[]]>([
+  ['was in doubt', [inDoubt], []],
+  ['was cut short', [cutShort, 'It stops in a quote.'], []],
+  ['got a no with words', [command(quoted), 'It was refused.'], [declined]],
+])('asks in auto mode when a call that %s in a subagent comes back in the main conversation (#490)', async (...of) => {
+  const [, child, answers] = of;
+  const script: Written[] = [[['task', { task: 'look', agent: 'general' }]], ...child, 'No report.', [run(quoted)]];
+  const { asked } = await turn([...script, [run('echo b > b.txt')], 'Done.'], inAuto, [...answers]);
+  expect(asked).toEqual([...answers.map(() => quoted), quoted]);
+});
+
+it('still asks in auto mode after a yes to a read that asks for another reason (#490)', async () => {
+  const { asked } = await turn([inDoubt, [['read_file', { path: 'a.ts' }]], [run(quoted)], 'Done.'], (s) => {
+    s.auto = true;
+    s.settings.rules = { ...s.settings.rules, ask: ['read_file'] };
+    writeFileSync(join(s.cwd, 'a.ts'), 'x');
+  });
+  expect(asked).toEqual(['a.ts', quoted]);
 });
 
 it('asks once, not for each later call, also when the model puts its call right as text (#490)', async () => {

@@ -108,6 +108,8 @@ export interface ToolResult {
    * its automatic check runs on them.
    */
   edited?: boolean;
+  /** task: a call that the subagent wrote as text didn't run, and the owner said yes to none since (Session.textHeldBack). */
+  textHeldBack?: boolean;
   /**
    * jobs output: the job is still running or had new output, so asking again can give a different answer. The
    * repeated-call guard then counts the call like a change instead of a repeat.

@@ -365,6 +365,11 @@ export class Session {
   turn: Record<string, unknown> = {};
   /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
   stoppedBy?: TurnGuard;
+  /**
+   * A call written as text didn't run, and the turn ended before the owner said yes to one (TurnState.sentBack). The next
+   * turn's calls ask for it, as the later ones of that turn would have; so do the parent's when this is a subagent.
+   */
+  textHeldBack = false;
   /** Cache reuse, prefill and decode totals for this session (/perf, status line). */
   perf = new SessionPerf();
   /** User turns run in this session. */
@@ -1295,6 +1300,7 @@ export class Session {
     this.save();
     // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.
     const state = new TurnState(this.callable());
+    if (this.textHeldBack) state.sentBack = 'now';
 
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {
@@ -1358,6 +1364,7 @@ export class Session {
     } catch (e) {
       throw this.afterRefusal(e);
     } finally {
+      this.textHeldBack = state.sentBack === 'now' || state.sentBack === 'asks';
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.add(...danglingResults(this.conversation.view.messages));
       // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).

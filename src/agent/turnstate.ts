@@ -79,6 +79,7 @@ export class TurnState {
    * model hears of it can bring it to make the call again, as a real one. So calls ask as that one would have, whatever
    * their tool: a command can come back as write_file. It holds from that reply on ('now') through the later ones
    * ('asks'), until the owner says yes to a call in one of those: the rest of that reply still asks ('approved').
+   * Without a yes it holds for the next turn too, and a subagent's for its parent (Session.textHeldBack).
    */
   sentBack: 'now' | 'asks' | 'approved' | undefined;
   /** The next request runs without thinking (the retry after a watchdog trip). */
@@ -145,8 +146,9 @@ export class TurnState {
   }
 
   /**
-   * The owner answered a call that asked. After a no it can come back like one from the text, also when they said yes to
-   * another in the same reply; a yes in the reply that sentBack is about says nothing of the call that didn't run.
+   * The owner answered a call that asked: yes to one that asked because of sentBack, or no to any. After a no it can
+   * come back like one from the text, also when they said yes to another in the same reply; a yes in the reply that
+   * sentBack is about says nothing of the call that didn't run.
    */
   answered(yes: boolean) {
     if (!this.sentBack) return;
