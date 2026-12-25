@@ -7,7 +7,7 @@ import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { savedConversation } from '../src/interaction/lifecycle';
 import { modelSeesImages } from '../src/llm/client';
-import { DEFAULT_PROVIDERS, isHosted, serverOf, setProviders } from '../src/llm/providers';
+import { DEFAULT_PROVIDERS, isHosted, runsHere, serverOf, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { defineTool } from '../src/tools/registry';
@@ -91,6 +91,7 @@ function session(model: string, saved: Partial<Parameters<typeof createSession>[
     ...config.providers,
     near: { kind: 'llama-server', baseUrl: `${near.base}/v1` },
     far: { kind: 'llama-server', baseUrl: `${FAR}/v1` },
+    same: { baseUrl: `${ollama.host}/v1` },
   };
   setProviders(config.providers);
   const s = createSession({ config, mode: 'chat', cwd, model, skills: false, ...saved });
@@ -174,6 +175,13 @@ describe('a model that sees images and runs elsewhere', TURNS, () => {
     expect([CLOUD, ALIAS, 'gpt-oss:cloud'].map(isHosted)).toEqual([true, true, true]);
     // A provider's model has the provider to go by, and a name alone is not a tag.
     expect(['small', 'near/x:cloud', 'my-cloud'].map(isHosted)).toEqual([false, false, false]);
+    // Ollama's OpenAI-style address, set up as a provider, reaches the same cloud.
+    for (const model of [`same/${CLOUD}`, `same/${ALIAS}`]) {
+      expect(isHosted(model)).toBe(true);
+      expect(runsHere(ollama.host, model)).toBe(false);
+      expect(serverOf(ollama.host, model)).toBe('https://ollama.com');
+    }
+    expect(runsHere(ollama.host, 'same/small')).toBe(true);
     expect(serverOf(ollama.host, CLOUD)).toBe('https://ollama.com');
     expect(serverOf(ollama.host, ALIAS)).toBe('https://ollama.com');
     expect(serverOf(ollama.host, 'small')).toBe(ollama.host);
@@ -229,6 +237,11 @@ describe('a conversation that read a secret', TURNS, () => {
     expect(await stuck('near/seer', heavy, how)).toContain(refusal(heavy, place));
     expect(sent(heavy)).toEqual([]);
     expect(sent('near/seer')).toHaveLength(3);
+  });
+
+  it.each(['handover', 'consult'] as const)('nor a %s to one named by a provider at Ollama’s address', async (how) => {
+    const heavy = `same/${CLOUD}`;
+    expect(await stuck('near/seer', heavy, how)).toContain(refusal(heavy, "in Ollama's cloud"));
   });
 
   it('nor to an Ollama on another computer', async () => {
