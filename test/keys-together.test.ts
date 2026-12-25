@@ -215,6 +215,7 @@ describe('the lists, given several keys in one read', () => {
     const box = await show(
       createElement(Select<string>, { title: 'Pick', items, onSelect: (v) => picked.push(v), onCancel() {} }),
     );
+    await wait(APPROVAL_GRACE_MS + 20);
     await box.read(`${DOWN}${DOWN}\r${DOWN}\r`);
     box.stop();
     expect(picked).toEqual(['gamma']);
@@ -225,6 +226,7 @@ describe('the lists, given several keys in one read', () => {
     const box = await show(
       createElement(Select<string>, { title: 'Pick', items, onSelect: (v) => picked.push(v), onCancel() {} }),
     );
+    await wait(APPROVAL_GRACE_MS + 20);
     await box.read('gam\r');
     box.stop();
     expect(picked).toEqual(['gamma']);
@@ -233,6 +235,7 @@ describe('the lists, given several keys in one read', () => {
   it('remembers only the facts left ticked', async () => {
     const kept: string[][] = [];
     const box = await show(createElement(MemoryReview, { facts: ['a', 'b', 'c'], onDone: (keep) => kept.push(keep) }));
+    await wait(APPROVAL_GRACE_MS + 20);
     // Ink parts the arrows from what follows them; the Space and the Enter come apart as they do from two keys.
     await box.read(`${DOWN} ${DOWN}\r${UP}\r`);
     box.stop();
@@ -363,6 +366,7 @@ describe('a paste into a box that acts on keys', () => {
   it('is the filter of a list, on one line, until a key picks', async () => {
     const answers: unknown[] = [];
     const box = await show(list((a) => answers.push(a)));
+    await wait(APPROVAL_GRACE_MS + 20);
     await box.read(paste('gam\r'));
     expect(box.plain()).toContain('filter: gam');
     expect(answers).toEqual([]);

@@ -534,6 +534,7 @@ describe('describeSessions', () => {
         const pick = vi.fn(async () => undefined);
         const host = {
           session: () => ({ id: 'current', mode: 'chat' }),
+          busy: () => false,
           notice: vi.fn(),
           pick,
         } as unknown as CommandHost;
@@ -556,7 +557,12 @@ describe('describeSessions', () => {
       const picked = async (arg: string) => {
         const pick = vi.fn(async () => undefined);
         const notice = vi.fn();
-        const host = { session: () => ({ id: 'current', mode: 'chat' }), notice, pick } as unknown as CommandHost;
+        const host = {
+          session: () => ({ id: 'current', mode: 'chat' }),
+          busy: () => false,
+          notice,
+          pick,
+        } as unknown as CommandHost;
         await cmdResume({ host, cmd: '/sessions', args: arg, arg, rest: arg.split(' ') });
         expect(notice).not.toHaveBeenCalled();
         return (pick.mock.calls[0] as unknown as [{ items: PickItem[] }])[0].items.map((i) => i.value);
@@ -589,6 +595,7 @@ describe('describeSessions', () => {
         const pick = vi.fn(async () => undefined);
         const host = {
           session: () => ({ id: 'current', mode: 'chat' }),
+          busy: () => false,
           notice: vi.fn(),
           pick,
         } as unknown as CommandHost;
@@ -610,6 +617,7 @@ describe('describeSessions', () => {
       const pick = vi.fn(async () => undefined);
       const host = {
         session: () => ({ id: 'current', mode: 'chat' }),
+        busy: () => false,
         notice: vi.fn(),
         pick,
       } as unknown as CommandHost;
