@@ -5,6 +5,7 @@ import type { ShownImage, ToolResult } from '../tools/registry';
 import { MAX_TOOL_IMAGE_BYTES, saveToolImage } from '../tools/toolimages';
 import { uprightPhoto } from '../util/convertpicture';
 import { countOf } from '../util/count';
+import { withoutOwnKey } from '../util/http';
 import { QUAIL_VERSION } from '../version';
 import { HttpTransport } from './http';
 import { StdioTransport } from './stdio';
@@ -129,7 +130,7 @@ export class McpClient {
 
   constructor(
     readonly name: string,
-    cfg: McpServerConfig,
+    private readonly cfg: McpServerConfig,
   ) {
     const events: TransportEvents = {
       onText: (text) => this.handleText(text),
@@ -171,14 +172,28 @@ export class McpClient {
    */
   async start(timeoutMs = HANDSHAKE_TIMEOUT_MS): Promise<void> {
     this.transport.connect();
-    await this.handshake(timeoutMs, true);
-    this.warnings = [];
-    this.tools = !this.capabilities || this.capabilities.tools !== undefined ? await this.listTools(timeoutMs) : [];
+    try {
+      await this.handshake(timeoutMs, true);
+      this.warnings = [];
+      this.tools = !this.capabilities || this.capabilities.tools !== undefined ? await this.listTools(timeoutMs) : [];
+    } catch (e) {
+      throw this.withoutKey(e);
+    }
     if (this.hasResources) {
       this.resources = await this.listOrWarn('resources', () => this.listResources(timeoutMs));
       this.resourceTemplates = await this.listOrWarn('resource templates', () => this.listTemplates(timeoutMs));
     }
     if (this.hasPrompts) this.prompts = await this.listOrWarn('prompts', () => this.listPrompts(timeoutMs));
+  }
+
+  /**
+   * An error of the start as it is shown: a server's own (the kind with a code) may repeat its address, which can hold
+   * a key. quail's own errors stay as they are, since they name the server, and its name is often in the address too.
+   */
+  private withoutKey(e: unknown): Error {
+    const error = e as RpcError;
+    if (this.cfg.url && 'code' in error) error.message = withoutOwnKey(error.message, this.cfg.url, true);
+    return error;
   }
 
   private listTools(timeoutMs: number) {
@@ -241,7 +256,7 @@ export class McpClient {
     try {
       return await list();
     } catch (e) {
-      const why = (e as Error).message.replace(/\s+/g, ' ').trim();
+      const why = this.withoutKey(e).message.replace(/\s+/g, ' ').trim();
       this.warnings.push(`MCP server "${this.name}": couldn't list its ${what} (${why}); they won't be offered.`);
       return [];
     }

@@ -9,6 +9,7 @@ import { LlamaServerBackend } from '../src/llm/llamaserver';
 import { mapOllamaError, OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
 import { type RemoteModel, setProviders } from '../src/llm/providers';
+import { McpClient } from '../src/mcp/client';
 import { HttpTransport } from '../src/mcp/http';
 import { checkProfile } from '../src/models/profile';
 import { ProviderStartError, startableProvider } from '../src/models/providerstart';
@@ -254,6 +255,61 @@ describe('a server that repeats its own address in an error', () => {
     const { message } = await failure(new OpenAIBackend(remote(`${root}/v1?key=hidden-key`)));
     expect(message).toMatch(/^corp 404: Cannot POST \/v1/);
     expect(message).not.toMatch(/hidden/);
+  });
+});
+
+describe('an MCP server that answers with an error of its own', () => {
+  /** The method that fails, with the path and query of the address in its message as the server got them. */
+  let failing: string;
+  let server: Server;
+  let url: string;
+  beforeAll(async () => {
+    server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const { id, method } = JSON.parse(body || '{}');
+      if (id === undefined) return void res.writeHead(202).end();
+      const answers: Record<string, unknown> = {
+        initialize: { capabilities: { tools: {}, resources: {} } },
+        'tools/list': { tools: [{ name: 'add', inputSchema: { type: 'object' } }] },
+        'resources/list': { resources: [] },
+        'resources/templates/list': { resourceTemplates: [] },
+      };
+      const error = { code: -32000, message: `no account at ${req.url}` };
+      const reply = method === failing ? { error } : { result: answers[method] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, ...reply }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/team-notes/hidden-key/mcp?token=hidden-word`;
+  });
+  afterAll(() => void server.close());
+
+  it.each(['initialize', 'tools/list'])('has the key taken out when %s fails the start', async (method) => {
+    failing = method;
+    await expect(new McpClient('team-notes', { url }).start(5000)).rejects.toThrow(/^no account at …$/);
+  });
+
+  it('has the key taken out of the warning about a list, which keeps the server’s name', async () => {
+    failing = 'resources/list';
+    const client = new McpClient('team-notes', { url });
+    await client.start(5000);
+    expect(client.warnings).toEqual([
+      'MCP server "team-notes": couldn\'t list its resources (no account at …); they won\'t be offered.',
+    ]);
+  });
+
+  it('keeps quail’s own words when the server can’t be reached', async () => {
+    const client = new McpClient('team-notes', { url: 'http://127.0.0.1:9/team-notes/hidden-key/mcp' });
+    await expect(client.start(5000)).rejects.toThrow(
+      /^MCP server "team-notes": can't reach http:\/\/127\.0\.0\.1:9\/…: /,
+    );
+  });
+
+  it('keeps the words of a tool’s error, which the model works with', async () => {
+    failing = 'tools/call';
+    const client = new McpClient('team-notes', { url });
+    await client.start(5000);
+    await expect(client.callTool('add', {})).rejects.toThrow('no account at /team-notes/hidden-key/mcp');
   });
 });
 
