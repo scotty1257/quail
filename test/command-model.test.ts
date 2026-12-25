@@ -251,6 +251,24 @@ describe('a command that names a hosted model once the conversation has read a s
     },
   );
 
+  it('says so as the subagent starts, also when it is stopped', async () => {
+    const names = { code: 'small', chat: 'small', fast: 'small', heavy: 'small', agent: 'hosted/m1' };
+    const s = tainted('small', { models: { ...DEFAULTS.models, ...names } });
+    const task = { function: { name: 'task', arguments: { task: 'Check it', agent: 'explore' } } };
+    const stop = new AbortController();
+    const said: string[] = [];
+    ollama.responder = () => {
+      if (ollama.requests.length === 1) return { tool_calls: [task] };
+      setTimeout(() => stop.abort(), 100);
+      return { content: 'Looking. '.repeat(50), delayMs: 20 };
+    };
+    try {
+      for await (const e of s.run('Have it checked', { signal: stop.signal, approve: async () => 'yes' as const }))
+        if (e.type === 'notice') said.push(e.text);
+    } catch {} // a stopped request may throw
+    expect(said).toContainEqual(expect.stringMatching(/^The explore agent runs on small, not on hosted\/m1: /));
+  });
+
   it('runs on a model of this machine as before', async () => {
     const s = tainted();
     await turn(s, 'Plan it', { model: 'big' });

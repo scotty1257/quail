@@ -317,7 +317,7 @@ export class ToolRunner {
         return 'stop';
       }
       started = Date.now();
-      let kept: string | undefined;
+      let tell = (_notice: string) => {};
       const ctx: ToolContext = {
         ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),
         // Commands that ran without a human looking at them are sandboxed.
@@ -326,18 +326,19 @@ export class ToolRunner {
         offline: this.host.policy.offline(taint),
         spawnAgent: (agent, task, signal, progress) =>
           this.host.runAgent(agent, task, signal, progress, opts.approve, opts.interactive, (why) => {
-            kept = why;
+            if (state.toldKept.has(why)) return;
+            state.toldKept.add(why);
+            tell(why);
           }),
       };
       result = yield* runWithProgress(
-        (progress) => tool.run(args as never, { ...ctx, progress }),
+        (progress, notice) => {
+          tell = notice; // said as the subagent starts: it can run for minutes, and Stop can end it
+          return tool.run(args as never, { ...ctx, progress });
+        },
         answer.id,
         opts.signal,
       );
-      if (kept && !state.toldKept.has(kept)) {
-        state.toldKept.add(kept);
-        yield { type: 'notice', text: kept };
-      }
       if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
         const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
         result = r.result;

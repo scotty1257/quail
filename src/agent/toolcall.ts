@@ -290,17 +290,21 @@ export class CallAnswer {
  * becomes an error result, unless the turn was cancelled, in which case the error is rethrown.
  */
 export async function* runWithProgress(
-  start: (progress: (text: string) => void) => Promise<ToolResult | string>,
+  start: (progress: (text: string) => void, tell: (notice: string) => void) => Promise<ToolResult | string>,
   id: string,
   signal: AbortSignal,
 ): AsyncGenerator<AgentEvent, ToolResult> {
-  const queue: string[] = [];
+  const queue: AgentEvent[] = [];
   let wake: (() => void) | undefined;
   let settled: { r?: ToolResult | string; e?: unknown } | undefined;
-  start((t) => {
-    queue.push(t);
+  const add = (event: AgentEvent) => {
+    queue.push(event);
     wake?.();
-  }).then(
+  };
+  start(
+    (text) => add({ type: 'tool_progress', id, text }),
+    (text) => add({ type: 'notice', text }),
+  ).then(
     (r) => {
       settled = { r };
       wake?.();
@@ -316,7 +320,7 @@ export async function* runWithProgress(
       if (settled || queue.length) res();
     });
     wake = undefined;
-    while (queue.length) yield { type: 'tool_progress', id, text: queue.shift()! };
+    while (queue.length) yield queue.shift()!;
   }
   const done = settled as { r?: ToolResult | string; e?: unknown };
   if ('e' in done) {
