@@ -769,7 +769,10 @@ export function Composer({
     if (row.caret === undefined) return;
     const box = area.current;
     const caret = row.caret;
-    requestAnimationFrame(() => box?.setSelectionRange(caret, caret));
+    requestAnimationFrame(() => {
+      // A key typed before the frame has already moved the caret on.
+      if (box?.value === row.value) box.setSelectionRange(caret, caret);
+    });
   }
 
   /** Enter and Escape belong to the recording while there is one, wherever the focus is in the composer. */

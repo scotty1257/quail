@@ -217,6 +217,20 @@ describe("the composer's menu in the page", () => {
     expect(p.sent).toEqual(['What is in @src/']);
   });
 
+  it('leaves the caret where typing put it when a key follows a picked path within a frame', async () => {
+    const p = await page({ files: async () => ({ paths: ['src/', 'src/a.ts'] }) });
+    await p.focus(p.box);
+    await p.type('Look at @sr');
+    await act(async () => {
+      p.box.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
+      const typed = 'Look at @src/a';
+      Object.assign(p.box, { value: typed, selectionStart: typed.length, selectionEnd: typed.length });
+      p.box.dispatchEvent(new FakeEvent('input'));
+      await new Promise((drawn) => win.requestAnimationFrame(drawn));
+    });
+    expect((p.box as FakeNode & { selectionStart: number }).selectionStart).toBe('Look at @src/a'.length);
+  });
+
   it('takes Enter in a blank box, which would add a line, and leaves Shift+Enter to the browser', async () => {
     const p = await page();
     await p.focus(p.box);
