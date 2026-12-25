@@ -1386,6 +1386,7 @@ export class SessionHost {
       prepare: async (text, o) => {
         // What can refuse a message here: the message itself (readyMessage), and the UserPromptSubmit hooks.
         const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
+        if (o?.pins?.model) await live.session.learnWhereModelsRun(stop.signal);
         const ready = await readyMessage(readyOn(live.session, o?.pins), draft, messageSender(sender));
         if ('refused' in ready) return ready;
         if (stop.signal.aborted) return { refused: STOPPED_BEFORE_SENT };
@@ -1768,10 +1769,11 @@ export class SessionHost {
     const { savedId } = session;
     // A command's own reading counts from when its message is said, and before the model for it is chosen.
     if (input.read) session.egress.note(input.read);
+    if (input.pins?.model) await session.learnWhereModelsRun(turn.controller.signal);
     const { unpin, kept } = pinForTurn(session, input.pins ?? {});
     const shown = label ?? pipedAlone(text) ?? text;
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });
-    if (kept) this.emitEvent(live, turnId, { type: 'notice', text: kept });
+    if (kept && !turn.controller.signal.aborted) this.emitEvent(live, turnId, { type: 'notice', text: kept });
     // The model this turn answers with, when the command that started it names one.
     this.contextChanged(live);
     // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no
@@ -2221,9 +2223,14 @@ const PHASES: Record<WorkingPhase, { command: string; doing: string; done: strin
 const filesGoingBack = (live: Live): boolean =>
   live.turn === undefined && [...live.working.values()].some((w) => w.phase === 'rewinding');
 
-/** `busy` as clients are told it, with `canStop: false` beside it while Stop would end nothing (1.25). */
-const busyFields = (live: Live, busy: boolean): { busy: boolean; canStop?: boolean } =>
-  busy && filesGoingBack(live) ? { busy, canStop: false } : { busy };
+/**
+ * `busy` as clients are told it (1.25): with the line of a command that is being written, and with `canStop: false`
+ * while Stop would end nothing.
+ */
+function busyFields(live: Live, busy: boolean): { busy: boolean; canStop?: boolean; command?: string } {
+  if (!busy) return { busy };
+  return { busy, ...optional({ command: preparing(live)?.line }), ...(filesGoingBack(live) ? { canStop: false } : {}) };
+}
 
 /**
  * Why `cmd` was refused for running into a turn or a command that holds the conversation. With no turn running,

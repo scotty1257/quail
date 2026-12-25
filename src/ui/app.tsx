@@ -521,6 +521,7 @@ export function App({
       return unlessStopped(signal, work);
     };
     const check = async (): Promise<{ ready: PreparedMessage; hooked: PromptHook } | { refused: string }> => {
+      if (pins?.model) await s.learnWhereModelsRun(signal);
       const ready = await readyMessage(readyOn(s, pins), draft, TERMINAL, (...ask) =>
         waitFor('images', () => visionRefusal(...ask)),
       );

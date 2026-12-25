@@ -70,6 +70,7 @@ function session(model = 'small', over: Partial<Config> = {}): Session {
 
 /** Runs one turn on what `pins` names, as both front ends do for a custom command, and returns what it told. */
 async function turn(s: Session, text: string, pins: TurnPins = {}): Promise<AgentEvent[]> {
+  if (pins.model) await s.learnWhereModelsRun();
   const { unpin } = pinForTurn(s, pins);
   const events: AgentEvent[] = [];
   const opts = { signal: new AbortController().signal, approve: async () => 'yes' as const };
@@ -267,6 +268,55 @@ describe('a command that names a hosted model once the conversation has read a s
         if (e.type === 'notice') said.push(e.text);
     } catch {} // a stopped request may throw
     expect(said).toContainEqual(expect.stringMatching(/^The explore agent runs on small, not on hosted\/m1: /));
+  });
+
+  it('stays on its own model instead of one in Ollama’s cloud, a subagent too', async () => {
+    const cloud = 'gpt-oss:120b-cloud';
+    const names = { code: 'small', chat: 'small', fast: 'small', heavy: 'small', agent: cloud };
+    const s = tainted('small', { models: { ...DEFAULTS.models, ...names } });
+    const task = { function: { name: 'task', arguments: { task: 'Check', agent: 'explore' } } };
+    ollama.script = [{ tool_calls: [task] }];
+    const said = notices(await turn(s, 'Have it checked', { model: cloud })).map((n) => n.text);
+    expect(said.join()).toContain(`${cloud} runs in Ollama's cloud`);
+    expect(new Set(ollama.requests.map((r) => r.model))).toEqual(new Set(['small']));
+  });
+
+  it('a subagent on a local model Ollama was not asked about yet still runs on it', async () => {
+    const names = { code: 'small', chat: 'small', fast: 'small', heavy: 'small', agent: 'big' };
+    const s = tainted('small', { models: { ...DEFAULTS.models, ...names } });
+    const task = { function: { name: 'task', arguments: { task: 'Check', agent: 'explore' } } };
+    ollama.script = [{ tool_calls: [task] }];
+    const said = notices(await turn(s, 'Have it checked')).map((n) => n.text);
+    expect(said.join()).not.toContain('The explore agent runs on');
+    expect(ollama.requests.map((r) => r.model)).toContain('big');
+  });
+
+  it.each([
+    ['takes too long to answer', (s: Session) => (s.whereLimitMs = 30) && undefined],
+    ['is stopped by the owner', () => AbortSignal.timeout(30)],
+  ])(
+    'the wait for where Ollama’s models run ends when it %s, and they count as elsewhere',
+    async (_when, how) => {
+      ollama.listing = new Promise(() => {}); // never answers
+      const s = tainted();
+      await s.learnWhereModelsRun(how(s));
+      expect(s.sendsOutTo('never-listed')).toMatchObject({ taint: READ });
+    },
+    2000,
+  );
+
+  it('the conversation’s own model is never refused, also when Ollama can’t be reached or doesn’t list it', async () => {
+    const own = 'unlisted';
+    const names = { code: own, chat: own, fast: own, heavy: own, agent: own };
+    const s = tainted(own, { models: { ...DEFAULTS.models, ...names }, aliases: { mine: own } });
+    const task = { function: { name: 'task', arguments: { task: 'Check', agent: 'explore' } } };
+    ollama.script = [{ tool_calls: [task] }];
+    const said = notices(await turn(s, 'Have it checked')).map((n) => n.text);
+    expect(said.join()).not.toContain('The explore agent runs on');
+    s.config.host = 'http://127.0.0.1:9'; // nothing answers there
+    await s.learnWhereModelsRun();
+    expect([own, 'mine'].map((model) => s.sendsOutTo(model))).toEqual([undefined, undefined]);
+    expect(s.sendsOutTo('another-unlisted')).toBeDefined();
   });
 
   it('runs on a model of this machine as before', async () => {

@@ -22,8 +22,8 @@ export function readPins(value: unknown): TurnPins | undefined {
 }
 
 /** Why `who` runs on the conversation's model `own` and not on the one `named` for it (Session.sendsOutTo). */
-export const keptOn = (who: string, own: string, named: string, out: { taint: string; provider: string }): string =>
-  `${who} runs on ${own}, not on ${named}: this conversation ${out.taint}, and ${named} runs at ${out.provider}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+export const keptOn = (who: string, own: string, named: string, out: { taint: string; place: string }): string =>
+  `${who} runs on ${own}, not on ${named}: this conversation ${out.taint}, and ${named} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
 
 /**
  * `pins` as the conversation may follow them now: without their model once it has read a secret and may not leave for

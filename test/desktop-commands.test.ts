@@ -1108,6 +1108,26 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     expect(fake.requests.map((r) => r.model)).toEqual(['small', 'big', 'small']);
   });
 
+  it('a stop ends a command’s turn also while Ollama is asked where its model runs', async () => {
+    writeFileSync(join(commandsDir(), 'slow.md'), '---\nmodel: slow-to-say\n---\nWrite about $ARGUMENTS');
+    const sessionId = await openQuiet();
+    const { session } = (host as unknown as { live: { session: Session } }).live;
+    session.egress.note('read a secret (.env)');
+    session.whereLimitMs = 60_000; // so only the stop can end the wait
+    const learn = vi.spyOn(session, 'learnWhereModelsRun');
+    let answer = () => {};
+    fake.listing = new Promise((resolve) => {
+      answer = resolve;
+    });
+    void call('command.invoke', { sessionId, line: '/slow birds' });
+    await waitFor(() => learn.mock.calls.length > 0, 'quail to ask Ollama');
+    await call('turn.interrupt', { sessionId });
+    await turnsEnded(1);
+    expect(notices().join()).not.toContain('This command runs on');
+    expect(fake.requests).toEqual([]);
+    answer();
+  });
+
   it('keeps the conversation on its own model once it read a secret, also queued and on a retry (#500)', async () => {
     const away = vi.fn(async () => Response.json({ error: { message: 'no test asks a provider' } }, { status: 500 }));
     const real = globalThis.fetch;

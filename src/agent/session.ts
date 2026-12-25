@@ -38,7 +38,7 @@ import {
   visionAtOnce,
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
-import { hostedModel, isHosted, missingKey, remoteModel } from '../llm/providers';
+import { isHosted, missingKey, placeOf, providerAway, remoteModel, runsHere, serverOf } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import {
@@ -370,6 +370,8 @@ export class Session {
   auto: boolean;
   /** Sampling seed for every request this session makes; unset in normal use (set by `quail eval --runs`). */
   seed?: number;
+  /** How long Ollama may take to say where its models run, in ms (learnWhereModelsRun). */
+  whereLimitMs = 5000;
   /** The first wait before asking a busy or unreachable hosted provider again; each later wait doubles it. */
   hostedRetryMs = 2000;
   /** The model that last replied here since the conversation was opened: it has read the pictures it was sent. */
@@ -1780,9 +1782,10 @@ export class Session {
     interactive?: boolean,
     tell?: (notice: string) => void,
   ): Promise<ToolResult> {
+    await this.learnWhereModelsRun(signal);
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
-    if (child.kept) tell?.(child.kept);
+    if (child.kept && !signal.aborted) tell?.(child.kept);
     return runSubagent(child, { name, task, parentModel: this.model, signal, progress, notice, approve, interactive });
   }
 
@@ -2898,7 +2901,7 @@ export class Session {
       state.heavyRefused = true;
       yield {
         type: 'notice',
-        text: `Didn't send this conversation to ${heavy}: it ${out.taint}, and ${heavy} runs at ${out.provider}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`,
+        text: `Didn't send this conversation to ${heavy}: it ${out.taint}, and ${heavy} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`,
       };
       return;
     }
@@ -2912,11 +2915,26 @@ export class Session {
    * everything, so that move sends nothing new out. Both are looked up as the profile routes them: between turns the
    * session's own may still be a name for another model.
    */
-  sendsOutTo(model: string): { taint: string; provider: string } | undefined {
-    const to = hostedModel(routeModel(this.config, model));
-    if (!to || hostedModel(routeModel(this.config, this.model))?.provider === to.provider) return;
+  sendsOutTo(model: string): { taint: string; place: string } | undefined {
+    const { host } = this.config;
+    const to = routeModel(this.config, model);
+    const own = routeModel(this.config, this.model);
+    if (to === own || runsHere(host, to)) return;
+    const server = serverOf(host, to);
+    if (server !== undefined && server === serverOf(host, own)) return;
     const taint = this.policy.egressTaint();
-    return taint ? { taint, provider: to.provider } : undefined;
+    return taint ? { taint, place: placeOf(host, to) } : undefined;
+  }
+
+  /**
+   * Asks Ollama where its models run, once the conversation has read a secret: until it has said so, sendsOutTo takes
+   * them to run elsewhere. For a command's model and a subagent's; the heavy one is looked up on its way (escalationTarget).
+   * A stop, or an Ollama that takes too long, ends the wait, and what it hasn't said stays unknown.
+   */
+  async learnWhereModelsRun(signal?: AbortSignal): Promise<void> {
+    if (!this.policy.egressTaint()) return;
+    const listed = listModels(this.config.host).catch(() => undefined);
+    await within(this.whereLimitMs, listed, signal);
   }
 
   /**
@@ -2925,12 +2943,12 @@ export class Session {
    * command here named (its message is stored with the model, so a reopened conversation knows too).
    */
   private newToProvider(): string | undefined {
-    const to = this.pins?.model && hostedModel(this.model)?.provider;
+    const to = this.pins?.model && providerAway(this.config.host, this.model);
     if (!to || this.toldProviders.has(to)) return undefined;
     this.toldProviders.add(to);
     const commands = this.conversation.view.messages.map((m) => readPins((m as StoredMessage).pins)?.model);
     const known = [this.ownModel, ...commands].some(
-      (model) => model && hostedModel(routeModel(this.config, model))?.provider === to,
+      (model) => model && providerAway(this.config.host, routeModel(this.config, model)) === to,
     );
     return known ? undefined : to;
   }

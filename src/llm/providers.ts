@@ -129,8 +129,78 @@ export function hostedModel(model: string): RemoteModel | undefined {
   return r;
 }
 
-/** Whether `model` runs on a hosted provider (see hostedModel). */
-export const isHosted = (model: string) => hostedModel(model) !== undefined;
+/** The tag of a model that runs in Ollama's cloud: `gpt-oss:cloud`, `qwen3-vl:235b-cloud`. */
+const CLOUD_TAG = /:(?:[^:/]+-)?cloud$/i;
+
+/** Where Ollama said each of its models runs. A cloud model can have any name (`ollama cp`), so the tag isn't enough. */
+const ollamaRuns = new Map<string, 'itself' | 'cloud'>();
+
+/** Ollama's full name of a model: `qwen3` is `qwen3:latest`. */
+const tagged = (model: string) => (model.includes(':') ? model : `${model}:latest`).toLowerCase();
+
+/** Notes where an Ollama model runs, from what /api/show or /api/tags says of it: `remote_host` for a cloud model. */
+export function noteOllamaModel(model: string, says: object): void {
+  ollamaRuns.set(tagged(model), 'remote_host' in says && says.remote_host ? 'cloud' : 'itself');
+}
+
+/**
+ * The name Ollama may know `model` by: its own name, or its id at a provider on this machine, which can be Ollama's
+ * OpenAI-style address (`http://127.0.0.1:11434/v1`). Undefined for llama.cpp's server and a provider elsewhere.
+ */
+function ollamaName(model: string): string | undefined {
+  const remote = remoteModel(model);
+  if (!remote) return model;
+  return remote.kind !== 'llama-server' && isLocalHost(remote.baseUrl) ? remote.id : undefined;
+}
+
+/** Whether `model` is one the local Ollama passes on to Ollama's cloud, as far as its tag or Ollama has said. */
+export function isOllamaCloud(model: string): boolean {
+  const name = ollamaName(model);
+  return name !== undefined && (CLOUD_TAG.test(name) || ollamaRuns.get(tagged(name)) === 'cloud');
+}
+
+/** Whether `model` runs on a hosted provider (see hostedModel) or in Ollama's cloud. */
+export const isHosted = (model: string) => hostedModel(model) !== undefined || isOllamaCloud(model);
+
+/**
+ * Whether `model` is known to run on this machine: its server's address is here, and an Ollama model isn't one of its
+ * cloud's. Until Ollama has said so (noteOllamaModel) it counts as elsewhere.
+ */
+export function runsHere(ollamaHost: string, model: string): boolean {
+  const remote = remoteModel(model);
+  if (isOllamaCloud(model)) return false;
+  if (remote) return isLocalHost(remote.baseUrl);
+  return isLocalHost(ollamaHost) && ollamaRuns.get(tagged(model)) === 'itself';
+}
+
+/**
+ * The address (scheme, host and port) of the server that reads a request to `model`: its provider's, Ollama's cloud,
+ * or `ollamaHost`. By address and not by name, since a provider's name can be given another `baseUrl`. Undefined when
+ * it can't be read, or when Ollama hasn't said yet whether the model is its cloud's.
+ */
+export function serverOf(ollamaHost: string, model: string): string | undefined {
+  if (isOllamaCloud(model)) return 'https://ollama.com';
+  const remote = remoteModel(model);
+  if (!remote && !ollamaRuns.has(tagged(model))) return undefined;
+  try {
+    const { origin } = new URL(remote?.baseUrl ?? ollamaHost);
+    return origin === 'null' ? undefined : origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where `model` runs, in the words of a notice: "in Ollama's cloud", or at its provider or Ollama's address. */
+export function placeOf(ollamaHost: string, model: string): string {
+  if (isOllamaCloud(model)) return "in Ollama's cloud";
+  return `at ${remoteModel(model)?.provider ?? ollamaHost}`;
+}
+
+/** Who gets what is sent to `model`, when that is known not to be this machine: its provider, or Ollama's cloud. */
+export function providerAway(ollamaHost: string, model: string): string | undefined {
+  if (isOllamaCloud(model)) return "Ollama's cloud";
+  return runsHere(ollamaHost, model) ? undefined : remoteModel(model)?.provider;
+}
 
 /** Every configured provider, whether its key is set, and its picker models (prefixed). */
 export function listProviders(): { name: string; ready: boolean; keyHint: string; models: string[] }[] {

@@ -306,6 +306,34 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     }
   });
 
+  it('Esc ends a command’s turn also while Ollama is asked where its model runs', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
+    mkdirSync(commandsDir(), { recursive: true });
+    writeFileSync(join(commandsDir(), 'recipe.md'), '---\nmodel: slow-to-say\n---\nWrite a recipe for: $ARGUMENTS');
+    const a = await app();
+    try {
+      a.session.egress.note('read a secret (.env)');
+      a.session.whereLimitMs = 60_000; // so only Esc can end the wait
+      const asked = held();
+      const answer = held();
+      const learn = a.session.learnWhereModelsRun.bind(a.session);
+      vi.spyOn(a.session, 'learnWhereModelsRun').mockImplementation((signal) => {
+        asked.go();
+        return learn(signal);
+      });
+      fake.listing = answer.until;
+      await a.type('/recipe pancakes');
+      await asked.until;
+      await a.send(ESC);
+      await until(() => a.plain().includes('Ask quail to build'), 'the turn to end', 5000);
+      expect(a.plain()).not.toContain('This command runs on');
+      expect(fake.requests).toEqual([]);
+      answer.go();
+    } finally {
+      a.stop();
+    }
+  });
+
   it('keeps the conversation on its own model once it read a secret, and says why (#500)', async () => {
     vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
     mkdirSync(commandsDir(), { recursive: true });
