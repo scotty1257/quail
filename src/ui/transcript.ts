@@ -7,7 +7,7 @@ import { stripContext } from '../attachments';
 import { currentIssues } from '../config';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { replayedStep } from '../interaction/replay';
-import { INTERRUPTED, replyShown } from '../interaction/strip';
+import { replyShown } from '../interaction/strip';
 import type { TurnStats } from '../interaction/turnstats';
 import { runProblems } from '../settings';
 import { autoModeWarning } from '../startup';
@@ -65,7 +65,7 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
       out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
     else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
     else if (m.role === 'assistant') {
-      const { text, interrupted } = replyShown(m.content);
+      const { text, stopped } = replyShown(m.content);
       if (text.trim()) {
         const sources = sourcesForItems(out, out.length - 1);
         const rendered = renderMarkdown(text, width, { sources });
@@ -82,7 +82,7 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
       }
       for (const { call, result } of replayedStep(messages, index, byName))
         out.push({ kind: 'tool', ...call, result, ms: 0 });
-      if (interrupted) out.push({ kind: 'notice', text: INTERRUPTED, tone: 'warn' });
+      if (stopped) out.push({ kind: 'notice', text: stopped, tone: 'warn' });
     }
   }
   return out;

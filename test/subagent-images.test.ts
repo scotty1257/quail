@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
 import { runSubagent } from '../src/agent/subagent';
+import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../src/interaction/strip';
 
 /** A child that runs the given tool results, then answers. Only what runSubagent touches is faked. */
-function child(results: object[]): Session {
+function child(results: object[], replies = ['done']): Session {
   return {
     model: 'm',
     brief: '',
     tools: [],
-    conversation: { view: { messages: [{ role: 'assistant', content: 'done' }] } },
+    conversation: { view: { messages: replies.map((content) => ({ role: 'assistant', content })) } },
     async *run() {
       for (const result of results) yield { type: 'tool_end', name: 'generate_image', result };
     },
@@ -40,5 +41,17 @@ describe('a subagent that makes pictures', () => {
     const a = { path: '/p/.quail/images/a.png', mime: 'image/png' };
     const r = await run(child([{ output: 'x', isError: true, shownImages: [a] }, { output: 'y' }]));
     expect(r.shownImages).toBeUndefined();
+  });
+});
+
+describe("a subagent's last reply as its report", () => {
+  it.each([CUT_CALL_NOTE, INTERRUPTED_NOTE])('is never the note that ends it: %s', async (note) => {
+    expect((await run(child([], [note]))).output).toContain('finished without a report');
+    expect((await run(child([], ['Two files.', note]))).output).toBe('[explore agent report]\nTwo files.');
+  });
+
+  it('is its words when it was cut off in a call after them', async () => {
+    const r = await run(child([], [`Two files.\n\n${CUT_CALL_NOTE}`]));
+    expect(r.output).toBe('[explore agent report]\nTwo files.');
   });
 });

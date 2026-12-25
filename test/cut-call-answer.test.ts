@@ -7,7 +7,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { EMPTY_TRANSCRIPT, type Frame } from '../src/interaction/blocks';
 import { reduce } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
-import { INTERRUPTED_NOTE } from '../src/interaction/strip';
+import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../src/interaction/strip';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
@@ -83,6 +83,13 @@ async function stoppedAfter(s: Session, text: string) {
 const answers = (s: Session) =>
   s.conversation.view.messages.flatMap((m) => (m.role === 'assistant' ? [m.content] : []));
 
+/** The last line of each message that goes to the model when the owner says "continue". */
+async function sentNext(s: Session) {
+  await run(s, 'continue');
+  const sent = fake.requests.at(-1)?.messages.filter((m) => m.role !== 'system') ?? [];
+  return sent.map((m) => `${m.role}: ${m.content.split('\n').at(-1)}`);
+}
+
 /** What the page shows of the conversation once it is saved and opened again. */
 function reopened(s: Session) {
   s.save();
@@ -100,11 +107,10 @@ describe('an answer that the token limit cuts in a call', () => {
     const { shown, notices } = await run(s, 'go');
     expect(shown.trim()).toBe('I will write it.');
     expect(notices).toEqual([expect.stringMatching(LIMIT)]);
-    expect(answers(s)).toEqual(['I will write it.']);
-    expect(reopened(s)).not.toContain('tool_call');
-    await run(s, 'continue');
-    const sent = fake.requests[1].messages.filter((m) => m.role !== 'system');
-    expect(sent.map((m) => m.content.split('\n').at(-1))).toEqual(['go', 'I will write it.', 'continue']);
+    expect(answers(s)).toEqual([`I will write it.\n\n${CUT_CALL_NOTE}`]);
+    expect(reopened(s)).toContain('I will write it."');
+    expect(reopened(s)).not.toMatch(/tool_call|write_file|\[Cut off/);
+    expect(await sentNext(s)).toEqual(['user: go', `assistant: ${CUT_CALL_NOTE}`, 'user: continue']);
   });
 
   it('says that it stopped when it was nothing but the call, and is not asked for again', async () => {
@@ -113,8 +119,10 @@ describe('an answer that the token limit cuts in a call', () => {
     const { shown, notices } = await run(s, 'go');
     expect(shown).toBe('');
     expect(notices).toEqual([expect.stringMatching(LIMIT)]);
-    expect(answers(s)).toEqual([]);
     expect(fake.requests.map((r) => r.model)).toEqual(['small']);
+    expect(reopened(s)).toContain('Cut off in a tool call');
+    // Two messages in the user's role in a row are more than some templates take.
+    expect(await sentNext(s)).toEqual(['user: go', `assistant: ${CUT_CALL_NOTE}`, 'user: continue']);
   });
 
   it('ends the turn, though the words before the call say what the model is about to do', async () => {

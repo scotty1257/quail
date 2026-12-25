@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { replyShown } from '../interaction/strip';
+import { INTERRUPTED, replyShown } from '../interaction/strip';
 import { BackendError, contextOverflow } from '../llm/backend';
 import type { StoredMessage } from './request';
 
@@ -107,8 +107,8 @@ export function refusedOutright(
 /** A reply the model wrote, not only the note that the turn was stopped before it wrote one. */
 function isReply(m: Message): boolean {
   if (m.role !== 'assistant') return false;
-  const { text, interrupted } = replyShown(m.content);
-  return !interrupted || text !== '' || !!m.tool_calls?.length;
+  const { text, stopped } = replyShown(m.content);
+  return stopped !== INTERRUPTED || text !== '' || !!m.tool_calls?.length;
 }
 
 /** What a request says to the model in place of a message's pictures; undefined when they go with it. */

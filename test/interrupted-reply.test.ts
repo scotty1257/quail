@@ -56,6 +56,6 @@ describe('a reply the owner stopped', () => {
 
   it('keeps an answer that quotes the note further in as it is', () => {
     const quoted = `quail adds ${INTERRUPTED_NOTE} to such a reply.`;
-    expect(replyShown(quoted)).toEqual({ text: quoted, interrupted: false });
+    expect(replyShown(quoted)).toEqual({ text: quoted });
   });
 });

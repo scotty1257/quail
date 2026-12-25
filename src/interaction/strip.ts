@@ -214,15 +214,29 @@ export function harnessNoteLine(content: string): string {
  */
 export const INTERRUPTED_NOTE = '[Interrupted by the user — stop here unless asked to continue.]';
 
+/**
+ * What ends a reply that was cut short inside a call it wrote as text, which is left out of it. Without this the model
+ * would make the same long call again, and a reply that was nothing else would leave two messages in the user's role in
+ * a row, which some models' templates refuse.
+ */
+export const CUT_CALL_NOTE =
+  '[Cut off inside a tool call, which was not run. If asked to continue, make it again, and write long content in smaller parts.]';
+
 /** What a client shows where a reply was cut off, live and in a reopened or shared conversation. */
 export const INTERRUPTED = 'Interrupted';
 
+const SHOWN_FOR = new Map([
+  [INTERRUPTED_NOTE, INTERRUPTED],
+  [CUT_CALL_NOTE, 'Cut off in a tool call, which was not run'],
+]);
+
 /**
- * A stored reply as the owner should read it: its own words, and whether quail ended them with INTERRUPTED_NOTE. The
- * note is for the model, so a client says INTERRUPTED in its place, as it did when the turn was stopped.
+ * A stored reply as the owner should read it: its own words, and how it `stopped` when quail ended them with a note.
+ * The note is for the model, so a client says that in its place.
  */
-export function replyShown(content: string): { text: string; interrupted: boolean } {
+export function replyShown(content: string): { text: string; stopped?: string } {
   const words = content.trimEnd();
-  const interrupted = words.endsWith(INTERRUPTED_NOTE);
-  return { text: interrupted ? words.slice(0, -INTERRUPTED_NOTE.length).trimEnd() : content, interrupted };
+  for (const [note, stopped] of SHOWN_FOR)
+    if (words.endsWith(note)) return { text: words.slice(0, -note.length).trimEnd(), stopped };
+  return { text: content };
 }

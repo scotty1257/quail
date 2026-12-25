@@ -1,5 +1,6 @@
 import { shortModel } from '../custom/agents';
 import { readShownImages } from '../interaction/images';
+import { replyShown } from '../interaction/strip';
 import { type ShownImage, type ToolResult, traitsOf, truncate } from '../tools/registry';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
 import { renderReport } from './report';
@@ -47,10 +48,11 @@ export async function runSubagent(
       if (!ev.result.isError) for (const img of readShownImages(ev.result.shownImages) ?? []) shown.set(img.path, img);
     }
   }
-  const last = [...child.conversation.view.messages]
-    .reverse()
-    .find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))
-    ?.content.trim();
+  // Without the note for the child that ends a reply that was cut short in a call: the parent would follow it.
+  const last = child.conversation.view.messages
+    .filter((m) => m.role === 'assistant' && !m.content.includes('[Interrupted'))
+    .map((m) => replyShown(m.content).text.trim())
+    .findLast(Boolean);
   const structured = last && !signal.aborted ? await child.report(signal).catch(() => undefined) : undefined;
   const report = structured ? renderReport(structured) : last;
   const secs = Math.round((Date.now() - started) / 1000);

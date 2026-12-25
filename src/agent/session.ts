@@ -14,7 +14,7 @@ import {
   requestCtx,
   routeModel,
 } from '../config';
-import { INTERRUPTED_NOTE } from '../interaction/strip';
+import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../interaction/strip';
 import {
   BackendError,
   type ContextOverflow,
@@ -2202,8 +2202,10 @@ export class Session {
     opts: TurnOptions,
   ): AsyncGenerator<AgentEvent, 'again' | 'done'> {
     const isBlank = !assistant?.content.trim();
-    // The reply was never sent: taking it back changes nothing the server has cached.
-    if (isBlank) {
+    // The reply was never sent: adding to it or taking it back changes nothing the server has cached.
+    if (state.leftOutCall)
+      this.conversation.apply({ kind: 'amendLast', text: isBlank ? CUT_CALL_NOTE : `\n\n${CUT_CALL_NOTE}` });
+    else if (isBlank) {
       this.conversation.apply({ kind: 'dropLast' });
       this.counted.messages = this.conversation.view.messages.length;
     }

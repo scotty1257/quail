@@ -21,7 +21,7 @@ import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/re
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
 import { keptCard } from './card';
 import { answerSummary } from './question';
-import { INTERRUPTED, replyShown } from './strip';
+import { replyShown } from './strip';
 
 /**
  * A stored call's risk, decided as the session decided it when it ran (run_command's comes from the command). A tool
@@ -307,11 +307,11 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
       if (isOwnerMessage(m)) number = ++typed;
       out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: shownText(m) } } });
     } else if (m.role === 'assistant') {
-      const { text, interrupted } = replyShown(m.content);
+      const { text, stopped } = replyShown(m.content);
       if (text.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text } } });
       for (const [k, { call, result }] of replayedStep(messages, index, byName).entries())
         out.push(...replayedToolCall(call, turnId, k, index, result));
-      if (interrupted) out.push({ turnId, body: { event: { type: 'notice', text: INTERRUPTED } } });
+      if (stopped) out.push({ turnId, body: { event: { type: 'notice', text: stopped } } });
     }
   });
   if (turnId !== undefined) out.push(turnEnded(turnId, number));
