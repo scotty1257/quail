@@ -10,9 +10,10 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, realRoot, realTarget, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
 import { changesJobs, installFolders, positionals, valuesOf } from './installs';
-import { filesNamed } from './namedfiles';
+import { filesNamed, type NamedFile } from './namedfiles';
 import {
   couldBeEnvFileName,
+  isEnvFile,
   isToolPicturePath,
   RUNS_LATER_NAMES,
   readTaintReason,
@@ -2194,6 +2195,8 @@ interface WordPath {
   partial: boolean;
   /** The known part as written, `~` expanded but `..` kept (see physicalPath). */
   known: string;
+  /** The folder its last name is in: this one for `.*`, whose known part alone would be a folder. */
+  folder: string;
 }
 
 /**
@@ -2231,7 +2234,8 @@ function wordPaths(word: string, cwd: string): WordPath[] {
     const unknown = expanded.search(UNKNOWN_FROM);
     const known = unknown < 0 ? expanded : expanded.slice(0, unknown);
     if (!known) continue; // `$X/…`: can't say where it leads
-    found.push({ path: resolve(cwd, known), partial: unknown >= 0, known });
+    const folder = resolve(cwd, known.slice(0, known.lastIndexOf('/') + 1));
+    found.push({ path: resolve(cwd, known), partial: unknown >= 0, known, folder });
   }
   return found;
 }
@@ -2246,8 +2250,7 @@ const couldBe = (prefix: string, paths: string[]) =>
  * outside the project (a glob there that reaches a `.env` is the project's own). A folder that is itself a glob
  * (`../*\/.env`) is outside when its known start is.
  */
-function envGlobReason(word: string, { path, known }: WordPath, root: string): string | undefined {
-  const folder = known.endsWith('/') ? path : dirname(path);
+function envGlobReason(word: string, { folder }: WordPath, root: string): string | undefined {
   if (within(realRoot(root), realTarget(folder) ?? folder)) return;
   if (couldBeEnvFileName(word.slice(word.lastIndexOf('/') + 1)))
     return `may read an environment file outside the project (${word}), and those usually hold secrets`;
@@ -2511,11 +2514,15 @@ interface WordsTaintOptions {
 function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTaintOptions): string | undefined {
   const { scratch, owns, script } = o;
   const words = [
-    ...line.commands.flatMap((c) => c.argv.slice(1).map((w) => ({ w, search: readsRecursively(c.argv) }))),
-    ...line.redirects.filter((r) => !writesTo(r)).map((r) => ({ w: r.target, search: false })),
+    ...line.commands.flatMap(({ argv }) => {
+      const search = readsRecursively(argv);
+      const patterns = patternWords(argv);
+      return argv.slice(1).map((w, i) => ({ w, search, isPattern: patterns.has(i + 1) && !choosesFiles(argv, i + 1) }));
+    }),
+    ...line.redirects.filter((r) => !writesTo(r)).map((r) => ({ w: r.target, search: false, isPattern: false })),
   ];
   const fillIn = fillsIn(line, here);
-  for (const { w, search } of words) {
+  for (const { w, search, isPattern } of words) {
     const isScript = script !== undefined && w === script.word;
     const owned = (real: string) => (isScript && script.mine(real)) || !!owns?.(real);
     for (const word of (fillIn(w) ?? [w]).flatMap((filled) => wordPaths(filled, here))) {
@@ -2527,6 +2534,7 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
       const read = readTaintReason(path, cwd, { search: search || partial, scratch, lexical, owns: owned });
       if (read) return `ran a command that reads ${read}`;
     }
+    if (isPattern) continue;
     const read = (fillIn(w) ?? [w]).map((filled) => wildcardTaint(filled, line.texts[0], here, cwd)).find(Boolean);
     if (read) return read;
   }
@@ -2545,10 +2553,48 @@ function wildcardTaint(word: string, text: string, here: string, cwd: string): s
     const pattern = grouped ? `${form.replace(/[@+!]$/, '')}*` : form;
     // With a variable that can't be told, only what the command prints shows what it read (envValueIn).
     if (!/[*?[]/.test(pattern) || /[$`]/.test(pattern)) continue;
-    const files = filesNamed(pattern, here, HIDDEN_MATCH.test(text) || grouped);
-    if (!files) return `ran a command whose wildcard matches in more folders than quail looks in (${word})`;
-    const read = inOneLook(() => files.map((file) => secretReadReason(file, cwd)).find(Boolean));
+    const hidden = HIDDEN_MATCH.test(text) || grouped;
+    const files = filesNamed(pattern, here, hidden);
+    if (!files) {
+      // `src/**\/*.ts` in a large project: no environment file has such a name, and no secret location is in there.
+      const [, name] = pattern.match(/^(?:[\w-]+\/)*\*\*\/([^/]+)$/) ?? [];
+      if (!hidden && name && !couldBeEnvFileName(name) && !secretReadReason(here, cwd, true)) continue;
+      return `ran a command whose wildcard matches in more folders than quail looks in (${word})`;
+    }
+    const read = inOneLook(() => secretAmong(files, cwd));
     if (read) return `ran a command that reads ${read}`;
+  }
+}
+
+/**
+ * Whether the pattern at `at` (see patternWords) picks files whose text or names go on, as `grep --include='.e*'` and
+ * `find -path './.e*' | xargs cat` do. Not the text grep looks for, nor a pattern that only leaves files out.
+ */
+function choosesFiles(argv: string[], at: number): boolean {
+  const [before, word, option] = [argv[at - 2], argv[at], argv[at - 1]];
+  if (programName(argv[0]) === 'find') {
+    if (argv[at + 1] === '-prune' && argv[at + 2] === '-o') return false;
+    const isNegated = (before === '-not' || before === '!') && !['-not', '!'].includes(argv[at - 3]);
+    return !isNegated || argv.some((a) => a === '-o' || a === '-or' || a === ',');
+  }
+  const attached = SEARCH_GLOB_OPTIONS.find((o) => word.startsWith(`${o}=`));
+  if (!attached && !SEARCH_GLOB_OPTIONS.includes(option)) return false;
+  const glob = attached ? word.slice(attached.length + 1) : word;
+  return !(attached ?? option).startsWith('--exclude') && !glob.startsWith('!');
+}
+
+/**
+ * The first of these files that is a secret one, as secretReadReason says it. In a folder that neither holds a secret
+ * location nor is in one, only an environment file or a link can be, so a folder of thousands is judged once.
+ */
+function secretAmong(files: NamedFile[], cwd: string): string | undefined {
+  const holdsSecrets = new Map<string, boolean>();
+  for (const { path, isLink } of files) {
+    const folder = dirname(path);
+    if (!holdsSecrets.has(folder)) holdsSecrets.set(folder, secretReadReason(folder, cwd, true) !== undefined);
+    if (isLink === false && !isEnvFile(basename(path)) && !holdsSecrets.get(folder)) continue;
+    const read = secretReadReason(path, cwd);
+    if (read) return read;
   }
 }
 

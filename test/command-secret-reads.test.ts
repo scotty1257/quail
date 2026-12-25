@@ -32,6 +32,9 @@ const ENV = [
   `export SERVICE_ID="${LONG}"`,
   'DATABASE_URL=postgres://me:word@localhost/app',
   '#OLD_KEY=xyz',
+  'TZ=UTC',
+  'MAILGUN=abc1234',
+  'NODE_OPTIONS=--max-old-space-size=4096',
   'PEM="-----BEGIN INVENTED-----',
   'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo',
   '-----END INVENTED-----"',
@@ -97,6 +100,34 @@ describe('a wildcard that matches a secret file counts as reading it', () => {
     expect(commandReadTaint('cat *', join(home, '.ssh'))).toBeDefined();
   });
 
+  it.each(['cat .*', 'cat .[e]nv', 'cat .??*', 'cat .[!.]*', 'cat .[[:alpha:]]nv'])(
+    'and %s counts only where there is one',
+    (command) => {
+      expect(commandReadTaint(command, secret)).toMatch(/\.env/);
+      expect(commandReadTaint(command, plain)).toBeUndefined();
+    },
+  );
+
+  it.each([
+    "find . -path './.*' -prune -o -print",
+    "find . -not -path '*/.*' -type f",
+    "grep -E '.*error' a.txt",
+    "grep -rn --exclude='.*' x src",
+  ])('but a pattern for names or text is no wildcard: %s', (command) => {
+    expect(commandReadTaint(command, secret)).toBeUndefined();
+  });
+
+  it.each([
+    "find . -path './.e*' -exec cat {} +",
+    "find . -path './.e*' | xargs cat",
+    "find . -path './.e*' -prune | xargs cat",
+    "find . -not -path './.e*' -o -print | xargs cat",
+    "grep -r --include='.e*' KEY .",
+    "rg --hidden -g '.e*' KEY",
+  ])('unless it picks the files that are read: %s', (command) => {
+    expect(commandReadTaint(command, secret)).toMatch(/\.env/);
+  });
+
   it.each(['cat *', 'cat *env', 'wc -l *', 'cat [a-z]*', 'cat src/.e*', 'cat .g*', 'cat .es*', 'cat .e*rc'])(
     'but %s does not match it',
     (command) => {
@@ -110,6 +141,7 @@ describe('a wildcard that matches a secret file counts as reading it', () => {
     expect(filesNamed('*/*/.e*', wide)).toBeUndefined();
     expect(commandReadTaint('cat */*/.e*', wide)).toMatch(/more folders than quail looks in/);
     expect(commandReadTaint('cat */*/a.ts', wide)).toBeUndefined();
+    expect(commandReadTaint('wc -l **/*.ts', wide)).toBeUndefined();
   });
 });
 
@@ -142,6 +174,10 @@ describe('what a command printed', () => {
     '#OLD_KEY=xyz',
     'DATA_DIR=/Users/someone/source/project/data',
     'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo',
+    'KEY="abc"',
+    'KEY: abc',
+    'MAILGUN=abc1234',
+    '{ "KEY": "abc" }',
   ])('counts when it shows a secret of the project: %s', (output) => {
     expect(printed(output)).toBe('ran a command that reads .env (an environment file)');
     expect(printed(output, plain)).toBeUndefined();
@@ -162,6 +198,9 @@ describe('what a command printed', () => {
     'EXAMPLE_KEY=put-your-key-here',
     'MY_KEY=abcdef',
     '# the settings of this project',
+    '> TZ=UTC NODE_OPTIONS=--max-old-space-size=4096 jest',
+    '-----BEGIN INVENTED-----',
+    '-----END INVENTED-----',
   ])('does not count for an ordinary line: %j', (output) => {
     expect(printed(output)).toBeUndefined();
   });

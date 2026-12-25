@@ -8,11 +8,17 @@ import { join, resolve } from 'node:path';
 /** One step of a pattern: a test for a single character, or any run of characters (`*`). */
 type Step = ((char: string) => boolean) | 'any';
 
-/** A bracket expression: `[ab]`, `[!a]`, `[]a]`. */
-const BRACKETS = /^\[[!^]?\]?[^\]]*\]/;
+/** A bracket expression: `[ab]`, `[!a]`, `[]a]`, `[[:alpha:]]`. */
+const BRACKETS = /^\[[!^]?\]?(?:\[:\w+:\]|[^\]])*\]/;
 
 /** Characters that make a path segment a wildcard. */
 const WILDCARD = /[*?[]/;
+
+/** A file or folder a word matches. `isLink` is unknown for a name that is written out after the wildcard (`*\/.env`). */
+export interface NamedFile {
+  path: string;
+  isLink?: boolean;
+}
 
 /** The most folders looked in for one word. */
 const MAX_FOLDERS = 2000;
@@ -73,7 +79,7 @@ const foldersIn = (folder: string): string[] =>
  * The files and folders `word` matches from `cwd`. A wildcard at the start of a name leaves hidden ones out, unless the
  * line turns that off (`hidden`). Undefined when there are too many folders to look in.
  */
-export function filesNamed(word: string, cwd: string, hidden = false): string[] | undefined {
+export function filesNamed(word: string, cwd: string, hidden = false): NamedFile[] | undefined {
   const segments = word.split('/').filter(Boolean);
   let folders = [word.startsWith('/') ? '/' : resolve(cwd)];
   let looked = 0;
@@ -95,11 +101,13 @@ export function filesNamed(word: string, cwd: string, hidden = false): string[] 
     }
     const pattern = steps(segment);
     const all = hidden || !WILDCARD.test(segment[0]);
-    folders = folders.flatMap((folder) =>
+    const found = folders.flatMap((folder) =>
       entries(folder)
         .filter((e) => (last || !e.isFile()) && (all || !e.name.startsWith('.')) && matches(pattern, e.name))
-        .map((e) => join(folder, e.name)),
+        .map((e) => ({ path: join(folder, e.name), isLink: e.isSymbolicLink() })),
     );
+    if (last) return found;
+    folders = found.map(({ path }) => path);
   }
-  return folders;
+  return folders.map((path) => ({ path }));
 }

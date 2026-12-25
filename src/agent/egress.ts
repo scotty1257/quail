@@ -9,7 +9,7 @@ import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
-import { envValueIn, envValues } from '../tools/envvalues';
+import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason, secretReadReason } from '../tools/sensitive';
@@ -340,17 +340,33 @@ export function outputTaint(
 /** The tool that shows what a background command printed. */
 const JOBS_TOOL = 'jobs';
 
+/** Whether a call of this tool shows what a command printed: one that runs commands, or the list of background ones. */
+const showsPrinted = (name: string, tool: Pick<ToolDef, 'traits'> | undefined) =>
+  !!traitsOf(tool).runsCommand || name === JOBS_TOOL;
+
+/** What printedTaint looks for, taken before the call runs, since the command may delete or rename the file. */
+export function valuesBefore(
+  name: string,
+  cwd: string,
+  tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
+): EnvValues | undefined {
+  return showsPrinted(name, tool) ? envValues(cwd) : undefined;
+}
+
 /**
  * The environment file that what a command printed shows (envValueIn), however the command named it, as callTaint's
- * phrase. For a tool that runs commands and for the output of background ones; undefined for any other.
+ * phrase. For a tool that runs commands and for the output of background ones; undefined for any other. `before` is
+ * what valuesBefore gave.
  */
 export function printedTaint(
   name: string,
   output: string,
   cwd: string,
   tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
+  before?: EnvValues,
 ): string | undefined {
-  if (traitsOf(tool).runsCommand || name === JOBS_TOOL) return envValueIn(output, envValues(cwd));
+  if (!showsPrinted(name, tool)) return;
+  return (before && envValueIn(output, before)) ?? envValueIn(output, envValues(cwd));
 }
 
 /**

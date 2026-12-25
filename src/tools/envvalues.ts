@@ -9,8 +9,16 @@ import { oncePerLook } from '../pathutil';
 import { smallFileText } from '../util/smallfile';
 import { isEnvExample, isEnvFile } from './sensitive';
 
+/** A text that shows that an environment file was read, and the words in it, by which most are ruled out at once. */
+interface Shown {
+  pattern: RegExp;
+  words: string[];
+}
+
 /** What shows that an environment file was read, by the file's path in the project. */
-export type EnvValues = Map<string, RegExp[]>;
+export type EnvValues = Map<string, Shown[]>;
+
+const wordsIn = (text: string): string[] => text.match(/\w+/g) ?? [];
 
 /** The most folders of a project looked in for environment files, the nearest first. */
 const MAX_FOLDERS = 200;
@@ -34,18 +42,33 @@ const MIN_LINE = 6;
  */
 const TELLING = /(?=[^\s/:.,]*[\dA-Z])[^\s/:.,]{16}|:\/\/[^/\s]*:[^/\s]*@/;
 
+/** The first and last line of a key or certificate, which every other one has too. */
+const PEM_EDGE = /^-----.*-----["']?$/;
+
+/** No secret under a name that doesn't say so: a word of a few letters (`UTC`), a version or a plain option. */
+const HARMLESS = /^(?:[a-z]{1,4}|v?\d+(?:\.\d+)+|--[a-z-]+(?:=\d{1,6})?)$/i;
+
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** `text` where it stands by itself: `KEY=abc` is not in `MY_KEY=abcd`. */
-const alone = (text: string) => new RegExp(`(?<!\\w)${escaped(text)}(?!\\w)`);
+const alone = (text: string): Shown => ({
+  pattern: new RegExp(`(?<!\\w)${escaped(text)}(?!\\w)`),
+  words: wordsIn(text),
+});
 
 /** What shows that this line of an environment file was printed; nothing for an ordinary one (`NODE_ENV=test`). */
-function showing(line: string): RegExp[] {
+function showing(line: string): Shown[] {
   const [, name, written = line] = SETTING.exec(line) ?? [];
-  if (line.length < MIN_LINE || (name === undefined && line.startsWith('#'))) return [];
+  if (line.length < MIN_LINE || PEM_EDGE.test(line) || (name === undefined && line.startsWith('#'))) return [];
   const value = written.replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '');
-  if (name !== undefined && ORDINARY.test(value) && !(value && SECRET_SETTING.test(name))) return [];
-  return TELLING.test(value) ? [alone(line), alone(value)] : [alone(line)];
+  if (name === undefined) return TELLING.test(value) ? [alone(line), alone(value)] : [alone(line)];
+  if (!value) return [];
+  const isHarmless = ORDINARY.test(value) || HARMLESS.test(value);
+  if (isHarmless && !SECRET_SETTING.test(name)) return [];
+  // Also as other programs write it: `KEY="abc"`, `KEY: abc`, `"KEY": "abc"`.
+  const pattern = new RegExp(`(?<!\\w)${escaped(name)}[^\\w\\n]{1,6}${escaped(value)}(?!\\w)`);
+  const named = { pattern, words: [...wordsIn(name), ...wordsIn(value)] };
+  return TELLING.test(value) ? [named, alone(value)] : [named];
 }
 
 const linesOf = (path: string) => (smallFileText(path) ?? '').split('\n').map((line) => line.trim());
@@ -88,6 +111,9 @@ export function envValues(project: string): EnvValues {
 
 /** Why `output` counts as reading an environment file, as the egress guard's phrase: a secret line or value is in it. */
 export function envValueIn(output: string, values: EnvValues): string | undefined {
+  if (![...values.values()].some((shows) => shows.length)) return;
+  const printed = new Set(wordsIn(output));
+  const isIn = ({ pattern, words }: Shown) => words.every((word) => printed.has(word)) && pattern.test(output);
   for (const [path, shows] of values)
-    if (shows.some((one) => one.test(output))) return `ran a command that reads ${path} (an environment file)`;
+    if (shows.some(isIn)) return `ran a command that reads ${path} (an environment file)`;
 }

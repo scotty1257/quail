@@ -158,6 +158,9 @@ describe('network calls after a secret read', () => {
     }
     const s = await session();
     expect(netAsks(await turn(s, [call('run_command', { command: 'echo NODE_ENV=development' }), send]))).toEqual([]);
+    // Gone when the command ends, but it was printed.
+    const command = 'f=env; cat "$(echo .$f)"; mv .env old.txt';
+    expect(netAsks(await turn(await session(), [call('run_command', { command }), send], 'no'))).toHaveLength(1);
   });
 
   it('run without asking after a command whose output only looks like path: text', async () => {
