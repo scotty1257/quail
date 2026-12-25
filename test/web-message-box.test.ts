@@ -1018,16 +1018,16 @@ describe('the message box on the page', () => {
   });
 
   it.each([
-    ['the command it was pressed for', 'preparing-3', 2],
+    ['the command it was pressed for', 'holding-3', 2],
     ['another message', undefined, 1],
-  ])('stops a turn that began before its Stop arrived when that is the turn of %s', async (_whose, command, stops) => {
+  ])('stops a turn that began before its Stop arrived when that is the turn of %s', async (_whose, hold, stops) => {
     let answer = (_: unknown) => {};
     const answered = new Promise((resolve) => {
       answer = resolve;
     });
-    const p = await mount({ busy: true, stop: { sessionId: 's1', turnId: null, command: 'preparing-3' } }, answered);
+    const p = await mount({ busy: true, stop: { sessionId: 's1', turnId: null, hold: 'holding-3' } }, answered);
     await p.pressEscape();
-    await p.show({ stop: { sessionId: 's1', turnId: 't1', command } });
+    await p.show({ stop: { sessionId: 's1', turnId: 't1', hold } });
     expect(p.stops()).toBe(1);
     await act(async () => answer({ interrupted: false }));
     expect(p.stops()).toBe(stops);

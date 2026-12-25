@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { type Connection, RequestError } from '../web/src/connection';
 import { runCommand } from '../web/src/desktop';
-import { type StopTarget, sendStop } from '../web/src/stop';
+import { type StopTarget, sendStop, stopOf } from '../web/src/stop';
+import { applyFrame, emptyConversation } from '../web/src/store';
 
 /** An engine from before 1.25, which reads a Stop only by its conversation. */
 function olderEngine() {
@@ -62,5 +63,34 @@ describe('a Stop from a page newer than the engine', () => {
       throw new RequestError('offline', 'The connection dropped.');
     }) as unknown as Connection['request'];
     await expect(sendStop(request, target, () => target)).rejects.toThrow(/press Stop again/);
+  });
+});
+
+describe('a Stop for a message that is got ready to be sent again', () => {
+  const frame = (seq: number, controller: object, turnId?: string) =>
+    ({ v: 1, kind: 'event', sessionId: 's', seq, controller, ...(turnId ? { turnId } : {}) }) as never;
+  const busy = (seq: number, on: boolean) => frame(seq, { kind: 'status.changed', busy: on });
+  const started = (seq: number) => frame(seq, { kind: 'turn.started', turnId: 't1', input: 'hi' }, 't1');
+  /** The Stops that reach the engine for a press while quail works and no turn runs, once `after` has happened. */
+  async function stops(after: never[]) {
+    const waiting = applyFrame(emptyConversation(), busy(1, true), 0);
+    const pressed = stopOf('s', waiting);
+    const now = after.reduce((s, f) => applyFrame(s, f, 0), waiting);
+    const sent: unknown[] = [];
+    const request = (async (_method: string, params: { turnId: string | null }) => {
+      sent.push(params.turnId);
+      return { interrupted: params.turnId === 't1' };
+    }) as unknown as Connection['request'];
+    await sendStop(request, pressed, () => stopOf('s', now));
+    return sent;
+  }
+
+  it('stops its turn when that began before the Stop arrived', async () => {
+    expect(await stops([started(2)])).toEqual([null, 't1']);
+  });
+
+  it('stops no message that runs after it, or after another command', async () => {
+    expect(await stops([busy(2, false), started(3)])).toEqual([null]);
+    expect(await stops([busy(2, false), busy(3, true), started(4)])).toEqual([null]);
   });
 });

@@ -106,7 +106,9 @@ export interface ConversationState {
   draft?: Draft;
   /** The id of the turn that runs now, for a Stop to name (stop.ts); undefined when none does, or only a command. */
   running?: string;
-  /** The id of the `preparing` that the running turn began as, if it did: a Stop pressed for that is for this turn. */
+  /** Names what holds the conversation while no turn runs: a command, or a message got ready to be sent again. */
+  holding?: string;
+  /** The `holding` that the running turn began as, if it did: a Stop pressed for that is for this turn. */
   prepared?: string;
   /** The engine generation that numbers the turns, from the last open or attach reply. */
   generation?: string;
@@ -251,9 +253,20 @@ function preparingAfter(s: ConversationState, f: EventFrame): Block | undefined 
   return { id, kind: 'user', turnId: id, text: c.command, ...(f.at === undefined ? {} : { at: f.at }) };
 }
 
-/** Which command the running turn began as, after a frame. */
+/** What holds the conversation after a frame, if no turn does. A hold begins with a status frame that says busy. */
+function holdingAfter(s: ConversationState, f: EventFrame): string | undefined {
+  const c = f.controller;
+  if (c?.kind === 'turn.started') return undefined;
+  if (c?.kind !== 'status.changed' || typeof c.busy !== 'boolean') return s.holding;
+  return c.busy && runningAfter(s, f) === undefined ? `holding-${f.seq}` : undefined;
+}
+
+/**
+ * What the running turn began as, after a frame. A hold that ends without a turn says that quail is idle first, so a
+ * turn that starts without that is the hold's own message.
+ */
 function preparedAfter(s: ConversationState, f: EventFrame): string | undefined {
-  if (f.controller?.kind === 'turn.started') return s.preparing?.id;
+  if (f.controller?.kind === 'turn.started') return s.holding;
   return f.controller?.kind === 'turn.ended' ? undefined : s.prepared;
 }
 
@@ -271,6 +284,7 @@ function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
     draft: draftAfter(s, f),
     running: runningAfter(s, f),
     preparing: preparingAfter(s, f),
+    holding: holdingAfter(s, f),
     prepared: preparedAfter(s, f),
     lastSeq: f.seq,
   };
