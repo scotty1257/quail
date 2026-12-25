@@ -94,9 +94,10 @@ export function Approval({
   const asked = blocked ? undefined : question(req);
   const why = useMemo(() => reasons(req, auto), [req, auto]);
   // The answers offered here are the same ones the Mac helper offers (src/interaction/approvals.ts).
+  const choices = useMemo(() => approvalChoices(req), [req]);
   const options = useMemo(
-    () => shownChoices(approvalChoices(req), { reasons: why, question: asked }, { width, maxRows }),
-    [req, why, asked, width, maxRows],
+    () => shownChoices(choices, { reasons: why, question: asked }, { width, maxRows }),
+    [choices, why, asked, width, maxRows],
   );
   // The e key opens the editor only when the list offers it, so the rule lives in one place.
   const canEdit = options.some((o) => o.answer === 'edit');
@@ -115,7 +116,9 @@ export function Approval({
     if (k !== selected && isCut(k)) select(k);
     else choose(k);
   };
-  const isCut = (k: number) => fit.folded && isAnswerCut(words.options[k], width);
+  /** Whether an answer is cut: for good by shownChoices, or only until it is selected. */
+  const isCut = (k: number) =>
+    options[k].label !== inOneLine(choices[k].label) || (fit.folded && isAnswerCut(words.options[k], width));
   /** Moves to an answer. One that was cut gets its moment to be read, as if the list had just appeared. */
   const select = (k: number) => show(isCut(k) ? { sel: k, list: {} } : { sel: k });
 

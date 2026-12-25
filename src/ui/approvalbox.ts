@@ -133,8 +133,8 @@ export function approvalFit(words: ApprovalWords, o: { width: number; maxRows: n
 
 /**
  * The answers as the box lists them, each on one line of text. The selected one shows in full, but never at the cost of
- * the others: one too long for the rows that are left when all else is at its shortest is cut in the middle. Its end
- * says how long it holds, and the command it names is whole in the preview.
+ * the others: one too long for the rows that are left when all else is at its shortest is cut. A grant is cut in the
+ * middle, as its end says how long it holds and the command it names is whole in the preview; any other at its end.
  */
 export function shownChoices(
   choices: ApprovalChoice[],
@@ -148,7 +148,8 @@ export function shownChoices(
   return choices.map((choice) => {
     const [before, named, after] = (choice.parts ?? ['', choice.label, '']).map(inOneLine);
     const fits = (name: string) => textRows([`❯ 1. ${before}${name}${after}`], width) <= room;
-    const name = cutMiddle(named, room * width, fits);
+    const grant = choice.answer === 'always' || choice.answer === 'project';
+    const name = shortened(named, { most: room * width, end: grant, fits });
     return {
       ...choice,
       label: `${before}${name}${after}`,
@@ -157,12 +158,13 @@ export function shownChoices(
   });
 }
 
-/** `s`, or if it doesn't fit as much of its start and its end as does, `most` characters or fewer. */
-function cutMiddle(s: string, most: number, fits: (s: string) => boolean): string {
-  if (fits(s)) return s;
-  for (let half = Math.ceil(Math.min(s.length, most) / 2); half > 0; half = Math.floor(half * 0.9)) {
-    const cut = `${headText(s, half)}…${tailText(s, half)}`;
-    if (fits(cut)) return cut;
+/** `s`, or if it doesn't fit as much of its start as does, and of its `end` when asked: `most` characters or fewer. */
+function shortened(s: string, o: { most: number; end: boolean; fits: (s: string) => boolean }): string {
+  if (o.fits(s)) return s;
+  const parts = o.end ? 2 : 1;
+  for (let each = Math.ceil(Math.min(s.length, o.most) / parts); each > 0; each -= Math.ceil(each * 0.1)) {
+    const cut = `${headText(s, each)}…${o.end ? tailText(s, each) : ''}`;
+    if (o.fits(cut)) return cut;
   }
   return '…';
 }

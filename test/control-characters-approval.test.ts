@@ -8,7 +8,7 @@ import type { ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import type { ToolDef } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
-import { previewRows } from '../src/ui/approvalbox';
+import { previewRows, shownChoices } from '../src/ui/approvalbox';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { promptText, writtenOut } from '../src/util/text';
 import { tempDir, watchWrites } from './helpers';
@@ -181,6 +181,29 @@ describe('the words round it', () => {
     } finally {
       box.app.unmount();
     }
+  });
+
+  it('take a long answer by its number only once it is selected, however few rows there are', async () => {
+    const text = `mytool ${'word '.repeat(60)}end`;
+    for (const maxRows of [7, 9, 11, 18]) {
+      const box = await show(command(text, { rule: `run_command(${text})` }), maxRows, 77);
+      await new Promise((r) => setTimeout(r, APPROVAL_GRACE_MS + 50));
+      // Another key between: the same one again so soon, in the next box, would read as held.
+      await box.press('x');
+      await box.press('2');
+      expect(box.answers, `${maxRows} rows`).toEqual([]);
+      expect(box.said(), `${maxRows} rows`).toMatch(/❯ 2\. Yes, and don't ask again/);
+      box.app.unmount();
+    }
+  });
+
+  it('keep the start of an answer that names nothing, in a window with a row for each', () => {
+    const fixed = [
+      { label: 'Yes', answer: 'yes' as const },
+      { label: 'No, tell quail what to do instead', answer: 'feedback' as const },
+    ];
+    const [, no] = shownChoices(fixed, { reasons: ['▲ why'] }, { width: 38, maxRows: 5 });
+    expect(no.label).toMatch(/^No, tell quail what to do .*…$/);
   });
 
   it('say how much of the arguments is cut', async () => {
