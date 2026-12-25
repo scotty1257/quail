@@ -276,7 +276,7 @@ export class ToolRunner {
     }
     // Esc while the hook ran: the hook was killed, so it couldn't block, and the call must not go ahead.
     if (opts.signal.aborted) {
-      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+      yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
       return 'stop';
     }
     const refused = await tool.refusal?.(args as never, this.host.ctx(opts.signal)).catch(() => undefined);
@@ -302,14 +302,14 @@ export class ToolRunner {
       }
       // Esc while the approval was open: the call must not run after the user asked to stop.
       if (opts.signal.aborted) {
-        yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+        yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
         // Esc while the hooks judged it.
         if (opts.signal.aborted) {
-          yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+          yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
           return 'stop';
         }
         if ('problem' in edited) {
@@ -346,7 +346,7 @@ export class ToolRunner {
       yield answer.start();
       // Telling a client that the call starts can be what finds it gone (`| head -1`), which stops the turn.
       if (opts.signal.aborted) {
-        yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+        yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
       started = Date.now();
@@ -719,7 +719,7 @@ export class ToolRunner {
     // Stop while the question waited settles it as 'no'. That is an interrupt, not a skip: telling the model nobody
     // answered would run it on after the user asked to stop. Checked before the answer is read, whatever it is.
     if (opts.signal.aborted) {
-      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+      yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
       return 'stop';
     }
     // Recorded as a call that changed nothing, so a model that keeps asking the same question is stopped as a repeat.

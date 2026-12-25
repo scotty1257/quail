@@ -254,6 +254,35 @@ it('saves with each step whether later calls ask, so a killed turn keeps it (#49
   expect(saved).toEqual([undefined, 0, undefined, undefined, undefined]);
 });
 
+/** In auto mode, the owner stops the first turn when an event of the type `at` comes; a read of secret.md asks. */
+const stoppedAt = (at?: AgentEvent['type']) => (s: Session) => {
+  inAuto(s);
+  s.settings.rules.ask.push('read_file(secret.md)');
+  const running = s.run.bind(s);
+  let turns = 0;
+  s.run = async function* (input, opts) {
+    const stop = new AbortController();
+    const first = ++turns === 1;
+    for await (const ev of running(input, { ...opts, signal: stop.signal })) {
+      if (first && ev.type === at) stop.abort();
+      yield ev;
+    }
+  };
+};
+
+const reading = (path: string) =>
+  `<tool_call>\n<function=read_file>\n<parameter=path>\n${path}\n</parameter>\n</function>\n</tool_call>\n`;
+
+it.each<[string, string, AgentEvent['type'] | undefined, string[]]>([
+  ['stopped before it ran', '', 'assistant', [quoted]],
+  ['stopped while a read before it ran', reading('a.md'), 'tool_start', [quoted]],
+  ['said no to a read before', reading('secret.md'), undefined, ['secret.md', quoted]],
+])('asks in auto mode for a call from the text that the owner %s (#490)', async (_, before, at, labels) => {
+  const script: Written[] = [before + command(quoted), [run(quoted)], 'Done.'];
+  const { asked } = await turn(script, stoppedAt(at), before.includes('secret') ? ['no'] : [], ['go', 'go on']);
+  expect(asked).toEqual(labels);
+});
+
 it('asks in auto mode after a rewind that leaves the call, and not after one to before it (#490)', async () => {
   const script: Written[] = ['Hello.', command(quoted), 'I leave it.', [run(quoted)], 'Done.'];
   const rewound = (to: string): Input => {

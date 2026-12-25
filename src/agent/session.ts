@@ -2743,9 +2743,11 @@ export class Session {
     state.stepFailed = false;
     const cut = cutOffAt !== undefined && !salvaged;
     const runnable = cut ? calls.slice(0, -1) : calls;
-    for (const call of runnable) {
+    for (const [i, call] of runnable.entries()) {
       const salvage = call === calls[calls.length - 1] ? salvaged : undefined;
       if ((yield* this.runner.run(call, state, opts, salvage)) === 'stop') {
+        // The model still has the text's calls after it, and can make one again as a real call in the next turn.
+        for (const c of calls.slice(i + 1)) if (this.textCalls.has(c)) state.textNotRun(toolAsked(c, state.byName));
         // The call it stopped at has its result, so those without one never started.
         const rest = danglingResults(this.conversation.view.messages);
         this.add(...rest.map((result): StoredMessage => ({ ...result, unstarted: true })));
