@@ -39,7 +39,8 @@ function allowed(s: Pick<Session, 'model' | 'sendsOutTo'>, pins: TurnPins): { pi
 /** What a message for a turn on `pins` is readied against (readyMessage): its pictures go to the model it runs on. */
 export function readyOn(s: ReadySession & Pick<Session, 'sendsOutTo'>, pins: TurnPins = {}): ReadySession {
   const { cwd, config, settings } = s;
-  return { cwd, config, settings, model: allowed(s, pins).pins.model ?? s.model };
+  const { pins: on, kept } = allowed(s, pins);
+  return { cwd, config, settings, model: on.model ?? s.model, kept };
 }
 
 /**

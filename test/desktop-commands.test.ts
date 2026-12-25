@@ -1159,6 +1159,31 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     expect(said[0]).toContain('askNetworkAfterSecrets = false');
   });
 
+  it('says why a retried picture no longer goes to the command’s model, when the conversation’s can’t see it (#500)', async () => {
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith('https://hosted.example')
+        ? Response.json({ error: { message: 'no test asks a provider' } }, { status: 400 })
+        : real(input, init);
+    });
+    setProviders({ ...DEFAULT_PROVIDERS, hosted: { baseUrl: 'https://hosted.example/v1', apiKey: 'test-key' } });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      setProviders(DEFAULT_PROVIDERS);
+    });
+    writeFileSync(join(commandsDir(), 'look.md'), '---\nmodel: hosted/eyes\n---\nDescribe $ARGUMENTS');
+    const sessionId = await openQuiet();
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await call('command.invoke', { sessionId, line: '/look this', images: [png] });
+    await turnsEnded(1);
+    (host as unknown as { live: { session: Session } }).live.session.egress.note('read a secret (.env)');
+    const retried = await call('session.revise', { sessionId, action: 'retry' });
+    const refusal = JSON.stringify(retried.ok ? retried.result : retried.error);
+    expect(refusal).toContain("small can't see images");
+    expect(refusal).toContain('This command runs on small, not on hosted/eyes: this conversation read a secret (.env)');
+  });
+
   it('checks a retried picture against the command’s model, which can see it (#500)', async () => {
     writeFileSync(join(commandsDir(), 'look.md'), '---\nmodel: eyes\n---\nDescribe $ARGUMENTS');
     fake.vision = ['eyes'];

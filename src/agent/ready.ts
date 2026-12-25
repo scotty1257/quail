@@ -95,6 +95,8 @@ export interface ReadySession {
   model: string;
   config: Config;
   settings: { rules: Rules };
+  /** Why the message goes to `model` and not to the one its command names (readyOn), said with a refusal of `model`'s. */
+  kept?: string;
 }
 
 /** Why `model` can't take images, or undefined when it can. Passed in by tests; asks the model's server otherwise. */
@@ -159,7 +161,7 @@ export async function readyMessage(
   const prepared = prepareMessage(draft, { cwd: s.cwd, rules: s.settings.rules }, sender);
   if (!prepared.images) return prepared;
   const blind = await vision(routeModel(s.config, s.model), s.config);
-  return blind ? { refused: blind } : prepared;
+  return blind ? { refused: [s.kept, blind].filter(Boolean).join(' ') } : prepared;
 }
 
 /** Said when an image that came with a message isn't base64: a client sent something quail can't read. */
