@@ -952,8 +952,10 @@ export class Session {
   private summaryRoom(count: number, starts: boolean): number {
     const kept = this.replyRoom(this.numCtx);
     if (!starts) return kept;
-    const uncounted = this.refusesTooLong ? 0 : Math.max(0, this.promptTokens(count) - this.ownCount);
-    return Math.min(kept, SUMMARY_ROOM + Math.ceil(uncounted / 3));
+    if (this.refusesTooLong) return Math.min(kept, SUMMARY_ROOM);
+    // More than a reply's room in a large window: the estimate is off by a share of what it covers.
+    const uncounted = Math.max(0, this.promptTokens(count) - this.ownCount);
+    return Math.min(Math.floor(this.numCtx * 0.25), SUMMARY_ROOM + Math.ceil(uncounted / 3));
   }
 
   /** What this model's own server counted of the conversation as it is now; 0 when it never did, or it was changed. */

@@ -383,14 +383,14 @@ describe('a summary asked of Ollama, which cuts a request that is too long witho
     Array.from({ length: tokens }, (_, i) => `Fact ${(i + seed) * 7919} is ${i * i + seed}.`)
       .join('\n')
       .slice(0, tokens * 4);
-  const on = (model: string, messages?: StoredMessage[]) =>
+  const on = (model: string, messages?: StoredMessage[], window = 32768) =>
     createSession({
       config: {
         ...structuredClone(DEFAULTS),
         host: ollama.host,
         grounding: 'off',
         checkpoints: false,
-        context: { default: 32768 },
+        context: { default: window },
         local: { ...DEFAULTS.local, start: false },
         models: { ...DEFAULTS.models, code: model, chat: model, heavy: '', fast: model },
       },
@@ -412,6 +412,23 @@ describe('a summary asked of Ollama, which cuts a request that is too long witho
     await run(s, 'and now?');
     expect(asked()).toHaveLength(1);
     expect(JSON.stringify(asked()[0].messages)).toContain('OPENING');
+    expect(ollama.cut.every((n) => n === 0)).toBe(true);
+  });
+
+  it('has it in a large window too, where an estimate is off by more tokens', async () => {
+    const said = [1, 2, 3, 4, 5, 6].map((n): StoredMessage => {
+      const content = `PART${n} ${facts(18000, n)}`;
+      return n % 2 ? { role: 'user', kind: 'owner', content } : { role: 'assistant', content };
+    });
+    const s = on('dense', said, 131072);
+    s.config.context = { default: 131072, larger: 262144 };
+    ollama.window = 262144;
+    await run(s, 'one', 'larger');
+    ollama.window = 131072;
+    ollama.tokensOf = (text) => Math.ceil(text.length / 3.28);
+    await run(s, 'and now?', 'dense');
+    expect(asked()).toHaveLength(1);
+    expect(JSON.stringify(asked()[0].messages)).toContain('PART1');
     expect(ollama.cut.every((n) => n === 0)).toBe(true);
   });
 
