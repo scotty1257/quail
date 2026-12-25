@@ -2,9 +2,9 @@ import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
-import { REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
+import { keptLine, REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
 import { MessageActions, tappedOffReason } from '../web/src/views/MessageActions';
-import { DeleteConfirm, EditingBar, revisionActions } from '../web/src/views/Revise';
+import { DeleteConfirm, EditingBar, KeptEdits, revisionActions } from '../web/src/views/Revise';
 import { Transcript } from '../web/src/views/Transcript';
 
 /**
@@ -226,5 +226,39 @@ describe('a tap on a button that is off', () => {
     buttons?.props.onClickCapture({ target: offButton(REVISE_WHILE_BUSY) });
     expect(errors).toEqual([REVISE_WHILE_BUSY]);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('the words of an edit that was not sent', () => {
+  const words = 'Fix the lexer\nand its tests';
+  const edit = { turn: 1, original: `Fix the  parser ${'and more '.repeat(20)}`, text: words };
+  const show = (there: boolean, off?: string) => {
+    const done: string[] = [];
+    const props = { edits: [{ edit, there }], off, onUse: () => done.push('used'), onDiscard: () => done.push('gone') };
+    return { html: renderToStaticMarkup(createElement(KeptEdits, props) as ReactNode), done };
+  };
+
+  it('are shown whole, with whose message they are for, and can be used or discarded', () => {
+    const { html, done } = show(true);
+    expect(html).toContain(words);
+    expect(html).toContain('Your change to “Fix the parser and more');
+    expect(keptLine(edit, true).length).toBeLessThan(110);
+    press('Edit message');
+    press('Discard');
+    expect(done).toEqual(['used', 'gone']);
+  });
+
+  it('say so when their message changed, and offer the message box, also while Quail works', () => {
+    const { html } = show(false, REVISE_WHILE_BUSY);
+    expect(html).toContain('that message has changed or gone since');
+    expect(seen.buttons.map((b) => [b.label, !!b.isDisabled])).toEqual([
+      ['Add to message box', false],
+      ['Discard', false],
+    ]);
+  });
+
+  it('wait to be edited until Quail is done, and say why', () => {
+    show(true, REVISE_WHILE_BUSY);
+    expect(seen.buttons[0]).toMatchObject({ label: 'Edit message', isDisabled: true, tooltip: REVISE_WHILE_BUSY });
   });
 });

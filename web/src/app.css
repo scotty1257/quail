@@ -3742,6 +3742,27 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/* The words of an edit that was not sent: they scroll when they are long, and on a phone the buttons go below. */
+.kept-edit {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.kept-edit .editing-bar-text {
+  flex: 1 1 calc(var(--spacing-12) * 5);
+}
+
+.kept-edit p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.kept-edit-words {
+  max-height: calc(var(--spacing-10) * 3);
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
 /*
  * The message being edited: its bubble is ringed in the accent and a line under it says so, since the bar names no
  * number and a colour alone would not say which. Scrolled into sight, it stops clear of the fade under the top bar.

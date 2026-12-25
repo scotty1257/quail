@@ -50,19 +50,21 @@ const at = (blocks: Block[], id: string) => blocks.find((b) => b.id === id) as U
 function run(events: RevisingEvent[], from: Revising = revising('s1')) {
   const fills: ({ text: string; images: string[] } | undefined)[] = [];
   let state = from;
+  let keep: ReturnType<typeof reviseStep>['keep'];
   for (const event of events) {
     const next = reviseStep(state, event);
     fills.push(next.fill);
-    state = next.state;
+    ({ state, keep } = next);
   }
-  return { state, fills, fill: fills.at(-1) };
+  return { state, keep, fills, fill: fills.at(-1) };
 }
 
 const typed = (text: string, images: string[] = []): RevisingEvent => ({ type: 'typed', held: { text, images } });
 const edit = (blocks: Block[], id: string): RevisingEvent => ({ type: 'edit', message: at(blocks, id), blocks });
 const send: RevisingEvent = { type: 'sent', text: 'Fix the lexer' };
 /** The engine's answer to the edit that is on its way in `state`. */
-const answered = (type: 'edited' | 'refused', { sent }: Revising): RevisingEvent => ({ type, sent });
+const answered = (type: 'edited' | 'refused', { sent }: Revising): RevisingEvent =>
+  type === 'edited' ? { type, sent } : { type, sent, there: true };
 
 describe('the revision state', () => {
   it('starts with nothing edited, asked or pending', () => {
@@ -119,16 +121,20 @@ describe('the revision state', () => {
   it.each([
     ['typed in', typed('and how big?')],
     ['given an image', typed('', ['png2'])],
-  ])('leaves a box %s since then alone when the edit is refused, and keeps its words for Edit', (_how, change) => {
+  ])('leaves a box %s since then alone when the edit is refused, and gives its words to be kept', (_how, change) => {
     const sent = run([edit(TWO, 'u1'), typed('Fix the lexer'), send]).state;
-    const { state, fill } = run([change, answered('refused', sent)], sent);
+    const { state, fill, keep } = run([change, answered('refused', sent)], sent);
     expect(fill).toBeUndefined();
     expect(state.editing).toBeUndefined();
-    expect(run([edit(TWO, 'u2')], state).fill?.text).toBe('Now add a test');
-    const again = run([edit(TWO, 'u1')], state);
-    expect(again.fill?.text).toBe('Fix the lexer');
-    // Once: after that the edit starts from the message.
-    expect(run([{ type: 'cancel' }, edit(TWO, 'u1')], again.state).fill?.text).toBe('Fix the parser');
+    expect(keep).toEqual({ turn: 1, original: 'Fix the parser', text: 'Fix the lexer' });
+  });
+
+  it('opens no refused edit whose message is not there any more, and gives its words to be kept', () => {
+    const sent = run([edit(TWO, 'u1'), typed('Fix the lexer'), send]).state;
+    const { state, fill, keep } = run([{ type: 'refused', sent: sent.sent, there: false }], sent);
+    expect(state.editing).toBeUndefined();
+    expect(fill).toBeUndefined();
+    expect(keep?.text).toBe('Fix the lexer');
   });
 
   it('hears nothing of an edit made before the page moved to another conversation and back', () => {

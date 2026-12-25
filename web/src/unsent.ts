@@ -266,6 +266,13 @@ export interface UnsentStore {
   fail(sessionId: string | undefined, message: string, elsewhere: string, refused?: boolean): void;
 }
 
+/** The words of an edit that was not sent, and the message they were for: its number and its words then. */
+export interface KeptEdit {
+  turn: number;
+  original: string;
+  text: string;
+}
+
 /** The most the drafts' images take together, as sent.ts caps a conversation's sent images: 8 MiB. */
 export const MAX_UNSENT_CHARS = 8 * 1024 * 1024;
 
@@ -274,6 +281,8 @@ const HOME = '';
 const kept = new Map<string, Unsent>();
 const live = new Map<string, LiveBox>();
 const coming = new Map<string, Set<Promise<boolean>>>();
+/** The edits that were not sent, by conversation, oldest first. Kept beside the draft, which they are no part of. */
+const edits = new Map<string, readonly KeptEdit[]>();
 const failures = new Map<string, { message: string; refused?: boolean }>();
 /** What went to New's box from a conversation that is gone: enough for its page to say so (leftLine). */
 export interface Moved {
@@ -414,26 +423,51 @@ export const unsentStore: UnsentStore = {
   },
 };
 
+const NO_EDITS: readonly KeptEdit[] = [];
+
+/** The edits of a conversation that were not sent; the same list until one comes or goes. */
+export const keptEdits = (sessionId: string): readonly KeptEdit[] => edits.get(sessionId) ?? NO_EDITS;
+
+/** Keeps the words of an edit until the owner uses or discards them. Those of a conversation that is gone went home. */
+export function keepEdit(sessionId: string, edit: KeptEdit): void {
+  if (closed || moved.has(sessionId)) return;
+  edits.set(sessionId, [...keptEdits(sessionId), edit]);
+  changed();
+}
+
+/** The owner used or discarded an edit's words. */
+export function dropEdit(sessionId: string, edit: KeptEdit): void {
+  edits.set(
+    sessionId,
+    keptEdits(sessionId).filter((e) => e !== edit),
+  );
+  changed();
+}
+
 /**
  * What is unsent in a conversation that is gone: the messages queued there, then its draft, then the words of the
- * message being edited, whose edit has nothing left to change. The images added during the edit are kept with the draft.
+ * edits that were not sent and of the message being edited, which have nothing left to change. The images added during the edit are kept with the draft.
  * Undefined when there is nothing.
  */
 export function leftIn({
   draft,
+  edits = [],
   edit,
   queue,
 }: {
   draft?: Unsent;
+  edits?: readonly KeptEdit[];
   edit?: string;
   queue: readonly string[];
 }): Unsent | undefined {
-  if (!draft && !edit && queue.length === 0) return undefined;
+  if (!draft && !edit && edits.length === 0 && queue.length === 0) return undefined;
   const words = (text: string): Unsent => ({ text, attached: [] });
-  return [...queue.map(words), ...(draft ? [draft] : []), ...(edit ? [words(edit)] : [])].reduce(
-    (left, line) => mergeLate(left, { ...line, after: true, own: true }),
-    words(''),
-  );
+  return [
+    ...queue.map(words),
+    ...(draft ? [draft] : []),
+    ...edits.map((e) => words(e.text)),
+    ...(edit ? [words(edit)] : []),
+  ].reduce((left, line) => mergeLate(left, { ...line, after: true, own: true }), words(''));
 }
 
 /** What moved to New's box from a conversation that is gone, or undefined when it has not moved. */
@@ -467,6 +501,7 @@ export function moveHome(sessionId: string, left: Unsent | undefined, waitingIma
   moved.set(sessionId, { ...NONE_MOVED, waiting: waitingImages ?? 0, queueKnown: waitingImages !== undefined });
   // Out first: counted twice, its images would push out another draft's.
   kept.delete(sessionId);
+  edits.delete(sessionId);
   coming.delete(sessionId);
   if (left && !closed) takeHome(sessionId, left);
 }
@@ -485,10 +520,10 @@ export function deletesHere(sessionId: string): () => void {
   return () => void deletingHere.delete(sessionId);
 }
 
-/** How many of these conversations hold an unsent draft, for the question before they are deleted. */
+/** How many of these conversations hold an unsent draft or edit, for the question before they are deleted. */
 export function draftsIn(sessionIds: readonly string[]): number {
   const holds = (u: Unsent | undefined) => u !== undefined && (u.text.trim() !== '' || u.attached.length > 0);
-  return sessionIds.filter((id) => holds(kept.get(id))).length;
+  return sessionIds.filter((id) => holds(kept.get(id)) || keptEdits(id).length > 0).length;
 }
 
 /** The messages queued in a conversation, as its state has them (ConversationState). */
@@ -523,7 +558,7 @@ export function moveDeleted(sessionId: string, queued?: Queued): void {
   if (before) {
     moved.set(sessionId, { ...before, waiting: waitingImages ?? 0, queueKnown: true });
     takeHome(sessionId, leftIn({ queue }) ?? { text: '', attached: [] });
-  } else moveHome(sessionId, leftIn({ draft: kept.get(sessionId), queue }), waitingImages);
+  } else moveHome(sessionId, leftIn({ draft: kept.get(sessionId), edits: keptEdits(sessionId), queue }), waitingImages);
   if (queued?.gone) moved.set(sessionId, { ...(moved.get(sessionId) ?? NONE_MOVED), queueGone: true });
   const left = moved.get(sessionId);
   const line = leftLine(left);
@@ -537,6 +572,7 @@ export function moveDeleted(sessionId: string, queued?: Queued): void {
 /** Drops every unsent message: the sign-in ended. */
 export function forgetUnsent(): void {
   kept.clear();
+  edits.clear();
   coming.clear();
   failures.clear();
   moved.clear();

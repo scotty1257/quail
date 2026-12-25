@@ -1,8 +1,9 @@
 import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import type { Block } from '../../src/interaction/blocks';
+import { clipToWords } from '../../src/interaction/describe';
 import { routeInput } from '../../src/interaction/input';
 import { asideIds } from './activity';
-import { type Late, mergeLate, type Unsent } from './unsent';
+import { type KeptEdit, type Late, mergeLate, type Unsent } from './unsent';
 
 /** What the buttons under a message can do to the conversation, as session.revise names it. */
 export type Revision = 'edit' | 'retry' | 'delete';
@@ -62,9 +63,6 @@ export const EDIT_NO_COMMAND =
  * and the engine replayed the conversation as new blocks) or a newer message arrived, which the edit would drop.
  */
 export const EDIT_STALE = 'The conversation changed while you were editing, so nothing was changed. Press Edit again.';
-
-/** Said after why an edit was refused, when the box holds what the owner typed since: that stays there. */
-export const EDIT_KEPT = 'Your change is kept: press Edit under the message to go on with it.';
 
 /** session.revise takes text alone: the edited message keeps the images it was first sent with. */
 export const EDIT_NO_IMAGES =
@@ -185,6 +183,13 @@ export function editingLine(message: { turn?: number }, blocks: Block[], images 
   return `${line} Its image${images === 1 ? ' stays' : 's stay'} attached.`;
 }
 
+/** The line above an edit's words that were not sent. */
+export function keptLine({ original }: KeptEdit, there: boolean): string {
+  const message = `“${clipToWords(original.replace(/\s+/g, ' ').trim(), 60)}”`;
+  if (there) return `Your change to ${message} was not sent:`;
+  return `Your change to ${message} was not sent, and that message has changed or gone since:`;
+}
+
 /** What the composer holds: its words and the images attached to them. */
 export interface Held {
   text: string;
@@ -214,8 +219,24 @@ export interface SentEdit {
   draft: Held;
 }
 
-/** The new words of a refused edit, for the next Edit under that message: the one with this number and these words. */
-type KeptEdit = Pick<Editing, 'turn' | 'original'> & Pick<SentEdit, 'text'>;
+/** An edit's words to keep, with the message they are for. */
+export const keptEdit = ({ turn, original }: Editing, text: string): KeptEdit => ({ turn, original, text });
+
+/** The words that would be lost if the page went now: those of an open edit that the owner changed. */
+export function unsentEdit({ editing, held }: Revising): KeptEdit | undefined {
+  if (!editing || !held.text.trim() || held.text.trim() === editing.original.trim()) return undefined;
+  return keptEdit(editing, held.text);
+}
+
+/**
+ * The message that kept words are for, if it is still as it was. Another message can have its number, after a change
+ * from another device, and nothing in the transcript tells that from the same message with other words. So words that
+ * are for a message that changed are never put under it.
+ */
+export function messageOf(edit: KeptEdit, blocks: Block[]): Extract<Block, { kind: 'user' }> | undefined {
+  const same = blocks.find((b) => b.kind === 'user' && b.turn === edit.turn && b.text === edit.original);
+  return same?.kind === 'user' ? same : undefined;
+}
 
 /**
  * Where Edit, Retry and Delete stand for one conversation: the message being edited, the message whose Delete
@@ -237,8 +258,6 @@ export interface Revising {
   editing?: Editing;
   /** The edit whose answer has not come. The box is the draft's again, so what the owner types never joins it. */
   sent?: SentEdit;
-  /** A refused edit whose words found the owner writing something else in the box (takeBack). */
-  kept?: KeptEdit;
   /** What the composer holds now, as it last said. */
   held: Held;
 }
@@ -250,13 +269,14 @@ export type RevisingEvent =
   /** Something came late to the draft an edit set aside: a failed send, a queued message taken back, an image. */
   | { type: 'late'; late: Late }
   /** Edit under a message; `blocks` is the transcript as the owner saw it then. */
-  | { type: 'edit'; message: Extract<Block, { kind: 'user' }>; blocks: Block[] }
+  | { type: 'edit'; message: Extract<Block, { kind: 'user' }>; blocks: Block[]; words?: string }
   /** Escape in the composer, or the bar's Cancel. */
   | { type: 'cancel' }
   /** The edit goes to the engine with these words. */
   | { type: 'sent'; text: string }
-  /** The engine's answer to that edit. */
-  | { type: 'edited' | 'refused'; sent?: SentEdit }
+  /** The engine's answer to that edit; refused, whether its message is still in the transcript. */
+  | { type: 'edited'; sent?: SentEdit }
+  | { type: 'refused'; sent?: SentEdit; there: boolean }
   /** Delete under a message: ask first. */
   | { type: 'ask'; id: string }
   /** The Delete question's Cancel (or Escape). */
@@ -274,6 +294,8 @@ export type RevisingEvent =
 export interface RevisingStep {
   state: Revising;
   fill?: Held;
+  /** Words to keep outside the box (keepEdit), since nothing in it holds them now. */
+  keep?: KeptEdit;
 }
 
 /** A conversation's revisions before anything was pressed. */
@@ -301,7 +323,7 @@ function step(state: Revising, event: RevisingEvent): RevisingStep {
       return { state: { ...state, editing: { ...state.editing, aside: joined(state.editing.aside, event.late) } } };
     }
     case 'edit':
-      return startEdit(state, event.message, event.blocks);
+      return startEdit(state, event);
     case 'cancel':
       if (!state.editing) return { state };
       return { state: { ...state, editing: undefined }, fill: putBack(state.editing, state.held) };
@@ -314,7 +336,7 @@ function step(state: Revising, event: RevisingEvent): RevisingStep {
     case 'edited':
       return { state: state.sent === event.sent ? { ...state, sent: undefined } : state };
     case 'refused':
-      return state.sent && state.sent === event.sent ? takeBack(state, state.sent) : { state };
+      return state.sent && state.sent === event.sent ? takeBack(state, state.sent, event.there) : { state };
     case 'ask':
       return { state: { ...state, confirming: event.id } };
     case 'unask':
@@ -335,12 +357,15 @@ function step(state: Revising, event: RevisingEvent): RevisingStep {
  * Edit pressed under `message`. The first Edit sets aside what the box holds and puts the message's words there.
  * Edit under another message (or the same one again: after "Press Edit again") while one is open switches the edit
  * to it and keeps what was set aside; words the owner already typed stay in the box, and only an untouched box takes
- * the new message's words. Either way the edit is planned on the transcript as it is now.
+ * the new message's words, or the `words` kept from an edit of it that was not sent. Either way the edit is planned on
+ * the transcript as it is now.
  */
-function startEdit(state: Revising, message: Extract<Block, { kind: 'user' }>, blocks: Block[]): RevisingStep {
+function startEdit(
+  state: Revising,
+  { message, blocks, words = message.text }: Extract<RevisingEvent, { type: 'edit' }>,
+): RevisingStep {
   if (message.turn === undefined) return { state };
   const open = state.editing;
-  const kept = state.kept?.turn === message.turn && state.kept.original === message.text ? state.kept : undefined;
   const editing: Editing = {
     id: message.id,
     turn: message.turn,
@@ -350,21 +375,19 @@ function startEdit(state: Revising, message: Extract<Block, { kind: 'user' }>, b
   };
   const next = { ...state, confirming: undefined, editing };
   if (open && state.held.text.trim() !== open.original.trim()) return { state: next };
-  const fill = { text: kept?.text ?? message.text, images: open ? state.held.images : [] };
-  return { state: { ...next, kept: kept ? undefined : state.kept }, fill };
+  return { state: next, fill: { text: words, images: open ? state.held.images : [] } };
 }
 
 /**
  * A refused edit opens again with its words, unless the box has changed since they left it. Then the owner may be
  * typing there: what they write next would go into the edit, and their Enter would send it. So the box stays theirs,
- * and the words wait for Edit to be pressed again.
+ * and the words wait outside it, as they do when their message is not there any more.
  */
-function takeBack(state: Revising, { editing, text, draft }: SentEdit): RevisingStep {
-  const { turn, original } = editing;
+function takeBack(state: Revising, { editing, text, draft }: SentEdit, there: boolean): RevisingStep {
   const { held } = state;
   const sameImages = held.images.length === draft.images.length && held.images.every((d, i) => d === draft.images[i]);
   const untouched = held.text === draft.text && sameImages;
-  if (!untouched) return { state: { ...state, sent: undefined, kept: { turn, original, text } } };
+  if (!untouched || !there) return { state: { ...state, sent: undefined }, keep: keptEdit(editing, text) };
   return {
     state: { ...state, sent: undefined, editing: { ...editing, aside: held } },
     fill: { text, images: [] },

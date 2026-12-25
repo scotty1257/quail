@@ -47,7 +47,7 @@ import { thinkLine } from '../thinkmenu';
 import { tickTodo } from '../ticks';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
-import { imagesQueued, leftIn, movedFrom, moveHome, subscribeUnsent, unsentStore } from '../unsent';
+import { imagesQueued, keptEdits, leftIn, movedFrom, moveHome, subscribeUnsent, unsentStore } from '../unsent';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { sayHere } from '../voice/say';
@@ -386,7 +386,8 @@ function ConversationView({
     if (!gone) return;
     const queued = conversations.get(sessionId);
     const edit = editing ? composer.getSnapshot().text : undefined;
-    const left = leftIn({ draft: unsentStore.get(sessionId), edit, queue: queued?.queue ?? [] });
+    const edits = keptEdits(sessionId);
+    const left = leftIn({ draft: unsentStore.get(sessionId), edits, edit, queue: queued?.queue ?? [] });
     moveHome(sessionId, left, queued && imagesQueued(queued));
   }, [gone, sessionId]);
   const movedHere = () => movedFrom(sessionId);

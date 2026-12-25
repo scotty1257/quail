@@ -1,7 +1,16 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import type { ComposerController } from '../composing';
 import type { Connection } from '../connection';
@@ -9,11 +18,15 @@ import { messageBox, type Next, takeOver } from '../focus';
 import { EditPencil, Restart, Trash } from '../icons';
 import {
   deleteQuestion,
-  EDIT_KEPT,
   editingLine,
   editPlan,
   type Held,
+  keptEdit,
+  keptLine,
   leavesEdit,
+  messageOf,
+  REVISE_PENDING,
+  REVISE_WHILE_BUSY,
   type Revising,
   type RevisingEvent,
   type Revision,
@@ -24,8 +37,10 @@ import {
   revisionAnchor,
   revisionsFor,
   submitRevision,
+  unsentEdit,
 } from '../revise';
 import { resendingSent, sentImages } from '../sent';
+import { dropEdit, type KeptEdit, keepEdit, keptEdits, subscribeUnsent } from '../unsent';
 import { focusOnMount, type MessageAction } from './MessageActions';
 import type { MessageBlock } from './Transcript';
 
@@ -103,6 +118,50 @@ export function EditingBar({ onCancel, line }: { onCancel: () => void; line: str
       </Button>
     </div>
   );
+}
+
+/** An edit's words that were not sent, and whether its message is still as it was, so that Edit can go on with them. */
+interface Waiting {
+  edit: KeptEdit;
+  there: boolean;
+}
+
+/**
+ * The words of edits that were not sent, above the message box until the owner uses or discards them. They are shown
+ * whole: when their message changed or went since, they belong to nothing on the page, and the owner may want a part.
+ */
+export function KeptEdits({
+  edits,
+  off,
+  onUse,
+  onDiscard,
+}: {
+  edits: Waiting[];
+  /** Why no message can be edited now, if so. */
+  off?: string;
+  onUse: (edit: KeptEdit) => void;
+  onDiscard: (edit: KeptEdit) => void;
+}): ReactNode {
+  return edits.map(({ edit, there }, i) => (
+    <section className="editing-bar kept-edit" key={`${i}:${edit.turn}`} aria-label="A change that was not sent">
+      <div className="editing-bar-text">
+        <p dir="auto">{keptLine(edit, there)}</p>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: long words scroll, and the keyboard has to reach them. */}
+        <p className="kept-edit-words" dir="auto" tabIndex={0}>
+          {edit.text}
+        </p>
+      </div>
+      <Button
+        size="sm"
+        variant="ghost"
+        label={there ? 'Edit message' : 'Add to message box'}
+        isDisabled={there && off !== undefined}
+        tooltip={there ? off : undefined}
+        onClick={() => onUse(edit)}
+      />
+      <Button size="sm" variant="ghost" label="Discard" onClick={() => onDiscard(edit)} />
+    </section>
+  ));
 }
 
 /** The part of the composer Edit works through: it fills the box, sends in its place, and hears the box change. */
@@ -201,6 +260,8 @@ export function useRevisions({
   caughtUp: boolean;
 }) {
   const store = useRef<Revising>(revising(sessionId));
+  const waiting = () => keptEdits(sessionId);
+  const kept = useSyncExternalStore(subscribeUnsent, waiting, waiting);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   // The handlers outlive the render that made them (the composer keeps the divert), so they read these.
   const latest = useRef({ connection, blocks, onError, composer, sendEdit: async (_t: string, _i: string[]) => {} });
@@ -211,8 +272,9 @@ export function useRevisions({
   const step = useCallback(
     (event: RevisingEvent) => {
       const before = store.current;
-      const { state, fill } = reviseStep(before, event);
+      const { state, fill, keep } = reviseStep(before, event);
       store.current = state;
+      if (keep) keepEdit(before.sessionId, keep);
       const { composer } = latest.current;
       if (state.editing) composer.divert(divert, (late) => step({ type: 'late', late }));
       else composer.divert(undefined);
@@ -246,9 +308,11 @@ export function useRevisions({
   // The page reuses this view for the next conversation it opens: an edit, a question or a draft set aside belongs to
   // the conversation it was made in.
   useEffect(() => step({ type: 'session', sessionId }), [step, sessionId]);
-  // Once the page is gone, a refused edit has no box to open in and no Edit button to wait for.
+  // Once the page is gone, a refused edit has no box to open in: its words are kept, as an open edit's are.
   useEffect(
     () => () => {
+      const unsent = unsentEdit(store.current);
+      if (unsent) keepEdit(store.current.sessionId, unsent);
       store.current = { ...store.current, sent: undefined };
     },
     [],
@@ -289,7 +353,29 @@ export function useRevisions({
     step({ type: 'answered' });
     if (offer.action === 'retry') return void revise('retry', offer.turn).then(say);
     const message = latest.current.blocks.find((b) => b.id === offer.id);
-    if (message?.kind === 'user') step({ type: 'edit', message, blocks: latest.current.blocks });
+    if (message?.kind === 'user') openEdit(message);
+  };
+
+  /** Edit under a message, with the words kept for it if there are any. */
+  const openEdit = (message: Extract<Block, { kind: 'user' }>) => {
+    const { blocks } = latest.current;
+    const edit = keptEdits(sessionId).findLast((e) => messageOf(e, blocks)?.id === message.id);
+    step({ type: 'edit', message, blocks, ...(edit ? { words: edit.text } : {}) });
+    if (edit) dropOnceInBox(edit);
+  };
+  /** The box can refuse words (the page is held), or keep others that were typed in an open edit. */
+  const dropOnceInBox = (edit: KeptEdit) => {
+    if (latest.current.composer.getSnapshot().text.endsWith(edit.text)) dropEdit(sessionId, edit);
+  };
+  const goOnWith = (edit: KeptEdit) => {
+    const message = messageOf(edit, latest.current.blocks);
+    if (message) return openEdit(message);
+    latest.current.composer.fill({ text: edit.text, images: [] }, { append: true });
+    dropOnceInBox(edit);
+  };
+  const discardKept = (edit: KeptEdit) => {
+    dropEdit(sessionId, edit);
+    takeOver(messageBox);
   };
 
   /**
@@ -304,10 +390,13 @@ export function useRevisions({
       throw new Error(plan.refused);
     }
     step({ type: 'sent', text });
-    const { sent, kept } = store.current;
+    const { sent } = store.current;
     const refused = await revise('edit', plan.turn, text);
-    step({ type: refused ? 'refused' : 'edited', sent });
-    if (refused) throw new Error(store.current.kept === kept ? refused : `${refused} ${EDIT_KEPT}`);
+    if (!refused) return step({ type: 'edited', sent });
+    // The owner left before the answer came.
+    if (sent && store.current.sent !== sent) keepEdit(sessionId, keptEdit(sent.editing, text));
+    step({ type: 'refused', sent, there: latest.current.blocks.some((b) => b.id === sent?.editing.id) });
+    throw new Error(refused);
   };
 
   const state = store.current;
@@ -350,10 +439,18 @@ export function useRevisions({
     e.preventDefault();
     step({ type: 'cancel' });
   };
-  /** The editing bar, saying the message's images stay attached when this page sent it with some. */
+  /**
+   * The editing bar, saying the message's images stay attached when this page sent it with some; with no edit open, the
+   * words of those that were not sent. Until the transcript is whole nobody can say whether their messages are there.
+   */
   const editingBar = () => {
-    const { editing, sessionId: id } = store.current;
-    if (!editing) return undefined;
+    const { editing, pending, sessionId: id } = store.current;
+    if (!editing) {
+      if (!caughtUp || kept.length === 0) return undefined;
+      const edits = kept.map((edit) => ({ edit, there: messageOf(edit, blocks) !== undefined }));
+      const off = pending ? REVISE_PENDING : busy ? REVISE_WHILE_BUSY : undefined;
+      return <KeptEdits edits={edits} off={off} onUse={goOnWith} onDiscard={discardKept} />;
+    }
     const images = sentImages(id, latest.current.blocks).get(editing.id)?.length ?? 0;
     const line = editingLine(editing, latest.current.blocks, images);
     return <EditingBar line={line} onCancel={() => step({ type: 'cancel' })} />;

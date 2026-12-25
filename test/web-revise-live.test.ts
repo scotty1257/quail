@@ -2,7 +2,7 @@ import { act, createElement } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import { type ComposerController, createComposer } from '../web/src/composing';
-import { forgetUnsent, unsentStore } from '../web/src/unsent';
+import { draftsIn, forgetUnsent, keptEdits, moveDeleted, unsentStore } from '../web/src/unsent';
 import { installFakeWindow } from './fake-dom';
 
 /*
@@ -14,9 +14,10 @@ import { installFakeWindow } from './fake-dom';
 const win = installFakeWindow();
 let createRoot: typeof import('react-dom/client').createRoot;
 let useRevisions: typeof import('../web/src/views/Revise').useRevisions;
+let KeptEdits: typeof import('../web/src/views/Revise').KeptEdits;
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
-  ({ useRevisions } = await import('../web/src/views/Revise'));
+  ({ useRevisions, KeptEdits } = await import('../web/src/views/Revise'));
 });
 afterAll(() => vi.unstubAllGlobals());
 
@@ -25,12 +26,17 @@ const BLOCKS: Block[] = [{ id: 'u1', kind: 'user', turnId: 't1', text: 'Fix the 
 type Revisions = ReturnType<typeof useRevisions>;
 
 /** Runs the hook on the page and hands what it returned to `keep` on every draw. */
-function Probe(p: { connection: unknown; composer: ComposerController; keep: (r: Revisions) => void }) {
+function Probe(p: {
+  connection: unknown;
+  composer: ComposerController;
+  keep: (r: Revisions) => void;
+  blocks?: Block[];
+}) {
   p.keep(
     useRevisions({
       connection: p.connection as never,
       sessionId: 's1',
-      blocks: BLOCKS,
+      blocks: p.blocks ?? BLOCKS,
       busy: false,
       onError: () => {},
       composer: p.composer,
@@ -72,7 +78,7 @@ describe('Edit through the composer', () => {
    * A page whose sends fail when told to and whose files are read when told to, with Edit pressed on demand. With
    * `holdsEdits` the engine answers an edit only when `answer` is called, with its refusal if there is one.
    */
-  async function page({ holdsEdits = false } = {}) {
+  async function page({ holdsEdits = false, blocks = BLOCKS } = {}) {
     const refusals: ((e: Error) => void)[] = [];
     const errors: string[] = [];
     const requests: [string, Record<string, unknown>][] = [];
@@ -105,10 +111,15 @@ describe('Edit through the composer', () => {
       revisions = r;
     };
     const root = createRoot(win.document.createElement('div') as unknown as Element);
-    await act(async () => root.render(createElement(Probe, { connection, composer, keep })));
+    const show = (now: Block[]) =>
+      act(async () => {
+        blocks = now;
+        root.render(createElement(Probe, { connection, composer, keep, blocks }));
+      });
+    await show(blocks);
     const edit = () =>
       act(async () => {
-        const button = revisions?.actionsFor(BLOCKS[0] as never).find((a) => a.id === 'edit');
+        const button = revisions?.actionsFor(blocks[0] as never).find((a) => a.id === 'edit');
         if (button && 'onAct' in button) button.onAct();
       });
     const cancel = () =>
@@ -127,6 +138,10 @@ describe('Edit through the composer', () => {
       await leave();
       forgetUnsent();
     };
+    const keptLine = () => {
+      const bar = revisions?.bar as { type: unknown; props: Parameters<typeof KeptEdits>[0] } | undefined;
+      return bar?.type === KeptEdits ? bar.props : undefined;
+    };
     const box = () => ({ text: composer.getSnapshot().text, images: composer.getSnapshot().images });
     return {
       composer,
@@ -136,6 +151,12 @@ describe('Edit through the composer', () => {
       close,
       box,
       errors,
+      /** The transcript is drawn again, as after a change from another device. */
+      show,
+      /** The changed words that wait above the box, each with whether Edit can go on with them. */
+      kept: () => keptLine()?.edits.map(({ edit, there }) => [edit.text, there]) ?? [],
+      use: () => act(async () => keptLine()?.onUse(keptLine()?.edits[0].edit as never)),
+      discard: () => act(async () => keptLine()?.onDiscard(keptLine()?.edits[0].edit as never)),
       /** How many times the box has asked for the focus. */
       focused: () => focused,
       answer: (refusal?: string) => act(async () => answer(refusal)),
@@ -311,7 +332,8 @@ describe('Edit through the composer', () => {
       await typeOn(p, ', and more');
       await p.answer('Stopped.');
       expect(p.box().text).toBe('my note, and more');
-      expect(p.errors).toEqual(['Stopped. Your change is kept: press Edit under the message to go on with it.']);
+      expect(p.errors).toEqual(['Stopped.']);
+      expect(p.kept()).toEqual([['Fix the lexer', true]]);
       await p.edit();
       expect(p.box().text).toBe('Fix the lexer');
       await act(async () => void p.composer.submit());
@@ -323,6 +345,128 @@ describe('Edit through the composer', () => {
       await p.edit();
       expect(p.box().text).toBe('Fix the parser');
       await p.close();
+    });
+  });
+
+  describe('the words of an edit that was not sent', () => {
+    const user = (text: string, turn = 1): Block => ({ id: `n${turn}-${text}`, kind: 'user', turnId: 'x', text, turn });
+    const CHANGED = [user('Fix the printer')];
+    const type = (p: Awaited<ReturnType<typeof page>>, words: string) => act(async () => p.composer.type(words));
+    /** A page with "my note" in its box and the words "Fix the lexer" kept, from an edit that was refused. */
+    async function refused() {
+      const p = await page({ holdsEdits: true });
+      await p.edit();
+      await type(p, 'Fix the lexer');
+      await act(async () => void p.composer.submit());
+      await type(p, 'my note');
+      await p.answer('Stopped.');
+      return p;
+    }
+
+    it('are there when the owner comes back to the conversation, and Edit opens them', async () => {
+      await (await refused()).leave();
+      const back = await page();
+      expect(back.kept()).toEqual([['Fix the lexer', true]]);
+      await back.edit();
+      expect(back.box().text).toBe('Fix the lexer');
+      expect(back.kept()).toEqual([]);
+      await back.cancel();
+      expect(back.box().text).toBe('my note');
+      expect(back.kept()).toEqual([]);
+      await back.close();
+    });
+
+    it('are kept when the refusal comes after the owner has left', async () => {
+      const p = await page({ holdsEdits: true });
+      await p.edit();
+      await type(p, 'Fix the lexer');
+      await act(async () => void p.composer.submit());
+      await p.leave();
+      await p.answer('Stopped.');
+      const back = await page();
+      expect(back.kept()).toEqual([['Fix the lexer', true]]);
+      await back.use();
+      expect(back.box().text).toBe('Fix the lexer');
+      await back.close();
+    });
+
+    it('are kept when the owner leaves an open edit, unless they changed nothing', async () => {
+      const p = await page();
+      await p.edit();
+      await p.leave();
+      const again = await page();
+      expect(again.kept()).toEqual([]);
+      await again.edit();
+      await type(again, 'Fix the lexer');
+      await again.leave();
+      const back = await page();
+      expect(back.kept()).toEqual([['Fix the lexer', true]]);
+      expect(back.box().text).toBe('');
+      await back.close();
+    });
+
+    it.each([
+      ['has other words now', CHANGED],
+      ['is gone', [] as Block[]],
+      ['is gone, and another has its number', [user('Something else')]],
+      ['has another number, and its words are another’s', [user('Something else'), user('Fix the parser', 2)]],
+    ])(
+      'are not put under a message that %s: they stay to be read, and go in the box after what it holds',
+      async (_what, blocks) => {
+        const p = await refused();
+        await p.show(blocks);
+        expect(p.kept()).toEqual([['Fix the lexer', false]]);
+        if (blocks.length) {
+          await p.edit();
+          expect(p.box().text).toBe((blocks[0] as { text: string }).text);
+          await p.cancel();
+          expect(p.kept()).toEqual([['Fix the lexer', false]]);
+        }
+        await p.use();
+        expect(p.box().text).toBe('my note\n\nFix the lexer');
+        expect(p.kept()).toEqual([]);
+        expect(p.asked('session.revise')).toHaveLength(1);
+        await p.close();
+      },
+    );
+
+    it('stay when the box can’t take them, and go when the owner discards them', async () => {
+      const p = await refused();
+      await p.show([]);
+      p.composer.setContext({ sessionId: 's1', held: true, queue: [] });
+      await p.use();
+      expect(p.kept()).toHaveLength(1);
+      await p.discard();
+      expect(p.kept()).toEqual([]);
+      expect(p.box().text).toBe('my note');
+      await p.close();
+    });
+
+    it('stay when another edit is refused too', async () => {
+      const p = await refused();
+      await p.show([user('Another')]);
+      await p.edit();
+      await type(p, 'Another one');
+      await act(async () => void p.composer.submit());
+      await type(p, 'my note, and more');
+      await p.answer('Stopped.');
+      expect(p.kept()).toEqual([
+        ['Fix the lexer', false],
+        ['Another one', true],
+      ]);
+      await p.close();
+    });
+
+    it('go to New with the draft when the conversation is deleted, and with nothing after a sign-out', async () => {
+      await (await refused()).leave();
+      expect(draftsIn(['s1'])).toBe(1);
+      moveDeleted('s1', { queue: [] });
+      expect(unsentStore.get()?.text).toBe('my note\n\nFix the lexer');
+      expect(keptEdits('s1')).toEqual([]);
+      forgetUnsent();
+      await (await refused()).leave();
+      forgetUnsent();
+      expect(keptEdits('s1')).toEqual([]);
     });
   });
 });
