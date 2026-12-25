@@ -22,6 +22,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path
 import { nameInOneLine } from '../src/util/text';
 import type { DocumentRead, DocumentSaved } from '../web/src/desktop';
 import { routePath } from '../web/src/router';
+import { shellQuote } from './shellenv';
 import { fileText, pageText } from './textform';
 
 /**
@@ -433,6 +434,12 @@ function discard(temp: string): 'file' | 'folder' | undefined {
   return 'folder';
 }
 
+/** How to remove the access list of `folder`: with its name to copy, unless it holds what would show as an escape. */
+export function removeListAdvice(folder: string): string {
+  const named = nameInOneLine(folder) === folder ? shellQuote(folder) : 'on that folder';
+  return `Run chmod -N ${named} in a terminal to remove that list`;
+}
+
 /**
  * Why a save failed; `written` when the new text was, and could not take the old file's place, which the access
  * list of the file or of its folder forbids (`forbiddenBy`, from discard).
@@ -442,7 +449,7 @@ function saveFailure(e: unknown, target: string, written: boolean, forbiddenBy?:
   if (code === 'ENOENT') return `the folder ${nameInOneLine(dirname(target))} does not exist.`;
   if (written && code === 'EACCES')
     return forbiddenBy === 'folder'
-      ? `an access list on its folder forbids replacing it. Run chmod -N "${nameInOneLine(dirname(target))}" in a terminal to remove that list, then save again.`
+      ? `an access list on its folder forbids replacing it. ${removeListAdvice(dirname(target))}, then save again.`
       : 'an access list forbids replacing it. Run chmod -N on it in a terminal to remove its list, then save again.';
   return reason(e);
 }

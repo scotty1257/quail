@@ -27,6 +27,7 @@ import {
   isMarkdownFile,
   MAX_DOCUMENT_BYTES,
   readDocument,
+  removeListAdvice,
   saveDocument,
 } from '../electron/documents';
 import { menuTemplate } from '../electron/menu';
@@ -694,7 +695,7 @@ describe('asSaveRequest', () => {
       try {
         expect(saveDocument(file, 'new', undefined)).toEqual({
           ok: false,
-          error: `Quail could not save ${file}: an access list on its folder forbids replacing it. Run chmod -N "${dir}" in a terminal to remove that list, then save again.`,
+          error: `Quail could not save ${file}: an access list on its folder forbids replacing it. Run chmod -N '${dir}' in a terminal to remove that list, then save again.`,
         });
         expect(readFileSync(file, 'utf8')).toBe('old');
         expect(readdirSync(dir)).toEqual(['kept.md']);
@@ -781,5 +782,18 @@ describe('Save in the menu', () => {
 
   it('is nothing for a page that is not a document', () => {
     expect(commandAction({ kind: 'save' }, {})).toBeUndefined();
+  });
+});
+
+describe('the command that removes a folder’s access list', () => {
+  it('names the folder as a shell reads it', () => {
+    expect(removeListAdvice('/a/My $5 "notes"')).toBe(
+      `Run chmod -N '/a/My $5 "notes"' in a terminal to remove that list`,
+    );
+    expect(removeListAdvice("/a/it's")).toBe(`Run chmod -N '/a/it'\\''s' in a terminal to remove that list`);
+  });
+
+  it('gives no name to copy when the folder’s cannot be shown as it is', () => {
+    expect(removeListAdvice('/a/one\ntwo')).toBe('Run chmod -N on that folder in a terminal to remove that list');
   });
 });

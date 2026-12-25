@@ -12,7 +12,7 @@ export const ENV_MARKER = '__QUAIL_ENV__';
 const SHELL_TIMEOUT_MS = 5000;
 
 /** Single-quotes a string for a POSIX shell. */
-function shellQuote(s: string): string {
+export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`;
 }
 
