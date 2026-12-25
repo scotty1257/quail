@@ -51,10 +51,13 @@ function switchModel(ctx: CommandContext, model: string): void {
 /**
  * Says which model answers from now on, for /model and /heavy. A provider with no key is the first thing to say, since
  * nothing works until it is connected. Otherwise a hosted model says where the owner's messages now go, which matters
- * most when a click moved a local conversation to a provider; `here` is what to say of one on this machine.
+ * most when a click moved a local conversation to a provider; `here` is what to say of one on this machine. It goes by
+ * the model a profile routes the name to, since that is the one that gets them.
  */
 function sayMoved(host: CommandContext['host'], model: string, { here = '', more = '' }): void {
-  const r = remoteModel(model);
+  const { config } = host.session();
+  const routed = routeModel(config, model);
+  const r = remoteModel(routed);
   if (r && missingKey(r)) {
     host.notice(
       `Model → ${model}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`,
@@ -62,7 +65,9 @@ function sayMoved(host: CommandContext['host'], model: string, { here = '', more
     );
     return;
   }
-  const to = isOllamaCloud(model) ? "Ollama's cloud" : r && !isLocalHost(r.baseUrl) ? 'the provider' : undefined;
+  let to: string | undefined;
+  if (isOllamaCloud(routed)) to = "Ollama's cloud";
+  else if (!isLocalHost(r?.baseUrl ?? config.host)) to = r ? 'the provider' : `Ollama at ${config.host}`;
   host.notice(`Model → ${model}${to ? ` (hosted: your messages go to ${to})` : here}${more}`, 'ok');
 }
 

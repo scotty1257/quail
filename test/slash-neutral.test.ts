@@ -254,9 +254,10 @@ describe('commands without the terminal UI', () => {
 
   describe('/heavy says where the messages go, in the words of /model', () => {
     /** The notice of `line` in a conversation on `model`, with `heavy` as the heavy model and `code` as code mode's. */
-    async function noticeOf(line: string, o: { heavy: string; code?: string; model?: string }) {
+    async function noticeOf(line: string, o: { heavy: string; code?: string; model?: string; ollama?: string }) {
       const config = structuredClone(DEFAULTS);
-      config.host = 'http://127.0.0.1:1';
+      config.host = o.ollama ?? 'http://127.0.0.1:1';
+      config.aliases = { planner: 'openrouter/qwen/qwen3-coder' };
       config.models = { ...config.models, code: o.code ?? 'small', heavy: o.heavy };
       config.providers = {
         ...config.providers,
@@ -283,6 +284,22 @@ describe('commands without the terminal UI', () => {
       const said = `Model → ${heavy} (hosted: your messages go to ${to})`;
       expect(await noticeOf('/heavy on', { heavy })).toEqual([said, 'ok']);
       expect((await noticeOf(`/model ${heavy}`, { heavy }))?.[0]).toContain(said);
+    });
+
+    it('for a name that a profile routes to a hosted model', async () => {
+      const said = 'Model → planner (hosted: your messages go to the provider)';
+      expect(await noticeOf('/heavy on', { heavy: 'planner' })).toEqual([said, 'ok']);
+      expect((await noticeOf('/model planner', { heavy: 'planner' }))?.[0]).toContain(said);
+    });
+
+    it('for an Ollama on another computer', async () => {
+      vi.stubGlobal('fetch', async () => new Response('{}', { status: 500 })); // nothing leaves this Mac
+      const ollama = 'http://studio.test:11434';
+      const said = `Model → big (hosted: your messages go to Ollama at ${ollama})`;
+      expect(await noticeOf('/heavy on', { heavy: 'big', ollama })).toEqual([said, 'ok']);
+      expect((await noticeOf('/model big', { heavy: 'big', ollama }))?.[0]).toContain(said);
+      expect((await noticeOf('/heavy on', { heavy: 'mine/seer', ollama }))?.[0]).not.toContain('hosted');
+      vi.unstubAllGlobals();
     });
 
     it('also when /heavy off goes back to a hosted model', async () => {
