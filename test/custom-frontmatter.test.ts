@@ -241,6 +241,8 @@ describe('disallowedTools that is written another way', () => {
     ['in backticks', '`Write`, `Bash`'],
     ['split by semicolons', 'Write; Bash'],
     ['split by bars', 'Write|Bash'],
+    ['split by slashes', 'Write/Bash'],
+    ['split by commas of another script', 'Write、Bash'],
     ['by quail’s names with dashes', 'write-file, run-command'],
     ['with a star', 'Wri*, *command'],
   ])('takes the tools it names %s', (_how, names) => {

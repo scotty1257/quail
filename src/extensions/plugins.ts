@@ -333,10 +333,10 @@ function bans(word: string, tool: string): boolean {
 /** One entry of a ban without the scopes that end: those are no list, as `Bash(git grep *)` says nothing about Grep. */
 const withoutScopes = (entry: string) => entry.replace(/\([^(),]*\)/g, '');
 
-/** The words of one entry of a ban, however they are separated. */
+/** The words of one entry of a ban, however they are separated: `Write/Bash` and `Write、Bash` are two each. */
 const banWords = (entry: string) =>
   withoutScopes(entry)
-    .split(/[\s,;|()"'`]+/)
+    .split(/[^\w*-]+/)
     .filter(Boolean);
 
 /**
