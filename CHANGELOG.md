@@ -842,6 +842,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/web off` still holds when you reopen a conversation, and stays off in a window when another one goes on with the same conversation. Turning web search off in Settings reaches the conversations that are open.
 - Command and agent files accept ordinary YAML: folded descriptions, tool lists and Windows line endings. A tool list quail can't read never gives an agent more tools, and `/agents` says what is wrong.
 - `/web`, `/copy`, `/doctor`, `/mockup` and several settings now say what they really do.
+- In quail web and the Quail app, a conversation at its end stays there when you delete the last character in the message box, such as the `/` that opened the menu. It used to move up by a line.
 
 ## [0.4.0] - 2026-12-11
 

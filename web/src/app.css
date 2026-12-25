@@ -8630,8 +8630,13 @@ button.row-title:disabled {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   scrollbar-gutter: stable;
-  /* The box grows with its text where the browser can, and scrolls past its maximum. */
+  /*
+   * The box grows with its text where the browser can, and scrolls past its maximum. It is never less than its one
+   * line: as its last character is deleted, Chromium lays it out empty, with no line, before the placeholder comes
+   * back, and a page that short for even one layout pulls the transcript up off its end (follow.ts sees no resize).
+   */
   field-sizing: content;
+  min-height: calc(1lh + var(--spacing-2) * 2);
 }
 
 /*

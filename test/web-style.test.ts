@@ -2183,6 +2183,16 @@ describe('the surfaces and the one column', () => {
       }
     });
 
+    it('keeps its one line as its last character is deleted, so the transcript stays at its end', () => {
+      // Deleting the only character (the "/" that opened the menu) had Chromium lay the field out with no line in it
+      // before its placeholder came back: 20px shorter for that layout, which pulled the transcript up off its end.
+      // The field was its old height again before a ResizeObserver could see the change, so nothing put it back.
+      const field = (property: string) => declaredAtTop('.composer-text', property);
+      expect(field('box-sizing')).toBe('border-box');
+      const [block] = (field('padding') ?? '').split(' ');
+      expect(field('min-height')).toBe(`calc(1lh + ${block} * 2)`);
+    });
+
     it("folds its status row away while a phone's keyboard is up, so a docked approval keeps its buttons in view", () => {
       // At 390×420 the composer with its footer and switches was about 200px, which cut off a docked card's Allow
       // once; at 390×360 none of the dock showed. trackViewport marks the page while the keyboard is up (keyboardFold,
