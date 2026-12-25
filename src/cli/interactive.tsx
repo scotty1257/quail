@@ -147,6 +147,14 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     />,
     inkOptions(fullscreen, keyReports),
   );
+  let toldUnsent = false;
+  /** Says what was not sent: before the way to resume when quail is left, or as a signal ends it. */
+  const tellUnsent = () => {
+    const unsent = toldUnsent ? undefined : unsentNote(followups.waiting(current.unsent));
+    toldUnsent = true;
+    if (unsent) process.stdout.write(`\n${unsent}\n`);
+  };
+  shutdown.onShutdown(tellUnsent);
   shutdown.onUiShutdown(() => {
     ink.unmount();
     shutdown.setTerminalMode('kitty', false);
@@ -160,8 +168,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     fail((e as Error)?.stack ?? String(e));
   }
   current.save();
-  const unsent = unsentNote(followups.waiting(current.unsent));
-  if (unsent) process.stdout.write(`\n${unsent}\n`);
+  tellUnsent();
   if (interactive && current.conversation.view.messages.length)
     process.stdout.write(
       chalk.hex(theme.faint)(

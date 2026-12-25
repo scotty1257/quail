@@ -1,6 +1,16 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -202,6 +212,29 @@ describe('quail -p', () => {
     expect(lstatSync(data).mode & 0o777).toBe(0o700);
     expect(lstatSync(join(data, 'old-notes.json')).mode & 0o777).toBe(0o600);
   }, 60_000);
+});
+
+describe.runIf(process.platform === 'darwin')('quail in a terminal', () => {
+  it('says on SIGTERM that a message was not sent, when a hook had not let it through', async () => {
+    const { home, cwd } = dirs();
+    const at = (name: string) => join(home, name);
+    const hook = `touch '${at('started')}'; exec sleep 30`;
+    writeConfig(home, `${testConfig()}\n[[hooks]]\nevent = "UserPromptSubmit"\ncommand = "${hook}"\n`);
+    // `script` gives it a terminal. The shell's pid is quail's own after the exec.
+    const line = `echo $$ > '${at('pid')}'; exec '${process.execPath}' '${bundle}' -m small 'call Fake Customer'`;
+    const child = spawn('/usr/bin/script', ['-q', '/dev/null', '/bin/sh', '-c', line], {
+      cwd,
+      env: { ...envFor(home), TERM: 'xterm-256color' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let said = '';
+    child.stdout.on('data', (chunk) => (said += chunk));
+    const ended = once(child, 'close');
+    await vi.waitFor(() => expect(existsSync(at('started')), said.slice(-2000)).toBe(true), 20_000);
+    process.kill(Number(readFileSync(at('pid'), 'utf8')), 'SIGTERM');
+    await ended;
+    expect(said.split('not sent: call Fake Customer')).toHaveLength(2);
+  }, 40_000);
 });
 
 describe('quail -p in a project whose settings file has a mistake', () => {
