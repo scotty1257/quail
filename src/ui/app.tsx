@@ -213,6 +213,8 @@ export function App({
     return back;
   };
   const exiting = useRef(false);
+  /** Whether what is ready to send has to wait: behind what runs, or for good when quail is leaving (unsentNote). */
+  const mustWait = () => isBusy() || exiting.current;
   /**
    * Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. Not while
    * quail is leaving, which stops the turn too: what still waits is said on the way out (unsentNote).
@@ -220,7 +222,8 @@ export function App({
   const drainQueue = () => {
     if (!queue.current.length) return;
     setTimeout(() => {
-      if (exiting.current) return;
+      // A slow command that became ready just before this has started a turn: its end starts the next one.
+      if (mustWait()) return;
       const failed = (message: string) => notice(`That failed: ${message}`, 'error');
       drainNext(queue.current, {
         turn: (text, opts) => guarded(() => runTurn(text, opts), failed),
@@ -319,7 +322,8 @@ export function App({
     current: () => sessionRef.current,
     showViewer,
     busy,
-    isBusy,
+    isBusy: mustWait,
+    ready: (typed, work) => queue.current.ready(typed, work),
     commands,
     notice,
     md,
@@ -419,10 +423,13 @@ export function App({
   }
 
   async function submitMessage(v: string, typed?: string) {
-    const ready = await readyMessage(sessionRef.current, { text: v, typed, own: {} }, TERMINAL);
+    const ready = await queue.current.ready(typed ?? v, () =>
+      readyMessage(sessionRef.current, { text: v, typed, own: {} }, TERMINAL),
+    );
     if ('refused' in ready) return notice(ready.refused, 'warn');
     const { text, display, images, ownWords } = ready;
-    if (busy) enqueue({ text, display, typed: typed ?? v, images, ownWords });
+    // Asked now: a turn can start or end while a picture waits for the check that the model can see it.
+    if (mustWait()) enqueue({ text, display, typed: typed ?? v, images, ownWords });
     else void runTurn(text, { display, images, ownWords });
     sayNotAttached(ready);
   }

@@ -4,7 +4,7 @@ import type { ContextBreakdown } from '../../interaction/contextview';
 import type { ViewerShown } from '../../interaction/slash';
 import type { SelectItem } from '../components';
 import type { ConflictPrompt } from '../conflict';
-import type { Followup } from '../followups';
+import type { Followup, FollowupQueue } from '../followups';
 import type { ModelBrowser } from '../modelbrowser';
 import type { Transcript } from '../transcript';
 import type { Phase, TurnOptions } from '../turn';
@@ -38,8 +38,10 @@ export interface SlashContext {
   rest: string[];
   /** Whether quail was busy when the command was typed. */
   busy: boolean;
-  /** Whether quail is busy now: a turn can start or end while a command waits for its shell part or MCP server. */
+  /** Whether a message has to wait now: a turn can start or end, or quail be leaving, while a command is made ready. */
   isBusy: () => boolean;
+  /** Runs what makes a typed line ready to send; quitting meanwhile says the line was not sent (FollowupQueue.ready). */
+  ready: FollowupQueue['ready'];
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
   /** The conversation on screen now; `s` is the one the command was typed in. */

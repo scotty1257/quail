@@ -1,15 +1,18 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as Ready from '../src/agent/ready';
 import { type Config, DEFAULTS } from '../src/config';
+import type * as Commands from '../src/custom/commands';
 import { LET_GO_MS } from '../src/interaction/heldkey';
 import type * as ModelList from '../src/interaction/modellist';
 import { stripContext } from '../src/interaction/strip';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import type * as Capture from '../src/memory/capture';
 import { createSession } from '../src/modes';
 import { commandsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
@@ -33,6 +36,42 @@ vi.mock('../src/interaction/modellist', async (original) => {
     listModelChoices: async (...args: Parameters<typeof real.listModelChoices>) => {
       await list.held;
       return real.listModelChoices(...args);
+    },
+  };
+});
+
+/** What a message with these words waits for before it is ready, as one with a picture waits for the vision check. */
+const check = vi.hoisted(() => ({ words: '', held: Promise.resolve() as Promise<void> }));
+vi.mock('../src/agent/ready', async (original) => {
+  const real = await original<typeof Ready>();
+  return {
+    ...real,
+    readyMessage: async (...args: Parameters<typeof real.readyMessage>) => {
+      if (check.words && args[1].text === check.words) await check.held;
+      return real.readyMessage(...args);
+    },
+  };
+});
+
+/** What a custom command waits for, and what happens as a turn ends, just before the next in the queue starts. */
+const slow = vi.hoisted(() => ({ held: Promise.resolve() as Promise<void>, turnEnds: () => {} }));
+vi.mock('../src/custom/commands', async (original) => {
+  const real = await original<typeof Commands>();
+  return {
+    ...real,
+    expandCommand: async (...args: Parameters<typeof real.expandCommand>) => {
+      await slow.held;
+      return real.expandCommand(...args);
+    },
+  };
+});
+vi.mock('../src/memory/capture', async (original) => {
+  const real = await original<typeof Capture>();
+  return {
+    ...real,
+    scheduleCapture: (...args: Parameters<typeof real.scheduleCapture>) => {
+      slow.turnEnds();
+      return real.scheduleCapture(...args);
     },
   };
 });
@@ -318,6 +357,7 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
         expect(JSON.stringify(fake.requests[0].messages)).toContain('KEY=abc');
         expect(a.now().egress.taint).toBe('ran a command that reads .env (an environment file)');
       } finally {
+        writeFileSync(join(a.session.cwd, 'go'), ''); // or a failed test leaves its shell waiting for ever
         a.stop();
         vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
       }
@@ -345,11 +385,92 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
         const sent = JSON.stringify(fake.requests[1].messages);
         expect(sent).toMatch(/a message meanwhile.*All done\..*Check this: /);
       } finally {
+        writeFileSync(join(a.session.cwd, 'go'), ''); // or a failed test leaves its shell waiting for ever
         a.stop();
         vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
       }
     },
   );
+
+  it.each(['before', 'during'])(
+    'a message still being checked, typed %s a turn, neither runs beside it nor waits for ever',
+    async (typed) => {
+      const a = await app();
+      const picture = held();
+      Object.assign(check, { words: 'look at this', held: picture.until });
+      try {
+        fake.responder = () => ({ content: `${'Working on it. '.repeat(60)}All done.`, delayMs: 50 });
+        if (typed === 'before') await a.type('look at this');
+        await a.type('a message meanwhile');
+        await until(() => fake.requests.length === 1, 'the message to be sent');
+        if (typed === 'during') {
+          await a.type('look at this');
+          await until(() => a.plain().includes('Ask quail to build'), 'the end of its turn');
+        }
+        picture.go();
+        await until(() => fake.requests.length === 2, 'the checked message to be sent');
+        expect(JSON.stringify(fake.requests[1].messages)).toMatch(/a message meanwhile.*All done\..*look at this/);
+      } finally {
+        check.words = '';
+        a.stop();
+      }
+    },
+  );
+
+  it.each(['/retry', '/edit'])('%s does not run beside a turn started while its hook ran', async (line) => {
+    const a = await app();
+    try {
+      fake.responder = () => ({ content: 'Answered.' });
+      await a.type('the question');
+      await until(() => a.plain().includes('Answered.'), 'the first answer');
+      await until(() => a.plain().includes('Ask quail to build'), 'its end');
+      const waits = 'if grep -q "the question"; then touch asked; while [ ! -e go ]; do sleep 0.05; done; fi';
+      a.session.settings.hooks.push({ event: 'UserPromptSubmit', command: waits });
+      fake.responder = () => ({ content: `${'Working on it. '.repeat(60)}All done.`, delayMs: 50 });
+      await a.type(line);
+      if (line === '/edit') {
+        await until(() => a.plain().includes('Editing message 1'), 'the message in the box');
+        await wait(LET_GO_MS); // or it would be the Enter that ran /edit, still held down
+        await a.send('\r');
+      }
+      await until(() => existsSync(join(a.session.cwd, 'asked')), 'the hook');
+      await a.type('a message meanwhile');
+      await until(() => fake.requests.length === 2, 'the message to be sent');
+      writeFileSync(join(a.session.cwd, 'go'), '');
+      await until(() => a.plain().includes('quail is still working'), 'the refusal');
+      await until(() => a.plain().includes('All done.'), 'the answer');
+      expect(fake.requests).toHaveLength(2);
+      expect(userTexts(1)).toEqual(['the question', 'a message meanwhile']);
+    } finally {
+      writeFileSync(join(a.session.cwd, 'go'), ''); // or a failed test leaves its shell waiting for ever
+      a.stop();
+    }
+  });
+
+  it('a slow command ready just as a turn ends does not run beside the message that waited', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
+    mkdirSync(commandsDir(), { recursive: true });
+    writeFileSync(join(commandsDir(), 'slow.md'), 'Check this');
+    const a = await app();
+    const command = held();
+    Object.assign(slow, { held: command.until, turnEnds: command.go });
+    try {
+      // Only the first answer has to last, for the typing; the other two may be short.
+      const words = () => 'Working on it. '.repeat(fake.requests.length === 1 ? 40 : 5);
+      fake.responder = () => ({ content: `${words()}All done.`, delayMs: 50 });
+      await a.type('/slow');
+      await a.type('the first message');
+      await until(() => fake.requests.length === 1, 'the first message to be sent');
+      await a.type('the one that waits');
+      await until(() => fake.requests.length === 3, 'all three to be sent');
+      const sent = JSON.stringify(fake.requests[2].messages);
+      expect(sent).toMatch(/the first message.*All done\..*Check this.*All done\..*the one that waits/);
+    } finally {
+      Object.assign(slow, { held: Promise.resolve(), turnEnds: () => {} });
+      a.stop();
+      vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
+    }
+  });
 
   it('sends nothing to the model a project’s command names until the project is trusted, and says so', async () => {
     const a = await app();

@@ -34,6 +34,8 @@ const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;
 /** A FIFO of follow-ups with the views the prompt needs. */
 export class FollowupQueue {
   private items: Followup[] = [];
+  /** What was typed and is still made ready (see `ready`), oldest first. */
+  private readying: { typed: string }[] = [];
 
   get length(): number {
     return this.items.length;
@@ -54,9 +56,23 @@ export class FollowupQueue {
     return f && asTyped(f);
   }
 
-  /** The follow-ups still waiting as they were typed, oldest first. */
+  /**
+   * What `work` makes of a typed line: a command's text once its shell part has run, a message once its pictures are
+   * checked. Until then the line counts as waiting, so quitting meanwhile says it was not sent.
+   */
+  async ready<T>(typed: string, work: () => Promise<T>): Promise<T> {
+    const line = { typed };
+    this.readying.push(line);
+    try {
+      return await work();
+    } finally {
+      this.readying = this.readying.filter((other) => other !== line);
+    }
+  }
+
+  /** What was not sent, as it was typed: what is still made ready, then the follow-ups, each oldest first. */
   waiting(): string[] {
-    return this.items.map(asTyped);
+    return [...this.readying.map((line) => line.typed), ...this.items.map(asTyped)];
   }
 
   /** One line per waiting follow-up, oldest first. */

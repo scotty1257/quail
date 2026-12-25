@@ -392,6 +392,7 @@ describe('typing an MCP prompt command', () => {
       s: s as unknown as Session,
       busy: false,
       isBusy: () => false,
+      ready: (_typed: string, work: () => unknown) => work(),
       commands: [],
       notice: vi.fn(),
       md: vi.fn(),

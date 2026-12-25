@@ -249,10 +249,11 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const rest = arg ? arg.split(/\s+/) : [];
   const { s, busy, notice } = host;
 
+  const command = findCommand(cmd);
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
-  if (customCmd && !findCommand(cmd)) {
-    const { text, pins, notice: leftOut, read } = await expandCommand(customCmd, args, s.cwd);
+  if (customCmd && !command) {
+    const { text, pins, notice: leftOut, read } = await host.ready(line, () => expandCommand(customCmd, args, s.cwd));
     // On the conversation the text goes to: /resume may have put another here while the shell part ran.
     if (read) host.current().egress.note(read);
     if (leftOut) notice(leftOut, 'warn');
@@ -266,7 +267,8 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     sendOrQueue(run, host);
     return;
   }
-  const prompt = await expandPromptCommand(line, mcpPromptCommands());
+  // A prompt's name has a colon in it, so no built-in has one.
+  const prompt = command ? undefined : await host.ready(line, () => expandPromptCommand(line, mcpPromptCommands()));
   if (prompt) {
     if ('error' in prompt) {
       notice(prompt.error, 'warn');
@@ -277,7 +279,6 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     return;
   }
 
-  const command = findCommand(cmd);
   if (busy && command?.waitsForIdle) {
     const how = canStop(host.phase) ? ' — press esc to interrupt first' : '';
     notice(`${cmd} has to wait until quail is done${how}`, 'warn');
