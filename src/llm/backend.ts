@@ -15,6 +15,7 @@ export interface Sampling {
   topK?: number;
   minP?: number;
   presencePenalty?: number;
+  repeatPenalty?: number;
 }
 
 export interface Capabilities {
@@ -57,7 +58,10 @@ export interface ChatRequest {
   numCtx?: number;
   keepAlive?: string;
   temperature?: number;
-  /** Sampler settings beyond the temperature, for a model with recommended ones. Omitted: the server's defaults. */
+  /**
+   * Sampler settings beyond the temperature, for a model with recommended ones or the owner's own (/tune). Omitted: the
+   * server's defaults.
+   */
   sampling?: Sampling;
   /** Sampling seed (Ollama options.seed, OpenAI `seed`). Only sent when set, so normal requests are unchanged. */
   seed?: number;

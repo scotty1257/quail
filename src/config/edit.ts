@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
 import type { ThinkLevel } from '../llm/thinklevels';
 import { writePrivateFile } from '../privatefs';
@@ -39,6 +40,37 @@ export function setTomlString(text: string, table: string, key: string, value: s
  */
 export function setTomlValue(text: string, table: string | undefined, key: string, value: TomlScalar): string {
   return writeScalar(text, table, key, value, true);
+}
+
+/**
+ * Take `[table] key` out: its whole line, the comment after the value included. Every other line stays as written, and
+ * a table left empty keeps its header. A text without the key comes back as it is. Throws like setTomlValue, on a text
+ * that can't be read and on a key written in a way that can't be taken out by its line (an inline table, a dotted key).
+ */
+export function removeTomlKey(text: string, table: string, key: string): string {
+  const unreadable = whyUnreadable(text);
+  if (unreadable) throw new Error(unreadable);
+  const wanted = parse(text) as Record<string, unknown>;
+  const scope = tableAt(wanted, table);
+  if (!scope || !Object.hasOwn(scope, key)) return text;
+  delete scope[key];
+  const lines = text.split('\n');
+  const region = tableRegion(lines, table);
+  const at = region ? findLine(lines, region, (l) => assignment(key).test(l)) : -1;
+  if (at >= 0) lines.splice(at, 1);
+  const out = lines.join('\n');
+  if (!saysTheSame(out, wanted))
+    throw new Error(`Couldn't update config.toml safely; take out [${table}] ${key} by hand.`);
+  return out;
+}
+
+/** Whether `text` parses to exactly `wanted`. */
+function saysTheSame(text: string, wanted: Record<string, unknown>): boolean {
+  try {
+    return isDeepStrictEqual(parse(text), wanted);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -99,6 +131,15 @@ export function tomlKey(key: string): string {
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * Matches the start of a live `key = …` line, up to the value. A bare key may also be in double quotes (`"code" = …`);
+ * both are the same key in TOML.
+ */
+function assignment(key: string): RegExp {
+  const bare = tomlKey(key) === key ? `${escapeRegex(key)}|` : '';
+  return new RegExp(`^\\s*(?:${bare}${escapeRegex(JSON.stringify(key))})\\s*=\\s*`);
+}
+
 /** The table header name on a `[name]` line, or undefined for any other line (including `[[array]]`). */
 export function headerName(line: string): string | undefined {
   return /^\s*\[\s*([^\]\s]+)\s*\]\s*(#.*)?$/.exec(line)?.[1];
@@ -136,11 +177,8 @@ function editRegion(
   options: { top: boolean; uncommentTemplate: boolean },
 ): string | undefined {
   const written = tomlKey(key);
-  const escaped = escapeRegex(key);
-  const quoted = escapeRegex(JSON.stringify(key));
-  // A bare key may also be in double quotes (`"code" = …`); both are the same key in TOML.
-  const live = new RegExp(`^\\s*(?:${written === key ? `${escaped}|` : ''}${quoted})\\s*=\\s*`);
-  const commented = new RegExp(`^\\s*#\\s*${written === key ? escaped : quoted}\\s*=\\s*`);
+  const live = assignment(key);
+  const commented = new RegExp(`^\\s*#\\s*${escapeRegex(written)}\\s*=\\s*`);
   const liveAt = findLine(lines, region, (l) => live.test(l));
   if (liveAt >= 0) return replaceValue(lines, liveAt, live, value);
   const commentedAt = options.uncommentTemplate ? findLine(lines, region, (l) => commented.test(l)) : -1;
@@ -226,16 +264,20 @@ function valueEnd(s: string): number {
 /** True when `text` parses and `key` (in `table`, a dotted path such as `thinking.models`, or at the top level) holds exactly `value`. */
 function readsBack(text: string, table: string | undefined, key: string, value: TomlScalar): boolean {
   try {
-    const parsed = parse(text) as Record<string, unknown>;
-    let scope: unknown = parsed;
-    for (const part of table === undefined ? [] : table.split('.')) {
-      if (typeof scope !== 'object' || scope === null) return false;
-      scope = (scope as Record<string, unknown>)[part];
-    }
-    return typeof scope === 'object' && scope !== null && (scope as Record<string, unknown>)[key] === value;
+    return tableAt(parse(text) as Record<string, unknown>, table)?.[key] === value;
   } catch {
     return false;
   }
+}
+
+/** The table at a dotted path in parsed TOML (the top level when undefined); undefined when nothing, or no table, is there. */
+function tableAt(parsed: Record<string, unknown>, table: string | undefined): Record<string, unknown> | undefined {
+  let scope: unknown = parsed;
+  for (const part of table === undefined ? [] : table.split('.')) {
+    if (typeof scope !== 'object' || scope === null) return undefined;
+    scope = (scope as Record<string, unknown>)[part];
+  }
+  return typeof scope === 'object' && scope !== null ? (scope as Record<string, unknown>) : undefined;
 }
 
 /**
@@ -254,6 +296,17 @@ export function saveModelChoice(path: string, role: string, model: string) {
 export function saveConfigValue(path: string, table: string | undefined, key: string, value: TomlScalar) {
   const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
   writePrivateFile(path, setTomlValue(text, table, key, value));
+}
+
+/**
+ * Take `[table] key` out of config.toml (removeTomlKey), with the same privacy and atomicity as saveConfigValue. A file
+ * that isn't there or hasn't got the key is left alone.
+ */
+export function removeConfigValue(path: string, table: string, key: string): void {
+  if (!existsSync(path)) return;
+  const text = readFileSync(path, 'utf8');
+  const without = removeTomlKey(text, table, key);
+  if (without !== text) writePrivateFile(path, without);
 }
 
 /**

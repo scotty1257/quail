@@ -63,8 +63,8 @@ import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
-import { localSampling } from '../models/local';
 import { noteServerSeen } from '../models/seen';
+import { requestSampling } from '../models/tune';
 import { canSandbox } from '../sandbox';
 import {
   fileGone,
@@ -2295,11 +2295,9 @@ export class Session {
           toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
         });
     state.noThinkOnce = false;
-    // A model with recommended sampling (Qwen4) gets it in place of the mode's temperature. Sampling is not part of
-    // the prompt, so the cached prefix is unaffected when thinking, and so the sampling, changes between steps.
-    const { temperature, ...sampling } = localSampling(this.config, this.model, !!stepThink) ?? {
-      temperature: this.config.temperature[this.mode],
-    };
+    // The owner's values for the model (/tune), a model's recommended ones (Qwen4), or the mode's temperature. Sampling
+    // is not part of the prompt, so the cached prefix is unaffected when it changes between steps.
+    const { temperature, ...sampling } = requestSampling(this.config, this.model, this.mode, !!stepThink);
     // Only before a new conversation's first request: with one server slot, a restore replaces what the slot holds,
     // and a resumed conversation may still be warm there, its whole history and not just the prefix.
     if (this.slotCache === undefined) {

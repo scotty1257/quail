@@ -9,7 +9,15 @@ import { localBaseUrl } from '../llm/providers';
 import { configPath, dataDir, slotsDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { untilStopped } from '../util/within';
-import { mtpModelIds, NO_FLASH_ATTN_CTX, noFlashAttnModelIds, qwen4ModelIds } from './local';
+import {
+  mtpModelIds,
+  NO_FLASH_ATTN_CTX,
+  noFlashAttnModelIds,
+  qwen4ModelIds,
+  tunedBatchSize,
+  tunedCtxSize,
+  tunedInFolder,
+} from './local';
 import { QWEN4_PRESET_LINES } from './sampling';
 import { localAddress, noteServerSeen } from './seen';
 
@@ -46,14 +54,17 @@ export interface ModelListEntry {
 
 /**
  * What answers `/v1/models` on `port`: a router's entries, the one model of a server started with `-m` (its id, which
- * is the file path unless it was given an alias), or undefined when nothing answers as llama-server does.
+ * is the file path unless it was given an alias), or undefined when nothing answers as llama-server does. With `reload`
+ * a router first reads its folder and its `--models-preset` file again, and unloads a model whose section changed.
  */
 export async function readModelList(
   port: number,
   timeoutMs = 2000,
+  o: { reload?: boolean } = {},
 ): Promise<{ router: ModelListEntry[] } | { single: string } | undefined> {
+  const url = `http://127.0.0.1:${port}/v1/models${o.reload ? '?reload=1' : ''}`;
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return undefined;
     const data = ((await res.json()) as { data?: unknown }).data;
     if (!Array.isArray(data)) return undefined;
@@ -175,7 +186,8 @@ export function llamaServerArgv(local: LocalServer, preset?: string): string[] {
  */
 const INI_UNSAFE = /[[\]=;#\r\n]/;
 
-const iniSafe = (id: string) => Boolean(id) && id === id.trim() && !INI_UNSAFE.test(id);
+/** Whether the preset INI can hold a section for the model `id`. */
+export const iniSafe = (id: string) => Boolean(id) && id === id.trim() && !INI_UNSAFE.test(id);
 
 /**
  * The context window quail's llama-server gives every model, through the preset's `[*]` section rather than `-c` in
@@ -199,6 +211,9 @@ export interface ModelsPreset {
   noFlashAttnIds: string[];
   /** Qwen4 models, which get QWEN4_PRESET_LINES: on-demand embeddings and the recommended sampling defaults. */
   qwen4Ids: string[];
+  /** The windows and prompt batches the owner set for single models (/tune), in place of any of the above. */
+  ctxSizes?: [id: string, value: number][];
+  batchSizes?: [id: string, value: number][];
 }
 
 /**
@@ -218,10 +233,13 @@ export function modelsPresetIni({
   mtpIds,
   noFlashAttnIds,
   qwen4Ids,
+  ctxSizes = [],
+  batchSizes = [],
 }: ModelsPreset): string | undefined {
-  const keys = new Map<string, string[]>();
+  // Each model's lines by key, so a value the owner set takes the place of quail's own for the same key.
+  const keys = new Map<string, Map<string, string>>();
   const add = (id: string, line: string) => {
-    if (iniSafe(id)) keys.set(id, [...(keys.get(id) ?? []), line]);
+    if (iniSafe(id)) keys.set(id, (keys.get(id) ?? new Map<string, string>()).set(line.split(' = ', 1)[0], line));
   };
   for (const id of mtpIds) add(id, 'spec-type = draft-mtp');
   if (flashAttn)
@@ -230,7 +248,9 @@ export function modelsPresetIni({
       if (ctxSize) add(id, `ctx-size = ${Math.min(ctxSize, NO_FLASH_ATTN_CTX)}`);
     }
   for (const id of qwen4Ids) for (const line of QWEN4_PRESET_LINES) add(id, line);
-  const sections = [...keys].map(([id, lines]) => `[${id}]\n${lines.join('\n')}\n`);
+  for (const [id, value] of ctxSizes) add(id, `ctx-size = ${value}`);
+  for (const [id, value] of batchSizes) add(id, `ubatch-size = ${value}`);
+  const sections = [...keys].map(([id, lines]) => `[${id}]\n${[...lines.values()].join('\n')}\n`);
   const all = [...(flashAttn ? ['flash-attn = on'] : []), ...(ctxSize ? [`ctx-size = ${ctxSize}`] : [])];
   if (all.length) sections.unshift(`[*]\n${all.join('\n')}\n`);
   return sections.length ? sections.join('\n') : undefined;
@@ -245,12 +265,15 @@ export const choosesFlashAttn = (args: string[]) => args.some((a) => /^(-fa|--fl
 /** Whether `[local] args` set the context window themselves (`-c x`, `--ctx-size x`, or either with `=x`). */
 export const choosesCtxSize = (args: string[]) => args.some((a) => /^(-c|--ctx-size)(=|$)/.test(a));
 
+/** Whether `[local] args` set the physical batch themselves (`-ub x`, `--ubatch-size x`, or either with `=x`). */
+export const choosesBatchSize = (args: string[]) => args.some((a) => /^(-ub|--ubatch-size)(=|$)/.test(a));
+
 /**
  * Write the models preset for the folder into the data folder and return its path; undefined when there is nothing to
- * write. Where `[local] args` choose `--spec-type`, flash attention or the context window themselves, their choice
- * wins over quail's.
+ * write. Where `[local] args` choose `--spec-type`, flash attention, the context window or the physical batch
+ * themselves, their choice wins over quail's and over the ones /tune saved.
  */
-function writeModelsPreset(local: LocalServer): string | undefined {
+export function writeModelsPreset(local: LocalServer): string | undefined {
   const dir = modelsFolderPath(local);
   const flashAttn = !choosesFlashAttn(local.args);
   const ini = modelsPresetIni({
@@ -259,9 +282,15 @@ function writeModelsPreset(local: LocalServer): string | undefined {
     mtpIds: choosesSpecType(local.args) ? [] : mtpModelIds(dir),
     noFlashAttnIds: flashAttn ? noFlashAttnModelIds(dir) : [],
     qwen4Ids: qwen4ModelIds(dir),
+    ctxSizes: choosesCtxSize(local.args) ? [] : tunedInFolder(local, tunedCtxSize),
+    batchSizes: choosesBatchSize(local.args) ? [] : tunedInFolder(local, tunedBatchSize),
   });
-  if (!ini) return undefined;
   const path = join(dataDir(), 'llama-models.ini');
+  if (!ini) {
+    // A running server was started with the file and reads it again (reloadTuned): it must not find the old values.
+    if (existsSync(path)) writePrivateFile(path, '');
+    return undefined;
+  }
   writePrivateFile(path, ini);
   return path;
 }

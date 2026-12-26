@@ -1,11 +1,13 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config, LocalServer } from '../config';
+import { fits, type Limits, limitsOf } from '../config/ranges';
 import { loadFailureMessage } from '../llm/llamalog';
-import { ggufArchitecture, hasMtpLayers } from './gguf';
+import { ggufArchitecture, ggufContextLength, hasMtpLayers } from './gguf';
 import {
   choosesCtxSize,
   choosesFlashAttn,
+  iniSafe,
   LlamaStartError,
   llamaLogPath,
   type ModelListEntry,
@@ -169,22 +171,26 @@ export const NO_FLASH_ATTN_ARCHS: ReadonlySet<string> = new Set(['inkling2_loop'
  */
 export const NO_FLASH_ATTN_CTX = 65536;
 
-/** Architecture per GGUF path and modification time, so numCtx can ask several times a step without rereading. */
-const archMemo = new Map<string, string | undefined>();
-
-function cachedArchitecture(path: string): string | undefined {
-  let key: string;
-  try {
-    key = `${path}\0${statSync(path).mtimeMs}`;
-  } catch {
-    return undefined;
-  }
-  if (!archMemo.has(key)) archMemo.set(key, ggufArchitecture(path));
-  return archMemo.get(key);
+/** `read` per GGUF path and modification time, so numCtx can ask several times a step without rereading. */
+function remembered<T>(read: (path: string) => T): (path: string) => T | undefined {
+  const memo = new Map<string, T>();
+  return (path) => {
+    let key: string;
+    try {
+      key = `${path}\0${statSync(path).mtimeMs}`;
+    } catch {
+      return undefined;
+    }
+    if (!memo.has(key)) memo.set(key, read(path));
+    return memo.get(key);
+  };
 }
 
+const cachedArchitecture = remembered(ggufArchitecture);
+const cachedContextLength = remembered(ggufContextLength);
+
 /** The GGUF `local/<id>` names in `dir`: the first model file in the folder `<id>`, or `<id>.gguf` at the top. */
-function modelPathFor(dir: string, id: string): string | undefined {
+export function modelPathFor(dir: string, id: string): string | undefined {
   if (!id || id.includes('/') || id.startsWith('.')) return undefined;
   const folder = join(dir, id);
   try {
@@ -208,6 +214,66 @@ export function localContextWindow(config: Config, model: string): number | unde
   if (!local || choosesCtxSize(local.args) || choosesFlashAttn(local.args)) return undefined;
   const path = modelPathFor(modelsFolderPath(local), model.slice('local/'.length));
   return path && NO_FLASH_ATTN_ARCHS.has(cachedArchitecture(path) ?? '') ? NO_FLASH_ATTN_CTX : undefined;
+}
+
+/** How many tokens of context the model `id` was trained for; undefined when it isn't there or doesn't say. */
+function trainedLength(local: LocalServer, id: string): number | undefined {
+  const path = modelPathFor(modelsFolderPath(local), id);
+  return path ? cachedContextLength(path) : undefined;
+}
+
+/** The windows /tune takes for a model: up to what it was trained for, where its GGUF says. */
+export function ctxSizeLimits(local: LocalServer, id: string): Limits {
+  const limits = limitsOf('local.ctxSize');
+  return { ...limits, max: trainedLength(local, id) ?? limits.max };
+}
+
+/**
+ * The owner's value for a model in one of `[local]`'s tables, when it may go into the preset INI: a number inside the
+ * limits, for an id the file can hold. Checked here too, and not only as config.toml is read, since the INI starts a
+ * process.
+ */
+function ownLoadValue(local: LocalServer, id: string, key: 'ctxSize' | 'batchSize'): number | undefined {
+  const value = iniSafe(id) && Object.hasOwn(local[key], id) ? local[key][id] : undefined;
+  return fits(value, limitsOf(`local.${key}`)) ? value : undefined;
+}
+
+/**
+ * The context window the owner set for a model (`[local.ctxSize]`), cut to what it was trained for. Undefined when
+ * nothing usable is set, and for a model trained for less than quail works in.
+ */
+export function tunedCtxSize(local: LocalServer, id: string): number | undefined {
+  const value = ownLoadValue(local, id, 'ctxSize');
+  if (value === undefined) return undefined;
+  const { min, max } = ctxSizeLimits(local, id);
+  return max < min ? undefined : Math.min(value, max);
+}
+
+/** The prompt batch the owner set for a model (`[local.batchSize]`); undefined when nothing usable is set. */
+export const tunedBatchSize = (local: LocalServer, id: string): number | undefined =>
+  ownLoadValue(local, id, 'batchSize');
+
+/**
+ * The window the owner set for `model` on quail's own llama-server, which it runs with. Undefined for every other
+ * model, and when `[local] args` choose the window.
+ */
+export function tunedContextWindow(config: Config, model: string): number | undefined {
+  const local = managedLocal(config, model);
+  return local && !choosesCtxSize(local.args) ? tunedCtxSize(local, model.slice('local/'.length)) : undefined;
+}
+
+/**
+ * What `tuned` says for each model in the folder that has a value set. Only for those: a section of the preset that
+ * names no model in the folder would be one more model on the router's list.
+ */
+export function tunedInFolder(
+  local: LocalServer,
+  tuned: (local: LocalServer, id: string) => number | undefined,
+): [id: string, value: number][] {
+  return scanModelsDir(modelsFolderPath(local)).flatMap(({ id }) => {
+    const value = tuned(local, id);
+    return value === undefined ? [] : [[id, value]];
+  });
 }
 
 /**
@@ -387,7 +453,7 @@ export async function loadLocalModel(local: LocalServer, id: string, o: LoadOpti
  * both worth asking again; 'running' for "model is already running" (another quail asked first: the wait sees it
  * through); 'refused' with the router's message for anything else.
  */
-async function askToLoad(
+export async function askToLoad(
   port: number,
   id: string,
   signal?: AbortSignal,

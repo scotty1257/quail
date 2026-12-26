@@ -5,7 +5,7 @@ import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, se
 import { remoteContextLength } from '../llm/remotecontext';
 import type { ThinkLevel } from '../llm/thinklevels';
 import type { McpServerConfig } from '../mcp/transport';
-import { localContextWindow } from '../models/local';
+import { localContextWindow, tunedContextWindow } from '../models/local';
 import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
@@ -29,6 +29,9 @@ export const isMode = (m: unknown): m is Mode => MODES.includes(m as Mode);
  * protects code mode's folder asks this, so work mode can never be treated more loosely than code.
  */
 export const isProjectMode = (m: unknown): m is 'code' | 'work' => m === 'code' || m === 'work';
+
+/** The sampler settings /tune sets for a model. */
+export type SamplingKey = 'temperature' | 'topP' | 'topK' | 'minP' | 'presencePenalty' | 'repeatPenalty';
 
 export interface Config {
   host: string;
@@ -60,6 +63,11 @@ export interface Config {
   /** keep_alive per model; `default` applies to everything else. */
   keepAlive: Record<string, string>;
   temperature: Record<Mode, number>;
+  /**
+   * The sampling the owner set for a model with /tune, a table per value keyed by the full model id as `Session.model`
+   * holds it. It wins over `temperature` and over a model's recommended sampling, in every mode (src/models/tune.ts).
+   */
+  tune: Record<SamplingKey, Record<string, number>>;
   /** Start code and work mode with auto-approve on. Toggle any time with shift+tab or /auto. */
   autoApprove: boolean;
   /** Network tools (web_search, fetch_url) run without asking. */
@@ -239,6 +247,10 @@ export interface LocalServer {
    * first request, so a new session skips re-reading the system prompt and tools (src/llm/slotcache.ts).
    */
   slotCache: boolean;
+  /** The context window (`--ctx-size`) /tune set for a model, keyed by its id in the folder; else quail's usual one. */
+  ctxSize: Record<string, number>;
+  /** The same for how many prompt tokens it reads at a time (`--ubatch-size`). */
+  batchSize: Record<string, number>;
 }
 
 export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop';
@@ -313,6 +325,7 @@ export const DEFAULTS: Config = {
   keepAlive: { default: '30m' },
   // work sits between code (exact edits) and chat (prose): low enough to copy old_string exactly.
   temperature: { ask: 0.6, chat: 0.7, code: 0.2, work: 0.3 },
+  tune: { temperature: {}, topP: {}, topK: {}, minP: {}, presencePenalty: {}, repeatPenalty: {} },
   autoApprove: false,
   autoApproveNetwork: true,
   maxSteps: 30,
@@ -333,6 +346,8 @@ export const DEFAULTS: Config = {
     args: ['-np', '1', '--jinja', '-ngl', '99'],
     start: true,
     slotCache: true,
+    ctxSize: {},
+    batchSize: {},
   },
   warmup: true,
   telemetry: true,
@@ -632,11 +647,13 @@ export const requestCtx = (c: Config, model: string): number | undefined =>
 /** The model a request should really go to (an active profile routes its base model to the pinned build). */
 export const routeModel = (c: Config, model: string) => c.aliases?.[model] ?? model;
 /**
- * The model's context window: its own `[context]` entry, else the window a hosted model's provider reported
- * (src/llm/remotecontext.ts), else the smaller window quail's llama-server gives a model that runs without flash
- * attention (src/models/local.ts), else `[context].default`. Local models never get a provider's number.
+ * The model's context window: the one /tune set, which quail's llama-server runs it with, else its own `[context]`
+ * entry, else the window a hosted model's provider reported (src/llm/remotecontext.ts), else the smaller window
+ * quail's llama-server gives a model that runs without flash attention (src/models/local.ts), else
+ * `[context].default`. Local models never get a provider's number.
  */
 export const numCtx = (c: Config, model: string) =>
+  tunedContextWindow(c, model) ??
   c.context[model] ??
   remoteContextLength(model) ??
   localContextWindow(c, model) ??
@@ -687,6 +704,12 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # start = true                # start llama-server in the background when it isn't running (brew install llama.cpp)
 # slotCache = true            # save each mode's prompt cache to disk so a new session skips re-reading it (keeps 4 files)
 
+[local.ctxSize]               # a model's context window, by its name in the folder (/tune saves here; 8192 or more)
+# "ornith-35b-gguf" = 65536
+
+[local.batchSize]             # prompt tokens a model reads at a time: more is faster and takes more memory (64 to 2048)
+# "ornith-35b-gguf" = 1024
+
 [think]
 # ask = false
 # chat = false
@@ -706,6 +729,25 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [thinking.models]          # how much each model thinks: "off", "low", "medium" or "high" (/think saves here)
 # "local/ornith-35b-gguf" = "high"
 # "openrouter/anthropic/claude-sonnet-5.5" = "medium"
+
+[tune.temperature]         # a local model's own sampling, in every mode (/tune saves here)
+# "local/ornith-35b-gguf" = 0.6
+# "gemma:4b" = 1
+
+[tune.topP]                # 0 to 1; 1 turns it off
+# "local/ornith-35b-gguf" = 0.95
+
+[tune.topK]                # 0 to 1000; 0 turns it off
+# "local/ornith-35b-gguf" = 20
+
+[tune.minP]                # 0 to 1; 0 turns it off
+# "local/ornith-35b-gguf" = 0.05
+
+[tune.presencePenalty]     # -2 to 2; 0 turns it off
+# "local/ornith-35b-gguf" = 0.5
+
+[tune.repeatPenalty]       # 0.5 to 2; 1 turns it off
+# "local/ornith-35b-gguf" = 1.05
 
 [watchdog]
 # requestSec = 300         # cancel a request that streams nothing for this long, retry once without thinking (0 = off)

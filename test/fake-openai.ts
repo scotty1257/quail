@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -23,9 +23,24 @@ export class FakeOpenAI {
    * /models/load loads one (unloading the rest, as `--models-max 1` does), /tokenize and /apply-template need a
    * `model` field and /props a `?model=` query, and chat refuses a model that isn't listed. `vision` gives an entry
    * `architecture.input_modalities` with "image" (the router lists it for a model whose folder has an mmproj) and its
-   * /props `modalities.vision`.
+   * /props `modalities.vision`. `flags` are more arguments its server runs with (`--ctx-size 65536`).
    */
-  routerModels?: { id: string; status: string; path?: string; failed?: boolean; vision?: boolean }[];
+  routerModels?: {
+    id: string;
+    status: string;
+    path?: string;
+    failed?: boolean;
+    vision?: boolean;
+    flags?: string[];
+  }[];
+  /**
+   * Router: the `--models-preset` file it was started with. GET /v1/models?reload=1 reads it again: each model's
+   * `flags` become those of `[*]` and its own section, and a loaded model whose flags changed is unloaded, as
+   * llama.cpp 1.2.0 does. Unset, as for a server quail didn't start, a reload changes nothing.
+   */
+  presetFile?: string;
+  /** Router: how many model lists asked for that. */
+  reloads = 0;
   /** Router: the ids /props was asked about (`?model=`); on the real router each loads that model. */
   propsAsked: string[] = [];
   /** Not a router: what /props says in `modalities.vision` (left out when unset, as an older build does). */
@@ -289,6 +304,7 @@ export class FakeOpenAI {
     const models = this.routerModels!;
     const error = (status: number, message: string) => json(status, { error: { code: status, message } });
     if (url.pathname === '/v1/models' || url.pathname === '/models') {
+      if (url.searchParams.get('reload') === '1') this.readPresetAgain();
       const answered = json(200, {
         object: 'list',
         data: models.map((m) => ({
@@ -303,6 +319,7 @@ export class FakeOpenAI {
               '0',
               ...(this.slotSavePath ? ['--slot-save-path', this.slotSavePath] : []),
               ...(m.path ? ['--model', m.path] : []),
+              ...(m.flags ?? []),
             ],
           },
           architecture: { input_modalities: m.vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
@@ -358,6 +375,25 @@ export class FakeOpenAI {
     return undefined;
   }
 
+  /** The router reading its preset file again (`presetFile`). */
+  private readPresetAgain() {
+    this.reloads++;
+    if (!this.presetFile) return;
+    const sections = new Map<string, [string, string][]>();
+    let at = '';
+    for (const line of readFileSync(this.presetFile, 'utf8').split('\n')) {
+      const header = /^\[(.*)\]$/.exec(line)?.[1];
+      if (header !== undefined) sections.set((at = header), []);
+      const pair = /^([^=]+?) = (.*)$/.exec(line);
+      if (pair) sections.get(at)?.push([`--${pair[1]}`, pair[2]]);
+    }
+    for (const m of this.routerModels ?? []) {
+      const flags = [...new Map([...(sections.get('*') ?? []), ...(sections.get(m.id) ?? [])])].flat();
+      if (m.status === 'loaded' && flags.join(' ') !== (m.flags ?? []).join(' ')) m.status = 'unloaded';
+      m.flags = flags;
+    }
+  }
+
   /** A slot action through the router: it needs the model named in the body, as llama.cpp 1.2.0's does. */
   private slotAnswer(
     slot: string,
@@ -401,6 +437,8 @@ export class FakeOpenAI {
     this.lastPrompt = '';
     this.loads = [];
     this.propsAsked = [];
+    this.presetFile = undefined;
+    this.reloads = 0;
   }
 
   close() {

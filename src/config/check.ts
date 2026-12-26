@@ -1,6 +1,6 @@
 import { CARAMEL_TONES, CARAMEL_VOICES, DEFAULT_CARAMEL_VOICE } from '../voice/tts';
 import { exportAdvice, isPastedKey, isPastedVariable } from './envvars';
-import { RANGES } from './ranges';
+import { fits, limitsOf, RANGES, wantedNumber } from './ranges';
 
 /**
  * Config validation: unknown keys (with a "did you mean"), wrong types and bad enum values. Problems are
@@ -10,6 +10,14 @@ import { RANGES } from './ranges';
 /** Sections whose keys are free-form (model names, providers, languages), with the type each value must have. */
 const MAPS: Record<string, 'number' | 'string' | 'object' | 'any'> = {
   context: 'number',
+  'local.ctxSize': 'number',
+  'local.batchSize': 'number',
+  'tune.temperature': 'number',
+  'tune.topP': 'number',
+  'tune.topK': 'number',
+  'tune.minP': 'number',
+  'tune.presencePenalty': 'number',
+  'tune.repeatPenalty': 'number',
   'thinking.models': 'string',
   keepAlive: 'string',
   'reasoning.replay': 'string',
@@ -45,16 +53,6 @@ const ENUMS: Record<string, string[]> = {
 const DROP_BAD_ENUM: Record<string, string> = {
   'thinking.models': 'is not a thinking level (off, low, medium or high); ignored, so that model starts from [think]',
 };
-
-/** The numbers of RANGES that count something, so 2.5 steps is as wrong as -2. */
-const WHOLE_NUMBERS = new Set([
-  'compaction.cooldownSteps',
-  'local.port',
-  'voice.bestOf',
-  'escalateAfter',
-  'telemetryDays',
-  'checkpointDays',
-]);
 
 /**
  * How long something is kept, in days. A bad number becomes the nearest one allowed and not the default: housekeeping
@@ -211,9 +209,16 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
         const allowed = ENUMS[`${path}.*`];
         const wrongType = mapType !== 'any' && kind(x) !== mapType;
         // Where any text fits, only the name can tell a pasted key from an entry.
-        const fits = !wrongType && (!allowed || allowed.includes(x as string));
-        if (fits ? !allowed && isPastedKey(k, x) : isPastedVariable(k, x)) {
+        const usable = !wrongType && (!allowed || allowed.includes(x as string));
+        if (usable ? !allowed && isPastedKey(k, x) : isPastedVariable(k, x)) {
           dropVariable(v, k, p);
+          continue;
+        }
+        if (Object.hasOwn(RANGES, path)) {
+          if (fits(x, limitsOf(path))) continue;
+          const wanted = wantedNumber(limitsOf(path));
+          issues.push({ path: p, message: `should be ${wanted}; ignored, so that model keeps its usual value` });
+          delete v[k];
           continue;
         }
         if (dropped && (wrongType || (allowed && !allowed.includes(x as string)))) {
@@ -253,11 +258,8 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       delete obj[key];
       return;
     }
-    const range = RANGES[path];
-    if (!range) return;
-    const whole = WHOLE_NUMBERS.has(path);
-    if ((v as number) >= range[0] && (v as number) <= range[1] && (!whole || Number.isInteger(v))) return;
-    const wanted = `a ${whole ? 'whole ' : ''}number from ${range[0]} to ${range[1]}`;
+    if (!Object.hasOwn(RANGES, path) || fits(v, limitsOf(path))) return;
+    const wanted = wantedNumber(limitsOf(path));
     if (DAYS_KEPT.has(path)) {
       const days = nearestDays(path, v as number);
       issues.push({ path, message: `should be ${wanted}; using ${days || '0, which keeps everything'}` });

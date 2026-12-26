@@ -44,6 +44,7 @@ describe('the default models', () => {
       .split('\n')
       .slice(1, 6)
       .map((l) => l.replace(/^# /, '').replace(/\s+#.*$/, ''));
-    expect(parse(lines.join('\n'))).toEqual(DEFAULTS.local);
+    // The tables with a value per model are empty by default, and have headers and examples of their own.
+    expect({ ...parse(lines.join('\n')), ctxSize: {}, batchSize: {} }).toEqual(DEFAULTS.local);
   });
 });

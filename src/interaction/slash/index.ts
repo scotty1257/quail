@@ -25,6 +25,7 @@ import type { CommandHandler, CommandHost } from './host';
 import { cmdMockup } from './mockup';
 import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmdTodos } from './session';
+import { cmdTune } from './tune';
 import { cmdView3d } from './view3d';
 
 export { PAGE_SHORTCUTS } from './general';
@@ -41,6 +42,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/connect': cmdConnect,
   '/heavy': cmdHeavy,
   '/think': cmdThink,
+  '/tune': cmdTune,
   '/output': cmdOutput,
   '/auto': cmdAuto,
   '/plan': cmdPlan,

@@ -163,6 +163,7 @@ export class OllamaBackend implements Backend {
     if (req.sampling?.topK !== undefined) options.top_k = req.sampling.topK;
     if (req.sampling?.minP !== undefined) options.min_p = req.sampling.minP;
     if (req.sampling?.presencePenalty !== undefined) options.presence_penalty = req.sampling.presencePenalty;
+    if (req.sampling?.repeatPenalty !== undefined) options.repeat_penalty = req.sampling.repeatPenalty;
     if (req.seed !== undefined) options.seed = req.seed;
     if (req.maxTokens !== undefined) options.num_predict = req.maxTokens;
     const messages = req.replayThinking ? req.messages : req.messages.map(({ thinking: _t, ...m }) => m);

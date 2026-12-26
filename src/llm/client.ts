@@ -64,7 +64,7 @@ export interface ChatOptions {
   numCtx?: number;
   keepAlive?: string;
   temperature?: number;
-  /** Sampler settings beyond the temperature (top-p, top-k, min-p, presence penalty), sent only when set. */
+  /** Sampler settings beyond the temperature (top-p, top-k, min-p, the penalties), sent only when set. */
   sampling?: Sampling;
   /** Sampling seed, sent only when set: `quail eval --runs` gives each repeat its own. */
   seed?: number;

@@ -84,6 +84,7 @@ describe('the commands the menu offers', () => {
       '/connect',
       '/heavy',
       '/think',
+      '/tune',
       '/auto',
       '/plan',
       '/agents',
@@ -185,7 +186,15 @@ describe('the order of the slash menu', () => {
       'Help',
     ]);
     expect(rowsUnder('Modes', 'conversation')).toEqual(['/code', '/work', '/chat']);
-    expect(rowsUnder('Model', 'conversation')).toEqual(['/model', '/connect', '/heavy', '/think', '/web', '/say']);
+    expect(rowsUnder('Model', 'conversation')).toEqual([
+      '/model',
+      '/connect',
+      '/heavy',
+      '/think',
+      '/tune',
+      '/web',
+      '/say',
+    ]);
     expect(rowsUnder('Approvals', 'conversation')).toEqual(['/auto', '/plan', '/permissions', '/trust']);
     expect(rowsUnder('Help', 'conversation')).toEqual(['/help', '/doctor']);
     // Within a heading the web sets its own order: going back over the conversation first, where the terminal starts

@@ -14,6 +14,9 @@ export const QWEN4_SAMPLING: { thinking: RecommendedSampling; direct: Recommende
   direct: { temperature: 0.7, topP: 0.8, topK: 20, minP: 0, presencePenalty: 1.5 },
 };
 
+/** The physical batch a Qwen4 model gets in the models preset (QWEN4_PRESET_LINES). */
+export const QWEN4_BATCH = 2048;
+
 /** Whether a GGUF `general.architecture` is Qwen4's (`qwen4exp` in Unsloth's Qwen4-35B-A3B quants). */
 export const isQwen4Arch = (arch: string | undefined): boolean => !!arch?.startsWith('qwen4');
 
@@ -29,7 +32,7 @@ export const QWEN4_PRESET_LINES: readonly string[] = [
   'load-mode = mmap',
   'lazy-mode = on',
   'override-tensor = per_layer_token_embd=CPU',
-  'ubatch-size = 2048',
+  `ubatch-size = ${QWEN4_BATCH}`,
   'temp = 1.0',
   'top-p = 0.95',
   'top-k = 20',

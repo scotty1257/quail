@@ -74,6 +74,7 @@ describe('module layering', () => {
       'mockup.ts',
       'model.ts',
       'session.ts',
+      'tune.ts',
       'view3d.ts',
     ]);
     for (const f of files) {

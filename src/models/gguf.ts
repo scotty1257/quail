@@ -1,10 +1,12 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 
 /**
- * Just enough of the GGUF header to answer two questions about a model before llama-server loads it: does it carry
- * multi-token-prediction (NextN) layers, which llama-server can draft with (`--spec-type draft-mtp`), and what is its
- * architecture (`general.architecture`), which decides whether Metal can run flash attention for it. Model files are 20 GB and more, and the tokenizer
- * arrays ahead of the key can be several MB, so the header is read in chunks and the read stops at the key.
+ * Just enough of the GGUF header to answer a few questions about a model before llama-server loads it: does it carry
+ * multi-token-prediction (NextN) layers, which llama-server can draft with (`--spec-type draft-mtp`); what is its
+ * architecture (`general.architecture`), which decides whether Metal can run flash attention for it; what sampling
+ * does its maker suggest (`general.sampling.*`); and how long a context was it trained for. Model files are 20 GB and
+ * more, and the tokenizer arrays ahead of a key can be several MB, so the header is read in chunks, and the read stops
+ * at the key when there is one to find.
  *
  * Layout (v2 and v3): magic `GGUF`, u32 version, u64 tensor count, u64 key/value count, then each pair as a
  * u64-length string key, a u32 type and the value. Little-endian throughout.
@@ -107,43 +109,53 @@ function skipValue(r: ChunkReader, type: number): void {
 }
 
 /**
- * Scan the header's keys in order and return `read(r, type)` for the first key `wanted` accepts, reading no further;
- * undefined when no key matches. A missing, foreign, truncated or malformed file is undefined too: callers treat
- * "can't tell" as the plain case.
+ * Go through the header's keys in order, until `visit` says 'stop'. `visit` reads the value of a key it wants ('read')
+ * and leaves any other alone ('skip'). Ends without a word at a missing, foreign, truncated or malformed file: callers
+ * treat "can't tell" as the plain case.
  */
+function eachKey(path: string, visit: (key: string, type: number, r: ChunkReader) => 'stop' | 'read' | 'skip'): void {
+  let fd: number;
+  try {
+    fd = openSync(path, 'r');
+  } catch {
+    return;
+  }
+  try {
+    const r = new ChunkReader(fd);
+    if (r.take(4).toString('latin1') !== 'GGUF') return;
+    const version = r.u32();
+    if (version < 2) return;
+    r.u64(); // tensor count
+    const kvs = r.u64();
+    if (kvs > MAX_KVS) return;
+    for (let i = 0; i < kvs; i++) {
+      const keyLength = r.u64();
+      if (keyLength > MAX_KEY) return;
+      const key = r.take(keyLength).toString('utf8');
+      const type = r.u32();
+      const done = visit(key, type, r);
+      if (done === 'stop') return;
+      if (done === 'skip') skipValue(r, type);
+    }
+  } catch {
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** `read(r, type)` for the first key `wanted` accepts, reading no further; undefined when there is none (eachKey). */
 function findKey<T>(
   path: string,
   wanted: (key: string) => boolean,
   read: (r: ChunkReader, type: number) => T,
 ): T | undefined {
-  let fd: number;
-  try {
-    fd = openSync(path, 'r');
-  } catch {
-    return undefined;
-  }
-  try {
-    const r = new ChunkReader(fd);
-    if (r.take(4).toString('latin1') !== 'GGUF') return undefined;
-    const version = r.u32();
-    if (version < 2) return undefined;
-    r.u64(); // tensor count
-    const kvs = r.u64();
-    if (kvs > MAX_KVS) return undefined;
-    for (let i = 0; i < kvs; i++) {
-      const keyLength = r.u64();
-      if (keyLength > MAX_KEY) return undefined;
-      const key = r.take(keyLength).toString('utf8');
-      const type = r.u32();
-      if (wanted(key)) return read(r, type);
-      skipValue(r, type);
-    }
-    return undefined;
-  } catch {
-    return undefined;
-  } finally {
-    closeSync(fd);
-  }
+  let found: T | undefined;
+  eachKey(path, (key, type, r) => {
+    if (!wanted(key)) return 'skip';
+    found = read(r, type);
+    return 'stop';
+  });
+  return found;
 }
 
 /**
@@ -173,4 +185,46 @@ export function ggufArchitecture(path: string): string | undefined {
       return length > MAX_ARCH ? undefined : r.take(length).toString('utf8');
     },
   );
+}
+
+/** The sampling a model's maker put in its GGUF, which llama-server uses for a request that names none of its own. */
+export interface GgufSampling {
+  temperature?: number;
+  topP?: number;
+  topK?: number;
+  minP?: number;
+  repeatPenalty?: number;
+}
+
+/** llama.cpp's header keys for the maker's sampling (it has none for the presence penalty). */
+const SAMPLING_KEYS: Record<string, keyof GgufSampling> = {
+  'general.sampling.temp': 'temperature',
+  'general.sampling.top_p': 'topP',
+  'general.sampling.top_k': 'topK',
+  'general.sampling.min_p': 'minP',
+  'general.sampling.penalty_repeat': 'repeatPenalty',
+};
+
+/** The number a maker wrote before it became a float32: 0.95 is stored as 0.949999988. A float32 keeps six digits. */
+const asWritten = (n: number) => Number(n.toPrecision(6));
+
+/** The sampling the maker of the GGUF at `path` suggests, with only the values it has. `{}` when it has none. */
+export function ggufSampling(path: string): GgufSampling {
+  const found: GgufSampling = {};
+  eachKey(path, (key, type, r) => {
+    const name = Object.hasOwn(SAMPLING_KEYS, key) ? SAMPLING_KEYS[key] : undefined;
+    const value = name && readNumber(r, type);
+    if (!name || value === undefined) return 'skip';
+    if (Number.isFinite(value)) found[name] = asWritten(value);
+    return 'read';
+  });
+  return found;
+}
+
+/** How many tokens of context the model at `path` was trained for; undefined when its GGUF doesn't say. */
+export function ggufContextLength(path: string): number | undefined {
+  const architecture = ggufArchitecture(path);
+  if (!architecture) return undefined;
+  const length = findKey(path, (key) => key === `${architecture}.context_length`, readNumber);
+  return length && Number.isInteger(length) && length > 0 ? length : undefined;
 }

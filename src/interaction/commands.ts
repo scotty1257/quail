@@ -121,6 +121,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'words',
     destination: 'Model button → Models & Providers',
   }),
+  command('/tune', {
+    title: 'Tune the model',
+    help: 'set this model’s temperature, context window and more',
+    category: 'model',
+    args: 'none',
+    destination: 'Model button → Models & Providers',
+  }),
   command('/output', {
     title: 'Show the last tool’s output',
     help: "the last tool's whole output",

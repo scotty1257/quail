@@ -2529,6 +2529,20 @@
     }
   },
   {
+    "id": "slash:/tune",
+    "kind": "slash",
+    "label": "set this model’s temperature, context window and more",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
+  },
+  {
     "id": "slash:/undo",
     "kind": "slash",
     "label": "revert the last file change",

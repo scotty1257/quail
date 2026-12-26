@@ -51,6 +51,8 @@ export async function runLive(
       grounding: 'off',
       checkpoints: false,
       temperature: { ...config.temperature, code: 0 },
+      // The temperature set for the model would win over that 0.
+      tune: { ...config.tune, temperature: {} },
       checks: { ...config.checks, auto: 'build', lspDiagnostics: false },
     };
     if (o.configure) cfg = o.configure(cfg);

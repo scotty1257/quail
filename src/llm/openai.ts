@@ -583,11 +583,12 @@ export class OpenAIBackend implements Backend {
     };
     if (req.tools?.length) body.tools = req.tools;
     if (req.temperature !== undefined) body.temperature = req.temperature;
-    // top_k and min_p are not OpenAI's, but llama-server and OpenRouter both take them.
+    // top_k, min_p and repeat_penalty are not OpenAI's. llama-server takes them all, OpenRouter the first two.
     if (req.sampling?.topP !== undefined) body.top_p = req.sampling.topP;
     if (req.sampling?.topK !== undefined) body.top_k = req.sampling.topK;
     if (req.sampling?.minP !== undefined) body.min_p = req.sampling.minP;
     if (req.sampling?.presencePenalty !== undefined) body.presence_penalty = req.sampling.presencePenalty;
+    if (req.sampling?.repeatPenalty !== undefined) body.repeat_penalty = req.sampling.repeatPenalty;
     if (req.seed !== undefined) body.seed = req.seed;
     if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
     if (req.format) body.response_format = { type: 'json_schema', json_schema: { name: 'output', schema: req.format } };
