@@ -108,6 +108,7 @@ Until the voice is there, quail reads with macOS `say`. Settings, under `[voice]
 - `enter` sends.
 - `shift+enter`, `alt+enter`, `ctrl+j` or a trailing `\` adds a new line.
 - `esc` interrupts a reply. When quail is idle, `esc esc` clears the input (`↑` brings it back).
+- `ctrl+p` finds any action: type a few letters of what it does and press `enter`. What you were writing stays in the prompt, and an action that needs words, such as renaming the conversation, asks for them. It doesn't open over an approval.
 - `ctrl+l` redraws the screen.
 - `ctrl+g` opens the message in your editor (`$VISUAL` or `$EDITOR`) for long prompts; save and quit to bring it back.
 - `ctrl+z` suspends quail to the shell like any terminal program; `fg` brings it back as it was.
@@ -1181,6 +1182,10 @@ they happen: it reads them again every two seconds while the window is in view (
 editor show up without a Refresh), when a turn ends, and when you press Refresh. Each file folds and shows its +/− counts and old and new line numbers. A patch too
 large to send whole shows its first files and says the rest were left out; `/diff` in the terminal shows them all. quail
 web has the pane too, and there the chips under a turn's steps open it at the file they name.
+
+**Find any action.** Press ⌘P (View ▸ Find Action…) to find a page, a command or something the window does by its name;
+Enter does it, and each row shows its shortcut or `/command`. What you were writing stays in the message box, and an
+approval that waits stays unanswered. quail web has it too, on ⌘P or Ctrl+P.
 
 **Find.** Edit ▸ Find… (⌘F) searches the conversation or document in the window, marks every match and counts them;
 ⌘G and ⇧⌘G step through and Esc closes it. Text in a folded step is not searched until you open the step.

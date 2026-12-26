@@ -545,6 +545,11 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
+- [x] **Find any action** (2026-12-25, owner request, outside the 1.0 list below). ⌘P in quail web and Quail.app and
+  `ctrl+p` in the terminal search every command, skill, page and pane by name and run the one picked. One ranking
+  (src/interaction/actionsearch.ts) and one set of names (src/interaction/commands.ts) serve all three. Spec and plan:
+  docs/superpowers/specs/2026-12-25-action-search-design.md, docs/superpowers/plans/2026-12-25-action-search.md.
+
 - [ ] **Hourly weather tiles** (2026-12-25, owner request, outside the 1.0 list below). Asked about part of a day, the
   model passes `part` to `weather` and the card draws a tile an hour, in the terminal, quail web and Quail.app
   (protocol 1.26). Spec and plan: docs/superpowers/specs/2026-12-25-hourly-weather-tiles-design.md,
