@@ -667,12 +667,20 @@ describe('tuneView', () => {
       expect((await tuneView(c, 'local/a', 'code')).reload).toBe(true);
     });
 
-    it('asks for none when they are the same, nothing is set, or the model is not loaded', async () => {
+    it('asks for one for a model that is not loaded too: the server would load it with the old values', async () => {
       const c = tuned();
-      running('loaded', ['--ctx-size', '65536']);
-      expect((await tuneView(c, 'local/a', 'code')).reload).toBe(false);
       for (const status of ['unloaded', 'loading']) {
         running(status, ['--ctx-size', '131072']);
+        const v = await tuneView(c, 'local/a', 'code');
+        expect(v.reload, status).toBe(true);
+        expect(v.rows.find((r) => r.key === 'ctxSize')?.now, status).toBe('65536 after a reload');
+      }
+    });
+
+    it('asks for none when they are the same, or nothing is set', async () => {
+      const c = tuned();
+      for (const status of ['loaded', 'unloaded']) {
+        running(status, ['--ctx-size', '65536']);
         expect((await tuneView(c, 'local/a', 'code')).reload, status).toBe(false);
       }
       c.local.ctxSize = {};

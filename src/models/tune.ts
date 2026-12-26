@@ -56,7 +56,7 @@ export interface TuneRow {
   value?: number;
   /**
    * What applies now, in words: '0.8', '0.2 in code mode', '1 thinking, 0.7 direct', "the server's own". A loading
-   * value the loaded model doesn't have yet is '65536 after a reload'.
+   * value the running server hasn't read yet is '65536 after a reload'.
    */
   now: string;
   /** What the maker suggests; `value` is what m sets, absent when m resets the row. */
@@ -70,7 +70,10 @@ export interface TuneView {
   /** The model's name, short enough for a heading. */
   name: string;
   rows: TuneRow[];
-  /** The loaded model runs with other load values than the saved ones. */
+  /**
+   * The running server has other load values for the model than the saved ones (reloadTuned gives it those), whether
+   * the model is loaded with them or would be at the next message.
+   */
   reload: boolean;
 }
 
@@ -289,10 +292,13 @@ function runsWith(config: Config, local: LocalServer, model: string, key: LoadKe
 const entryIn = (list: Awaited<ReturnType<typeof readModelList>>, id: string): ModelListEntry | undefined =>
   list && 'router' in list ? list.router.find((e) => e.id === id) : undefined;
 
-/** The arguments the model runs with on quail's llama-server; undefined when it isn't loaded, or nothing answers. */
-async function loadedArgs(local: LocalServer, id: string): Promise<string[] | undefined> {
+/**
+ * The arguments quail's llama-server runs the model with, or would at the next message; undefined when nothing answers
+ * or it doesn't list the model.
+ */
+async function serverArgs(local: LocalServer, id: string): Promise<string[] | undefined> {
   const entry = entryIn(await readModelList(local.port, 1000), id);
-  return entry?.status?.value === 'loaded' ? argsOf(entry) : undefined;
+  return entry && argsOf(entry);
 }
 
 function loadingRow(config: Config, local: LocalServer, model: string, key: LoadKey, running?: string[]): TuneRow {
@@ -310,14 +316,14 @@ function loadingRow(config: Config, local: LocalServer, model: string, key: Load
 }
 
 /**
- * The values of `model` as every surface shows them. Asks quail's llama-server what the loaded model runs with, for a
- * second at most; a model on any other server has the answering rows only.
+ * The values of `model` as every surface shows them. Asks quail's llama-server what it runs the model with, for a second
+ * at most; a model on any other server has the answering rows only.
  */
 export async function tuneView(config: Config, model: string, mode: Mode): Promise<TuneView> {
   const view = { model, name: shortModel(model), rows: answeringRows(config, model, mode), reload: false };
   const local = managedLocal(config, model);
   if (!local) return view;
-  const running = await loadedArgs(local, idOf(model));
+  const running = await serverArgs(local, idOf(model));
   view.rows.push(...LOAD_KEYS.map((key) => loadingRow(config, local, model, key, running)));
   view.reload = !!running && !LOAD_KEYS.every((key) => runsWith(config, local, model, key, running));
   return view;
@@ -359,9 +365,6 @@ const RELOAD_TIMEOUT_MS = 30_000;
  * Give quail's llama-server the saved load values, and load `model` again when it was loaded. Resolves to the sentence
  * to show, and throws with one when the values didn't get there. A reply that is streaming from the model would be cut
  * off, so the caller asks this only while quail is idle.
- *
- * Of use for a model that isn't loaded too (`TuneView.reload` is false then): a router that is running has read the
- * preset already, and would load the model with the old values.
  */
 export async function reloadTuned(config: Config, model: string): Promise<string> {
   const refused = untunable(config, model);
