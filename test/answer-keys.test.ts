@@ -1,5 +1,5 @@
 import { type Instance, render, Text, useApp } from 'ink';
-import { createElement as h, type ReactElement, useEffect } from 'react';
+import { createElement as h, type ReactElement, useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../src/agent/session';
 import { LET_GO_MS } from '../src/interaction/heldkey';
@@ -131,6 +131,15 @@ function Screen({ box, away }: { box?: ReactElement; away?: () => Promise<void> 
     if (away) void whileAway(() => suspendTerminal(away));
   }, [away, suspendTerminal]);
   return box ?? h(Text, null, 'prompt');
+}
+
+const CTRL_P = '\x10';
+
+/** The prompt, and the list that ctrl+p opens in its place. */
+function Finder({ onPick }: { onPick: (value: string) => void }) {
+  const [isOpen, setOpen] = useState(false);
+  if (isOpen) return h(Select<string>, { title: 'Pick', items, onSelect: onPick, onCancel() {} });
+  return h(TextInput, { active: true, onSubmit() {}, onFindAction: () => setOpen(true) });
 }
 
 const prompt = (onSubmit: (text: string) => void = () => {}) => h(TextInput, { active: true, onSubmit });
@@ -294,6 +303,21 @@ describe('a key held down', () => {
       t.stdin.push('\r\x1b[?15u\x1b[13;1:2u');
     });
     expect(answers).toEqual([]);
+  });
+
+  it('does not move in the list it opened, though the clock stood still while the list opened', async () => {
+    const t = new KittyTerminal();
+    const picked: unknown[] = [];
+    await mount(t, h(Finder, { onPick: (value) => picked.push(value) }));
+    const opened = performance.now();
+    const pressAt = async (time: number, key: string) => {
+      vi.mocked(performance.now).mockReturnValue(time);
+      t.stdin.push(key);
+      await wait(30);
+    };
+    for (const after of [0, 500, 590]) await pressAt(opened + after, CTRL_P);
+    await pressAt(opened + 3000, '\r');
+    expect(picked).toEqual(['alpha']);
   });
 
   it('picks only one thing in a list that goes on to another', async () => {

@@ -44,6 +44,8 @@ export interface TurnOptions {
   display?: string;
   /** What was in the input box, where it goes back when a stop kept it from being sent. */
   typed?: string;
+  /** Picked from the list of actions (Followup.picked), so nothing goes back there. */
+  picked?: boolean;
   images?: string[];
   model?: string;
   think?: Think;
@@ -169,7 +171,7 @@ export function useTurn({
   rerender: () => void;
   finished: (wallSeconds: number, answer: string) => void;
   refreshStatus: () => void;
-  onStart: (typed: string) => void;
+  onStart: (typed: string, picked?: boolean) => void;
   onIdle: () => void;
   exit: () => void;
 }) {
@@ -215,7 +217,7 @@ export function useTurn({
   async function runTurn(text: string, opts: TurnOptions = {}) {
     const s = sessionRef.current;
     cancelCapture(s.id);
-    onStart(opts.typed ?? opts.display ?? text);
+    onStart(opts.typed ?? opts.display ?? text, opts.picked);
     const ac = new AbortController();
     abortRef.current = ac;
     setWorking(true);

@@ -785,8 +785,12 @@ export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectIt
   });
 }
 
-/** Where a Select is: the row the cursor is on, among those the typed filter leaves. */
-interface SelectState {
+/** Which of a list's rows to show for what is typed, and in what order. */
+type SelectSearch<T> = (items: SelectItem<T>[], filter: string) => SelectItem<T>[];
+
+/** Where a Select is in its items: the row the cursor is on, among those the typed filter leaves. */
+interface SelectState<T> {
+  items: SelectItem<T>[];
   at: number;
   filter: string;
 }
@@ -807,8 +811,8 @@ function selectFit(items: SelectItem<unknown>[], width: number, rows: number): {
 }
 
 /** What a Select shows for its state: the rows the filter leaves, how many fit, the cursor's row and the first one. */
-function selectWindow<T>(items: SelectItem<T>[], { at, filter }: SelectState, lines: number) {
-  const shown = filterItems(items, filter);
+function selectWindow<T>({ items, at, filter }: SelectState<T>, lines: number, search: SelectSearch<T>) {
+  const shown = search(items, filter);
   const visible = Math.max(1, Math.floor(lines / rowLines(shown)));
   const cur = Math.min(at, Math.max(0, shown.length - 1));
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
@@ -826,6 +830,7 @@ export function Select<T>({
   onSelect,
   onCancel,
   initial = 0,
+  search = filterItems,
   width = Number.POSITIVE_INFINITY,
   rows = Number.POSITIVE_INFINITY,
 }: {
@@ -834,19 +839,29 @@ export function Select<T>({
   onSelect: (v: T) => void;
   onCancel: () => void;
   initial?: number;
+  /** What typing leaves of the items, which then have no numbers; left out, those that hold every word, in their own order. */
+  search?: SelectSearch<T>;
   /** The columns the picker has, its bar and padding included. */
   width?: number;
   /** The rows it may take, so the highlighted row and the keys stay on a short screen. */
   rows?: number;
 }) {
-  // Typing narrows the list. Digits pick an item by number until you start typing a filter.
-  const [state, now, setState] = useKeyState<SelectState>({ at: initial, filter: '' });
+  // Typing narrows the list. Digits pick an item by number until you start typing a filter, but not in a list that is
+  // there to be searched: "3d" would run its third row.
+  const isNumbered = search === filterItems;
+  const opened: SelectState<T> = { items, at: initial, filter: '' };
+  const [drawn, latest, keep] = useKeyState(opened);
+  // A pick can open another list in this one's place, which what was typed here must not narrow.
+  const inThisList = (state: SelectState<T>) => (state.items === items ? state : opened);
+  const now = () => inThisList(latest());
+  const setState = (to: { at: number; filter: string }) => keep({ items, ...to });
+  const state = inThisList(drawn);
   const { filter } = state;
   const fit = selectFit(items, width, rows);
-  const { shown, visible, cur, offset } = selectWindow(items, state, fit.rows);
+  const { shown, visible, cur, offset } = selectWindow(state, fit.rows, search);
   // The items already answered for: the keys after an answer in the same read are not another one.
   const answered = useRef<SelectItem<T>[]>(undefined);
-  // The Enter that opened the list, held, must not pick from it.
+  // The Enter that opened the list, held, must not pick from it, nor a held ctrl+p move its cursor.
   const heldSinceBefore = useHeldSinceBefore(items);
   const shownFor = useShownFor(items);
   useAnswerKeys(true);
@@ -854,16 +869,17 @@ export function Select<T>({
     eachKey((input, key) => {
       if (answered.current === items) return;
       const { filter } = now();
-      const { shown, visible, cur, offset } = selectWindow(items, now(), fit.rows);
+      const { shown, visible, cur, offset } = selectWindow(now(), fit.rows, search);
       const n = shown.length;
       const pick = (item: SelectItem<T>) => {
         if (!canAnswerApproval(key, shownFor())) return;
         answered.current = items;
         onSelect(item.value);
       };
-      const digit = digitPick(input, { filter, offset, visible, count: n });
-      if ((key.return || key.escape || digit !== undefined) && heldSinceBefore()) return;
-      if (key.upArrow || (key.ctrl && input === 'p')) setState({ filter, at: n ? (cur - 1 + n) % n : 0 });
+      const digit = isNumbered ? digitPick(input, { filter, offset, visible, count: n }) : undefined;
+      const isCtrlP = key.ctrl && input === 'p';
+      if ((key.return || key.escape || isCtrlP || digit !== undefined) && heldSinceBefore()) return;
+      if (key.upArrow || isCtrlP) setState({ filter, at: n ? (cur - 1 + n) % n : 0 });
       else if (key.downArrow || (key.ctrl && input === 'n')) setState({ filter, at: n ? (cur + 1) % n : 0 });
       else if (key.return) {
         if (n) pick(shown[cur]);
@@ -900,7 +916,7 @@ export function Select<T>({
       {shown.slice(offset, offset + visible).map((it, k) => {
         const idx = offset + k;
         const sel = idx === cur;
-        const prefix = digitPrefix(idx, filter);
+        const prefix = isNumbered ? digitPrefix(idx, filter) : '';
         return (
           <Box key={idx} flexDirection="column">
             <Text wrap="truncate-end">

@@ -11,6 +11,7 @@ import {
 import { ownHelpRows } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../custom/skills';
+import { editRefusal } from '../interaction/input';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, type PromptCommand, promptCommandNamed } from '../mcp/prompts';
@@ -27,7 +28,7 @@ import { renderDiff } from './diffview';
 import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
-import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
+import type { EditPrompt, SlashCommand, SlashContext, SlashHost } from './slash/context';
 import { canStop } from './turn';
 
 export {
@@ -44,6 +45,9 @@ const NOT_COPIED = 'Nothing was copied: the clipboard is unavailable. /export sa
 
 /** How many times an edit box has been opened; each opening gets its own number (EditPrompt.id). */
 let editBoxes = 0;
+
+/** An edit box to open, with its number. */
+export const newEditBox = (box: Omit<EditPrompt, 'id'>): EditPrompt => ({ id: ++editBoxes, ...box });
 
 /** Draws the transcript again from the conversation as it is now. */
 export async function redrawTranscript(h: Pick<SlashHost, 'clearScreen' | 'reset' | 'replay'>, s: Session) {
@@ -121,14 +125,17 @@ export function commandHostFor(
     compose: (p) =>
       new Promise((resolve) => {
         settle();
-        h.setEditing({
-          id: ++editBoxes,
-          ...p,
-          onDone: (text) => {
-            resolve(text);
-            return afterChoice();
-          },
-        });
+        h.setEditing(
+          newEditBox({
+            ...p,
+            keys: 'enter sends it in place of the old one · esc leaves it as it was',
+            refusal: editRefusal,
+            onDone: (text) => {
+              resolve(text);
+              return afterChoice();
+            },
+          }),
+        );
       }),
     open: (surface, arg) => {
       if (surface === 'settings') h.openSettings();
@@ -266,7 +273,7 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const { s, notice } = host;
 
   const command = findCommand(cmd);
-  const typed = { display: line, typed: line, typedLine: line };
+  const typed = { display: line, typed: line, typedLine: line, picked: host.picked };
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
   if (customCmd && !command) {

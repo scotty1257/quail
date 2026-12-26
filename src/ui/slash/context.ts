@@ -11,17 +11,29 @@ import type { Transcript } from '../transcript';
 import type { Phase, TurnOptions } from '../turn';
 
 /** A list to choose from, shown in place of the input until something is picked or esc cancels. */
-export type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string) => void };
+export type Picker = {
+  title: string;
+  items: SelectItem<string>[];
+  /** What typing leaves of the items, where that isn't the plain filter (Select's `search`). */
+  search?: (items: SelectItem<string>[], typed: string) => SelectItem<string>[];
+  onSelect: (v: string) => void;
+};
 
 /**
- * A message back in the prompt box to change (/edit), in place of the usual prompt until Enter or esc. `onDone`
- * gets what was sent, or undefined for esc.
+ * The prompt box lent out until Enter or esc, with the draft put by: to a message that is changed (/edit), or for the
+ * words that an action of ctrl+p's needs. `onDone` gets what was sent, or undefined for esc.
  */
 export type EditPrompt = {
   /** Changes each time the box is opened or put back, so it is drawn fresh, holding `text`. */
   id: number;
   title: string;
+  /** What Enter and esc do here, on the line above the box. */
+  keys: string;
   text: string;
+  /** What the box says while it is empty; left out, what the prompt says. */
+  placeholder?: string;
+  /** Why this text can't be sent from here, if so: it stays in the box. */
+  refusal?: (text: string) => string | undefined;
   /** Whether what is sent is all the owner's words, and may be offered again by ↑ (isTypedAsItStands). */
   isTyped: (text: string) => boolean;
   onDone: (text: string | undefined) => void;
@@ -46,6 +58,8 @@ export interface SlashContext {
   busy: () => boolean;
   /** Whether quail is working or leaving, whatever waits: for a command whose own message waits (prepareSend). */
   isWorking: () => boolean;
+  /** The command was picked from the list of actions, not typed in the prompt (Followup.picked). */
+  picked?: boolean;
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
   /** The conversation on screen now; `s` is the one the command was typed in. */

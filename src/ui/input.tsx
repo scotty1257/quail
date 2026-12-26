@@ -43,6 +43,10 @@ export interface InputProps {
   onSuggesting?: (on: boolean) => void;
   /** ↑ in an empty input: take back the last queued follow-up (returns its text), if any. */
   recall?: () => string | undefined;
+  /** ctrl+p: open the action search. The box keeps what is typed in it. */
+  onFindAction?: () => void;
+  /** Enter with nothing typed. */
+  onEmpty?: () => void;
   /** Filled in by the box: puts a message that was sent, and taken back, in front of the draft. */
   putBack?: RefObject<((text: string) => void) | null>;
   /** ctrl+v: return the path of a clipboard image saved to disk, if there is one (it is typed in). */
@@ -153,6 +157,8 @@ export function TextInput({
   draft,
   mask,
   recall,
+  onFindAction,
+  onEmpty,
   putBack,
   pasteImage,
   onChange,
@@ -252,6 +258,7 @@ export function TextInput({
     [draft],
   );
   const onPaste = (raw: string) => {
+    if (leftOut.current === 'all') return;
     const text = promptText(raw);
     const searching = searchNow();
     if (searching) return searchFor(searching, text);
@@ -304,18 +311,31 @@ export function TextInput({
     if (text) searchFor(at, text);
   };
 
-  // Set from a line that runs a command to the end of its read. What came with it may have been typed for the box the
-  // command opens, which isn't there yet: Enter would send a key meant for /connect to the model, and save it.
-  const ranCommand = useRef(false);
+  // Set from a key that may open another box to the end of its read. What came with it may have been typed for that
+  // box, which isn't there yet. After a command the text stays, but Enter would send a key meant for /connect to the
+  // model, and save it. After ctrl+p nothing is for this box: the words to search for would be added to the draft.
+  const leftOut = useRef<'enter' | 'all'>(undefined);
+  /** Leaves `keys` out of the rest of this read, whose keys are all handled in one go. */
+  const leaveOut = (keys: 'enter' | 'all') => {
+    leftOut.current = keys;
+    setImmediate(() => {
+      leftOut.current = undefined;
+    });
+  };
 
   useKeyInput(
     eachKey((input, key) => {
-      if (ranCommand.current && key.return && !key.shift && !key.meta) return;
+      if (leftOut.current === 'all') return;
+      if (leftOut.current === 'enter' && key.return && !key.shift && !key.meta) return;
       const searching = searchNow();
       if (searching) return searchKey(searching, input, key);
       const s = v.current;
       const c = cur.current;
       if (dictation.handleKey(input, key)) return;
+      if (key.ctrl && input === 'p' && onFindAction) {
+        leaveOut('all');
+        return onFindAction();
+      }
       if ((key.shift || key.meta) && (key.upArrow || key.downArrow)) return; // transcript scrolling (fullscreen)
       if (key.ctrl && (key.home || key.end)) return; // top / bottom of the transcript
       if (key.ctrl && input === 'r') {
@@ -345,18 +365,13 @@ export function TextInput({
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
         if (s[c - 1] === '\\') return set(s.slice(0, c - 1) + '\n' + s.slice(c), c);
-        if (!s.trim() || heldSinceBefore()) return;
+        if (heldSinceBefore()) return;
+        if (!s.trim()) return onEmpty?.();
         walk.current = HISTORY_START;
         set('', 0);
         const full = expandPastes(s, pastes.current);
         trimPastes(pastes.current);
-        if (s.trimStart().startsWith('/')) {
-          ranCommand.current = true;
-          // Runs once the keys of this read are handled, all in one go.
-          setImmediate(() => {
-            ranCommand.current = false;
-          });
-        }
+        if (s.trimStart().startsWith('/')) leaveOut('enter');
         onSubmit(full, full === s ? undefined : s);
         return;
       }

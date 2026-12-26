@@ -51,8 +51,9 @@ export function guarded(run: () => Promise<void> | void, report: (message: strin
 }
 
 /**
- * What esc does at the prompt level. The input box's own modes (dictation, ctrl+r history search), an approval and a
- * picker take esc first, so it only interrupts a running turn when none of them is open. Before the turn, while a
+ * What esc does at the prompt level. The input box's own modes (dictation, ctrl+r history search, the list of commands
+ * or files under it), an approval and a picker take esc first, so it only interrupts a running turn when none of them is
+ * open. Before the turn, while a
  * message or command is still being readied (`readying`), it takes that back; idle, it stops reading aloud.
  */
 export function escapeAction(o: {
@@ -65,7 +66,7 @@ export function escapeAction(o: {
   suggesting?: boolean;
 }): 'abort' | 'take-back' | 'stop-speaking' | 'none' {
   if (o.dictating || o.searching) return 'none';
-  if (o.busy) return o.approval || o.picker ? 'none' : 'abort';
+  if (o.busy) return o.approval || o.picker || o.suggesting ? 'none' : 'abort';
   if (o.readying) return o.picker || o.suggesting ? 'none' : 'take-back';
   return 'stop-speaking';
 }
@@ -96,7 +97,7 @@ export function usePromptKeys(o: {
   dictating?: boolean;
   /** ctrl+r history search is open in the input box: esc closes it, not the turn. */
   searching?: boolean;
-  /** /edit has the prompt box (and its suggestion list is closed): esc and ctrl+c leave the message as it was. */
+  /** An edit has the prompt box and its keys (and its suggestion list is closed): esc and ctrl+c give it up. */
   editing?: boolean;
   cancelEdit?: () => void;
   history: RefObject<string[]>;

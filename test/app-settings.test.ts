@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { CONFIG_FIELDS } from '../src/config/fields';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { CARAMEL_VOICES } from '../src/voice/tts';
@@ -137,6 +138,7 @@ describe('/settings on a small terminal', { timeout: 60_000 }, () => {
 
   it('keeps the end of a long value in sight while it is typed, and the keys', async () => {
     const s = await opened(80, 24);
+    await new Promise((r) => setTimeout(r, LET_GO_MS)); // or it would be the Enter that ran /settings, still held down
     await s.press(ENTER, EDIT_KEYS);
     await s.press(CTRL_U, EMPTIED);
     await s.press(`openrouter/${'a-very-long-lab-name-'.repeat(4)}/the-model`, '/the-model█');

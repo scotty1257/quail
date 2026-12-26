@@ -28,6 +28,8 @@ export interface Followup {
   display?: string;
   /** What was in the input box, so ↑ can take it back to edit. */
   typed?: string;
+  /** Picked from the list of actions, not typed: Esc drops it, and leaves what is in the input box alone. */
+  picked?: boolean;
   images?: string[];
   /** The owner's own words in the message (StoredMessage.ownWords). */
   ownWords?: string;
@@ -47,8 +49,8 @@ export interface Followup {
 
 /** The run options a follow-up carries into `runTurn`. */
 function turnOptions(f: Followup) {
-  const { display, typed, images, ownWords, unread, notAttached, typedLine, model, think } = f;
-  return { display, typed, images, ownWords, unread, notAttached, typedLine, model, think };
+  const { display, typed, picked, images, ownWords, unread, notAttached, typedLine, model, think } = f;
+  return { display, typed, picked, images, ownWords, unread, notAttached, typedLine, model, think };
 }
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;
@@ -62,8 +64,8 @@ function toEdit(f: Followup | undefined): string | undefined {
 /** A FIFO of follow-ups with the views the prompt needs. */
 export class FollowupQueue {
   private items: Followup[] = [];
-  /** The message of the turn that runs, as it was typed. */
-  private sent?: string;
+  /** The message of the turn that runs, as it was typed, and whether it was picked instead (Followup.picked). */
+  private sent?: { typed: string; picked: boolean };
 
   get length(): number {
     return this.items.length;
@@ -94,9 +96,17 @@ export class FollowupQueue {
     return true;
   }
 
+  /** Whether taking back what is being readied leaves its text for the input box. */
+  get leavesText(): boolean {
+    return !this.readying?.again && !this.items[0]?.picked;
+  }
+
   /** The oldest follow-up if it still waits for something, removed, as the text to put back in the input box, if any. */
   takeBack(): string | undefined {
-    return this.readying?.waitsFor && toEdit(this.items.shift());
+    if (!this.readying?.waitsFor) return undefined;
+    const { leavesText } = this;
+    const text = toEdit(this.items.shift());
+    return leavesText ? text : undefined;
   }
 
   /** The newest follow-up, removed, as the text to put back in the input box. Not one whose text a command has. */
@@ -119,16 +129,19 @@ export class FollowupQueue {
     for (const f of this.items) if (!f.readying?.again) f.readying?.stop.abort();
   }
 
-  /** A turn starts with a message that was typed as `typed`. */
-  started(typed: string): void {
-    this.sent = typed;
+  /** A turn starts with a message that was typed as `typed`, or `picked` from the list of actions. */
+  started(typed: string, picked = false): void {
+    this.sent = { typed, picked };
   }
 
-  /** The turn has ended. Returns its message, to put back in the input box, when it was `unsent` (Session.unsent). */
+  /**
+   * The turn has ended. Returns its message, to put back in the input box, when it was `unsent` (Session.unsent), but
+   * for a picked one.
+   */
   ended(unsent: boolean): string | undefined {
     const { sent } = this;
     this.sent = undefined;
-    return unsent ? sent : undefined;
+    return unsent && !sent?.picked ? sent?.typed : undefined;
   }
 
   /**
@@ -136,7 +149,7 @@ export class FollowupQueue {
    * and the follow-ups.
    */
   waiting(unsent = false): string[] {
-    const running = unsent && this.sent !== undefined ? [this.sent] : [];
+    const running = unsent && this.sent ? [this.sent.typed] : [];
     return [...running, ...this.items.map(asTyped)];
   }
 

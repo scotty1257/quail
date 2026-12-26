@@ -1,7 +1,7 @@
 import type { OwnCommand } from '../engine/protocol/results';
 import { descriptorFor } from '../interaction/commands';
 import { mcpPromptCommands } from '../mcp';
-import { type PromptCommand, promptNeedsWords } from '../mcp/prompts';
+import { type PromptCommand, promptNeedsWords, promptUsage } from '../mcp/prompts';
 import { type CustomCommand, loadCommands, takesWords } from './commands';
 import { skillSlashName, slashSkills } from './skillcommand';
 import { type Skill, scanSkills } from './skills';
@@ -68,6 +68,16 @@ export function ownCommandList(custom: CustomCommand[], skills: Skill[], prompts
     source: e.source,
     needsWords: e.needsWords,
   }));
+}
+
+/** What each own command that waits for words is to be given, by its name, for a list that asks before it runs one. */
+export function ownWords(custom: CustomCommand[], prompts: PromptCommand[]): Map<string, string> {
+  return new Map([
+    ...custom.filter(takesWords).map((c): [string, string] => [c.name, `The words to put after ${c.name}`]),
+    ...prompts
+      .filter((p) => promptNeedsWords(p.prompt))
+      .map((p): [string, string] => [p.name, promptUsage(p.prompt, p.name)]),
+  ]);
 }
 
 /**

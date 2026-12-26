@@ -63,6 +63,9 @@ function clock(): number {
 }
 let latest = 0;
 
+/** How many times a key has gone down. While the clock stands still, only this tells one press from the next. */
+let pressCount = 0;
+
 /** The key noted in this turn of the event loop. */
 let noted: string | undefined;
 
@@ -73,7 +76,7 @@ function noteKey(name: string, told?: Told): void {
   queueMicrotask(() => {
     noted = undefined;
   });
-  presses.note(name, clock(), told);
+  if (presses.note(name, clock(), told)) pressCount++;
   watchStill();
 }
 
@@ -175,11 +178,16 @@ export function useAnswerKeys(typing = false): void {
  * that: the box shows it. An Enter may not send what nobody could see (whileAway).
  */
 export function useHeldSinceBefore(screen: unknown): (key?: { typing?: boolean }) => boolean {
-  const since = useRef(Number.POSITIVE_INFINITY);
+  const opened = useRef({ at: Number.POSITIVE_INFINITY, count: 0 });
   useLayoutEffect(() => {
-    since.current = screen ? clock() : Number.POSITIVE_INFINITY;
+    opened.current = { at: screen ? clock() : Number.POSITIVE_INFINITY, count: pressCount };
   }, [screen]);
-  return ({ typing = false } = {}) => presses.down < (typing ? since.current : Math.max(since.current, screenSince));
+  return ({ typing = false } = {}) => {
+    const { at, count } = opened.current;
+    // The clock can stand still from the key that opened the box until the box is there: no other was pressed since.
+    if (presses.down === at && pressCount === count) return true;
+    return presses.down < (typing ? at : Math.max(at, screenSince));
+  };
 }
 
 /** A paste for a field of one line: its line breaks as spaces, and none at its ends. */

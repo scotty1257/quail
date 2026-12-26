@@ -250,6 +250,7 @@ describe('the terminal, for what the page has to match', { timeout: 30_000 }, ()
       await a.type('/help');
       await until(() => a.plain().includes('ctrl+r'), 'the shortcuts');
       expect(a.plain()).toContain('!cmd');
+      expect(a.plain()).toContain('ctrl+p find any action');
     } finally {
       a.stop();
     }

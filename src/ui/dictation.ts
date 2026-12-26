@@ -13,7 +13,7 @@ import type { Edit } from './textedit';
 /**
  * Push-to-talk in the prompt. A terminal never reports a key being released, so it is a toggle: ctrl+t starts
  * recording, ctrl+t or enter stops and transcribes, esc cancels. The transcript is typed in at the cursor, not sent,
- * so it can be corrected first. ctrl+t was free: ctrl+a/b/e/f/g/j/k/r/s/u/v/w edit the prompt, ctrl+c/l/o/z are
+ * so it can be corrected first. ctrl+t was free: ctrl+a/b/e/f/g/j/k/r/s/u/v/w edit the prompt, ctrl+c/l/o/p/z are
  * global, and ctrl+space arrives as NUL, which not every terminal sends.
  */
 
@@ -187,6 +187,8 @@ export function useDictation(o: { voice?: VoiceConfig; active: boolean; insert: 
     if (stateRef.current.kind === 'idle') return false;
     if (key.return && !key.shift && !key.meta) return dispatch('enter');
     if (key.escape) return dispatch('escape');
+    // The action search would take the box's keys, and with them end the recording.
+    if (key.ctrl && input === 'p') return true;
     if (key.ctrl && input === 'z') {
       setNotice('Voice input stopped: quail was suspended (ctrl+z). Press ctrl+t to record again.');
       return dispatch('suspend');

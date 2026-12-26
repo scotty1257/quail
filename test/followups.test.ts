@@ -107,6 +107,25 @@ describe('follow-up queue', () => {
       expect(q.length).toBe(2);
     });
 
+    it('leaves nothing for the box when it was picked from the list of actions, and is not sent', () => {
+      const q = new FollowupQueue();
+      const wait = readying('command');
+      const place = { text: '', display: '/diff', typed: '/diff', picked: true, readying: wait };
+      q.push(place);
+      expect(q.leavesText).toBe(false);
+      expect(q.takeBack()).toBeUndefined();
+      expect(wait.stop.signal.aborted).toBe(true);
+      expect(q.settle(place, { text: 'the diff' })).toBe(false);
+      // Its turn, stopped before it was sent, leaves nothing either, but quail says so when it leaves.
+      q.push({ text: 'the diff', typed: '/diff', picked: true });
+      const turn = vi.fn((_text: string, o: { typed?: string; picked?: boolean }) =>
+        q.started(o.typed ?? '', o.picked),
+      );
+      drainNext(q, { turn, shell: vi.fn() });
+      expect(q.waiting(true)).toEqual(['/diff']);
+      expect(q.ended(true)).toBeUndefined();
+    });
+
     it('stops waiting when it is taken back, or when quail leaves, which still lists it as not sent', () => {
       const q = new FollowupQueue();
       const [first, second] = [readying('command'), readying('command')];

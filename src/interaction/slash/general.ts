@@ -25,6 +25,7 @@ const TERMINAL_SHORTCUTS = [
   '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
   '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` expand / fold code, thinking and tool output · `/output` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
   '- fullscreen: `option+↑`/`↓` or `shift+↑`/`↓` scroll the transcript · `PgUp`/`PgDn` a page · `ctrl+Home`/`ctrl+End` top / bottom · `enter` back to the bottom',
+  '- `ctrl+p` find any action and run it: type a few words of what it does',
   '- `↑`/`↓` history · `ctrl+r` search history · `ctrl+g` write in $EDITOR · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
   '- `ctrl+t` voice input: speak, then `ctrl+t` or `enter` to type it in · `esc` cancels',
   '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
@@ -38,6 +39,7 @@ export const PAGE_SHORTCUTS: readonly string[] = [
   '- `enter` send · `shift+enter` newline · `cmd+enter` send from inside a code block',
   '- `esc` interrupt · `shift+tab` cycle ask first → auto → plan mode',
   '- `↑` in an empty box, while a reply is running, takes back the last message you queued',
+  '- `cmd+p` finds any action',
   '- `/` lists the commands · `tab` completes a command or `@path` · drag an image in or paste one',
   '- `@path` attaches a file or folder',
 ];

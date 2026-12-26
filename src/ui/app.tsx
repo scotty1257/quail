@@ -15,9 +15,10 @@ import { type ApprovalAnswer, blockedByHook, type PromptHook, type Session } fro
 import { FRAME_MS } from '../art/motion';
 import { isProjectMode } from '../config';
 import { type CustomCommand, loadCommands } from '../custom/commands';
+import { ownWords } from '../custom/owncommands';
 import { loadSkills } from '../custom/skills';
 import type { ContextBreakdown } from '../interaction/contextview';
-import { editRefusal, routeInput } from '../interaction/input';
+import { routeInput } from '../interaction/input';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
 import type { SendAgain } from '../interaction/slash/host';
@@ -28,6 +29,7 @@ import { captureScheduled, flushCapture } from '../memory/capture';
 import { configPath } from '../paths';
 import { autoModeWarning } from '../startup';
 import { unlessStopped } from '../util/unlessstopped';
+import { EXPAND_KEY, REDRAW_KEY, searchActions, type TerminalAction, terminalActions } from './actions';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
@@ -52,7 +54,15 @@ import { Question } from './question';
 import { type Queued, QueuedRows } from './queuedrows';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
-import { type EditPrompt, helpList, type Picker, redrawTranscript, runSlash, type SlashHost } from './slash';
+import {
+  type EditPrompt,
+  helpList,
+  newEditBox,
+  type Picker,
+  redrawTranscript,
+  runSlash,
+  type SlashHost,
+} from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
@@ -132,18 +142,18 @@ export function App({
     setConflict(null);
     c.onChoose(choice);
   };
-  // /edit: a sent message is back in the prompt box; Enter sends it in place of the old one, esc leaves it.
+  // The prompt box is lent out: to a sent message that is changed (/edit), or for the words an action needs.
   const [editing, setEditing] = useState<EditPrompt | null>(null);
   // Times the open box was put back holding refused text; with the edit's id it names one drawing of the box.
   const [editRedraws, setEditRedraws] = useState(0);
-  /** Close the edit, then tell /edit what was sent (undefined for esc): the checks, the cut and the turn follow. */
+  /** Close the edit, then tell whoever opened it what was sent (undefined for esc): what it is for follows. */
   const finishEdit = (e: EditPrompt, text: string | undefined) => {
     setEditing(null);
     e.onDone(text);
   };
   /** Enter in the edit box. A line the prompt would run as a command stays in the box, with a sentence. */
   const sendEdit = (e: EditPrompt, text: string) => {
-    const refused = editRefusal(text);
+    const refused = e.refusal?.(text);
     if (refused) {
       notice(refused, 'warn');
       // The box cleared itself on Enter: draw it again holding what was typed.
@@ -189,7 +199,7 @@ export function App({
     rerender: () => rerender(),
     finished: (wall, answer) => finished(wall, answer),
     refreshStatus: () => refreshStatus(),
-    onStart: (typed) => queue.current.started(typed),
+    onStart: (typed, picked) => queue.current.started(typed, picked),
     onIdle: () => {
       giveBack();
       drainQueue();
@@ -223,8 +233,8 @@ export function App({
   const queue = useRef(followups ?? new FollowupQueue());
   const [queued, setQueued] = useState<Queued>({ labels: [] });
   const showQueue = () => {
-    const { waitsFor, again } = queue.current.readying ?? {};
-    setQueued({ labels: queue.current.labels(), waitsFor, again });
+    const { readying, leavesText } = queue.current;
+    setQueued({ labels: queue.current.labels(), waitsFor: readying?.waitsFor, again: !leavesText });
   };
   /**
    * Whether what is sent now has to wait: for the work that runs, or behind what was sent before it. A turn is over a
@@ -243,12 +253,17 @@ export function App({
   const putBack = useRef<(text: string) => void>(null);
   /** What was typed while an /edit waited, for when its box, back after Esc, has closed. */
   const draft = useRef('');
+  /** Puts a message in the prompt to edit or leave: in its draft, while the box is lent out. */
+  const putInPrompt = (text: string) => {
+    if (putBack.current) return putBack.current(text);
+    draft.current = draft.current ? `${text}\n${draft.current}` : text;
+  };
   /** Whether quail would be idle but for a message or command that is still being readied. */
   const isReadying = () => !oneShot && !isBusy() && !!queue.current.readying?.waitsFor;
   /** Puts that message or command back in the prompt, to edit or leave. */
   const takeBack = () => {
     const text = queue.current.takeBack();
-    if (text !== undefined) putBack.current?.(text);
+    if (text !== undefined) putInPrompt(text);
     startNext();
   };
   const exiting = useRef(false);
@@ -262,16 +277,17 @@ export function App({
     const { unsent, heldBack } = sessionRef.current;
     const text = queue.current.ended(unsent);
     // Without a message of its own what ended was no turn (`!cmd`), and `heldBack` is still that of the turn before it.
-    if (text !== undefined) putBack.current?.([text, ...(heldBack ? queue.current.recallAll() : [])].join('\n'));
+    if (text !== undefined) putInPrompt([text, ...(heldBack ? queue.current.recallAll() : [])].join('\n'));
     showQueue();
   };
+  /** Says what a command, a message or an action failed with (see guarded). */
+  const failed = (message: string) => notice(`That failed: ${message}`, 'error');
   /**
    * Starts the next follow-up, if it is ready. Not while something runs, which drains the queue as it ends: two turns
    * at once would both write to the conversation. Nor while quail is leaving, which stops the turn too: what still
    * waits is said on the way out (unsentNote).
    */
   const startNext = () => {
-    const failed = (message: string) => notice(`That failed: ${message}`, 'error');
     if (!exiting.current && !isBusy())
       drainNext(queue.current, {
         turn: (text, opts) => guarded(() => runTurn(text, opts), failed),
@@ -294,6 +310,7 @@ export function App({
   // MCP servers start before the app, so their prompt commands are known by its first render.
   const prompts = useMemo(() => mcpPromptCommands(), []);
   const commands = useMemo(() => helpList(custom, skills, prompts), [custom, skills, prompts]);
+  const actions = useMemo(() => terminalActions(commands, ownWords(custom, prompts)), [commands, custom, prompts]);
 
   const frame = useTicker(FRAME_MS, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
 
@@ -365,13 +382,14 @@ export function App({
   }
 
   /**
-   * Opens a dialog in place of the /context panel. /context answers at once, so it can be opened while another command
-   * is still reading its list (/model's catalogues, /resume's sessions); both on screen would both take each key.
+   * Opens a dialog in place of the /context panel or a list. Those can be opened while another command is still
+   * reading its own list (/model's catalogues, /resume's sessions); both on screen would both take each key.
    */
-  const inPlaceOfContext =
+  const inPlaceOfLists =
     <A extends unknown[]>(open: (...args: A) => void) =>
     (...args: A) => {
       setContext(null);
+      setPicker(null);
       open(...args);
     };
 
@@ -391,10 +409,10 @@ export function App({
     clear,
     clearScreen,
     replay,
-    setPicker: inPlaceOfContext(setPicker),
-    setEditing: inPlaceOfContext(setEditing),
+    setPicker: inPlaceOfLists(setPicker),
+    setEditing: inPlaceOfLists(setEditing),
     prepareSend,
-    openModelBrowser: inPlaceOfContext((b) => {
+    openModelBrowser: inPlaceOfLists((b) => {
       b.onClose = () => setBrowser(null);
       setBrowser(b);
     }),
@@ -402,9 +420,9 @@ export function App({
       setBrowser(null);
       setContext(b);
     },
-    setConflict: inPlaceOfContext(setConflict),
-    setConnect: inPlaceOfContext(setConnect),
-    openSettings: inPlaceOfContext(() => setSettings(true)),
+    setConflict: inPlaceOfLists(setConflict),
+    setConnect: inPlaceOfLists(setConnect),
+    openSettings: inPlaceOfLists(() => setSettings(true)),
     requestExit,
     showLastOutput,
     toggleAuto,
@@ -425,6 +443,49 @@ export function App({
       onSession?.(next);
     },
   });
+
+  // ── the action search ─────────────────────────────────────────────────────
+  /** Runs a picked action as if its command had been typed, but the draft and the ↑ history stay as they are. */
+  function runAction(action: TerminalAction, words?: string) {
+    if (action.value === EXPAND_KEY) return toggleExpanded();
+    if (action.value === REDRAW_KEY) return redraw();
+    if (action.asks !== undefined && words === undefined) return askWords(action, action.asks);
+    setScroll(0);
+    const line = words === undefined ? action.value : `${action.value} ${words}`;
+    guarded(() => runSlash(line, { ...slashHost(), picked: true }), failed);
+  }
+  // A turn can go on while the list or its box is open: what is picked acts on what is on screen by then.
+  const latestRunAction = useRef(runAction);
+  latestRunAction.current = runAction;
+
+  /** Asks for the words an action needs in the prompt box, then runs it with them. */
+  async function askWords(action: TerminalAction, asks: string) {
+    const words = await new Promise<string | undefined>((onDone) =>
+      setEditing(
+        newEditBox({
+          title: action.label,
+          keys: 'enter runs it · esc cancels',
+          text: '',
+          placeholder: asks,
+          isTyped: () => false,
+          onDone,
+        }),
+      ),
+    );
+    if (words !== undefined) latestRunAction.current(action, words);
+  }
+
+  /** ctrl+p: lists every action, to search and run. */
+  const findAction = () =>
+    setPicker({
+      title: 'Find an action',
+      items: actions,
+      search: searchActions,
+      onSelect: (value) => {
+        const action = actions.find((a) => a.value === value);
+        if (action) latestRunAction.current(action);
+      },
+    });
 
   /** Hands the waiting approval or question its answer and closes the box. */
   function answerApproval(answer: ApprovalAnswer) {
@@ -638,7 +699,7 @@ export function App({
     },
     dictating,
     searching,
-    editing: !!editing && !suggesting,
+    editing: !!editing && !suggesting && !boxOpen,
     cancelEdit: () => editing && finishEdit(editing, undefined),
     history,
     enqueue,
@@ -655,7 +716,7 @@ export function App({
     runBang,
     runSlash: (line) => runSlash(line, slashHost()),
     submitMessage,
-    failed: (message) => notice(`That failed: ${message}`, 'error'),
+    failed,
   });
 
   const turnView = (
@@ -686,7 +747,9 @@ export function App({
             }}
           />
         ) : null}
-        {settings ? (
+        {/* What can be open mid-turn (this page, a list, the /context panel) stands aside while an approval waits, or
+            one Enter would answer both. */}
+        {settings && !approval ? (
           <SettingsPanel
             config={session.config}
             path={configPath()}
@@ -726,10 +789,11 @@ export function App({
           />
         ) : null}
 
-        {picker ? (
+        {picker && !approval ? (
           <Select
             title={picker.title}
             items={picker.items}
+            search={picker.search}
             width={boxWidth}
             rows={boxRows}
             onCancel={() => setPicker(null)}
@@ -744,7 +808,6 @@ export function App({
           <ModelPanel browser={browser} width={width - 6} visible={Math.max(3, (rows || 24) - 16)} rows={boxRows - 2} />
         ) : null}
 
-        {/* It opens mid-turn too: while an approval waits it stands aside, or one Enter would answer both. */}
         {context && !approval ? (
           <ContextPanel breakdown={context} width={width - 4} rows={boxRows} onClose={() => setContext(null)} />
         ) : null}
@@ -771,7 +834,7 @@ export function App({
           <Inset hidden={promptHidden}>
             {editing ? (
               <Text color={theme.faint}>
-                {editing.title} · enter sends it in place of the old one · esc leaves it as it was
+                {editing.title} · {editing.keys}
               </Text>
             ) : null}
             <TextInput
@@ -790,8 +853,12 @@ export function App({
               complete={completer}
               onSuggesting={setSuggesting}
               escClears={!busy && !editing && !queued.waitsFor}
-              recall={queued.labels.length ? recallQueued : undefined}
-              putBack={putBack}
+              // What is taken back or comes back is for the prompt, never for a box that was lent out.
+              recall={queued.labels.length && !editing ? recallQueued : undefined}
+              putBack={editing ? undefined : putBack}
+              onFindAction={editing ? undefined : findAction}
+              // A box that opened with nothing in it has nothing to go back to.
+              onEmpty={editing?.text === '' ? () => finishEdit(editing, undefined) : undefined}
               pasteImage={pasteClipboardImage}
               shellPrefix={!editing}
               voice={session.config.voice}
@@ -799,7 +866,8 @@ export function App({
               onSearching={setSearching}
               borderColor={busy ? pulse(frame) : undefined}
               placeholder={
-                busy
+                editing?.placeholder ??
+                (busy
                   ? `Type to queue a follow-up…${canStop(phase) ? ' (esc to interrupt)' : ''}`
                   : session.planMode
                     ? 'Describe the change — quail will investigate and propose a plan'
@@ -807,7 +875,7 @@ export function App({
                       ? 'Ask quail to build, fix or explain something (@ for files, ! for shell)'
                       : session.mode === 'work'
                         ? 'Ask quail to write, edit or research something (@ for files, ! for shell)'
-                        : 'Message quail (@ to attach a file, ! for shell)'
+                        : 'Message quail (@ to attach a file, ! for shell)')
               }
             />
           </Inset>

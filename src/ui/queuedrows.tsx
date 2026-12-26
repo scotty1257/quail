@@ -20,7 +20,7 @@ export interface Queued {
   labels: string[];
   /** What the oldest waits for, besides its turn. */
   waitsFor?: Readying['waitsFor'];
-  /** The oldest is sent again (/retry, /edit), so Esc gives no text back to edit. */
+  /** The oldest is sent again (/retry, /edit) or was picked from the list of actions: Esc gives no text back to edit. */
   again?: boolean;
 }
 

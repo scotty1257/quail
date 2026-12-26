@@ -6,7 +6,7 @@ import { savedValues } from '../config/saved';
 import { tildify } from '../util/format';
 import { Panel } from './components';
 import { truncateEnd, truncateStart } from './graphemes';
-import { eachKey, pastedLine, useKeyInput, useKeyState } from './keyinput';
+import { eachKey, pastedLine, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
 import { BOX } from './questionbox';
 import {
   type PageKey,
@@ -54,8 +54,12 @@ export function SettingsPanel({
   // The values the page shows and cycles from, read as it opens and after each save.
   const [current, currentNow, setCurrent] = useKeyState(() => savedValues(config, path));
 
+  // The Enter that opened the page, held, must not change the first setting on it.
+  const heldSinceBefore = useHeldSinceBefore(path);
+
   useKeyInput(
     eachKey((input, key) => {
+      if (heldSinceBefore()) return;
       const result = pageKey(stateNow(), toPageKey(input, key), CONFIG_FIELDS, currentNow());
       if (result.close) return onClose();
       let next = result.state;

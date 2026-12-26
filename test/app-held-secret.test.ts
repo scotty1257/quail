@@ -4,8 +4,9 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { savedConversation } from '../src/interaction/lifecycle';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
+import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { FakeOllama, held } from './fake-ollama';
-import { fullscreenApp, until } from './fullscreen-app';
+import { fullscreenApp, until, wait } from './fullscreen-app';
 import { tempDir } from './helpers';
 
 /** The terminal app, whose model runs in Ollama's cloud, after another window read a secret in its conversation. */
@@ -62,6 +63,34 @@ it('gives a held message back with the follow-up typed behind it, in order and w
     expect(rows.filter((l) => l.includes('Nothing was sent'))).toHaveLength(1);
     expect(rows.findLastIndex((l) => l.includes('zebra'))).toBeLessThan(rows.findLastIndex((l) => l.includes('yak')));
     expect(fake.requests).toHaveLength(length);
+  } finally {
+    listing.release();
+    a.stop();
+  }
+});
+
+it('gives a held message back to the prompt, not to the box an action asks for words in', async () => {
+  const a = await fullscreenApp(fake, { columns: 160, rows: 40 });
+  const listing = held();
+  try {
+    await secretReadElsewhere(a);
+    fake.listing = listing.until;
+    await a.press('zebra\r');
+    await until(() => a.has('went on in another window'), 'the turns of the other window');
+    await a.press('yak');
+    await a.press('\x10'); // ctrl+p
+    await until(() => a.has('Find an action'), 'the action search');
+    await a.press('rename');
+    await wait(APPROVAL_GRACE_MS + 20);
+    await a.press('\r');
+    await until(() => a.has('Rename the conversation · enter runs it'), 'the box for the title');
+    await a.press('Birds');
+    listing.release();
+    await until(() => a.has('Nothing was sent'), 'the notice');
+    expect(a.has('› Birds')).toBe(true);
+    await a.press('\r');
+    await until(() => a.has('Renamed to “Birds”'), 'the title');
+    await until(() => a.has('› zebra') && a.screen().some((l) => /^\W*yak$/.test(l)), 'both in the prompt');
   } finally {
     listing.release();
     a.stop();

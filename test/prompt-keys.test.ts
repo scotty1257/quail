@@ -76,6 +76,9 @@ describe('escapeAction', () => {
     expect(escapeAction({ ...busy, approval: true })).toBe('none');
     expect(escapeAction({ ...busy, picker: true })).toBe('none');
   });
+  it('only closes the list of commands or files under the box, leaving the running turn alone', () => {
+    expect(escapeAction({ ...busy, suggesting: true })).toBe('none');
+  });
   it('takes back a message or command that is still being readied, unless something else is open to close', () => {
     const readying = { ...busy, busy: false, readying: true };
     expect(escapeAction(readying)).toBe('take-back');

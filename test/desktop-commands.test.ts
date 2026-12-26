@@ -858,7 +858,16 @@ describe("a command's notices and /help on a page (#415)", () => {
     const help = controllers('command.output')[0].markdown;
     for (const key of ['ctrl+r', 'ctrl+g', 'ctrl+t', 'ctrl+l', 'ctrl+o', 'ctrl+c', 'PgUp', '!cmd', '`/resume`'])
       expect(help, key).not.toContain(key);
-    for (const key of ['**Shortcuts**', '`enter`', '`shift+enter`', '`esc`', '`shift+tab`', '`@path`', '`/rewind`'])
+    for (const key of [
+      '**Shortcuts**',
+      '`cmd+p`',
+      '`enter`',
+      '`shift+enter`',
+      '`esc`',
+      '`shift+tab`',
+      '`@path`',
+      '`/rewind`',
+    ])
       expect(help, key).toContain(key);
   });
 });
