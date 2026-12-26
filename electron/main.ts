@@ -339,11 +339,10 @@ function quitOnSignal(): void {
   const step = signalStep({ sinceLastMs, shuttingDown: quitting });
   lastSignalAt = Date.now();
   if (step === 'exit')
-    void engine.exitNow().finally(() => {
-      // app.exit skips will-quit, which does this for every other way out.
-      terminals.killRemaining();
-      app.exit(1);
-    });
+    void engine
+      .exitNow()
+      .finally(() => terminals.endAll({ hangUpMs: 0 }))
+      .finally(() => app.exit(1));
   if (step !== 'quit') return;
   quitBySignal = true;
   app.quit();
@@ -1146,15 +1145,18 @@ function quitUnlessKept(): void {
   shutDownAndQuit();
 }
 
-/** Saves the windows, asks the engine to save every conversation and close, then quits for real. */
+/**
+ * Saves the windows, asks the engine to save every conversation and close and ends every terminal, then quits for real
+ * once both are done: a shell that exits any later can crash the app (TerminalManager.endAll).
+ */
 function shutDownAndQuit(): void {
   if (quitting) return;
   quitting = true;
-  terminals.closeAll();
+  const shellsEnded = terminals.endAll();
   saveWindows();
   // On the next turn of the event loop: with no engine to wait for, this would run while Electron is still inside the
   // Quit that before-quit held back, and Electron then closes the windows but never exits.
-  void engine.shutdown().finally(() =>
+  void Promise.allSettled([engine.shutdown(), shellsEnded]).then(() =>
     setImmediate(() => {
       engineClosed = true;
       app.quit();

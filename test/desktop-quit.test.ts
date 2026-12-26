@@ -336,6 +336,21 @@ async function quit() {
   await settle();
 }
 
+/* The app's terminals with shells that have not said they exited until `gone`; `asked` is how each wait was asked for. */
+async function heldShells() {
+  const { TerminalManager } = await import('../electron/terminal');
+  const asked: unknown[] = [];
+  let gone = () => {};
+  const exits = new Promise<void>((resolve) => {
+    gone = resolve;
+  });
+  const spy = vi.spyOn(TerminalManager.prototype, 'endAll').mockImplementation((o) => {
+    asked.push(o);
+    return exits;
+  });
+  return { asked, gone, restore: () => spy.mockRestore() };
+}
+
 const shutdowns = () => fake.posted.filter((type) => type === 'shutdown').length;
 
 /* Whether a window can still get a port to the engine. */
@@ -610,9 +625,7 @@ describe('SIGINT and SIGTERM', () => {
   it('end the engine and then the app the second time, when the engine is slow to save', async () => {
     fake.state.engineHangs = true;
     await launchApp();
-    const { TerminalManager } = await import('../electron/terminal');
-    const killShells = vi.spyOn(TerminalManager.prototype, 'killRemaining');
-    const exit = vi.spyOn(fake.app, 'exit');
+    const shells = await heldShells();
     vi.useFakeTimers({ toFake: ['Date'] });
     process.emit('SIGINT');
     vi.setSystemTime(Date.now() + 1_500);
@@ -623,10 +636,13 @@ describe('SIGINT and SIGTERM', () => {
     expect(fake.state.killed).toEqual([]);
     fake.state.engineExit?.();
     await settle();
+    // Then the shells, killed at once: one that says it exited while the app goes would crash it.
+    expect(shells.asked).toEqual([undefined, { hangUpMs: 0 }]);
+    expect(fake.state.killed).toEqual([]);
+    shells.gone();
+    await settle();
     expect(fake.state.killed).toEqual([1]);
-    // This exit skips will-quit, which kills the shells that ignore their terminal closing.
-    expect(killShells.mock.invocationCallOrder[0]).toBeLessThan(exit.mock.invocationCallOrder[0]);
-    exit.mockRestore();
+    shells.restore();
   });
 
   it('wait for a Quit already under way, the first time', async () => {
@@ -636,6 +652,21 @@ describe('SIGINT and SIGTERM', () => {
     process.emit('SIGTERM');
     expect(shutdowns()).toBe(1);
     expect(fake.state.killed).toEqual([]);
+  });
+});
+
+describe('Quit with a terminal open', () => {
+  it('exits only once the shells it ended have said they exited, or one that does while the app goes crashes it', async () => {
+    await launchApp();
+    const shells = await heldShells();
+    await quit();
+    expect(shutdowns()).toBe(1);
+    expect(shells.asked).toEqual([undefined]);
+    expect(fake.state.exited).toBe(false);
+    shells.gone();
+    await settle();
+    expect(fake.state.exited).toBe(true);
+    shells.restore();
   });
 });
 

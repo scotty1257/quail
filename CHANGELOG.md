@@ -242,6 +242,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/rename` in the Quail app and quail web shows the new title at once. Before, the window and the sidebar kept the old one until your next message.
 - In the terminal, `esc` pressed to hide the list of commands or files under the prompt no longer interrupts the answer that is being written. Press it again to interrupt.
 - In the terminal, the settings page stands aside while an approval waits, so one `enter` no longer answers both, and an `enter` still held down as it opens no longer changes its first setting.
+- Quitting the Quail app with a terminal open, or just after closing one, could end in macOS's "Quail quit unexpectedly", after your conversations were saved. Quit now waits for the terminals' shells to end first, two seconds at most.
 - **Weather, routes and times name places in English.** Tokyo was 東京都, 日本; it is now Tokyo, Japan.
 - The terminal wrote √4! for both sqrt(4)! and sqrt(4!), and mixed up other roots followed by a power. Each now has its own form.
 - A new todo no longer takes the number of one you deleted, so an old card or message that names a todo by number can't point to a different one.

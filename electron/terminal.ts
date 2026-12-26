@@ -16,6 +16,13 @@ import { withUtf8Locale } from './shellenv';
 export const KILL_AFTER_MS = 2000;
 
 /**
+ * How long a quit waits for the shells it hung up on before it kills them, and then for the killed ones to be reported.
+ * A shell takes milliseconds for either; the limits keep a quit from hanging on one that never goes.
+ */
+const QUIT_HANG_UP_MS = 1000;
+const QUIT_KILLED_MS = 1000;
+
+/**
  * How long the main end of a terminal's port stays open after its `{ exit }` is posted, so the message is delivered
  * before the port closes.
  */
@@ -392,8 +399,11 @@ interface Terminal {
  */
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>();
-  /** The shells told to go within killAfterMs, each with whether it has. */
-  private readonly ending = new Map<PtyProcess, () => boolean>();
+  /** The shells told to go that haven't reported their exit yet. */
+  private readonly ending = new Set<PtyProcess>();
+  /** Resolves each endAll that waits for `ending` to empty. */
+  private readonly waiting = new Set<() => void>();
+  private quitting = false;
   private nextId = 1;
 
   constructor(
@@ -421,6 +431,7 @@ export class TerminalManager {
     allowedFolders: Iterable<string>,
     connect: (id: string) => TerminalPort,
   ): TerminalOpened {
+    if (this.quitting) return { ok: false, error: 'Quail is quitting, so no terminal can open.' };
     const folders = [...allowedFolders];
     if (!terminalCwdAllowed(request.cwd, folders))
       return {
@@ -456,11 +467,8 @@ export class TerminalManager {
     try {
       port = connect(id);
     } catch (e) {
-      let gone = false;
-      pty.onExit(() => {
-        gone = true;
-      });
-      this.kill(pty, () => gone);
+      pty.onExit(() => this.reported(pty));
+      this.kill(pty);
       return { ok: false, error: `The terminal started but could not reach this window: ${messageOf(e)}.` };
     }
     const terminal: Terminal = { windowId, pty, port, shell: shell.file, exited: false, closed: false };
@@ -475,6 +483,7 @@ export class TerminalManager {
     pty.onExit(({ exitCode }) => {
       output.flush();
       terminal.exited = true;
+      this.reported(pty);
       if (terminal.closed) return;
       // The pane shows the exit and offers Restart, which opens a new terminal: this one is forgotten now, so
       // open-and-exit loops leave nothing behind, and its port closes once the exit has been delivered.
@@ -515,18 +524,28 @@ export class TerminalManager {
     for (const [id, terminal] of this.terminals) if (terminal.windowId === windowId) this.close(windowId, id);
   }
 
-  /** Ends every terminal: the app is quitting. */
+  /** Ends every terminal. */
   closeAll(): void {
     for (const [id, terminal] of this.terminals) this.close(terminal.windowId, id);
   }
 
-  /**
-   * Kills at once every shell that was ended and hasn't exited: the app is going, and with it the timer that would
-   * have killed one that ignores SIGHUP.
-   */
+  /** Kills at once every shell that was ended and hasn't reported its exit. */
   killRemaining(): void {
-    for (const [pty, exited] of this.ending) if (!exited()) killNow(pty);
-    this.ending.clear();
+    for (const pty of this.ending) killNow(pty);
+  }
+
+  /**
+   * Ends every terminal for good, before the app exits, and resolves once each shell has reported its exit. The app
+   * must wait for this: node-pty (1.1.0) reports an exit by calling JavaScript, and one it reports while Electron takes
+   * its Node environment down, when none can run, aborts the app with an uncaught Napi::Error. A shell still there
+   * after `hangUpMs` is killed (it ignores SIGHUP), and one not reported `killedMs` after that isn't waited for.
+   */
+  async endAll({ hangUpMs = QUIT_HANG_UP_MS, killedMs = QUIT_KILLED_MS } = {}): Promise<void> {
+    this.quitting = true;
+    this.closeAll();
+    if (hangUpMs > 0) await this.allReported(hangUpMs);
+    this.killRemaining();
+    await this.allReported(killedMs);
   }
 
   /** Whether a terminal, of any window or of one, is running a command: Quit's question, and closing a window's. */
@@ -577,7 +596,7 @@ export class TerminalManager {
 
   private end(terminal: Terminal): void {
     terminal.closed = true;
-    if (!terminal.exited) this.kill(terminal.pty, () => terminal.exited);
+    if (!terminal.exited) this.kill(terminal.pty);
     terminal.port.close();
   }
 
@@ -586,19 +605,38 @@ export class TerminalManager {
    * if it still hasn't exited after killAfterMs: a shell that ignores SIGHUP must not outlive its pane. The timer
    * doesn't hold the app open.
    */
-  private kill(pty: PtyProcess, exited: () => boolean): void {
+  private kill(pty: PtyProcess): void {
+    this.ending.add(pty);
     try {
       pty.kill('SIGHUP');
     } catch {}
     try {
       pty.destroy?.();
     } catch {}
-    this.ending.set(pty, exited);
     const timer = setTimeout(() => {
-      this.ending.delete(pty);
-      if (!exited()) killNow(pty);
+      if (this.ending.has(pty)) killNow(pty);
     }, this.o.killAfterMs ?? KILL_AFTER_MS);
     timer.unref?.();
+  }
+
+  /** A shell has reported its exit. */
+  private reported(pty: PtyProcess): void {
+    this.ending.delete(pty);
+    if (this.ending.size === 0) for (const done of this.waiting) done();
+  }
+
+  /** Resolves when every shell told to go has reported its exit, or after `ms`. */
+  private allReported(ms: number): Promise<void> {
+    if (this.ending.size === 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.waiting.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.waiting.add(done);
+    });
   }
 }
 

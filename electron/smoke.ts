@@ -119,8 +119,9 @@ const SMOKE_WINDOW = 0;
 
 /**
  * The smoke run's terminal step: opens a terminal in `cwd` through `terminals` as a window would, types an `echo` on
- * the page's end of the channel and waits for its output, then closes the terminal. It checks that node-pty loads in
- * the packaged app and that its spawn-helper runs. `channel` makes a connected pair of ports.
+ * the page's end of the channel and waits for its output, then ends the terminal as Quit does, since the app exits
+ * next. It checks that node-pty loads in the packaged app and that its spawn-helper runs. `channel` makes a connected
+ * pair of ports.
  */
 export function smokeTerminal(
   terminals: TerminalManager,
@@ -137,15 +138,13 @@ export function smokeTerminal(
     });
     if (!opened.ok || !page)
       return resolve({ ok: false, reason: opened.ok ? 'the terminal had no port' : opened.error });
-    const id = opened.id;
     let output = '';
     let done = false;
     const finish = (result: SmokeResult) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      terminals.close(SMOKE_WINDOW, id);
-      resolve(result);
+      void terminals.endAll().then(() => resolve(result));
     };
     const timer = setTimeout(
       () =>

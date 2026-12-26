@@ -529,15 +529,73 @@ describe('TerminalManager', () => {
     expect(manager.isBusy(2, 't2')).toBe(false);
   });
 
-  it('kills at once, when the app goes, a shell that has not hung up yet', () => {
+  it('waits at Quit until every shell it ended has said it exited, also one whose pane was closed before', async () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager(undefined, 60_000);
+    for (let i = 0; i < 3; i++) manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.close(1, 't1');
+    let ended = false;
+    const quit = manager.endAll({ hangUpMs: 60_000 }).then(() => {
+      ended = true;
+    });
+    expect(ptys.map((p) => p.killed)).toEqual([['SIGHUP'], ['SIGHUP'], ['SIGHUP']]);
+    ptys[1].exit?.({ exitCode: 0 });
+    ptys[2].exit?.({ exitCode: 0 });
+    await tick();
+    expect(ended).toBe(false);
+    ptys[0].exit?.({ exitCode: 0 });
+    await quit;
+    expect(ptys.map((p) => p.killed)).toEqual([['SIGHUP'], ['SIGHUP'], ['SIGHUP']]);
+  });
+
+  it('kills at Quit a shell that ignores the hangup, and waits for its exit too', async () => {
     const root = temp();
     const { manager, connect, ptys } = fakeManager(undefined, 60_000);
     manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
-    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
-    manager.closeAll();
+    let ended = false;
+    const quit = manager.endAll({ hangUpMs: 10, killedMs: 60_000 }).then(() => {
+      ended = true;
+    });
+    await vi.waitFor(() => expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']), 4000);
+    await tick();
+    expect(ended).toBe(false);
     ptys[0].exit?.({ exitCode: 0 });
-    manager.killRemaining();
-    expect(ptys.map((p) => p.killed)).toEqual([['SIGHUP'], ['SIGHUP', 'SIGKILL']]);
+    await quit;
+  });
+
+  it('never holds up a Quit for a shell that says nothing even once killed', async () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager(undefined, 60_000);
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    await manager.endAll({ hangUpMs: 0, killedMs: 10 });
+    expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']);
+  });
+
+  it('still waits at Quit for a shell killed after its pane closed that has not said it exited', async () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager(undefined, 5);
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.close(1, 't1');
+    await vi.waitFor(() => expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']), 4000);
+    let ended = false;
+    const quit = manager.endAll({ hangUpMs: 60_000 }).then(() => {
+      ended = true;
+    });
+    await tick();
+    expect(ended).toBe(false);
+    ptys[0].exit?.({ exitCode: 0 });
+    await quit;
+  });
+
+  it('opens no terminal once the app is quitting', async () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager();
+    await manager.endAll();
+    expect(manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect)).toEqual({
+      ok: false,
+      error: 'Quail is quitting, so no terminal can open.',
+    });
+    expect(ptys).toEqual([]);
   });
 });
 
@@ -734,14 +792,23 @@ describe.skipIf(ptyMissing !== undefined)(`a real pty${ptyMissing ? ` (skipped: 
     await until(() => !alive(pid), 5000);
   });
 
-  it("passes the smoke run's terminal step", async () => {
+  it("passes the smoke run's terminal step, which ends only once its shell has said it exited", async () => {
     vi.stubEnv('SHELL', '/bin/sh');
     const root = temp();
+    let exited = false;
     const manager = new TerminalManager({
-      spawn: () => spawn,
+      spawn: () => (file, args, o) => {
+        const pty = (spawn as SpawnPty)(file, args, o);
+        pty.onExit(() => {
+          exited = true;
+        });
+        return pty;
+      },
       env: () => ({ SHELL: '/bin/sh', PATH: '/usr/bin:/bin' }),
     });
     expect(await smokeTerminal(manager, root, portPair, 10_000)).toEqual({ ok: true });
+    // The app exits next, and a shell that said so any later would crash it.
+    expect(exited).toBe(true);
     expect(manager.running(0)).toBe(0);
     expect(SMOKE_TERMINAL_OUTPUT).toBe('quail-smoke-42');
   });
