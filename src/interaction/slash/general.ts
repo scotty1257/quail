@@ -342,6 +342,7 @@ export function cmdRename(ctx: CommandContext) {
   const title = sessionTitle(args);
   if (!title) return notice(BLANK_TITLE, 'error');
   s.rename(title);
+  host.refresh(); // the page's title and its list of conversations name it
   notice(`Renamed to “${title}”`, 'ok');
 }
 

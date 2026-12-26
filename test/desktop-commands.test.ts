@@ -837,6 +837,12 @@ describe("a command's notices and /help on a page (#415)", () => {
     expect(await toneOf(sessionId, '/jobs 9')).toBe('error');
   });
 
+  it('/rename tells the page the new title at once, not at the next turn', async () => {
+    const { sessionId } = await openProject();
+    await call('command.invoke', { sessionId, line: '/rename Birds' });
+    expect(controllers('status.changed').at(-1)).toMatchObject({ title: 'Birds' });
+  });
+
   it('does not call a job that was not stopped good news', async () => {
     const { sessionId } = await openProject();
     expect(await toneOf(sessionId, '/jobs kill 9')).toBeUndefined();
