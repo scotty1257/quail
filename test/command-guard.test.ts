@@ -350,7 +350,8 @@ describe('the guard of a command', () => {
     );
     await new Promise((r) => setTimeout(r, 100));
     expect(there(-pgid)).toBe(false);
-    expect(kill.mock.calls.filter(([, signal]) => signal === 'SIGKILL')).toEqual([]);
+    // Only its own: the group of the test before lost its guard, and quail's SIGKILL for that one may come due here.
+    expect(kill.mock.calls.filter(([pid, signal]) => pid === -pgid && signal === 'SIGKILL')).toEqual([]);
   }, 20_000);
 
   // macOS says EPERM for a moment when the last processes of a command end together.
