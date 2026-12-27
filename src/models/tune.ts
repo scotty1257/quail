@@ -143,7 +143,12 @@ const LOADING: Record<LoadKey, Kind> = {
 
 const SAMPLING_KEYS = Object.keys(ANSWERING) as SamplingKey[];
 const LOAD_KEYS = Object.keys(LOADING) as LoadKey[];
-const isLoadKey = (key: TuneKey): key is LoadKey => Object.hasOwn(LOADING, key);
+
+/** Whether a value is one the model loads with, rather than one that goes with each request. */
+export const isLoadKey = (key: TuneKey): key is LoadKey => Object.hasOwn(LOADING, key);
+
+/** Whether `key`, as a client sent it, names one of /tune's values. */
+export const isTuneKey = (key: string): key is TuneKey => Object.hasOwn(ANSWERING, key) || Object.hasOwn(LOADING, key);
 
 /** The id of a `local/<id>` model in the folder. */
 const idOf = (model: string) => model.slice('local/'.length);
