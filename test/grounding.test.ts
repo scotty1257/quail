@@ -206,6 +206,7 @@ describe('what a search is planned from', () => {
 
     it.each([
       ['reminders', { action: 'list' }],
+      ['reminders', { action: 'events' }],
       ['notes', { action: 'search', text: 'dentist' }],
       ['todos', { action: 'list' }],
       ['memory', { action: 'search', text: 'wife' }],

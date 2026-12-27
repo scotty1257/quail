@@ -323,7 +323,7 @@ function chatPrompt(s: Session): string {
       ? "- notes / todos: manage the user's notes and todo list when asked. A new note goes to Apple's Notes app."
       : "- notes / todos: manage the user's notes and todo list when asked.",
     process.platform === 'darwin'
-      ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.'
+      ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters. It also reads and adds Calendar events ("what\'s on Thursday?").'
       : '',
     `- ${webLine(s)}`,
     "- location, places, route, weather: anything about where the user is or is going — where they are, what's nearby (food, coffee, pharmacies, parks, chargers…), how far and how long to get somewhere, directions, the weather and local time. Call location first when the answer depends on where they are; say when the location is only approximate (from the IP address).",

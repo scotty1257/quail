@@ -61,11 +61,16 @@ describe('packagerOptions', () => {
     expect(options(LOCAL_IDENTITY).icon).toBe(join(ROOT, 'dist', 'Quail.icns'));
   });
 
-  it('carries the Reminders and microphone usage strings, and no camera or speech-recognition string', () => {
+  it('carries the Reminders, Calendar and microphone usage strings, and no camera or speech-recognition string', () => {
     const info = options(LOCAL_IDENTITY).extendInfo;
     expect(info.NSAppleEventsUsageDescription).toBe(
-      'Quail uses Reminders and Notes when you ask it to add a reminder or note, or read your reminders.',
+      'Quail uses Reminders, Calendar and Notes when you ask it to add a reminder, event or note, or read your reminders and events.',
     );
+    // The Calendar app checks this permission too before it answers, and macOS doesn't ask without a reason to show.
+    expect(info.NSCalendarsFullAccessUsageDescription).toBe(
+      'Quail reads your calendars when you ask what is on, and adds the events you ask for.',
+    );
+    expect(info.NSCalendarsUsageDescription).toBe(info.NSCalendarsFullAccessUsageDescription);
     expect(info.NSMicrophoneUsageDescription).toBe(
       'Quail listens when you press the mic button or turn on Talk, and turns your speech into text on your Mac.',
     );

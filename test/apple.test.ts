@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseWhen, sortEvents, whenProblem } from '../src/apple';
-
-describe("today's events", () => {
-  it('sorts by start time, not by the locale time string', () => {
-    const out = ['36000\t10:00:00 AM — Review', '50400\t2:00:00 PM — Dentist', '32400\t9:00:00 AM — Standup', ''].join(
-      '\n',
-    );
-    expect(sortEvents(out)).toEqual(['9:00:00 AM — Standup', '10:00:00 AM — Review', '2:00:00 PM — Dentist']);
-  });
-});
+import { parseWhen, whenProblem } from '../src/apple';
 
 describe('parseWhen', () => {
   it('rejects dates and times that do not exist instead of rolling them over', () => {

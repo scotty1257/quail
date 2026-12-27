@@ -46,9 +46,14 @@ const APP_FILES = [
   'dist/web',
 ];
 
+/** Why Quail wants to see the calendars, as macOS shows it when it asks. */
+const CALENDARS_USAGE = 'Quail reads your calendars when you ask what is on, and adds the events you ask for.';
+
 /**
- * The app's Info.plist additions. Reminders goes through osascript, so macOS asks for Apple Events in Quail's name
- * and needs a reason to show. The web client records speech for the mic button and Talk, so macOS asks for the
+ * The app's Info.plist additions. Reminders, Calendar and Notes go through osascript, so macOS asks for Apple Events in
+ * Quail's name and needs a reason to show. The Calendar app also checks that whoever asks it for events may see the
+ * owner's calendars, a permission of its own with a reason of its own: the first key is macOS 14's, the second the one
+ * before it. The web client records speech for the mic button and Talk, so macOS asks for the
  * microphone and shows NSMicrophoneUsageDescription; without it macOS would end the app at the first recording.
  * Apple's list of usage-description keys (Bundle Resources, "Protected resources") has none for screen capture or
  * Accessibility: macOS asks for those without one. There is no camera or speech-recognition string, because the app
@@ -62,7 +67,9 @@ const APP_FILES = [
  */
 const INFO = {
   NSAppleEventsUsageDescription:
-    'Quail uses Reminders and Notes when you ask it to add a reminder or note, or read your reminders.',
+    'Quail uses Reminders, Calendar and Notes when you ask it to add a reminder, event or note, or read your reminders and events.',
+  NSCalendarsFullAccessUsageDescription: CALENDARS_USAGE,
+  NSCalendarsUsageDescription: CALENDARS_USAGE,
   NSMicrophoneUsageDescription:
     'Quail listens when you press the mic button or turn on Talk, and turns your speech into text on your Mac.',
   CFBundleDocumentTypes: [
@@ -250,7 +257,7 @@ async function main() {
   if (!identity) {
     console.warn(
       `Signing Quail.app ad hoc: your keychain has no "${LOCAL_IDENTITY}" certificate, so macOS will forget Quail's ` +
-        'Screen Recording, Accessibility and Reminders permissions every time you rebuild. Make the certificate once ' +
+        'Screen Recording, Accessibility, Reminders and Calendar permissions every time you rebuild. Make the certificate once ' +
         '(docs/desktop/app.md, "The signing certificate"), then run npm run desktop:app again.',
     );
   }

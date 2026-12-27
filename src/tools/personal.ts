@@ -271,7 +271,7 @@ export const macNotesTool = defineTool({
     try {
       await addAppleNote(note);
     } catch (e) {
-      return { output: appleProblem('Notes', e), isError: true };
+      return { output: appleProblem('Notes', e, 'note'), isError: true };
     }
     return {
       output: `Added to the Notes app (quail's copy is note #${store.addNote(note)}).`,

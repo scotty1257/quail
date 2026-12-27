@@ -30,7 +30,7 @@ under the name Quail: macOS asks for permissions in Electron's name, and the Doc
 
 ## The signing certificate
 
-macOS records Screen Recording, Accessibility and Reminders grants against the app's code signature. An ad-hoc
+macOS records Screen Recording, Accessibility, Reminders and Calendar grants against the app's code signature. An ad-hoc
 signature is different on every build, so each rebuild is a new app to macOS and the grants are gone. A self-signed
 certificate gives every build the same signature. Make it once:
 
@@ -79,7 +79,7 @@ volume (or in `/tmp`) is refused, and the window shows the refusal, which names 
 those, Reload and ⌘Q ask first while a command is running.
 
 **Everything the terminal has on this Mac.** The local model and `/model`, the MCP servers in config.toml, screen
-control, Reminders and the sandbox all work in the app, through the same engine. One part of `/model` is the
+control, Reminders, Calendar and the sandbox all work in the app, through the same engine. One part of `/model` is the
 terminal's alone: the app's model picker (Model on the home page, or the model's name under the composer) lists,
 filters and switches between the local and hosted models, and a typed `/model` gives a plain list of them, but
 Find on Hugging Face, downloads and model details are in the terminal's `/model` and `quail pull`. The engine gets your login shell's
@@ -195,9 +195,9 @@ notification says so, and Settings shows when it stopped and its last output. If
 config.toml it can't read, say), the app stops restarting it and Settings says why. Fix the cause, then quit and
 reopen Quail.
 
-**Its own permissions.** macOS asks for Screen Recording, Accessibility, Reminders and, the first time you record,
-the microphone in Quail's name, and lists Quail under System Settings ▸ Privacy & Security. The app asks for no camera
-or Bluetooth access.
+**Its own permissions.** macOS asks for Screen Recording, Accessibility, Reminders, Calendar (to control the app, and to
+see your calendars) and, the first time you record, the microphone in Quail's name, and lists Quail under System
+Settings ▸ Privacy & Security. The app asks for no camera or Bluetooth access.
 
 **Electron's runAsNode fuse stays on.** Electron can be built so its binary refuses to run as plain Node
 (`ELECTRON_RUN_AS_NODE=1`). Quail is not built that way, because it runs as Node twice: the app reads your login

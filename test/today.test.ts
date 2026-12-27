@@ -96,6 +96,14 @@ describe('a source of the briefing that cannot be read', () => {
     expect(p).not.toContain('nothing scheduled');
   });
 
+  it('goes on without a calendar that takes too long, and says so', async () => {
+    pretendPlatform('darwin');
+    sources.events.mockRejectedValue(Object.assign(new Error('Command failed: osascript'), { killed: true }));
+    const p = await prompt();
+    expect(p).toMatch(/Calendar today: not checked\. Calendar didn't answer in time/);
+    expect(p).toContain('Call mom');
+  });
+
   it.each([
     ['an error status', async () => new Response('', { status: 503 })],
     ['a page that is not the forecast', async () => new Response('Unknown location')],
