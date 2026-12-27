@@ -192,7 +192,7 @@ export const weatherTool = defineTool({
       ),
   }),
   risk: 'network',
-  traits: traitsFor({ publicResult: (a) => namesPlace(a.place) }),
+  traits: traitsFor({ publicResult: (a) => namesPlace(a.place), readsOnly: () => true }),
   label: (a) => [a.place || 'here', spanLabel(a.days ?? 1, a.part)].filter(Boolean).join(' · '),
   async run({ place, days = 1, part }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);

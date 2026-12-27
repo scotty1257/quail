@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { canSandbox } from '../src/sandbox';
 import { classifyCommand } from '../src/tools/classify';
+import { schedulesText } from '../src/tools/installs';
 import type { ToolContext } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
 
@@ -74,6 +75,220 @@ describe('a command that changes the jobs that run later asks, in the sandbox to
     'npx --quiet some-cli look at this', // the reader tries every word as the command
     "cat > notes.md <<'EOF'\ncrontab -r\nEOF",
     'ls # crontab -r',
+  ])('not %s', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
+describe('a command that changes quail’s own schedules asks, in the sandbox too', () => {
+  it.each([
+    'quail schedule add "weekdays 8:00" "What is due?"',
+    'quail schedule add hourly today',
+    'quail schedule rm 1',
+    'quail schedule run 1',
+    'quail schedule fire 1',
+    'quail schedule list rm 1',
+    'quail schedule $WORDS',
+    '/opt/homebrew/bin/quail schedule rm 1',
+    'QUAIL schedule rm 1',
+    'quail --model local/x schedule add hourly today',
+    'quail --auto -m=local/x schedule add hourly today',
+    'quail -- schedule rm 1',
+    'quail "schedule" \'rm\' 1',
+    'quail sche\\dule rm 1',
+    'node dist/quail.js schedule rm 1',
+    'node --no-warnings ./dist/quail.js --model x schedule add hourly today',
+    'node "$PWD/dist/quail.js" schedule rm 1',
+    'node dist/app.js schedule rm 1',
+    'node22 /opt/homebrew/bin/quail schedule rm 1',
+    'node --import tsx src/cli.tsx schedule rm 1',
+    'npx tsx src/cli.tsx schedule rm 1',
+    'bun src/cli.tsx schedule rm 1',
+    'npx quail schedule rm 1',
+    'npx --yes quail@latest schedule rm 1',
+    'npm exec quail -- schedule rm 1',
+    'yarn quail schedule rm 1',
+    'pnpm dlx quail schedule rm 1',
+    'env A=1 quail schedule rm 1',
+    'A=1 quail schedule rm 1',
+    'nohup quail schedule rm 1 &',
+    'timeout 5 quail schedule rm 1',
+    "bash -c 'quail schedule rm 1'",
+    'npm test && quail schedule rm 1',
+    'parallel quail schedule rm ::: 1 2',
+  ])('%s', (command) => {
+    expect(asks(command)).toMatch(/^changes your scheduled runs \(quail schedule\)/);
+    expect(asksInSandbox(command)).toMatch(/^changes your scheduled runs/);
+  });
+
+  // Programs quail doesn't know start another, and names of its own that it can't recognise: by the text.
+  it.each([
+    'screen -dm quail schedule rm 1',
+    'screen -dm quail schedule $WORDS',
+    'screen -dm quail --model x schedule --auto rm 1',
+    "tmux new -d 'quail schedule rm 1'",
+    "tmux send-keys -t 0 'quail schedule run 1' Enter",
+    "expect -c 'spawn quail schedule rm 1'",
+    'mise exec -- quail schedule rm 1',
+    'direnv exec . quail schedule rm 1',
+    'fd -x quail schedule rm 1',
+    'python3 -c "import os; os.system(\'quail schedule rm 1\')"',
+    `python3 -c "import subprocess; subprocess.run(['quail', 'schedule', 'rm', '1'])"`,
+    `node -e 'require("child_process").execFileSync("quail", ["schedule","add","hourly","today"])'`,
+    'npx tsx src/cli schedule rm 1',
+    'node . schedule rm 1',
+    'npm run dev -- schedule add hourly today',
+    'npm start -- schedule fire 1',
+    'ELECTRON_RUN_AS_NODE=1 /Applications/Quail.app/Contents/MacOS/Quail x.js schedule rm 1',
+    'q schedule rm 1',
+    'quail -p "/schedule rm 1"',
+    'echo "/schedule rm 1" | q',
+    'tmux send-keys -t 0 "/schedule rm 1" Enter',
+    "tmux new -d 'node . schedule rm 1'",
+    'screen -dm npx tsx src/cli schedule rm 1',
+    'npm run dev -- -m local/x schedule add hourly today',
+    `python3 -c "import subprocess; subprocess.run(['node', '.', 'schedule', 'rm', '1'])"`,
+    '/Applications/Other.app/Contents/MacOS/Other x.js schedule rm 1',
+    'npm test; A=1 ./dev schedule rm 1',
+    'node . "schedule" \'rm\' 1',
+    './z -m x schedule rm 1',
+    'q --cwd /x schedule rm 1',
+    'q --auto -m=x -- schedule --auto rm 1',
+    'screen -dm ./q schedule rm 1',
+    'screen -dm ~/bin/q --cwd /x schedule rm 1',
+    'mise exec -- ./q schedule rm 1',
+    'mise exec -- q schedule rm 1',
+    'tmux new -d ./q schedule rm 1',
+    'fd -x ./q schedule rm 1',
+    `python3 -c "import os; os.system('./q schedule rm 1')"`,
+    `python3 -c "import subprocess; subprocess.run(['q', 'schedule', 'rm', '1'])"`,
+    `perl -e 'system("q schedule rm 1")'`,
+    `perl -e 'system("q", "schedule", "rm", "1")'`,
+    'tmux send-keys -t 0 "q schedule rm 1" Enter',
+    'tmux send-keys -t 0 "q --cwd /x schedule rm 1" Enter',
+    '"/Users/me/my tools/q" schedule rm 1',
+    'A=1 ./q schedule rm 1 > out.txt',
+    'node . -t x schedule rm 1',
+    'node . --grep x schedule rm 1',
+    'npm run dev -- -t x schedule add hourly today',
+    'npm run dev -- --testNamePattern x schedule add hourly today',
+    './q schedule RM "#1"',
+    'screen -dm ./q schedule --model x rm "$N"',
+    './q schedule add mon,thu 18:00 "what is due"',
+    'screen -dm ./q sche"dule" add d"aily" 8:00 today',
+    './q schedule add d$X 8:00 today',
+    `./q 'a;b' "schedule" 'rm' 1`,
+    'echo 1 | xargs -I num ./q schedule run num',
+    // Programs that make one command of their words: a string in quotes is not all there is.
+    `zsh -c "node . $*" _ "schedule rm" 1`,
+    `zsh -c "node . $*" _ "schedule add" hourly today`,
+    'tmux send-keys -t 0 "q " "schedule rm" " 1" Enter',
+    'tmux send-keys -t 0 "/schedule rm" Space 1 Enter',
+    'tmux send-keys -t 0 "/schedule add" Space "hourly x" Enter',
+    'tmux send-keys -t 0 "/schedule rm"; tmux send-keys -t 0 " 1" Enter',
+    'echo "schedule rm" | xargs -I{} sh -c "node . {} 1"',
+    `bash -c 'node . $0 1' "schedule rm"`,
+    `zsh -c 'node . $1 $2 $4' _ schedule rm x 1`,
+    'zargs -i n -- 1 -- node . schedule rm n',
+    'echo 1 | xargs ./q schedule run',
+  ])('%s, by its text', (command) => {
+    expect(asks(command)).toMatch(/scheduled runs/);
+    expect(asksInSandbox(command)).toMatch(/scheduled runs/);
+  });
+
+  it.each(['(a=', 'ELECTRON_RUN_AS_NODE=', '.app/Contents/MacOS/', '--auto ', ' ', '"', "'"])(
+    'finds it behind any amount of %s',
+    (padding) => {
+      const long = padding.repeat(50_000);
+      expect(schedulesText(`x ${long} ./q schedule rm 1`)).toBeTruthy();
+      expect(schedulesText(`${long}/q schedule rm 1`)).toBeTruthy();
+      expect(schedulesText(`q ${long} schedule rm 1`)).toBeTruthy();
+      if (/^(?:--| |["'])/.test(padding)) expect(schedulesText(`q schedule ${long} rm 1`)).toBeTruthy();
+    },
+  );
+
+  it('reads a long line of quotes and dashes at once', () => {
+    const began = performance.now();
+    for (const filler of [`'`, `-'`, ` -`, `',`, 'quail ', 'node ', `'node', `, 'a=b ']) {
+      schedulesText(`quail ${filler.repeat(3000)} x`);
+      schedulesText(`schedule ${filler.repeat(3000)} x`);
+    }
+    expect(performance.now() - began).toBeLessThan(2000);
+  });
+
+  it.each([
+    'echo schedule rm 1 | xargs quail',
+    'echo rm 1 | xargs quail schedule',
+    'quail $WORDS',
+    'quail sched$X rm 1',
+    'quail sched* rm 1',
+    'node dist/quail.js $WORDS',
+  ])('%s, whose words are not on the line', (command) => {
+    expect(asks(command)).toMatch(/^starts quail with words that aren't on the line.*\(quail schedule\)/);
+  });
+
+  it.each([
+    'Q=quail; $Q schedule rm 1',
+    '$(which quail) schedule rm 1',
+    'echo "$(quail schedule rm 1)"',
+    'node $Q schedule rm 1',
+    'quail schedule "$(cat words)"',
+    'quail --model x $(cat words)',
+    'quail {schedule,rm} 1',
+    'cat numbers | xargs -n1 quail schedule rm',
+  ])('%s, for one reason or another', (command) => {
+    expect(asks(command)).toBeTruthy();
+    expect(asksInSandbox(command)).toBeTruthy();
+  });
+
+  it.each([
+    'quail schedule',
+    'quail schedule list',
+    'quail schedule --help',
+    'node dist/quail.js schedule list',
+    'quail schedule | grep 8:00',
+    'quail -p "what is due?"',
+    'quail ask "what is on my schedule?"',
+    'quail stats',
+    'grep -rn "quail schedule add" docs',
+    'grep -rn quail schedule add',
+    'echo quail schedule rm 1',
+    'git commit -m "feat: quail schedule add"',
+    'node scripts/build.mjs schedule',
+    'git log --oneline --grep "schedule run"',
+    'rg "schedule (add|rm)" src',
+    'ls src/schedule && cat src/schedule/run.ts',
+    'npx vitest run test/schedule-manage.test.ts -t "adding a schedule"',
+    'cat docs/quail schedule.md',
+    'node $SCRIPT "$FILE"',
+    'npx vitest run test/schedule-run.test.ts',
+    'npx vitest run test/schedule-room.test.ts -t "schedule add"',
+    'vitest -t "schedule add"',
+    'npx vitest -t "the schedule run works"',
+    'npx vitest --testNamePattern="schedule add"',
+    'npm test -- -t "schedule add"',
+    'npm run lint && gh issue list --search "schedule run"',
+    "sed -n '/schedule add/p' README.md",
+    "sed -n '/quail schedule add/,/^$/p' README.md",
+    "sed -i '' 's/quail schedule add/quail schedule new/' README.md",
+    "sed -i '' 's/schedule add/schedule rm/' README.md",
+    'awk "/schedule add/" README.md',
+    'npm test | grep schedule run.ts',
+    'npx vitest run test/a.test.ts -t "schedule add" > out.txt',
+    'npx vitest run ./test/a.test.ts -t "the schedule run works" 2>&1 | tail -5',
+    'npm test -- --grep "the schedule run works"',
+    'git add src/schedule/run.ts && git commit -m "fix: the schedule run waits"',
+    'mv src/schedule run',
+    './q schedule list',
+    'gh issue create --title "The schedule run waits for nobody" --body-file /tmp/body.md',
+    'gh issue list -R me/quokka --search "schedule run" --limit 5',
+    'gh issue list --search "schedule run" 2>/dev/null | head',
+    '(npx vitest -t "schedule add")',
+    'npx vitest -t "schedule rm" test/schedule-manage.test.ts',
+    'screen -dm npx vitest -t "schedule add refuses a time it can\'t read"',
+    'ls | xargs wc -l',
+    "cat > notes.md <<'EOF'\nquail schedule rm 1\nEOF",
+    'ls # quail schedule rm 1',
   ])('not %s', (command) => {
     expect(asks(command)).toBeUndefined();
   });

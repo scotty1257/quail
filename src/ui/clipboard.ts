@@ -3,6 +3,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from '../paths';
 import { ensurePrivateDir } from '../privatefs';
+import { osascriptBin } from '../util/osascript';
 
 export { type CopyPick, codeBlocks, pickCopy } from '../interaction/copy';
 
@@ -23,7 +24,8 @@ export function copyToClipboard(text: string): boolean {
  * image. The path is typed into the input, where extractImages attaches it like a dragged-in file.
  */
 export function pasteClipboardImage(dir = join(dataDir(), 'pastes')): string | undefined {
-  if (process.platform !== 'darwin') return undefined;
+  const osascript = process.platform === 'darwin' ? osascriptBin() : undefined;
+  if (!osascript) return undefined;
   try {
     ensurePrivateDir(dir);
     // Pastes are only needed while the conversation that used them is fresh: keep a week.
@@ -34,7 +36,7 @@ export function pasteClipboardImage(dir = join(dataDir(), 'pastes')): string | u
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const file = join(dir, `paste-${stamp}.png`);
     execFileSync(
-      'osascript',
+      osascript,
       [
         '-e',
         `set f to open for access (POSIX file "${file}") with write permission`,

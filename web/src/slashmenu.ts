@@ -172,6 +172,10 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
   '/mockup': { group: 'Tools and memory', here: 'List the mockups Quail made, or remove them all.' },
   '/memory': { group: 'Tools and memory', here: 'See, search and edit what Quail remembers.' },
   '/todos': { group: 'Tools and memory', here: 'Show your open todos.' },
+  '/schedule': {
+    group: 'Tools and memory',
+    here: 'Show the questions Quail asks itself at set times, on your Mac.',
+  },
   '/settings': { group: 'Settings', here: 'Open Settings: models, approvals, interface and voice.' },
   '/config': { group: 'Settings', here: 'Show where the config files are.' },
   '/help': { group: 'Help', here: 'Show commands and shortcuts.' },

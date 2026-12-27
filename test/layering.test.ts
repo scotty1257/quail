@@ -73,6 +73,7 @@ describe('module layering', () => {
       'index.ts',
       'mockup.ts',
       'model.ts',
+      'schedule.ts',
       'session.ts',
       'tune.ts',
       'view3d.ts',

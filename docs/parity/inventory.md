@@ -83,6 +83,7 @@ Classifications:
 | cli:profile | cli | profile |  |
 | cli:pull | cli | pull |  |
 | cli:remote | cli | remote |  |
+| cli:schedule | cli | schedule |  |
 | cli:serve | cli | serve |  |
 | cli:sessions | cli | sessions |  |
 | cli:settings | cli | settings |  |
@@ -216,6 +217,7 @@ Classifications:
 | slash:/retry | slash | run your last message again (undoing that turn first) |  |
 | slash:/rewind | slash | restore files + conversation to an earlier turn |  |
 | slash:/say | slash | read answers aloud (macOS say): /say, /say stop |  |
+| slash:/schedule | slash | questions quail asks itself at set times (add "weekdays 8:00" "What is due today?" · run 1 · rm 1) |  |
 | slash:/sessions | slash | search past sessions: /sessions <words> |  |
 | slash:/settings | slash | change settings (models, approvals, interface, voice…) and save them to config.toml |  |
 | slash:/think | slash | set how much the model thinks: off, low, medium, high or on |  |
@@ -514,6 +516,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:eval | cli | Measures local models from the command line; nothing to measure from a browser. |
 | cli:profile | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | cli:pull | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| cli:schedule | cli | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
 | cli:serve | cli | A local HTTP API for scripts on the Mac; quail web is the browser's server. |
 | cli:setup | cli | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | cli:shell-init | cli | Installs a widget in your shell prompt, which a page does not own. |
@@ -560,6 +563,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| slash:/schedule | slash | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:chat:screen | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:code:screen | tool | A macOS tool; the cloud engine runs on Linux. |

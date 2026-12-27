@@ -8,6 +8,7 @@ import { type FileHistory, forwardFileHistory, openFileHistory } from '../agent/
 import type { SavedCopy } from '../agent/savedcopy';
 import type { AgentEvent, TurnWords } from '../agent/session';
 import { Session } from '../agent/session';
+import { UNATTENDED_LINE } from '../agent/unattended';
 import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
 import { docsLeftOut } from '../apidocs/sources';
@@ -331,8 +332,12 @@ function chatPrompt(s: Session): string {
     `- ${FINANCE_LINE}`,
     '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
     "- read_file / list_dir / grep: look at files on the user's computer when they ask about them (paths are relative to where quail started, ~ works).",
-    '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
-    ASK_USER_GUIDE,
+    ...(s.unattended
+      ? []
+      : [
+          '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
+          ASK_USER_GUIDE,
+        ]),
     hasScreen(s) ? SCREEN_GUIDE : '',
     hasView3d(s) ? VIEW3D_GUIDE : '',
     hasMockup(s) ? MOCKUP_GUIDE : '',
@@ -401,6 +406,7 @@ function chatContext(s: Session, panes: string[] = []): string {
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
     openTodos(s.tellsOfCards),
     searchOffLine(s),
+    s.unattended ? UNATTENDED_LINE : '',
     ...panes,
     '</context>',
   ]
@@ -809,6 +815,8 @@ export function createSession(o: {
   screen?: boolean;
   /** The surface draws tool cards (see SessionInit.drawsCards); a mode switch and a resume carry it over. */
   drawsCards?: boolean;
+  /** A schedule started it and nobody is there (see SessionInit.unattended). */
+  unattended?: boolean;
   /** The conversation's 3D viewer, when the conversation already has one (/code, /chat); else a new one. */
   viewer3d?: Viewer3d;
   /** The scene a resumed session saved (JSON text), opened again in a new viewer (see Viewer3d.restoreSaved). */
@@ -933,7 +941,7 @@ export function createSession(o: {
     }
     let context: string | undefined;
     if (s.mode === 'chat') {
-      s.turn.memories = await untilStopped(signal, memoriesForPrompt(s.config, typed));
+      s.turn.memories = await untilStopped(signal, memoriesForPrompt(s.config, typed, { counts: !s.unattended }));
       if (signal.aborted) return;
       context = chatContext(s, panes);
     } else {
@@ -965,10 +973,13 @@ export function createSession(o: {
   }
 
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
-  const tools = toolsFor(o.mode, o.config).filter((t) => o.screen !== false || t.name !== SCREEN_TOOL);
+  const tools = toolsFor(o.mode, o.config)
+    .filter((t) => o.screen !== false || t.name !== SCREEN_TOOL)
+    // Unattended, it isn't offered what it could never use. A call of one is refused all the same (unattended.ts).
+    .filter((t) => !o.unattended || t.traits?.readsOnly);
   if (o.mode === 'code' && hasApiDocs(o.config, o.cwd)) tools.splice(4, 0, apiDocsTool);
   // Skills are listed in the skill tool's description, part of the cached prefix: read once here, fixed for the session.
-  const skills = o.skills !== false && o.mode !== 'ask' ? loadSkills(o.cwd) : [];
+  const skills = o.skills !== false && o.mode !== 'ask' ? loadSkills(o.unattended ? undefined : o.cwd) : [];
   if (skills.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, skillTool(skills));
   if (agents.length)
     tools.splice(
@@ -995,6 +1006,7 @@ export function createSession(o: {
     beforeTurn,
     rules: o.rules,
     drawsCards: o.drawsCards,
+    unattended: o.unattended,
     egress: o.egress,
     savedIn: o.savedIn,
     pinned: o.pinned,
@@ -1066,6 +1078,9 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     ephemeral: true,
     viewer3d: parent.viewer3d,
     mockups: parent.mockups,
+    // One run: nobody watches the subagent either, and what the one was given to open, the other was.
+    unattended: parent.unattended,
+    openable: parent.openable,
     // Its tool calls go into the parent's history, so the parent's /rewind and /undo cover them.
     history: forwardFileHistory(parent.history),
   });

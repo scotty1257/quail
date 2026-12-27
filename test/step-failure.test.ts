@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { HOSTED_RETRIES, hostedRetryDelay, stepFailure } from '../src/agent/turn';
 import { TurnState } from '../src/agent/turnstate';
 import { DEFAULTS } from '../src/config';
 import { BackendError } from '../src/llm/backend';
+import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 
 /** The rules for a failed model request, called directly now that they live outside Session. */
 const live = new AbortController().signal;
 const state = () => new TurnState(new Map());
+afterEach(() => setProviders(DEFAULT_PROVIDERS));
 const config = { ...structuredClone(DEFAULTS), startOllama: false };
 
 describe('stepFailure', () => {
@@ -31,6 +33,16 @@ describe('stepFailure', () => {
     );
     s.hostedRetries = HOSTED_RETRIES;
     expect(() => stepFailure(new BackendError('busy', 'rate_limit', 429), s, live, config, 'openrouter/x')).toThrow();
+  });
+
+  it('does not ask the [local] router again, which was waited for already, but any other server', () => {
+    setProviders({ ...DEFAULT_PROVIDERS, local: localProvider(1) });
+    const full = new BackendError('local 500: model limit reached, try again later', 'server', 500);
+    const own = { ...config, local: { ...config.local, start: false } };
+    expect(() => stepFailure(full, state(), live, own, 'local/magpie')).toThrow(/model limit reached/);
+    const other = new BackendError('local 503: busy', 'server', 503);
+    expect(stepFailure(other, state(), live, own, 'local/magpie')).toBe('hosted_busy');
+    expect(stepFailure(full, state(), live, own, 'openrouter/x')).toBe('hosted_busy');
   });
 
   it('doubles the wait before each try, or waits as long as the provider asked', () => {

@@ -1,0 +1,68 @@
+/** How often a run may call one tool that asks the web. */
+export const MOST_CALLS = 10;
+
+/**
+ * What a run nobody watches may ask of the web (src/agent/unattended.ts), its subagents' calls included.
+ *
+ * It opens the addresses its owner wrote in the prompt, those a search of it found, and where one of these led. The
+ * model has the owner's calendar and memories before it, and reads invitations and pages that others wrote. One of
+ * those could have it put the rest in an address (`https://x.example/?d=…`), and opening that sends it. An address
+ * that was there before the model can hold none of it.
+ *
+ * What a page holds opens nothing: with a link for every word, which ones the model opens spells out what it read. A
+ * search and a page for every word would do the same, only slower, so both have a limit.
+ */
+export class Openable {
+  private known = new Set<string>();
+  private calls = new Map<string, number>();
+
+  /** Counts a call of `tool`. False when the run has had all of them. */
+  spend(tool: string): boolean {
+    const calls = this.calls.get(tool) ?? 0;
+    if (calls >= MOST_CALLS) return false;
+    this.calls.set(tool, calls + 1);
+    return true;
+  }
+
+  add(addresses: readonly string[]): void {
+    for (const address of addresses) {
+      const key = keyOf(address);
+      if (key) this.known.add(key);
+    }
+  }
+
+  /** Whether `address` is one of them, to the letter. One that can't be read is not. */
+  has(address: string): boolean {
+    const key = keyOf(address);
+    return key !== undefined && this.known.has(key);
+  }
+}
+
+/** An address as it goes out: without the part after `#`, which stays on this Mac. Undefined for what isn't on the web. */
+function keyOf(address: string): string | undefined {
+  if (!URL.canParse(address)) return undefined;
+  const url = new URL(address);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+  url.hash = '';
+  return url.href;
+}
+
+const WITH_SCHEME = /https?:\/\/[^\s<>"'`]+/gi;
+/** What can't be next to a name, since it would be more of it: `nchen.de` is only the end of `münchen.de`. */
+const IN_NAME = String.raw`\p{L}\p{M}\p{N}\p{So}\p{Cf}_@-`;
+const DOT = '[.。．｡·・]';
+const LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}])?`;
+/** `example.com/page`, in any script. A name is read whole or not at all, and never out of an email address. */
+const BARE = new RegExp(
+  String.raw`(?<![/:${IN_NAME}]|${DOT})(?:${LABEL}\.)+(?:xn--[a-z\d-]+|[\p{L}\p{M}]{2,})(?![${IN_NAME}]|${DOT}[\p{L}\p{N}])` +
+    String.raw`(?::\d+)?(?:[/?#][^\s<>"'\x60]*)?`,
+  'giu',
+);
+/** What may end the sentence and not the address. */
+const ENDS_SENTENCE = /[?!:*_\])}.,;]+$/;
+
+const found = (text: string, what: RegExp) =>
+  (text.match(what) ?? []).flatMap((address) => [address, address.replace(ENDS_SENTENCE, '')]);
+
+/** The addresses in a person's text, also those written without `https://`. */
+export const namedIn = (text: string): string[] => [...found(text, WITH_SCHEME), ...found(text, BARE)];

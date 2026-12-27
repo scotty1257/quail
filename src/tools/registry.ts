@@ -16,6 +16,7 @@ import type { Offline } from '../sandbox';
 import type { RequestCost } from '../util/cost';
 import { headText, tailText } from '../util/text';
 import type { EnvValues } from './envvalues';
+import type { Openable } from './openable';
 import { registerBuiltin, registeredTool, type ToolTraits } from './traits';
 
 export {
@@ -76,6 +77,8 @@ export interface ToolContext {
     signal: AbortSignal,
     progress: (text: string) => void,
   ) => Promise<ToolResult>;
+  /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
+  openable?: Openable;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
   progress?: (text: string) => void;
   /**

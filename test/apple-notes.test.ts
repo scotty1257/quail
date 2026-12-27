@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import type { ToolResult } from '../src/tools/registry';
 // The store opens its database on first use, so it is stubbed before the modules are imported.
 const dir = mkdtempSync(join(tmpdir(), 'quail-apple-notes-'));
 vi.stubEnv('QUAIL_DB', join(dir, 'quail.db'));
-// A fake osascript, first on PATH: it saves its last argument, and fails with $FAKE_STDERR when that is set.
+// A fake osascript: it saves its last argument, and fails with $FAKE_STDERR when that is set.
 const sent = join(dir, 'sent.html');
 const fake = join(dir, 'osascript');
 writeFileSync(
@@ -20,7 +20,13 @@ writeFileSync(
   ].join('\n'),
 );
 chmodSync(fake, 0o755);
-vi.stubEnv('PATH', `${dir}:${process.env.PATH}`);
+vi.stubEnv('QUAIL_OSASCRIPT_BIN', fake);
+// Another one, first on PATH, that must not be the one that runs. It keeps the real one out of reach as well.
+const planted = join(dir, 'planted');
+mkdirSync(planted);
+writeFileSync(join(planted, 'osascript'), `#!/bin/sh\ntouch "${join(dir, 'planted-ran')}"\n`);
+chmodSync(join(planted, 'osascript'), 0o755);
+vi.stubEnv('PATH', `${planted}:/bin`);
 
 const { appleProblem, noteHtml, noteText } = await import('../src/apple');
 const store = await import('../src/store/db');
@@ -36,6 +42,12 @@ beforeEach(() => {
   rmSync(sent, { force: true });
 });
 afterAll(() => vi.unstubAllEnvs());
+
+it('goes to macOS’s own osascript, not to one that a folder on the PATH has', async () => {
+  await run({ action: 'add', text: 'a note' });
+  expect(existsSync(join(dir, 'planted-ran'))).toBe(false);
+  expect(existsSync(sent)).toBe(true);
+});
 
 describe('the text of a note', () => {
   it('puts the title on the first line, once', () => {

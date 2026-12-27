@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Config } from '../config';
 import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
+import { osascriptBin } from '../util/osascript';
 import { findExecutable } from './dictate';
 import { speakable } from './speakable';
 import {
@@ -207,9 +208,10 @@ export function notificationScript(title: string, subtitle: string, body: string
 
 /** Show a macOS notification (no-op elsewhere). */
 export function notify(title: string, subtitle: string, body: string) {
-  if (process.platform !== 'darwin') return;
+  const bin = process.platform === 'darwin' ? osascriptBin() : undefined;
+  if (!bin) return;
   try {
-    const child = spawn('osascript', notificationScript(title, subtitle, body), { stdio: 'ignore', detached: true });
+    const child = spawn(bin, notificationScript(title, subtitle, body), { stdio: 'ignore', detached: true });
     child.on('error', () => {});
     child.unref();
   } catch {}

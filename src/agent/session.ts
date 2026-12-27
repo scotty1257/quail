@@ -65,6 +65,7 @@ import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
+import { holdModel, letGoOfModel, restModel } from '../models/inuse';
 import { noteServerSeen } from '../models/seen';
 import { reloadCount, requestSampling, tunesWindow } from '../models/tune';
 import { canSandbox } from '../sandbox';
@@ -78,12 +79,14 @@ import {
   runHooks,
   type Settings,
   saveRule,
+  unattendedSettings,
   withAddedRules,
 } from '../settings';
 import { type CompactedCount, type LoadedSession, sessionImages, type Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
+import { namedIn, Openable } from '../tools/openable';
 import { exitPlanTool, numberedSteps, planTool, renderPlan, stepsFromText } from '../tools/plan';
 import {
   type PlanStep,
@@ -97,7 +100,7 @@ import {
 import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
-import { WEB_SEARCH } from '../tools/web';
+import { targetUrl, WEB_SEARCH } from '../tools/web';
 import type { RequestCost } from '../util/cost';
 import { inOneLine, nameInOneLine, normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
@@ -272,6 +275,10 @@ export interface SessionInit {
    * TurnOptions.interactive, which says that a person can answer an approval. Off unless the surface says so.
    */
   drawsCards?: boolean;
+  /** Nobody is there to answer or to watch: a schedule started it, and it only looks things up (unattended.ts). */
+  unattended?: boolean;
+  /** What an unattended subagent may open: its parent's list. A conversation makes its own. */
+  openable?: Openable;
   /** The conversation's 3D viewer, shared by every Session the conversation passes through (/code, /chat). */
   viewer3d?: Viewer3d;
   /** The conversation's mockups, shared the same way as viewer3d. */
@@ -596,6 +603,10 @@ export class Session {
   private settingsNotice?: Extract<AgentEvent, { type: 'notice' }>;
   /** Whether the user sees this conversation where tool cards are drawn (SessionInit.drawsCards). */
   readonly drawsCards: boolean;
+  /** Nobody is there to answer or to watch (SessionInit.unattended). */
+  readonly unattended: boolean;
+  /** Then: the addresses its turn may open. */
+  readonly openable?: Openable;
 
   /**
    * The model the conversation is on, whatever the running turn uses: the one its saved copy names, so that a crash
@@ -642,7 +653,9 @@ export class Session {
     this.drawsCards = o.drawsCards === true;
     this.viewer3d = o.viewer3d;
     this.mockups = o.mockups;
-    this.settings = loadSettings(o.config, o.cwd, o.rules);
+    this.unattended = o.unattended === true;
+    if (this.unattended) this.openable = o.openable ?? new Openable();
+    this.settings = this.readSettings();
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     const { messages, summary } = this.conversation.view;
@@ -834,9 +847,15 @@ export class Session {
     return { role: 'system', content: this.frozenPrefix.system };
   }
 
+  private readSettings(): Settings {
+    return this.unattended
+      ? unattendedSettings(this.config, this.cwd)
+      : loadSettings(this.config, this.cwd, this.cliRules);
+  }
+
   /** Reads the settings again, for /trust. A project file that is gone is still looked for. */
   reloadSettings() {
-    this.settings = loadSettings(this.config, this.cwd, this.cliRules);
+    this.settings = this.readSettings();
     this.settingsGone &&= !this.settings.projectFile;
   }
 
@@ -851,7 +870,7 @@ export class Session {
     const held = this.settings;
     const before = projectProblem(held);
     if (this.ephemeral || !(before || this.settingsGone)) return;
-    const next = loadSettings(this.config, this.cwd, this.cliRules);
+    const next = this.readSettings();
     const gone = !next.projectFile;
     if (gone && this.settingsGone) return;
     this.settingsGone = gone;
@@ -1075,6 +1094,11 @@ export class Session {
     return this.savedCopy.uid;
   }
 
+  /** Why the last save left something out, or undefined when all of the conversation is saved. */
+  get unsaved(): string | undefined {
+    return this.savedCopy.unsaved;
+  }
+
   /** The owner names the conversation, here and in its saved row. */
   rename(title: string) {
     this.title = title;
@@ -1105,6 +1129,7 @@ export class Session {
   close() {
     stopLspIn(this.cwd);
     killJobsIn(this.cwd);
+    letGoOfModel(this);
   }
 
   /**
@@ -1928,6 +1953,7 @@ export class Session {
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
       mockups: this.mockups,
+      openable: this.openable,
       drawsCards: this.tellsOfCards,
       paidFor: (on, cost, model) => this.paidFor(on, cost, model),
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
@@ -2001,6 +2027,7 @@ export class Session {
       // Paid for whatever became of it: one that failed or was stopped too. Its own recorder kept the records.
       this.perf.addCost(child.perf.cost);
       this.spending.add('subagents', child.perf.cost);
+      letGoOfModel(child); // the turn that asked for it goes on with its own
     }
   }
 
@@ -2119,6 +2146,7 @@ export class Session {
       }
     } finally {
       this.arriving = undefined;
+      restModel(this);
       void this.history.endTurn();
       // Last, so a consumer that stops reading here skips nothing else.
       yield* this.spending.events();
@@ -2174,6 +2202,8 @@ export class Session {
       return;
     }
     this.arriving = ownersMessage(input, opts);
+    // What the owner wrote, not what came with it: a briefing holds invitations, which anyone can send.
+    this.openable?.add(namedIn(opts.ownWords ?? '').map(targetUrl));
     // Which model the turn runs on is settled first, with the message at hand: only that one's server is made ready.
     const { handover } = this.cutShort ?? {};
     this.cutShort = undefined;
@@ -2200,6 +2230,7 @@ export class Session {
           extra = r.value;
           break;
         }
+        if (r.value.type === 'tool_end') this.openable?.add(r.value.result.sources?.map((s) => s.url) ?? []);
         yield r.value;
       }
     }
@@ -2379,8 +2410,12 @@ export class Session {
     return !out;
   }
 
-  /** A provider with a start command is started now, and a local/… model stops what quail started for one. */
+  /**
+   * A provider with a start command is started now, and a local/… model stops what quail started for one. `model` has
+   * the turn from here on: a scheduled run leaves it alone.
+   */
   private async *prepareServer(model: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    holdModel(this, model);
     const { prepareModelServer } = await import('../models/providerstart');
     for await (const text of prepareModelServer(this.config, model, { signal })) yield { type: 'notice', text };
   }
@@ -2531,6 +2566,7 @@ export class Session {
       await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
     }
     yield this.requestEvent(req);
+    holdModel(this, this.model); // the heavy one may have the turn by now
     const prevUse = lastModelUse(this.config.host, this.model);
     const sentAt = Date.now();
     const limits = this.config.watchdog;
@@ -2636,7 +2672,8 @@ export class Session {
           const draft = drafts.next(ev.call);
           if (draft) yield draft;
         } else if (ev.type === 'waiting') {
-          watch.waiting();
+          watch.waiting(ev.forRoom);
+          if (ev.notice) yield { type: 'notice', text: ev.notice };
         } else {
           if (ev.type === 'text') state.partial += ev.text;
           watch.progress(ev.text);
@@ -3423,6 +3460,7 @@ export class Session {
     state.escalated = true;
     const from = this.model;
     state.handedOverFrom = from;
+    holdModel(this, heavy); // before its load, so that no scheduled run takes the place meanwhile
     await makeRoomFor(this.config.host, heavy, signal); // free the GPU before loading the big model
     if (signal?.aborted) return;
     this.awayFrom ??= from;
@@ -3528,6 +3566,12 @@ export class Session {
       },
       get searchOff() {
         return s.searchOff;
+      },
+      get unattended() {
+        return s.unattended;
+      },
+      get openable() {
+        return s.openable;
       },
       get allowed() {
         return s.allowed;

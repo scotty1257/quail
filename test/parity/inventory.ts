@@ -154,6 +154,7 @@ const BENCH = 'Measures local models from the command line; nothing to measure f
 const MAC_TOOL = 'A macOS tool; the cloud engine runs on Linux.';
 const TERMINAL_LOOK = 'How the terminal draws quail; the browser has its own look.';
 const SCRIPTING = 'For scripts and pipes: stdout and exit codes reach a shell, not a page.';
+const SCHEDULES = 'launchd starts them on the Mac; the cloud engine runs in a container that has none.';
 const PROVIDER_KEY = 'Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page.';
 
 /**
@@ -196,6 +197,7 @@ const WEB: Record<string, WebMapping> = {
     'test/web-say.test.ts',
   ),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
+  'slash:/schedule': notInBrowser(SCHEDULES),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
     T.revise,
@@ -211,6 +213,7 @@ const WEB: Record<string, WebMapping> = {
   'cli:setup': notInBrowser(PROVIDER_KEY),
   'cli:shell-init': notInBrowser('Installs a widget in your shell prompt, which a page does not own.'),
   'cli:cmd': notInBrowser('Suggests a command for your shell prompt; the ?? widget from shell-init calls it.'),
+  'cli:schedule': notInBrowser(SCHEDULES),
   'cli:serve': notInBrowser("A local HTTP API for scripts on the Mac; quail web is the browser's server."),
   'cli:web': native('It is the server the browser talks to', T.server),
   'cli:remote': native('The Mac side of a device link; the browser approves it at /approve', T.pages),

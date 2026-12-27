@@ -228,7 +228,7 @@ export const quoteTool = defineTool({
       ),
   }),
   risk: 'network',
-  traits: traitsFor({}),
+  traits: traitsFor({ readsOnly: () => true }),
   label: (a) => `${a.symbols}${a.range && a.range !== '1d' ? ` · ${a.range}` : ''}`,
   async run({ symbols, range = '1d' }, ctx) {
     const asked = namesIn(symbols);

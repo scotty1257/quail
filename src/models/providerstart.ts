@@ -8,6 +8,7 @@ import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { alive } from '../util/alive';
 import { shownAddress } from '../util/http';
 import { untilStopped } from '../util/within';
+import { beforeModelUse, whileUsing } from './inuse';
 import { expandHome, llamaHealth, llamaHealthIn, managedLocal, readModelList } from './llamastart';
 
 /**
@@ -100,6 +101,10 @@ function processCommand(pid: number): string | undefined {
     return undefined;
   }
 }
+
+/** The providers whose server quail started and stopStartedServers would stop: its pid still runs that binary. */
+export const runningStartedServers = (): string[] =>
+  Object.entries(readStarted()).flatMap(([name, { pid, bin }]) => (processCommand(pid) === bin ? [name] : []));
 
 /** Options for the tests: a fake spawn and kill, short waits. */
 export interface ProviderStartOptions {
@@ -196,13 +201,9 @@ export async function ensureProviderServer(
       throw new ProviderStartError(
         `[providers.${p.name}] start runs ${p.argv[0]}, which doesn't exist. Build it first.`,
       );
-    stopStartedServers(p.name, o);
-    await untilStopped(o.signal, unloadLocalModels(config));
-    if (o.signal?.aborted) return;
-    // Another conversation may have started it while this one freed the GPU.
-    run = startedFor(p) ?? launch(p, o);
+    run = await launchAlone(config, p, o);
   }
-  const started = Date.now();
+  let started = Date.now();
   const timeoutMs = o.timeoutMs ?? 300_000;
   while (Date.now() - started < timeoutMs) {
     const now = await untilStopped(o.signal, llamaHealthIn(o.pollMs ?? 500, p.port));
@@ -213,12 +214,24 @@ export async function ensureProviderServer(
     }
     if (!run?.exit) continue;
     if (run !== earlier) throw new ProviderStartError(stoppedMessage(p.name, run.exit, run.logFrom));
-    // The earlier one was on its way out, as after pkill. Another message may have started it again.
-    run = startedFor(p) ?? launch(p, o);
+    // The earlier one was on its way out, as after pkill, or stopped by another quail that needs the GPU. Another
+    // message may have started it again.
+    run = startedFor(p) ?? (await launchAlone(config, p, o));
+    started = Date.now();
   }
   throw new ProviderStartError(
     `The server for ${p.name} didn't become ready within ${Math.round(timeoutMs / 1000)} s. Its output is in ${providerLogPath(p.name)}.`,
   );
+}
+
+/** Starts the server once nothing else is on the GPU. Returns nothing when `signal` aborted before that. */
+async function launchAlone(config: Config, p: StartableProvider, o: ProviderStartOptions): Promise<Run | undefined> {
+  await beforeModelUse(`${p.name}/${p.name}`, o.signal);
+  stopStartedServers(p.name, o);
+  await untilStopped(o.signal, unloadLocalModels(config));
+  if (o.signal?.aborted) return undefined;
+  // Another conversation may have started it while this one freed the GPU.
+  return startedFor(p) ?? launch(p, o);
 }
 
 /** Runs the start command detached from the home folder, its output in providerLogPath, and remembers the process. */
@@ -280,6 +293,7 @@ export async function* prepareModelServer(
 ): AsyncGenerator<string> {
   if (o.signal?.aborted) return;
   if (managedLocal(config, model)) {
+    await beforeModelUse(model, o.signal);
     const stopped = stopStartedServers(undefined, o);
     if (stopped.length) yield `Stopped the server for ${stopped.join(', ')} to make room for ${model}`;
     return;
@@ -287,7 +301,7 @@ export async function* prepareModelServer(
   const p = startableProvider(config, model);
   if (!p || (await untilStopped(o.signal, llamaHealth(p.port))) === 'ok' || o.signal?.aborted) return;
   yield `Starting the server for ${p.name} (log: ${providerLogPath(p.name)})…`;
-  await ensureProviderServer(config, p, o);
+  await whileUsing(model, () => ensureProviderServer(config, p, o));
 }
 
 /**

@@ -23,7 +23,7 @@ const locationTool = defineTool({
     place: z.string().optional().describe("A place, address or city; leave out for the user's own location"),
   }),
   risk: 'network',
-  traits: traitsFor({}),
+  traits: traitsFor({ readsOnly: () => true }),
   label: (a) => a.place || 'current location',
   async run({ place }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);

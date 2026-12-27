@@ -13,6 +13,7 @@ import { pinForTurn, turnOf } from '../interaction/turnpins';
 import { addRequest, addSpending, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import type { Think } from '../llm/backend';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
+import { holdModel, restModel } from '../models/inuse';
 import { runShell } from '../settings';
 import { planWindow } from '../tools/plan';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
@@ -489,6 +490,7 @@ export function useTurn({
       shown = Date.now();
       setRunningTool((t) => (t ? { ...t, detail: truncateEnd(line, 200) } : t));
     };
+    holdModel(s, s.model); // the owner is here, and a message about the output comes next
     try {
       const before = s.egress.taint ? undefined : await lookBefore('run_command', { command: cmd }, { cwd: s.cwd });
       if (ac.signal.aborted) return notice('Nothing was run: you stopped the command before it started.');
@@ -519,6 +521,7 @@ export function useTurn({
       const unsaved = s.saveNotice();
       if (unsaved) notice(unsaved, 'warn');
     } finally {
+      restModel(s);
       setRunningTool(null);
       setBusy(false);
       abortRef.current = null;

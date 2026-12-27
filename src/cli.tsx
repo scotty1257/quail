@@ -8,6 +8,7 @@ import { refuseContradictions, refuseUnreadFlags } from './cli/flags';
 import { HELP } from './cli/help';
 import { note } from './cli/print';
 import { gatherPrompt } from './cli/prompt';
+import { FIRE } from './cli/schedule';
 import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
 import { setLinks } from './links';
@@ -41,14 +42,15 @@ async function main() {
  * Load the config and apply its theme and link settings. A config that fails to load stops quail, except for
  * `quail doctor`, which runs on the defaults so it can show what else is wrong. Problems the app would show as
  * notices are printed here when there will be no app; a missing profile stops everything but the commands that
- * fix or inspect it.
+ * fix or inspect it. Neither stops a scheduled run here: nobody reads what it prints, so it says so itself.
  */
-function startupConfig({ sub, values }: CliArgs): Config {
+function startupConfig({ sub, rest, values }: CliArgs): Config {
+  const scheduled = sub === 'schedule' && rest[0] === FIRE;
   let config: Config;
   try {
     config = loadConfig();
   } catch (e) {
-    if (sub !== 'doctor') fail((e as Error).message);
+    if (sub !== 'doctor' && !scheduled) fail((e as Error).message);
     config = { ...structuredClone(DEFAULTS), configError: (e as Error).message };
   }
   setLinks(config.ui.links);
@@ -60,8 +62,8 @@ function startupConfig({ sub, values }: CliArgs): Config {
     !!process.stdout.isTTY;
   if (config.configIssues?.length && !tui && sub !== 'doctor')
     for (const i of config.configIssues) note(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}`));
-  if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help' && sub !== 'doctor')
-    fail(config.profileError);
+  const inspects = ['profile', 'config', 'help', 'doctor'].includes(sub ?? '');
+  if (config.profileError && !inspects && !scheduled) fail(config.profileError);
   return config;
 }
 

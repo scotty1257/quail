@@ -291,6 +291,11 @@ export class SavedCopy {
     this.gone = false;
   }
 
+  /** Why the conversation is not saved as it is now, or undefined when it is. Asking tells nobody (takeNotice). */
+  get unsaved(): string | undefined {
+    return this.gone ? DELETED : this.failure;
+  }
+
   /** What the owner should hear about the saves since the last time, once: a failure, a second copy, a deleted row. */
   takeNotice(): string | undefined {
     const { notice } = this;

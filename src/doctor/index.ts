@@ -7,6 +7,7 @@ import { localChecks } from './local';
 import { mcpChecks } from './mcp';
 import { modelChecks, thinkingCheck } from './models';
 import { nvidiaCheck, openRouterCheck } from './providers';
+import { schedulesCheck } from './schedules';
 import { screenCheck } from './screen';
 import { configChecks, dataDirCheck, nodeCheck, projectSettingsCheck } from './setup';
 import { skillsCheck } from './skills';
@@ -42,6 +43,7 @@ export async function runDoctor(
     ...configChecks(config, at),
     ...[project && projectSettingsCheck(config, project)].filter((c) => !!c),
     dataDirCheck(at),
+    ...schedulesCheck(at),
     ...(await localChecks(config, { at })),
     ...(await modelChecks(config, at)),
     ...[thinkingCheck()].filter((c) => c !== undefined),

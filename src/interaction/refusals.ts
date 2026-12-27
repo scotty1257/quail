@@ -8,6 +8,9 @@ type RefusalText = readonly [whole: RegExp, summary: string, of?: string];
 /** The summary of a call that didn't run because the owner's change to it couldn't be used (editedCall). */
 export const UNUSABLE_EDIT = "can't run as you changed it";
 
+/** The summary of a call that an unattended run didn't make (src/agent/unattended.ts). */
+export const NOT_ALLOWED_UNATTENDED = 'nobody here to allow it';
+
 /**
  * Quail's refusals of a call (admitCall, ToolRunner.run and cutOff, readQuestion), the owner's (declinedResult,
  * exitPlanCall) and that of a call that can't run as the owner changed it (unusableEditResult), each with the summary
@@ -47,6 +50,19 @@ const REFUSALS: readonly RefusalText[] = [
     'web search is off',
     'web_search',
   ],
+  [
+    /^A scheduled run may only look things up: (\S+)(?: [\s\S]*)? was not run\. Nobody [^\n]* to do themselves\.$/,
+    NOT_ALLOWED_UNATTENDED,
+  ],
+  [
+    /^A scheduled run opens only addresses it was given: (\S+)(?: [\s\S]*)? was not run, since [^\n]* as it is written there\.$/,
+    NOT_ALLOWED_UNATTENDED,
+  ],
+  [
+    /^Nobody is here to say yes: (\S+)(?: [\s\S]*)? was not run\. It needs [\s\S]* what you could not look up\.$/,
+    NOT_ALLOWED_UNATTENDED,
+  ],
+  [/^Nobody is here to answer: ask_user was not asked\. [^\n]* and why\.$/, NOT_ALLOWED_UNATTENDED, 'ask_user'],
   [/^The user declined this (\S+) call\.(?: The user said: [\s\S]*)? Do not retry it unchanged\.$/, 'declined'],
   [
     /^The user changed this (\S+) call before allowing it, but it can't run as changed \([\s\S]*\nThis is not a no: [^\n]*, or ask them\.$/,

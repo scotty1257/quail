@@ -1,0 +1,241 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { isHosted } from '../llm/providers';
+import { dataDir } from '../paths';
+import { writePrivateFile } from '../privatefs';
+import { alive } from '../util/alive';
+
+/**
+ * Which models on this Mac each running quail uses. The Mac holds one large model at a time, and a turn takes the
+ * memory from whatever has it, which is right for the owner's own next message and wrong for a scheduled run, which
+ * nobody is watching: it looks here first, and leaves a model that is in use alone (src/schedule/room.ts).
+ *
+ * In use means that a turn, a command or a load runs on it, or that the last one ended less than IN_USE_MINUTES ago:
+ * the owner may be reading the answer. After that its place may be taken, since the next message gets it back by
+ * itself (test/schedule-idle.test.ts).
+ *
+ * Each process keeps a file of its own, so none waits for another's. It is written when a use begins or ends, and not
+ * for the requests in between.
+ */
+export const IN_USE_MINUTES = 15;
+
+/** One use of a model by this process: a turn's, or that of a request or a load, which has no `owner`. */
+interface Use {
+  owner?: object;
+  model: string;
+  running: boolean;
+  /** When it last ended. */
+  ended: number;
+}
+
+/** What a process writes. `began` is when it started, since its number is given to another process once it ends. */
+interface Note {
+  began?: string;
+  models: ({ model: string; running: true } | { model: string; ended: number })[];
+}
+
+const folder = () => join(dataDir(), 'models-in-use');
+const pathOf = (pid: number) => join(folder(), `${pid}.json`);
+
+let uses: Use[] = [];
+/** The note as this process last wrote it, and where. */
+let written: { path: string; text: string } | undefined;
+
+/** Either side of now: a clock that was set back since would make the use of a moment ago last for hours. */
+const isRecent = (ended: number) => Math.abs(Date.now() - ended) < IN_USE_MINUTES * 60_000;
+
+/** `owner`, a conversation of this process, has a turn on `model` now, and on no other. */
+export function holdModel(owner: object, model: string): void {
+  const own = uses.find((use) => use.owner === owner && use.model === model);
+  if (own?.running) return;
+  endTurns(owner);
+  if (own) own.running = true;
+  else if (!isHosted(model)) uses.push({ owner, model, running: true, ended: 0 });
+  writeNote();
+}
+
+/** `owner`'s turn has ended. */
+export function restModel(owner: object): void {
+  endTurns(owner);
+  writeNote();
+}
+
+function endTurns(owner: object): void {
+  for (const use of uses)
+    if (use.owner === owner && use.running) Object.assign(use, { running: false, ended: Date.now() });
+}
+
+/** `owner` is closed, so nobody comes back to its model. */
+export function letGoOfModel(owner: object): void {
+  uses = uses.filter((use) => use.owner !== owner);
+  writeNote();
+}
+
+/** Something outside a turn begins to use `model`, or a request in one. Returns what ends that. */
+export function beginUse(model: string): () => void {
+  if (isHosted(model)) return () => {};
+  const use: Use = { model, running: true, ended: 0 };
+  uses.push(use);
+  writeNote();
+  return () => {
+    uses = uses.filter((other) => other !== use);
+    // With a conversation on that model it counts as a use by it, and is forgotten when that is closed.
+    const same = uses.filter((other) => other.model === model);
+    for (const other of same) if (!other.running) other.ended = Date.now();
+    if (!same.length) uses.push({ model, running: false, ended: Date.now() });
+    writeNote();
+  };
+}
+
+/** Runs `work`, which uses `model`: a load, say. */
+export async function whileUsing<T>(model: string, work: () => Promise<T>): Promise<T> {
+  const end = beginUse(model);
+  try {
+    return await work();
+  } finally {
+    end();
+  }
+}
+
+/** Writes what this process uses, when that has changed. Never throws: a turn doesn't depend on this. */
+function writeNote(): void {
+  uses = uses.filter((use) => use.running || isRecent(use.ended));
+  try {
+    if (!uses.length) {
+      removeNote();
+      return;
+    }
+    const path = pathOf(process.pid);
+    const text = JSON.stringify({ began: ownStart(), models: notedUses() } satisfies Note);
+    if (written?.path === path && written.text === text) return;
+    if (!written) forgetEnded();
+    writePrivateFile(path, text);
+    written = { path, text };
+  } catch {}
+}
+
+/** Each model once: running when any use of it is, and else when the last one ended. */
+function notedUses(): Note['models'] {
+  return [...new Set(uses.map((use) => use.model))].map((model) => {
+    const of = uses.filter((use) => use.model === model);
+    return of.some((use) => use.running)
+      ? { model, running: true }
+      : { model, ended: Math.max(...of.map((use) => use.ended)) };
+  });
+}
+
+function removeNote(): void {
+  if (written) rmSync(written.path, { force: true });
+  written = undefined;
+}
+
+/** Forgets what this process used (for test isolation). */
+export function forgetUses(): void {
+  uses = [];
+  written = undefined;
+}
+
+// A process that is killed leaves its file behind, which the others see is nobody's.
+process.once('exit', removeNote);
+
+/** A model that another quail uses `now`, used `lately` (IN_USE_MINUTES), or has a new note of that doesn't say when. */
+export interface HeldModel {
+  model: string;
+  used: 'now' | 'lately' | 'unknown';
+}
+
+/** The models in use in the other running quails, those that are used now first. */
+export function modelsHeldElsewhere(): HeldModel[] {
+  const held = notedPids().flatMap((pid) => (pid === process.pid ? [] : heldBy(pid)));
+  return [...held.filter(({ used }) => used === 'now'), ...held.filter(({ used }) => used !== 'now')];
+}
+
+function heldBy(pid: number): HeldModel[] {
+  const { began, models } = readNote(pid);
+  if (!Array.isArray(models) || !alive(pid)) return [];
+  const start = typeof began === 'string' ? processStart(pid) : undefined;
+  if (start && start !== began) return []; // another process has that number now
+  return models.flatMap((noted): HeldModel[] => {
+    const used = typeof noted?.model === 'string' ? usedWhen(noted, pid, start !== undefined) : undefined;
+    return used ? [{ model: noted.model, used }] : [];
+  });
+}
+
+/**
+ * When a noted model was used, or undefined when that is long enough ago. A note that doesn't say when, or that may not
+ * be from the process with that number (`isIts`), counts from when it was written: it must not hold a model for good.
+ */
+function usedWhen(
+  { running, ended }: { running?: unknown; ended?: unknown },
+  pid: number,
+  isIts: boolean,
+): HeldModel['used'] | undefined {
+  if (typeof ended === 'number') return isRecent(ended) ? 'lately' : undefined;
+  if (running === true && isIts) return 'now';
+  return isRecent(writtenAt(pid)) ? 'unknown' : undefined;
+}
+
+const writtenAt = (pid: number): number => statSync(pathOf(pid), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+
+function notedPids(): number[] {
+  if (!existsSync(folder())) return [];
+  return readdirSync(folder()).flatMap((name) => {
+    const pid = /^(\d+)\.json$/.exec(name)?.[1];
+    return pid ? [Number(pid)] : [];
+  });
+}
+
+function readNote(pid: number): { began?: unknown; models?: unknown } {
+  try {
+    return JSON.parse(readFileSync(pathOf(pid), 'utf8')) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Removes the files of processes that have ended. */
+function forgetEnded(): void {
+  for (const pid of notedPids()) if (!alive(pid)) rmSync(pathOf(pid), { force: true });
+}
+
+/** When `pid` started, in words that are the same whoever asks, or undefined when `ps` can't say. */
+export function processStart(pid: number): string | undefined {
+  try {
+    const env = { LC_ALL: 'C', TZ: 'UTC' };
+    const said = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      ...{ encoding: 'utf8', env, timeout: 2000 },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    } as const);
+    return said.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+let start: { at?: string } | undefined;
+
+/** This process's own start, asked for once. */
+function ownStart(): string | undefined {
+  start ??= { at: processStart(process.pid) };
+  return start.at;
+}
+
+/** Looks whether `model` may be used now. Resolves when it may, and throws when it may not. */
+export type ModelCheck = (model: string, signal?: AbortSignal) => Promise<void>;
+
+let check: ModelCheck | undefined;
+
+/**
+ * Has `asked` run before this process starts, stops or asks a model server, whoever wants it to: a turn, a search's
+ * plan, a summary. For a scheduled run, which has no one conversation-wide place to look. Returns what ends it.
+ */
+export function checkModelUse(asked: ModelCheck): () => void {
+  check = asked;
+  return () => {
+    if (check === asked) check = undefined;
+  };
+}
+
+/** Called before a model server is started, stopped or asked. Nothing outside a scheduled run. */
+export const beforeModelUse: ModelCheck = async (model, signal) => check?.(model, signal);

@@ -16,11 +16,12 @@ measurements are in docs/performance.md.
 | Modes and prompts | `src/modes/` | Which tools each mode gets (`toolsFor`) and the system prompt, as arrays of lines. |
 | Tools | `src/tools/` | Each tool is a `defineTool` (`registry.ts`). `classify.ts` analyses a shell line; `shell.ts` runs it. |
 | Behind the tools | `src/mcp/`, `src/lsp/`, `src/apidocs/`, `src/screen/`, `src/model3d/`, `src/mockup/` | MCP servers, language servers, API reference files, screen control, 3D parts and mockups. |
-| Local models | `src/models/` | Find, pull, profile and start local models (`llamastart.ts` runs llama-server, `local.ts` scans the models folder). |
+| Local models | `src/models/` | Find, pull, profile and start local models (`llamastart.ts` runs llama-server, `local.ts` scans the models folder, `inuse.ts` notes which models each running quail uses, and when it last did). |
 | Backends | `src/llm/` | `client.ts` picks a backend per model; `ollama.ts`, `openai.ts`, `llamaserver.ts` speak the wire formats; `toolparse.ts` recovers tool calls written as text. |
 | Safety | `src/settings.ts`, `src/sandbox.ts`, `src/tools/netguard.ts`, `src/tools/sensitive.ts`, `src/git/checkpoints.ts` | Rules and trust, the macOS sandbox, network checks, secret paths, the shadow git repo. |
 | Repo context | `src/repo/`, `src/git/` | The code map, repo map and git file list the prompt draws on; worktrees and the conflict-preview reads beside the checkpoints. |
 | Your files | `src/custom/`, `src/extensions/` | Skills, custom slash commands and agent definitions you write as markdown; the plugins, skills and MCP servers the Extensions page turns on and off. |
+| Schedules | `src/schedule/` | `quail schedule`: when each runs, its launchd agent, and one run of it (`run.ts`), whose conversation only looks things up (`src/agent/unattended.ts`) and opens only addresses it was given (`src/tools/openable.ts`). |
 | Memory | `src/memory/` | What quail remembers about you: capture, recall, the profile and the sync with quail web. |
 | Config | `src/config/` | The settings with their defaults, the checks on config.toml and the edits quail makes to it. |
 | Telemetry | `src/telemetry/` | Per-request records, the `/perf` report and the sweep of old records and checkpoints. |

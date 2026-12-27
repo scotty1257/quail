@@ -16,6 +16,8 @@ import {
 } from './calendar';
 import { defineTool, type ToolResult, traitsFor } from './tools/registry';
 import { countOf, firstLines } from './util/count';
+import { osascriptBin } from './util/osascript';
+import { notOwnersHome } from './util/ownhome';
 import { isBlank, plainLine } from './util/text';
 
 const run = promisify(execFile);
@@ -31,7 +33,9 @@ async function osascript(
   script: string,
   { timeout = 15000, args = [], signal }: { timeout?: number; args?: string[]; signal?: AbortSignal } = {},
 ): Promise<string> {
-  const { stdout } = await run('osascript', ['-e', script, ...args], { timeout, signal, maxBuffer: MAX_OUTPUT_BYTES });
+  const bin = osascriptBin();
+  if (!bin) throw new Error(`${notOwnersHome()}, so quail leaves this Mac's apps alone`);
+  const { stdout } = await run(bin, ['-e', script, ...args], { timeout, signal, maxBuffer: MAX_OUTPUT_BYTES });
   return stdout.trim();
 }
 
@@ -473,6 +477,9 @@ async function remindersAnswer(): Promise<ToolResult> {
   };
 }
 
+/** Whether a call only reads the Mac's Reminders or Calendar. */
+const looksUp = (a: { action?: unknown }) => a.action === 'list' || a.action === 'events';
+
 /** The Calendar's events are here too, and not in a tool of their own: chat has as many as a small model can choose from. */
 export const remindersTool = defineTool({
   name: 'reminders',
@@ -494,9 +501,9 @@ export const remindersTool = defineTool({
     days: z.number().int().min(1).max(31).optional().describe('For events: how many days to show, default 1'),
     minutes: z.number().int().min(1).max(10080).optional().describe('For add_event: its length, default 60'),
   }),
-  risk: (a) => (a.action === 'list' || a.action === 'events' ? 'safe' : 'write'),
+  risk: (a) => (looksUp(a) ? 'safe' : 'write'),
   // No publicResult: reminders are the user's, and an event can be anyone's words, since invitations land there too.
-  traits: traitsFor({ planMode: 'hidden' }),
+  traits: traitsFor({ planMode: 'hidden', readsOnly: looksUp }),
   label(a) {
     const when = a.when?.trim();
     const named = `${a.title ?? ''}${when ? ` @ ${when}` : ''}`;

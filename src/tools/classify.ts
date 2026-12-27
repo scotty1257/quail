@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, realRoot, realTarget, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
-import { changesJobs, installFolders, positionals, valuesOf } from './installs';
+import { changesJobs, installFolders, positionals, schedulesText, valuesOf } from './installs';
 import { filesNamed, type NamedFile } from './namedfiles';
 import {
   couldBeEnvFileName,
@@ -572,18 +572,19 @@ function withoutMentions(argv: string[], printed: boolean): string[] {
  * - nothing on the line can change what a name runs (see changesWhatNamesRun).
  * A statement's printed words are dropped only when every statement its output is piped on to is READ_ONLY, so
  * `echo "rm -rf src" | xargs -I{} sh -c {}` keeps them. Rules in the settings are matched against `line.texts` as
- * before.
+ * before. `join` makes one text of a command's words.
  */
-function dangerTexts(line: ShellLine): string[] {
+function dangerTexts(line: ShellLine, join = joined): string[] {
   const { statements, connectors } = line;
   const forms = invocations(line.commands);
-  if (line.opaqueOther || !statements.length || connectors.length !== statements.length - 1) return line.texts;
+  const all = [...new Set([line.texts[0], ...line.commands.flatMap(({ raw, argv }) => [raw, join(argv)])])];
+  if (line.opaqueOther || !statements.length || connectors.length !== statements.length - 1) return all;
   // With as many invocations as statements nothing is nested, and they come in the statements' order.
   if (forms.length !== statements.length || forms.some(([first], i) => !sameWords(first, statements[i].argv)))
-    return line.texts;
-  if (line.commands.some((c) => c.unresolved)) return line.texts;
+    return all;
+  if (line.commands.some((c) => c.unresolved)) return all;
   // Every form, so `builtin alias` and `ALIAS` count too.
-  if (line.commands.some(({ argv }) => changesWhatNamesRun(argv))) return line.texts;
+  if (line.commands.some(({ argv }) => changesWhatNamesRun(argv))) return all;
   const printed = statements.map((_, i) => {
     for (let next = i; next < connectors.length && PIPES.has(connectors[next]); next++)
       if (!isReadOnly(statements[next + 1].argv)) return false;
@@ -591,15 +592,21 @@ function dangerTexts(line: ShellLine): string[] {
   });
   const said = statements.map((s, i) => {
     const words = withoutMentions(s.argv, printed[i]);
-    return sameWords(words, s.argv) ? s.raw : words.join(' ');
+    return sameWords(words, s.argv) ? s.raw : join(words);
   });
-  if (said.every((text, i) => text === statements[i].raw)) return line.texts;
+  if (said.every((text, i) => text === statements[i].raw)) return all;
   const texts = new Set([said.map((text, i) => (i ? `${connectors[i - 1]} ${text}` : text)).join(' ')]);
   forms.forEach((argvs, i) => {
-    for (const argv of argvs) texts.add(said[i]).add(withoutMentions(argv, printed[i]).join(' '));
+    for (const argv of argvs) texts.add(said[i]).add(join(withoutMentions(argv, printed[i])));
   });
   return [...texts];
 }
+
+const joined = (argv: string[]) => argv.join(' ');
+
+/** A command's words with quotes around those that need them, so that a test's name stays apart from what follows. */
+const quoted = (argv: string[]) =>
+  joined(argv.map((word) => (/^$|[\s'"\\;&|()]/.test(word) ? `"${word.replace(/["\\]/g, '\\$&')}"` : word)));
 
 const sameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
 
@@ -832,6 +839,7 @@ function unseenCodeDanger(cmd: string, line: ShellLine, { cwd, root, sandboxed }
     return "defines a function that passes on the words it is given, so quail can't tell what it does with them";
   return (
     firstReason(runs.commands, ({ argv }) => changesJobs(argv)) ??
+    firstReason(dangerTexts(runs, quoted), schedulesText) ??
     (cwd !== undefined && root !== undefined ? installedWriteReason(runs, cwd, root) : undefined) ??
     (sandboxed ? undefined : wideInstallReason(runs, cwd))
   );

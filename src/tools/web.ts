@@ -7,6 +7,7 @@ import { buildSources } from '../interaction/citations';
 import { countOf } from '../util/count';
 import { holdsSignIn, USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET, systemNet } from './netguard';
+import type { Openable } from './openable';
 import { type PageMeta, pageMeta, pageTitle, writtenTitle } from './pagemeta';
 import { pageText } from './pagetext';
 import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
@@ -252,12 +253,13 @@ export const webSearchTool = defineTool({
     max_results: z.number().optional().describe('Default 5'),
   }),
   risk: 'network',
-  traits: traitsFor({ publicResult: () => true }),
+  traits: traitsFor({ publicResult: () => true, readsOnly: () => true }),
   label: (a) => a.query,
   async run({ query, max_results }, ctx) {
     // Rounded up to a whole number, because some providers get it as it is.
     const count = Math.min(Math.ceil(givenNumber(max_results) ?? 5), 10);
     const hits = await search(ctx.config, query, count, ctx.signal);
+    ctx.openable?.add(hits.map((h) => h.url));
     if (!hits.length) return { output: 'No results.', summary: 'no results' };
     const out = hits
       .map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${truncate(h.snippet.replace(/\s+/g, ' '), 400)}`)
@@ -292,6 +294,8 @@ export interface FetchOptions {
   timeoutMs?: number;
   /** About how many characters of the page's text are wanted. */
   maxChars?: number;
+  /** Takes the address the page turned out to be at. */
+  openable?: Openable;
 }
 
 /** How much of a page's text fetch_url gives the model. */
@@ -479,6 +483,7 @@ async function readPage(url: string, signal: AbortSignal, opts: FetchOptions): P
   const { bytes, cut } = await readBodyBytes(r);
   const body = decodePage(bytes, type);
   const max = opts.maxChars ?? MAX_TEXT_CHARS;
+  opts.openable?.add([final.href]);
   if (readableKind(type, body) !== 'html') return { title: url, text: truncate(body, max), cut };
   const { text, words } = pageText(body, max);
   const empty = looksEmpty(body, text);
@@ -639,7 +644,7 @@ function withScheme(url: string): string {
 }
 
 /** The URL fetch_url fetches and checks: the model's text cleaned, with the scheme added to a bare host. */
-const targetUrl = (raw: string) => withScheme(cleanUrl(raw));
+export const targetUrl = (raw: string) => withScheme(cleanUrl(raw));
 
 /** Why fetching this URL needs the user's OK even in auto mode, or undefined for a public URL. */
 function privateTargetReason(url: string): string | undefined {
@@ -675,11 +680,15 @@ export const fetchUrlTool = defineTool({
   description: 'Fetch a web page and return its readable text.',
   schema: z.object({ url: z.string().describe('Full http(s) URL') }),
   risk: 'network',
-  traits: traitsFor({ publicResult: (a) => isPublicPage(a.url) }),
+  traits: traitsFor({
+    publicResult: (a) => isPublicPage(a.url),
+    readsOnly: () => true,
+    opensAddress: (a) => targetUrl(String(a.url)),
+  }),
   label: (a) => a.url,
   alwaysAsk: (a) => privateTargetReason(a.url),
   async run({ url }, ctx) {
     // alwaysAsk made the user approve a local or private URL before run() is reached, so it may be fetched.
-    return readUrl(targetUrl(url), ctx.signal, { privateApproved: true });
+    return readUrl(targetUrl(url), ctx.signal, { privateApproved: true, openable: ctx.openable });
   },
 });

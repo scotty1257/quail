@@ -229,4 +229,121 @@ export function changesJobs([program, ...args]: string[]): string | undefined {
   }
   if (program === 'brew' && args[0] === 'services' && /^(?:start|stop|restart|run|kill|cleanup)$/.test(args[1] ?? ''))
     return 'starts or stops a background service (brew services)';
+  return changesSchedules([program, ...args]);
+}
+
+/** quail by the names it is started by: its command, the files of its build, and its source. */
+const QUAIL = /(?:^|\/)(?:quail(?:@[^/]*|\.[cm]?js)?|dist\/app\.js|cli\.tsx)$/i;
+/** Programs that start the one a later word names: they run a file, or a package's command. */
+const STARTS_ANOTHER = /^(?:node|nodejs|bun|bunx|deno|tsx|ts-node|electron|npx|npm|pnpm|yarn)$/;
+/** Programs that start one with more words than are on the line. */
+const ADDS_WORDS = /^(?:xargs|parallel)$/;
+/** The subcommand, and a word that a shell can make into it: a variable, a command's output, a glob, braces. */
+const SCHEDULE = /^schedule$|[$`]|^\S*[{*?[]\S*$/;
+
+/** What quail is told by a command that starts it, or undefined for one that doesn't. */
+function quailArgs([program = '', ...args]: string[]): string[] | undefined {
+  if (QUAIL.test(program)) return args;
+  const name = program.replace(/[\d.]+$/, '');
+  if (!STARTS_ANOTHER.test(name) && !ADDS_WORDS.test(name)) return;
+  // `node $Q schedule rm 1`: a file named by a variable may be quail's when what follows is its subcommand.
+  const at = args.findIndex((arg, i) => QUAIL.test(arg) || (/[$`]/.test(arg) && args[i + 1] === 'schedule'));
+  return at === -1 ? undefined : args.slice(at + 1);
+}
+
+const CHANGES_SCHEDULES = 'changes your scheduled runs (quail schedule), which go on without you';
+
+/**
+ * A command's text in pieces: what ends a command, or a word. The rest stands between two words, also of a command
+ * written as a list in a script: `["schedule", "rm"]`. The text is read once from left to right, so a long one takes
+ * no longer than its length, and no filler in front of a change hides it.
+ */
+const PIECES = /(?<end>[;&|()])|[^\s'",\\[\]();&|`]+/g;
+/** quail by its name, also in a path. */
+const NAMED = /\bquail(?:\.[cm]?js)?$/i;
+/** The subcommand, and what is typed in a conversation, which can be handed to quail or to the terminal it runs in. */
+const SUBCOMMAND = /^\/?schedule$/i;
+/** What changes a schedule after it. `run.ts` and the `add/` of a sed script are other words. */
+const ACTION = /^(?:add|rm|run|fire)$/i;
+/** After quail's own name: a word that changes nothing, a redirection, or one of a sed script (`/quail schedule add/p`). */
+const CHANGES_NOTHING = /^(?:list|-h|--help|>.*|[a-z]+\/.*)$/i;
+/** A word after `rm`, `run` or `fire`, which take a number only: prose, as in "the schedule run works". */
+const NO_NUMBER = /[ \t]+\p{L}/uy;
+/** A whole word after `add` that says no time (src/schedule/when.ts). */
+const NO_TIME =
+  /[ \t]+(?!(?:hourly|daily|weekdays|weekends|sun|mon|tue|wed|thu|fri|sat)\b)\p{L}+(?=['"]?(?:[\s.,:!?)]|$))/iuy;
+/** What gives a command no more words of its own: its end, a redirection or an option. */
+const ADDS_NOTHING = /\s*(?:$|[;&|)]|\d?[<>]|--?[a-z])/iuy;
+/**
+ * What puts more words into a command than stand next to each other in the text: `xargs -I n q schedule rm n`, the keys
+ * sent to a terminal one string after the other, and a script's own arguments (`bash -c 'q $0 1' "schedule rm"`).
+ */
+const FILLS_IN = /\b(?:xargs|parallel|zargs|send-keys)\b|\$[@*\d]/i;
+
+/** Whether quail would refuse `action`, which ends at `end`, for the word after it. */
+function isRefused(text: string, action: string, end: number): boolean {
+  const refused = /^add$/i.test(action) ? NO_TIME : NO_NUMBER;
+  refused.lastIndex = end;
+  return refused.test(text);
+}
+
+/**
+ * Whether the words from `start` to `end` are all of one quoted string, as a test's name or what to search for. Not when
+ * a number, a time or another string comes next, since `zsh -c "q $*" _ "schedule rm" 1` makes one command of them.
+ */
+function isWholeString(text: string, action: string, start: number, end: number): boolean {
+  if (!/^(['"])[^'"]*\1$/.test(text.slice(Math.max(0, start - 1), end + 1))) return false;
+  ADDS_NOTHING.lastIndex = end + 1;
+  return ADDS_NOTHING.test(text) || isRefused(text, action, end + 1);
+}
+
+/**
+ * Whether a command in the text gives a program the words that change quail's schedules. Which program doesn't matter,
+ * since any name can stand for quail (an alias, a link, `node .`, `npm run dev`). After quail's own name, any word that
+ * doesn't only list them counts.
+ */
+function hasScheduleChange(text: string): boolean {
+  const fillsIn = FILLS_IN.test(text);
+  let isQuail = false;
+  /** Where `schedule` began, while only options and their values have come after it; `isLast` when none has. */
+  let subcommand: { at: number; isLast: boolean } | undefined;
+  let afterOption = false;
+  for (const { 0: word, index: at, groups } of text.matchAll(PIECES)) {
+    const end = at + word.length;
+    if (groups?.end) [isQuail, subcommand, afterOption] = [false, undefined, false];
+    else if (SUBCOMMAND.test(word)) [subcommand, afterOption] = [{ at, isLast: true }, false];
+    else if (!subcommand) isQuail ||= NAMED.test(word);
+    else if (isQuail && !CHANGES_NOTHING.test(word)) return true;
+    else {
+      const isMentioned =
+        !fillsIn &&
+        (isRefused(text, word, end) || (subcommand.isLast && isWholeString(text, word, subcommand.at, end)));
+      if (ACTION.test(word) && !isMentioned) return true;
+      const isOption = word.startsWith('-');
+      subcommand = isOption || afterOption ? { at: subcommand.at, isLast: false } : undefined;
+      afterOption = isOption;
+    }
+  }
+  return false;
+}
+
+/**
+ * Why a command's text has to ask, when it has a change to quail's schedules in it: the backstop for changesSchedules,
+ * which knows only some of the programs that start another (`screen`, `tmux`, `mise exec`, a script in `python -c`).
+ */
+export const schedulesText = (text: string): string | undefined =>
+  hasScheduleChange(text) ? CHANGES_SCHEDULES : undefined;
+
+/**
+ * Why a command that changes quail's own schedules has to ask, or undefined. They run without anyone there, so only
+ * the owner makes them; the list alone (`quail schedule`, `quail schedule list`) changes nothing.
+ */
+function changesSchedules(argv: string[]): string | undefined {
+  const args = quailArgs(argv);
+  if (!args) return;
+  const at = subcommandAt(args, SCHEDULE);
+  const lists = args.slice(at + 1).every((word) => /^(?:list|-h|--help)$/.test(word));
+  if (args[at] === 'schedule' && !lists) return CHANGES_SCHEDULES;
+  if (ADDS_WORDS.test(argv[0]) || (at !== -1 && args[at] !== 'schedule'))
+    return "starts quail with words that aren't on the line, which can change your scheduled runs (quail schedule)";
 }

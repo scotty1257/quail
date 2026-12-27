@@ -26,6 +26,7 @@ import { readyOn } from '../interaction/turnpins';
 import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { capturesUnfinished, flushAllCaptures } from '../memory/capture';
+import { letGoOfModel } from '../models/inuse';
 import { configPath } from '../paths';
 import { autoModeWarning } from '../startup';
 import { unlessStopped } from '../util/unlessstopped';
@@ -488,6 +489,8 @@ export function App({
     submitMessage: (text) => submitMessage(text),
     stdout,
     switchSession: (next) => {
+      // The same conversation in another mode goes on with the model it has.
+      if (next.model !== sessionRef.current.model) letGoOfModel(sessionRef.current);
       sessionRef.current = next;
       onSession?.(next);
     },

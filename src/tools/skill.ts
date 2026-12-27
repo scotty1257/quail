@@ -153,7 +153,7 @@ export function skillTool(skills: Skill[]): ToolDef {
       file: z.string().optional().describe("One of the skill's other files, relative to its folder"),
     }),
     risk: 'safe',
-    traits: traitsFor({}),
+    traits: traitsFor({ readsOnly: () => true }),
     readTaint: (args, cwd) => skillReadTaint(byName, args, cwd),
     label: (a) => (a.file ? `${a.name}: ${a.file}` : a.name),
     async run({ name, file }, ctx) {

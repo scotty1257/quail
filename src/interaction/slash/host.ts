@@ -168,6 +168,11 @@ export interface CommandHost {
   ): Promise<T>;
   /** Quit (/exit). */
   leave(): Promise<void>;
+  /**
+   * Whoever typed the command is at the computer quail runs on: the terminal, or the desktop app's own window. Absent
+   * for a browser, which may be anywhere and anyone's, so what would change that computer itself is refused.
+   */
+  atThisMachine?: boolean;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */
   tty?: NodeJS.WriteStream;
   /**

@@ -4,12 +4,10 @@ import { type Config, isMode, type Mode, routeModel } from '../config';
 import { flagProblem } from '../config/rules';
 import { createWorktree, finishWorktree, type Worktree } from '../git/worktree';
 import { savedConversation } from '../interaction/lifecycle';
-import { listModels, OllamaUnavailable } from '../llm/client';
-import { missingKey, remoteModel } from '../llm/providers';
 import { onLevel, thinkOf } from '../llm/thinklevels';
 import { killAllLsp } from '../lsp';
 import { stopMcp } from '../mcp';
-import { managedLocal } from '../models/llamastart';
+import { ModelNotReady, readyModel } from '../models/ready';
 import { createSession } from '../modes';
 import { insideGitWorkTree } from '../repo/project';
 import { sandboxRootProblem } from '../sandbox';
@@ -200,64 +198,27 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   });
 }
 
-/**
- * Make sure the model can run before the session starts: a `local/…` one needs quail's llama-server (started if it's
- * down and `[local] start` allows) and the model in its folder; a hosted one needs its key; an Ollama one needs the
- * server (started if it's down and config startOllama allows) and the model installed (offered as a pull at a
- * terminal).
- */
+/** Makes sure the model can run before the session starts (readyModel), or stops quail with what to do about it. */
 export async function checkModel(config: Config, model: string) {
-  const local = managedLocal(config, model);
-  if (local?.start) {
-    const { ensureLlamaServer } = await import('../models/llamastart');
-    const log = (s: string) => note(chalk.hex(theme.faint)(`  ${s}`));
-    await ensureLlamaServer(local, { log }).catch((e: Error) => fail(e.message));
-    const { listLocalModels, missingLocalModel } = await import('../models/local');
-    const missing = missingLocalModel(model.slice('local/'.length), await listLocalModels(config), local.models);
-    if (missing) fail(missing);
-    return;
-  }
-  const remote = remoteModel(model);
-  const { prepareModelServer } = await import('../models/providerstart');
+  const log = (line: string) => note(chalk.hex(theme.faint)(`  ${line}`));
+  const failure = await readyModel(config, model, { log, offerPull: (name) => offerPull(config, name) }).catch(
+    (e: Error) => e,
+  );
+  if (failure instanceof ModelNotReady) fail(failure.message);
+  if (failure) throw failure;
+}
+
+/** At a terminal, offers to pull a model that isn't installed rather than stopping. */
+async function offerPull(config: Config, model: string): Promise<boolean> {
+  if (!process.stdin.isTTY || !process.stderr.isTTY) return false;
+  const { confirm, pullModel } = await import('../models/ollamastart');
+  if (!(await confirm(`Model ${chalk.bold(model)} isn't installed. Pull it now?`))) return false;
   try {
-    for await (const line of prepareModelServer(config, model)) note(chalk.hex(theme.faint)(`  ${line}`));
+    await pullModel(config.host, model, (line) => redraw(`  ${chalk.hex(theme.accent)(line)}`));
+    redraw(`  ${chalk.hex(theme.ok)('✓')} ${model} is ready\n`);
+    return true;
   } catch (e) {
-    fail((e as Error).message);
-  }
-  if (remote) {
-    if (missingKey(remote)) fail(`No API key for ${remote.provider}. Set it with ${chalk.bold(remote.keyHint)}`);
-    return;
-  }
-  let models;
-  try {
-    models = await listModels(config.host);
-  } catch (e) {
-    // Not running: start it, as you would have (local servers only; config startOllama = false turns this off).
-    const { startOllama } = await import('../models/ollamastart');
-    const log = (s: string) => note(chalk.hex(theme.faint)(`  ${s}`));
-    if (e instanceof OllamaUnavailable && config.startOllama && (await startOllama(config.host, { log })))
-      models = await listModels(config.host);
-    else fail(e instanceof OllamaUnavailable ? e.message : `Ollama error: ${(e as Error).message}`);
-  }
-  const names = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
-  if (!names.has(model) && !names.has(`${model}:latest`)) {
-    // At a terminal, offer to pull it rather than stopping.
-    if (process.stdin.isTTY && process.stderr.isTTY) {
-      const { confirm, pullModel } = await import('../models/ollamastart');
-      if (await confirm(`Model ${chalk.bold(model)} isn't installed. Pull it now?`)) {
-        try {
-          await pullModel(config.host, model, (line) => redraw(`  ${chalk.hex(theme.accent)(line)}`));
-          redraw(`  ${chalk.hex(theme.ok)('✓')} ${model} is ready\n`);
-          return;
-        } catch (e) {
-          process.stderr.write('\n');
-          fail(`Couldn't pull ${model}: ${(e as Error).message}`);
-        }
-      }
-    }
-    fail(
-      `Model ${chalk.bold(model)} isn't installed. Pull it with ${chalk.bold(`ollama pull ${model}`)}, or pick one with -m:\n` +
-        models.map((m) => `    ${m.name}`).join('\n'),
-    );
+    process.stderr.write('\n');
+    fail(`Couldn't pull ${model}: ${(e as Error).message}`);
   }
 }

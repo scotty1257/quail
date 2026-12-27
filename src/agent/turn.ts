@@ -1,6 +1,7 @@
 import type { Config } from '../config';
 import { BackendError, isBrokenOff, overflowOf, type ProviderStop } from '../llm/backend';
 import { remoteModel } from '../llm/providers';
+import { isRouterFull } from '../llm/routerbusy';
 import { restartableServer } from './restart';
 import type { TurnState } from './turnstate';
 
@@ -56,12 +57,12 @@ export function hostedRetryNotice(e: unknown, waitMs: number, retry: number): st
  * connection that dropped before it answered (a network blip, or a provider shedding fast back-to-back requests). A
  * local server quail runs is handled by restarting it instead, and a llama-server it doesn't run won't come back by
  * waiting, so its dropped connection ends the turn at once. Neither will a provider that asks for a long wait
- * (LONGEST_WAIT_MS).
+ * (LONGEST_WAIT_MS), and a router with no room for the model has been waited for already (onceThereIsRoom).
  */
 export function hostedBusy(e: unknown, config: Config, model: string): boolean {
   const remote = remoteModel(model);
   if (!(e instanceof BackendError) || !remote) return false;
-  if (restartableServer(config, model)) return false;
+  if (restartableServer(config, model) || isRouterFull(model, e)) return false;
   if ((e.retryAfterMs ?? 0) > LONGEST_WAIT_MS) return false;
   if (e.kind === 'unavailable') return remote.kind !== 'llama-server';
   return e.kind === 'rate_limit' || (e.kind === 'server' && (e.status ?? 0) >= 500);

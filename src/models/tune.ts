@@ -9,6 +9,7 @@ import { configPath } from '../paths';
 import { tildify } from '../util/format';
 import { codeSpan } from '../util/mdtext';
 import { ggufSampling } from './gguf';
+import { whileUsing } from './inuse';
 import {
   iniSafe,
   LOCAL_CTX_SIZE,
@@ -392,7 +393,7 @@ export const reloadCount = (): number => reloads;
  * that runs a tool has no request out.
  */
 export const reloadTuned = (config: Config, model: string): Promise<string> =>
-  reloadAlone(() => reloadNow(config, model));
+  reloadAlone(() => whileUsing(model, () => reloadNow(config, model)));
 
 async function reloadNow(config: Config, model: string): Promise<string> {
   const refused = untunable(config, model);

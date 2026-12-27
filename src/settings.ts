@@ -813,6 +813,22 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
 }
 
 /**
+ * The settings of a run nobody watches (a schedule's): the owner's own config.toml, and of the folder it runs in only
+ * what makes quail more careful, its deny and ask rules. What the folder allows, the hooks and checks it runs and the
+ * rules saved for it were agreed to by someone working there.
+ */
+export function unattendedSettings(config: Config, cwd: string): Settings {
+  const { rules, key, projectFile, unreadable, mistakes } = loadSettings(config, cwd);
+  return {
+    rules: { ...rules, allow: [...config.permissions.allow] },
+    hooks: [...config.hooks],
+    checks: { ...config.checks },
+    trusted: false,
+    ...{ key, projectFile, unreadable, mistakes },
+  };
+}
+
+/**
  * What in the project waits for /trust, apart from settings.toml (loadSettings adds that once it has parsed it):
  * command files (see commandNeeds), project skills, and the project's own language servers, which also wait when they
  * are new or changed since the last /trust.

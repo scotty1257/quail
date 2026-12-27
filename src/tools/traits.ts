@@ -67,6 +67,19 @@ export interface ToolTraits {
    * whose result may be theirs, and for one nobody thought about (fails closed).
    */
   publicResult?: (args: Record<string, unknown>) => boolean;
+  /**
+   * Whether a call with these arguments only looks something up: it leaves nothing changed, on this Mac, in quail's own
+   * database or anywhere else, whatever its risk says ('safe' covers saving a memory). An unattended run
+   * (src/agent/unattended.ts) runs no other call. Absent for a tool that acts, for every MCP tool, and for one nobody
+   * thought about (fails closed).
+   */
+  readsOnly?: (args: Record<string, unknown>) => boolean;
+  /**
+   * The address a call sends a request to when the model picks it (fetch_url), as it will be asked for. An unattended
+   * run opens only one that was there before the model (src/tools/openable.ts). Absent for a tool that asks a service
+   * quail names itself.
+   */
+  opensAddress?: (args: Record<string, unknown>) => string;
 }
 
 /**

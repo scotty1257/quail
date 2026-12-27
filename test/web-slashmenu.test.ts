@@ -98,6 +98,7 @@ describe('the commands the menu offers', () => {
       '/rename',
       '/memory',
       '/todos',
+      '/schedule',
       '/config',
       '/settings',
       '/view3d',

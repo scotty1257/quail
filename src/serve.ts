@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import type { Session } from './agent/session';
 import { note } from './cli/print';
 import { type Config, MODES, type Mode } from './config';
+import { letGoOfModel } from './models/inuse';
 import { createSession } from './modes';
 import { settingsProblems } from './settings';
 import { isInside } from './tools/fs';
@@ -221,6 +222,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
     running.delete(id);
     sessions.delete(id);
     lastUsed.delete(id);
+    if (s) letGoOfModel(s);
     // Language servers and jobs are per folder: stop them with the last session there, not while another uses them.
     if (s && ![...sessions.values()].some((o) => o.cwd === s.cwd)) s.close();
   };

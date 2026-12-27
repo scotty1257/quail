@@ -79,6 +79,13 @@ const SCHEMA = `
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS deleted_todos (id INTEGER PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, timing TEXT NOT NULL, prompt TEXT NOT NULL, created INTEGER NOT NULL,
+    started INTEGER, ended INTEGER, failure TEXT, session TEXT
+  );
+  CREATE TABLE IF NOT EXISTS deleted_schedules (id INTEGER PRIMARY KEY);
+  CREATE TRIGGER IF NOT EXISTS schedules_ad AFTER DELETE ON schedules BEGIN
+    INSERT OR IGNORE INTO deleted_schedules(id) VALUES (old.id); END;
   CREATE TRIGGER IF NOT EXISTS todos_ad AFTER DELETE ON todos BEGIN
     INSERT OR IGNORE INTO deleted_todos(id) VALUES (old.id); END;
 `;

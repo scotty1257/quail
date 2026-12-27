@@ -5,13 +5,14 @@ import type { ToolCall } from 'ollama';
 import type { Config, HookEvent, Mode } from '../config';
 import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
-import { UNUSABLE_EDIT } from '../interaction/refusals';
+import { NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from '../interaction/refusals';
 import { serverOf } from '../llm/providers';
 import { inOneLook } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { ASK_USER } from '../tools/ask';
 import { fileAskedAbout, targetPath } from '../tools/edit';
+import type { Openable } from '../tools/openable';
 import { capOutput, capSummarised, scratchRoot } from '../tools/output';
 import {
   type AskedAbout,
@@ -59,6 +60,7 @@ import {
   unusableEditResult,
 } from './toolcall';
 import type { TurnState } from './turnstate';
+import { fileRead, needsAnswer, notOffered, unattendedRefusal } from './unattended';
 
 /**
  * The tool-call runner: one call, from the model's request to its result in history. Session hands it each call of a
@@ -91,6 +93,10 @@ export interface ToolRunnerHost {
   readonly allowedTools?: Set<string>;
   /** The owner turned web search off, though the model may still have the tool (Session.offersSearch). */
   readonly searchOff: boolean;
+  /** Nobody is there to answer (a scheduled run): only a call that looks something up runs (src/agent/unattended.ts). */
+  readonly unattended: boolean;
+  /** Then: the addresses it may open. */
+  readonly openable?: Openable;
   /** What the session's "don't ask again" answers cover: tools by name, and command rules. */
   readonly allowed: Set<string>;
   /** Command prefixes the user said to run outside the sandbox this session. */
@@ -233,7 +239,9 @@ export class ToolRunner {
     if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;
     if ('refusal' in admitted) {
       if (isText) state.textNotRun(admitted.name);
-      yield* this.turnDown(admitted.refusal, answer, state, call.function.arguments);
+      const unoffered = this.host.unattended && admitted.refusal.refused === 'unknown_tool';
+      const refusal = (unoffered && notOffered(admitted.name)) || admitted.refusal;
+      yield* this.turnDown(refusal, answer, state, call.function.arguments);
       return;
     }
     const { name, tool } = admitted;
@@ -249,6 +257,15 @@ export class ToolRunner {
       state.refused.add({ tool: name, told: output, why: summary });
       return refuse(output, summary);
     };
+    if (this.host.unattended) {
+      const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
+      const { openable } = this.host;
+      const why = unattendedRefusal(tool, args, { risk, label: admitted.label, openable });
+      if (why) {
+        yield block(why, NOT_ALLOWED_UNATTENDED);
+        return;
+      }
+    }
     if (name === 'exit_plan') {
       // Outside plan mode the answer never changes, so the same call again and again is a loop like any other.
       if (!this.host.planMode) state.repeats.ran(name, args, false);
@@ -284,6 +301,10 @@ export class ToolRunner {
         `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
         'blocked by permissions',
       );
+      return;
+    }
+    if (need.ask && this.host.unattended) {
+      yield block(needsAnswer(name, label, need), NOT_ALLOWED_UNATTENDED);
       return;
     }
     if (isText && name === 'run_command' && stopsUnfinished(String(args.command))) {
@@ -415,6 +436,7 @@ export class ToolRunner {
         stopAfter = r.stop;
       }
       this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
+      if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
       if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));

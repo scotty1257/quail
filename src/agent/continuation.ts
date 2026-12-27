@@ -102,7 +102,7 @@ async function jsonReply(
     })) {
       if (ev.type !== 'done') {
         if (ev.type === 'progress') watch.progress('', ev.args);
-        else if (ev.type === 'waiting') watch.waiting();
+        else if (ev.type === 'waiting') watch.waiting(ev.forRoom);
         else watch.progress(ev.text);
         continue;
       }

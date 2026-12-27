@@ -20,7 +20,7 @@ export class FakeOpenAI {
   loading = false;
   /**
    * Set to act as llama-server's router (`--models-dir`): /v1/models lists these with their load status, POST
-   * /models/load loads one (unloading the rest, as `--models-max 1` does), /tokenize and /apply-template need a
+   * /models/load loads one (unloading the rest, as `--models-max 1` does), /models/unload unloads one, /tokenize and /apply-template need a
    * `model` field and /props a `?model=` query, and chat refuses a model that isn't listed. `vision` gives an entry
    * `architecture.input_modalities` with "image" (the router lists it for a model whose folder has an mmproj) and its
    * /props `modalities.vision`. `flags` are more arguments its server runs with (`--ctx-size 65536`).
@@ -356,6 +356,10 @@ export class FakeOpenAI {
       if (this.loadPolls === undefined) setTimeout(finish, this.loadDelayMs);
       else if (this.loadPolls > 0) this.countedLoads.set(m.id, { listsLeft: this.loadPolls, finish });
       else finish();
+      return json(200, { success: true });
+    }
+    if (url.pathname === '/models/unload') {
+      for (const m of models) if (m.id === body.model) m.status = 'unloaded';
       return json(200, { success: true });
     }
     const slot = /^\/slots\/(\d+)$/.exec(url.pathname);

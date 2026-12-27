@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach } from 'vitest';
+import { refuseRealMac, takeMacCalls } from './real-mac';
 import { refuseRealSockets, refusingRealServers, takeRefusals } from './real-servers';
 
 /**
@@ -27,6 +28,8 @@ process.env.QUAIL_SCREEN_HELPER = join(home, 'no-screen-helper');
 // No test starts the real `ollama serve`: a fake server that goes away mid-turn would otherwise leave a detached one
 // running on its port long after the run.
 process.env.QUAIL_OLLAMA_BIN = join(home, 'no-ollama');
+// No test makes a schedule in the developer's launchd or shows a notification: one that tries fails.
+refuseRealMac(home);
 delete process.env.QUAIL_DB;
 delete process.env.QUAIL_PROFILES_DIR;
 delete process.env.QUAIL_VOICE_DIR;
@@ -36,7 +39,7 @@ delete process.env.QUAIL_VOICE_DIR;
 globalThis.fetch = refusingRealServers(globalThis.fetch);
 refuseRealSockets();
 const failOnRefusals = () => {
-  const refusals = takeRefusals();
+  const refusals = [...takeRefusals(), ...takeMacCalls()];
   if (refusals.length) throw new Error([...new Set(refusals)].join('\n'));
 };
 afterEach(failOnRefusals);

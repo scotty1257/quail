@@ -13,6 +13,10 @@ ${chalk.bold('Usage')}
   quail work [prompt]            documents and research in the current directory (edits files, runs commands)
   quail ask <question>           one-shot answer; pipe input in: ${chalk.dim('git diff | quail ask "review this"')}
   quail today                    morning briefing: calendar, reminders, todos, weather
+  quail schedule                 what quail asks itself at set times: when each runs next and how it went last
+  quail schedule add <when> <prompt>  ask it then, in a new conversation; it looks things up and changes nothing
+                                 when: hourly, "daily 8:00", "weekdays 8:00", "weekends 9:30", "mon,thu 18:00"
+  quail schedule run|rm <n>      run a schedule now, or remove it (the prompt "today" is the morning briefing)
   quail cmd <what you want>      suggest a shell command (see: quail shell-init); piped text goes with it
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask,live,v06,v06-small,v07-real)
   quail eval --tasks a,b         run only these tasks of the suites picked

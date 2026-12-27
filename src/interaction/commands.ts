@@ -338,6 +338,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Personal inspector',
   }),
+  command('/schedule', {
+    title: 'Show scheduled questions',
+    help: 'questions quail asks itself at set times (add "weekdays 8:00" "What is due today?" · run 1 · rm 1)',
+    category: 'personal',
+    args: 'text',
+    destination: 'Personal inspector',
+  }),
   command('/config', {
     title: 'Show where the config files are',
     help: 'show config file locations',

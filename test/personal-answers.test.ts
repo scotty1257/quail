@@ -15,6 +15,7 @@ const sent = join(dir, 'sent.scpt');
 writeFileSync(join(dir, 'osascript'), `#!/bin/sh\nprintf %s "$2" > "${sent}"\nprintf %s "$FAKE_REMINDERS"\n`);
 chmodSync(join(dir, 'osascript'), 0o755);
 vi.stubEnv('PATH', `${dir}:/bin`);
+vi.stubEnv('QUAIL_OSASCRIPT_BIN', join(dir, 'osascript'));
 
 const { remindersTool } = await import('../src/apple');
 const { DEFAULTS } = await import('../src/config');

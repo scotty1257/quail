@@ -75,6 +75,18 @@ describe('the time to classify a line grows with its length, not with its square
     ['quoted words', (n) => `ls ${`"a" 'b' `.repeat(n)}`, 2000],
     ['quotes in one word', (n) => `ls ${`"a"'b'`.repeat(n)}`, 2000],
     ['quotes never closed', (n) => `ls ${`"' `.repeat(n)}`, 1000],
+    ['programs that can start quail', (n) => `${'node /x/npx '.repeat(n)} schedule x`, 500],
+    ['quail named again and again', (n) => `${'quail '.repeat(n)} x`, 500],
+    ['schedule with options', (n) => `npm run dev ${'schedule -x '.repeat(n)} x`, 500],
+    // `x` is a program quail doesn't know: what `ls` is given is set aside before the text is read for schedules.
+    ['values in brackets', (n) => `ls ${'(a='.repeat(n)}`, 5000],
+    ['the variable that makes an app node', (n) => `x ${'ELECTRON_RUN_AS_NODE='.repeat(n)}`, 1000],
+    ["an app's program", (n) => `x ${'.app/Contents/MacOS/'.repeat(n)}`, 1000],
+    ['quotes that open and never close', (n) => `x ${`"a 'b `.repeat(n)} schedule`, 1000],
+    ['prose about schedules', (n) => `x ${'the schedule run works '.repeat(n)}`, 500],
+    ['schedule with options and their values', (n) => `x ${'schedule -x y '.repeat(n)}`, 500],
+    ['actions that are values of options', (n) => `x schedule ${'-x "add" '.repeat(n)}`, 500],
+    ['empty lines before schedule', (n) => `ls${'\n'.repeat(n)} schedule`, 1000],
   ])('%s', (_, make, n) => {
     expect(growth(make, n)).toBeLessThan(LINEAR);
   });

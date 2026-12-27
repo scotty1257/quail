@@ -4,6 +4,7 @@ import type { Config, LocalServer } from '../config';
 import { fits, type Limits, limitsOf } from '../config/ranges';
 import { loadFailureMessage } from '../llm/llamalog';
 import { ggufArchitecture, ggufContextLength, hasMtpLayers } from './gguf';
+import { whileUsing } from './inuse';
 import {
   choosesCtxSize,
   choosesFlashAttn,
@@ -398,7 +399,10 @@ export interface LoadOptions {
  * the folder, when its server stops while loading (the router logs why into llama-server.log), when it is unloaded
  * while loading, when a single-model server holds the port, or after the timeout.
  */
-export async function loadLocalModel(local: LocalServer, id: string, o: LoadOptions = {}): Promise<void> {
+export const loadLocalModel = (local: LocalServer, id: string, o: LoadOptions = {}): Promise<void> =>
+  whileUsing(`local/${id}`, () => loadAndWait(local, id, o));
+
+async function loadAndWait(local: LocalServer, id: string, o: LoadOptions): Promise<void> {
   const list = await routerList(local.port, 5000);
   if (!list) throw new Error(`llama-server isn't answering on port ${local.port}.`);
   const missing = missingLocalModel(

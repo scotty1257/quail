@@ -11,6 +11,7 @@ import { modelsCommand } from './models';
 import { profileCommand } from './profile';
 import { pullCommand } from './pull';
 import { remoteCommand } from './remote';
+import { scheduleCommand } from './schedule';
 import { serveCommand } from './serve';
 import { sessionsCommand } from './sessions';
 import { settingsCommand } from './settings';
@@ -40,6 +41,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   stats: statsCommand,
   profile: profileCommand,
   serve: serveCommand,
+  schedule: scheduleCommand,
   sessions: sessionsCommand,
   doctor: doctorCommand,
   trust: trustCommand,

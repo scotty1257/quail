@@ -317,6 +317,19 @@
     }
   },
   {
+    "id": "cli:schedule",
+    "kind": "cli",
+    "label": "schedule",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "launchd starts them on the Mac; the cloud engine runs in a container that has none."
+    }
+  },
+  {
     "id": "cli:serve",
     "kind": "cli",
     "label": "serve",
@@ -2484,6 +2497,19 @@
       "status": "native",
       "destination": "/say in the composer, or Read answers aloud on this device in Settings ▸ Voice",
       "test": "test/web-say.test.ts"
+    }
+  },
+  {
+    "id": "slash:/schedule",
+    "kind": "slash",
+    "label": "questions quail asks itself at set times (add \"weekdays 8:00\" \"What is due today?\" · run 1 · rm 1)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "launchd starts them on the Mac; the cloud engine runs in a container that has none."
     }
   },
   {

@@ -274,10 +274,16 @@ export async function matching(c: Config, query: string, k: number): Promise<sto
 /**
  * Memories to put in the message's context: everything when there are few, otherwise relevant + recent. `userText` is
  * what the owner typed. A file piped in or attached would have every word of it looked up (3 seconds for 60,000), and
- * a stranger's text would choose what quail recalls.
+ * a stranger's text would choose what quail recalls. `counts` is whether this is a use of them by the owner: a
+ * schedule's prompt, the same every day, is not.
  */
-export async function memoriesForPrompt(c: Config, userText: string): Promise<store.Memory[]> {
+export async function memoriesForPrompt(
+  c: Config,
+  userText: string,
+  { counts = true }: { counts?: boolean } = {},
+): Promise<store.Memory[]> {
   const chosen = await chooseForPrompt(c, userText);
+  if (!counts) return chosen;
   // Use counts feed the Memory page (what quail actually leans on); a failure here must not cost the turn.
   try {
     journal.markUsed(chosen.flatMap((m) => journal.recordById(m.id)?.uid ?? []));

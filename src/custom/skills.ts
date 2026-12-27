@@ -380,7 +380,7 @@ function collectProject(cwd: string, into: Collected, waiting: string[]): void {
   }
 }
 
-/** The skills for `cwd`, sorted by name: the user's, and the project's once it is trusted. */
-export function loadSkills(cwd: string): Skill[] {
+/** The skills for `cwd`, sorted by name: the user's, and the project's once it is trusted. Without one, the user's. */
+export function loadSkills(cwd: string | undefined): Skill[] {
   return scanSkills(cwd).skills;
 }

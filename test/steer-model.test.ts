@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
@@ -7,6 +7,7 @@ import type { Frame } from '../src/engine/protocol/frames';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { startMcp, stopMcp } from '../src/mcp';
 import type * as ProviderStart from '../src/models/providerstart';
+import { dataDir } from '../src/paths';
 import { closeDb } from '../src/store/db';
 import { FakeOllama, held, type Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
@@ -19,10 +20,21 @@ import { realTempDir } from './helpers';
 
 /** The models whose servers were made ready, one for each time. */
 const prepared: string[] = [];
+/** Then, the models this quail had noted as in use, which a scheduled run leaves alone. */
+const inUse: string[][] = [];
+/** The same at the moment a turn moved to the heavy model. */
+const atHandover: string[][] = [];
+const running = (): string[] => {
+  const path = join(dataDir(), 'models-in-use', `${process.pid}.json`);
+  if (!existsSync(path)) return []; // only a provider's model so far, which takes no memory here
+  const note = JSON.parse(readFileSync(path, 'utf8'));
+  return note.models.flatMap((m: { model: string; running?: true }) => (m.running ? [m.model] : []));
+};
 vi.mock('../src/models/providerstart', async (original) => ({
   ...(await original<typeof ProviderStart>()),
   prepareModelServer: async function* (_config: Config, model: string) {
     prepared.push(model);
+    inUse.push(running());
     yield* [];
   },
 }));
@@ -48,6 +60,8 @@ beforeEach(() => {
   here.reset();
   away.reset();
   prepared.length = 0;
+  inUse.length = 0;
+  atHandover.length = 0;
   going = held();
   root = realTempDir('steer-model-root');
   writeFileSync(join(root, '.env'), `API_KEY=${SECRET}\n`);
@@ -102,7 +116,12 @@ async function client(over: Partial<Config> = {}) {
   setProviders(config.providers);
   hub = new SessionHub({ config, roots: [root] });
   const frames: Frame[] = [];
-  const conn = hub.attach({ send: (f) => frames.push(f) });
+  const conn = hub.attach({
+    send: (f) => {
+      frames.push(f);
+      if (f.kind === 'event' && f.event?.type === 'escalated') atHandover.push(running());
+    },
+  });
   const request = async (method: string, params: Record<string, unknown>) => {
     const requestId = `r${++asked}`;
     await conn.handle({ kind: 'request', requestId, method, params } as never);
@@ -246,11 +265,15 @@ describe('a message for the heavy model that has the work, at a provider', { tim
       [['big'], 'small'],
     ] as const) {
       going = held();
+      inUse.length = 0;
       here.cloud = [...cloud];
       const c = await handedOver(call('list_files'), { models });
       await c.sendIn('use the key in @.env');
       await ends(c);
       expect(turns).toEqual(['small', 'big', goesTo]);
+      expect(atHandover.at(-1)).toEqual(cloud.length ? [] : ['big']);
+      // The one that was chosen is noted before its server is made ready, so no scheduled run takes its place meanwhile.
+      expect(inUse).toEqual([['small'], [goesTo]]);
       expect(refusals(c)).toHaveLength(goesTo === 'big' ? 0 : 1);
       await hub.closeAll();
     }
@@ -264,6 +287,7 @@ describe('a message for the heavy model that has the work, at a provider', { tim
     await ends(c);
     expect(turns).toEqual(['small', 'hosted/m1', 'hosted/m1', 'small']);
     expect(prepared).toEqual(['small', 'hosted/m1', 'small']);
+    expect(inUse).toEqual([['small'], [], ['small']]);
   });
 });
 

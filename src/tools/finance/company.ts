@@ -99,7 +99,7 @@ export const companyTool = defineTool({
     'Facts about one company: what it does, market cap, P/E, revenue, earnings and the next earnings date. Pass the name as the user said it ("apple"): do not make up a ticker. For the price of a commodity, currency, crypto or index use quote.',
   schema: z.object({ company: z.string().describe('A company name or ticker: "apple" or "AAPL"') }),
   risk: 'network',
-  traits: traitsFor({}),
+  traits: traitsFor({ readsOnly: () => true }),
   label: (a) => a.company,
   async run({ company }, ctx) {
     const figures = await withSymbol(company, ctx.signal, (symbol) =>

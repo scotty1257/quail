@@ -8,11 +8,14 @@ import { canonicalMessage, type StoredMessage } from '../src/agent/request';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { isCompacted } from '../src/agent/storedcall';
 import { CUT_COMMAND, declinedResult, INTERRUPTED_BEFORE_RUN, unusableEditResult } from '../src/agent/toolcall';
+import { needsAnswer, notOffered, unattendedRefusal } from '../src/agent/unattended';
 import { type Config, DEFAULTS } from '../src/config';
 import { readQuestion } from '../src/interaction/question';
 import { replayFrames } from '../src/interaction/replay';
 import { readFileTool } from '../src/tools/fs';
+import { todosTool } from '../src/tools/personal';
 import { parseArgs, type ToolDef, type ToolResult, unreadableArguments } from '../src/tools/registry';
+import { fetchUrlTool } from '../src/tools/web';
 import { replayItems } from '../src/ui/transcript';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
@@ -279,6 +282,8 @@ describe('a reopened call that quail refused', () => {
   });
 
   /** One of each refusal as quail words it, with the tool that got it (the tests above make them in a session). */
+  const unattended = (tool: unknown, args: Record<string, unknown>, label: string) =>
+    unattendedRefusal(tool as ToolDef, args, { risk: 'safe', label, openable: undefined }) ?? '';
   const REFUSED: [tool: string, said: string][] = [
     ['read_file', parseError(readFileTool as unknown as ToolDef)],
     ['read_file', unreadableArguments(readFileTool as unknown as ToolDef, '{"path": "a.txt"')],
@@ -310,6 +315,11 @@ describe('a reopened call that quail refused', () => {
       unusableEditResult('run_command', { command: 'rm a' }, 'a PreToolUse hook blocked it: no\nrm', true),
     ],
     ['run_command', INTERRUPTED_BEFORE_RUN],
+    ['todos', unattended(todosTool, { action: 'add' }, 'add "a\nb"')],
+    ['fetch_url', unattended(fetchUrlTool, { url: 'https://a.example' }, 'https://a.example\nb')],
+    ['bash', notOffered('bash')?.history ?? ''],
+    ['ask_user', notOffered('ask_user')?.history ?? ''],
+    ['read_file', needsAnswer('read_file', 'a\nb', { ask: true, reason: 'it can hold\nsecrets' })],
   ];
 
   it('knows each refusal, and none in a command that printed the same words', () => {

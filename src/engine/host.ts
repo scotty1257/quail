@@ -51,6 +51,7 @@ import {
   reassignCapture,
   scheduleCapture,
 } from '../memory/capture';
+import { letGoOfModel } from '../models/inuse';
 import { createSession } from '../modes';
 import { settingsProblems } from '../settings';
 import { autoModeWarning } from '../startup';
@@ -1452,6 +1453,7 @@ export class SessionHost {
     const notice = (text: string, tone: Tone = 'info') =>
       this.emitEvent(live, live.turn?.turnId, { type: 'notice', text, ...(tone === 'warn' ? {} : { tone }) });
     return {
+      atThisMachine: sender.mentionRoots === undefined, // as Sender says of itself
       session: () => live.session,
       busy: () => live.closing || held(live),
       closing: () => live.closing,
@@ -2221,6 +2223,7 @@ export class SessionHost {
     if (this.live !== live) return;
     this.viewer?.close();
     this.mockups?.close();
+    letGoOfModel(live.session);
     this.live = undefined;
   }
 

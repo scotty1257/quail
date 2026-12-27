@@ -162,7 +162,7 @@ export const routeTool = defineTool({
     steps: z.boolean().optional().describe('Include turn-by-turn directions (default true)'),
   }),
   risk: 'network',
-  traits: traitsFor({}),
+  traits: traitsFor({ readsOnly: () => true }),
   label: (a) => `${a.from || 'here'} → ${a.to}${a.mode && a.mode !== 'car' ? ` (${a.mode})` : ''}`,
   async run({ to, from, mode = 'car', steps = true }, ctx) {
     const [a, b] = await Promise.all([

@@ -22,7 +22,7 @@ function toolSearchTool(extras: ToolDef[]): ToolDef {
     description: `Show the parameters of extra tools you can run with call_tool. Extra tools: ${extras.map((t) => t.name).join(', ')}. Empty query = all of them.`,
     schema: z.object({ query: z.string().default('').describe('Words describing what you need, or a tool name') }),
     risk: 'safe',
-    traits: traitsFor({}),
+    traits: traitsFor({ readsOnly: () => true }),
     label: (a) => a.query || 'all',
     run: async ({ query }) => {
       const words = query.toLowerCase().split(/\W+/).filter(Boolean);

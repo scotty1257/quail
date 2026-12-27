@@ -99,6 +99,7 @@ const dentist: Saved = { title: 'Dentist', start: new Date(2026, 11, 24, 15), en
 beforeEach(() => {
   pretendPlatform('darwin');
   vi.stubEnv('PATH', `${dir}:/bin`);
+  vi.stubEnv('QUAIL_OSASCRIPT_BIN', join(dir, 'osascript'));
   vi.stubEnv('TZ', 'America/New_York');
   vi.stubEnv('FAKE_STDERR', '');
   vi.stubEnv('FAKE_CALENDAR', '');

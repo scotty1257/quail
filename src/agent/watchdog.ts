@@ -59,9 +59,11 @@ export class Watchdog {
 
   /**
    * The server said it is alive and sent nothing of the reply: restart the stall timer, but wait no longer than
-   * WAITING_STALLS stall limits after the last piece of the reply.
+   * WAITING_STALLS stall limits after the last piece of the reply. With `forRoom` the request waits for its turn at the
+   * server, which has a limit of its own (onceThereIsRoom): the model gets all of its time after that.
    */
-  waiting() {
+  waiting(forRoom = false) {
+    if (forRoom) return this.progress('');
     const limitSec = this.stallSec * WAITING_STALLS;
     // Not below 0: the clock may be past the limit (the Mac slept), and Node prints a warning for a negative wait.
     const left = Math.max(0, this.lastProgress + limitSec * 1000 - Date.now());

@@ -89,6 +89,7 @@ export function commandHostFor(
   const afterChoice = () => new Promise<void>((r) => waiters.push(r));
   let session = h.s;
   const host: CommandHost = {
+    atThisMachine: true,
     session: () => session,
     busy: () => (giveUp ? h.isWorking() : h.busy()),
     commands: () => h.commands,

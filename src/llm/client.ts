@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import { beforeModelUse, beginUse, whileUsing } from '../models/inuse';
 import type { Paid } from '../util/cost';
 import { untilStopped, within } from '../util/within';
 import {
@@ -19,6 +20,7 @@ import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ol
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { costOfFailed, noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
 import { pastReload } from './reloadgate';
+import { onceThereIsRoom } from './routerbusy';
 import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from './toolparse';
@@ -53,8 +55,12 @@ export type StreamEvent =
    * tripping on a stall, and lets it see a call that repeats itself. `call` is the call being written.
    */
   | { type: 'progress'; args?: string; call?: DraftedCall }
-  /** A hosted provider is alive but has nothing of the reply yet: the watchdog waits longer for it than for silence. */
-  | { type: 'waiting' }
+  /**
+   * A hosted provider is alive but has nothing of the reply yet: the watchdog waits longer for it than for silence.
+   * With `forRoom` the model hasn't been given the request yet, so its time to answer starts again (see
+   * onceThereIsRoom). `notice` is what to tell the owner of that, once.
+   */
+  | { type: 'waiting'; forRoom?: true; notice?: string }
   | { type: 'done'; message: Message; stats: Stats };
 
 export interface ChatOptions {
@@ -139,7 +145,18 @@ const noTools = new Set<string>();
 
 /** One request to `o.model`, as its reply arrives. While /tune reloads a local model, a request to one waits for it. */
 export function chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
-  return pastReload(o.model, o.signal, () => streamed(host, o));
+  return pastReload(o.model, o.signal, () => onceThereIsRoom(o.model, o.signal, () => noted(host, o)));
+}
+
+/** The request, once it may have the model, and noted for the other quails on this Mac while it is out. */
+async function* noted(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
+  await beforeModelUse(o.model, o.signal);
+  const end = beginUse(o.model);
+  try {
+    yield* streamed(host, o);
+  } finally {
+    end();
+  }
 }
 
 async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
@@ -429,12 +446,9 @@ export async function warmup(host: string, model: string, keep: string, numCtx?:
   if (remoteModel(model)) return;
   noteModelUse(host, model);
   try {
-    await ollamaClient(host).generate({
-      model,
-      prompt: '',
-      keep_alive: keep,
-      ...(numCtx !== undefined ? { options: { num_ctx: numCtx } } : {}),
-    });
+    await beforeModelUse(model);
+    const options = numCtx !== undefined ? { options: { num_ctx: numCtx } } : {};
+    await whileUsing(model, () => ollamaClient(host).generate({ model, prompt: '', keep_alive: keep, ...options }));
   } catch {}
 }
 
@@ -484,7 +498,9 @@ export async function embed(host: string, model: string, input: string[]): Promi
   if (remote) return remoteEmbed(remote, input);
   noteModelUse(host, model);
   try {
-    return (await ollamaClient(host).embed({ model, input, truncate: true })).embeddings;
+    await beforeModelUse(model);
+    const embedded = await whileUsing(model, () => ollamaClient(host).embed({ model, input, truncate: true }));
+    return embedded.embeddings;
   } catch {
     return undefined;
   }

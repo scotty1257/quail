@@ -37,6 +37,7 @@ const FLAGS: Readonly<Record<string, readonly Flag[]>> = {
   'profile pin': ['ctx', 'id', 'keep-alive', 'kv', 'model', 'no-draft', 'parallel', 'reasoning'],
   pull: ['vision'],
   remote: [],
+  schedule: [],
   serve: ['auto', 'port', 'token'],
   sessions: [],
   settings: [],
