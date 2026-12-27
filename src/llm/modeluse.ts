@@ -1,8 +1,10 @@
+import type { RemoteModel } from './providers';
+
 /**
- * The order in which this process sent requests to each local model, per Ollama server. It tells a model reload that
- * quail caused itself (a heavy handover, a fast-model call for a title or the memory judge, an embedding, a warmup)
- * from one another program caused. Every such request goes through chatStream, embed or warmup in client.ts, which
- * note it here; unloads are not uses. Process-wide on purpose: background jobs and subagents share the GPU too.
+ * The order in which this process sent requests to each model, per server (modelServer). It tells a model reload that
+ * quail caused itself (a heavy handover, a fast-model call for the memory judge, an embedding, a warmup) from one
+ * another program caused. Every such request goes through chatStream, embed or warmup in client.ts, which note it here;
+ * unloads are not uses. Process-wide on purpose: background jobs and subagents share the GPU too.
  */
 
 /** One request quail sent: its place in the use order, and when it was sent (ms since the epoch). */
@@ -10,6 +12,12 @@ export interface ModelUse {
   seq: number;
   at: number;
 }
+
+/**
+ * The server that a model's uses are kept under: its provider's address, or Ollama's `host` for a model with no
+ * provider (`remote` undefined). A use of a model on one server never explains a reload on another.
+ */
+export const modelServer = (host: string, remote: RemoteModel | undefined): string => remote?.baseUrl ?? host;
 
 let clock = 0;
 const uses = new Map<string, Map<string, ModelUse>>();

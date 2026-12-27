@@ -6,9 +6,12 @@ import { foreignModels, keepAliveMs, type ReloadFacts, reloadVerdict, SLOW_RELOA
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import type { RequestMetrics } from '../src/llm/backend';
+import { complete } from '../src/llm/client';
 import { lastModelUse, modelsUsed, modelsUsedSince, noteModelUse, resetModelUse } from '../src/llm/modeluse';
+import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
+import { FakeOpenAI } from './fake-openai';
 
 const fake = new FakeOllama();
 let records: TelemetryRecord[] = [];
@@ -83,6 +86,30 @@ describe('a model reload caused by another program', () => {
     expect(reloadNotices(await turn(s))).toEqual([]);
     // The notice is for the user only: the conversation the model sees never mentions it.
     expect(JSON.stringify(s.conversation.view.messages)).not.toContain('reloaded mid-turn');
+  });
+
+  it('still says so when quail used a model on its own llama-server in between', async () => {
+    const router = await new FakeOpenAI('llama').start();
+    const s = await session();
+    setProviders({ ...DEFAULT_PROVIDERS, local: localProvider(Number(new URL(router.base).port)) });
+    try {
+      const used = held();
+      fake.ps = ['small', 'qwen3.5:4b'];
+      fake.responder = () => {
+        if (fake.requests.length > 1) return { content: 'done', loadMs: 8300 };
+        // A job of another conversation, while this turn's first step is answered.
+        const job = complete(fake.host, { model: 'local/ornith', messages: [{ role: 'user', content: 'sum up' }] });
+        void job.finally(used.release);
+        return { ...list, until: used.until };
+      };
+      expect(reloadNotices(await turn(s))).toHaveLength(1);
+      expect(router.requests).toHaveLength(1);
+      expect(records.map((r) => r.reloadCause)).toEqual([undefined, 'other']);
+      expect(fake.psCalls).toBe(1);
+    } finally {
+      setProviders(DEFAULT_PROVIDERS);
+      router.close();
+    }
   });
 
   it("doesn't ask Ollama on the turn's first request", async () => {
@@ -181,6 +208,13 @@ describe('reload cause logic', () => {
     expect(reloadVerdict(facts({ metrics: metrics(1) }))).toBeUndefined();
     expect(reloadVerdict(facts({ step: 0 }))).toBe('unknown');
     expect(reloadVerdict(facts({ metrics: { ...metrics(9000), backend: 'llama-server' } }))).toBe('unknown');
+  });
+
+  it("is unknown for a model's first request when quail used no other on its server", () => {
+    resetModelUse();
+    noteModelUse('elsewhere', 'other');
+    noteModelUse('h', 'm'); // the request itself
+    expect(reloadVerdict(facts({ prevUse: undefined }))).toBe('unknown');
   });
 
   it('calls a reload own after an embedding or fast-model request since the previous one', () => {

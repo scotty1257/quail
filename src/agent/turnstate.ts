@@ -1,5 +1,6 @@
 import type { ToolCall } from 'ollama';
 import type { Think } from '../llm/backend';
+import type { ModelUse } from '../llm/modeluse';
 import type { Risk, ToolDef } from '../tools/registry';
 import { asksAsText } from './approval';
 import type { LeftOut } from './compaction';
@@ -30,6 +31,17 @@ export interface BeforeRoom {
  * that asks).
  */
 export type TurnGuard = 'step-limit' | 'refused-calls' | 'watchdog' | 'empty-reply' | 'cut-off' | 'needs-approval';
+
+/**
+ * A load that the turn waited for before the request it was for: the search decision, or restoring the prompt cache,
+ * found the model gone. That request finds it there, and counts the load as its own.
+ */
+export interface EarlierLoad {
+  model: string;
+  ms: number;
+  /** quail's use of the model before that, which tells why it was gone (reloadVerdict). */
+  prevUse?: ModelUse;
+}
 
 /**
  * What one user turn keeps across its steps: the retries it has already spent (each kind is allowed once), failure
@@ -129,6 +141,8 @@ export class TurnState {
   fullContextNoticed = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
+  /** Set until a request of this turn has counted it. */
+  earlierLoad?: EarlierLoad;
   /** The owner's thinking level at this turn's previous request, so a flip they made reads apart from the router's. */
   lastChosenThink?: Think;
   /** The step whose tool calls last included the plan tool this turn; undefined until one does. */

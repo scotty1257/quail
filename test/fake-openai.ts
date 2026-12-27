@@ -49,7 +49,7 @@ export class FakeOpenAI {
   vision?: boolean;
   /** Router: the models POST /models/load was asked for, in order. */
   loads: string[] = [];
-  /** Router: how long a load takes. */
+  /** Router: how long a load takes, asked for by POST /models/load or by a request for a model that isn't loaded. */
   loadDelayMs = 20;
   /**
    * Router: when set, a load ends by count and not by the clock: after this many model lists have shown the model
@@ -151,6 +151,7 @@ export class FakeOpenAI {
             data: [{ id: this.singleModel, object: 'model', owned_by: 'llamacpp', meta: { n_ctx_train: 262144 } }],
           });
         if (url.searchParams.get('reload') === '1') await this.holdReload;
+        if (/^\/(v1\/chat\/completions|slots\/\d+)$/.test(url.pathname)) await this.loadFor(body.model);
         if (this.routerModels) {
           const routed = this.routerAnswer(url, body, json);
           if (routed !== undefined) return routed;
@@ -382,6 +383,20 @@ export class FakeOpenAI {
       if (!models.some((m) => m.id === named)) return error(400, `model '${named}' not found`);
     }
     return undefined;
+  }
+
+  /**
+   * Router: a chat or slot request for a model that isn't loaded waits while it loads in place of the one that was,
+   * as with `--models-max 1`, and finds nothing of its conversation in the cache.
+   */
+  private async loadFor(id: unknown) {
+    const m = this.routerModels?.find((x) => x.id === id);
+    if (!m || m.status === 'loaded') return;
+    for (const other of this.routerModels ?? []) if (other.status === 'loaded') other.status = 'unloaded';
+    m.status = 'loading';
+    await new Promise((ok) => setTimeout(ok, this.loadDelayMs));
+    m.status = 'loaded';
+    this.lastPrompt = '';
   }
 
   /** The router reading its preset file again (`presetFile`). */

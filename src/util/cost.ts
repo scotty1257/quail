@@ -11,8 +11,14 @@ export interface RequestCost {
   costUnknown?: true;
 }
 
+/** What one request cost, and how long it waited for its model to load, when the server had to (RequestMetrics). */
+export interface PaidRequest extends RequestCost {
+  loadMs?: number;
+  reloaded?: boolean;
+}
+
 /** Is told what a request to `model` cost, for a caller that counts it. */
-export type Paid = (cost: RequestCost, model: string) => void;
+export type Paid = (cost: PaidRequest, model: string) => void;
 
 /** Under this a cost is only said to be under it, and a cost that is "at least" that says nothing. */
 const LEAST_SHOWN = 0.0001;

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { shownAddress } from '../util/http';
 import type { Capabilities, ChatRequest } from './backend';
 import { BackendError, connectCode } from './backend';
-import { explainRouterError, isRouterList } from './llamalog';
+import { explainRouterError, isRouterList, mustLoad } from './llamalog';
 import { OpenAIBackend, refuseSignIn, toOpenAIMessages } from './openai';
 import type { RemoteModel } from './providers';
 import { LLAMA_THINK_BUDGET } from './thinklevels';
@@ -19,10 +19,16 @@ export interface LlamaProps {
   modalities?: { vision?: boolean; audio?: boolean };
 }
 
-/** One entry of /v1/models, as much as hasVision reads. A router gives each a `status`. */
+/**
+ * How long a request waits to hear whether its model is loaded. The router answers in a few milliseconds, also while it
+ * loads a model; the answer only explains the request's time, so it may cost next to none.
+ */
+export const STATUS_LIMIT_MS = 250;
+
+/** One entry of /v1/models, as much as quail reads here. A router gives each a `status`. */
 interface ListedModel {
   id?: string;
-  status?: unknown;
+  status?: { value?: string };
   architecture?: { input_modalities?: string[] };
 }
 
@@ -93,6 +99,34 @@ export class LlamaServerBackend extends OpenAIBackend {
     // Never `reasoning_effort`: it goes to the chat template and would change the rendered prompt.
     if (req.think === 'low' || req.think === 'medium') body.thinking_budget_tokens = LLAMA_THINK_BUDGET[req.think];
     return body;
+  }
+
+  /**
+   * Only quail's own router (the `local` provider) is asked: it holds one model, so another conversation's request
+   * unloads this one's. Reading its list loads nothing. A server with one model gives it no status, so for that one the
+   * answer is no.
+   */
+  protected override async loadsModelFor(req: ChatRequest): Promise<boolean> {
+    if (this.remote.provider !== 'local') return false;
+    const limit = AbortSignal.timeout(STATUS_LIMIT_MS);
+    const list = await this.listModels(req.signal ? AbortSignal.any([req.signal, limit]) : limit);
+    return mustLoad(list?.find((m) => m?.id === this.modelId(req.model)));
+  }
+
+  /** What `path` answers, or undefined when it fails for any reason. */
+  private async get<T>(path: string, signal: AbortSignal): Promise<T | undefined> {
+    try {
+      const res = await fetch(`${this.root}${path}`, { headers: this.authHeaders(), signal });
+      return res.ok ? ((await res.json()) as T) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The entries of /v1/models, or undefined when the server doesn't list any that way. */
+  private async listModels(signal: AbortSignal): Promise<ListedModel[] | undefined> {
+    const list = (await this.get<{ data?: ListedModel[] }>('/v1/models', signal))?.data;
+    return Array.isArray(list) ? list : undefined;
   }
 
   /** Every request to the server carries the key: `llama-server --api-key` answers 401 to /props without it. */
@@ -183,19 +217,11 @@ export class LlamaServerBackend extends OpenAIBackend {
     const id = this.modelId(model);
     if (this.seeing.has(id)) return true;
     const signal = AbortSignal.timeout(5000);
-    const get = async <T>(path: string): Promise<T | undefined> => {
-      try {
-        const res = await fetch(`${this.root}${path}`, { headers: this.authHeaders(), signal });
-        return res.ok ? ((await res.json()) as T) : undefined;
-      } catch {
-        return undefined;
-      }
-    };
-    const list = (await get<{ data?: ListedModel[] }>('/v1/models'))?.data;
+    const list = await this.listModels(signal);
     const vision =
-      Array.isArray(list) && isRouterList(list)
+      list && isRouterList(list)
         ? list.find((m) => m.id === id)?.architecture?.input_modalities?.includes('image')
-        : (await get<LlamaProps>('/props'))?.modalities?.vision;
+        : (await this.get<LlamaProps>('/props', signal))?.modalities?.vision;
     if (vision) this.seeing.add(id);
     return vision;
   }

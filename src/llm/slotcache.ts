@@ -5,7 +5,8 @@ import type { Config } from '../config';
 import { managedLocal, ownsSlotFolder } from '../models/llamastart';
 import { slotsDir } from '../paths';
 import { appendPrivateFile } from '../privatefs';
-import { llamaLogPath } from './llamalog';
+import type { Stats } from './client';
+import { llamaLogPath, mustLoad } from './llamalog';
 
 /**
  * llama-server's prompt cache, kept on disk across sessions (`[local] slotCache`). Every session in a mode starts with
@@ -74,12 +75,18 @@ const withoutPort = (args: string[]) => args.filter((a, i) => a !== '--port' && 
  * An identity for `id` as the router runs it: its server's arguments and its GGUF's size and modification time.
  * Undefined when the router doesn't list the model, its server doesn't save slots in quail's folder (an older server,
  * another data folder's), or the GGUF can't be read: then a saved cache can't be vouched for, so none is used.
+ * `mustLoad` says that the router doesn't hold the model yet.
  */
-async function routerSlot(root: string, id: string, signal: AbortSignal): Promise<{ identity: string } | undefined> {
+async function routerSlot(
+  root: string,
+  id: string,
+  signal: AbortSignal,
+): Promise<{ identity: string; mustLoad: boolean } | undefined> {
   const res = await fetch(`${root}/v1/models`, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
   if (!res.ok) return undefined;
-  const data = ((await res.json()) as { data?: { id?: string; status?: { args?: unknown } }[] }).data;
-  const args = Array.isArray(data) ? data.find((m) => m?.id === id)?.status?.args : undefined;
+  const data = ((await res.json()) as { data?: { id?: string; status?: { value?: unknown; args?: unknown } }[] }).data;
+  const model = Array.isArray(data) ? data.find((m) => m?.id === id) : undefined;
+  const args = model?.status?.args;
   if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) return undefined;
   const dir = argAfter(args, '--slot-save-path');
   if (!dir || resolve(dir) !== resolve(slotsDir())) return undefined;
@@ -87,7 +94,7 @@ async function routerSlot(root: string, id: string, signal: AbortSignal): Promis
   if (!gguf) return undefined;
   const st = statSync(gguf);
   // The binary's path names the llama.cpp version (…/Cellar/llama.cpp/1.2.0/…), so an upgrade starts a new file.
-  return { identity: JSON.stringify([id, withoutPort(args), st.size, st.mtimeMs]) };
+  return { identity: JSON.stringify([id, withoutPort(args), st.size, st.mtimeMs]), mustLoad: mustLoad(model) };
 }
 
 /** POST a slot action; resolves to the server's answer, or throws with its error. */
@@ -144,15 +151,21 @@ export class SessionSlot {
     return this.model.slice('local/'.length);
   }
 
-  /** Restore the slot saved for this prefix, when there is one. Call once, before the session's first request. */
-  async restore(prefix: string, signal: AbortSignal): Promise<void> {
+  /**
+   * Restore the slot saved for this prefix, when there is one. Call once, before the session's first request. Resolves
+   * to how long it took when it had to load the model first (countLoad), else to 0: the request that follows finds the
+   * model there and can't tell. A restore that failed may still have loaded it, so its time counts as well.
+   */
+  async restore(prefix: string, signal: AbortSignal): Promise<number> {
     this.prefix = prefix;
+    let loadingSince: number | undefined;
     try {
       const slot = await routerSlot(this.root, this.id, signal);
-      if (!slot) return;
+      if (!slot) return 0;
       this.file = slotFile(prefix, slot.identity);
       const path = join(slotsDir(), this.file);
-      if (!existsSync(path)) return;
+      if (!existsSync(path)) return 0;
+      if (slot.mustLoad) loadingSince = performance.now();
       const r = await slotAction(
         this.root,
         'restore',
@@ -167,6 +180,7 @@ export class SessionSlot {
     } catch (e) {
       if (!signal.aborted) note(`restore for ${this.id} failed: ${(e as Error).message}`);
     }
+    return loadingSince === undefined ? 0 : Math.round(performance.now() - loadingSince);
   }
 
   /**
@@ -192,6 +206,14 @@ export class SessionSlot {
       if (!signal.aborted) note(`save for ${this.id} failed: ${(e as Error).message}`);
     }
   }
+}
+
+/** A request's stats with the `ms` that a restore before it spent loading the model, which the owner waited for too. */
+export function countLoad(stats: Stats, ms: number): Stats {
+  const m = stats.metrics;
+  const wallMs = m.wallMs + ms;
+  const metrics = { ...m, reloaded: true, loadMs: m.loadMs + ms, ttftMs: m.ttftMs + ms, wallMs };
+  return { ...stats, seconds: wallMs / 1000, metrics };
 }
 
 /**

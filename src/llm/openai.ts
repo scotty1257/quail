@@ -607,10 +607,19 @@ export class OpenAIBackend implements Backend {
     return `${this.remote.baseUrl}/chat/completions`;
   }
 
+  /**
+   * Whether the server has to load the model before it can answer `req`: asked before sending, since its reply doesn't
+   * say. False for a server that keeps its models loaded, as a hosted one does, and when it can't be told.
+   */
+  protected async loadsModelFor(_req: ChatRequest): Promise<boolean> {
+    return false;
+  }
+
   async *chat(req: ChatRequest): AsyncGenerator<BackendEvent> {
     const r = this.remote;
     const started = Date.now();
     if (req.signal?.aborted) throw abortError();
+    const reloaded = await this.loadsModelFor(req);
     let res: Response;
     try {
       res = await fetch(this.url(), {
@@ -798,6 +807,7 @@ export class OpenAIBackend implements Backend {
     const raw = { ...cutOff, ...(unread.some((args) => args !== undefined) ? { unreadArguments: unread } : {}) };
 
     const wallMs = Date.now() - started;
+    const ttftMs = ttft || wallMs;
     const known = `${r.provider}/${req.model}`; // the model's name in calibration.json
     const reply = { content, thinking, tool_calls: toolCalls };
     const decoded = timings?.predicted_n ?? (usage.completion_tokens || undefined);
@@ -809,9 +819,9 @@ export class OpenAIBackend implements Backend {
       ...(decoded === undefined ? { decodeEstimated: true as const } : {}),
       reasoningTokens: reasoningReported ?? reasoningShare(decodeTokens, thinking, content, toolCalls),
       loadMs: 0,
-      reloaded: false,
+      reloaded,
       wallMs,
-      ttftMs: ttft || wallMs,
+      ttftMs,
       doneReason: finish,
       ...requestCost(r, usage),
     };
@@ -819,6 +829,7 @@ export class OpenAIBackend implements Backend {
       // llama-server: prompt_n is what it evaluated, cache_n what it reused.
       const cached = timings.cache_n ?? 0;
       const evaluated = timings.prompt_n ?? 0;
+      const prefillMs = timings.prompt_ms ?? 0;
       yield {
         type: 'done',
         content,
@@ -831,7 +842,9 @@ export class OpenAIBackend implements Backend {
           cachedTokens: cached,
           cachedEstimated: false,
           evaluatedTokens: evaluated,
-          prefillMs: timings.prompt_ms ?? 0,
+          prefillMs,
+          // The server times the prompt from when the model is there, so the rest of the wait was the load.
+          loadMs: reloaded ? Math.max(0, ttftMs - prefillMs) : 0,
           decodeMs: timings.predicted_ms ?? 0,
           ...(timings.draft_n !== undefined
             ? { draftProposed: timings.draft_n, draftAccepted: timings.draft_n_accepted ?? 0 }

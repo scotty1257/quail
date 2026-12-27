@@ -15,7 +15,7 @@ import {
   wasCut,
 } from './backend';
 import { LlamaServerBackend } from './llamaserver';
-import { noteModelUse } from './modeluse';
+import { modelServer, noteModelUse } from './modeluse';
 import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { costOfFailed, noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
@@ -161,7 +161,7 @@ async function* noted(host: string, o: ChatOptions): AsyncGenerator<StreamEvent>
 
 async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
   const { backend, id, remote } = backendFor(host, o.model);
-  if (!remote) noteModelUse(host, o.model);
+  noteModelUse(modelServer(host, remote), o.model);
   // Off is not sent to a model that can't be turned off: it would be refused.
   const unsendable = noThink.has(o.model) || (o.think === false && alwaysThinksSet.has(o.model));
   const useThink = o.think !== undefined && !unsendable ? o.think : undefined;
@@ -495,8 +495,8 @@ export async function makeRoomFor(host: string, keep: string, signal?: AbortSign
 
 export async function embed(host: string, model: string, input: string[]): Promise<number[][] | undefined> {
   const remote = remoteModel(model);
+  noteModelUse(modelServer(host, remote), model);
   if (remote) return remoteEmbed(remote, input);
-  noteModelUse(host, model);
   try {
     await beforeModelUse(model);
     const embedded = await whileUsing(model, () => ollamaClient(host).embed({ model, input, truncate: true }));

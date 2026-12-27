@@ -44,23 +44,24 @@ export interface ReloadFacts {
   sentAt: number;
   /** The keep_alive quail sends for this model. */
   keepAlive: string;
-  /** The models quail sent a request to after a given use. */
+  /** The models quail sent a request to on this model's server after a given use (0: ever). */
   usedSince: (seq: number) => string[];
 }
 
 /**
  * Why the model reloaded, as far as quail can tell without asking Ollama: undefined when it didn't reload, 'own' when
- * quail switched models since its previous request to this one (or never sent it one: a heavy handover loads a model
- * quail hasn't used yet), 'ask' when the /api/ps check is worth making, and 'unknown' otherwise. Only a slow reload,
- * not on the turn's first request (that one follows the user's pause, when a reload is normal), on Ollama (the only
- * backend that reports loads and has /api/ps), and within the model's keep_alive is asked about: past its keep_alive
- * the server unloaded the model on its own, and whatever else is loaded proves nothing.
+ * quail used another model on the same server since its previous request to this one (or at all, when it never sent it
+ * one: a heavy handover loads a model quail hasn't used yet), 'ask' when the /api/ps check is worth making, and
+ * 'unknown' otherwise. Only a slow reload, not on the turn's first request (that one follows the user's pause, when a
+ * reload is normal), on Ollama (llama-server's router reports loads too, but has no /api/ps), and within the model's
+ * keep_alive is asked about: past its keep_alive the server unloaded the model on its own, and whatever else is loaded
+ * proves nothing.
  */
 export function reloadVerdict(f: ReloadFacts): ReloadCause | 'ask' | undefined {
   const m = f.metrics;
   if (!m.reloaded) return undefined;
-  if (!f.prevUse || f.usedSince(f.prevUse.seq).some((x) => x !== f.model)) return 'own';
-  if (f.step === 0 || m.loadMs <= SLOW_RELOAD_MS || m.backend !== 'ollama') return 'unknown';
+  if (f.usedSince(f.prevUse?.seq ?? 0).some((x) => x !== f.model)) return 'own';
+  if (!f.prevUse || f.step === 0 || m.loadMs <= SLOW_RELOAD_MS || m.backend !== 'ollama') return 'unknown';
   const keep = keepAliveMs(f.keepAlive);
   if (keep === undefined || f.sentAt - f.prevUse.at >= keep) return 'unknown';
   return 'ask';

@@ -231,6 +231,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 - Chatting with a local model no longer reloads it around every message. Deciding whether to search the web, and saving and summarising memories, now use the conversation's own model when `models.fast` is another model on the same llama-server. Loading that one and then yours again added about 14 seconds to a message, and more in a long conversation.
+- When a local model on quail's llama-server had to load before it could answer, the line under the answer now says how long that took, and `quail stats` counts the reload and whether quail's own model switch caused it. Before, the load time was always 0.
 - A message sent while llama-server is loading another conversation's model waits for it, and says so after a few seconds, instead of ending in "model limit reached".
 - `/retry` says so when no checkpoint was taken before the turn, so its file changes are still there.
 - What you said last is still remembered when you leave quail soon after `/resume`.

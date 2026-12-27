@@ -38,7 +38,7 @@ import {
   type Stats,
   visionAtOnce,
 } from '../llm/client';
-import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
+import { lastModelUse, type ModelUse, modelServer, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import {
   costOfFailed,
   isHosted,
@@ -51,7 +51,7 @@ import {
   serverOf,
 } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
-import { prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
+import { countLoad, prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import {
   clampLevel,
   LLAMA_THINK_BUDGET,
@@ -2226,6 +2226,8 @@ export class Session {
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
     this.turnTells = {};
+    // Before beforeTurn, whose search decision is a use of the model too.
+    const prevUse = this.lastUseOf(runsOn);
 
     let extra: string | undefined;
     if (this.beforeTurn) {
@@ -2272,6 +2274,8 @@ export class Session {
     if (this.textHeldBack !== undefined) state.sentBack = 'now';
     state.heavyRefused = heavy !== hasWork;
     this.running = { state, from };
+    const loadMs = this.turn.loadMs as number | undefined;
+    if (loadMs !== undefined) state.earlierLoad = { model: runsOn, ms: loadMs, prevUse };
 
     try {
       if (heavy) yield* this.stayOn(heavy, state, opts.signal);
@@ -2569,11 +2573,12 @@ export class Session {
     if (this.slotCache === undefined) {
       const resumed = this.conversation.view.messages.some((m) => m.role === 'assistant');
       this.slotCache = resumed ? null : (sessionSlot(this.config, this.model) ?? null);
-      await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
+      const ms = await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
+      if (ms) state.earlierLoad = { model: this.model, ms, prevUse: this.lastUseOf(this.model) };
     }
     yield this.requestEvent(req);
     holdModel(this, this.model); // the heavy one may have the turn by now
-    const prevUse = lastModelUse(this.config.host, this.model);
+    let prevUse = this.lastUseOf(this.model);
     const sentAt = Date.now();
     const limits = this.config.watchdog;
     const cap = decodeCap(limits, this.model, levelOf(stepThink));
@@ -2618,6 +2623,12 @@ export class Session {
         }
         if (state.refusal && ev.type !== 'waiting') state.refusal.answered = true; // the room made was enough
         if (ev.type === 'done') {
+          const { earlierLoad } = state;
+          state.earlierLoad = undefined;
+          if (earlierLoad?.model === this.model) {
+            ev.stats = countLoad(ev.stats, earlierLoad.ms);
+            prevUse = earlierLoad.prevUse;
+          }
           const m = ev.message;
           if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
           state.startReply();
@@ -2817,6 +2828,11 @@ export class Session {
     this.underestimate = 1;
   }
 
+  /** quail's last request to `model`, by any of its conversations and jobs. */
+  private lastUseOf(model: string): ModelUse | undefined {
+    return lastModelUse(modelServer(this.config.host, remoteModel(model)), model);
+  }
+
   /**
    * Why the model reloaded for this request, when it did, and the user's notice the first time another program is
    * the cause. Only a slow reload in the middle of a turn asks Ollama what it has loaded (one quick /api/ps call), so
@@ -2831,6 +2847,7 @@ export class Session {
     sentAt: number,
   ): Promise<{ cause: ReloadCause; notice?: string } | undefined> {
     const { host } = this.config;
+    const server = modelServer(host, remoteModel(this.model));
     const verdict = reloadVerdict({
       model: this.model,
       metrics: m,
@@ -2838,7 +2855,7 @@ export class Session {
       prevUse,
       sentAt,
       keepAlive: keepAlive(this.config, this.model),
-      usedSince: (seq) => modelsUsedSince(host, seq),
+      usedSince: (seq) => modelsUsedSince(server, seq),
     });
     if (verdict !== 'ask') return verdict && { cause: verdict };
     const loaded = await loadedModelsWithin(host, PS_TIMEOUT_MS);

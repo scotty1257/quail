@@ -110,3 +110,12 @@ export function explainRouterError(message: string): string {
  */
 export const isRouterList = (entries: { status?: unknown }[]): boolean =>
   entries.length > 0 && entries.every((m) => m?.status);
+
+/**
+ * Whether a request for this entry of a router's list waits while the model loads: it is unloaded, or a load that
+ * something else began has not ended. False when the entry doesn't say.
+ */
+export const mustLoad = (entry: { status?: { value?: unknown } } | undefined): boolean => {
+  const value = entry?.status?.value;
+  return typeof value === 'string' && value !== 'loaded';
+};

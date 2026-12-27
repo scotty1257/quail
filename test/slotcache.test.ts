@@ -56,10 +56,15 @@ function config(local: Partial<Config['local']> = {}): Config {
   return c;
 }
 
-async function session(c = config(), model = 'local/ornith-35b-gguf', messages?: Message[]): Promise<Session> {
+async function session(
+  c = config(),
+  model = 'local/ornith-35b-gguf',
+  messages?: Message[],
+  mode: 'chat' | 'code' = 'chat',
+): Promise<Session> {
   const { createSession } = await import('../src/modes');
   const cwd = mkdtempSync(join(tmpdir(), 'quail-proj-'));
-  return createSession({ config: c, mode: 'chat', cwd, model, messages });
+  return createSession({ config: c, mode, cwd, model, messages });
 }
 
 async function run(s: Session, input: string) {
@@ -123,6 +128,78 @@ describe('the prompt cache on disk', () => {
       slot: '0',
       chatsBefore: 0,
       body: { model: 'ornith-35b-gguf', filename: saved },
+    });
+  });
+
+  describe('a restore that had to load the model', () => {
+    const LOAD_MS = 300;
+    /** The model leaves the router's memory with a slot saved for it. */
+    async function savedAndUnloaded() {
+      llama.script = [{ content: 'one' }];
+      await run(await session(), 'hi');
+      llama.reset();
+      llama.loadDelayMs = LOAD_MS;
+      llama.routerModels![0].status = 'unloaded';
+    }
+    afterEach(() => {
+      llama.loadDelayMs = 20;
+    });
+    const metrics = (evs: AgentEvent[]) =>
+      evs.flatMap((e) => (e.type === 'assistant' ? [{ ...e.stats.metrics, seconds: e.stats.seconds }] : []));
+
+    it("counts the load in the first request's times, and in no other's", async () => {
+      await savedAndUnloaded();
+      llama.script = [{ content: 'two' }, { content: 'three' }];
+      const s = await session();
+      const [first] = metrics(await run(s, 'a different question'));
+      const [second] = metrics(await run(s, 'and another'));
+      expect(actions()).toEqual(['restore']);
+      expect(first.reloaded).toBe(true);
+      expect(first.loadMs).toBeGreaterThan(LOAD_MS * 0.8);
+      expect(first.ttftMs).toBeGreaterThanOrEqual(first.loadMs);
+      expect(first.wallMs).toBeGreaterThanOrEqual(first.ttftMs);
+      expect(first.seconds).toBe(first.wallMs / 1000);
+      expect(second).toMatchObject({ reloaded: false, loadMs: 0 });
+      expect(second.ttftMs).toBeLessThan(LOAD_MS * 0.8);
+    });
+
+    it('counts it in the first request of a turn with several', async () => {
+      llama.script = [{ content: 'one' }];
+      await run(await session(config(), undefined, undefined, 'code'), 'hi');
+      llama.reset();
+      llama.loadDelayMs = LOAD_MS;
+      llama.routerModels![0].status = 'unloaded';
+      const list = { tool_calls: [{ function: { name: 'list_dir', arguments: { path: '.' } } }] };
+      llama.script = [list, { content: 'done' }];
+      const requests = metrics(await run(await session(config(), undefined, undefined, 'code'), 'look around'));
+      expect(actions()).toEqual(['restore']);
+      expect(requests.map((m) => m.reloaded)).toEqual([true, false]);
+      expect(requests[1].loadMs).toBe(0);
+      expect(requests[1].ttftMs).toBeLessThan(LOAD_MS * 0.8);
+    });
+
+    it("isn't counted in a later turn when the first one was stopped", async () => {
+      await savedAndUnloaded();
+      llama.script = [{ hang: true }, { content: 'three' }];
+      const s = await session();
+      const stop = new AbortController();
+      const stopped = (async () => {
+        for await (const _ of s.run('a different question', { signal: stop.signal, approve: async () => 'yes' }));
+      })();
+      await vi.waitFor(() => expect(llama.requests).toHaveLength(1), { timeout: 5000 });
+      stop.abort();
+      await stopped.catch(() => {});
+      const [next] = metrics(await run(s, 'and another'));
+      expect(next).toMatchObject({ reloaded: false, loadMs: 0 });
+    });
+
+    it('is no load when the model was there', async () => {
+      await savedAndUnloaded();
+      llama.routerModels![0].status = 'loaded';
+      llama.script = [{ content: 'two' }];
+      const [first] = metrics(await run(await session(), 'a different question'));
+      expect(actions()).toEqual(['restore']);
+      expect(first).toMatchObject({ reloaded: false, loadMs: 0 });
     });
   });
 
