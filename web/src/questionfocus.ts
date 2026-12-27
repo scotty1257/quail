@@ -30,7 +30,7 @@ export function noteTaken(by: keyof typeof taken): void {
 }
 
 /** Whether nothing on the page has the focus, as after the control that had it went away. */
-const nothingFocused = (): boolean => !document.activeElement || document.activeElement === document.body;
+export const nothingFocused = (): boolean => !document.activeElement || document.activeElement === document.body;
 
 /** Whether the message box has the focus and nothing in it: the command that asked has just left it. */
 function emptyBoxFocused(): boolean {
@@ -163,6 +163,11 @@ export function nextAnswer(key: string, o: { at: number; count: number; typing: 
   return (o.at + step + o.count) % o.count;
 }
 
+type Modifiers = Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey'>;
+
+/** Whether a key is pressed with ⌘, Control or Option, which makes it a shortcut's and not the arrow or letter it is. */
+export const isChord = (e: Modifiers): boolean => e.ctrlKey || e.metaKey || e.altKey;
+
 /** Whether a key types a character. A space does not count: on a button it presses it. */
-export const typesWord = (e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }): boolean =>
-  e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey;
+export const typesWord = (e: Modifiers & { key: string }): boolean =>
+  e.key.length === 1 && e.key !== ' ' && !isChord(e);

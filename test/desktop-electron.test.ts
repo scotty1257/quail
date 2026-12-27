@@ -351,6 +351,8 @@ describe('asWindowState', () => {
     expect(asWindowState(state)).toEqual(state);
     expect(asWindowState({ canStop: false, approvalWaiting: true })).toEqual({ canStop: false, approvalWaiting: true });
     expect(asWindowState({ ...state, allowHeld: true })).toEqual({ ...state, allowHeld: true });
+    const moves = { sidebarHidden: false, canGoBack: true, canGoForward: false, hasPrevious: true, hasNext: false };
+    expect(asWindowState({ ...state, ...moves })).toEqual({ ...state, ...moves });
   });
 
   it('refuses anything else', () => {
@@ -361,6 +363,9 @@ describe('asWindowState', () => {
       { canStop: true },
       { canStop: true, approvalWaiting: false, sessionId: 3 },
       { canStop: true, approvalWaiting: true, allowHeld: 'yes' },
+      { canStop: true, approvalWaiting: true, questionWaiting: 1 },
+      { canStop: true, approvalWaiting: true, sidebarHidden: 'no' },
+      { canStop: true, approvalWaiting: true, hasNext: 'c2' },
     ])
       expect(asWindowState(bad)).toBeUndefined();
   });
@@ -1126,6 +1131,51 @@ describe('menuTemplate', () => {
     expect(view[0].label).toBe('Find Action…');
   });
 
+  it('hides the sidebar from View with ⌃⌘S, or shows it once it is hidden', () => {
+    const shown = menu({ focused: state({ sidebarHidden: false }) });
+    expect(shown.find('Hide Sidebar')).toMatchObject({ accelerator: 'Ctrl+Cmd+S', enabled: true });
+    shown.click('Hide Sidebar');
+    const hidden = menu({ focused: state({ sidebarHidden: true }) });
+    expect(hidden.find('Show Sidebar')).toMatchObject({ accelerator: 'Ctrl+Cmd+S', enabled: true });
+    hidden.click('Show Sidebar');
+    expect([...shown.sent, ...hidden.sent]).toEqual([{ kind: 'toggleSidebar' }, { kind: 'toggleSidebar' }]);
+    // A document's window has no sidebar, and with no window there is none to hide.
+    for (const m of [menu(), menu({ focused: state({}) })]) expect(m.find('Hide Sidebar').enabled).toBe(false);
+  });
+
+  it('goes through the pages and the conversations from View, each only when there is one that way', () => {
+    const moves = [
+      ['Back', 'CmdOrCtrl+[', 'canGoBack', 'back'],
+      ['Forward', 'CmdOrCtrl+]', 'canGoForward', 'forward'],
+      ['Previous Conversation', 'CmdOrCtrl+Alt+Up', 'hasPrevious', 'previousConversation'],
+      ['Next Conversation', 'CmdOrCtrl+Alt+Down', 'hasNext', 'nextConversation'],
+    ] as const;
+    for (const [label, accelerator, field, kind] of moves) {
+      const m = menu({ focused: state({ [field]: true }) });
+      expect(m.find(label)).toMatchObject({ accelerator, enabled: true });
+      m.click(label);
+      expect(m.sent).toEqual([{ kind }]);
+      for (const [other] of moves) if (other !== label) expect(m.find(other).enabled, `${label}: ${other}`).toBe(false);
+      expect(menu().find(label).enabled).toBe(false);
+      expect(isForDocuments({ kind })).toBe(false);
+    }
+  });
+
+  it('has a Help menu last, which macOS puts its search in, with the keys, the guide and what is new', () => {
+    const m = menu();
+    const help = m.template[m.template.length - 1];
+    expect(help).toMatchObject({ role: 'help', label: 'Help' });
+    const labels = (help.submenu as MenuItemConstructorOptions[]).flatMap((i) => i.label ?? []);
+    expect(labels).toEqual(['Keyboard Shortcuts', 'Quail Guide', 'What’s New']);
+    expect(m.find('Keyboard Shortcuts').accelerator).toBe('CmdOrCtrl+/');
+    for (const label of labels) {
+      expect(m.find(label).enabled, label).not.toBe(false);
+      m.click(label);
+    }
+    expect(m.sent).toEqual([{ kind: 'shortcuts' }, 'guide', 'whatsNew']);
+    expect(isForDocuments({ kind: 'shortcuts' })).toBe(false);
+  });
+
   it("toggles home's terminal from View in its folder, where Changes and Reveal, which need a conversation, stay off", () => {
     const m = menu({ focused: state({ cwd: '/w' }) });
     expect(m.find('Terminal').enabled).toBe(true);
@@ -1206,7 +1256,7 @@ describe('menuTemplate', () => {
 
   it('has a Quail menu with About, Settings and Quit on macOS', () => {
     const { template } = menu();
-    expect(template.map((i) => i.label)).toEqual(['Quail', 'File', 'Edit', 'Conversation', 'View', 'Window']);
+    expect(template.map((i) => i.label)).toEqual(['Quail', 'File', 'Edit', 'Conversation', 'View', 'Window', 'Help']);
     const app = template[0].submenu as MenuItemConstructorOptions[];
     expect(app.map((i) => i.role ?? i.label)).toEqual(expect.arrayContaining(['about', 'Settings…', 'quit']));
     const file = items(template[1].submenu as MenuItemConstructorOptions[]);
@@ -1215,7 +1265,7 @@ describe('menuTemplate', () => {
 
   it('has no Quail menu elsewhere: Settings and Quit sit in File, and Reveal is Show in Folder', () => {
     const m = menu({ focused: state({ sessionId: 'a', cwd: '/w' }) }, 'linux');
-    expect(m.template.map((i) => i.label)).toEqual(['File', 'Edit', 'Conversation', 'View', 'Window']);
+    expect(m.template.map((i) => i.label)).toEqual(['File', 'Edit', 'Conversation', 'View', 'Window', 'Help']);
     const file = items(m.template[0].submenu as MenuItemConstructorOptions[]);
     expect(file.map((i) => i.role ?? i.label)).toEqual(expect.arrayContaining(['Settings…', 'quit']));
     expect(m.find('Show in Folder').accelerator).toBe('CmdOrCtrl+Shift+R');

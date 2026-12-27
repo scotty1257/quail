@@ -137,6 +137,20 @@ export function recentGroups(items: RecentItem[], now: number): { label: RecentG
 }
 
 /**
+ * The conversations above and below the open one as the sidebar draws them (recentGroups), by id, for the app's
+ * Previous and Next Conversation. An end has none beyond it. From a page with none of them open the first is next.
+ */
+export function neighbours(
+  items: RecentItem[],
+  openId: string | undefined,
+  now: number,
+): { previous?: string; next?: string } {
+  const drawn = recentGroups(items, now).flatMap((g) => g.items.map((i) => i.id));
+  const at = openId === undefined ? -1 : drawn.indexOf(openId);
+  return { previous: drawn[at - 1], next: drawn[at + 1] };
+}
+
+/**
  * The day label folded Recent shows over the open conversation's row: that conversation's own group, when it is not
  * the first group, whose label the fold button already shows. Without it the button's "Today" would sit over an older
  * conversation. Undefined when the open conversation is under the first label or is not in Recent.

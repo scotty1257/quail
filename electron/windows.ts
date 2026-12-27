@@ -164,21 +164,37 @@ export function pagePath(url: string): string | undefined {
   return parsed.pathname + parsed.search;
 }
 
+/** The parts of a WindowState that are true, false or left out. */
+const OPTIONAL_FLAGS = [
+  'allowHeld',
+  'questionWaiting',
+  'sidebarHidden',
+  'canGoBack',
+  'canGoForward',
+  'hasPrevious',
+  'hasNext',
+] as const satisfies readonly (keyof WindowState)[];
+
 /** What a page said about its window (DesktopBridge.state), or undefined when it isn't that shape. */
 export function asWindowState(value: unknown): WindowState | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { sessionId, cwd, canStop, approvalWaiting, allowHeld, questionWaiting } = value as Record<string, unknown>;
+  const said = value as Record<string, unknown>;
+  const { sessionId, cwd, canStop, approvalWaiting } = said;
   if (typeof canStop !== 'boolean' || typeof approvalWaiting !== 'boolean') return undefined;
   if (!optionalString(sessionId) || !optionalString(cwd)) return undefined;
-  if (allowHeld !== undefined && typeof allowHeld !== 'boolean') return undefined;
-  if (questionWaiting !== undefined && typeof questionWaiting !== 'boolean') return undefined;
+  const flags: Pick<WindowState, (typeof OPTIONAL_FLAGS)[number]> = {};
+  for (const name of OPTIONAL_FLAGS) {
+    const flag = said[name];
+    if (flag === undefined) continue;
+    if (typeof flag !== 'boolean') return undefined;
+    flags[name] = flag;
+  }
   return {
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(cwd === undefined ? {} : { cwd }),
     canStop,
     approvalWaiting,
-    ...(allowHeld === undefined ? {} : { allowHeld }),
-    ...(questionWaiting === undefined ? {} : { questionWaiting }),
+    ...flags,
   };
 }
 

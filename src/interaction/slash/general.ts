@@ -32,19 +32,6 @@ const TERMINAL_SHORTCUTS = [
   '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
 ];
 
-/**
- * The page's keys (composerKey and watchEscape in web/src), for the clients of the engine: the browser has its own
- * use for most of the terminal's.
- */
-export const PAGE_SHORTCUTS: readonly string[] = [
-  '- `enter` send · `shift+enter` newline · `cmd+enter` send from inside a code block',
-  '- `esc` interrupt · `shift+tab` cycle ask first → auto → plan mode',
-  '- `↑` in an empty box, while a reply is running, takes back the last message you queued · **Send now** beside a waiting one sends it in after the current step',
-  '- `cmd+p` finds any action',
-  '- `/` lists the commands · `tab` completes a command or `@path` · drag an image in or paste one',
-  '- `@path` attaches a file or folder',
-];
-
 export function cmdHelp(ctx: CommandContext) {
   const { host } = ctx;
   const userSkills = userSkillDirs()

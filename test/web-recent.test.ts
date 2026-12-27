@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   foldedDayLabel,
+  neighbours,
   openTitle,
   RECENT_LIMIT,
   type RecentItem,
@@ -179,6 +180,35 @@ describe('pinned conversations in Recent', () => {
       ['Pinned', ['p']],
       ['Older', ['a']],
     ]);
+  });
+});
+
+describe('neighbours', () => {
+  const now = new Date(2026, 11, 12, 12).getTime();
+  const DAY = 86_400_000;
+  // As the sidebar draws them: Pinned, then by day. The newest save of the list is not its first row.
+  const items: RecentItem[] = [
+    { id: 'pin', title: 'Pin', pinned: true, updated: now - 90 * DAY },
+    { id: 'old', title: 'Old', updated: now - 20 * DAY },
+    { id: 'today', title: 'Today', updated: now },
+    { id: 'week', title: 'Week', updated: now - 3 * DAY },
+  ];
+
+  it('are the ones above and below in the sidebar’s order', () => {
+    expect(neighbours(items, 'today', now)).toEqual({ previous: 'pin', next: 'week' });
+    expect(neighbours(items, 'week', now)).toEqual({ previous: 'today', next: 'old' });
+  });
+
+  it('do not go round at an end', () => {
+    expect(neighbours(items, 'pin', now)).toEqual({ previous: undefined, next: 'today' });
+    expect(neighbours(items, 'old', now)).toEqual({ previous: 'week', next: undefined });
+    expect(neighbours(items.slice(0, 1), 'pin', now)).toEqual({ previous: undefined, next: undefined });
+  });
+
+  it('start at the first from a page with none of them open', () => {
+    expect(neighbours(items, undefined, now)).toEqual({ previous: undefined, next: 'pin' });
+    expect(neighbours(items, 'deleted', now)).toEqual({ previous: undefined, next: 'pin' });
+    expect(neighbours([], undefined, now)).toEqual({ previous: undefined, next: undefined });
   });
 });
 

@@ -50,7 +50,7 @@ import {
 import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { nameInOneLine } from '../src/util/text';
-import { QUAIL_VERSION } from '../src/version';
+import { QUAIL_VERSION, REPOSITORY_URL } from '../src/version';
 import { TileSource } from '../src/web/tiles';
 import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
@@ -1223,9 +1223,9 @@ function updateMenu(): void {
 }
 
 /**
- * Carries out a menu item. The main process handles windows, Settings and the folder dialog itself; a page's command
- * goes to the focused window, except that a folder goes to the front window and New Conversation with no window
- * focused opens one.
+ * Carries out a menu item. The main process handles windows, Settings, the folder dialog and Help's pages itself; a
+ * page's command goes to the focused window, except that a folder and the list of keys go to the front window or a new
+ * one, and New Conversation with no window focused opens one.
  */
 function runMenuCommand(command: MenuCommand): void {
   if (command === 'newWindow') createWindow('/');
@@ -1233,7 +1233,9 @@ function runMenuCommand(command: MenuCommand): void {
   else if (command === 'openFolderDialog') void openFolderFromDialog();
   else if (command === 'openFileDialog') void openFileFromDialog();
   else if (command === 'reload') reloadFocusedWindow();
-  else if (command.kind === 'openFolder') openInFrontWindow(command);
+  else if (command === 'guide') openOutside(`${REPOSITORY_URL}/blob/main/README.md`);
+  else if (command === 'whatsNew') openOutside(`${REPOSITORY_URL}/blob/main/CHANGELOG.md`);
+  else if (command.kind === 'openFolder' || command.kind === 'shortcuts') openInFrontWindow(command);
   else if (command.kind === 'openConversation') showConversation(command.sessionId);
   else sendToFocusedWindow(command);
 }
@@ -1284,8 +1286,8 @@ function showSettings(): void {
   else createWindow('/settings');
 }
 
-/** Starts a conversation in a folder in the front window, brought forward, or in a new window when none is open. */
-function openInFrontWindow(command: Extract<DesktopCommand, { kind: 'openFolder' }>): void {
+/** Sends a folder to start a conversation in, or the ask for the list of keys, to the front window, or to a new one. */
+function openInFrontWindow(command: Extract<DesktopCommand, { kind: 'openFolder' | 'shortcuts' }>): void {
   const front = frontWindow();
   if (front) bringToFront(front);
   inbox.send((front ?? createWindow('/')).webContents.id, command);

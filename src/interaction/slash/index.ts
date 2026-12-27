@@ -29,7 +29,6 @@ import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmd
 import { cmdTune } from './tune';
 import { cmdView3d } from './view3d';
 
-export { PAGE_SHORTCUTS } from './general';
 export type { CommandContext, CommandHandler, CommandHost, ModelChoices, PickItem, Tone, ViewerShown } from './host';
 export { onOff, wantedOn } from './host';
 

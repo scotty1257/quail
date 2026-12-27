@@ -81,8 +81,8 @@ const TITLES_WAIT_MS = 500;
 /** Which page the search opened over, to the conversation: a search typed on a page changes its route and not this. */
 const placeOf = (route: Route): string => (route.page === 'conversation' ? `conversation ${route.id}` : route.page);
 
-/** Whether something else is open over the page, which the search must not cover. */
-const dialogOpen = (): boolean => document.querySelector('dialog[open], .mockup-compare') !== null;
+/** Whether something else is open over the page, which the search and the shortcuts sheet must not cover. */
+export const dialogOpen = (): boolean => document.querySelector('dialog[open], .mockup-compare') !== null;
 
 /**
  * The action search (⌘P): a box over the page that finds a page, a slash command or something the window does by its
@@ -181,6 +181,7 @@ function windowCommand(command: WindowCommand, { route, desktop, menu, fail }: A
   switch (command) {
     case 'stop':
     case 'reveal':
+    case 'shortcuts':
       menu({ kind: command });
       break;
     case 'toggleTerminal':

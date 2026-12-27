@@ -9,7 +9,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { folded } from '../../../src/store/match';
 import { composerAsks } from '../composerask';
 import { watchDismiss } from '../dismiss';
-import { focusQuestion, nextAnswer, typesWord } from '../questionfocus';
+import { focusQuestion, isChord, nextAnswer, typesWord } from '../questionfocus';
 import type { PromptRequest } from '../store';
 
 type PickItem = PromptRequest['items'][number];
@@ -106,7 +106,7 @@ export function PromptDialog({
       ...(card.current?.querySelector('.prompt-items, .prompt-answers')?.querySelectorAll('button') ?? []),
     ];
     const at = answers.indexOf(e.target as HTMLButtonElement);
-    const next = nextAnswer(e.key, { at, count: answers.length, typing });
+    const next = isChord(e) ? undefined : nextAnswer(e.key, { at, count: answers.length, typing });
     if (next !== undefined) {
       e.preventDefault();
       answers[next].focus();

@@ -18,7 +18,7 @@ import {
 } from '../web/src/composer';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
-type Held = { shiftKey?: boolean; composing?: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean };
+type Held = Partial<Record<'shiftKey' | 'composing' | 'metaKey' | 'ctrlKey' | 'altKey', boolean>>;
 const key = (k: string, o: Held = {}) => ({
   key: k,
   shiftKey: o.shiftKey ?? false,
@@ -205,6 +205,12 @@ describe('composerKey', () => {
       expect(composerKey(key('Enter'), filled)).toEqual({ type: 'send' });
       expect(composerKey(key('Enter'), { ...filled, busy: true })).toEqual({ type: 'queue' });
     });
+  });
+
+  it('up with a modifier is some other shortcut: ⌥⌘↑ is the app’s Previous Conversation', () => {
+    const queued = state({ busy: true, text: '', queued: true });
+    for (const mod of [{ metaKey: true, altKey: true }, { metaKey: true }, { altKey: true }, { ctrlKey: true }])
+      expect(composerKey(key('ArrowUp', mod), queued), JSON.stringify(mod)).toEqual({ type: 'none' });
   });
 });
 

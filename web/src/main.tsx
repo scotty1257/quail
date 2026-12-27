@@ -21,6 +21,7 @@ import {
   offlineText,
   recordsFolder,
   runCommand,
+  type WindowDeed,
   windowCwd,
   windowView,
 } from './desktop';
@@ -35,9 +36,12 @@ import { liveActivity } from './live';
 import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
-import { openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
+import { nothingFocused } from './questionfocus';
+import { neighbours, openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
+import { toggleShortcuts } from './shortcuts';
+import { getCollapsed, setCollapsed, useCollapsible } from './sidebar';
 import { stopOf } from './stop';
 import { Conversations, isWorking } from './store';
 import { pageName, TabTitle } from './tabtitle';
@@ -63,6 +67,7 @@ import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
 import { SettingsPage } from './views/Settings';
 import { Shell } from './views/Shell';
+import { ShortcutsSheet } from './views/Shortcuts';
 import { Enroll, SignIn } from './views/SignIn';
 import { useVoiceAvailable } from './voice/available';
 
@@ -313,7 +318,19 @@ function App() {
       ),
     [go],
   );
-  const menu = useDesktopWindow(route, go, open, setError);
+  const recent = withActivity(
+    recentItems(
+      savedRows,
+      openId ? { id: openId, title: liveTitle, mode: liveMode, waiting: liveWaiting, gone } : undefined,
+    ),
+    activities,
+  );
+  // Beside the page last asked for, not the one drawn: a key pressed again while that page comes in goes on from it.
+  const beside = () => {
+    const { current } = shown;
+    return neighbours(recent, current.page === 'conversation' ? current.id : undefined, Date.now());
+  };
+  const menu = useDesktopWindow({ route, go, open, fail: setError, beside });
   const signedIn = () => {
     connection.connect();
     go(appChallenge.current ? { page: 'app-signin' } : { page: 'home' });
@@ -346,13 +363,7 @@ function App() {
       current={route.page}
       notice={notice}
       error={error}
-      recent={withActivity(
-        recentItems(
-          savedRows,
-          openId ? { id: openId, title: liveTitle, mode: liveMode, waiting: liveWaiting, gone } : undefined,
-        ),
-        activities,
-      )}
+      recent={recent}
       currentId={openId}
       recentMenu={recentMenu.menu}
       working={working}
@@ -372,6 +383,7 @@ function App() {
         menu={menu}
         fail={setError}
       />
+      <ShortcutsSheet app={bridge !== undefined} route={route} />
     </Shell>
   );
 }
@@ -403,6 +415,25 @@ function useEngineFailure(state: ConnectionState): { failure?: string } | undefi
   return info;
 }
 
+/** What the window does itself for a menu command. */
+const WINDOW_DEEDS: Record<WindowDeed, () => void> = {
+  back: () => tabHistory().back(),
+  forward: () => tabHistory().forward(),
+  toggleSidebar: () => setCollapsed('hidden', !getCollapsed('hidden')),
+  shortcuts: toggleShortcuts,
+};
+
+/** The commands that go to the conversation beside this one. */
+const BESIDE = new Set<DesktopCommand['kind']>(['previousConversation', 'nextConversation']);
+
+/**
+ * Gives the message box of the conversation that came in the keyboard, when the one that had it left with its page. A
+ * question that took it, or a row of the sidebar that had it all along, keeps it.
+ */
+function keepTyping(): void {
+  if (nothingFocused()) composerAsks.ask('focus');
+}
+
 /** Whether the app menu's Allow Once may allow the call that waits. */
 const menuMayAllow = allowFromMenu();
 
@@ -411,12 +442,20 @@ const menuMayAllow = allowFromMenu();
  * out the menu commands, showing through `fail` what the engine refused. Returns what carries one out, for the action
  * search, which is all it does in a browser.
  */
-function useDesktopWindow(
-  route: Route,
-  go: (route: Route) => void,
-  open: (o: StartOptions) => Promise<void>,
-  fail: (message: string) => void,
-): (command: DesktopCommand) => void {
+function useDesktopWindow({
+  route,
+  go,
+  open,
+  fail,
+  beside,
+}: {
+  route: Route;
+  go: (route: Route) => Promise<void>;
+  open: (o: StartOptions) => Promise<void>;
+  fail: (message: string) => void;
+  /** The conversations above and below in the sidebar, as they are when it is called. */
+  beside: () => { previous?: string; next?: string };
+}): (command: DesktopCommand) => void {
   const sessionId = route.page === 'conversation' ? route.id : undefined;
   // Select primitives and the approval's own reference, so a streamed frame doesn't re-render the page. A browser
   // subscribes to nothing.
@@ -431,25 +470,43 @@ function useDesktopWindow(
   // On home the folder is the one its terminal opens in, so the app lets a terminal open there (never a recent folder).
   const homeCwd = useSyncExternalStore(subscribeHomeFolder, homeFolder);
   const reported = windowCwd(route.page, cwd, homeCwd);
+  const sidebarHidden = useCollapsible('hidden').isCollapsed;
+  const { canGoBack, canGoForward } = useSyncExternalStore(tabHistory().subscribe, tabHistory().get);
+  const { previous, next } = beside();
+  const [hasPrevious, hasNext] = [previous !== undefined, next !== undefined];
   useEffect(() => {
     if (!bridge) return;
-    bridge.state({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held, questionWaiting });
+    const moves = { sidebarHidden, canGoBack, canGoForward, hasPrevious, hasNext };
+    bridge.state({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held, questionWaiting, ...moves });
     if (reported !== undefined) noteReported(reported);
-  }, [sessionId, reported, canStop, approvalWaiting, held, questionWaiting]);
+  }, [
+    sessionId,
+    reported,
+    canStop,
+    approvalWaiting,
+    held,
+    questionWaiting,
+    sidebarHidden,
+    canGoBack,
+    canGoForward,
+    hasPrevious,
+    hasNext,
+  ]);
 
   useEffect(() => (bridge ? keepHeldAllowFromMenu(window) : undefined), []);
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});
   view.current = { page: route.page, sessionId, cwd, pending: waiting, questionWaiting };
-  const latest = useRef({ go, open, fail });
-  latest.current = { go, open, fail };
+  const latest = useRef({ go, open, fail, beside });
+  latest.current = { go, open, fail, beside };
   const run = useCallback(
     (command: DesktopCommand) =>
       runCommand(
         command,
         {
           ...commandView(view.current),
+          ...latest.current.beside(),
           tooSoon:
             command.kind === 'allowOnce' &&
             !menuMayAllow(
@@ -459,10 +516,14 @@ function useDesktopWindow(
         },
         {
           request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,
-          go: (next) => latest.current.go(next),
+          go: (next) => {
+            const drawn = latest.current.go(next);
+            if (BESIDE.has(command.kind)) void drawn.then(keepTyping);
+          },
           reveal: (path) => bridge?.reveal(path),
           open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
           composer: (ask) => composerAsks.ask(ask),
+          deed: (deed) => WINDOW_DEEDS[deed](),
           fail: (message) => latest.current.fail(message),
           stopNow: () => commandView(view.current).stop,
         },

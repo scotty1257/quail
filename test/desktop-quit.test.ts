@@ -793,6 +793,52 @@ describe('The global shortcuts', () => {
   });
 });
 
+describe('The View and Help menus', () => {
+  /* What the menu bar has now, by menu and item. */
+  const item = (menu: string, label: string) =>
+    fake.state.menu.find((m: any) => m.label === menu).submenu.find((i: any) => i.label === label);
+  const quiet = { canStop: false, approvalWaiting: false };
+
+  it('follow what the page in front says of its sidebar and of where it can go', async () => {
+    const home = await launchApp();
+    fake.state.focused = home;
+    fromPage(home, IPC.state, { ...quiet, sidebarHidden: false, hasNext: true });
+    expect(item('View', 'Hide Sidebar').enabled).toBe(true);
+    expect(item('View', 'Back').enabled).toBe(false);
+    item('View', 'Next Conversation').click();
+    fromPage(home, IPC.state, { ...quiet, sidebarHidden: true, canGoBack: true });
+    expect(item('View', 'Hide Sidebar')).toBeUndefined();
+    expect(item('View', 'Next Conversation').enabled).toBe(false);
+    item('View', 'Show Sidebar').click();
+    item('View', 'Back').click();
+    const kinds = commandsTo(home).map((c: any) => c.kind);
+    expect(kinds).toEqual(['nextConversation', 'toggleSidebar', 'back']);
+  });
+
+  it('open the guide and what is new in the browser, on the project’s own pages', async () => {
+    await launchApp();
+    item('Help', 'Quail Guide').click();
+    item('Help', 'What’s New').click();
+    expect(fake.state.done.splice(0)).toEqual([
+      ['openExternal', 'https://github.com/scotty1257/quail/blob/main/README.md'],
+      ['openExternal', 'https://github.com/scotty1257/quail/blob/main/CHANGELOG.md'],
+    ]);
+  });
+
+  it('list the keys in the window in front, or in a new one when none is open', async () => {
+    const home = await launchApp();
+    fromPage(home, IPC.state, quiet);
+    item('Help', 'Keyboard Shortcuts').click();
+    expect(commandsTo(home)).toEqual([{ kind: 'shortcuts' }]);
+    home.close();
+    item('Help', 'Keyboard Shortcuts').click();
+    const opened = fake.windows.at(-1);
+    expect(opened).not.toBe(home);
+    fromPage(opened, IPC.state, quiet);
+    expect(commandsTo(opened)).toEqual([{ kind: 'shortcuts' }]);
+  });
+});
+
 describe('Where windows open', () => {
   const place = (win: any) => [win.options.x, win.options.y];
   const openDocument = (path: string) => {

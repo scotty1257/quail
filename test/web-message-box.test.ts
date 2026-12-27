@@ -1244,6 +1244,7 @@ describe('the message box on the page', () => {
       go: () => {},
       reveal: () => {},
       open: async () => {},
+      deed: () => {},
     };
 
     /** A box with one picture and words, and Enter pressed while a second picture is read. */

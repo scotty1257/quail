@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dataDir } from '../paths';
-import { QUAIL_VERSION } from '../version';
+import { QUAIL_VERSION, REPOSITORY_URL } from '../version';
 
 /**
  * The street map under the page's map: OpenStreetMap raster tiles that the engine fetches and the page asks for at
@@ -39,7 +39,7 @@ export interface TileAddress {
 export type TileResult = { ok: true; body: Uint8Array } | { ok: false; status: 502 };
 
 /** What the tile server is told about who is asking, as its policy requires: the app, its version and where it lives. */
-export const tileUserAgent = () => `quail/${QUAIL_VERSION} (+https://github.com/scotty1257/quail)`;
+export const tileUserAgent = () => `quail/${QUAIL_VERSION} (+${REPOSITORY_URL})`;
 
 /** Where tiles are kept: the tiles folder in quail's data directory, read when called. */
 export const tileCacheDir = () => join(dataDir(), 'tiles');

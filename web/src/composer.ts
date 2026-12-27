@@ -94,6 +94,7 @@ export function composerKey(
     return { type: state.busy ? 'queue' : 'send' };
   }
   if (e.key === '/' && state.text === '') return { type: 'openCommands' };
+  // With a modifier an arrow is another shortcut's: ⌥⌘↑ is the app's Previous Conversation.
   const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && plain && state.menu === 'none') return arrowKey(e.key, state);
   return { type: 'none' };

@@ -45,7 +45,10 @@ const named = (actions: PaletteAction[], name: string) => {
 const running = (actions: PaletteAction[], line: string) =>
   actions.filter((a) => 'line' in a.does && a.does.line === line);
 
-const PAGES = ['New conversation', 'Conversations', 'Projects', 'Extensions', 'Settings', 'Memory', 'Health'];
+const PAGES = [
+  ...['New conversation', 'Conversations', 'Projects', 'Extensions', 'Settings', 'Memory', 'Health'],
+  'Keyboard shortcuts',
+];
 
 const OWN: CommandEntry[] = [
   { name: '/review', aliases: [], help: 'Review the diff', source: 'skill', needsWords: false },
@@ -180,6 +183,11 @@ describe('the actions of the window', () => {
     expect(offered(settings({ app: true }))).toEqual(['Find in this page', 'Open folder…']);
   });
 
+  it('offer the list of keys everywhere, in a browser too', () => {
+    for (const v of [view(), home(), settings(), app()])
+      expect(named(paletteActions(v), 'Keyboard shortcuts').does).toEqual({ command: 'shortcuts' });
+  });
+
   it('never offer Allow or Decline', () => {
     const all = paletteActions(app({ conversation: { ...CODE, canStop: true }, commands: BUILT_IN_COMMANDS }));
     expect(names(all).filter((n) => /allow|decline|approve/i.test(n))).toEqual([]);
@@ -208,6 +216,7 @@ describe('the shortcuts', () => {
       'Find in this page': 'Find…',
       'Open folder…': 'Open Folder…',
       'Reveal in Finder': 'Reveal in Finder',
+      'Keyboard shortcuts': 'Keyboard Shortcuts',
     };
     const actions = paletteActions(view({ app: true, conversation: { ...CODE, canStop: true } }));
     for (const [name, label] of Object.entries(inMenu)) {

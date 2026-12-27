@@ -9242,6 +9242,63 @@ button.row-title:disabled {
 }
 
 /*
+ * The shortcuts sheet: each group under its heading, in two columns where the dialog has room for them. What a key does
+ * wraps; the key at the row's end does not. The list scrolls under the dialog's title, and has the columns in a box of
+ * their own: with a height to keep to they would go on sideways.
+ */
+.shortcut-list {
+  min-block-size: 0;
+  overflow-y: auto;
+  /* The dialog's header insets its title this far; the groups start on the same line. */
+  padding-inline: var(--spacing-4);
+}
+
+.shortcut-list:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+  border-radius: var(--radius-element);
+}
+
+.shortcut-groups {
+  columns: 2 calc(var(--spacing-12) * 6);
+  column-gap: var(--spacing-8);
+}
+
+.shortcut-group {
+  break-inside: avoid;
+  padding-block-end: var(--spacing-5);
+}
+
+.shortcut-heading {
+  margin: 0 0 var(--spacing-1);
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--quail-weight-title);
+}
+
+.shortcut-rows,
+.shortcut-rows dd {
+  margin: 0;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding-block: var(--spacing-1);
+}
+
+.shortcut-row dt {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.shortcut-row dd {
+  flex: none;
+}
+
+/*
  * The rows of the model picker, and a command's question's, are chosen as a menu's are: each is rounded as a menu's row is, so the highlight reads
  * as one. The focus goes to the button inside a row, whose ring Astryx draws round the row: here it is drawn inside
  * the row, where it does not overlap the rows beside it. The highlight keeps Astryx's own quick fade: it follows the

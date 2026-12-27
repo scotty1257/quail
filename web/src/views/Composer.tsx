@@ -57,7 +57,7 @@ import { watchEscape } from '../escape';
 import { carriesFiles, takeDroppedFiles } from '../filedrop';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
-import { justAnswered } from '../questionfocus';
+import { isChord, justAnswered } from '../questionfocus';
 import { rowAction, rowSubjects } from '../rowname';
 import { showCaret } from '../showcaret';
 import {
@@ -902,7 +902,7 @@ export function Composer({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (menu !== 'none' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    if (menu !== 'none' && !isChord(e) && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       return composer.moveSelection(e.key === 'ArrowDown' ? 1 : -1);
     }

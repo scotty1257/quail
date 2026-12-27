@@ -44,6 +44,16 @@ export type DesktopCommand =
   | { kind: 'findPrevious' }
   /** View ▸ Find Action…: open the action search, or close it (views/ActionSearch.tsx). */
   | { kind: 'findAction' }
+  /** View ▸ Hide Sidebar, or Show Sidebar once it is hidden. */
+  | { kind: 'toggleSidebar' }
+  /** View ▸ Back and Forward: through the pages the window has shown, as the buttons over a conversation do. */
+  | { kind: 'back' }
+  | { kind: 'forward' }
+  /** View ▸ Previous Conversation and Next Conversation: the one above or below in the sidebar (neighbours). */
+  | { kind: 'previousConversation' }
+  | { kind: 'nextConversation' }
+  /** Help ▸ Keyboard Shortcuts: open the list of keys, or close it (views/Shortcuts.tsx). */
+  | { kind: 'shortcuts' }
   /** Control+Option+Space, from anywhere on the Mac: put the keyboard in the message box (composerask.ts). */
   | { kind: 'focusComposer' }
   /** Control+Option+D, from anywhere on the Mac: start or stop dictation in the message box, as the mic button does. */
@@ -65,6 +75,13 @@ export interface WindowState {
    * still answers the oldest decision, and skips it when it is a question.
    */
   questionWaiting?: boolean;
+  /** Whether the sidebar is hidden, which names View's item; a window that has none, a document's, leaves it out. */
+  sidebarHidden?: boolean;
+  /** Whether View's Back, Forward, Previous Conversation and Next Conversation have somewhere to go. */
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  hasPrevious?: boolean;
+  hasNext?: boolean;
 }
 
 /** A waiting decision as the menu commands read it. A `question`, whatever it holds, makes it a question. */
@@ -302,7 +319,13 @@ export interface CommandView {
   questionWaiting?: boolean;
   /** Whether Allow Once came from a key still held down, or before the call could be read (allowFromMenu). */
   tooSoon?: boolean;
+  /** The conversations above and below this one in the sidebar, by id, read when the command arrives. */
+  previous?: string;
+  next?: string;
 }
+
+/** What a command does to the window itself, which takes neither the engine nor another page. */
+export type WindowDeed = Extract<DesktopCommand['kind'], 'back' | 'forward' | 'toggleSidebar' | 'shortcuts'>;
 
 /**
  * What the page does for a command: a request to send, a page to go to, a folder to reveal or one to open, or what to
@@ -315,6 +338,7 @@ export interface CommandAction {
   reveal?: string;
   open?: { cwd: string; mode: string };
   composer?: MenuAsk;
+  deed?: WindowDeed;
 }
 
 /**
@@ -376,12 +400,24 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
     case 'toggleDiff':
       // The conversation view toggles its pane itself; there is no request to send.
       return undefined;
+    case 'back':
+    case 'forward':
+    case 'toggleSidebar':
+    case 'shortcuts':
+      return { deed: c.kind };
+    case 'previousConversation':
+      return conversationAction(view.previous);
+    case 'nextConversation':
+      return conversationAction(view.next);
     case 'focusComposer':
       return composerAction('focus', view.page);
     case 'toggleDictation':
       return composerAction('dictate', view.page);
   }
 }
+
+const conversationAction = (id: string | undefined): CommandAction | undefined =>
+  id === undefined ? undefined : { go: { page: 'conversation', id } };
 
 /** The pages with a message box. */
 const COMPOSER_PAGES = new Set<Route['page']>(['home', 'conversation']);
@@ -402,6 +438,8 @@ export interface CommandHandlers {
   open(o: { cwd: string; mode: string }): Promise<void>;
   /** Hands an ask to the page's message box, or keeps it for the next one to mount (composerask.ts). */
   composer(ask: MenuAsk): void;
+  /** Does what only the window can: its history, its sidebar and the list of its keys. */
+  deed(deed: WindowDeed): void;
   /** Shows an error on the page. */
   fail(message: string): void;
   /** What a Stop pressed now would be for (sendStop). */
@@ -422,6 +460,7 @@ export function runCommand(c: DesktopCommand, view: CommandView, h: CommandHandl
   if (action.go) h.go(action.go);
   // After `go`: on its way home the page has no box yet, so the ask is kept for the one home mounts.
   if (action.composer) h.composer(action.composer);
+  if (action.deed) h.deed(action.deed);
   if (action.reveal) h.reveal(action.reveal);
   if (action.open) h.open(action.open).catch(failed);
 }

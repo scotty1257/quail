@@ -233,6 +233,32 @@ describe('commandAction', () => {
   });
 });
 
+describe('the commands that move about', () => {
+  const MOVES = ['back', 'forward', 'toggleSidebar', 'previousConversation', 'nextConversation', 'shortcuts'] as const;
+
+  it('are the window’s own, or go to the conversation beside this one', () => {
+    for (const kind of ['back', 'forward', 'toggleSidebar', 'shortcuts'] as const)
+      expect(commandAction({ kind }, {})).toEqual({ deed: kind });
+    const view = { sessionId: 'b', previous: 'a', next: 'c' };
+    expect(commandAction({ kind: 'previousConversation' }, view)).toEqual({ go: { page: 'conversation', id: 'a' } });
+    expect(commandAction({ kind: 'nextConversation' }, view)).toEqual({ go: { page: 'conversation', id: 'c' } });
+  });
+
+  it('go nowhere past an end, though the menu had not heard of it yet', () => {
+    expect(commandAction({ kind: 'previousConversation' }, { sessionId: 'a', next: 'b' })).toBeUndefined();
+    expect(commandAction({ kind: 'nextConversation' }, { sessionId: 'b', previous: 'a' })).toBeUndefined();
+  });
+
+  it('never answer an approval or a question, whichever waits', () => {
+    const pending = { decisionId: 'd1', choices: ['yes', 'no'] };
+    for (const kind of MOVES)
+      for (const over of [{}, { questionWaiting: true }]) {
+        const view = { sessionId: 'b', previous: 'a', next: 'c', pending, ...over };
+        expect(commandAction({ kind }, view)?.request, kind).toBeUndefined();
+      }
+  });
+});
+
 describe('runCommand', () => {
   const pending = { decisionId: 'd1', choices: ['no', 'yes'] };
   const view = { sessionId: 's1', cwd: '/work/app', pending };
@@ -248,6 +274,7 @@ describe('runCommand', () => {
         go: (route: unknown) => void went.push(route),
         reveal: () => {},
         composer: (ask: string) => void went.push(`composer ${ask}`),
+        deed: (deed: string) => void went.push(`deed ${deed}`),
         fail: (message: string) => void shown.push(message),
       },
     };
@@ -258,6 +285,14 @@ describe('runCommand', () => {
     runCommand({ kind: 'toggleDictation' }, { page: 'settings' }, h);
     runCommand({ kind: 'focusComposer' }, { page: 'conversation' }, h);
     expect(went).toEqual([{ page: 'home' }, 'composer dictate', 'composer focus']);
+  });
+
+  it('hands the window what only it can do', () => {
+    const { went, h } = handlers();
+    runCommand({ kind: 'back' }, {}, h);
+    runCommand({ kind: 'shortcuts' }, {}, h);
+    runCommand({ kind: 'nextConversation' }, { sessionId: 'a', next: 'b' }, h);
+    expect(went).toEqual(['deed back', 'deed shortcuts', { page: 'conversation', id: 'b' }]);
   });
 
   it('shows the refusal of a folder from ⌘O, Open Recent or the Dock, instead of doing nothing', async () => {

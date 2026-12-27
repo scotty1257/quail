@@ -30,14 +30,8 @@ import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { type ReplayBody, replayFrames, withoutOpenCalls } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
-import {
-  type CommandHost,
-  findBuiltin,
-  PAGE_SHORTCUTS,
-  type PickItem,
-  runCommand,
-  type Tone,
-} from '../interaction/slash';
+import { PAGE_SHORTCUTS } from '../interaction/shortcuts';
+import { type CommandHost, findBuiltin, type PickItem, runCommand, type Tone } from '../interaction/slash';
 import { INTERRUPTED } from '../interaction/strip';
 import { pinForTurn, readyOn, turnOf } from '../interaction/turnpins';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';

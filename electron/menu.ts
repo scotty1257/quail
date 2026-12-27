@@ -9,7 +9,9 @@ import type { DesktopCommand, RecentFolder, WindowState } from '../web/src/deskt
  */
 
 /** What a menu item asks for: a command for a window's page, or one the main process carries out itself. */
-export type MenuCommand = DesktopCommand | 'openFolderDialog' | 'openFileDialog' | 'newWindow' | 'settings' | 'reload';
+export type MenuCommand =
+  | DesktopCommand
+  | ('openFolderDialog' | 'openFileDialog' | 'newWindow' | 'settings' | 'reload' | 'guide' | 'whatsNew');
 
 export interface MenuState {
   recent: RecentFolder[];
@@ -72,8 +74,9 @@ export function menuTemplate(
     file,
     editMenu(mac, send),
     conversationMenu(s.focused, mac, send),
-    viewMenu(s.focused, s.development === true, send),
+    viewMenu(s.focused, mac, s.development === true, send),
     { role: 'windowMenu', label: 'Window' },
+    helpMenu(send),
   ];
 }
 
@@ -175,13 +178,15 @@ function conversationMenu(
 
 /**
  * View: Find Action… (⌘P) opens the page's action search. It is an item of the menu, not a key of the page's own, so
- * that it works while the terminal pane has the keyboard. Terminal (⌃`, as VS Code's) shows or hides the terminal pane,
- * enabled when the focused window shows a folder (a conversation's, or on home the one its terminal opens in), and
- * Changes (⌃⇧G, as VS Code's Source Control) the Changes pane, enabled only for a conversation in a folder. Then reload,
- * zoom and full screen. Reload is not Electron's role, which would end the window's shells without asking.
+ * that it works while the terminal pane has the keyboard, and so are the ones that move about (moveItems). Terminal
+ * (⌃`, as VS Code's) shows or hides the terminal pane, enabled when the focused window shows a folder (a
+ * conversation's, or on home the one its terminal opens in), and Changes (⌃⇧G, as VS Code's Source Control) the Changes
+ * pane, enabled only for a conversation in a folder. Then reload, zoom and full screen. Reload is not Electron's role,
+ * which would end the window's shells without asking.
  */
 function viewMenu(
   focused: WindowState | undefined,
+  mac: boolean,
   development: boolean,
   send: (c: MenuCommand) => void,
 ): MenuItemConstructorOptions {
@@ -189,6 +194,8 @@ function viewMenu(
     label: 'View',
     submenu: [
       { label: 'Find Action…', accelerator: 'CmdOrCtrl+P', click: () => send({ kind: 'findAction' }) },
+      separator,
+      ...moveItems(focused, mac, send),
       separator,
       {
         label: 'Terminal',
@@ -211,6 +218,64 @@ function viewMenu(
       { role: 'zoomOut' },
       separator,
       { role: 'togglefullscreen' },
+    ],
+  };
+}
+
+/**
+ * View's items that hide the sidebar and move through the pages and the sidebar's conversations. Each is enabled only
+ * when the page in front says it would do something, so none works in a document's window, which has neither.
+ */
+function moveItems(
+  focused: WindowState | undefined,
+  mac: boolean,
+  send: (c: MenuCommand) => void,
+): MenuItemConstructorOptions[] {
+  return [
+    {
+      label: focused?.sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar',
+      ...(mac ? { accelerator: 'Ctrl+Cmd+S' } : {}),
+      enabled: focused?.sidebarHidden !== undefined,
+      click: () => send({ kind: 'toggleSidebar' }),
+    },
+    separator,
+    {
+      label: 'Back',
+      accelerator: 'CmdOrCtrl+[',
+      enabled: focused?.canGoBack === true,
+      click: () => send({ kind: 'back' }),
+    },
+    {
+      label: 'Forward',
+      accelerator: 'CmdOrCtrl+]',
+      enabled: focused?.canGoForward === true,
+      click: () => send({ kind: 'forward' }),
+    },
+    {
+      label: 'Previous Conversation',
+      accelerator: 'CmdOrCtrl+Alt+Up',
+      enabled: focused?.hasPrevious === true,
+      click: () => send({ kind: 'previousConversation' }),
+    },
+    {
+      label: 'Next Conversation',
+      accelerator: 'CmdOrCtrl+Alt+Down',
+      enabled: focused?.hasNext === true,
+      click: () => send({ kind: 'nextConversation' }),
+    },
+  ];
+}
+
+/** Help: macOS puts its search of the menus first. The guide and what is new are the project's pages, in the browser. */
+function helpMenu(send: (c: MenuCommand) => void): MenuItemConstructorOptions {
+  return {
+    role: 'help',
+    label: 'Help',
+    submenu: [
+      { label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: () => send({ kind: 'shortcuts' }) },
+      separator,
+      { label: 'Quail Guide', click: () => send('guide') },
+      { label: 'What’s New', click: () => send('whatsNew') },
     ],
   };
 }
