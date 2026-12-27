@@ -2532,14 +2532,14 @@
     "id": "slash:/tune",
     "kind": "slash",
     "label": "set this model’s temperature, context window and more",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "/tune opens a dialog with the model's values, a field for each, and Reload model",
     "scenario": "",
-    "test": "",
+    "test": "test/web-tune.test.ts",
     "web": {
       "status": "native",
-      "destination": "Type it in the composer; the hub runs it and shows its output",
-      "test": "test/web-contract.test.ts"
+      "destination": "/tune opens a dialog with the model's values; those it loads with are only shown, and set in the desktop app",
+      "test": "test/web-tune.test.ts"
     }
   },
   {

@@ -713,7 +713,7 @@ function ConversationView({
           focusAfter={focusAfter('mockups')}
         />
       )}
-      <TuneDialog connection={connection} tuned={tuned} onClose={closeTune} />
+      <TuneDialog connection={connection} tuned={tuned} onClose={closeTune} onError={setError} />
     </div>
   );
   // The 3D viewer sits beside the transcript while the conversation has a part open, the mockups while it has a set

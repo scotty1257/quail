@@ -107,6 +107,14 @@ describe('what the browser does', () => {
     }
   });
 
+  it('says what /tune opens in the app and in the browser, and which values only the app sets', () => {
+    const tune = entries.find((e) => e.id === 'slash:/tune');
+    expect(tune?.classification).toBe('native');
+    expect(tune?.destination).toMatch(/dialog.*Reload model/);
+    expect(tune?.web.destination).toMatch(/dialog.*only shown/);
+    expect([tune?.test, tune?.web.test]).toEqual(['test/web-tune.test.ts', 'test/web-tune.test.ts']);
+  });
+
   it('names a place in the web app and a test that exists for each native item, and a reason for the rest', () => {
     const root = join(__dirname, '..');
     for (const e of entries) {

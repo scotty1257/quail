@@ -126,7 +126,7 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
     home: 'Start on the heavy model, for hard problems.',
   },
   '/think': { group: 'Model', here: 'Turn the model’s thinking on or off.' },
-  '/tune': { group: 'Model', here: 'Set this model’s temperature, context window and more.' },
+  '/tune': { group: 'Model', here: 'See and set how this model answers: temperature, top-p and more.' },
   '/web': { group: 'Model', here: 'Change when Quail searches the web in ask and chat: off, auto or always.' },
   '/say': { group: 'Model', here: 'Turn reading answers aloud on this device on or off.' },
   '/retry': { group: 'This conversation', here: 'Run your last message again, undoing its answer first.' },

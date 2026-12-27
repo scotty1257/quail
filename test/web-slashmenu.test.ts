@@ -208,6 +208,13 @@ describe('the order of the slash menu', () => {
     expect(JSON.stringify(connect)).toContain('See where to set a hosted provider’s API key.');
   });
 
+  it('promises of /tune only what a browser can set too, which is not the context window', () => {
+    const rows = commandMenu(ALL, '/', 'conversation').flatMap((s) => s.rows);
+    const tune = JSON.stringify(rows.find((r) => r.label === '/tune'));
+    expect(tune).toContain('temperature');
+    expect(tune).not.toMatch(/context window|batch|reload/i);
+  });
+
   it('lists every command it offers once, under one heading', () => {
     for (const place of ['home', 'conversation'] as const) {
       const listed = commandMenu(ALL, '/', place).flatMap((s) => s.rows.map((r) => r.label));

@@ -350,6 +350,77 @@ describe.runIf(process.platform === 'darwin')('the /tune dialog', () => {
     expect(got.sets).toEqual([['temperature', 0.8]]);
   }, 60_000);
 
+  it('sends a number outside the limits as it was typed, and says under it what fits', async () => {
+    const got = await page(`
+      const FITS = 'Use a whole number from 8192 to 262144.';
+      await open();
+      await type('Context window', '655360');
+      await press('Enter');
+      await p.asked.at(-1).fail(FITS);
+      const entered = [sets().at(-1), field('Context window').value, line('Context window')];
+      await type('Context window', '6');
+      // Another window comes to the front in the middle of the number.
+      await leave();
+      await p.asked.at(-1).fail(FITS);
+      const left = [sets().at(-1), field('Context window').value, line('Context window')];
+      return { entered, left, sent: sets().length };
+    `);
+    const fits = 'Use a whole number from 8192 to 262144.';
+    expect(got.entered).toEqual([['ctxSize', 655360], '655360', fits]);
+    expect(got.left).toEqual([['ctxSize', 6], '6', fits]);
+    expect(got.sent).toBe(2);
+  }, 60_000);
+
+  it('steps with the arrows from the number typed, never past the limits, and from nothing else', async () => {
+    const got = await page(`
+      await open();
+      const after = async (label, text, key) => {
+        await type(label, text);
+        await press(key);
+        return field(label).value;
+      };
+      const steps = {
+        up: await after('Top-k', '41', 'ArrowUp'),
+        grouped: await after('Context window', '65,536', 'ArrowUp'),
+        toMax: await after('Context window', '262000', 'ArrowUp'),
+        atMax: await after('Temperature', '2', 'ArrowUp'),
+        // Outside the limits: towards them it comes in at the nearest one, away from them it stays.
+        above: [await after('Temperature', '3', 'ArrowDown'), await after('Temperature', '3', 'ArrowUp')],
+        below: [await after('Context window', '4096', 'ArrowUp'), await after('Context window', '4096', 'ArrowDown')],
+        words: [await after('Temperature', 'hot', 'ArrowDown'), await after('Context window', '32k', 'ArrowUp')],
+        fraction: await after('Top-k', '40.5', 'ArrowUp'),
+      };
+      // A number that is typed after a step is sent as typed again.
+      await after('Temperature', '1', 'ArrowUp');
+      await type('Temperature', '5');
+      await press('Enter');
+      const typed = sets().at(-1);
+      await p.asked.at(-1).fail('Use a number from 0 to 2.');
+      // The refused number, still in the field, is one to step from.
+      await press('ArrowDown');
+      const refused = field('Temperature').value;
+      // An arrow that does nothing leaves the reason where it is.
+      await type('Top-k', 'many');
+      await press('Enter');
+      await press('ArrowUp');
+      const why = row('Top-k').innerText.includes('Enter a number.');
+      return { steps, typed, refused, why };
+    `);
+    expect(got.steps).toEqual({
+      up: '42',
+      grouped: '73728',
+      toMax: '262144',
+      atMax: '2',
+      above: ['2', '3'],
+      below: ['8192', '4096'],
+      words: ['hot', '32k'],
+      fraction: '40.5',
+    });
+    expect(got.typed).toEqual(['temperature', 5]);
+    expect(got.refused).toBe('2');
+    expect(got.why).toBe(true);
+  }, 60_000);
+
   it('shows the newest answer, whatever order they come in, and none that comes after it closed', async () => {
     const got = await page(`
       await open();
@@ -425,6 +496,59 @@ describe.runIf(process.platform === 'darwin')('the /tune dialog', () => {
     expect(got.next).toBe(needed);
   }, 60_000);
 
+  it('says a reload went well only when nothing was saved after it was asked for', async () => {
+    const got = await page(`
+      const NOTE = 'gemma-4-26b is loading with the new values.';
+      const at = (n) => set(VIEW, 'ctxSize', n, { now: n + ' after a reload' });
+      const reload = async () => { await click('Reload model'); return p.asked.at(-1); };
+      const save = async (label, text) => { await type(label, text); await press('Enter'); return p.asked.at(-1); };
+      await open({ ...at(65536), reload: true });
+
+      // Saved while the model reloads: the reload was with the value before it.
+      const first = await reload();
+      await (await save('Context window', '32768')).ok({ ...at(32768), reload: true });
+      await first.ok(set(VIEW, 'ctxSize', 32768), NOTE);
+      const again = p.asked.at(-1).method;
+      await p.asked.at(-1).ok({ ...at(32768), reload: true });
+      const saved = foot();
+
+      // A save that is answered after the reload was.
+      const second = await reload();
+      const late = await save('Context window', '16384');
+      await second.ok(set(VIEW, 'ctxSize', 32768), NOTE);
+      await late.ok({ ...at(16384), reload: true });
+      if (p.asked.at(-1).method === 'tune.get') await p.asked.at(-1).ok({ ...at(16384), reload: true });
+      const answeredLate = foot();
+
+      // One that was refused changed nothing, so the reload has what there is.
+      const third = await reload();
+      await (await save('Context window', '4096')).fail('Use a whole number from 8192 to 262144.');
+      await third.ok(set(VIEW, 'ctxSize', 16384), NOTE);
+      if (p.asked.at(-1).method === 'tune.get') await p.asked.at(-1).ok(set(VIEW, 'ctxSize', 16384));
+      const refused = foot();
+
+      // The press on Reload model leaves a field first, so its number is saved before the reload, which then has it.
+      await p.state('offline');
+      await p.state('ready');
+      await p.asked.at(-1).ok({ ...at(16384), reload: true });
+      await type('Prompt batch size', '1024');
+      await click('Reload model');
+      const [batch, fourth] = p.asked.slice(-2);
+      const both = set(set(VIEW, 'ctxSize', 16384), 'batchSize', 1024);
+      await batch.ok({ ...both, reload: true });
+      await fourth.ok(both, NOTE);
+      return { again, saved, answeredLate, refused, order: [batch.method, fourth.method], before: foot() };
+    `);
+    const needed =
+      'The new loading values apply once the model loads again. That empties its prompt cache, and stops a reply in another Quail window. Reload model';
+    expect(got.again).toBe('tune.get');
+    expect(got.saved).toBe(needed);
+    expect(got.answeredLate).toBe(needed);
+    expect(got.refused).toBe('gemma-4-26b is loading with the new values.');
+    expect(got.order).toEqual(['tune.set', 'tune.reload']);
+    expect(got.before).toBe('gemma-4-26b is loading with the new values.');
+  }, 60_000);
+
   it('locks the loading values in a browser, and says where to change them and to reload', async () => {
     const got = await page(`
       await open({ ...LOCKED, reload: true });
@@ -456,6 +580,30 @@ describe.runIf(process.platform === 'darwin')('the /tune dialog', () => {
     expect(got.held).toEqual([true, true, 0]);
     expect(got.closed).toEqual({ open: false, sets: 0, held: false });
     expect(got.answered).toBe(0);
+  }, 60_000);
+
+  it('says on the page what was refused once it had closed', async () => {
+    const got = await page(`
+      const said = () => document.body.innerText;
+      await open({ ...VIEW, reload: true });
+      await type('Context window', '655360');
+      // The press on Close leaves the field first, which sends the number.
+      await click('Close');
+      const closed = [!!dialog(), sets().at(-1)];
+      await p.asked.at(-1).fail('Use a whole number from 8192 to 262144.');
+      const save = said().includes('Context window: Use a whole number from 8192 to 262144.');
+
+      await open({ ...VIEW, reload: true });
+      await click('Reload model');
+      const reload = p.asked.at(-1);
+      await type('Temperature', '0.8');
+      await click('Close');
+      await p.asked.at(-1).ok(set(VIEW, 'temperature', 0.8));
+      const quiet = !said().includes('Temperature:');
+      await reload.fail("Quail is working. Reload when it's done.", 'busy');
+      return { closed, save, quiet, reload: said().includes("Reload model: Quail is working. Reload when it's done.") };
+    `);
+    expect(got).toEqual({ closed: [false, ['ctxSize', 655360]], save: true, quiet: true, reload: true });
   }, 60_000);
 
   it('reads the values again when the connection is back, and finds out what a lost save did', async () => {

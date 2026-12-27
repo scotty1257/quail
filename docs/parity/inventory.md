@@ -33,6 +33,7 @@ Classifications:
 | slash:/context | slash | where the context goes: prompt, tools, messages, results | The ring by Send opens where the context goes; /context opens it too |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) | View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch |
 | slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
+| slash:/tune | slash | set this model’s temperature, context window and more | /tune opens a dialog with the model's values, a field for each, and Reload model |
 
 ## engine-only
 
@@ -218,7 +219,6 @@ Classifications:
 | slash:/think | slash | set how much the model thinks: off, low, medium, high or on |  |
 | slash:/todos | slash | show open todos |  |
 | slash:/trust | slash | trust this project: its settings, instructions, agents, skills, command shell and models, and language servers |  |
-| slash:/tune | slash | set this model’s temperature, context window and more |  |
 | slash:/undo | slash | revert the last file change |  |
 | slash:/view3d | slash | open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open |  |
 | slash:/web | slash | web grounding for ask and chat: off → auto → always |  |
@@ -425,7 +425,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/think | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/todos | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/trust | slash | Type it in the composer; the hub runs it and shows its output |
-| slash:/tune | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/tune | slash | /tune opens a dialog with the model's values; those it loads with are only shown, and set in the desktop app |
 | slash:/undo | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/view3d | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/web | slash | Type it in the composer; the hub runs it and shows its output |

@@ -116,6 +116,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
     destination: 'The ring by Send opens where the context goes; /context opens it too',
     test: 'test/web-contextmenu.test.ts',
   },
+  'slash:/tune': {
+    destination: "/tune opens a dialog with the model's values, a field for each, and Reload model",
+    test: 'test/web-tune.test.ts',
+  },
   'slash:/diff': {
     destination: 'View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch',
     test: 'test/desktop-hub.test.ts',
@@ -174,6 +178,10 @@ const WEB: Record<string, WebMapping> = {
   'slash:/context': native(
     'The ring by Send, or /context: a menu of where the context goes',
     'test/web-contextmenu.test.ts',
+  ),
+  'slash:/tune': native(
+    "/tune opens a dialog with the model's values; those it loads with are only shown, and set in the desktop app",
+    'test/web-tune.test.ts',
   ),
   'slash:/diff': native(
     'The Changes button in the corner, or /diff: the Changes pane; /diff turn and /diff git print the patch',

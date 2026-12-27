@@ -41,22 +41,40 @@ const STEPS: Record<TuneRow['key'], number> = {
   batchSize: 64,
 };
 
+/** The number a field's text plainly is, with or without commas between its thousands; undefined for any other text. */
+function numberIn(text: string): number | undefined {
+  const plain = text.trim();
+  if (!/^[-\d.,]+$/.test(plain)) return undefined;
+  const n = Number(plain.replace(/,(?=\d{3}(\D|$))/g, ''));
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/** Whether an arrow key has somewhere to go from `n`: not further from the limits, and not from what the field refuses. */
+function canStep(n: number | undefined, up: boolean, { min, max, integer }: TuneRow): boolean {
+  if (n === undefined || (integer && !Number.isInteger(n))) return false;
+  return up ? n < max : n > min;
+}
+
 const RELOAD_NEEDED =
   'The new loading values apply once the model loads again. That empties its prompt cache, and stops a reply in another Quail window.';
+const RELOAD = 'Reload model';
 const RELOAD_ELSEWHERE = 'Reload it in the Quail app or the terminal.';
 
 /**
  * /tune: the values of the model the conversation had as it was typed (`tuned`), each saved as it is changed. It is
- * open while there is a `tuned`, and gives the focus back to the message box.
+ * open while there is a `tuned`, and gives the focus back to the message box. `onError` hears what was refused once it
+ * had closed: the press that closes it may send the number in the field it leaves.
  */
 export function TuneDialog({
   connection,
   tuned,
   onClose,
+  onError,
 }: {
   connection: Pick<Connection, 'request' | 'onState'>;
   tuned?: Tuned;
   onClose: () => void;
+  onError: (message: string) => void;
 }): ReactNode {
   const isOpen = tuned !== undefined;
   const [named, setNamed] = useState<Pick<TuneView, 'model' | 'name'>>();
@@ -80,7 +98,7 @@ export function TuneDialog({
         title={<span className="tune-title">{`Tune ${nameInOneLine(name.current)}`}</span>}
         onOpenChange={onOpenChange}
       />
-      {tuned && <TunePanel connection={connection} tuned={tuned} onView={setNamed} />}
+      {tuned && <TunePanel connection={connection} tuned={tuned} onView={setNamed} onError={onError} />}
     </Dialog>
   );
 }
@@ -100,7 +118,7 @@ function useTuneView({ connection, tuned, onView }: Parameters<typeof TunePanel>
       live.current = false;
     };
   }, []);
-  /** Shows what `request` is answered with. Resolves to its note, and to whether something was asked after it. */
+  /** Shows what `request` is answered with. Resolves to its note, its number, and whether something was asked after it. */
   const ask = useCallback(
     async (request: () => Promise<Answer>) => {
       const nth = ++asked.current;
@@ -110,46 +128,61 @@ function useTuneView({ connection, tuned, onView }: Parameters<typeof TunePanel>
         setView(view);
         onView(view);
       }
-      return { note, isLast: nth === asked.current };
+      return { note, nth, isLast: nth === asked.current };
     },
     [onView],
   );
   const read = useLoad(() => ask(() => connection.request('tune.get', tuned)), [connection, tuned, ask]);
   useBackOnline(connection, read.reload);
-  return { view, ask, read };
+  return { view, ask, read, live };
 }
 
 function TunePanel(props: {
   connection: Pick<Connection, 'request' | 'onState'>;
   tuned: Tuned;
   onView: (view: TuneView) => void;
+  onError: (message: string) => void;
 }): ReactNode {
-  const { connection, tuned } = props;
-  const { view, ask, read } = useTuneView(props);
+  const { connection, tuned, onError } = props;
+  const { view, ask, read, live } = useTuneView(props);
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const [reloading, run] = usePending();
-  /** How the last reload went. `lost` when its answer never came: reading the values again says more. */
-  const [reloaded, setReloaded] = useState<{ text?: string; lost?: boolean }>();
+  /**
+   * How the last reload went: `nth` numbers one that went well, and `lost` is one whose answer never came, where reading
+   * the values again says more.
+   */
+  const [reloaded, setReloaded] = useState<{ text?: string; nth?: number; lost?: boolean }>();
+  /** The number of the last save that went through. */
+  const [lastSave, setLastSave] = useState(0);
   useAllowHeld();
 
-  const save: Save = (key, value) => {
+  /** Why something was refused, which the page under the dialog says too when the dialog has closed. */
+  const refusal = (what: string, e: unknown) => {
+    const { message } = e as Error;
+    if (!live.current) onError(`${what}: ${message}`);
+    return message;
+  };
+  const save: Save = async (row, value) => {
     setReloaded(undefined);
-    return ask(() => connection.request('tune.set', { ...tuned, key, value })).then(
-      () => undefined,
-      (e: Error) => e.message,
-    );
+    try {
+      const { nth } = await ask(() => connection.request('tune.set', { ...tuned, key: row.key, value }));
+      setLastSave((last) => Math.max(last, nth));
+      return undefined;
+    } catch (e) {
+      return refusal(row.label, e);
+    }
   };
   const reload = () =>
     run(async () => {
       setReloaded(undefined);
       try {
-        const { note, isLast } = await ask(() => connection.request('tune.reload', tuned));
-        setReloaded({ text: note });
+        const { note, nth, isLast } = await ask(() => connection.request('tune.reload', tuned));
+        setReloaded({ text: note, nth });
         // What was saved while the model was reloading was answered before that was done.
         if (!isLast) read.reload();
       } catch (e) {
-        setReloaded({ text: (e as Error).message, lost: connectionDropped(e) });
+        setReloaded({ text: refusal(RELOAD, e), lost: connectionDropped(e) });
       }
     });
 
@@ -157,6 +190,8 @@ function TunePanel(props: {
   const mayReload = view?.rows.some((r) => r.group === 'Loading' && !r.locked);
   const needed = mayReload ? RELOAD_NEEDED : `${RELOAD_NEEDED} ${RELOAD_ELSEWHERE}`;
   const isFound = reloaded?.lost && view && !view.reload;
+  // The model loaded without what was saved after the reload was asked for.
+  const isOutdated = reloaded?.nth !== undefined && reloaded.nth < lastSave;
   return (
     <div className="tune" ref={panel}>
       <LoadError what="the model's values" error={read.error} onRetry={read.reload} />
@@ -179,14 +214,14 @@ function TunePanel(props: {
         <ResultLine text={view?.reload ? needed : undefined} />
         {view?.reload && mayReload && (
           <HandingButton
-            label="Reload model"
+            label={RELOAD}
             variant="secondary"
             isLoading={reloading}
             onClick={() => void reload()}
             next={() => [...(panel.current?.querySelectorAll('input') ?? [])].at(-1)}
           />
         )}
-        <ResultLine text={isFound ? undefined : reloaded?.text} />
+        <ResultLine text={isFound || isOutdated ? undefined : reloaded?.text} />
       </div>
     </div>
   );
@@ -217,7 +252,7 @@ function HandingButton({ next, ...props }: Parameters<typeof Button>[0] & { next
 }
 
 /** Saves a value, or takes the owner's out (null). Resolves to why it was refused, or to undefined. */
-type Save = (key: TuneRow['key'], value: number | null) => Promise<string | undefined>;
+type Save = (row: TuneRow, value: number | null) => Promise<string | undefined>;
 
 /** What was last sent for a value, and why it was refused if it was; `nth` counts the answers. */
 interface Sent {
@@ -240,6 +275,9 @@ function sentText(sent: Sent | undefined, saved: number | null): string | undefi
  * One value: its field, what applies now where that is not what the field says, and what the maker suggests. As in
  * Settings, a number is sent on Enter or as the field is left, so a run of steps is one save. An empty field says that
  * nothing is set; emptying one that has a value changes nothing, since that is Reset's to do.
+ *
+ * The field itself is not told the limits: it would put the nearest one in place of a number outside them and save that,
+ * where the owner should hear what fits, in the engine's words. So the arrows are held to them here.
  */
 function TuneField({ row, save }: { row: TuneRow; save: Save }): ReactNode {
   const id = useId();
@@ -271,7 +309,7 @@ function TuneField({ row, save }: { row: TuneRow; save: Save }): ReactNode {
     if (next === value) return setSent((last) => (last?.error ? undefined : last));
     const nth = ++sends.current;
     setSending({ value: next });
-    const error = await save(row.key, next);
+    const error = await save(row, next);
     // A later change is on its way, and its answer says how the value ended up.
     if (nth !== sends.current) return;
     setSending(undefined);
@@ -287,11 +325,21 @@ function TuneField({ row, save }: { row: TuneRow; save: Save }): ReactNode {
     // Emptied, or typed back to what it was: the field shows its value again.
     if (held.current === null) press(value);
   };
+  // Whether the next number comes from an arrow key: Astryx steps right after onKeyDown, and hands it to onChange.
+  const isStep = useRef(false);
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    const isArrow = e.key === 'ArrowUp' || e.key === 'ArrowDown';
+    isStep.current = isArrow && !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey);
+    if (isStep.current) {
+      const from = held.current === null ? numberIn(e.currentTarget.value) : (held.current ?? value ?? undefined);
+      // From no number at all, Astryx would step from the saved value, or start at 0.
+      if (!canStep(from, e.key === 'ArrowUp', row)) {
+        isStep.current = false;
+        e.preventDefault();
+        return;
+      }
+    }
     setEntryError((current) => entryErrorAfterKey(current, e.key));
-    // An empty field has nothing to step from: Astryx would jump to the lowest or the highest value there is.
-    const isStep = e.key === 'ArrowUp' || e.key === 'ArrowDown';
-    if (isStep && e.currentTarget.value.trim() === '') e.preventDefault();
   };
 
   const isUnsaved = sending !== undefined || (draft !== undefined && draft !== saved);
@@ -307,8 +355,6 @@ function TuneField({ row, save }: { row: TuneRow; save: Save }): ReactNode {
         description={row.help}
         aria-describedby={`${id}-about`}
         value={typeof draft === 'number' ? draft : value}
-        min={row.min}
-        max={row.max}
         step={STEPS[row.key]}
         isIntegerOnly={row.integer}
         // The dialog scrolls, and a wheel over the field in use would step its value instead.
@@ -321,11 +367,15 @@ function TuneField({ row, save }: { row: TuneRow; save: Save }): ReactNode {
           isRefused.current = error !== null;
           setEntryError(numberEntryMessage(error));
         }}
-        onInput={() => hold(null)}
+        onInput={() => {
+          isStep.current = false;
+          hold(null);
+        }}
         onKeyDown={onKeyDown}
         onChange={(next) => {
           setEntryError(undefined);
-          hold(next);
+          hold(isStep.current ? Math.min(row.max, Math.max(row.min, next)) : next);
+          isStep.current = false;
         }}
         onBlur={commit}
         onEnter={commit}
