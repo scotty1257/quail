@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latexToUnicode } from '../src/ui/latex';
+import { latexToUnicode } from '../src/util/latex';
 
 /*
  * A formula drawn on one line can read as another one: a/bc for (a/b)c, nlog n for n log n. So random formulas are

@@ -13,22 +13,32 @@ const RESET = readFileSync(join(ROOT, 'node_modules', '@astryxdesign', 'core', '
 /** The page's stylesheets, in the order it loads them, for a test that draws a view with an entry of its own. */
 export const STYLES = [RESET, ASTRYX_CORE, NEUTRAL_THEME_CSS, ASTRYX.replace(/@import[^;]*;/g, ''), CSS].join('\n');
 
-/** `draw(name, props)` puts a view on the page and returns its box. */
+/**
+ * `draw(name, props)` puts a view on the page and returns its box; `redraw` draws it there again with other props.
+ * `followEnd` keeps a scroller at its end as the conversation does.
+ */
 const VIEWS = `
   import { createElement } from 'react';
   import { flushSync } from 'react-dom';
   import { createRoot } from 'react-dom/client';
+  import { Markdown } from './web/src/markdown';
   import { ApprovalCard } from './web/src/views/ApprovalCard';
   import { ServerForm } from './web/src/views/ExtensionForms';
   import { CardView } from './web/src/views/CardView';
   import { DiffBody } from './web/src/views/Diff';
   import { ImageViewer } from './web/src/views/ImageViewer';
   import { Transcript } from './web/src/views/Transcript';
-  const VIEWS = { ApprovalCard, CardView, DiffBody, ServerForm, ImageViewer, Transcript };
+  export { followEnd } from './web/src/follow';
+  const VIEWS = { ApprovalCard, CardView, DiffBody, ServerForm, ImageViewer, Markdown, Transcript };
+  const roots = new WeakMap();
+  export function redraw(box, name, props) {
+    flushSync(() => roots.get(box).render(createElement(VIEWS[name], props)));
+  }
   export function draw(name, props) {
     const box = document.createElement('div');
     document.body.append(box);
-    flushSync(() => createRoot(box).render(createElement(VIEWS[name], props)));
+    roots.set(box, createRoot(box));
+    redraw(box, name, props);
     return box;
   }`;
 

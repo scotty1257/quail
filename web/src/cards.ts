@@ -17,6 +17,7 @@ import { isPlainNumberColumn, minutesAhead } from '../../src/interaction/cardwor
 import { isSourceUrl } from '../../src/interaction/citations';
 import { countOf } from '../../src/util/count';
 import { inFolder } from './diffpane';
+import type { TableWords } from './tablecopy';
 import { type CardClock, dayAndTime, STALE_MS } from './weather';
 
 /**
@@ -183,6 +184,15 @@ export function tableView(card: TableCard, sort?: TableSort, open = false): Tabl
     scrolls: open && total > TABLE_LONG,
     left: leftOut(card.more, 'row'),
   };
+}
+
+/**
+ * A table card's words for Copy table: every row it holds, folded away or not, in the order on show, each cell as it is
+ * drawn and a gap empty.
+ */
+export function tableWords(card: TableCard, sort: TableSort | undefined): TableWords {
+  const { columns, rows } = tableView(card, sort, true);
+  return { head: columns.map((column) => column.label), rows: rows.map((row) => row.map((cell) => cell ?? '')) };
 }
 
 // ── calculation ─────────────────────────────────────────────────────────────

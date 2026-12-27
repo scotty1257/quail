@@ -125,7 +125,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/engine/protocol, src/art, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
+  it('imports only from src/interaction, src/engine/protocol, src/art, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -143,6 +143,8 @@ describe('the browser client', () => {
             target === 'src/util/count' ||
             target === 'src/util/duration' ||
             target === 'src/util/exif' ||
+            // Math as plain Unicode, for a copied table's cells. It imports nothing.
+            target === 'src/util/latex' ||
             // Imports marked, which the page has, and src/util/text, which imports nothing.
             target === 'src/util/literalmarkdown' ||
             target === 'src/util/mathsyntax' ||

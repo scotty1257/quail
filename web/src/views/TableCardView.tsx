@@ -1,10 +1,11 @@
 import { Button } from '@astryxdesign/core/Button';
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 import type { TableCard } from '../../../src/interaction/card';
-import { type ColumnView, nextSort, type TableSort, tableView } from '../cards';
+import { type ColumnView, nextSort, type TableSort, tableView, tableWords } from '../cards';
 import { ArrowUp } from '../icons';
 import { useSidewaysRoom } from '../usemore';
 import { CardFrame, CardHead, type CardSlot, LeftOut } from './CardFrame';
+import { CopyTable } from './CopyTable';
 
 /**
  * Scrolls a button the keyboard reached wholly into view, clear of the held first column (the table's scroll padding).
@@ -56,9 +57,10 @@ export function TableCardView({ card, slot }: { card: TableCard; slot: CardSlot 
     if (open && box.current) box.current.scrollTop = 0;
     setOpen(!open);
   };
-  const foot = (view.toggle || view.left) && (
+  const foot = (
     <>
       {view.toggle && <Button size="sm" variant="ghost" label={view.toggle} aria-expanded={open} onClick={toggle} />}
+      <CopyTable words={() => tableWords(card, sort)} />
       <LeftOut text={view.left} />
     </>
   );

@@ -5746,6 +5746,22 @@ button.row-title:disabled {
 }
 
 /*
+ * Wrap and Copy, at the head's end. The room for both is kept while Wrap is not there, so nothing in the head moves or
+ * breaks its line when a line of code first runs past the edge. The colour is for Wrap: pressed, it takes the one
+ * around it, and the head's would leave it dimmer than Copy.
+ */
+.code-tools {
+  --code-tools-gap: var(--spacing-0-5);
+
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: var(--code-tools-gap);
+  min-inline-size: calc(var(--size-element-sm) * 2 + var(--code-tools-gap));
+  color: var(--color-text-primary);
+}
+
+/*
  * A block of code or output on its own (a command's output, a patch in a prompt), on the code fill, which is a step
  * off the page and a card in both themes, in the type table's code size and leading (--quail-code-*).
  */
@@ -5765,6 +5781,22 @@ button.row-title:disabled {
   padding-block-end: var(--spacing-3);
   border-radius: 0;
   background: none;
+}
+
+/* As wide as its longest line, so the page hears when a line that streams in runs past the edge (useRunsOver). */
+.code-text {
+  display: block;
+  min-width: max-content;
+}
+
+/* Wrapped, a string with nowhere to break breaks too: nothing is left to scroll to. */
+.code-block[data-wrapped] .code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-block[data-wrapped] .code-text {
+  min-width: 0;
 }
 
 /*
@@ -5991,6 +6023,25 @@ button.row-title:disabled {
 .table-scroll {
   max-width: 100%;
   overflow-x: auto;
+}
+
+/* Copy table, under the table and outside its scroller, so it stays put as a wide table scrolls. */
+.copy-table {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.table-block > .copy-table {
+  margin-block-start: var(--spacing-1);
+}
+
+.copy-table:hover {
+  color: var(--color-text-primary);
+}
+
+/* The words of a control inside an answer, drawn here so that they are no text of the answer's (DrawnWords). */
+.drawn-words::before {
+  content: attr(data-words);
 }
 
 /*

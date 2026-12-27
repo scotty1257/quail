@@ -189,7 +189,10 @@ export function showToReader(el: Element): void {
   readerJumped(el);
 }
 
-/** Says that what `el` holds, or is in, was just scrolled for the reader (Find): the end is followed only from there. */
+/**
+ * Says that what `el` holds, or is in, was just scrolled for the reader (Find) or grew where they pressed (a code
+ * block's Wrap): the end is followed only from there.
+ */
 export function readerJumped(el: Element): void {
   el.dispatchEvent(new CustomEvent(READER_JUMP, { bubbles: true }));
 }

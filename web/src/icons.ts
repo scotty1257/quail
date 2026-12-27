@@ -61,6 +61,7 @@ import {
   Voice as VoiceGlyph,
   WarningTriangle as WarningTriangleGlyph,
   Wind as WindGlyph,
+  WrapText as WrapTextGlyph,
   XmarkCircle as XmarkCircleGlyph,
   Xmark as XmarkGlyph,
   ZoomIn as ZoomInGlyph,
@@ -154,6 +155,7 @@ export const User = iconoir(UserGlyph, 'user');
 export const Voice = iconoir(VoiceGlyph, 'voice');
 export const WarningTriangle = iconoir(WarningTriangleGlyph, 'warning-triangle');
 export const Wind = iconoir(WindGlyph, 'wind');
+export const WrapText = iconoir(WrapTextGlyph, 'wrap-text');
 export const Xmark = iconoir(XmarkGlyph, 'xmark');
 export const XmarkCircle = iconoir(XmarkCircleGlyph, 'xmark-circle');
 export const ZoomIn = iconoir(ZoomInGlyph, 'zoom-in');

@@ -22,9 +22,9 @@ import {
 import { isPlainNumberColumn, minutesAhead } from '../interaction/cardwords';
 import { isWeatherDate } from '../interaction/weather';
 import type { ToolResult } from '../tools/registry';
+import { latexToUnicode } from '../util/latex';
 import { displayText } from '../util/text';
 import { displayWidth, graphemes, truncateEnd, truncateStart } from './graphemes';
-import { latexToUnicode } from './latex';
 import { boxTable, COLUMN_MIN, columnWidths } from './markdown';
 import { wrappedLines } from './questionbox';
 import { dayName, fetchedAt, STALE_MS } from './weatherlines';

@@ -1,12 +1,14 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
+import { latexToUnicode } from '../../src/util/latex';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions, planText, showWholePlan } from '../../src/util/mdtext';
 import { answerText, plainBreaks, withoutReversal } from '../../src/util/text';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
+import { CopyTable } from './views/CopyTable';
 
 /** The client's marked, reading LaTeX math as the terminal does (src/util/mathsyntax.ts). */
 const LEXER = new Marked({ gfm: true }, MATH_SYNTAX);
@@ -39,6 +41,10 @@ interface Draw {
   inLink?: boolean;
   /** Drawing what a list, a quote or a table holds, which stands on the side that block does (blockDir). */
   inBlock?: boolean;
+  /** The block a streaming answer ends in: a table there is still coming in, so it has no copy to give yet. */
+  growing?: Token;
+  /** Drawing a table's cell: its words so far, for Copy table. */
+  cell?: string[];
 }
 
 /**
@@ -51,6 +57,8 @@ interface Draw {
  * is a `<span class="arrive">` that fades in from its age, and a code block that starts after a cut rises into place.
  * Splitting only wraps text in spans, so the text is the same with cuts or without, and the one parse stays one.
  * Math (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is typeset by KaTeX and appears whole; it is never split.
+ * An answer that streams passes `cuts` even when there are none (an empty list): that is what tells a table at its end,
+ * still coming in, from a whole one, which can be copied.
  *
  * `sources` (an answer's, from the search before it) turns its citations, `[1]` or `[1, 3]`, into links to them: in
  * prose only, never in code, math or another link's text. Each number is its own link and the brackets stay text, so
@@ -69,15 +77,23 @@ export function Markdown({
   sources?: readonly Source[];
   plan?: boolean;
 }): ReactNode {
-  const draw: Draw = { offset: 0, cuts, now: Date.now(), sources };
   const tokens = LEXER.lexer(plan ? planText(text) : answerText(plainBreaks(text)));
   if (plan) showWholePlan(tokens, LEXER);
   else keepUnusedDefinitions(tokens, LEXER);
+  const draw: Draw = { offset: 0, cuts, now: Date.now(), sources, growing: cuts && lastBlock(tokens) };
   return <div className="md">{blocks(tokens, draw)}</div>;
 }
 
 export function renderMarkdown(text: string): ReactNode {
   return <Markdown text={text} />;
+}
+
+/** The block a text ends in, inside the list or the quote it ends in. */
+function lastBlock(tokens: Token[]): Token | undefined {
+  const last = tokens.findLast((t) => t.type !== 'space');
+  const inside: Token[] | undefined =
+    last?.type === 'list' ? last.items.at(-1)?.tokens : last?.type === 'blockquote' ? last.tokens : undefined;
+  return (inside && lastBlock(inside)) ?? last;
 }
 
 /**
@@ -90,6 +106,7 @@ function leaf(written: string, d: Draw, key?: number): ReactNode {
   const text = d.inLink ? withoutReversal(words) : words;
   const start = d.offset;
   d.offset += text.length;
+  d.cell?.push(text);
   if (!d.cuts?.length) return text;
   const pieces = splitAtCuts(text, start, d.cuts, d.now);
   if (pieces.length === 1 && pieces[0].age === undefined) return text;
@@ -247,6 +264,7 @@ function code(t: Tokens.Code, key: number, d: Draw): ReactNode {
  */
 function math(t: MathToken, key: number, d: Draw): ReactNode {
   d.offset += mathLength(t.text, t.display);
+  d.cell?.push(latexToUnicode(t.text));
   return <MathView key={key} tex={t.text} display={t.display} block={t.type === 'mathBlock'} />;
 }
 
@@ -277,31 +295,53 @@ function list(t: Tokens.List, key: number, d: Draw): ReactNode {
 const columnAlign = (t: Tokens.Table, column: number) =>
   t.align[column] === 'right' || t.align[column] === 'center' ? t.align[column] : undefined;
 
+/** A table's cell as it is drawn, and its words added to `row`. */
+function tableCell(cell: Tokens.TableCell, d: Draw, row: string[]): ReactNode {
+  const words: string[] = [];
+  d.cell = words;
+  const drawn = inline(cell.tokens, d);
+  d.cell = undefined;
+  row.push(words.join(''));
+  return drawn;
+}
+
+/** A line break in a line, which parts the words on its two sides in a copied cell too. */
+function lineBreak(d: Draw, key?: number): ReactNode {
+  d.cell?.push('\n');
+  return <br key={key} />;
+}
+
+/** A table, scrolling across when it is wider than the answer, and Copy table under it once it is all there. */
 function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
+  const head: string[] = [];
+  const rows: string[][] = t.rows.map(() => []);
   return (
-    <div key={key} className="table-scroll" dir={blockDir(d)}>
-      <table>
-        <thead>
-          <tr>
-            {t.header.map((cell, i) => (
-              <th key={i} data-align={columnAlign(t, i)}>
-                {inline(cell.tokens, d)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {t.rows.map((row, r) => (
-            <tr key={r}>
-              {row.map((cell, c) => (
-                <td key={c} data-align={columnAlign(t, c)}>
-                  {inline(cell.tokens, d)}
-                </td>
+    <div key={key} className="table-block" dir={blockDir(d)}>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              {t.header.map((cell, i) => (
+                <th key={i} data-align={columnAlign(t, i)}>
+                  {tableCell(cell, d, head)}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {t.rows.map((row, r) => (
+              <tr key={r}>
+                {row.map((cell, c) => (
+                  <td key={c} data-align={columnAlign(t, c)}>
+                    {tableCell(cell, d, rows[r])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {t !== d.growing && <CopyTable words={() => ({ head, rows })} />}
     </div>
   );
 }
@@ -335,7 +375,7 @@ function span(t: Token, key: number, d: Draw): ReactNode {
         </code>
       );
     case 'br':
-      return <br key={key} />;
+      return lineBreak(d, key);
     case 'link': {
       const href = safeHref(decodeEntities(t.href));
       const outer = d.inLink;
@@ -353,7 +393,7 @@ function span(t: Token, key: number, d: Draw): ReactNode {
     case 'image':
       return <span key={key}>{leaf(decodeEntities(t.text || t.href), d)}</span>;
     case 'html':
-      return isLineBreak(t.text) ? <br key={key} /> : leaf(t.text, d, key);
+      return isLineBreak(t.text) ? lineBreak(d, key) : leaf(t.text, d, key);
     case 'checkbox':
       // A task-list marker: a box that shows the state and cannot be changed, since the answer is not a form.
       return (

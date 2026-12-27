@@ -287,9 +287,11 @@ export class FakeNode {
     const doc = this.ownerDocument;
     if (doc?.activeElement === this) doc.activeElement = doc.body;
   }
-  dispatchEvent(e: FakeEvent) {
-    dispatch(this, e);
-    return !e.defaultPrevented;
+  /** An event the page made itself (a CustomEvent) goes as a fake one: only a browser can give a real one a target. */
+  dispatchEvent(e: FakeEvent | Event) {
+    const event = e instanceof FakeEvent ? e : new FakeEvent(e.type, { bubbles: e.bubbles });
+    dispatch(this, event);
+    return !event.defaultPrevented;
   }
   /** How often something scrolled this element into view: the fake lays nothing out, so it only counts. */
   scrolledIntoView = 0;

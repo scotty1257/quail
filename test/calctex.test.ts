@@ -2,7 +2,7 @@ import katex from 'katex';
 import { describe, expect, it } from 'vitest';
 import { calcTex } from '../src/interaction/calctex';
 import { CALC_CONSTANTS, CALC_FUNCTIONS, evaluate } from '../src/tools/calc';
-import { latexToUnicode } from '../src/ui/latex';
+import { latexToUnicode } from '../src/util/latex';
 
 /** Throws when KaTeX would not typeset it. */
 const typeset = (tex: string) => katex.renderToString(tex, { throwOnError: true, strict: 'error' });

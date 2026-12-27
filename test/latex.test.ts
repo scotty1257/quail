@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latexToUnicode } from '../src/ui/latex';
+import { latexToUnicode } from '../src/util/latex';
 
 describe('latexToUnicode', () => {
   it('draws Greek letters', () => {

@@ -1,7 +1,7 @@
 import { type MarkedExtension, type Token, Tokenizer, type Tokens } from 'marked';
 
 /**
- * LaTeX math in model output, as marked tokens: the terminal draws them as Unicode (src/ui/latex.ts) and the web and
+ * LaTeX math in model output, as marked tokens: the terminal draws them as Unicode (src/util/latex.ts) and the web and
  * desktop client typesets them with KaTeX (web/src/math.tsx). One syntax for every surface, so an answer reads as the
  * same math everywhere. Dependency-free apart from marked, so the browser client can import it.
  */

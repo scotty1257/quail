@@ -1,10 +1,10 @@
 /**
- * LaTeX math as plain Unicode, for the terminal, which can't typeset. It covers what models write in answers (Greek,
- * operators and relations, scripts, fractions, roots, blackboard letters, text and font commands) closely enough to
- * read; anything it doesn't know comes out as its name without the backslash rather than failing. Where LaTeX shows by
- * position what belongs together (under a root, below a fraction bar), it adds parentheses: a formula may come out
- * longer than it was written, but it should not read as another one. The web and desktop client typesets the same
- * source with KaTeX instead (web/src/math.tsx).
+ * LaTeX math as plain Unicode, for the terminal, which can't typeset, and for a copied table's cells. It covers what
+ * models write in answers (Greek, operators and relations, scripts, fractions, roots, blackboard letters, text and font
+ * commands) closely enough to read; anything it doesn't know comes out as its name without the backslash rather than
+ * failing. Where LaTeX shows by position what belongs together (under a root, below a fraction bar), it adds
+ * parentheses: a formula may come out longer than it was written, but it should not read as another one. The web and
+ * desktop client typesets the same source with KaTeX instead (web/src/math.tsx).
  */
 
 const GREEK: Record<string, string> = {

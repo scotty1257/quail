@@ -1,7 +1,15 @@
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { memo, type ReactNode, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { readerJumped } from '../follow';
 import { type CodeToken, highlight, type TokenKind } from '../highlight';
+import { WrapText } from '../icons';
+import { useCopied } from '../usecopied';
+import { useRunsOver } from '../usemore';
+import { DrawnWords } from './DrawnWords';
 
 /** One coloured span of a code block: its kind and its character offsets into the text. */
 export interface TokenRange {
@@ -58,16 +66,19 @@ function colour(node: Node, text: string, lang: string | undefined): () => void 
 /** The copy button's accessible name: it says "Copied" while the tick shows, so a screen reader hears the result. */
 export const copyLabel = (copied: boolean): string => (copied ? 'Copied' : 'Copy code');
 
+/** The wrap button's name, pressed or not: `aria-pressed` says which. */
+const WRAP_LABEL = 'Wrap lines';
+
 /**
  * The text a code block draws, as the page's textContent reads it: the language over the code, then the code. The
- * copy button has no text of its own. Markdown counts it so that a streaming answer's cuts land where the page
- * measured them.
+ * buttons and their tooltips have no text of their own (DrawnWords). Markdown counts it so that a streaming answer's
+ * cuts land where the page measured them.
  */
 export const codeBlockText = (text: string, lang: string | undefined): string => `${lang || 'text'}${text}`;
 
 /**
- * How many lines a block of code draws. The code is never wrapped (it scrolls across instead), so each newline starts
- * a line, except one at the very end: the line after it would be empty, and the browser gives it no height.
+ * How many lines a block of code draws unless it is wrapped (a long one scrolls across): each newline starts a line,
+ * except one at the very end, since the line after it would be empty, and the browser gives it no height.
  */
 export function codeLines(text: string): number {
   if (text === '') return 0;
@@ -94,11 +105,14 @@ function LineNumbers({ text }: { text: string }): ReactNode {
 }
 
 /**
- * A fenced code block: its language, a copy button, and the code coloured through the Custom Highlight API with its
- * line numbers beside it. The button says "Copy code", then "Copied" with a tick for a moment after it has written
- * `text` to the clipboard. `rise` (a block that arrived in an answer streaming live) is read once, when it mounts, so
- * the block rises into place once and a block that was already there never does. Memoised: an answer that streams on
- * after its code is drawn again for every word, and the finished blocks in it stay as they are.
+ * A fenced code block: its language, its buttons, and the code coloured through the Custom Highlight API with its line
+ * numbers beside it. Copy says "Copy code", then "Copied" with a tick for a moment after it has written `text` to the
+ * clipboard. Wrap is there while a line runs past the edge, and while the lines are wrapped, to undo it; the numbers go
+ * meanwhile, since they would no longer stand beside their lines.
+ *
+ * `rise` (a block that arrived in an answer streaming live) is read once, when it mounts, so the block rises into place
+ * once and a block that was already there never does. Memoised: an answer that streams on after its code is drawn again
+ * for every word, and the finished blocks in it stay as they are.
  */
 export const CodeBlock = memo(function CodeBlock({
   text,
@@ -110,39 +124,57 @@ export const CodeBlock = memo(function CodeBlock({
   rise?: boolean;
 }): ReactNode {
   const ref = useRef<HTMLElement>(null);
-  const [copied, setCopied] = useState(false);
+  const box = useRef<HTMLPreElement>(null);
+  const [copied, onCopied] = useCopied();
+  const [wrapped, setWrapped] = useState(false);
+  const runsOver = useRunsOver(box, wrapped);
   const [rises] = useState(rise);
 
   useEffect(() => (ref.current ? colour(ref.current, text, lang) : undefined), [text, lang]);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
+
+  // Drawn at once, so that the page hears the block grew for its reader before it would move to keep its end in view,
+  // and the button pressed with it.
+  const wrap = (on: boolean) => {
+    flushSync(() => setWrapped(on));
+    if (box.current) readerJumped(box.current);
+  };
 
   const copy = () => {
-    navigator.clipboard?.writeText(text)?.then(
-      () => setCopied(true),
-      () => {},
-    );
+    navigator.clipboard?.writeText(text)?.then(onCopied, () => {});
   };
 
   return (
-    <div className={rises ? 'code-block rise-code' : 'code-block'} dir="ltr">
+    <div className={rises ? 'code-block rise-code' : 'code-block'} dir="ltr" data-wrapped={wrapped ? '' : undefined}>
       <div className="code-head">
         <span className="code-lang">{lang || 'text'}</span>
-        <IconButton
-          size="sm"
-          variant="ghost"
-          label={copyLabel(copied)}
-          icon={<Icon icon={copied ? 'check' : 'copy'} />}
-          onClick={copy}
-        />
+        <div className="code-tools">
+          {(wrapped || runsOver) && (
+            <Tooltip content={<DrawnWords words={WRAP_LABEL} />}>
+              <ToggleButton
+                size="sm"
+                isIconOnly
+                label={WRAP_LABEL}
+                icon={<Icon icon={WrapText} />}
+                isPressed={wrapped}
+                onPressedChange={wrap}
+              />
+            </Tooltip>
+          )}
+          <Tooltip content={<DrawnWords words={copyLabel(copied)} />}>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={copyLabel(copied)}
+              icon={<Icon icon={copied ? 'check' : 'copy'} />}
+              onClick={copy}
+            />
+          </Tooltip>
+        </div>
       </div>
       <div className="code-body">
-        <LineNumbers text={text} />
-        <pre className="code">
-          <code ref={ref} data-lang={lang || undefined}>
+        {!wrapped && <LineNumbers text={text} />}
+        <pre className="code" ref={box}>
+          <code className="code-text" ref={ref} data-lang={lang || undefined}>
             {text}
           </code>
         </pre>

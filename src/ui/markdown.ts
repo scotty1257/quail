@@ -6,6 +6,7 @@ import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import { citationPieces, findCitations, type Source } from '../interaction/citations';
 import { linksEnabled, quietWebLink } from '../links';
+import { latexToUnicode } from '../util/latex';
 import { isMathToken, MATH_SYNTAX } from '../util/mathsyntax';
 import {
   decodeEntities,
@@ -21,7 +22,6 @@ import {
 import { displaySafe, plainBreaks, withoutReversal } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
-import { latexToUnicode } from './latex';
 import { theme } from './theme';
 
 /** The terminal's own marked, with LaTeX math (src/util/mathsyntax.ts), so nothing else that lexes is changed. */
