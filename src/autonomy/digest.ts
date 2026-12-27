@@ -1,0 +1,54 @@
+import { createHash } from 'node:crypto';
+import { specOf } from './kinds';
+
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+/**
+ * JSON with its keys in order, so the same value always gives the same text: in any language, and after it was saved and
+ * read again. That drops a key whose value is undefined, so such a key is left out here too.
+ */
+export function canonical(v: Json): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.entries(v)
+      .filter(([, x]) => x !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`)
+      .join(',')}}`;
+  return JSON.stringify(v);
+}
+
+const sha = (v: Json): string => createHash('sha256').update(canonical(v)).digest('hex');
+
+/** What an effect does and what the owner was shown of it. */
+export interface Shown {
+  readonly tool: string;
+  readonly args: Json;
+  readonly kind: string;
+  readonly scope: string;
+  readonly recipients: readonly string[];
+  readonly shown: Json;
+}
+
+/** What a yes is a yes to. Any change needs a new one. */
+export const digestOf = (e: Shown): string => sha([e.tool, e.args, e.kind, e.scope, [...e.recipients].sort(), e.shown]);
+
+/**
+ * The effect's name, the same when the run that proposed it starts again after a crash and words it differently.
+ * - What others will see: its cause and place. One cause reaches one place once.
+ * - What adds a new thing (KindSpec.makes): its cause and `nth`, how many of the kind this try has proposed before it.
+ *   The second try's first reminder is the first try's first reminder.
+ * - The rest (tick off, move, write a file) comes to the same when it is done twice, so its content names it.
+ */
+export function keyOf(
+  cause: string,
+  e: Pick<Shown, 'kind' | 'scope' | 'recipients'>,
+  digest: string,
+  nth: number,
+): string {
+  if (e.recipients.length) return sha([cause, e.kind, e.scope]);
+  return sha(specOf(e.kind)?.makes ? [cause, e.kind, nth] : [cause, e.kind, e.scope, digest]);
+}
+
+/** The name of a row the owner asked for in place of another: their own version of it, or one more try. */
+export const keyAfter = (key: string, why: 'edit' | 'again', digest: string): string => sha([key, why, digest]);
