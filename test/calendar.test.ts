@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { agendaOf, type CalendarEvent, eventLine, movedLine, repeatDates } from '../src/calendar';
 
-beforeEach(() => vi.stubEnv('TZ', 'America/New_York'));
+const inNewYork = () => vi.stubEnv('TZ', 'America/New_York');
+// Also at once: the tables of it.each make their dates while the file loads, before any beforeEach.
+inNewYork();
+beforeEach(inNewYork);
 
 /** "2026-12-31 09:00" or "2026-12-31" in local time. */
 function at(text: string): Date {

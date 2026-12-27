@@ -85,6 +85,8 @@ const printed = (events: Saved[]) =>
 
 const calendarHas = (...events: Saved[]) => vi.stubEnv('FAKE_CALENDAR', printed(events));
 
+// Also here, not only before each test: the dates below are made while the file loads.
+vi.stubEnv('TZ', 'America/New_York');
 const standup: Saved = {
   title: 'Standup',
   place: 'Room 4\nBoston',
