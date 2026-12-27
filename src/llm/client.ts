@@ -61,6 +61,8 @@ export type StreamEvent =
    * onceThereIsRoom). `notice` is what to tell the owner of that, once.
    */
   | { type: 'waiting'; forRoom?: true; notice?: string }
+  /** How far a llama-server has read the prompt (see BackendEvent): nothing of the reply. */
+  | { type: 'reading'; processed: number; total: number }
   | { type: 'done'; message: Message; stats: Stats };
 
 export interface ChatOptions {
@@ -188,7 +190,7 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
       templateKwargs: o.templateKwargs,
       signal: o.signal,
     })) {
-      if (ev.type === 'waiting') {
+      if (ev.type === 'waiting' || ev.type === 'reading') {
         yield ev;
         continue;
       }

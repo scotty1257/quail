@@ -892,7 +892,15 @@ export function App({
         ) : null}
       </Inset>
       <Inset hidden={promptHidden}>
-        <TurnStatus busy={busy} waiting={!!approval} plan={plan} planRows={above.plan} frame={frame} status={status} />
+        <TurnStatus
+          busy={busy}
+          waiting={!!approval}
+          plan={plan}
+          planRows={above.plan}
+          frame={frame}
+          width={boxWidth}
+          status={status}
+        />
         <QueuedRows
           {...queued}
           waitsFor={busy ? undefined : queued.waitsFor}

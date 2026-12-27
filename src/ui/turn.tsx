@@ -8,6 +8,7 @@ import { shellRunMessages } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { codeSpans } from '../interaction/codespans';
 import type { FollowupSteering } from '../interaction/followups';
+import { READING_LABEL, type Reading } from '../interaction/reading';
 import { INTERRUPTED } from '../interaction/strip';
 import { pinForTurn, turnOf } from '../interaction/turnpins';
 import { addRequest, addSpending, EMPTY_TURN_STATS } from '../interaction/turnstats';
@@ -25,7 +26,8 @@ import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
 import { truncateEnd } from './graphemes';
 import { useKeyState } from './keyinput';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
-import { theme, VERBS, verbAt } from './theme';
+import { readingLine } from './readingline';
+import { screenReader, theme, VERBS, verbAt } from './theme';
 import type { Transcript } from './transcript';
 import { rowsNear } from './viewport';
 
@@ -201,6 +203,8 @@ export function useTurn({
   const [lastStats, setLastStats] = useState<{ tps: number; wall?: number } | null>(null);
   const [verbSeed, setVerbSeed] = useState(0);
   const [verbNote, setVerbNote] = useState<string | undefined>(undefined);
+  /** How far the model has read a long prompt, until it writes its first word. */
+  const [reading, setReading] = useState<Reading | undefined>(undefined);
   const [turnStart, setTurnStart] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   /** When the work began that the next turn carries on, if the last one ended for its message. */
@@ -337,6 +341,7 @@ export function useTurn({
         steers: opts.steers,
         steering: { waits: steering.waits, take: () => (cutShort = steering.take(s.pins)) },
       })) {
+        setReading(ev.type === 'reading' ? ev : undefined);
         switch (ev.type) {
           case 'request':
             isAsked = true;
@@ -455,6 +460,7 @@ export function useTurn({
       setLiveThinking('');
       setLiveSources(undefined);
       setRunningTool(null);
+      setReading(undefined);
       setApproval(null);
       setBusy(false);
       abortRef.current = null;
@@ -543,7 +549,7 @@ export function useTurn({
     runTurn,
     runBang,
     live: { liveText, liveLinks, liveThinking, runningTool, liveSources },
-    status: { phase, verbSeed, verbNote, turnStart, turnOut },
+    status: { phase, verbSeed, verbNote, reading, turnStart, turnOut },
   };
 }
 
@@ -685,6 +691,8 @@ export interface TurnStatusState {
   verbSeed: number;
   /** A fixed word that stands in for the bird words for the rest of the turn (the big model being called in). */
   verbNote?: string;
+  /** How far the model has read a long prompt: the line says that in place of the bird word. */
+  reading?: Reading;
   turnStart: number;
   turnOut: { tokens: number; tools: number };
 }
@@ -701,6 +709,7 @@ export function TurnStatus({
   plan,
   planRows,
   frame,
+  width,
   status,
 }: {
   busy: boolean;
@@ -709,16 +718,25 @@ export function TurnStatus({
   /** How many of its steps show: none leaves the plan out (see abovePrompt). */
   planRows: number;
   frame: number;
+  /** The columns the line has. */
+  width: number;
   status: TurnStatusState;
 }) {
   const elapsed = busy ? Math.floor((Date.now() - status.turnStart) / 1000) : 0;
+  const detail = busyDetail(elapsed, status.turnOut, status.phase);
+  const key = stopKey(status.phase);
+  const progress =
+    status.reading &&
+    readingLine(status.reading, { full: detail, timed: `${clock(elapsed)} · ${key}`, key }, width, screenReader());
+  const verb = status.verbNote ?? verbAt(status.verbSeed, Date.now() - status.turnStart);
   return (
     <>
       {busy && !waiting ? (
         <BusyLine
           frame={frame}
-          label={spinnerLabel(status.phase, status.verbNote ?? verbAt(status.verbSeed, Date.now() - status.turnStart))}
-          detail={busyDetail(elapsed, status.turnOut, status.phase)}
+          label={progress ? READING_LABEL : spinnerLabel(status.phase, verb)}
+          detail={progress?.detail ?? detail}
+          progress={progress}
         />
       ) : null}
 

@@ -447,7 +447,7 @@ function ConversationView({
     ) : line.text !== undefined ? (
       <DraftLine text={line.text} />
     ) : (
-      <BusyLine seed={line.seed} />
+      <BusyLine seed={line.seed} reading={line.reading} />
     ));
   // Where the busy line was, the egg hatches, and its line fades out a few seconds later. In the transcript both are
   // the newest turn's last row; before the first block, they follow the welcome.
@@ -690,6 +690,7 @@ function ConversationView({
                 mode={state.status.mode}
                 live={state.status.busy}
                 draft={state.draft}
+                reading={state.reading}
                 editing={revisions.editing}
                 covered={question !== undefined || comparing !== undefined}
                 actionsFor={actionsFor}

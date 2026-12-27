@@ -5,6 +5,7 @@ import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay } from '../../src/interaction/map';
 import type { ModelChoice } from '../../src/interaction/models';
+import { READING_LABEL, type Reading } from '../../src/interaction/reading';
 import type { TurnStats, TurnStatsState } from '../../src/interaction/turnstats';
 import type { WeatherDisplay } from '../../src/interaction/weather';
 import { countOf } from '../../src/util/count';
@@ -259,8 +260,11 @@ export interface ActivityRow {
   /** The first step's id: the line arrives live with it. */
   firstStep: string;
   phase: 'running' | 'waiting' | 'done';
-  /** `whole`: the text names what runs (namesWhole), so it is drawn in the order that is written. */
-  title: { text: string; failed?: string; unrun?: string; whole?: boolean };
+  /**
+   * `whole`: the text names what runs (namesWhole), so it is drawn in the order that is written. `reading`: how far the
+   * model has read, for the bar after the words.
+   */
+  title: { text: string; failed?: string; unrun?: string; whole?: boolean; reading?: Reading };
   thought?: string;
   steps: TranscriptRow[];
   /** The files the turn changed, in a mode with a Changes pane: chips under the line, as under a run's steps. */
@@ -374,6 +378,8 @@ export interface RowsInput {
   live: boolean;
   /** The tool call the model is writing now: the running line names it. */
   draft?: Draft;
+  /** How far the model has read a long prompt: the running line says so, with a bar. */
+  reading?: Reading;
   /** How each turn performed: a finished turn's answer gets its stats. Left out, no turn has them. */
   stats?: TurnStatsState['turns'];
   /** The model each finished turn used, which leads its stats. */
@@ -891,10 +897,7 @@ function activityRow(activity: Activity, ctx: Context): ActivityRow {
   const phase = activityPhase(activity, ctx.live);
   const title =
     phase === 'running'
-      ? {
-          text: currentStep(activity.steps, ctx.input.draft),
-          ...(namesWhole(activity.steps, ctx.input.draft) ? { whole: true } : {}),
-        }
+      ? runningTitle(activity.steps, ctx.input)
       : phase === 'waiting'
         ? { text: 'Waiting for your answer' }
         : activitySummary(activity.steps);
@@ -908,6 +911,12 @@ function activityRow(activity: Activity, ctx: Context): ActivityRow {
     title,
     ...(only?.kind === 'thinking' ? { thought: only.text, steps: [] } : { steps: rowsOf(activity.steps, ctx, false) }),
   };
+}
+
+/** What a running line says: how far the model has read while that takes long, or the step at work. */
+function runningTitle(steps: Step[], { draft, reading }: RowsInput): ActivityRow['title'] {
+  if (reading) return { text: READING_LABEL, reading };
+  return { text: currentStep(steps, draft), ...(namesWhole(steps, draft) ? { whole: true } : {}) };
 }
 
 /**

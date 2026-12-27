@@ -195,6 +195,16 @@ export class FakeOpenAI {
           res.write(': OPENROUTER PROCESSING\n\n');
           await new Promise((ok) => setTimeout(ok, r.keepAlive?.everyMs));
         }
+        if (r.reading) {
+          for (const report of body.return_progress ? r.reading.reports : []) {
+            if (res.destroyed) return;
+            const nothing = { finish_reason: null, index: 0, delta: { role: 'assistant', content: null } };
+            send({ choices: [nothing], prompt_progress: report });
+            await new Promise((ok) => setTimeout(ok, r.reading?.everyMs ?? 0));
+          }
+          if (r.reading.ends === 'hang') return;
+          if (r.reading.ends === 'drop') return req.socket.destroy();
+        }
         if (r.whole === 'json') return res.end(JSON.stringify(FakeOpenAI.wholeReply(r), null, 2));
         if (r.whole === 'event') {
           send(FakeOpenAI.wholeReply(r));

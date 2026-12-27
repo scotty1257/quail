@@ -48,6 +48,7 @@ Classifications:
 | event:mode | event | mode |  |
 | event:notice | event | notice |  |
 | event:plan | event | plan |  |
+| event:reading | event | reading |  |
 | event:request | event | request |  |
 | event:spent | event | spent |  |
 | event:text | event | text |  |
@@ -368,6 +369,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | event:mode | event | Auto and plan in the status line |
 | event:notice | event | The transcript |
 | event:plan | event | The transcript |
+| event:reading | event | The transcript |
 | event:request | event | Context use in the status line |
 | event:spent | event | The transcript |
 | event:text | event | The transcript |

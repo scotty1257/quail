@@ -735,9 +735,25 @@ whose message is still being written is taken, and goes in once that is done.
 
 ## Protocol 1.30
 
-1.30 adds one optional field and changes no earlier shape. `turn.started` says `untyped: true` when the owner typed no
+1.30 changes no earlier shape. It adds one optional field and one event.
+
+`turn.started` says `untyped: true` when the owner typed no
 words of its message, live and when a saved conversation is replayed: a prompt that quail wrote (a briefing, on the
 page, from `quail today` or from a schedule), text piped in with nothing typed, or pictures alone. A client that gives
 the owner their own messages back leaves such a message out. A command has none, as its line was typed. A replayed
 message has none either when it was saved before quail kept whose words it held, unless a label shows in place of its
 text.
+
+`reading`, `{ type: "reading", processed, total }`, says that the model
+is still reading the prompt of the request that is out and has written nothing yet. Both numbers are tokens and count
+what came from the server's cache; `processed` never passes `total`, and `total` is at least 1.
+
+- Only a llama-server says so. The engine sends the event once a read has taken two seconds, and then at most five times
+  a second as the server reports, so a client shows every one it gets and needs no timer. Within one request `processed`
+  only grows; the next request starts afresh.
+- It is over with the next event of the turn, or the turn's end. A client shows it in place of its waiting line
+  ("Reading the conversation", a bar, "11.3k of 18.4k tokens") and announces it to a screen reader once.
+- It is live only: never saved, and in no replay of an old turn. A client that attaches while the model reads gets the
+  newest one, after the `status.changed` that names the running turn when its conversation is rebuilt; the `request`
+  before it is not in such a replay, so a `reading` also says that a request is out.
+- What a subagent or a background job reads is not told.

@@ -104,7 +104,9 @@ describe('in the app', () => {
   it('a step of the plan', () => {
     const plan = [{ text: `${HOSTILE} \`${HOSTILE}\``, status: 'pending' as const }];
     const status = { phase: 'waiting', verbSeed: 0, turnStart: Date.now(), turnOut: { tokens: 0, tools: 0 } } as const;
-    const shown = drawn(createElement(TurnStatus, { busy: true, waiting: false, frame: 0, status, plan, planRows: 1 }));
+    const shown = drawn(
+      createElement(TurnStatus, { busy: true, waiting: false, frame: 0, width: 80, status, plan, planRows: 1 }),
+    );
     expect(acts(shown)).toEqual([]);
     expect(words(shown)).toContain('○ one two three');
   });

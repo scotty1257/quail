@@ -19,6 +19,7 @@ import type { MergedCard } from '../../../src/interaction/card';
 import type { Source } from '../../../src/interaction/citations';
 import { codeSpans } from '../../../src/interaction/codespans';
 import type { FinanceDisplay } from '../../../src/interaction/finance';
+import type { Reading } from '../../../src/interaction/reading';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import { withoutReversal } from '../../../src/util/text';
 import type { Draft, TurnFinance, TurnImage, TurnMap, TurnWeather } from '../activity';
@@ -75,6 +76,7 @@ import { LiveDots } from './LiveDots';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 import { QuoteView } from './QuoteView';
+import { ReadingBar } from './ReadingBar';
 import { SavedImages, SentImages } from './SentImages';
 import { ToolImages } from './ToolImages';
 import { WeatherView } from './WeatherView';
@@ -143,6 +145,7 @@ export function Transcript({
   mode = 'work',
   live = false,
   draft,
+  reading,
   covered = false,
   marked: startsMarked,
   sentImages,
@@ -184,6 +187,8 @@ export function Transcript({
   live?: boolean;
   /** The tool call the model is writing now: the running line names it. */
   draft?: Draft;
+  /** How far the model has read a long prompt: the running line says so, with a bar. */
+  reading?: Reading;
   /** The message that starts out marked; a click sets it from then on (the tests pass one). */
   marked?: string;
   /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
@@ -220,6 +225,7 @@ export function Transcript({
     mode,
     live,
     draft,
+    reading,
     stats: stats?.turns,
     turnModels,
     models: rememberedModels()?.models,
@@ -827,6 +833,7 @@ function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }):
                 >
                   {row.title.whole ? <InOrder text={row.title.text} /> : row.title.text}
                 </span>
+                {row.title.reading && <ReadingBar reading={row.title.reading} inButton />}
               </>
             ) : (
               <ActivityTitle title={row.title} />
@@ -845,6 +852,7 @@ function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }):
                 <span className="activity-text">
                   {row.title.whole ? <InOrder text={row.title.text} /> : row.title.text}
                 </span>
+                {row.title.reading && <ReadingBar reading={row.title.reading} />}
               </li>
             )}
           </ol>

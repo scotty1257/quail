@@ -1289,6 +1289,20 @@
     }
   },
   {
+    "id": "event:reading",
+    "kind": "event",
+    "label": "reading",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
+  },
+  {
     "id": "event:request",
     "kind": "event",
     "label": "request",

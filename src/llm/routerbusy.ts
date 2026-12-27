@@ -42,7 +42,7 @@ export async function* onceThereIsRoom(
     let hasBegun = false;
     try {
       for await (const ev of stream()) {
-        hasBegun ||= ev.type !== 'waiting';
+        hasBegun ||= ev.type !== 'waiting' && ev.type !== 'reading';
         yield ev;
       }
       return;

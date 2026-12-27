@@ -150,6 +150,11 @@ export type BackendEvent =
    * model is busy. The turn watchdog waits longer for it than for silence, but not forever.
    */
   | { type: 'waiting' }
+  /**
+   * How far the server has read the prompt, in tokens, with what came from its cache. It comes before anything of the
+   * reply and is none of it: a request that has only this has not been answered.
+   */
+  | { type: 'reading'; processed: number; total: number }
   | {
       type: 'done';
       content: string;

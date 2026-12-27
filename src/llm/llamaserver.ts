@@ -93,6 +93,9 @@ export class LlamaServerBackend extends OpenAIBackend {
   protected override body(req: ChatRequest): Record<string, unknown> {
     const body = super.body(req);
     body.cache_prompt = true; // the final chunk then carries timings: cache_n, prompt_n, draft counters
+    // Chunks before the first token then say how far the prompt is read. It is no part of the prompt: /apply-template
+    // is never sent it, and the cache is reused as without it.
+    body.return_progress = true;
     const k = this.kwargs(req);
     if (k) body.chat_template_kwargs = k;
     // A top-level field, not a template kwarg: the server counts reasoning tokens and closes the block at the budget.

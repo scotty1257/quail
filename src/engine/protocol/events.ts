@@ -563,6 +563,8 @@ const agentEventSchemas = {
   }),
   /** 1.19: the model is writing a call of this tool; `label` (its file) comes in a second event once it is known. */
   tool_draft: z.strictObject({ type: z.literal('tool_draft'), name: z.string(), label: z.string().optional() }),
+  /** 1.30: the model has read `processed` of the prompt's `total` tokens and written nothing yet. Live only. */
+  reading: z.strictObject({ type: z.literal('reading'), processed: count, total: positive }),
   compacting: z.strictObject({ type: z.literal('compacting') }),
   /**
    * `before` is how full the usable context was when the summary started, as a share of `Session.contextBudget`, so
@@ -616,6 +618,7 @@ export const agentEventSchema = z.discriminatedUnion('type', [
   agentEventSchemas.tool_start,
   agentEventSchemas.tool_end,
   agentEventSchemas.tool_draft,
+  agentEventSchemas.reading,
   agentEventSchemas.compacting,
   agentEventSchemas.compacted,
   agentEventSchemas.escalated,

@@ -8,6 +8,7 @@ import {
   type TranscriptState,
 } from '../../src/interaction/blocks';
 import { cardPlacement } from '../../src/interaction/card';
+import type { Reading } from '../../src/interaction/reading';
 import { reduce } from '../../src/interaction/reduce';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
 import type { MockupSummary } from '../../src/mockup/limits';
@@ -114,6 +115,11 @@ export interface ConversationState {
    * is doing. Gone once the reply or anything after it arrives.
    */
   draft?: Draft;
+  /**
+   * How far the model has read the request that is out, once that takes long enough to say (the engine decides). Gone
+   * with the first token, or whatever comes in its place.
+   */
+  reading?: Reading;
   /** The id of the turn that runs now, for a Stop to name (stop.ts); undefined when none does, or only a command. */
   running?: string;
   /** Names what holds the conversation while no turn runs: a command, or a message got ready to be sent again. */
@@ -206,6 +212,7 @@ function phased(s: ConversationState, sessionId: string, turn: WatchedTurn | und
     caughtUp: s.caughtUp,
     blocks: shownBlocks(s),
     draft: s.draft,
+    reading: s.reading,
     ended: s.ended,
     turn,
   });
@@ -298,6 +305,7 @@ function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
     stats: foldTurnStats(s.stats, f),
     awaiting: awaitingAfter(s, f),
     draft: draftAfter(s, f),
+    reading: readingAfter(s, f),
     running: runningAfter(s, f),
     preparing: preparingAfter(s, f),
     holding: holdingAfter(s, f),
@@ -356,11 +364,12 @@ const ENDS_A_TURN = new Set(['turn.ended', 'transcript.reset']);
 
 /**
  * Whether the page is waiting for a model request's first token after this frame. A `request` starts the wait and
- * what the model sends back ends it, as does the end of the turn. Anything else (the queue changed, the status line,
- * a mode switch) says nothing about the request, so the wait goes on through it.
+ * what the model sends back ends it, as does the end of the turn. A `reading` says that one is out: a page sent a
+ * rebuilt conversation in the middle of a turn gets no `request` for it (host.ts replayForReset). Anything else (the
+ * queue changed, the status line, a mode switch) says nothing about the request, so the wait goes on through it.
  */
 function awaitingAfter(s: ConversationState, f: EventFrame): boolean {
-  if (f.event?.type === 'request') return true;
+  if (f.event?.type === 'request' || f.event?.type === 'reading') return true;
   if (f.event && ANSWERS_A_REQUEST.has(f.event.type)) return false;
   if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return false;
   return s.awaiting;
@@ -375,6 +384,12 @@ function draftAfter(s: ConversationState, f: EventFrame): Draft | undefined {
   if (f.event && (f.event.type === 'request' || ANSWERS_A_REQUEST.has(f.event.type))) return undefined;
   if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return undefined;
   return s.draft;
+}
+
+/** How far the model has read after this frame: until its first token, the next request or the end of the turn. */
+function readingAfter(s: ConversationState, f: EventFrame): Reading | undefined {
+  if (f.event?.type === 'reading') return { processed: f.event.processed, total: f.event.total };
+  return f.event?.type === 'request' || !awaitingAfter(s, f) ? undefined : s.reading;
 }
 
 /**

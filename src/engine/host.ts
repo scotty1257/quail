@@ -192,6 +192,8 @@ interface RunningTurn {
   carriesOn?: { turnId: string; until: number };
   /** The call that is running now, so a replay can show it as running. */
   call?: CallStart;
+  /** How far the model has read the request that is out, for the same reason: only the next batch would say it again. */
+  reading?: Extract<AgentEvent, { type: 'reading' }>;
 }
 
 /** A command as its client sent it, and the request it came with. */
@@ -1753,6 +1755,7 @@ export class SessionHost {
     // both maps.
     const waiting = [
       ...(live.turn?.call ? [{ turnId: live.turn.turnId, body: { event: live.turn.call } }] : []),
+      ...(live.turn?.reading ? [{ turnId: live.turn.turnId, body: { event: live.turn.reading } }] : []),
       ...[...live.approvals.values()].map((a) => ({ turnId: a.turnId, body: { controller: a.requested } })),
       ...[...live.prompts.values()].map((p) => ({ body: { controller: p.requested } })),
     ];
@@ -1972,6 +1975,7 @@ export class SessionHost {
         });
         for await (const event of events) {
           turn.call = runningAfter(event, turn.call);
+          turn.reading = event.type === 'reading' ? event : undefined;
           this.emitEvent(live, turnId, projectEvent(event));
           if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
         }

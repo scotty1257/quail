@@ -55,6 +55,7 @@ export const EVENT_TYPES = [
   'tool_start',
   'tool_end',
   'tool_draft',
+  'reading',
   'compacting',
   'compacted',
   'escalated',

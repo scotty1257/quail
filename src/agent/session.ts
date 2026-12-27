@@ -151,6 +151,7 @@ import {
   tryItMessage,
 } from './finishnudges';
 import { applySetting, takeSettings } from './livesettings';
+import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
@@ -2596,7 +2597,7 @@ export class Session {
     let heard = false;
     const sent = !opts.signal.aborted;
     try {
-      for await (const ev of chatStream(this.config.host, {
+      const stream = chatStream(this.config.host, {
         model: this.model,
         messages: req.messages,
         tools: req.tools,
@@ -2614,7 +2615,13 @@ export class Session {
         refuseTooLong: true,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
-      })) {
+      });
+      for await (const ev of shownReading(stream)) {
+        // Before the rest, since it is nothing of the reply: the watchdog goes on counting to the first token.
+        if (ev.type === 'reading') {
+          yield ev;
+          continue;
+        }
         // The server answered: from here on, one that can't be reached is a lost connection (restartNotice).
         if (!heard) {
           heard = true;

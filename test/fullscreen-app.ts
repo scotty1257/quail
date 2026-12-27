@@ -3,6 +3,7 @@ import { render } from 'ink';
 import { createElement } from 'react';
 import { type Config, DEFAULTS } from '../src/config';
 import type { FollowupQueue } from '../src/interaction/followups';
+import { setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import type { FakeOllama } from './fake-ollama';
@@ -33,9 +34,12 @@ export async function fullscreenApp(
     /** Settings of the display; without them quail neither rings nor notifies. */
     ui?: Partial<Config['ui']>;
     hooks?: Config['hooks'];
+    /** The address of a llama-server that has the model, in place of `fake`. */
+    llama?: string;
   },
 ) {
   const { columns, rows, mode = 'chat', followups } = o;
+  const model = o.llama ? 'llama/small' : 'small';
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
   const stdout = Object.assign(new PassThrough(), { isTTY: true, columns, rows }) as unknown as NodeJS.WriteStream;
@@ -52,16 +56,21 @@ export async function fullscreenApp(
     host: fake.host,
     // /model also lists what llama-server has: a port nothing listens on, never the owner's own server.
     local: { ...DEFAULTS.local, start: false },
-    providers: { ...DEFAULTS.providers, local: { kind: 'llama-server', baseUrl: 'http://127.0.0.1:9/v1' } },
+    providers: {
+      ...DEFAULTS.providers,
+      local: { kind: 'llama-server', baseUrl: 'http://127.0.0.1:9/v1' },
+      ...(o.llama ? { llama: { kind: 'llama-server', baseUrl: `${o.llama}/v1` } } : {}),
+    },
     grounding: 'off',
     memory: { ...DEFAULTS.memory, capture: 'off' },
     checkpoints: false,
-    models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
+    models: { ...DEFAULTS.models, chat: model, code: model, fast: model, heavy: model },
     ui: { ...DEFAULTS.ui, notify: false, ...o.ui },
     hooks: o.hooks ?? [],
   };
   const cwd = tempDir('small-terminal-cwd');
-  const session = createSession({ config, mode, cwd, model: 'small' });
+  if (o.llama) setProviders(config.providers);
+  const session = createSession({ config, mode, cwd, model });
   const ink = render(createElement(App, { session, version: 'test', fullscreen: true, followups }), {
     stdin,
     stdout,

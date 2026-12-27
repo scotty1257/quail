@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import type { Reading } from '../../src/interaction/reading';
 import { activityPhase, type Draft, draftWords, foldActivity, foldsActivity } from './activity';
 import type { EventFrame } from './connection';
 
@@ -35,12 +36,14 @@ export interface WatchedTurn {
  * The busy line under the transcript (the egg and the turn's bird word). `seed` is where its words start along VERBS
  * (see verbAt in src/art/motion.ts). `held` says it shows only if the turn outlasts BUSY_HOLD_MS: the answer is
  * complete and the turn has not ended, which it usually does at once. `text` is there while the model writes a tool
- * call ("Writing test/due.test.js…"): the line says it, after live thinking's dots, in place of a bird word.
+ * call ("Writing test/due.test.js…"): the line says it, after live thinking's dots, in place of a bird word. `reading`
+ * is there while the model reads a long prompt: the line says so, with a bar.
  */
 export interface BusyLine {
   seed: number;
   held: boolean;
   text?: string;
+  reading?: Reading;
 }
 
 /** A finished turn the egg hatches for, and how long it ran. */
@@ -80,6 +83,8 @@ export interface PhaseInput {
   blocks: Block[];
   /** The tool call the model is writing now (the store's `draft`). */
   draft?: Draft;
+  /** How far the model has read the request that is out (the store's `reading`). */
+  reading?: Reading;
   /** How the last turn ended, from its turn.ended; undefined once the next starts. */
   ended?: { turnId: string; outcome: string };
   turn?: WatchedTurn;
@@ -167,7 +172,7 @@ function busyLineOf(i: PhaseInput): BusyLine | undefined {
   if (foldsActivity(i.mode) && hasRunningActivity(i.blocks)) return undefined;
   const seed = busySeed(i.sessionId, i.blocks.filter((b) => b.kind === 'user').length);
   if (i.draft) return { seed, held: false, text: draftWords(i.draft) };
-  if (i.awaiting) return { seed, held: false };
+  if (i.awaiting) return { seed, held: false, ...(i.reading ? { reading: i.reading } : {}) };
   const last = lastSaid(i.blocks);
   if (last?.kind !== 'assistant' || last.text.trim() === '') return { seed, held: false };
   if (last.streaming) return undefined;

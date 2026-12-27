@@ -63,6 +63,12 @@ export type AgentEvent =
    * the call's name is known and again when its label is, never per token, and never kept in the transcript.
    */
   | { type: 'tool_draft'; name: string; label?: string }
+  /**
+   * The model is still reading the prompt, `processed` of its `total` tokens, both with what came from its cache. Only
+   * a llama-server says so, and only a read that has taken two seconds is told (shownReading). It is over with the next
+   * event of the turn, and never kept in the transcript.
+   */
+  | { type: 'reading'; processed: number; total: number }
   | { type: 'compacting' }
   /**
    * `before` is how full the next request would have been when the summary started: a share of the usable context

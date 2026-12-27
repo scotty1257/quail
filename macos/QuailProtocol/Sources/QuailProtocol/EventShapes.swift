@@ -77,6 +77,8 @@ let agentEventFields: [String: [Field]] = [
     ],
     // 1.19: the model is writing a call of this tool; `label` comes in a second event once its file is known.
     "tool_draft": [req("type", .literal("tool_draft")), req("name", .string), opt("label", .string)],
+    // 1.30: the model has read `processed` of the prompt's `total` tokens and written nothing yet.
+    "reading": [req("type", .literal("reading")), req("processed", .count), req("total", .positive)],
     "compacting": [req("type", .literal("compacting"))],
     // `before` is how full the usable context was, as a share (0.867 is 87%; above 1 when it overflowed).
     "compacted": [req("type", .literal("compacted")), req("before", .share)],

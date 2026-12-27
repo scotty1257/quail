@@ -5089,6 +5089,43 @@ button.row-title:disabled {
 }
 
 /*
+ * How far the model has read a long prompt, after the words of the busy line or of the folded steps' line: the bar and
+ * its count stay together, and on a phone go under the words. The count's figures keep their width as they change.
+ */
+.reading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-activity-size);
+  font-weight: var(--font-weight-normal);
+}
+
+.reading-bar {
+  inline-size: calc(var(--spacing-12) * 2);
+}
+
+/* The words' colour, as Astryx's neutral fill is a grey of its own in the dark. */
+.reading-bar .astryx-progress-bar-fill {
+  background-color: currentColor;
+}
+
+.reading-count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.turn-tail:has(> .reading),
+.activity-title:has(> .reading),
+.activity-live:has(> .reading) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--spacing-2);
+}
+
+/*
  * In a turn the egg stands on the timeline's column: centred on the marks' slot, with an equal part of the slot spare
  * on each side, so its word starts at the grid's gap after the slot, where the steps' words do. It was 6px right of
  * the rings and its word 12px right of the steps'.

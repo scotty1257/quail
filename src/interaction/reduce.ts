@@ -234,6 +234,9 @@ function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; e
     // The model has stopped thinking and is writing a call: the store keeps which one, and the thought is over.
     case 'tool_draft':
       return withBlocks(state, closeStreamingThinking(state.blocks));
+    // Shown while it is true and never part of the transcript: the store and the terminal keep the newest.
+    case 'reading':
+      return state;
     case 'tool_progress':
       return setToolProgress(state, event.id, event.text);
     case 'tool_end':

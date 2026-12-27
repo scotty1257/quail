@@ -5,17 +5,23 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
+import { FakeOpenAI } from './fake-openai';
 
 const fake = new FakeOllama();
+const llama = new FakeOpenAI('llama');
 let hub: SessionHub;
 let root = '';
 let n = 0;
 beforeAll(async () => {
-  await fake.start();
+  await Promise.all([fake.start(), llama.start()]);
 });
-afterAll(() => fake.close());
+afterAll(() => {
+  llama.close();
+  return fake.close();
+});
 function testConfig(): Config {
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
   return {
@@ -33,13 +39,18 @@ beforeEach(() => {
   vi.stubEnv('QUAIL_DB', join(data, 't.db'));
   store.closeDb();
   fake.reset();
+  llama.reset();
   root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-hunt-root-')));
   hub = new SessionHub({ config: testConfig(), roots: [root] });
 });
-afterEach(() => hub.closeAll());
-async function newHub(o: { eventBuffer?: number; idleCloseMs?: number }) {
+afterEach(async () => {
+  vi.restoreAllMocks();
   await hub.closeAll();
-  hub = new SessionHub({ config: testConfig(), roots: [root], ...o });
+  setProviders(DEFAULT_PROVIDERS);
+});
+async function newHub(o: { eventBuffer?: number; idleCloseMs?: number }, config = testConfig()) {
+  await hub.closeAll();
+  hub = new SessionHub({ config, roots: [root], ...o });
 }
 async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
   const deadline = Date.now() + 8000;
@@ -133,6 +144,34 @@ describe('attaching mid-turn after a reset', () => {
     expect(hub.live()[0].busy).toBe(true);
     const s = phone.conversations.get(id)!;
     expect({ busy: s.status.busy, queue: s.queue }).toEqual({ busy: true, queue: ['then this'] });
+  });
+
+  it('shows how far the model has read, from a full replay and from a rebuilt one', async () => {
+    const config = testConfig();
+    config.providers = { ...config.providers, llama: { kind: 'llama-server', baseUrl: `${llama.base}/v1` } };
+    config.models = Object.fromEntries(Object.keys(config.models).map((k) => [k, 'llama/m'])) as Config['models'];
+    setProviders(config.providers);
+    // Two seconds of reading pass in 20 ms.
+    const real = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => real() * 100);
+    for (const eventBuffer of [5000, 1]) {
+      await newHub({ eventBuffer }, config);
+      const reports = [0, 2049, 4098].map((processed) => ({ total: 6014, cache: 0, processed, time_ms: 1 }));
+      llama.script = [{ reading: { reports, everyMs: 40, ends: 'hang' } }];
+      const laptop = page();
+      const id = await laptop.conversations.open({ cwd: project(), mode: 'chat' });
+      await laptop.conversations.submit(id, 'count');
+      const read = { processed: 4098, total: 6014 };
+      const last = () => laptop.conversations.get(id)?.reading?.processed === read.processed || undefined;
+      await waitFor(last, 'the last report');
+
+      const phone = page();
+      await phone.conversations.attach(id);
+      await waitFor(() => (phone.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
+      const { reading, phase } = phone.conversations.get(id)!;
+      expect(reading).toEqual(read);
+      expect(phase).toMatchObject({ kind: 'first-token', busyLine: { reading: read } });
+    }
   });
 
   it('shows a finished conversation as idle', async () => {

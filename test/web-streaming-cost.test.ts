@@ -368,6 +368,7 @@ describe('the state around the transcript', () => {
     ['mockups', { sets: [], open: null }],
     ['lastOutput', { name: 'read_file', label: 'a.ts', text: 'x' }],
     ['draft', { name: 'write_file', label: 'a.ts' }],
+    ['reading', { processed: 2049, total: 6000 }],
     ['ended', { turnId: 't1', outcome: 'done' }],
   ])('moves on when the conversation gains its first %s, and when it loses it', async (field, value) => {
     const { emptyConversation, steadyState } = await import('../web/src/store');

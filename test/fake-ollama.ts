@@ -63,6 +63,12 @@ export type Reply = {
   streamErrorValue?: unknown;
   /** FakeOpenAI: with `streamErrorValue`, the error's event also ends the reply (`finish_reason`), as OpenRouter's does. */
   errorFinishes?: boolean;
+  /**
+   * FakeOpenAI: read the prompt first, and say so to a request that asked (`return_progress`) as llama-server does:
+   * each of `reports` as the `prompt_progress` of a chunk with nothing of the reply in it, `everyMs` apart. `ends`
+   * leaves the read unfinished: nothing more comes, or the connection drops.
+   */
+  reading?: { reports: unknown[]; everyMs?: number; ends?: 'hang' | 'drop' };
   /** FakeOpenAI: send this many keep-alive comments first, as OpenRouter does while a model is busy. */
   keepAlive?: { count: number; everyMs: number };
   /**

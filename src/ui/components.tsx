@@ -33,6 +33,7 @@ import {
 } from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
+import type { ReadingLine } from './readingline';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
 import { canAnswerApproval } from './typeahead';
 import { listFit, PANEL_EDGE, textRows } from './viewport';
@@ -255,12 +256,34 @@ export function ThoughtLine({
   );
 }
 
-/** What quail is doing right now: a spinner and label in a flowing gradient, then the turn's details. */
-export function BusyLine({ frame, label, detail }: { frame: number; label: string; detail: string }) {
+/**
+ * What quail is doing right now: a spinner and label in a flowing gradient, then the turn's details. With `progress`,
+ * how far it has come stands between them, as a bar and a count or as the count alone.
+ */
+export function BusyLine(line: {
+  frame: number;
+  label: string;
+  detail: string;
+  progress?: Pick<ReadingLine, 'bar' | 'count'>;
+}) {
+  const { frame, label, detail, progress } = line;
+  const after = progress?.bar || !screenReader() ? ' ' : ', ';
   return (
     <Box marginBottom={1}>
       <Text wrap="truncate-end">
-        {flow(spinner(frame), frame)} <Text bold>{flow(`${label}…`, frame)}</Text>
+        {flow(spinner(frame), frame)} <Text bold>{flow(progress ? label : `${label}…`, frame)}</Text>
+        {progress ? (
+          <Text color={theme.muted}>
+            {after}
+            {progress.bar ? (
+              <>
+                {progress.bar.read}
+                <Text color={theme.faint}>{progress.bar.left}</Text>{' '}
+              </>
+            ) : null}
+            {progress.count}
+          </Text>
+        ) : null}
         <Text color={theme.faint}> ({detail})</Text>
       </Text>
     </Box>
