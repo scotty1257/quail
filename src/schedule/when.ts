@@ -1,3 +1,5 @@
+import { isBlank } from '../util/text';
+
 /**
  * When a schedule runs, as its owner writes it: `hourly`, or days and a time on a 24-hour clock. Few forms on purpose.
  * One that quail guessed at would run at another time than was meant, and nobody would be there to notice.
@@ -100,10 +102,11 @@ export function readAdd(words: readonly string[]): Added {
   const [, double, curly, single, bare, prompt = ''] = WHEN_FIRST.exec(line) ?? [];
   const when = double ?? curly ?? single ?? bare ?? line;
   const timing = parseTiming(when);
-  if (!timing)
-    return { refused: `${when ? `"${when}" is not a time quail knows` : 'Say when'}. Use one of: ${EXAMPLE_LIST}.` };
-  return withPrompt(timing, unquoted(prompt.trim()));
+  return timing ? withPrompt(timing, unquoted(prompt.trim())) : { refused: notATime(when) };
 }
+
+const notATime = (when: string) =>
+  `${when ? `"${when}" is not a time quail knows` : 'Say when'}. Use one of: ${EXAMPLE_LIST}.`;
 
 function withPrompt(timing: Timing, prompt: string): Added {
   if (prompt) return { timing, prompt };
@@ -114,4 +117,25 @@ function withPrompt(timing: Timing, prompt: string): Added {
 function unquoted(text: string): string {
   const [, double, curly, single] = /^(?:"([^"]*)"|“([^“”]*)”|'([^']*)')$/.exec(text) ?? [];
   return (double ?? curly ?? single ?? text).trim();
+}
+
+/** A new schedule as a form has it, each part in a field of its own. */
+export interface AddForm {
+  when: string;
+  question: string;
+}
+
+/** What to say beside each field of the form that quail can't read. */
+export type FieldRefusals = Partial<Record<keyof AddForm, string>>;
+
+/** What the form holds: the question as it was typed, with its quotes, or what is wrong with every field at once. */
+export function readForm({ when, question }: AddForm): Extract<Added, { timing: Timing }> | { refused: FieldRefusals } {
+  const timing = parseTiming(when);
+  if (timing && !isBlank(question)) return { timing, prompt: question.trim() };
+  return {
+    refused: {
+      ...(timing ? {} : { when: notATime(when.trim()) }),
+      ...(isBlank(question) ? { question: 'Say what to ask.' } : {}),
+    },
+  };
 }

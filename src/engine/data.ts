@@ -16,7 +16,7 @@ import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
 import { cutSessionRows } from '../interaction/sessionrows';
-import { BLANK_TITLE, sessionTitle } from '../interaction/text';
+import { BLANK_TITLE, sessionTitle, wholeCharacters } from '../interaction/text';
 import type { McpHost } from '../mcp/host';
 import type { McpServerConfig } from '../mcp/transport';
 import { saveMemory } from '../memory';
@@ -26,6 +26,17 @@ import { recentEpisodes, searchEpisodes } from '../memory/episodes';
 import { rebuildProfile, storedProfile } from '../memory/profile';
 import { isLoadKey, isTuneKey, reloadTuned, saveTune, tuneView, untunable } from '../models/tune';
 import { configPath } from '../paths';
+import {
+  addFromPage,
+  noSchedulesHere,
+  type Parts,
+  removeFromPage,
+  runFromPage,
+  type Said,
+  thisMac,
+} from '../schedule/manage';
+import { type ScheduleRow, scheduleRows } from '../schedule/state';
+import { type AddForm, WHEN_EXAMPLES } from '../schedule/when';
 import * as store from '../store/db';
 import { folded } from '../store/match';
 import {
@@ -46,7 +57,7 @@ import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
 import type { MethodResult, TuneView, WaitedMessages } from './protocol/results';
-import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
+import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES, SCHEDULE_LIMITS } from './protocol/version';
 import { cloneProject, listProjects, removeProject } from './workspace';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -74,6 +85,10 @@ export const DATA_METHODS = [
   'tune.get',
   'tune.set',
   'tune.reload',
+  'schedules.list',
+  'schedules.add',
+  'schedules.run',
+  'schedules.remove',
   'doctor.run',
   'stats.get',
   'models.list',
@@ -145,6 +160,8 @@ export interface DataContext {
    * under an open conversation (the hub knows which those are).
    */
   applySwitches?: () => Promise<void>;
+  /** Replaces launchd and the program a scheduled question runs (the tests: the real ones are the owner's). */
+  mac?: Parts;
 }
 
 export type DataResult =
@@ -232,6 +249,14 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return tuneSet(ctx, frame.params);
     case 'tune.reload':
       return tuneReload(ctx, frame.params);
+    case 'schedules.list':
+      return schedulesList(ctx);
+    case 'schedules.add':
+      return schedulesAdd(ctx, frame.params);
+    case 'schedules.run':
+      return onThisMac(() => told(runFromPage(frame.params.id, ctx.config, macOf(ctx))));
+    case 'schedules.remove':
+      return onThisMac(() => told(removeFromPage(frame.params.id, macOf(ctx))));
     case 'doctor.run': {
       const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: null })))();
       return ok<'doctor.run'>({ checks, markdown: doctorMarkdown(checks) });
@@ -305,18 +330,28 @@ const OPERATOR_METHODS: ReadonlySet<DataMethod> = new Set([
   'extensions.restart',
 ]);
 
+/**
+ * Whether a method is about the scheduled questions: one makes launchd run quail later by itself, and the list says what
+ * the owner asks and when. A browser gets none of it, also from a `quail web` that runs on the owner's Mac. By the start
+ * of its name, so that one added later is refused too.
+ */
+const isAboutSchedules = (method: DataMethod): boolean => method.startsWith('schedules.');
+
 /** Why a browser can't set what a model loads with: it is what the machine runs, as `local.*` is. */
 const LOADING_IN_THE_APP = 'Change this in the Quail app or the terminal.';
 
 /**
  * The refusal for a client that isn't the operator calling an operator method, reading a server's definition (its env
- * and headers can hold literal secrets), or changing how a model loads; undefined when the call may go on. Anything
- * but an explicit `operator: true` is a browser.
+ * and headers can hold literal secrets), changing how a model loads, or asking anything about the scheduled questions;
+ * undefined when the call may go on. Anything but an explicit `operator: true` is a browser.
  */
 function operatorRefusal(ctx: DataContext, frame: DataRequest): DataResult | undefined {
   if (ctx.operator === true) return undefined;
   if (OPERATOR_METHODS.has(frame.method)) {
     return failure('untrusted', 'Extensions can only be changed in the desktop app.');
+  }
+  if (isAboutSchedules(frame.method)) {
+    return failure('untrusted', 'Scheduled questions can only be seen and changed in the Quail app on your Mac.');
   }
   if (frame.method === 'extensions.get' && frame.params.kind !== 'skill') {
     return failure('untrusted', "An MCP server's settings can only be seen in the desktop app.");
@@ -685,6 +720,40 @@ async function tuneReload(ctx: DataContext, tuned: Tuned): Promise<DataResult> {
   }
   return ok<'tune.reload'>({ view: await tuneShown(ctx, tuned), note });
 }
+
+const macOf = (ctx: DataContext): Parts => ctx.mac ?? thisMac();
+
+/** `act`, unless this computer has no launchd to start a schedule. */
+function onThisMac(act: () => DataResult): DataResult {
+  const nowhere = noSchedulesHere();
+  return nowhere === undefined ? act() : failure('unavailable', nowhere);
+}
+
+/** What came of an action on a scheduled question, as its reply. */
+const told = ({ ok: done, text }: Said): DataResult =>
+  done ? ok<'schedules.run' | 'schedules.remove'>({ note: text }) : failure('unavailable', text);
+
+function schedulesList(ctx: DataContext): DataResult {
+  if (noSchedulesHere() !== undefined) return ok<'schedules.list'>({ schedules: null, examples: [] });
+  const schedules = scheduleRows(macOf(ctx).launchd).map(scheduleForPage);
+  return ok<'schedules.list'>({ schedules, examples: [...WHEN_EXAMPLES] });
+}
+
+/** A row without a link to a conversation deleted since, and with no more of the question than the page's form takes. */
+function scheduleForPage({ session, prompt, ...row }: ScheduleRow): ScheduleRow {
+  const shown = wholeCharacters(prompt, SCHEDULE_LIMITS.questionChars);
+  return {
+    ...row,
+    prompt: shown === prompt ? prompt : `${shown}…`,
+    ...(session !== undefined && store.hasSession(session) ? { session } : {}),
+  };
+}
+
+const schedulesAdd = (ctx: DataContext, form: AddForm): DataResult =>
+  onThisMac(() => {
+    const added = addFromPage(form, ctx.config, macOf(ctx));
+    return 'refused' in added ? ok<'schedules.add'>({ refused: added.refused }) : told(added);
+  });
 
 /** What a browser sees instead of a server's own error: its stderr or a url in the message can hold a secret. */
 const REDACTED_SERVER_ERROR = 'It failed to start; details are in the desktop app.';

@@ -77,6 +77,11 @@ enum Methods {
         "tune.get": tuned,
         "tune.set": tuned + [req("key", .text(min: 1, max: 50)), req("value", .anyOf([.number, .null]))],
         "tune.reload": tuned,
+        // 1.30: the scheduled questions, for the operator (the desktop app) alone.
+        "schedules.list": [],
+        "schedules.add": [req("when", .text(min: 0, max: 100)), req("question", .text(min: 0, max: 4000))],
+        "schedules.run": [req("id", .sequence)],
+        "schedules.remove": [req("id", .sequence)],
         "doctor.run": [],
         "stats.get": [opt("days", .count)],
         "models.list": [],

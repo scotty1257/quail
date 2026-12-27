@@ -18,6 +18,7 @@ import type {
   MemoryRecord,
   MethodResult,
   MethodResults,
+  ScheduleRow,
   SessionRow,
   TuneView,
 } from '../src/engine/protocol/results';
@@ -26,6 +27,7 @@ import type { McpStatus } from '../src/mcp';
 import type { McpServerConfig } from '../src/mcp/transport';
 import { storeEpisode } from '../src/memory/episodes';
 import type { TuneView as EngineTuneView } from '../src/models/tune';
+import type { ScheduleRow as EngineScheduleRow } from '../src/schedule/state';
 import * as store from '../src/store/db';
 import { addRecord, editRecord } from '../src/store/memory';
 import type { Connection } from '../web/src/connection';
@@ -56,6 +58,10 @@ describe('method results', () => {
 
   it("restates the /tune dialog's rows as the engine builds them", () => {
     expectTypeOf<EngineTuneView>().toEqualTypeOf<TuneView>();
+  });
+
+  it('restates the scheduled questions as the engine builds them', () => {
+    expectTypeOf<EngineScheduleRow>().toEqualTypeOf<ScheduleRow>();
   });
 
   it("types the web client's request by its method", () => {

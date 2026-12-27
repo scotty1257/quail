@@ -65,6 +65,7 @@ import {
   usePending,
   useTypedSince,
 } from './page';
+import { schedulesPageSection } from './Schedules';
 
 export type { FieldWithValue };
 
@@ -1353,7 +1354,7 @@ export function keysPageSection(bridge: KeysBridge): PageSection {
 
 /**
  * The settings page: Appearance, the config fields, then the passkeys and signed-in devices with revoke (the app
- * shows its Keys and its engine instead), with a search box and a list of the sections. `startQuery` is what the
+ * shows its Keys, its scheduled questions and its engine instead), with a search box and a list of the sections. `startQuery` is what the
  * search box starts with, and `section` names a section to open the page at.
  */
 export function SettingsPage({
@@ -1381,6 +1382,9 @@ export function SettingsPage({
   // An answer lost with the connection may have been to a save that was made.
   useBackOnline(connection, fields.reload);
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
+  // Only the app has them: the engine refuses a browser that asks.
+  const schedules = useLoad(async () => (desktop ? await request('schedules.list', {}) : undefined), []);
+  useBackOnline(connection, schedules.reload);
   // The app has no passkeys or signed-in devices, so it asks /auth for nothing.
   const devices = useLoad(
     async () => (desktop ? undefined : ((await auth('/auth/devices')) as unknown as Devices)),
@@ -1448,6 +1452,11 @@ export function SettingsPage({
       </>
     ),
   };
+  const appSections = [
+    ...(keys ? [keysPageSection(keys)] : []),
+    // Null from a computer that can't run any.
+    ...(schedules.data?.schedules === null ? [] : [schedulesPageSection(request, schedules)]),
+  ];
   return (
     <Page title="Settings" width="wide">
       <ErrorLine text={error} onDismiss={() => setError(undefined)} next={searchBox} />
@@ -1459,9 +1468,7 @@ export function SettingsPage({
         openAt={fields.data || fields.error ? section : undefined}
         models={{ loaded: models, onOpenChange: setPickingModel }}
         before={voice ? [appearance, voiceSection] : [appearance]}
-        after={
-          engineSection ? [...(keys ? [keysPageSection(keys)] : []), engineSection] : deviceSections(devices, setError)
-        }
+        after={engineSection ? [...appSections, engineSection] : deviceSections(devices, setError)}
         notice={
           <>
             <LoadError what="settings" error={fields.error} onRetry={fields.reload} next={searchBox} />

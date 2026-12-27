@@ -243,6 +243,27 @@ export type TuneView = {
   reload: boolean;
 };
 
+/** One scheduled question (src/schedule/state.ts ScheduleRow), 1.30. */
+export type ScheduleRow = {
+  id: number;
+  /** When it runs, as `quail schedule` takes it: "weekdays 8:00". */
+  timing: string;
+  /** The question on one line, cut at the length the form takes. */
+  prompt: string;
+  /** "next Mon 28 Dec, 08:00", or why it won't run. */
+  next: string;
+  /** "answered Fri 25 Dec, 08:01". */
+  last: string;
+  /** The conversation the last run saved, while it is there. */
+  session?: string;
+  /** It won't run, or its last run failed; `next` or `last` says why. */
+  wrong: boolean;
+  /** A run is going on. Nothing is sent when it ends: a client asks again. */
+  running?: true;
+  /** When the last run started, in ms, which tells it from the one before; absent when there was none. */
+  started?: number;
+};
+
 /** One doctor check. */
 export type DoctorCheck = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix?: string };
 
@@ -462,6 +483,12 @@ export type MethodResults = {
   'tune.get': { view: TuneView; note?: string };
   'tune.set': { view: TuneView; note?: string };
   'tune.reload': { view: TuneView; note?: string };
+  /** `null` on a computer that can't run any. `examples` are times that can be typed, for the form to show. */
+  'schedules.list': { schedules: ScheduleRow[] | null; examples: string[] };
+  /** Added, with what to know about it in sentences; or what is wrong with each text, to show beside its field. */
+  'schedules.add': { note: string } | { refused: { when?: string; question?: string } };
+  'schedules.run': { note: string };
+  'schedules.remove': { note: string };
   'doctor.run': { checks: DoctorCheck[]; markdown: string };
   'stats.get': { days: number; models: ModelStatsRow[] };
   /** `incomplete` when a hosted catalogue could not be read, so the list may be missing models. */

@@ -12,7 +12,7 @@ import {
   MAX_TAG,
 } from '../../mockup/limits';
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
-import { VOICE_LIMITS } from './version';
+import { SCHEDULE_LIMITS, VOICE_LIMITS } from './version';
 
 /**
  * The answer to an approval: a plain verb, a note the model should read instead, or the command with the user's
@@ -212,6 +212,7 @@ export const methodSchemas = {
 function dataMethodSchemas() {
   const uid = z.string().min(1);
   const tuned = { model: z.string().min(1).max(500), mode: modeSchema };
+  const scheduleId = z.number().int().positive();
   return {
     'sessions.list': z.strictObject({
       mode: z.string().min(1).optional(),
@@ -267,6 +268,17 @@ function dataMethodSchemas() {
     'tune.get': z.strictObject(tuned),
     'tune.set': z.strictObject({ ...tuned, key: z.string().min(1).max(50), value: z.number().nullable() }),
     'tune.reload': z.strictObject(tuned),
+    /**
+     * 1.30: the owner's scheduled questions, which macOS starts by itself, so only for the operator (the desktop app).
+     * The engine reads both texts, and answers with what is wrong with them; the ids are schedules.list's.
+     */
+    'schedules.list': z.strictObject({}),
+    'schedules.add': z.strictObject({
+      when: typed('A time', SCHEDULE_LIMITS.whenChars),
+      question: typed('A question', SCHEDULE_LIMITS.questionChars),
+    }),
+    'schedules.run': z.strictObject({ id: scheduleId }),
+    'schedules.remove': z.strictObject({ id: scheduleId }),
     'doctor.run': z.strictObject({}),
     'stats.get': z.strictObject({ days: z.number().int().min(1).max(365).optional() }),
     'models.list': z.strictObject({}),

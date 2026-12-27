@@ -52,6 +52,9 @@ export interface ScheduleRow {
   session?: string;
   /** Something is wrong with it: it won't run, or its last run failed. */
   wrong: boolean;
+  running?: true;
+  /** When the last run started, for a page that waits for the next one to. */
+  started?: number;
 }
 
 /** "Mon 28 Dec, 08:00", as the owner's language writes it. */
@@ -81,11 +84,14 @@ function nextText(s: Schedule, problem: string | undefined, now: Date): string {
 export const scheduleRows = (d: Launchd, now = new Date()): ScheduleRow[] =>
   listSchedules().map((s) => {
     const problem = agentProblem(d, s.id);
+    const run = lastRun(s);
     return {
       ...{ id: s.id, timing: s.timing, prompt: plainLine(s.prompt) },
       next: nextText(s, problem, now),
       last: lastRunText(s),
       ...(s.session ? { session: s.session } : {}),
-      wrong: !!problem || ['failed', 'stopped'].includes(lastRun(s)),
+      wrong: !!problem || ['failed', 'stopped'].includes(run),
+      ...(run === 'running' ? { running: true } : {}),
+      ...(s.started === null ? {} : { started: s.started }),
     };
   });

@@ -20,32 +20,107 @@ import {
 import { agentPlist } from './plist';
 import { quailProgram, scheduleEnv } from './program';
 import { agentProblem, isOurs, type ScheduleRow, scheduleRows, shownTime } from './state';
-import { calendarIntervals, nextRun, readAdd, type Timing, WHEN_EXAMPLES } from './when';
+import {
+  type AddForm,
+  calendarIntervals,
+  type FieldRefusals,
+  nextRun,
+  readAdd,
+  readForm,
+  type Timing,
+  WHEN_EXAMPLES,
+} from './when';
 
 /**
- * What the owner does with schedules: `quail schedule` in a terminal and `/schedule` in a conversation. Never the
- * model: it has no tool for this, and a command of its that runs `quail schedule` asks (src/tools/installs.ts).
+ * What the owner does with schedules: `quail schedule` in a terminal, `/schedule` in a conversation, and the settings
+ * page of the desktop app. Never the model: it has no tool for this, and a command of its that runs `quail schedule`
+ * asks (src/tools/installs.ts).
  */
 
-/** Where they typed it, and what it works on. Tests replace the last two. */
-export interface Typed {
-  /** The words that lead there, for a sentence that says what to type. */
-  command: 'quail schedule' | '/schedule';
+/** The parts of the Mac a schedule is made with, which a test replaces. */
+export interface Parts {
   launchd: Launchd;
   program: () => string[];
 }
 
-export const typedAs = (command: Typed['command']): Typed => ({
-  command,
-  launchd: macLaunchd(),
-  program: () => quailProgram(),
+export const thisMac = (): Parts => ({ launchd: macLaunchd(), program: () => quailProgram() });
+
+/** Where they typed it, and what it works on. */
+export interface Typed extends Parts {
+  /** The words that lead there, for a sentence that says what to type. */
+  command: 'quail schedule' | '/schedule';
+}
+
+export const typedAs = (command: Typed['command']): Typed => ({ command, ...thisMac() });
+
+/** The words that differ by where a sentence is read: beside a command to type next, or beside a row and its buttons. */
+interface Words {
+  /** What it calls a schedule, in the middle of a sentence. */
+  name: (id: number) => string;
+  unknown: (id: number) => string;
+  notMade: string;
+  /** Without a capital, as it also stands after a colon. */
+  remove: (id: number) => string;
+  tryIt: (id: number) => string;
+  /** What says how a run went, as a sentence starts with it. */
+  list: string;
+  /** What has a key that a run doesn't get. */
+  keyHolder: string;
+}
+
+const commandWords = (command: Typed['command']): Words => ({
+  name: (id) => `schedule ${id}`,
+  unknown: (id) => `There is no schedule ${id}. ${command} lists them.`,
+  notMade: 'The schedule was not made.',
+  remove: (id) => `remove it with ${command} rm ${id}`,
+  tryIt: (id) => `Try it now with ${command} run ${id}`,
+  list: command,
+  keyHolder: 'only your shell has',
 });
 
-/** What came of it: a sentence, or the list. */
-export type Outcome = { ok: boolean; text: string } | { rows: ScheduleRow[] };
+/** The page shows no numbers: its row has the question itself. */
+const PAGE_WORDS: Words = {
+  name: () => 'the question',
+  unknown: () => 'The question is not in the list any more.',
+  notMade: 'The question was not added.',
+  remove: () => 'remove it',
+  tryIt: () => 'Press Run now to try it',
+  list: 'The list',
+  // The app gives its engine the keys in the Keychain, and launchd starts a run without the app.
+  keyHolder: 'only your Keychain or your shell has',
+};
 
-const refused = (text: string): Outcome => ({ ok: false, text });
-const done = (text: string): Outcome => ({ ok: true, text });
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What a schedule is made with, and the words for where it was asked. */
+interface Asked extends Parts {
+  words: Words;
+}
+
+/** What came of an action, in a sentence. */
+export interface Said {
+  ok: boolean;
+  text: string;
+}
+
+/** What came of it: a sentence, or the list. */
+export type Outcome = Said | { rows: ScheduleRow[] };
+
+const refused = (text: string): Said => ({ ok: false, text });
+const done = (text: string): Said => ({ ok: true, text });
+
+/** Adds what the settings page's form holds, or says beside each field what is wrong with it. */
+export function addFromPage(form: AddForm, config: Config, mac: Parts): Said | { refused: FieldRefusals } {
+  const read = readForm(form);
+  return 'refused' in read ? read : add(read, config, { ...mac, words: PAGE_WORDS });
+}
+
+/** The page's Run now. */
+export const runFromPage = (id: number, config: Config, mac: Parts): Said =>
+  runNow(id, config, { ...mac, words: PAGE_WORDS });
+
+/** The page's Remove. */
+export const removeFromPage = (id: number, mac: Parts): Said => remove(id, { ...mac, words: PAGE_WORDS });
 
 /** Why there are no schedules on this computer; undefined on a Mac. */
 export const noSchedulesHere = (platform = process.platform): string | undefined =>
@@ -57,16 +132,17 @@ export function manageSchedules(words: readonly string[], config: Config, typed:
   const [first = '', ...rest] = words;
   const [, action, inPiece] = /^(\S*)\s*([\s\S]*)$/.exec(first) ?? [];
   const after = [...(inPiece ? [inPiece] : []), ...rest];
+  const asked: Asked = { ...typed, words: commandWords(typed.command) };
   switch (action.toLowerCase()) {
     case '':
     case 'list':
       return after.length ? refused(usage(typed)) : { rows: scheduleRows(typed.launchd) };
     case 'add':
-      return add(after, config, typed);
+      return addTyped(after, config, asked);
     case 'run':
-      return withNumber(after, typed, (id) => runNow(id, config, typed));
+      return withNumber(after, typed, (id) => runNow(id, config, asked));
     case 'rm':
-      return withNumber(after, typed, (id) => remove(id, typed));
+      return withNumber(after, typed, (id) => remove(id, asked));
     default:
       return refused(usage(typed));
   }
@@ -83,37 +159,38 @@ function withNumber(words: readonly string[], typed: Typed, act: (id: number) =>
   return id === undefined ? refused(`Give one number from the list. ${typed.command} shows it.`) : act(id);
 }
 
-const unknown = (id: number, { command }: Typed) => refused(`There is no schedule ${id}. ${command} lists them.`);
+function addTyped(line: readonly string[], config: Config, asked: Asked): Said {
+  const read = readAdd(line);
+  return 'refused' in read ? refused(read.refused) : add(read, config, asked);
+}
 
 /** The whole schedule or nothing of it: whatever fails takes back what went before, as far as it can. */
-function add(words: readonly string[], config: Config, typed: Typed): Outcome {
-  const read = readAdd(words);
-  if ('refused' in read) return refused(read.refused);
-  const { timing, prompt } = read;
+function add({ timing, prompt }: { timing: Timing; prompt: string }, config: Config, asked: Asked): Said {
+  const { launchd, words } = asked;
   let id: number | undefined;
   try {
-    const program = typed.program();
-    id = addSchedule({ timing: timing.text, prompt, above: Math.max(0, ...agentNumbers(typed.launchd)) });
+    const program = asked.program();
+    id = addSchedule({ timing: timing.text, prompt, above: Math.max(0, ...agentNumbers(launchd)) });
     makeLog(id);
-    installAgent(typed.launchd, id, plistFor(id, timing, program));
+    installAgent(launchd, id, plistFor(id, timing, program));
   } catch (e) {
-    const left = id === undefined ? [] : takeBack(id, typed);
-    return refused([`The schedule was not made. ${(e as Error).message}`, ...left].join(' '));
+    const left = id === undefined ? [] : takeBack(id, asked);
+    return refused([`${words.notMade} ${(e as Error).message}`, ...left].join(' '));
   }
   const next = shownTime(nextRun(timing, new Date()));
   const lines = [
-    `Schedule ${id} runs ${timing.text}, next ${next}.`,
+    `${capital(words.name(id))} runs ${timing.text}, next ${next}.`,
     'Each run answers in a new conversation. It can look things up, and changes nothing.',
-    `Try it now with ${typed.command} run ${id}: macOS may ask whether node may use Calendar, Reminders or a folder, and at its time you may not be there to answer.`,
-    ...keysOnlyInShell(config),
+    `${words.tryIt(id)}: macOS may ask whether node may use Calendar, Reminders or a folder, and at its time you may not be there to answer.`,
+    ...keysNotHad(config, words),
   ];
   return done(lines.join(' '));
 }
 
 /** Removes what there is of a schedule that could not be made. Returns a sentence for each part that stays. */
-function takeBack(id: number, { launchd, command }: Typed): string[] {
+function takeBack(id: number, { launchd, words }: Asked): string[] {
   const steps: [undo: () => unknown, stays: string][] = [
-    [() => deleteSchedule(id), `It is still in the list: remove it with ${command} rm ${id}.`],
+    [() => deleteSchedule(id), `It is still in the list: ${words.remove(id)}.`],
     [() => removeFiles(id), `Its log is still there: delete ${logPath(id)}.`],
     // installAgent has tried to already.
     [
@@ -145,26 +222,27 @@ const plistFor = (id: number, timing: Timing, program: string[]) =>
  * Removes one, whatever is left of it. The row goes first: a run that is going on sees that its schedule is gone and
  * says nothing, and an agent that stays behind for any reason removes itself at its next run.
  */
-function remove(id: number, typed: Typed): Outcome {
+function remove(id: number, { launchd, words }: Asked): Said {
   const known = deleteSchedule(id);
-  const ours = isOurs(typed.launchd, id);
-  if (!known && !ours) return unknown(id, typed);
-  if (ours || readAgent(typed.launchd, id) === undefined) removeAgent(typed.launchd, id);
+  const ours = isOurs(launchd, id);
+  if (!known && !ours) return refused(words.unknown(id));
+  if (ours || readAgent(launchd, id) === undefined) removeAgent(launchd, id);
   removeFiles(id);
-  return done(`Schedule ${id} is removed. The conversations it made are still in your list.`);
+  return done(`${capital(words.name(id))} is removed. The conversations it made are still in your list.`);
 }
 
 /** Has launchd start one now, so that it runs just as it will at its time. */
-function runNow(id: number, config: Config, typed: Typed): Outcome {
-  if (!scheduleById(id)) return unknown(id, typed);
-  if (isRunning(id)) return refused(`Schedule ${id} is running already.`);
-  const again = `Remove it with ${typed.command} rm ${id} and add it again.`;
-  const problem = agentProblem(typed.launchd, id);
-  if (problem) return refused(`Schedule ${id} can't run: ${problem}. ${again}`);
-  const failure = startAgent(typed.launchd, id);
-  if (failure) return refused(`macOS would not start schedule ${id} (${failure}). ${again}`);
-  const later = config.ui.notify ? 'A notification says when it has answered.' : `${typed.command} says how it went.`;
-  return done(`Schedule ${id} has started. ${later}`);
+function runNow(id: number, config: Config, { launchd, words }: Asked): Said {
+  if (!scheduleById(id)) return refused(words.unknown(id));
+  const name = words.name(id);
+  if (isRunning(id)) return refused(`${capital(name)} is running already.`);
+  const again = `${capital(words.remove(id))} and add it again.`;
+  const problem = agentProblem(launchd, id);
+  if (problem) return refused(`${capital(name)} can't run: ${problem}. ${again}`);
+  const failure = startAgent(launchd, id);
+  if (failure) return refused(`macOS would not start ${name} (${failure}). ${again}`);
+  const later = config.ui.notify ? 'A notification says when it has answered.' : `${words.list} says how it went.`;
+  return done(`${capital(name)} has started. ${later}`);
 }
 
 /** The variable each search provider's key is in. */
@@ -176,12 +254,15 @@ const SEARCH_KEYS: Partial<Record<string, string>> = {
 };
 
 /** What a run will miss: launchd doesn't read the shell's files, so a key kept only there isn't found. */
-const keysOnlyInShell = (config: Config): string[] =>
-  [modelKeyOnlyInShell(config), searchKeyOnlyInShell(config)].filter((line) => line !== undefined);
+const keysNotHad = (config: Config, { keyHolder }: Words): string[] => {
+  const wontHave = (variable: string) => `It won't have ${variable}, which ${keyHolder}`;
+  return [modelKeyNotHad(config, wontHave), searchKeyNotHad(config, wontHave)].filter((line) => line !== undefined);
+};
 
-const wontHave = (variable: string) => `It won't have ${variable}, which only your shell has`;
+/** Says that a run won't have a key, for the rest of the sentence to say what to do. */
+type WontHave = (variable: string) => string;
 
-function modelKeyOnlyInShell(config: Config): string | undefined {
+function modelKeyNotHad(config: Config, wontHave: WontHave): string | undefined {
   const hosted = hostedModel(routeModel(config, config.models.chat))?.provider;
   const provider = hosted === undefined ? undefined : providerNamed(hosted);
   if (!hosted || !provider || provider.apiKey || storedKey(hosted)) return undefined;
@@ -191,7 +272,7 @@ function modelKeyOnlyInShell(config: Config): string | undefined {
 }
 
 /** TinyFish's key is the only one for a web search that quail can save. */
-function searchKeyOnlyInShell(config: Config): string | undefined {
+function searchKeyNotHad(config: Config, wontHave: WontHave): string | undefined {
   const provider = searchProvider(config);
   const variable = SEARCH_KEYS[provider ?? ''];
   if (!variable || !process.env[variable]) return undefined;

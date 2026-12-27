@@ -16,6 +16,7 @@ import type { Config } from '../config';
 import type { McpHost } from '../mcp/host';
 import { flushAllCaptures } from '../memory/capture';
 import { realTarget } from '../pathutil';
+import type { Parts } from '../schedule/manage';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import { type ShownImage, singleQuoted, type ToolDef } from '../tools/registry';
@@ -85,6 +86,8 @@ export interface HubOptions {
    * (quail web).
    */
   mcp?: McpHost;
+  /** Replaces launchd and the program a scheduled question runs (see DataContext.mac; the tests). */
+  mac?: Parts;
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -222,10 +225,12 @@ export class SessionHub {
   private readonly briefing?: HostOptions['briefing'];
   private readonly keyAdvice?: HostOptions['keyAdvice'];
   private readonly mcp?: McpHost;
+  private readonly mac?: Parts;
 
   constructor(o: HubOptions) {
     this.config = o.config;
     this.mcp = o.mcp;
+    this.mac = o.mac;
     this.voiceOption = o.voice;
     this.clipIdleMs = o.clipIdleMs;
     this.offeredModels = o.offeredModels;
@@ -434,9 +439,9 @@ export class SessionHub {
   }
 
   /**
-   * Serves a delete or an undo in the memories, and keeps its reply for the page that asked, by its sign-in and the id
-   * of its request: only the reply says what was undone, or has the messages that waited, and the page may have lost it
-   * with its connection. Another delete of the same conversation is another request, and is never answered with these.
+   * Serves a data method of ONCE_METHODS, and keeps its reply for the page that asked, by its sign-in and the id of its
+   * request: only the reply says what was undone or added, or has the messages that waited in a deleted conversation,
+   * and the page may have lost it with its connection. Another delete of the same conversation is another request, and is never answered with these.
    * The messages are let go after a minute, and the reply then says that they are.
    */
   private async dataOnce(client: Client, frame: DataRequest): Promise<void> {
@@ -458,8 +463,8 @@ export class SessionHub {
   }
 
   /**
-   * Answers request.outcome for a client that follows the conversation, or that asks about a delete or an undo of its
-   * own sign-in: the reply to that earlier request, waiting for it when the engine is still at work on it. One about
+   * Answers request.outcome for a client that follows the conversation, or that asks about a data method of its own
+   * sign-in: the reply to that earlier request, waiting for it when the engine is still at work on it. One about
    * another conversation, or one that another browser made, is as unknown as one that never came.
    */
   private async tellOutcome(
@@ -559,6 +564,7 @@ export class SessionHub {
       },
       operator: client.operator,
       mcp: this.mcp,
+      mac: this.mac,
       applySetting: (key) => this.applySetting(key),
       applySwitches: async () => this.mcp?.applySwitches(() => this.toolsInUse()),
     };

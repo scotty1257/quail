@@ -68,14 +68,17 @@ export function mayHaveArrived(e: unknown): boolean {
 const CANNOT_TELL = 'Quail can’t tell whether that went through. Look in the conversation before you do it again.';
 const CANNOT_TELL_MESSAGE =
   'Quail can’t tell whether your last message arrived. Look for it in the conversation before you send it again.';
-const CANNOT_TELL_DELETE =
+const CANNOT_TELL_LISTED =
   'Quail can’t tell whether that went through. Look for it in the list before you do it again.';
 const CANNOT_TELL_UNDO = 'Quail can’t tell whether that went through. Look at your facts before you do it again.';
+
+/** The requests whose effect the list they were made from shows. */
+const IN_A_LIST: ReadonlySet<Method> = new Set(['sessions.delete', 'schedules.add', 'schedules.run']);
 
 function cannotTell(method: Method): string {
   if (method === 'turn.submit') return CANNOT_TELL_MESSAGE;
   if (method === 'memory.undo') return CANNOT_TELL_UNDO;
-  return method === 'sessions.delete' ? CANNOT_TELL_DELETE : CANNOT_TELL;
+  return IN_A_LIST.has(method) ? CANNOT_TELL_LISTED : CANNOT_TELL;
 }
 
 /** Whether a change was not made because the connection was back too late for it (late.ts). */

@@ -1850,13 +1850,14 @@ button.context-meter[aria-expanded="true"] {
 }
 
 /*
- * A project row's three actions (open in code mode, open in work mode, remove) and a fact's (edit, history, forget)
- * leave a phone's row little or no room for its words. The row wraps there: the words keep a share of the line, which
- * sends the actions under them, where they wrap among themselves. Unlayered, so the actions may shrink though Astryx's
- * layered rule for a row's end says they do not.
+ * A project row's three actions (open in code mode, open in work mode, remove), a fact's (edit, history, forget) and a
+ * scheduled question's (run now, open answer, remove) leave a phone's row little or no room for its words. The row
+ * wraps there: the words keep a share of the line, which sends the actions under them, where they wrap among
+ * themselves. Unlayered, so the actions may shrink though Astryx's layered rule for a row's end says they do not.
  */
 .project-row,
-.fact-row {
+.fact-row,
+.schedule-row {
   flex-wrap: wrap;
 }
 
@@ -1864,15 +1865,50 @@ button.context-meter[aria-expanded="true"] {
   min-width: 40%;
 }
 
-/* A fact is a sentence, not a name, so it keeps more of the line: at 40% the largest phones left it 155px. */
-.fact-row > :first-child {
+/* A fact or a question is a sentence, not a name, so it keeps more: at 40% the largest phones left it 155px. */
+.fact-row > :first-child,
+.schedule-row > :first-child {
   min-width: 50%;
 }
 
 .project-row > :last-child,
-.fact-row > :last-child {
+.fact-row > :last-child,
+.schedule-row > :last-child {
   flex-shrink: 1;
   max-width: 100%;
+}
+
+/* The settings' scheduled questions: a line of what they are, the list, what became of a press, and the form. */
+.schedules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+
+.schedules > button {
+  align-self: flex-start;
+}
+
+/* A question on one line, cut where the row ends, with a button beside it that shows the rest. */
+.schedule-question {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-1);
+}
+
+.schedule-question > button {
+  flex-shrink: 0;
+}
+
+.schedule-cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What is wrong with a question: it won't run, or its last run failed. */
+.schedule-wrong {
+  color: var(--color-text-error);
 }
 
 /*

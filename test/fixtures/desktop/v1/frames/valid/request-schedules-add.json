@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r19","method":"schedules.add","params":{"when":"weekdays 8:00","question":"What is due today?"}}

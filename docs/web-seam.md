@@ -35,7 +35,8 @@ the Mac app use.
 The hub fails closed: a conversation runs only in a folder inside its roots after symlinks are resolved, a client
 acts only on conversations it opened or attached to, and an approval is answered once whichever tab answers it.
 Settings that widen what runs without a person (auto-approval, the sandbox, permissions, `local.*`) can't be changed
-from a browser, and neither can what `/tune` has a local model load with.
+from a browser, and neither can what `/tune` has a local model load with. The scheduled questions (`schedules.*`), which
+make macOS run quail later by itself, are neither shown to a browser nor changed from one.
 
 ## How the desktop app attaches
 

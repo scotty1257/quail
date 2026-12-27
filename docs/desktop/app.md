@@ -102,6 +102,13 @@ goes back to your shell's value, if it has one. The page never reads a key back.
 (keys.json copied from another Mac) shows as Unreadable and is skipped until you set it again; a keys.json that can't
 be read at all is never overwritten, so Set and Remove refuse until you delete it.
 
+**Scheduled questions.** Settings ▸ Scheduled questions does what `/schedule` does. It lists each question with when it
+runs, its next run and how the last one went (in red when something is wrong), with **Open answer** for the
+conversation of the last run, **Run now**, and **Remove**, which asks first. **Add a question** takes a time and a
+question, and says beside the field what quail can't read. Run a new one once while you are at the Mac, because macOS may
+ask whether node may use Calendar, Reminders or a folder. Only the app has this section, and the engine refuses its
+requests from anywhere else.
+
 **Voice.** The app's pages may use the microphone, for speech only: the page can record when you press the mic
 button or turn on Talk, and the microphone is open only while it records. The first time, macOS asks whether Quail may
 use the microphone. If you say no, recording fails until you turn Quail on under System Settings ▸ Privacy & Security

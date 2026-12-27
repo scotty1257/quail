@@ -120,6 +120,10 @@ describe('valid and invalid frame fixtures', () => {
       'request-mockup-point.json',
       'request-projects-clone.json',
       'request-prompt-answer.json',
+      'request-schedules-add.json',
+      'request-schedules-list.json',
+      'request-schedules-remove.json',
+      'request-schedules-run.json',
       'request-session-attach-generation.json',
       'request-session-attach.json',
       'request-session-live.json',
@@ -233,7 +237,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(74);
+    expect(Object.keys(methodSchemas)).toHaveLength(78);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -248,6 +252,10 @@ describe('request params are checked against their method', () => {
         'tune.get',
         'tune.set',
         'tune.reload',
+        'schedules.list',
+        'schedules.add',
+        'schedules.run',
+        'schedules.remove',
         'config.set',
         'files.complete',
         'image.read',

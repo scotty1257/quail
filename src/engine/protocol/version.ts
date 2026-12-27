@@ -37,7 +37,8 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter(
 /**
  * The requests that change a conversation and would change it again if they were made twice (1.25), or do harm if they
  * came late: a Stop that arrives after its turn stops the next one, a delete made again deletes a conversation that was
- * continued on another device meanwhile, and an undo made again takes back the change before. The hub remembers its reply to each, so a client whose connection dropped
+ * continued on another device meanwhile, an undo made again takes back the change before, and a scheduled question added
+ * or run again (1.30) asks everything twice. The hub remembers its reply to each, so a client whose connection dropped
  * before that reply asks for it (request.outcome) and never has to guess whether to ask again. Shared by the hub and the
  * browser client.
  */
@@ -51,6 +52,8 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'turn.interrupt',
   'sessions.delete',
   'memory.undo',
+  'schedules.add',
+  'schedules.run',
 ]);
 
 /**
@@ -72,3 +75,9 @@ export const VOICE_LIMITS = {
   sampleRate: 16_000,
   speechChars: 200,
 } as const;
+
+/**
+ * How long the two texts of a scheduled question may be (1.30), shared by the engine's schemas and the page's form, which
+ * says so beside the field.
+ */
+export const SCHEDULE_LIMITS = { whenChars: 100, questionChars: 4000 } as const;

@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { SessionHub } from '../src/engine/hub';
+import { type HubClientOptions, type HubOptions, SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { activeRecords, addRecord, forgetRecord } from '../src/store/memory';
+import { listSchedules } from '../src/store/schedules';
+import { fakeLaunchd } from './fake-launchd';
 import { FakeOllama, held } from './fake-ollama';
 import { NO_LOCAL_SERVER } from './helpers';
 import { WAITS_FOR_GATE } from './shell-gate';
@@ -42,7 +44,7 @@ beforeEach(() => {
   hub = new SessionHub({ config: testConfig(), roots: [root] });
 });
 afterEach(() => hub.closeAll());
-async function newHub(o: { eventBuffer?: number; idleCloseMs?: number }) {
+async function newHub(o: Pick<HubOptions, 'eventBuffer' | 'idleCloseMs' | 'mac'>) {
   await hub.closeAll();
   hub = new SessionHub({ config: testConfig(), roots: [root], ...o });
 }
@@ -76,7 +78,7 @@ class FakeSocket implements WebSocketLike {
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   onclose: ((ev: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  private conn = hub.attach({ send: (f) => this.deliver(f) });
+  private conn;
   private open = true;
   private gone = false;
   private events = 0;
@@ -87,7 +89,8 @@ class FakeSocket implements WebSocketLike {
    * `lateMs` the page hears the close first and the engine gets the request that much later, on the old socket.
    */
   cutAt?: { method: string; heard: boolean; lateMs?: number };
-  constructor() {
+  constructor(who?: HubClientOptions) {
+    this.conn = hub.attach({ send: (f) => this.deliver(f) }, who);
     setTimeout(() => this.onopen?.(), 0);
   }
   send(text: string): void {
@@ -135,13 +138,13 @@ class FakeSocket implements WebSocketLike {
     setTimeout(() => this.open && this.onmessage?.({ data }), 0);
   }
 }
-function page(schedule: (ms: number, fn: () => void) => void = (_ms, fn) => setTimeout(fn, 0)) {
+function page(schedule: (ms: number, fn: () => void) => void = (_ms, fn) => setTimeout(fn, 0), who?: HubClientOptions) {
   const sockets: FakeSocket[] = [];
   const states: ConnectionState[] = [];
   const connection = new Connection({
     url: 'wss://quail.example/ws',
     socket: () => {
-      const s = new FakeSocket();
+      const s = new FakeSocket(who);
       sockets.push(s);
       return s;
     },
@@ -1204,6 +1207,39 @@ describe('an undo in the memories whose reply the connection lost', () => {
       'Quail can’t tell whether that went through. Look at your facts before you do it again.',
     );
     expect(facts()).toEqual(['Likes tea.']);
+  });
+});
+
+describe('a scheduled question added in the app, whose reply the connection lost', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+  const mac = () => ({ launchd: fakeLaunchd(), program: () => ['/bin/sh', '/bin/cat'] });
+  beforeEach(() => void Object.defineProperty(process, 'platform', { value: 'darwin' }));
+  afterEach(() => void Object.defineProperty(process, 'platform', platform));
+
+  /** Adds one, which the engine hears. `meanwhile` happens before the page is back. */
+  async function added(meanwhile: () => unknown = () => {}) {
+    await newHub({ mac: mac() });
+    const back: (() => void)[] = [];
+    const app = page((_ms, fn) => back.push(fn), { operator: true });
+    await app.connection.request('schedules.list', {});
+    app.sockets[0].cutAt = { method: 'schedules.add', heard: true };
+    const adding = app.connection.request('schedules.add', { when: 'hourly', question: 'news' }).catch((e: Error) => e);
+    await waitFor(() => (back.length > 0 && listSchedules().length === 1 ? 1 : undefined), 'the drop');
+    await meanwhile();
+    for (const open of back) open();
+    return adding;
+  }
+
+  it('says that it was added once the page is back, and is not added twice', async () => {
+    expect(await added()).toMatchObject({ note: expect.stringMatching(/^The question runs hourly/) });
+    expect(listSchedules()).toHaveLength(1);
+  });
+
+  it('says where to look when the engine started again meanwhile', async () => {
+    expect(await added(() => newHub({ mac: mac() }))).toMatchObject({
+      message: 'Quail can’t tell whether that went through. Look for it in the list before you do it again.',
+    });
+    expect(listSchedules()).toHaveLength(1);
   });
 });
 

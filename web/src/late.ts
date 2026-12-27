@@ -101,6 +101,11 @@ export const LATE = {
   'tune.set': press('change the value', 'Change it again'),
   // It stops what the model is saying by then.
   'tune.reload': press('reload the model', 'Press Reload model again'),
+  // The scheduled questions. A run asks its model there and then.
+  'schedules.list': 'reads',
+  'schedules.add': press('add the question', 'Press Add again'),
+  'schedules.run': press('start the question', 'Press Run now again'),
+  'schedules.remove': press('remove the question', 'Press Remove again'),
   'doctor.run': 'reads',
   'stats.get': 'reads',
   'models.list': 'reads',
