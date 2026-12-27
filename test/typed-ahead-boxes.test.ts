@@ -326,9 +326,8 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     mount(t, createElement(Opening, { box: box.draw(1, (a) => answers.push(a)) }));
     await until(() => t.shows('filter: yes'), 'the filter');
     expect(answers).toEqual([]);
-    extra += 10 * APPROVAL_GRACE_MS;
-    t.stdin.push('\r');
-    await until(() => answers.length > 0, 'the answer');
+    // The box can be on screen here before it has heard so, and an Enter it takes for one typed ahead answers nothing.
+    await answersLater(t, answers, '\r');
     expect(answers).toEqual(['yes']);
   });
 
