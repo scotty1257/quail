@@ -791,14 +791,15 @@ describe('The menu-bar icon’s menu', () => {
     expect(fake.windows).toHaveLength(2);
   });
 
-  it('opens New for one that is gone by the time it is clicked', async () => {
+  it('opens the one it names, also when that has left the lists since the menu was opened', async () => {
     const home = await launchApp();
     lists({ waiting: [row] });
     const clicked = item('Fix the login · quail');
     lists({});
     clicked.click();
-    expect(fake.windows).toEqual([home]);
-    expect(commandsTo(home)).toEqual([{ kind: 'newConversation' }]);
+    expect(fake.windows).toHaveLength(2);
+    expect(fake.windows[1].webContents.url).toBe(`${APP_ORIGIN}/c/${ID}`);
+    expect(commandsTo(home)).toEqual([]);
   });
 
   it('is replaced only when something in it changed, however often the engine speaks', async () => {
@@ -811,6 +812,11 @@ describe('The menu-bar icon’s menu', () => {
     lists({ running: [row] });
     startTurn();
     expect(tray.menusSet).toBe(set);
+    // A queued message starts: the turn before it ended, and the engine's lists never said so.
+    endTurn();
+    startTurn();
+    expect(tray.menusSet).toBe(set);
+    expect(tray.menu[0].label).toBe('1 running');
     lists({ running: [{ ...row, title: 'Fix the sign-in' }] });
     expect(tray.menusSet).toBe(set + 1);
     expect(item('Fix the sign-in · quail')).toBeDefined();

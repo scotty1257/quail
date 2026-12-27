@@ -4,7 +4,7 @@ import { type ConversationLists, SessionHub } from '../src/engine/hub';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { closeDb as closeStore } from '../src/store/db';
 import { QUAIL_VERSION } from '../src/version';
-import { onlyChanges } from './changes';
+import { oncePerTurn, onlyChanges } from './changes';
 import {
   ENGINE_SHUTDOWN_GUARD_MS,
   type EngineToMain,
@@ -70,13 +70,15 @@ export function startEngine(o: EngineOptions): Engine {
     (lists) => o.parent.post({ type: 'conversations', ...lists }),
     NO_CONVERSATIONS,
   );
-  const stopWatching = hub.watchLists(() => postLists(hub.lists()));
+  const lists = oncePerTurn(() => postLists(hub.lists()));
+  const stopWatching = hub.watchLists(lists.ask);
 
   let stopping: Promise<void> | undefined;
   const shutdown = () => {
     stopping ??= closeEverything(hub, mcp, o.closeDb ?? closeStore, () => {
       stopObserving();
       stopWatching();
+      lists.cancel();
       o.parent.post({ type: 'closed' });
     });
     return stopping;

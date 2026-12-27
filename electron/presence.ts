@@ -37,12 +37,8 @@ export interface TrayState {
  * beside the icon; then a turn running; then a reply that was ready while Quail was in the background (`done`).
  */
 export function trayState(counts: AttentionCounts, done: boolean): TrayState {
-  const parts = [
-    ...(counts.running > 0 ? [`${counts.running} running`] : []),
-    ...(counts.waiting > 0 ? [`${counts.waiting} waiting`] : []),
-  ];
   const glyph: TrayGlyph = counts.waiting > 0 ? 'needs' : counts.running > 0 ? 'busy' : done ? 'done' : 'idle';
-  const summary = parts.join(' · ');
+  const summary = countWords(counts);
   const quiet = glyph === 'done' ? 'a reply is ready' : 'nothing running';
   return {
     glyph,
@@ -52,12 +48,17 @@ export function trayState(counts: AttentionCounts, done: boolean): TrayState {
   };
 }
 
+/** "2 running · 1 waiting", without a part that counts none; empty when both do. */
+const countWords = ({ running, waiting }: AttentionCounts): string =>
+  [...(running > 0 ? [`${running} running`] : []), ...(waiting > 0 ? [`${waiting} waiting`] : [])].join(' · ');
+
 /** What an item in the menu-bar icon's menu asks for. */
 export type TrayCommand = 'show' | 'newConversation' | 'quit' | Extract<DesktopCommand, { kind: 'openConversation' }>;
 
 /** What the menu-bar icon's menu shows, and so all that a new menu is built for. */
 export interface TrayMenuState {
-  status: TrayState['status'];
+  /** The status line (menuStatus). */
+  status: string;
   conversations: Readonly<ConversationLists>;
 }
 
@@ -68,13 +69,17 @@ const LISTED = 5;
 const TITLE_CHARS = 40;
 const FOLDER_CHARS = 24;
 
-/** The status line for the counts when no turn runs, nothing waits and no reply is ready (trayState). */
-const NOTHING_RUNS = 'Nothing running';
+/**
+ * The menu's status line: how many conversations it lists as running and as waiting, or the icon's own `status` when it
+ * lists neither. The icon counts turns, and the lists say more: a /compact holds a conversation and is no turn, and a
+ * turn that waits for you is one row, under Waiting for you alone.
+ */
+export const menuStatus = (status: string, { waiting, running }: Readonly<ConversationLists>): string =>
+  countWords({ running: running.length, waiting: waiting.length }) || status;
 
 /**
  * The menu-bar icon's menu: the status line, the conversations that wait for you, that run and that have a new reply,
- * then Show Quail, New Conversation and Quit Quail. The line counts turns, and the lists also have a conversation that
- * something else holds (/compact): above one, the line does not say that nothing runs.
+ * then Show Quail, New Conversation and Quit Quail.
  */
 export function trayMenu(
   { status, conversations }: TrayMenuState,
@@ -82,9 +87,8 @@ export function trayMenu(
   send: (c: TrayCommand) => void,
 ): MenuItemConstructorOptions[] {
   const { waiting, running, unseen } = conversations;
-  const isWrong = status === NOTHING_RUNS && waiting.length + running.length > 0;
   return [
-    ...(isWrong ? [] : [{ label: status, enabled: false }]),
+    { label: status, enabled: false },
     ...listItems('Waiting for you', waiting, home, send),
     ...listItems('Running', running, home, send),
     ...listItems('New reply', unseen, home, send),
@@ -124,11 +128,6 @@ function conversationLabel({ title, cwd }: ListedConversation, home: string): st
   return [clipToWords(words, TITLE_CHARS), ...(folder ? [clipToWords(folder, FOLDER_CHARS)] : [])]
     .map(asLabel)
     .join(' · ');
-}
-
-/** Whether a conversation still waits, runs or has a new reply. */
-export function isListed({ waiting, running, unseen }: Readonly<ConversationLists>, sessionId: string): boolean {
-  return [waiting, running, unseen].some((list) => list.some((c) => c.sessionId === sessionId));
 }
 
 /** The title of the notification for a reply that is ready, which is what marks the menu-bar icon done. */

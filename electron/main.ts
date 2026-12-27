@@ -83,7 +83,7 @@ import { allowPermission, microphoneCheck, microphoneGrant } from './permissions
 import {
   type DoneEvent,
   doneStep,
-  isListed,
+  menuStatus,
   suspendNote,
   type TrayCommand,
   type TrayMenuState,
@@ -1052,7 +1052,7 @@ function updateTray(): void {
   tray.setImage(trayImage(state.glyph));
   tray.setTitle(state.title);
   tray.setToolTip(state.tooltip);
-  showTrayMenu({ status: state.status, conversations });
+  showTrayMenu({ status: menuStatus(state.status, conversations), conversations });
 }
 
 /**
@@ -1084,8 +1084,9 @@ function markReply(event: DoneEvent): void {
 
 /**
  * Carries out a menu-bar menu item. The app is in the background when its menu is used, so it is brought to the
- * front first; New Conversation goes to the front app window, or opens one. So does a conversation that is gone by the
- * time it is clicked, in a menu that was open since: its page would have nothing to show.
+ * front first; New Conversation goes to the front app window, or opens one. A conversation always opens, also when it has
+ * left the lists since the menu was opened (it finished, or its reply was read on the phone). The page of one that was
+ * deleted says so and offers a new one.
  */
 function runTrayCommand(command: TrayCommand): void {
   if (command === 'quit') {
@@ -1093,7 +1094,7 @@ function runTrayCommand(command: TrayCommand): void {
     return;
   }
   app.focus({ steal: true });
-  if (typeof command === 'object' && canShow(command.sessionId)) {
+  if (typeof command === 'object') {
     showConversation(command.sessionId);
     return;
   }
@@ -1176,10 +1177,6 @@ function showConversation(sessionId: string): void {
   const path = conversationPath(sessionId);
   if (path) createWindow(path);
 }
-
-/** Whether a conversation the menu named is still there: a list has it, or the window that has just shown its reply. */
-const canShow = (sessionId: string): boolean =>
-  isListed(conversations, sessionId) || windowShowing(sessionId, windowStates) !== undefined;
 
 /** Carries out an item of the Dock icon's menu, which is used with the app in the background, as the menu bar's is. */
 function runDockCommand(command: DockCommand): void {

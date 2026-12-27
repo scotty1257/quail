@@ -1,11 +1,11 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { onlyChanges } from '../electron/changes';
+import { oncePerTurn, onlyChanges } from '../electron/changes';
 import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from '../electron/glyphs';
 import { NO_CONVERSATIONS } from '../electron/messages';
 import {
   doneStep,
-  isListed,
+  menuStatus,
   suspendNote,
   type TrayCommand,
   trayMenu,
@@ -146,12 +146,6 @@ describe('trayMenu', () => {
     expect(long.length).toBeLessThan(75);
   });
 
-  it('does not say that nothing runs above a conversation that does (a /compact is no turn)', () => {
-    expect(drawn(menuOf({ running: [chat('r')] }))[0]).toBe('-');
-    expect(drawn(menuOf({ waiting: [chat('w')] }))).not.toContain('Nothing running');
-    expect(drawn(menuOf({ unseen: [chat('u')] }))[0]).toBe('Nothing running');
-  });
-
   it('shows the status line, then Show Quail, New Conversation and Quit Quail, each sending its command', () => {
     const menu = menuOf({}, trayState({ waiting: 1, running: 2 }, false).status);
     expect(menu[0]).toMatchObject({ label: '2 running · 1 waiting', enabled: false });
@@ -167,11 +161,26 @@ describe('trayMenu', () => {
   });
 });
 
-describe('isListed', () => {
-  it('finds a conversation in any of the lists', () => {
-    const lists = { waiting: [chat('w')], running: [chat('r')], unseen: [chat('u')] };
-    for (const id of ['w', 'r', 'u']) expect(isListed(lists, id)).toBe(true);
-    expect(isListed(lists, 'gone')).toBe(false);
+describe('menuStatus', () => {
+  const lists = (waiting: number, running: number, unseen = 0) => {
+    const chats = (n: number) => Array.from({ length: n }, (_, i) => chat(`c${i}`));
+    return { waiting: chats(waiting), running: chats(running), unseen: chats(unseen) };
+  };
+
+  it('counts what the menu lists below it, whatever the counts of turns say', () => {
+    // One turn that waits for an approval both runs and waits: it is one row, under Waiting for you.
+    expect(menuStatus('1 running · 1 waiting', lists(1, 0))).toBe('1 waiting');
+    // A /compact holds a conversation and is no turn.
+    expect(menuStatus('1 running', lists(0, 2))).toBe('2 running');
+    expect(menuStatus('Nothing running', lists(0, 1))).toBe('1 running');
+    expect(menuStatus('A reply is ready', lists(2, 1, 1))).toBe('1 running · 2 waiting');
+  });
+
+  it('says what the icon does when nothing waits or runs in the lists', () => {
+    expect(menuStatus('Nothing running', lists(0, 0, 3))).toBe('Nothing running');
+    expect(menuStatus('A reply is ready', lists(0, 0, 1))).toBe('A reply is ready');
+    // The icon's counts come a moment before the lists.
+    expect(menuStatus('1 running', lists(0, 0))).toBe('1 running');
   });
 });
 
@@ -184,6 +193,27 @@ describe('onlyChanges', () => {
     show({ a: [1, 2] });
     show({ a: [1] });
     expect(applied).toEqual([{ a: [1] }, { a: [1, 2] }, { a: [1] }]);
+  });
+});
+
+describe('oncePerTurn', () => {
+  const turn = () => new Promise((r) => setImmediate(r));
+
+  it('acts once a turn of the event loop, after everything in it, and not once cancelled', async () => {
+    let value = 0;
+    const seen: number[] = [];
+    const tell = oncePerTurn(() => seen.push(value));
+    for (value = 1; value < 3; value++) tell.ask();
+    expect(seen).toEqual([]);
+    await turn();
+    expect(seen).toEqual([3]);
+    tell.ask();
+    await turn();
+    expect(seen).toEqual([3, 3]);
+    tell.ask();
+    tell.cancel();
+    await turn();
+    expect(seen).toEqual([3, 3]);
   });
 });
 

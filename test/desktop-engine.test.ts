@@ -412,6 +412,26 @@ describe('the lists of conversations the engine tells the main process', () => {
     expect(lists.length).toBeLessThanOrEqual(4);
   });
 
+  it('says nothing of the moment between a turn and the queued message that starts after it', async () => {
+    const { send, posted } = start();
+    let release = () => {};
+    const until = new Promise<void>((r) => {
+      release = r;
+    });
+    fake.script = [{ first: 'One ', content: 'two.', until }, { content: 'Three.' }];
+    const window = connect(send);
+    const { sessionId } = await chat(window, 'first');
+    await window.result('turn.submit', { sessionId, text: 'second', queue: true });
+    release();
+    await waitFor(() => (latest(posted)?.unseen.length ? true : undefined), 'the mark');
+    expect(attentionOf(posted).filter((m) => kindOf(m) === 'turn.ended')).toHaveLength(2);
+    expect(listsOf(posted).map((m) => [m.running.length, m.unseen.length])).toEqual([
+      [1, 0],
+      [0, 0],
+      [0, 1],
+    ]);
+  });
+
   it('follows a rename and a delete of one that is only saved', async () => {
     const { send, posted } = start();
     fake.script = [{ content: 'Hello.' }];
@@ -423,6 +443,7 @@ describe('the lists of conversations the engine tells the main process', () => {
     await window.result('sessions.rename', { sessionId, title: 'Greetings' });
     await waitFor(() => (unseenTitles(posted)?.[0] === 'Greetings' ? true : undefined), 'the new title');
     await window.result('sessions.delete', { sessionIds: [sessionId] });
+    await waitFor(() => (latest(posted)?.unseen.length === 0 ? true : undefined), 'it to go');
     expect(latest(posted)).toEqual({ type: 'conversations', waiting: [], running: [], unseen: [] });
   });
 
@@ -446,7 +467,7 @@ describe('the lists of conversations the engine tells the main process', () => {
     const { sessionId } = await chat(window, 'hi');
     await waitFor(() => (unseenTitles(posted)?.length ? true : undefined), 'the mark');
     await window.result('sessions.seen', { sessionId });
-    expect(latest(posted)?.unseen).toEqual([]);
+    await waitFor(() => (latest(posted)?.unseen.length === 0 ? true : undefined), 'the mark to go');
   });
 
   it('posts what an earlier engine left unseen, after ready', async () => {
