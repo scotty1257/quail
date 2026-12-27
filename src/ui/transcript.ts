@@ -14,7 +14,7 @@ import { replyShown } from '../interaction/strip';
 import type { TurnStats } from '../interaction/turnstats';
 import { runProblems } from '../settings';
 import { autoModeWarning } from '../startup';
-import { takeDbRecovery } from '../store/db';
+import { markSeen, takeDbRecovery } from '../store/db';
 import type { Risk, ToolResult } from '../tools/registry';
 import { tildify } from '../util/format';
 import { displayText, nameInOneLine } from '../util/text';
@@ -172,6 +172,16 @@ export function startupNotices(
   return out;
 }
 
+/** Takes the mark of a new reply off a saved conversation that is on screen here, as a page does (sessions.seen). */
+function seenHere({ savedId }: Pick<Session, 'savedId'>): void {
+  if (savedId === undefined) return;
+  try {
+    markSeen(savedId);
+  } catch {
+    // Only the mark stays: a database that can't be written says so when the conversation is saved.
+  }
+}
+
 /** The transcript's items and the ways to add to it. `width` is what Markdown is wrapped to when it is pushed. */
 export function useTranscript(showBanner: boolean, width: number) {
   const [items, setItems] = useState<Item[]>(() => (showBanner ? [{ id: nextId++, kind: 'banner' }] : []));
@@ -183,8 +193,14 @@ export function useTranscript(showBanner: boolean, width: number) {
     (text: string) => push({ kind: 'md', first: true, rendered: renderMarkdown(text, width), source: text, width }),
     [push, width],
   );
-  /** Replay a stored conversation into the transcript. */
-  const replay = useCallback((s: Session) => push(...replayItems(s, width)), [push, width]);
+  /** Replay a stored conversation into the transcript, where its owner sees every reply in it. */
+  const replay = useCallback(
+    (s: Session) => {
+      push(...replayItems(s, width));
+      seenHere(s);
+    },
+    [push, width],
+  );
   /** Start over with just the banner (before a /retry, /rewind or /resume replays). */
   const reset = useCallback(() => setItems([{ id: nextId++, kind: 'banner' }]), []);
   /** Empty the transcript, banner included (/clear). */

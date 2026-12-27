@@ -7,7 +7,7 @@ import { watchSeen } from '../web/src/seen';
  * window are plain values, changed as the engine and the owner would.
  */
 
-type Chat = { holdsAll: boolean; stopped?: boolean; ended?: string };
+type Chat = { holdsAll: boolean; ended?: string };
 
 function page(o: { visible?: boolean } = {}) {
   const chats = new Map<string, Chat>();
@@ -15,6 +15,7 @@ function page(o: { visible?: boolean } = {}) {
   const listeners = new Set<() => void>();
   const window = { visible: o.visible ?? true };
   const said: string[] = [];
+  const turns: (string | undefined)[] = [];
   const subscribe = (fn: () => void) => {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -26,12 +27,14 @@ function page(o: { visible?: boolean } = {}) {
         return (turnId === undefined ? {} : { ended: { turnId, outcome: 'done' } }) as never;
       },
       holdsAll: (id: string) => chats.get(id)?.holdsAll ?? false,
-      stopped: (id: string) => (chats.get(id)?.stopped ? { message: 'Its folder is gone.' } : undefined),
       subscribe,
     },
     live: { view: () => marks, subscribe: (fn) => void subscribe(fn) as never },
     visible: () => window.visible,
-    say: (id) => said.push(id),
+    say: (id, turnId) => {
+      said.push(id);
+      turns.push(turnId);
+    },
   });
   const tell = () => {
     for (const fn of listeners) fn();
@@ -51,7 +54,9 @@ function page(o: { visible?: boolean } = {}) {
   };
   /** What was said since the last time this was asked. */
   const heard = () => said.splice(0);
-  return { chat, mark, look, heard, show: seen.show };
+  /** The turns that were named since the last time this was asked, undefined for a word that named none. */
+  const named = () => turns.splice(0);
+  return { chat, mark, look, heard, named, show: seen.show };
 }
 
 describe('watchSeen', () => {
@@ -139,10 +144,24 @@ describe('watchSeen', () => {
     expect(p.heard()).toEqual(['a']);
   });
 
-  it('says so of one that can’t be opened, whose dot nothing else would ever take away', () => {
+  it('says nothing of one that can’t be opened or got back, whose reply it does not show', () => {
     const p = page();
     p.show('a');
-    p.chat('a', { stopped: true });
-    expect(p.heard()).toEqual(['a']);
+    p.chat('a', { holdsAll: false });
+    p.mark('a', 'unseen');
+    p.look(false);
+    p.look(true);
+    expect(p.heard()).toEqual([]);
+  });
+
+  it('names the turn whose end it shows, and none while the next one runs or before any ended', () => {
+    const p = page();
+    p.chat('a', { holdsAll: true });
+    p.show('a');
+    p.chat('a', { ended: 't1' });
+    expect(p.named()).toEqual([undefined, 't1']);
+    p.chat('a', { ended: undefined });
+    p.mark('a', 'unseen');
+    expect(p.named()).toEqual([undefined]);
   });
 });

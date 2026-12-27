@@ -159,10 +159,10 @@ Its menu has a status line ("2 running · 1 waiting") that counts what it lists,
 for you, Running and New reply, as the sidebar marks them, whether or not a window shows them. A click brings Quail
 forward on that conversation, also when it has finished or been read elsewhere since the menu was opened; the page of
 one that was deleted says so and offers a new one. Each list names five and then says "2 more…", which shows Quail, as
-Show Quail does; New Conversation and Quit Quail come last. A conversation is named by its title and its
-folder ("Fix the login · quail"), which a notification never does: this menu opens only when you click it. The engine
-tells the app what the lists hold each time one of them or a title changes (`conversations` in `electron/messages.ts`),
-and a menu is replaced only then, so one you have open stays open while a reply streams.
+Show Quail does; New Conversation and Quit Quail come last. A conversation is named by its title and its folder ("Fix
+the login · quail"), which a notification never does: this menu opens only when you click it. The engine tells the app
+what the lists hold each time one of them or a title changes (`conversations` in `electron/messages.ts`), and a menu is
+replaced only then, so one you have open stays open while a reply streams.
 
 **The Dock icon's menu** has New Conversation and the five folders you opened last, under the names Open Recent gives
 them. A click opens a conversation there in the mode the folder was last opened in.

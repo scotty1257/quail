@@ -240,8 +240,10 @@ function dataMethodSchemas() {
     /**
      * 1.30: a page shows the conversation, to its last reply, in a window its owner can see. The mark that the reply
      * was not seen goes, for every client. Nothing else changes, and a conversation that has no mark is no error.
+     * `turnId` is the last turn whose end the page shows, when it knows one: a word that comes late, after a newer
+     * turn's reply, leaves that one's mark.
      */
-    'sessions.seen': z.strictObject({ sessionId }),
+    'sessions.seen': z.strictObject({ sessionId, turnId: z.string().min(1).optional() }),
     'sessions.delete': z.strictObject({ sessionIds: z.array(sessionId).min(1).max(100) }),
     /** `after` (1.24) is the uid of the last memory a cut list gave: the reply goes on from there. */
     'memory.list': z.strictObject({

@@ -426,6 +426,7 @@ describe('a conversation found by its title', { timeout: 30_000 }, () => {
   it('is resumed as /resume resumes it, with the draft left in the box', async () => {
     save('trip', 'Ferries to Lisbon');
     save('said', 'Lunch', 'lisbon');
+    for (const id of ['trip', 'said']) store.markUnseen(store.loadSessionById(id)?.uid ?? '');
     const a = await open();
     try {
       await a.press('half a thought');
@@ -436,6 +437,8 @@ describe('a conversation found by its title', { timeout: 30_000 }, () => {
       await a.press(ENTER);
       await until(() => a.has('Resumed “Ferries to Lisbon”'), 'the conversation');
       expect(a.has('Answer to trip.')).toBe(true);
+      // Its reply is on screen here, so no list says it is new any more.
+      expect(store.unseenSessions().map((s) => s.id)).toEqual(['said']);
       expect(a.has('› half a thought')).toBe(true);
       expect(loadHistory()).toEqual([]);
       expect(fake.requests).toEqual([]);

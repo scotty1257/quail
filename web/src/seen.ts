@@ -3,7 +3,7 @@ import type { Conversations } from './store';
 
 /** What watchSeen needs from the page; a test passes plain functions. */
 export interface SeenPage {
-  conversations: Pick<Conversations, 'get' | 'holdsAll' | 'stopped' | 'subscribe'>;
+  conversations: Pick<Conversations, 'get' | 'holdsAll' | 'subscribe'>;
   /** The marks in Recent: the engine may have marked the conversation this page shows. */
   live: Pick<ReturnType<typeof liveActivity>, 'view' | 'subscribe'>;
   /**
@@ -11,8 +11,11 @@ export interface SeenPage {
    * minimised are not visible; one beside another window is, whichever has the keyboard.
    */
   visible: () => boolean;
-  /** Tells the engine that the owner has seen the conversation (sessions.seen). */
-  say: (sessionId: string) => void;
+  /**
+   * Tells the engine that the owner has seen the conversation (sessions.seen), to the end of turn `turnId`: undefined
+   * while the next one runs, and when none has ended since the page opened it.
+   */
+  say: (sessionId: string, turnId?: string) => void;
 }
 
 /** What was last said: the conversation, the turn that had ended last in it, and whether it was marked then. */
@@ -25,8 +28,7 @@ interface Said {
 /**
  * Tells the engine when its owner has seen the conversation on screen, so that it is marked in no list: when it opens,
  * when a turn ends in it, and when the page comes back into view. Only a page that holds all of it says so: one that is
- * still behind has not drawn the reply. One that can't be opened says so too, as the page then says why, and nothing
- * else would ever take its mark away.
+ * still behind, or could not open it or get it back, has not drawn the reply.
  */
 export function watchSeen(o: SeenPage): {
   /** The conversation on screen, or undefined on any other page. */
@@ -38,21 +40,19 @@ export function watchSeen(o: SeenPage): {
   /** Undefined while the conversation is not in view, so that it is said again once it is. */
   let said: Said | undefined;
 
-  const inView = (id: string) =>
-    o.visible() && (o.conversations.holdsAll(id) || o.conversations.stopped(id) !== undefined);
-
   const check = () => {
-    if (shown === undefined || !inView(shown)) {
+    if (shown === undefined || !o.visible() || !o.conversations.holdsAll(shown)) {
       said = undefined;
       return;
     }
     const before = said?.id === shown ? said : undefined;
+    const ended = o.conversations.get(shown)?.ended?.turnId;
     // The next turn's start clears how the last one ended, which is nothing new to see.
-    const turnId = o.conversations.get(shown)?.ended?.turnId ?? before?.turnId;
+    const turnId = ended ?? before?.turnId;
     const marked = o.live.view().get(shown) === 'unseen';
     said = { id: shown, turnId, marked };
     if (before && before.turnId === turnId && (before.marked || !marked)) return;
-    o.say(shown);
+    o.say(shown, ended);
   };
 
   o.conversations.subscribe(check);

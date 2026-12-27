@@ -180,7 +180,7 @@ function keep(session: Session | undefined): { saved?: string; unsaved?: string 
 
 /**
  * Marks the conversation as one with a reply its owner has not seen: nobody watched the run. An open Quail shows that
- * when it next reads its lists. The run went as it did either way, so a database that can't be written is let be.
+ * within MARKS_EVERY_MS. The run went as it did either way, so a database that can't be written is let be.
  */
 function markForOwner(session: Session | undefined): void {
   try {

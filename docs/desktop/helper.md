@@ -817,18 +817,23 @@ The hub keeps which conversations have a reply their owner has not seen. The std
 - `sessions.seen` takes a `sessionId` and says that a window its owner can see shows that conversation, to its last
   reply. The mark goes, for every client, and the reply is `{ "seen": true }`, also when there was none. Any client that
   may pin or rename may send it, and it need not follow the conversation. It changes neither the conversation's
-  last-active time nor its place in a list.
+  last-active time nor its place in a list. An optional `turnId` is the last turn whose end the window shows. When a
+  newer turn has ended since, the word came late and the mark stays.
 - The `live` frame says `unseen: true` while the conversation is marked. The hub sends one when that changes too, and
   each frame says all three things, so one without the field takes the mark away.
 - `session.live` lists in `unseen` the ids of the marked conversations, open or not. It is left out when there are none.
 
 A turn that ends marks its conversation, also when it failed. One its owner stopped does not, nor does one that ended
-for a message sent into it (`goesOn`), or a command that is no turn. When a client follows the conversation, the hub
-waits a second and a half for a `sessions.seen` before it marks anything, so a reply that is on screen is never marked
-for a moment, there or on another device. The marks are kept with the saved conversations: they outlive the engine, and
-go with a conversation that is deleted. A scheduled question marks its own conversation. That is another process, so the
-hub notices it when a client next asks `session.live` or `sessions.list`.
+for a message sent into it (`goesOn`), or a command that is no turn. One that the engine cuts off as it stops does mark
+it, though it ends as `interrupted` too. When a client follows the conversation, the hub waits a second and a half for a
+`sessions.seen` before it marks anything, so a reply that is on screen is never marked for a moment, there or on another
+device. The marks are kept with the saved conversations: they outlive the engine, and go with a conversation that is
+deleted.
+
+A scheduled question marks its own conversation, and the terminal takes the mark off a conversation it opens. Both are
+other processes, so the hub reads the marks again when a client asks `session.live` or `sessions.list`, and on a Mac
+every 30 seconds as well. It sends nothing when none came or went.
 
 A client sends `sessions.seen` when the conversation opens, when a turn ends in it and when its window comes back into
-view, once it has all of the conversation: while a replay is still on its way, the reply is not on screen yet. A client
-that doesn't know the field shows no mark.
+view, once it has all of the conversation: while a replay is still on its way, or when it could not open the
+conversation, the reply is not on screen. A client that doesn't know the field shows no mark.

@@ -16,7 +16,7 @@ import type { Config } from '../config';
 import type { McpHost } from '../mcp/host';
 import { cancelCapture, flushAllCaptures } from '../memory/capture';
 import { realTarget } from '../pathutil';
-import type { Parts } from '../schedule/manage';
+import { noSchedulesHere, type Parts } from '../schedule/manage';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import { type ShownImage, singleQuoted, type ToolDef } from '../tools/registry';
@@ -28,7 +28,7 @@ import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
 import { CAPABILITIES, type Capability, DELETED_KEPT_MS, ONCE_METHODS } from './protocol/version';
-import { SEEN_WAIT_MS, UnseenReplies } from './unseen';
+import { MARKS_EVERY_MS, SEEN_WAIT_MS, UnseenReplies } from './unseen';
 import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
 import { removedProject } from './workspace';
 
@@ -70,6 +70,11 @@ export interface HubOptions {
   idleCloseMs?: number;
   /** Default SEEN_WAIT_MS; the tests shorten it. */
   seenWaitMs?: number;
+  /**
+   * How often to read the marks of unseen replies again, which other processes write. Default MARKS_EVERY_MS on a Mac,
+   * and never elsewhere: quail web in the cloud has no scheduled runs and no terminal beside it.
+   */
+  marksEveryMs?: number;
   /**
    * Speech in and out for the voice.* methods. Default: whisper.cpp and Caramel-2, when both resolve for `config`
    * (resolveVoiceEngine), looked up once when first needed. `false` turns voice off; the tests pass a fake engine.
@@ -145,6 +150,8 @@ interface Conversation {
   generation: string;
   /** The title its last status gave: a first message names it before the session has the title. */
   title?: string;
+  /** The last turn that ended here with something to see (noteEnded): a page that shows only an older one is late. */
+  replied?: string;
   idleTimer?: NodeJS.Timeout;
 }
 
@@ -169,6 +176,10 @@ interface Activity {
 }
 
 const AT_REST: Activity = { running: false, waiting: false };
+
+/** Whether turn `a` is older than `b`, by the number in their ids (t1, t2 and on); no when either is unknown. */
+const isBefore = (a: string | undefined, b: string | undefined): boolean =>
+  a !== undefined && b !== undefined && Number(a.slice(1)) < Number(b.slice(1));
 
 interface Client {
   id: number;
@@ -264,6 +275,7 @@ export class SessionHub {
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
     this.unseen = new UnseenReplies({
       waitMs: o.seenWaitMs ?? SEEN_WAIT_MS,
+      everyMs: o.marksEveryMs ?? (noSchedulesHere() === undefined ? MARKS_EVERY_MS : undefined),
       changed: (sessionIds) => {
         for (const id of sessionIds) this.tellLive(id);
         this.tellListWatchers();
@@ -432,8 +444,9 @@ export class SessionHub {
       }
       case 'sessions.seen': {
         // Any client the transport let in may say so, as it may pin or rename: only it knows what its window shows.
-        const { sessionId } = frame.params;
-        this.unseen.seen(sessionId, this.conversations.get(sessionId)?.host.saved().id);
+        const { sessionId, turnId } = frame.params;
+        const conversation = this.conversations.get(sessionId);
+        if (!isBefore(turnId, conversation?.replied)) this.unseen.seen(sessionId, conversation?.host.saved().id);
         const result: MethodResult<'sessions.seen'> = { seen: true };
         return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result });
       }
@@ -967,11 +980,14 @@ export class SessionHub {
 
   /**
    * Marks a conversation whose turn ended until a page shows it: its reply, or why it failed. Not one its owner
-   * stopped, who was there, nor one that ended for a message, whose turn goes on with the work.
+   * stopped, who was there, nor one that ended for a message, whose turn goes on with the work. One that the engine
+   * cut off as it stops ends the same way as a stopped one, but its owner pressed no Stop.
    */
   private noteEnded(conversation: Conversation, frame: EventFrame): void {
     const ended = frame.controller;
-    if (ended?.kind !== 'turn.ended' || ended.outcome === 'interrupted' || ended.goesOn) return;
+    if (ended?.kind !== 'turn.ended' || ended.goesOn) return;
+    if (ended.outcome === 'interrupted' && !this.stopping) return;
+    conversation.replied = ended.turnId;
     this.unseen.ended(conversation.id, conversation.host.saved().uid, conversation.clients.size > 0);
   }
 

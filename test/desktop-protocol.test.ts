@@ -137,6 +137,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-sessions-inspect.json',
       'request-sessions-list.json',
       'request-sessions-pin.json',
+      'request-sessions-seen-turn.json',
       'request-sessions-seen.json',
       'request-todos-set.json',
       'request-tune-get.json',

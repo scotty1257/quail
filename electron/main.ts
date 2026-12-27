@@ -1084,9 +1084,9 @@ function markReply(event: DoneEvent): void {
 
 /**
  * Carries out a menu-bar menu item. The app is in the background when its menu is used, so it is brought to the
- * front first; New Conversation goes to the front app window, or opens one. A conversation always opens, also when it has
- * left the lists since the menu was opened (it finished, or its reply was read on the phone). The page of one that was
- * deleted says so and offers a new one.
+ * front first; New Conversation goes to the front app window, or opens one. A conversation always opens, also when it
+ * has left the lists since the menu was opened (it finished, or its reply was read on the phone). The page of one that
+ * was deleted says so and offers a new one.
  */
 function runTrayCommand(command: TrayCommand): void {
   if (command === 'quit') {

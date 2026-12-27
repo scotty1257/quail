@@ -105,7 +105,8 @@ const seen = watchSeen({
   live,
   visible: () => document.visibilityState === 'visible',
   // A lost answer costs a mark that goes the next time the conversation is on screen, and is nothing to tell the owner.
-  say: (sessionId) => void connection.request('sessions.seen', { sessionId }).catch(() => {}),
+  say: (sessionId, turnId) =>
+    void connection.request('sessions.seen', { sessionId, ...(turnId ? { turnId } : {}) }).catch(() => {}),
 });
 document.addEventListener('visibilitychange', seen.check);
 /** Tells a screen reader what happens in the conversation on screen, and when the page is offline. */

@@ -33,10 +33,12 @@ slash command typed in the composer, every page and every approval, is in the br
 ## Replies you haven't seen
 
 A conversation with a new reply is bold with a dot in the browser as in the Mac app, and the mark is the engine's, so a
-phone, a laptop and the app agree. A page takes it away by saying that it shows the conversation: the request
-`sessions.seen`, which any signed-in page may send. It learns of a mark from `unseen` in the answer to `session.live`,
-and from `unseen` on the `live` frame after that (protocol 1.30, in `docs/desktop/helper.md`). A page counts as shown
-only while the browser says it is visible: not in a background tab, and not on a phone that is locked.
+phone, a laptop and the app agree. A page takes it away by saying that it shows the conversation, and the last turn it
+shows of it: the request `sessions.seen`, which any signed-in page may send. It learns of a mark from `unseen` in the
+answer to `session.live`, and from `unseen` on the `live` frame after that (protocol 1.30, in `docs/desktop/helper.md`).
+A page counts as shown only while the browser says it is visible (not in a background tab, and not on a phone that is
+locked) and it holds the whole conversation: one that could not open it, or lost the connection half way, has shown no
+reply.
 
 ## The model list
 

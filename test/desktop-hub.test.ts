@@ -549,9 +549,18 @@ describe('the session hub', () => {
     const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     /** A new hub that waits `seenWaitMs` for a page that follows a conversation to say it shows the reply. */
-    const waits = async (seenWaitMs: number) => {
+    const waits = async (seenWaitMs: number, marksEveryMs?: number) => {
       await hub.closeAll();
-      hub = new SessionHub({ config: testConfig(), roots: [root], seenWaitMs });
+      hub = new SessionHub({ config: testConfig(), roots: [root], seenWaitMs, marksEveryMs });
+    };
+    /** A saved conversation no engine has open, and its uid. */
+    const savedChat = () => {
+      const sessionId = `sched-${++nextRequest}`;
+      store.saveSession({ id: sessionId, mode: 'chat', model: 'm', title: 'Today', cwd: root }, [
+        { role: 'user', content: 'hi' },
+      ]);
+      const { uid } = store.getDb().prepare('SELECT uid FROM sessions WHERE id = ?').get(sessionId) as { uid: string };
+      return { sessionId, uid };
     };
     const open = async (a: ReturnType<typeof client>) =>
       (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
@@ -679,14 +688,88 @@ describe('the session hub', () => {
       await waits(1);
       const a = client();
       await a.result('session.live', {});
-      const sessionId = `sched-${++nextRequest}`;
-      store.saveSession({ id: sessionId, mode: 'chat', model: 'm', title: 'Today', cwd: root }, [
-        { role: 'user', content: 'hi' },
-      ]);
-      const { uid } = store.getDb().prepare('SELECT uid FROM sessions WHERE id = ?').get(sessionId) as { uid: string };
+      const { sessionId, uid } = savedChat();
       store.markUnseen(uid);
       await a.result('sessions.list', {});
       expect(dots(a.frames, sessionId)).toEqual([true]);
+    });
+
+    it('hears of one that comes or goes while nobody asks for anything, and says it once', async () => {
+      await waits(1, 20);
+      const a = client();
+      await a.result('session.live', {});
+      const { sessionId, uid } = savedChat();
+      store.markUnseen(uid);
+      await waitFor(() => dots(a.frames, sessionId).at(-1), 'the mark');
+      await settle(100);
+      expect(dots(a.frames, sessionId)).toEqual([true]);
+      // As the terminal does when it opens the conversation.
+      store.markSeen(sessionId);
+      await waitFor(() => dots(a.frames, sessionId).at(-1) === false || undefined, 'it to go');
+    });
+
+    it('reads the marks again by itself on a Mac alone, where a schedule or a terminal can write them', () => {
+      const intervals = vi.spyOn(globalThis, 'setInterval');
+      const platform = vi.spyOn(process, 'platform', 'get');
+      try {
+        for (const [on, times] of [
+          ['darwin', 1],
+          ['linux', 0],
+        ] as const) {
+          platform.mockReturnValue(on);
+          intervals.mockClear();
+          void new SessionHub({ config: testConfig(), roots: [root] }).closeAll();
+          expect(intervals, on).toHaveBeenCalledTimes(times);
+        }
+      } finally {
+        platform.mockRestore();
+        intervals.mockRestore();
+      }
+    });
+
+    it('marks a turn that the engine cut off by stopping, with a window on it or none', async () => {
+      await waits(60_000);
+      const a = client();
+      const cutOff = async (text: string) => {
+        const sessionId = await open(a);
+        fake.script = [slowReply()];
+        await a.result('turn.submit', { sessionId, text });
+        await waitFor(() => a.events().find((f) => f.sessionId === sessionId && f.event?.type === 'text'), 'some text');
+        return sessionId;
+      };
+      const watched = await cutOff('one');
+      const left = await cutOff('two');
+      const b = client();
+      await b.result('session.attach', { sessionId: watched, afterSeq: 0 });
+      a.conn.detach();
+      await waits(60_000);
+      expect(await unseenNow(client())).toEqual(expect.arrayContaining([watched, left]));
+    });
+
+    it('keeps the mark of a reply when a word about the one before it comes late', async () => {
+      await waits(1);
+      const a = client();
+      const sessionId = await open(a);
+      fake.script = [{ content: 'One.' }, { content: 'Two.' }];
+      const first = (await ends(a, sessionId, 'first')).turnId;
+      const second = (await ends(a, sessionId, 'second')).turnId;
+      await waitFor(() => dots(a.frames, sessionId).at(-1) || undefined, 'the mark');
+      await a.result('sessions.seen', { sessionId, turnId: first });
+      expect(await unseenNow(a)).toContain(sessionId);
+      await a.result('sessions.seen', { sessionId, turnId: second });
+      expect(await unseenNow(a)).not.toContain(sessionId);
+    });
+
+    it('takes a late word for no answer to the reply that still waits for one', async () => {
+      await waits(100);
+      const a = client();
+      const sessionId = await open(a);
+      fake.script = [{ content: 'One.' }, { content: 'Two.' }];
+      const first = (await ends(a, sessionId, 'first')).turnId;
+      await a.result('sessions.seen', { sessionId, turnId: first });
+      await ends(a, sessionId, 'second');
+      await a.result('sessions.seen', { sessionId, turnId: first });
+      await waitFor(() => dots(a.frames, sessionId).at(-1) || undefined, 'the mark');
     });
 
     it('says nothing between a turn that ended for a message and the turn of that message', async () => {

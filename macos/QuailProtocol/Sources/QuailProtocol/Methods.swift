@@ -58,8 +58,9 @@ enum Methods {
         "sessions.rename": [sessionId, req("title", .nonEmptyString)],
         // 1.5: pin a saved conversation to the top of the lists, or unpin it. Its last-active time does not change.
         "sessions.pin": [sessionId, req("pinned", .bool)],
-        // 1.30: a window its owner can see shows the conversation's last reply, so its New reply mark goes.
-        "sessions.seen": [sessionId],
+        // 1.30: a window its owner can see shows the conversation's last reply, so its New reply mark goes. turnId is
+        // the last turn whose end it shows: a mark from a newer one stays.
+        "sessions.seen": [sessionId, opt("turnId", .nonEmptyString)],
         "sessions.delete": [req("sessionIds", .array(.nonEmptyString))],
         "memory.list": [opt("kind", .nonEmptyString), opt("query", .string), opt("entity", .count)],
         "memory.add": [req("text", .nonEmptyString)],
