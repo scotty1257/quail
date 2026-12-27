@@ -773,6 +773,8 @@ export interface SelectItem<T> {
   hint?: string;
   /** A sentence about the row, shown dimmed on the line under it and cut at the panel's width. */
   detail?: string;
+  /** What the row stands under, in a list whose search finds several kinds of thing: rows of one heading are together. */
+  heading?: string;
 }
 
 /**
@@ -833,13 +835,22 @@ function selectFit(items: SelectItem<unknown>[], width: number, rows: number): {
   return listFit({ rows, around: 2 + keys, blanks: 2, want, least: 6 });
 }
 
-/** What a Select shows for its state: the rows the filter leaves, how many fit, the cursor's row and the first one. */
+/** The fewest lines a Select's rows have when their headings are drawn too: with fewer, the rows need them all. */
+const HEADED_LINES = 6;
+
+/**
+ * What a Select shows for its state: the rows the filter leaves, whether their headings are drawn, how many rows fit,
+ * the cursor's row and the first one. The first row drawn has its heading over it, wherever the list is scrolled to, so
+ * the headings never take more lines than there are of them.
+ */
 function selectWindow<T>({ items, at, filter }: SelectState<T>, lines: number, search: SelectSearch<T>) {
   const shown = search(items, filter);
-  const visible = Math.max(1, Math.floor(lines / rowLines(shown)));
+  const headings = new Set(shown.flatMap((it) => it.heading ?? [])).size;
+  const isHeaded = headings > 0 && lines >= HEADED_LINES;
+  const visible = Math.max(1, Math.floor((lines - (isHeaded ? headings : 0)) / rowLines(shown)));
   const cur = Math.min(at, Math.max(0, shown.length - 1));
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
-  return { shown, visible, cur, offset };
+  return { shown, isHeaded, visible, cur, offset };
 }
 
 /**
@@ -881,7 +892,9 @@ export function Select<T>({
   const state = inThisList(drawn);
   const { filter } = state;
   const fit = selectFit(items, width, rows);
-  const { shown, visible, cur, offset } = selectWindow(state, fit.rows, search);
+  const { shown, isHeaded, visible, cur, offset } = selectWindow(state, fit.rows, search);
+  // Rows with headings are not all the list's own (ctrl+p's conversations), so there is no whole to count them against.
+  const count = shown.some((it) => it.heading) ? '' : `  ${shown.length} of ${items.length}`;
   // The items already answered for: the keys after an answer in the same read are not another one.
   const answered = useRef<SelectItem<T>[]>(undefined);
   // The Enter that opened the list, held, must not pick from it, nor a held ctrl+p move its cursor.
@@ -932,7 +945,7 @@ export function Select<T>({
         <Text wrap="truncate-end">
           <Text color={theme.accent}>filter: </Text>
           <Text color={theme.cream}>{filter}</Text>
-          <Text color={theme.faint}>{`  ${shown.length} of ${items.length}`}</Text>
+          <Text color={theme.faint}>{count}</Text>
         </Text>
       ) : null}
       {!shown.length ? <Text color={theme.faint}> nothing matches</Text> : null}
@@ -940,8 +953,14 @@ export function Select<T>({
         const idx = offset + k;
         const sel = idx === cur;
         const prefix = isNumbered ? digitPrefix(idx, filter) : '';
+        const heading = isHeaded && (k === 0 || it.heading !== shown[idx - 1].heading) ? it.heading : undefined;
         return (
           <Box key={idx} flexDirection="column">
+            {heading ? (
+              <Text color={theme.muted} wrap="truncate-end">
+                {heading}
+              </Text>
+            ) : null}
             <Text wrap="truncate-end">
               <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
               <Text color={theme.faint}>{prefix}</Text>

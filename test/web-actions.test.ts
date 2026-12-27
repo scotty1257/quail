@@ -1,11 +1,15 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { describe, expect, it } from 'vitest';
 import { menuTemplate } from '../electron/menu';
+import type { SessionRow } from '../src/engine/protocol/results';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import {
   type ActionView,
   actionSections,
+  answersTitles,
+  conversationRows,
   isFindActionKey,
+  namesAction,
   offersActions,
   type PaletteAction,
   paletteActions,
@@ -258,6 +262,104 @@ describe('the list as it is drawn', () => {
 
   it('gives each row an id of its own', () => {
     expect(new Set(actions.map((a) => a.id)).size).toBe(actions.length);
+  });
+});
+
+describe('the conversations among them', () => {
+  const NOW = new Date(2026, 11, 27, 15).getTime();
+  const DAY = 86_400_000;
+  const saved = (id: string, title: string | null, o: Partial<SessionRow> = {}): SessionRow => ({
+    id,
+    mode: 'chat',
+    model: 'm',
+    title,
+    cwd: '/work/site',
+    created: 1,
+    updated: NOW - DAY,
+    ...o,
+  });
+  const rows = (query: string, ...found: SessionRow[]) =>
+    conversationRows(found, query, { defaults: ['/work'], now: NOW });
+  const actions = paletteActions(view());
+  const listed = (query: string, ...found: SessionRow[]) => actionSections(actions, query, rows(query, ...found));
+
+  it('say their folder and day as the Conversations page does, and go to the conversation', () => {
+    const [row] = rows('parser', saved('a', 'Fix the parser'));
+    expect(row).toMatchObject({ name: 'Fix the parser', does: { go: { page: 'conversation', id: 'a' } } });
+    expect(row.key).toMatch(/^site, Yesterday, \d/);
+    // A folder that says nothing about the conversation is left out, as there.
+    expect(rows('parser', saved('a', 'Parser', { cwd: '/work' }))[0].key).toMatch(/^Yesterday, /);
+  });
+
+  it('are named by their title as one plain line, whatever is in it', () => {
+    const name = (title: string | null, query: string) => rows(query, saved('a', title)).map((r) => r.name);
+    expect(name('Two\nlines\there', 'two')).toEqual(['Two lines here']);
+    expect(name('<b>Bold</b> & **plain**', 'bold')).toEqual(['<b>Bold</b> & **plain**']);
+    expect(name('Turned \u202eround', 'turned')).toEqual(['Turned round']);
+    expect(name(null, 'untitled')).toEqual([]);
+  });
+
+  it('come first, under a heading, with the actions under theirs', () => {
+    const found = listed('model', saved('a', 'Which model is best'));
+    // /model is exactly an action, so that one goes first; a letter less names none.
+    expect(found.map((s) => s.heading)).toEqual(['Actions', 'Conversations']);
+    const others = listed('mode', saved('a', 'Which model is best'));
+    expect(others.map((s) => s.heading)).toEqual(['Conversations', 'Actions']);
+    expect(names(others[0].rows)).toEqual(['Which model is best']);
+    expect(names(others[1].rows)).toContain('Change model');
+  });
+
+  it('come after an action whose name or /command is what was typed, in any case', () => {
+    const first = (query: string) => listed(query, saved('a', `About ${query}`))[0].rows[0].name;
+    expect(first('Settings')).toBe('Settings');
+    expect(first('SETTINGS ')).toBe('Settings');
+    expect(first('compact')).toBe('Compact the conversation');
+    expect(first('rename')).toBe('Rename the conversation');
+    expect(first('setting')).toBe('About setting');
+    expect(namesAction(actions, 'settings')).toBe(true);
+    expect(namesAction(actions, 'setting')).toBe(false);
+    // An own command by its name without the slash.
+    expect(namesAction(paletteActions(view({ commands: OWN })), 'review')).toBe(true);
+  });
+
+  it('are left out of an empty search, and of one that starts with /, which finds commands only', () => {
+    const trip = saved('a', 'compact /compact');
+    expect(listed('  ', trip)).toEqual(actionSections(actions, ''));
+    expect(names(listed('/compact', trip).flatMap((s) => s.rows))).toEqual(['Compact the conversation']);
+    for (const row of listed('/', trip).flatMap((s) => s.rows))
+      expect('line' in row.does || row.name === 'Settings', row.name).toBe(true);
+  });
+
+  it('stand under their heading alone when no action matches', () => {
+    expect(listed('zebra', saved('a', 'Zebra crossing')).map((s) => s.heading)).toEqual(['Conversations']);
+  });
+
+  it('are narrowed and ordered by what is typed now, when the engine answered for fewer letters', () => {
+    const answer = [
+      saved('a', 'Party', { updated: 1 }),
+      saved('b', 'Fix the parser', { updated: 3 }),
+      saved('c', 'Parser', { updated: 2 }),
+    ];
+    expect(names(rows('par', ...answer))).toEqual(['Parser', 'Party', 'Fix the parser']);
+    expect(names(rows('pars', ...answer))).toEqual(['Parser', 'Fix the parser']);
+  });
+
+  it('are asked for again only when the last answer may lack some', () => {
+    const some = (query: string, count: number) => ({
+      query,
+      rows: Array.from({ length: count }, (_, i) => saved(`${i}`, `Party ${i}`)),
+    });
+    // Nothing to ask for.
+    for (const query of ['', ' ', '/par']) expect(answersTitles(query, undefined), query).toBe(true);
+    expect(answersTitles('par', undefined)).toBe(false);
+    expect(answersTitles('par', some('par', 6))).toBe(true);
+    expect(answersTitles(' PAR ', some('par', 6))).toBe(true);
+    // Six are only the best six: more letters may bring others in.
+    expect(answersTitles('part', some('par', 6))).toBe(false);
+    expect(answersTitles('part', some('par', 5))).toBe(true);
+    expect(answersTitles('part 1', some('par', 0))).toBe(true);
+    expect(answersTitles('pa', some('par', 0))).toBe(false);
+    expect(answersTitles('a par', some('par', 0))).toBe(false);
   });
 });
 

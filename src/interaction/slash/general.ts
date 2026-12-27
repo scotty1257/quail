@@ -25,7 +25,7 @@ const TERMINAL_SHORTCUTS = [
   '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
   '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` expand / fold code, thinking and tool output · `/output` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
   '- fullscreen: `option+↑`/`↓` or `shift+↑`/`↓` scroll the transcript · `PgUp`/`PgDn` a page · `ctrl+Home`/`ctrl+End` top / bottom · `enter` back to the bottom',
-  '- `ctrl+p` find any action and run it: type a few words of what it does',
+  '- `ctrl+p` find any action, or a conversation by its title: type a few words of either',
   '- `↑`/`↓` history · `ctrl+r` search history · `ctrl+g` write in $EDITOR · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
   '- `enter` on the empty box, while a turn runs, sends the oldest waiting message in after the current step · `↑` takes the newest back',
   '- `ctrl+t` voice input: speak, then `ctrl+t` or `enter` to type it in · `esc` cancels',

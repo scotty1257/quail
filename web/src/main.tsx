@@ -366,6 +366,7 @@ function App() {
         route={route}
         connection={connection}
         conversations={conversations}
+        saved={saved}
         desktop={bridge}
         go={go}
         menu={menu}

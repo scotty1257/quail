@@ -9097,10 +9097,17 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
-/* The key or the command for what a row does, at the row's end: it is read whole, and the words before it give way. */
+/*
+ * The key or the command for what a row does, or a conversation's folder and day, at the row's end: it is read whole,
+ * and the words before it give way. Only a folder with a long name is cut, so that some of the title shows.
+ */
 .menu-key {
   flex: none;
+  max-inline-size: 50%;
   margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-secondary);
   font-size: var(--text-supporting-size);
 }

@@ -1,18 +1,30 @@
 /**
- * What the action search (⌘P) lists: the pages, what the window can do, and the slash commands the composer's menu
- * offers here, as pure logic the tests call without a browser. views/ActionSearch.tsx draws the list and carries out
- * what is picked.
+ * What the action search (⌘P) lists: the pages, what the window can do, the slash commands the composer's menu offers
+ * here, and the conversations whose title holds what is typed, as pure logic the tests call without a browser.
+ * views/ActionSearch.tsx draws the list and carries out what is picked.
  *
  * Allowing or declining a call is never listed: a key pressed in the search must not answer one (see holdAllow).
  */
 
-import { rankActions } from '../../src/interaction/actionsearch';
+import type { SessionRow } from '../../src/engine/protocol/results';
+import {
+  type FoundSection,
+  foundSections,
+  isNamed,
+  looksForTitles,
+  rankActions,
+  rankTitles,
+  TITLES_SHOWN,
+} from '../../src/interaction/actionsearch';
+import { visibleText } from '../../src/interaction/text';
+import { folded } from '../../src/store/match';
 import { isApple } from './approval';
 import type { CommandEntry } from './composer';
 import type { DesktopCommand } from './desktop';
 import { GEAR_MENU } from './foot';
 import { type Mode, showsProject } from './pickers';
 import type { Route } from './router';
+import { rowMeta, sessionName } from './sessions';
 import { commandGroups, commandHint, commandTitle, type MenuPlace, offeredCommands, wordsNeeded } from './slashmenu';
 
 /** What an action of the window does, by the name the app's menu sends it under, or File ▸ Open Folder…'s dialog. */
@@ -29,7 +41,7 @@ export interface PaletteAction {
   name: string;
   /** What the name leaves out, in dimmed type after it; '' when that is nothing. */
   about: string;
-  /** At the row's right: the shortcut the app's menu gives it, or its `/command`. */
+  /** At the row's right: the shortcut the app's menu gives it, its `/command`, or a conversation's folder and day. */
   key?: string;
   /** What else finds it: a command's other names. */
   also: string;
@@ -178,20 +190,62 @@ export function paletteActions(view: ActionView): PaletteAction[] {
   return [...own, ...commandRows(view)];
 }
 
-/** A run of the search's rows, under a heading or under none. */
-export interface ActionSection {
-  heading?: string;
-  rows: PaletteAction[];
+/** The conversations the engine found by title for the words it was asked, TITLES_SHOWN at most. */
+export interface TitleAnswer {
+  query: string;
+  rows: readonly SessionRow[];
 }
 
 /**
- * The rows for what is typed: all of them under their headings while that is nothing, else those that match, the best
- * first and with no headings. None when nothing matches.
+ * Whether `answer` holds every conversation there is to list for `query`, so that there is nothing to ask or wait for:
+ * nothing typed looks for one, or the answer was for these words, or for the first letters of them and had room left.
  */
-export function actionSections(actions: PaletteAction[], query: string): ActionSection[] {
+export function answersTitles(query: string, answer: TitleAnswer | undefined): boolean {
+  if (!looksForTitles(query)) return true;
+  if (!answer) return false;
+  const [typed, asked] = [query, answer.query].map((words) => folded(words.trim()));
+  return typed === asked || (answer.rows.length < TITLES_SHOWN && typed.startsWith(asked));
+}
+
+/**
+ * The rows of the conversations `found`, by the words typed now: the engine may have been asked for fewer of them. Each
+ * says its folder and its day as the Conversations page's rows do under Pinned (rowMeta), without the folders that
+ * conversations open in by default. A title is someone's own words, and is shown as one line of plain text.
+ */
+export function conversationRows(
+  found: readonly SessionRow[],
+  query: string,
+  { defaults, now }: { defaults: readonly string[]; now: number },
+): PaletteAction[] {
+  const newestFirst = [...found].sort((a, b) => b.updated - a.updated);
+  return rankTitles(newestFirst, query).map((session) => ({
+    id: `conversation:${session.id}`,
+    name: sessionName({ title: visibleText(session.title ?? '').replace(/\s+/g, ' ') }),
+    about: '',
+    key: rowMeta(session, defaults, { says: 'nothing', now }),
+    also: '',
+    heading: 'Conversations',
+    does: { go: { page: 'conversation', id: session.id } },
+  }));
+}
+
+/** Whether what is typed is the whole name of one of `actions`, or its `/command` without the slash (isNamed). */
+export const namesAction = (actions: readonly PaletteAction[], query: string): boolean =>
+  actions.some((a) => isNamed(query, [a.name, ...a.also.split(' ')]));
+
+/**
+ * The rows for what is typed: every action under its heading while that is nothing, else the `conversations` found for
+ * it (conversationRows) and the actions that match, the best of each first (foundSections has their order). None when
+ * nothing matches.
+ */
+export function actionSections(
+  actions: PaletteAction[],
+  query: string,
+  conversations: PaletteAction[] = [],
+): FoundSection<PaletteAction>[] {
   if (query.trim()) {
-    const rows = rankActions(actions, query, (a) => ({ name: a.name, about: `${a.about} ${a.also}` }));
-    return rows.length ? [{ rows }] : [];
+    const found = rankActions(actions, query, (a) => ({ name: a.name, about: `${a.about} ${a.also}` }));
+    return foundSections(conversations, found, namesAction(found, query));
   }
   const headings = [...new Set(actions.map((a) => a.heading))];
   return headings.map((heading) => ({ heading, rows: actions.filter((a) => a.heading === heading) }));

@@ -6,8 +6,13 @@ import { scrollToShow } from '../slashmenu';
  * whose keys stay in the field, which names the highlighted row with aria-activedescendant.
  */
 
-/** What a row says: its name, what it does in dimmed type, and at its right the key or the command for the same. */
+/**
+ * What a row says: its name, what it does in dimmed type, and at its right the key or the command for the same, or
+ * where and when a conversation was.
+ */
 export interface MenuRowWords {
+  /** What tells the row from another with the same words, where there can be one; left out, its words do. */
+  id?: string;
   name: string;
   hint?: string;
   key?: string;
@@ -42,11 +47,11 @@ export function menuList<Row>({
 }): ReactNode {
   const starts = sections.map((_, s) => sections.slice(0, s).reduce((n, section) => n + section.rows.length, 0));
   const option = (row: Row, i: number) => {
-    const { name, hint, key } = words(row);
+    const { id: own, name, hint, key } = words(row);
     return (
       // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are the field's, which names this row with aria-activedescendant.
       <div
-        key={`${name} ${key ?? ''}`}
+        key={own ?? `${name} ${key ?? ''}`}
         id={optionId(id, i)}
         role="option"
         tabIndex={-1}

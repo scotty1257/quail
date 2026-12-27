@@ -303,6 +303,14 @@ describe('request params are checked against their method', () => {
     ).toBe(false);
   });
 
+  it('takes a search of the titles alone, and nothing but yes or no for it (1.30)', () => {
+    const list = (params: object) =>
+      decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r1', method: 'sessions.list', params })).ok;
+    expect(list({ query: 'parser', titles: true, limit: 6 })).toBe(true);
+    expect(list({ query: 'parser', titles: false })).toBe(true);
+    expect(list({ query: 'parser', titles: 'yes' })).toBe(false);
+  });
+
   it('takes the text a fact had when its form was opened, however long, and an edit without it (1.25)', () => {
     const edit = (more: object) =>
       decodeFrame(

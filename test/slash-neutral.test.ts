@@ -500,6 +500,16 @@ describe('commands without the terminal UI', () => {
       expect(lists).toEqual([lists[0], lists[0], lists[0]]);
     });
 
+    it('/resume <id> looks for that conversation, also in a mode whose list would be empty', async () => {
+      const { host, calls } = recordingHost({ mode: 'code' });
+      await runCommand(host, '/resume');
+      await runCommand(host, '/resume gone');
+      expect(calls.notices).toEqual([
+        ['No earlier sessions', 'info'],
+        ['Session not found', 'error'],
+      ]);
+    });
+
     it('says nothing of it when the list is only closed', async () => {
       const pick = vi.fn(async () => {
         start();

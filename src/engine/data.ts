@@ -387,14 +387,16 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
  * and one found in its messages carries `snippet`, the text round the words. A pinned row carries `pinnedAt`, when it
  * was pinned, and one with messages waiting unsent says how many. Only the rows that are sent are described, after
  * the limit and the mode filter (see describeSessions for what a description costs). A search its client typed over
- * ends, and is answered as `stale`.
+ * ends, and is answered as `stale`. A search of the `titles` alone is the action search's, one for each key: it reads
+ * no messages, so its rows are sent as they are, and it ends no other search.
  */
 async function sessionsList(
   ctx: DataContext,
-  params: { mode?: string; query?: string; limit?: number; include?: string },
+  params: { mode?: string; query?: string; limit?: number; include?: string; titles?: boolean },
 ): Promise<DataResult> {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
+  if (query && params.titles) return ok<'sessions.list'>({ sessions: store.searchTitles(query, limit, params.mode) });
   const pinned = store.pinnedSessions(params.mode);
   const pinnedAt = new Map(pinned.map((p) => [p.id, p.pinnedAt]));
   let rows: store.SearchHit[];

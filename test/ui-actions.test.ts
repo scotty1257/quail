@@ -3,7 +3,8 @@ import type { CustomCommand } from '../src/custom/commands';
 import { ownWords } from '../src/custom/owncommands';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { promptCommands } from '../src/mcp/prompts';
-import { searchActions, terminalActions } from '../src/ui/actions';
+import type { SessionRow } from '../src/store/db';
+import { findableActions, searchActions, terminalActions } from '../src/ui/actions';
 import { helpList } from '../src/ui/slash';
 
 /* What the action search (ctrl+p) lists in the terminal, and what typing in it finds. */
@@ -77,5 +78,63 @@ describe('searchActions', () => {
   it('keeps them all with nothing typed, and none when nothing matches', () => {
     expect(searchActions(actions, '')).toEqual(actions);
     expect(found('zebra crossing')).toEqual([]);
+  });
+});
+
+describe('findableActions', () => {
+  const saved = (id: string, title: string | null): SessionRow => ({
+    id,
+    mode: 'code',
+    model: 'm',
+    title,
+    cwd: '/work/site',
+    created: 1,
+    updated: Date.now() - 3 * 86_400_000,
+  });
+  const rows = (typed: string, ...found: SessionRow[]) => findableActions(() => found)(actions, typed);
+
+  it('lists the conversations over the actions, each run as /resume with its id', () => {
+    const [first, second] = rows('conversation', saved('s-1', 'A conversation'));
+    expect(first).toEqual({
+      label: 'A conversation',
+      hint: 'code · 3d ago · /work/site',
+      value: '/resume s-1',
+      heading: 'Conversations',
+    });
+    expect(second.heading).toBe('Actions');
+  });
+
+  it('puts the actions first when the words are the whole name or the /command of one', () => {
+    for (const typed of ['rename', 'Rename the conversation', 'standup'])
+      expect(rows(typed, saved('s-1', typed))[0].heading, typed).toBe('Actions');
+    expect(rows('renam', saved('s-1', 'renam'))[0].heading).toBe('Conversations');
+  });
+
+  it('is the list as it was with nothing typed, for a command, and with no conversation found', () => {
+    let asked = 0;
+    const search = findableActions(() => {
+      asked += 1;
+      return [saved('s-1', '/rename')];
+    });
+    expect(search(actions, '')).toEqual(actions);
+    expect(search(actions, '/rename').map((a) => a.label)).toEqual(['Rename the conversation']);
+    expect(asked).toBe(0);
+    expect(rows('rename')).toEqual(searchActions(actions, 'rename'));
+  });
+
+  it('looks once for the same words, so the list drawn is the one Enter picks from', () => {
+    let found = [saved('s-1', 'Trip one')];
+    const search = findableActions(() => found);
+    const drawn = search(actions, 'trip');
+    found = [saved('s-2', 'Trip two')];
+    expect(search(actions, 'trip')).toBe(drawn);
+    expect(search(actions, 'trip t')[0].label).toBe('Trip two');
+  });
+
+  it('keeps the actions when the saved conversations cannot be read', () => {
+    const search = findableActions(() => {
+      throw new Error('database is locked');
+    });
+    expect(search(actions, 'rename').map((a) => a.label)).toEqual(found('rename'));
   });
 });

@@ -10,7 +10,9 @@ import { inPage } from './terminal-harness';
 /**
  * `start(o)` puts a conversation (or `route`'s page) and the search on the page, fed by hand: `ask`, `approve` and
  * `busy` are the engine's frames, `requests` what it was sent. `commands` is its answer to command.list, or what to do
- * instead of one. With `app` the page has the desktop's bridge, and `menu(kind)` is a press in its menu.
+ * instead of one, and `titles(query)` its answer to a search of the conversations' titles: none, unless it is given.
+ * `others` are the ids of more conversations that are open. With `app` the page has the desktop's bridge, and
+ * `menu(kind)` is a press in its menu.
  */
 const ENTRY = {
   stdin: {
@@ -20,6 +22,7 @@ const ENTRY = {
       import { allowHeld } from './web/src/approval';
       import { Conversations } from './web/src/store';
       import { keepHeldEnter } from './web/src/focus';
+      import { savedStore } from './web/src/saved';
       import { ActionSearch } from './web/src/views/ActionSearch';
       import { Conversation } from './web/src/views/Conversation';
       import { FindBar } from './web/src/views/Find';
@@ -41,11 +44,15 @@ const ENTRY = {
             requests.push([method, params]);
             if (method === 'command.list') return o.commands ? o.commands() : new Promise(() => {});
             if (method === 'command.invoke') return new Promise(() => {});
-            return method === 'session.open' ? { sessionId: 's', mode: 'code', model: 'm', title: 'T' } : {};
+            if (method === 'sessions.list') return { sessions: (await o.titles?.(params.query)) ?? [] };
+            if (method === 'session.live') return { sessions: [], roots: ['/home/me'] };
+            return method === 'session.open' ? { sessionId: params.cwd ?? 's', mode: 'code', model: 'm', title: 'T' } : {};
           },
         };
         const conversations = new Conversations(connection);
+        const saved = savedStore(connection.request);
         await conversations.open({});
+        for (const cwd of o.others ?? []) await conversations.open({ cwd });
         let seq = 0;
         const frame = (controller) => {
           const f = { kind: 'event', sessionId: 's', seq: ++seq, controller };
@@ -66,7 +73,7 @@ const ENTRY = {
           return h(Fragment, null,
             route.page === 'conversation' ? h(Conversation, { connection, conversations, sessionId: route.id }) : h('p', null, 'Another page'),
             h(ActionSearch, {
-              route, connection, conversations, desktop,
+              route, connection, conversations, saved, desktop,
               go: (to) => { log.push(['go', to]); setRoute(to); },
               menu: (c) => log.push(['menu', c]),
               fail: (m) => log.push(['fail', m]),
@@ -134,7 +141,14 @@ const HELPERS = `
     el.dispatchEvent(new MouseEvent('click', o));
   };
   const later = () => new Promise((r) => setTimeout(r, 500));
+  const soon = () => new Promise((r) => setTimeout(r, 30));
+  const headings = () => [...(dialog()?.querySelectorAll('.menu-heading') ?? [])].map((h) => h.textContent);
+  /** Gives the engine's latest search of the titles its answer (HELD_TITLES). */
+  const answer = (sessions) => window.answers.at(-1)(sessions);
 `;
+
+/** An engine that finds titles when the test says so: `answer(rows)`, or one of `window.answers` for an older search. */
+const HELD_TITLES = '{ titles: () => new Promise((done) => (window.answers ??= []).push(done)) }';
 
 // biome-ignore lint/suspicious/noExplicitAny: a page script returns any JSON value, as in test/terminal-harness.ts
 const page = (script: string, o: { start?: string; size?: { width: number; height: number } } = {}): Promise<any> =>
@@ -185,7 +199,11 @@ describe.runIf(process.platform === 'darwin')('the action search', () => {
     expect(got.last[0]).toBe(got.last[1]);
     expect(got.round).toBe('New conversation');
     expect(got.typed).toEqual({ first: 'Compact the conversation', marked: 'Compact the conversation', headings: 0 });
-    expect(got.none).toEqual({ rows: [], note: 'No action matches', combobox: ['combobox', 'false', null] });
+    expect(got.none).toEqual({
+      rows: [],
+      note: 'No action or conversation matches',
+      combobox: ['combobox', 'false', null],
+    });
     // Nothing matches, so Enter does nothing and the search stays.
     expect(got.afterEnter).toEqual({ open: true, did: [0, 0] });
     expect(got.closed).toEqual({ open: false, focus: 'message box' });
@@ -531,6 +549,203 @@ describe.runIf(process.platform === 'darwin')('the action search', () => {
       { size: { width: 320, height: 480 } },
     );
     expect(got).toEqual({ fits: true, wide: true, keys: true, shows: true, moved: 0 });
+  }, 60_000);
+
+  it('lists the conversations a title finds over the actions, and goes to the one Enter is pressed on', async () => {
+    const got = await page(
+      `
+      await find();
+      await type('model');
+      const named = { headings: headings(), marked: marked() };
+      await type('mode');
+      const list = dialog().querySelector('[role="listbox"]');
+      const found = {
+        headings: headings(), label: list.getAttribute('aria-label'), rows: rows().slice(0, 3), marked: marked(),
+        meta: dialog().querySelector('.menu-key').textContent, markup: list.querySelectorAll('b').length,
+      };
+      const asked = sent('sessions.list');
+      press('Enter');
+      press('Enter'); press('Enter', { repeat: true });
+      await wait();
+      return { named, found, asked, log: p.log, open: !!dialog(), turns: sent('turn.submit'), lines: lines() };
+    `,
+      {
+        start: `{ titles: () => [
+          { id: 'c1', title: '<b>Mode</b>\\nl trains', cwd: '/work/site', updated: Date.now() - 86400000 },
+          { id: 'c2', title: 'Which models', cwd: '/home/me', updated: 2 },
+          { id: 'c3', title: 'Which models', cwd: '/home/me', updated: 1 },
+        ] }`,
+      },
+    );
+    // /model is what was typed, so its action keeps the first place, and Enter.
+    expect(got.named).toEqual({ headings: ['Actions', 'Conversations'], marked: 'Change model' });
+    expect(got.found).toMatchObject({
+      headings: ['Conversations', 'Actions'],
+      label: 'Conversations and actions',
+      rows: ['<b>Mode</b> l trains', 'Which models', 'Which models'],
+      marked: '<b>Mode</b> l trains',
+      markup: 0,
+    });
+    expect(got.found.meta).toMatch(/^site, Yesterday, \d/);
+    expect(got.asked[0]).toEqual({ query: 'model', titles: true, limit: 6 });
+    // Once, though Enter was pressed twice and held.
+    expect(got.log).toEqual([['go', { page: 'conversation', id: 'c1' }]]);
+    expect([got.open, got.turns, got.lines]).toEqual([false, [], []]);
+  }, 60_000);
+
+  it('highlights nothing until the engine has looked, so an Enter that comes sooner opens nothing', async () => {
+    const got = await page(
+      `
+      await find();
+      write(field(), 'comp');
+      const early = { marked: marked() ?? 'none', rows: rows().includes('Compact the conversation'), note: note() };
+      press('Enter');
+      const pressed = { open: !!dialog(), did: [p.log.length, lines().length] };
+      answer([{ id: 'c1', title: 'Compare ferries', cwd: '/w', updated: 1 }]);
+      await soon();
+      const then = marked();
+      // Typed whole, an action is first whatever is found: it does not wait.
+      write(field(), 'compact');
+      const named = marked();
+      press('Enter'); await wait();
+      return { early, pressed, then, named, log: p.log, lines: lines() };
+    `,
+      { start: HELD_TITLES },
+    );
+    expect(got.early).toEqual({ marked: 'none', rows: true, note: '' });
+    expect(got.pressed).toEqual({ open: true, did: [0, 0] });
+    expect(got.then).toBe('Compare ferries');
+    expect(got.named).toBe('Compact the conversation');
+    expect([got.log, got.lines]).toEqual([[], ['/compact']]);
+  }, 60_000);
+
+  it('gives the keyboard to the actions when the engine is slow, and what it then finds moves no highlight', async () => {
+    const got = await page(
+      `
+      await find();
+      write(field(), 'comp');
+      await later(); await wait();
+      const waited = marked();
+      answer([{ id: 'c1', title: 'Compare ferries', cwd: '/w', updated: 1 }]);
+      await soon();
+      const late = { first: rows()[0], marked: marked() };
+      press('Enter'); await wait();
+      const entered = { log: p.log, lines: lines() };
+      await later();
+      // One chosen with an arrow before the answer stays chosen too.
+      await find();
+      write(field(), 'the');
+      press('ArrowDown'); await soon(); press('ArrowDown'); await soon();
+      const chosen = [marked(), rows()[1]];
+      answer([{ id: 'c1', title: 'The ferries', cwd: '/w', updated: 1 }]);
+      await soon();
+      return { waited, late, entered, chosen, after: [rows()[0], marked()] };
+    `,
+      { start: HELD_TITLES },
+    );
+    expect(got.waited).toBe('Compact the conversation');
+    expect(got.late).toEqual({ first: 'Compare ferries', marked: 'Compact the conversation' });
+    expect(got.entered).toEqual({ log: [], lines: ['/compact'] });
+    expect(got.chosen[0]).toBe(got.chosen[1]);
+    expect(got.after).toEqual(['The ferries', got.chosen[0]]);
+  }, 60_000);
+
+  it('drops an answer for words typed over, and asks nothing for a command or for letters it knows about', async () => {
+    const got = await page(
+      `
+      await find();
+      write(field(), 'fer');
+      const first = window.answers.at(-1);
+      write(field(), 'zoo');
+      first([{ id: 'c1', title: 'Ferry to the zoo', cwd: '/w', updated: 1 }]);
+      await soon();
+      const over = rows();
+      answer([{ id: 'c2', title: 'Zoo trip', cwd: '/w', updated: 1 }, { id: 'c3', title: 'Zoology', cwd: '/w', updated: 2 }]);
+      await soon();
+      const both = rows();
+      write(field(), 'zool');
+      const narrowed = { rows: rows(), marked: marked() };
+      write(field(), '/zoo');
+      const command = { rows: rows(), note: note() };
+      return { over, both, narrowed, command, asked: sent('sessions.list').map((q) => q.query) };
+    `,
+      { start: HELD_TITLES },
+    );
+    expect(got.over).toEqual([]);
+    expect(got.both).toEqual(['Zoology', 'Zoo trip']);
+    expect(got.narrowed).toEqual({ rows: ['Zoology'], marked: 'Zoology' });
+    expect(got.command).toEqual({ rows: [], note: 'No action matches' });
+    expect(got.asked).toEqual(['fer', 'zoo']);
+  }, 60_000);
+
+  it('only closes on the conversation already on screen, and keeps the second Enter from its message box', async () => {
+    const got = await page(
+      `
+      write(box(), 'half a thought');
+      box().focus();
+      await find();
+      await type('here');
+      const at = marked();
+      press('Enter');
+      const back = focused();
+      press('Enter'); await wait();
+      return { at, back, open: !!dialog(), log: p.log, text: box().value, turns: sent('turn.submit') };
+    `,
+      { start: `{ titles: () => [{ id: 's', title: 'I am here', cwd: '/w', updated: 1 }] }` },
+    );
+    expect(got).toEqual({
+      at: 'I am here',
+      back: 'message box',
+      open: false,
+      log: [],
+      text: 'half a thought',
+      turns: [],
+    });
+  }, 60_000);
+
+  it('hands the keyboard to the message box of the conversation it goes to, and to no other page’s', async () => {
+    const got = await page(
+      `
+      box().focus();
+      const before = box();
+      await find();
+      await type('trip');
+      press('Enter'); await wait();
+      const there = { focus: focused(), sameBox: box() === before, second: press('Enter').defaultPrevented };
+      await later();
+      await find();
+      await type('settings');
+      press('Enter'); await wait();
+      const settings = focused();
+      p.show({ page: 'conversation', id: 's' }); await wait();
+      return { there, settings, later: focused() !== 'message box', turns: sent('turn.submit') };
+    `,
+      { start: `{ others: ['c2'], titles: () => [{ id: 'c2', title: 'Trip', cwd: '/w', updated: 1 }] }` },
+    );
+    expect(got.there.focus).toBe('message box');
+    expect(got).toMatchObject({ settings: 'nothing', later: true, turns: [] });
+  }, 60_000);
+
+  it('cuts a long title in a narrow window, and leaves room for its folder and day', async () => {
+    const got = await page(
+      `
+      await find();
+      await type('long');
+      const list = dialog().querySelector('.action-list');
+      const [short, row] = list.querySelectorAll('.menu-option');
+      const inside = [...row.children].every((c) => c.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1);
+      const whole = [...row.children].map((c) => c.scrollWidth <= c.clientWidth);
+      const { height } = row.getBoundingClientRect();
+      const other = short.getBoundingClientRect().height;
+      return { fits: list.scrollWidth <= list.clientWidth, inside, whole, oneLine: Math.abs(height - other) < 1, };
+    `,
+      {
+        size: { width: 375, height: 600 },
+        start: `{ titles: () => [{ id: 'c1', title: 'A long title '.repeat(12), cwd: '/work/site', updated: 1 }, { id: 'c2', title: 'Long', cwd: '/w', updated: 1 }] }`,
+      },
+    );
+    // The title is cut, and what says where and when is not.
+    expect(got).toEqual({ fits: true, inside: true, whole: [false, true], oneLine: true });
   }, 60_000);
 
   it('is on the app itself, whose window it stands over', async () => {

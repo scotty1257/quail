@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { LET_GO_MS } from '../src/interaction/heldkey';
 import type * as ModelList from '../src/interaction/modellist';
 import { commandsDir } from '../src/paths';
+import * as store from '../src/store/db';
 import { loadHistory } from '../src/ui/history';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import type * as Dictate from '../src/voice/dictate';
@@ -51,6 +52,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await fake.idle();
   fake.reset();
+  store.closeDb();
   list.held = Promise.resolve();
   const dir = tempDir('app-actions');
   configFile = join(dir, 'config.toml');
@@ -408,6 +410,134 @@ describe('the action search while a turn runs', { timeout: 30_000 }, () => {
       expect(a.has('No tool output yet')).toBe(false);
     } finally {
       end.release();
+      a.stop();
+    }
+  });
+});
+
+describe('a conversation found by its title', { timeout: 30_000 }, () => {
+  const save = (id: string, title: string | null, said = `about ${id}`) =>
+    store.saveSession({ id, mode: 'code', model: 'small', title, cwd: '/work/site' }, [
+      { role: 'user', content: said },
+      { role: 'assistant', content: `Answer to ${id}.` },
+    ]);
+
+  it('is resumed as /resume resumes it, with the draft left in the box', async () => {
+    save('trip', 'Ferries to Lisbon');
+    save('said', 'Lunch', 'lisbon');
+    const a = await open();
+    try {
+      await a.press('half a thought');
+      await search(a, 'lisbon ferr');
+      expect(a.has('Conversations')).toBe(true);
+      expect(a.has('❯ Ferries to Lisbon code · just now · /work/site')).toBe(true);
+      expect(a.has('Lunch')).toBe(false);
+      await a.press(ENTER);
+      await until(() => a.has('Resumed “Ferries to Lisbon”'), 'the conversation');
+      expect(a.has('Answer to trip.')).toBe(true);
+      expect(a.has('› half a thought')).toBe(true);
+      expect(loadHistory()).toEqual([]);
+      expect(fake.requests).toEqual([]);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('comes before the actions, but not before the one that was named', async () => {
+    save('todos', 'Todos for the garden');
+    const a = await open();
+    try {
+      await search(a, 'todo');
+      expect(a.has('❯ Todos for the garden')).toBe(true);
+      expect(a.has('Show open todos')).toBe(true);
+      await a.press('s');
+      await until(() => a.has('filter: todos'), 'the whole name');
+      expect(a.has('❯ Show open todos')).toBe(true);
+      await wait(APPROVAL_GRACE_MS + 20);
+      await a.press(ENTER);
+      await until(() => a.has('No open todos'), 'what /todos says');
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('just closes the list when it is the one on screen', async () => {
+    const a = await open();
+    try {
+      save(a.session.id, 'The one here');
+      await search(a, 'one here');
+      expect(a.has('❯ The one here')).toBe(true);
+      await a.press(ENTER);
+      await until(() => !a.has(TITLE), 'the list to close');
+      await wait(100);
+      expect(a.has('Resumed') || a.has('Answer to')).toBe(false);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('is said to be gone when it was deleted since, and nothing changes', async () => {
+    save('gone', 'Soon deleted');
+    const a = await open();
+    try {
+      await search(a, 'soon');
+      store.deleteSessionsById(['gone']);
+      expect(a.has('❯ Soon deleted')).toBe(true);
+      await a.press(ENTER);
+      await until(() => a.has('Session not found'), 'the refusal');
+      expect(a.has('Resumed')).toBe(false);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('waits for the turn that runs, as /resume does', async () => {
+    save('trip', 'Ferries to Lisbon');
+    const go = held();
+    fake.responder = (req) =>
+      req.tools?.length ? { first: 'On it.', content: ' Now.', until: go.until } : { content: 'Title' };
+    const a = await open();
+    try {
+      await a.run('look');
+      await until(() => a.has('On it.'), 'the turn');
+      await search(a, 'ferries');
+      await a.press(ENTER);
+      await until(() => a.has('/resume has to wait until quail is done'), 'the refusal');
+      expect(a.has('Resumed')).toBe(false);
+      expect(a.has('On it.')).toBe(true);
+    } finally {
+      go.release();
+      a.stop();
+    }
+  });
+
+  it('shows a title over several lines, or with markup or a control sequence in it, as one plain line', async () => {
+    save('odd', 'Odd **title**\n<b>here</b> \x1b[31mred\x1b[0m \u202egpj');
+    save('none', null);
+    const a = await open();
+    try {
+      await search(a, 'odd');
+      expect(a.has('❯ Odd **title** <b>here</b> red gpj code · just now')).toBe(true);
+      expect(a.has('untitled')).toBe(false);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('fits a window of 44 by 16, one line to a row, with the keys under them', async () => {
+    for (let i = 0; i < 8; i++) save(`trip-${i}`, `A trip number ${i} with a title far too long for one line of it`);
+    const a = await open({ columns: 44, rows: 16 });
+    try {
+      await search(a, 'trip');
+      const lines = a.screen();
+      expect(lines.length).toBeLessThanOrEqual(16);
+      expect(lines.every((l) => l.length <= 44)).toBe(true);
+      expect(a.has('Conversations')).toBe(true);
+      expect(lines.filter((l) => /A trip number/.test(l)).length).toBeGreaterThanOrEqual(3);
+      expect(a.has('enter confirm')).toBe(true);
+      await a.press(ENTER);
+      await until(() => a.has('Resumed'), 'the conversation');
+    } finally {
       a.stop();
     }
   });

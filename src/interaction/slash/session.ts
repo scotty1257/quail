@@ -42,17 +42,17 @@ export function cmdSwitchMode(ctx: CommandContext) {
   host.refresh();
 }
 
+/** A saved conversation as the terminal's lists name it: its title, then its mode, its last activity and its folder. */
+export const sessionWords = (x: store.SessionRow): { label: string; hint: string } => ({
+  label: x.title ?? '(untitled)',
+  hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}`,
+});
+
 export async function cmdResume(ctx: CommandContext) {
   const { host, cmd, arg } = ctx;
   const s = host.session();
   const notice = host.notice;
   store.repairTitles(titleFrom);
-  const sessions = store.describeSessions(
-    (cmd === '/sessions' && arg ? await store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
-      (x) => x.id !== s.id,
-    ),
-  );
-  if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
   const load = async (id: string) => {
     let row: ReturnType<typeof store.loadSession>;
     try {
@@ -70,17 +70,19 @@ export async function cmdResume(ctx: CommandContext) {
     const waiting = waitingNotice(next);
     if (waiting) notice(waiting, 'info');
   };
+  // The id says which one, whatever the list would hold: it has the newest of this mode alone.
   if (cmd === '/resume' && arg) return load(arg);
+  const sessions = store.describeSessions(
+    (cmd === '/sessions' && arg ? await store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
+      (x) => x.id !== s.id,
+    ),
+  );
+  if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
   // The search took a moment, and choosing takes the owner another: a turn begun in either keeps its conversation.
   if (!stillIdle(ctx)) return;
   const id = await host.pick({
     title: arg ? `Sessions mentioning “${arg}”` : 'Resume a session',
-    items: sessions.map((x) => ({
-      label: x.title ?? '(untitled)',
-      value: x.id,
-      hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}`,
-      detail: store.lineUnder(x),
-    })),
+    items: sessions.map((x) => ({ ...sessionWords(x), value: x.id, detail: store.lineUnder(x) })),
   });
   if (id !== undefined && stillIdle(ctx)) await load(id);
 }

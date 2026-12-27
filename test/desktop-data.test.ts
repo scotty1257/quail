@@ -459,6 +459,36 @@ describe('sessions', () => {
     expect(hits).toMatchObject([{ id: 's-typed', snippet: 'book a table in Lisbon' }]);
   });
 
+  it('searches the titles alone when asked to, best first, and leaves a search of the messages going', async () => {
+    saveSession('s-old', 'Porto, then Lisbon', 'hello');
+    saveSession('s-said', 'Dinner', 'a table in lisbon');
+    saveSession('s-first', 'Lisbon', 'hello');
+    await result('sessions.pin', { sessionId: 's-old', pinned: true });
+    let searches = 0;
+    ctx.searching = () => {
+      searches += 1;
+      return new AbortController().signal;
+    };
+    const titles = async (query: string, more = {}) =>
+      (await result('sessions.list', { query, titles: true, ...more })).sessions as Record<string, unknown>[];
+    expect((await titles('LISBON')).map((s) => s.id)).toEqual(['s-first', 's-old']);
+    expect((await titles('lisbon porto')).map((s) => s.id)).toEqual(['s-old']);
+    expect((await titles('lisbon', { limit: 1 })).map((s) => s.id)).toEqual(['s-first']);
+    expect(searches).toBe(0);
+    // What the search shows of each, and no more: a sentence about one is read from its messages.
+    expect(Object.keys((await titles('porto'))[0]).sort()).toEqual([
+      'created',
+      'cwd',
+      'id',
+      'mode',
+      'model',
+      'title',
+      'updated',
+    ]);
+    // Without words it is the list, as before.
+    for (const query of ['', '  ']) expect(await titles(query)).toHaveLength(3);
+  });
+
   describe('pinned to the top', () => {
     type Listed = { id: string; pinnedAt?: number; updated: number };
     const listed = async (params: Record<string, unknown> = {}) =>

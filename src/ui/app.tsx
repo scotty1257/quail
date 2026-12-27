@@ -17,6 +17,7 @@ import { isProjectMode } from '../config';
 import { type CustomCommand, loadCommands } from '../custom/commands';
 import { ownWords } from '../custom/owncommands';
 import { loadSkills } from '../custom/skills';
+import { TITLES_SHOWN } from '../interaction/actionsearch';
 import type { ContextBreakdown } from '../interaction/contextview';
 import { routeInput } from '../interaction/input';
 import { createPathCache } from '../interaction/mentionpaths';
@@ -29,8 +30,9 @@ import { capturesUnfinished, flushAllCaptures } from '../memory/capture';
 import { letGoOfModel } from '../models/inuse';
 import { configPath } from '../paths';
 import { autoModeWarning } from '../startup';
+import { searchTitles } from '../store/db';
 import { unlessStopped } from '../util/unlessstopped';
-import { EXPAND_KEY, REDRAW_KEY, searchActions, type TerminalAction, terminalActions } from './actions';
+import { EXPAND_KEY, findableActions, REDRAW_KEY, resumeLine, type TerminalAction, terminalActions } from './actions';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
@@ -531,15 +533,17 @@ export function App({
     if (words !== undefined) latestRunAction.current(action, words);
   }
 
-  /** ctrl+p: lists every action, to search and run. */
+  /** ctrl+p: lists every action, to search and run, and finds the saved conversations by title, to resume. */
   const findAction = () =>
     setPicker({
-      title: 'Find an action',
+      title: 'Find an action or a conversation',
       items: actions,
-      search: searchActions,
+      search: findableActions((typed) => searchTitles(typed, TITLES_SHOWN)),
       onSelect: (value) => {
-        const action = actions.find((a) => a.value === value);
-        if (action) latestRunAction.current(action);
+        // The conversation on screen is where the owner is by closing the list.
+        if (value === resumeLine(sessionRef.current.id)) return;
+        // A conversation's row is no action of the list, and says the whole command.
+        latestRunAction.current(actions.find((a) => a.value === value) ?? { label: value, value });
       },
     });
 

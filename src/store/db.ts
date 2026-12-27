@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import { rankActions } from '../interaction/actionsearch';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import { searchableText, searchableToolText } from '../interaction/strip';
 import type { MockupStore } from '../mockup/store';
@@ -1308,6 +1309,24 @@ export async function searchSessions(q: string, limit = 20, signal?: AbortSignal
   }
   lastSearched = undefined;
   return hits.slice(0, limit);
+}
+
+/**
+ * The saved sessions whose title holds every word of `q`, in any order, case and form of an accent: those it fits best
+ * first, as the action search ranks its actions (rankActions), then the newest. One without a title has nothing to be
+ * found by. `mode` keeps to the sessions of one.
+ *
+ * Every title is read and folded here for each search, which no index would save: SQLite folds English letters only.
+ * They stand before the messages in a row, so none of those is read. Measured with 5,000 sessions of 31,000 characters:
+ * 8 ms, where searchSessions takes most of a second.
+ */
+export function searchTitles(q: string, limit: number, mode?: string): SessionRow[] {
+  const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions
+    WHERE title IS NOT NULL ${mode ? 'AND mode = ?' : ''} ORDER BY updated DESC`;
+  const newest = getDb()
+    .prepare(sql)
+    .all(...(mode ? [mode] : [])) as unknown as SessionRow[];
+  return rankActions(newest, matchedPart(q), ({ title }) => ({ name: title ?? '', about: '' })).slice(0, limit);
 }
 
 /** A session as the search read it: whether its title holds the words, and the text round them in its messages. */

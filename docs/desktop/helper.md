@@ -797,3 +797,12 @@ with the sentence to show. `schedules.add` and `schedules.run` are among the req
 after a dropped connection, a client asks `request.outcome` what became of one. Nothing is sent when a run ends, as it
 is another process: a client reads the list again while a row has `running`, and for a while after `schedules.run`,
 until the row's `started` is later than the reply's.
+
+A `sessions.list` with `titles: true` beside its `query` looks at the titles alone, so that a client can find
+conversations as they are typed. Every word must be in the title, in any order, case and form of an accent. Titles that
+start with the words come first, then those with a word that does, and the newest first among equals: a pinned
+conversation has no place of its own, and one without a title is never found. `limit` and `mode` hold as before.
+
+A row has the conversation's `id`, `mode`, `model`, `title`, `cwd`, `created` and `updated`, and none of the optional
+fields: its messages are not read, so a client may ask on each key. Such a search ends no other search of the client's,
+and none ends it. Without a `query`, `titles` changes nothing.

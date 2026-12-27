@@ -155,6 +155,33 @@ describe('the saved-conversations store', () => {
     expect((await store.search('parser')).map((r) => r.id)).toEqual(['a']);
   });
 
+  it('asks for the titles that hold the words, again when the connection dropped under it', async () => {
+    const asked: unknown[] = [];
+    let drops = 1;
+    const store = savedStore((async (method: string, params: unknown) => {
+      asked.push([method, params]);
+      if (drops-- > 0) throw new RequestError('offline', 'The connection dropped.');
+      return { sessions: [row('a', 1)] };
+    }) as never);
+    expect((await store.titles(' parser ')).map((r) => r.id)).toEqual(['a']);
+    const request = ['sessions.list', { query: 'parser', titles: true, limit: 6 }];
+    expect(asked).toEqual([request, request]);
+  });
+
+  it('finds no titles on an older engine, which it asks once, and passes on any other refusal', async () => {
+    let sent = 0;
+    let code: 'invalid' | 'unavailable' = 'unavailable';
+    const store = savedStore((async () => {
+      sent += 1;
+      throw new RequestError(code, 'No.');
+    }) as never);
+    await expect(store.titles('a')).rejects.toThrow('No.');
+    code = 'invalid';
+    expect(await store.titles('a')).toEqual([]);
+    expect(await store.titles('ab')).toEqual([]);
+    expect(sent).toBe(2);
+  });
+
   it('renames through the engine, and every listener sees the new title', async () => {
     const engine = fakeEngine([row('a', 2), row('b', 1)]);
     const store = savedStore(engine.request);

@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { SessionRow } from '../../src/engine/protocol/results';
+import { TITLES_SHOWN } from '../../src/interaction/actionsearch';
 import { type Connection, untilAnswered } from './connection';
 import { type DeleteOutcome, deleteEach, SESSIONS_LIMIT } from './sessions';
 
@@ -49,6 +50,12 @@ export interface SavedStore {
    * search the connection dropped under is asked again, as nothing else would: the list alone is read on reconnecting.
    */
   search(query: string): Promise<SessionRow[]>;
+  /**
+   * The conversations the action search (⌘P) lists for the words typed: by title alone, however old, best first and
+   * TITLES_SHOWN at most. Asked again when the connection drops, as a search is. An engine from before protocol 1.30
+   * can't read the request, and finds none.
+   */
+  titles(query: string): Promise<SessionRow[]>;
   rename(id: string, title: string): Promise<void>;
   /** Pins the conversation to the top of the lists, or unpins it. */
   pin(id: string, pinned: boolean): Promise<void>;
@@ -61,6 +68,9 @@ export interface SavedStore {
    */
   changedElsewhere(): void;
 }
+
+/** Whether the engine refused a request because it could not read it, as one older than this page may. */
+const isUnread = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'invalid';
 
 /** How long changes made elsewhere are gathered before the list is read again. */
 const GATHER_MS = 150;
@@ -85,6 +95,8 @@ export function savedStore(request: Request): SavedStore {
   let gathering = false;
   // An engine older than this page can't read `include`, and closes a connection that keeps sending what it can't read.
   let takesInclude = true;
+  // Nor `titles`, when it is older than 1.30.
+  let takesTitles = true;
 
   const set = (next: Partial<SavedView>) => {
     view = { ...view, ...next };
@@ -102,7 +114,7 @@ export function savedStore(request: Request): SavedStore {
     request('sessions.list', { limit, ...(include ? { include } : {}) }).then(
       (reply) => mine === sent && set({ rows: reply.sessions, limit, error: undefined }),
       (e: unknown) => {
-        const refused = include !== undefined && (e as { code?: unknown } | null)?.code === 'invalid';
+        const refused = include !== undefined && isUnread(e);
         if (refused) takesInclude = false;
         if (mine !== sent) return;
         if (refused) load();
@@ -147,6 +159,17 @@ export function savedStore(request: Request): SavedStore {
     async search(query) {
       const reply = await untilAnswered(() => request('sessions.list', { query: query.trim(), limit: SESSIONS_LIMIT }));
       return reply.sessions;
+    },
+    async titles(query) {
+      if (!takesTitles) return [];
+      const params = { query: query.trim(), titles: true, limit: TITLES_SHOWN };
+      try {
+        return (await untilAnswered(() => request('sessions.list', params))).sessions;
+      } catch (e) {
+        if (!isUnread(e)) throw e;
+        takesTitles = false;
+        return [];
+      }
     },
     async rename(sessionId, title) {
       await change(() => request('sessions.rename', { sessionId, title }));
