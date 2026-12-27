@@ -141,6 +141,7 @@ describe('compaction in the loop', () => {
     const { messages } = s.conversation.view;
     const asked = fake.requests.length;
     fake.responder = (r) => (isCompaction(r) ? facts('answer questions', 'keep answers short') : undefined);
+    expect(s.nothingToCompact).toBe(true);
     expect(await s.compact()).toBe('nothing');
     expect(compactNotice('nothing').text).toBe('Nothing to compact yet');
     expect(fake.requests).toHaveLength(asked);

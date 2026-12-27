@@ -14,6 +14,7 @@ import {
   type Span,
 } from '../src/ui/contextscreen';
 import { displayWidth } from '../src/ui/graphemes';
+import { textRows } from '../src/ui/viewport';
 import { contrast } from './css';
 
 const TOOLS = Array.from({ length: 40 }, (_, i) => ({ name: `tool_${i}`, tokens: 100 }));
@@ -47,16 +48,19 @@ const lines = (l: ContextLine[]) => l.map((x) => text(x.spans));
 function press(state: ContextState, o: ContextScreenOptions, ...keys: (keyof ContextKey)[]): ContextState {
   return keys.reduce((s, k) => {
     const next = contextKey(s, { [k]: true }, o);
-    if (next === 'close') throw new Error('closed');
+    if (typeof next === 'string') throw new Error(next);
     return next;
   }, state);
 }
+/** The words round the rows, which wrap in a narrow window. */
+const words = (s: ReturnType<typeof contextScreen>) =>
+  [s.title, s.headline, ...s.notes, s.message, s.footer].filter((t) => t !== undefined);
 /** The lines a screen draws, its padding excluded, as ContextPanel lays it out. */
-function height(s: ReturnType<typeof contextScreen>): number {
+function height(s: ReturnType<typeof contextScreen>, width: number): number {
   const body = s.beside
     ? Math.max(s.grid.length, s.lines.length)
     : s.lines.length + (s.grid.length ? s.grid.length + 1 : 0);
-  return 3 + (s.spaced ? 2 : 0) + body + s.notes.length;
+  return textRows(words(s), width) + (s.spaced ? 2 : 0) + body;
 }
 
 describe('the /context panel', () => {
@@ -74,7 +78,7 @@ describe('the /context panel', () => {
       '× Compaction buffer                   28k  23%',
     ]);
     expect(s.notes).toEqual(['quail summarizes older turns past 95k tokens.']);
-    expect(s.footer).toBe('↑↓ select · enter details · esc close');
+    expect(s.footer).toBe('↑↓ select · enter details · s summarize now · esc close');
   });
 
   it('puts the grid beside the list in 120×40 and in 80×24, above it when narrow, and drops it when short too', () => {
@@ -88,18 +92,28 @@ describe('the /context panel', () => {
     expect(contextScreen(start, { width: 50, rows: 10 }).grid).toEqual([]);
   });
 
-  it('draws no grid for a screen reader', () => {
-    expect(contextScreen(start, { ...WIDE, grid: false }).grid).toEqual([]);
+  it('draws no grid for a screen reader, and names the same keys', () => {
+    const s = contextScreen(start, { ...WIDE, grid: false });
+    expect(s.grid).toEqual([]);
+    expect(s.footer).toContain('s summarize now');
   });
 
   it('never draws more lines or columns than it was given, at any size', () => {
     for (let width = 36; width <= 120; width += 7) {
       for (let rows = 7; rows <= 30; rows++) {
-        const o = { width, rows };
-        for (const state of [start, press(start, o, 'down', 'enter'), press(start, o, 'down', 'down', 'enter')]) {
+        const o = { width, rows, working: true };
+        const refused = press(start, o, 'summarize');
+        for (const state of [
+          start,
+          refused,
+          press(start, o, 'down', 'enter'),
+          press(start, o, 'down', 'down', 'enter'),
+        ]) {
           const s = contextScreen(state, o);
           // Under the least a panel can be useful in, its three rows still show.
-          expect(height(s), `${width}×${rows}`).toBeLessThanOrEqual(Math.max(rows, 6 + s.notes.length));
+          const least = textRows(words(s), width) + 3;
+          expect(height(s, width), `${width}×${rows}`).toBeLessThanOrEqual(Math.max(rows, least));
+          expect(least, `${width}×${rows}`).toBeLessThanOrEqual(Math.max(rows, 8));
           const grid = Math.max(0, ...s.grid.map((l) => displayWidth(text(l))));
           const list = Math.max(
             ...s.lines.map((l) => displayWidth(text(l.spans)) + (l.selected === undefined ? 0 : 2)),
@@ -123,7 +137,7 @@ describe('the /context panel', () => {
     expect(press(start, WIDE, 'up').cursor).toBe(0);
     const end = press(start, WIDE, ...Array(9).fill('down'));
     expect(end.cursor).toBe(5);
-    expect(contextScreen(end, WIDE).footer).toBe('↑↓ select · esc close');
+    expect(contextScreen(end, WIDE).footer).toBe('↑↓ select · s summarize now · esc close');
     expect(press(end, WIDE, 'enter').open).toBeUndefined();
   });
 
@@ -137,6 +151,27 @@ describe('the /context panel', () => {
     }
     expect(contextKey(start, { escape: true }, WIDE)).toBe('close');
     expect(contextKey(start, { left: true }, WIDE)).toBe(start);
+  });
+
+  it('summarizes on s, and while quail works only says why it does not', () => {
+    const busy = { ...WIDE, working: true };
+    expect(contextKey(start, { summarize: true }, WIDE)).toBe('summarize');
+    const refused = press(start, busy, 'summarize');
+    const why = "quail is working. Summarize when it's done.";
+    expect(contextScreen(refused, busy)).toMatchObject({ message: why, footer: contextScreen(start, busy).footer });
+    // It goes with the next key, and once it is no longer so.
+    expect(contextScreen(press(refused, busy, 'down'), busy).message).toBeUndefined();
+    expect(contextScreen(refused, WIDE).message).toBeUndefined();
+    expect(contextKey(refused, { summarize: true }, WIDE)).toBe('summarize');
+    // Where there is no line to spare, it stands in for the keys.
+    const tight = { width: 72, rows: 6, working: true };
+    expect(contextScreen(refused, tight)).toMatchObject({ message: why, footer: undefined });
+  });
+
+  it('takes no s among the parts of a row, whose last line does not name it', () => {
+    const parts = press(start, WIDE, 'enter');
+    expect(contextScreen(parts, WIDE).footer).not.toContain('summarize');
+    expect(contextKey(parts, { summarize: true }, WIDE)).toEqual(parts);
   });
 
   it('scrolls a long list, says where it is, and stops at its ends', () => {

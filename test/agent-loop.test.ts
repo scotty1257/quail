@@ -580,6 +580,18 @@ describe('/context before the first turn', () => {
     expect(sent.find((m) => m.role === 'user')?.content).toMatch(/^<project_files>[\s\S]*later\.ts/);
     expect(s.contextSnapshot().system).toBe(sent.find((m) => m.role === 'system')?.content);
   });
+
+  it('says whether /compact has anything to do in a conversation opened again, without freezing the prefix', async () => {
+    const s = await session('chat', { context: { default: 8192 } });
+    expect(s.nothingToCompact).toBe(true);
+    const turn = (n: number) => [
+      { role: 'user', content: `question ${n}` },
+      { role: 'assistant', content: 'lorem ipsum '.repeat(1500) },
+    ];
+    s.conversation = Conversation.load({ messages: [turn(1), turn(2), turn(3)].flat() });
+    expect(s.nothingToCompact).toBe(false);
+    expect(s.offersSearch).toBeUndefined(); // the prefix is not there yet
+  });
 });
 
 describe('watchdog outside the main loop', () => {

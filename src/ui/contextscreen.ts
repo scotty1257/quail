@@ -12,6 +12,7 @@ import {
 } from '../interaction/contextview';
 import { displayWidth, truncateEnd } from './graphemes';
 import { windowed } from './modelpicker';
+import { wrappedKeys } from './questionbox';
 import { textRows } from './viewport';
 
 /** The /context panel's state and screens, free of Ink so tests can press keys and read lines. */
@@ -22,6 +23,8 @@ export interface ContextState {
   cursor: number;
   /** The row whose parts are open, and how many of its lines are scrolled past. */
   open?: { id: ContextRow['id']; scroll: number };
+  /** The last key asked for a summary while quail worked: the panel says why there is none, until the next key. */
+  refused?: true;
 }
 
 /** The keys the panel acts on, as Ink reports them. */
@@ -32,6 +35,8 @@ export interface ContextKey {
   right?: boolean;
   enter?: boolean;
   escape?: boolean;
+  /** The plain letter `s`. */
+  summarize?: boolean;
 }
 
 /** A run of text in one colour: a row's own (its category's), or one of the theme's. */
@@ -54,7 +59,10 @@ export interface ContextScreen {
   beside: boolean;
   lines: ContextLine[];
   notes: string[];
-  footer: string;
+  /** Why the last key did nothing. It takes the notes' place. */
+  message?: string;
+  /** The panel's keys; undefined in a window so short that the message needs their place. */
+  footer?: string;
   /** Whether there is room for a blank line round the body. */
   spaced: boolean;
 }
@@ -66,6 +74,8 @@ export interface ContextScreenOptions {
   rows: number;
   /** False for a screen reader, which would read the grid out cell by cell. */
   grid?: boolean;
+  /** Whether quail is working now, when /compact would be refused. */
+  working?: boolean;
 }
 
 export const openContextState = (breakdown: ContextBreakdown): ContextState => ({ breakdown, cursor: 0 });
@@ -86,8 +96,15 @@ const GUTTER = 2;
 const NUMBERS = 1 + 5 + 1 + 4;
 const LIST_LEAST_ROWS = 3;
 
-/** The panel's state after a key, or 'close' when Esc is pressed at the top. */
-export function contextKey(state: ContextState, key: ContextKey, o: ContextScreenOptions): ContextState | 'close' {
+const WORKING = "quail is working. Summarize when it's done.";
+
+/** The panel's state after a key; 'close' when Esc is pressed at the top, 'summarize' when `/compact` is to run. */
+export function contextKey(
+  was: ContextState,
+  key: ContextKey,
+  o: ContextScreenOptions,
+): ContextState | 'close' | 'summarize' {
+  const state = was.refused ? { ...was, refused: undefined } : was;
   const rows = contextRows(state.breakdown);
   const { open } = state;
   if (open) {
@@ -97,6 +114,7 @@ export function contextKey(state: ContextState, key: ContextKey, o: ContextScree
     return { ...state, open: { ...open, scroll: clamp(open.scroll + step, last) } };
   }
   if (key.escape) return 'close';
+  if (key.summarize) return o.working ? { ...state, refused: true } : 'summarize';
   if (key.up) return { ...state, cursor: clamp(state.cursor - 1, rows.length - 1) };
   if (key.down) return { ...state, cursor: clamp(state.cursor + 1, rows.length - 1) };
   const row = rows[state.cursor];
@@ -111,15 +129,19 @@ export function contextScreen(state: ContextState, o: ContextScreenOptions): Con
   return state.open ? detailScreen(state.breakdown, state.open, o) : overviewScreen(state, o);
 }
 
-function overviewScreen({ breakdown, cursor }: ContextState, o: ContextScreenOptions): ContextScreen {
+function overviewScreen({ breakdown, cursor, refused }: ContextState, o: ContextScreenOptions): ContextScreen {
   const rows = contextRows(breakdown);
   const headline = contextHeadline(breakdown);
-  const footer = `↑↓ select${rows[cursor]?.parts.length ? ' · enter details' : ''} · esc close`;
-  // The title, the headline and the footer are always there; in a narrow window they wrap. The notes need rows to spare.
-  const left = (notes: string[]) => o.rows - 1 - textRows([headline, ...notes, footer], o.width);
-  const all = contextNotes(breakdown);
-  const notes = left(all) >= LIST_LEAST_ROWS ? all : [];
-  const room = Math.max(LIST_LEAST_ROWS, left(notes));
+  const keys = ['↑↓ select', ...(rows[cursor]?.parts.length ? ['enter details'] : []), 's summarize now', 'esc close'];
+  const footer = wrappedKeys(keys, o.width).join('\n');
+  // The title, the headline and the footer are always there; in a narrow window they wrap. The notes need rows to spare,
+  // and a message that has none stands in for the footer.
+  const left = (words: string[]) => o.rows - 1 - textRows([headline, ...words], o.width);
+  const message = refused && o.working ? WORKING : undefined;
+  const extra = message ? [message] : contextNotes(breakdown);
+  const fits = left([...extra, footer]) >= LIST_LEAST_ROWS;
+  const words = fits ? [...extra, footer] : [message ?? footer];
+  const room = Math.max(LIST_LEAST_ROWS, left(words));
   const spaced = room >= rows.length + 2;
   const body = spaced ? room - 2 : room;
   const { shape, beside } = o.grid === false ? { beside: false } : gridShape(rows.length, o.width, body);
@@ -131,8 +153,9 @@ function overviewScreen({ breakdown, cursor }: ContextState, o: ContextScreenOpt
     grid: shape ? gridSpans(rows, shape) : [],
     beside,
     lines: windowed(overviewLines(rows, cursor, breakdown.budget, listWidth), cursor, listRoom).map((w) => w.item),
-    notes,
-    footer,
+    notes: fits && !message ? extra : [],
+    message,
+    footer: fits || !message ? footer : undefined,
     spaced,
   };
 }

@@ -1,6 +1,16 @@
+import { Button } from '@astryxdesign/core/Button';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { Text } from '@astryxdesign/core/Text';
-import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import {
   type ContextBreakdown,
   type ContextPart,
@@ -13,14 +23,18 @@ import {
   shortTokens,
 } from '../../../src/interaction/contextview';
 import type { Connection } from '../connection';
+import { summarizeCost, summarizeWaits } from '../summarizenow';
 import { MenuPopover } from './MenuPopover';
 import { LoadError, Loading, useLoad } from './page';
 
 /** The grid's shape: a hundred cells, so each is one percent of what quail can use. */
 const GRID = { columns: 20, lines: 5 };
 
-/** How tall the menu is, in pixels: the headline, the grid, every row and both notes without scrolling. */
-const CONTEXT_MENU_HEIGHT = 500;
+/**
+ * How tall the menu is, in pixels: the headline, the grid, every row, both notes and Summarize now without scrolling,
+ * on a phone too, where the words take more lines.
+ */
+const CONTEXT_MENU_HEIGHT = 520;
 
 /**
  * Whether a conversation's context menu is open, and what opens and closes it. `used` is the engine's count: once it
@@ -59,14 +73,20 @@ export function useContextMenu(used: number | undefined): {
  * Where a conversation's context goes, as a menu at the ring by Send (or opened by `/context`): the same breakdown
  * the terminal's panel shows, read from the engine each time it opens. While a slash command's question waits it
  * stays shut, as the model picker does, so the two are never on screen together.
+ *
+ * Its Summarize now closes it: the numbers are of the conversation before the summary, and the transcript shows how
+ * that goes. The ring takes the focus, not the message box, where a second Enter would send a half-written message.
  */
 export function SessionContextMenu({
   connection,
   sessionId,
   open,
   blocked,
+  busy,
+  waiting,
   onClose,
   onOpen,
+  onSummarize,
   anchorRef,
 }: {
   connection: Pick<Connection, 'request'>;
@@ -74,8 +94,14 @@ export function SessionContextMenu({
   open: boolean;
   /** A slash command's question is showing. */
   blocked: boolean;
+  /** A turn or a command holds the conversation. */
+  busy: boolean;
+  /** What the owner has to do before Quail goes on (waitingReason), while a decision waits. */
+  waiting?: string;
   onClose: () => void;
   onOpen: () => void;
+  /** Runs `/compact`, as typing it does. */
+  onSummarize: () => void;
   /** The ring's button. */
   anchorRef: RefObject<HTMLElement | null>;
 }): ReactNode {
@@ -106,30 +132,82 @@ export function SessionContextMenu({
         height={CONTEXT_MENU_HEIGHT}
         hasAutoFocus
       >
-        {() => <ContextPanel connection={connection} sessionId={sessionId} />}
+        {(leave) => (
+          <ContextPanel
+            connection={connection}
+            sessionId={sessionId}
+            busy={busy}
+            waiting={waiting}
+            onSummarize={() => {
+              leave();
+              onSummarize();
+            }}
+          />
+        )}
       </MenuPopover>
     </div>
   );
 }
 
-/** Reads the breakdown as it mounts, and shows it, or that it is coming, or why it could not be read. */
+/**
+ * Reads the breakdown as it mounts, and shows it, or that it is coming, or why it could not be read. It is read again
+ * as Quail starts and stops working, since Summarize now goes by it: another window may have asked for the summary.
+ */
 export function ContextPanel({
   connection,
   sessionId,
-}: {
-  connection: Pick<Connection, 'request'>;
-  sessionId: string;
-}): ReactNode {
-  const loaded = useLoad(() => connection.request('session.context', { sessionId }), [sessionId]);
+  busy,
+  waiting,
+  onSummarize,
+}: Pick<
+  Parameters<typeof SessionContextMenu>[0],
+  'connection' | 'sessionId' | 'busy' | 'waiting' | 'onSummarize'
+>): ReactNode {
+  const loaded = useLoad(() => connection.request('session.context', { sessionId }), [sessionId, busy]);
   return (
     <div className="context-panel">
       {loaded.data ? (
-        <ContextDetails breakdown={loaded.data} />
+        <>
+          <ContextDetails breakdown={loaded.data} />
+          <SummarizeNow
+            waits={summarizeWaits({ busy, waiting, nothing: loaded.data.nothingToCompact === true })}
+            cost={summarizeCost(loaded.data.hosted === true)}
+            onPress={onSummarize}
+          />
+        </>
       ) : loaded.error ? (
         <LoadError what="the context" error={loaded.error} onRetry={loaded.reload} />
       ) : (
         <Loading text="Reading the context…" />
       )}
+    </div>
+  );
+}
+
+/**
+ * The menu's last line: the button that summarizes the conversation, beside what that costs, or why it is off. It comes
+ * after the rows, so the keyboard reaches it last and opening the menu never leaves the focus on it.
+ */
+function SummarizeNow({ waits, cost, onPress }: { waits?: string; cost: string; onPress: () => void }): ReactNode {
+  const aboutId = useId();
+  // The menu stays drawn while it closes: a second press of a double-click must not ask for a second summary.
+  const pressed = useRef(false);
+  return (
+    <div className="context-summarize">
+      <Button
+        label="Summarize now"
+        size="sm"
+        isDisabled={waits !== undefined}
+        aria-describedby={aboutId}
+        onClick={() => {
+          if (pressed.current) return;
+          pressed.current = true;
+          onPress();
+        }}
+      />
+      <Text as="p" type="supporting" id={aboutId}>
+        {waits ?? cost}
+      </Text>
     </div>
   );
 }

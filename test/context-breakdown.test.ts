@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Session } from '../src/agent/session';
 import { stripContext } from '../src/attachments';
 import {
   allotCells,
@@ -11,7 +12,7 @@ import {
   shareOf,
   shortTokens,
 } from '../src/interaction/contextview';
-import { type ContextInput, contextBreakdown } from '../src/telemetry/contextbreakdown';
+import { type ContextInput, contextBreakdown, sessionContext } from '../src/telemetry/contextbreakdown';
 
 const tool = (name: string, size = 100) => ({
   type: 'function',
@@ -163,5 +164,20 @@ describe('contextGrid', () => {
     expect(grid.map((l) => l.length)).toEqual(Array(10).fill(10));
     expect(grid[2]).toEqual([...Array(5).fill('system'), ...Array(5).fill('free')]);
     expect(grid.flat().filter((id) => id === 'system')).toHaveLength(25);
+  });
+});
+
+describe('sessionContext', () => {
+  const session = (over: Partial<Session>) =>
+    ({ contextSnapshot: () => input, nothingToCompact: false, ...over }) as unknown as Session;
+
+  it('says that /compact would find nothing, and that the model is a hosted one, and is silent otherwise', () => {
+    const plain = sessionContext(session({ model: 'local/ornith' }));
+    expect(plain).toEqual(breakdown());
+    expect(sessionContext(session({ model: 'local/ornith', nothingToCompact: true }))).toEqual({
+      ...plain,
+      nothingToCompact: true,
+    });
+    expect(sessionContext(session({ model: 'openrouter/anthropic/claude' }))).toEqual({ ...plain, hosted: true });
   });
 });

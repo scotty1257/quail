@@ -1,7 +1,7 @@
 import { parseTuneInput, type TuneKey, type TuneRow, type TuneView } from '../models/tune';
 import { displayText } from '../util/text';
 import { displayWidth, truncateEnd, truncateStart } from './graphemes';
-import { BOX, wrappedLines } from './questionbox';
+import { BOX, wrappedKeys, wrappedLines } from './questionbox';
 import { cursorStep, editedDraft, type PageKey, pageRows, wrap } from './settingspage';
 import { listFit } from './viewport';
 
@@ -227,8 +227,7 @@ function keyLines(editing: boolean, reload: boolean, width: number): string[] {
   const keys = editing
     ? ['enter save', 'ctrl+u clear', 'esc cancel']
     : ['enter change', "m use maker's", 'r reset', ...(reload ? ['l reload'] : []), 'esc close'];
-  const unbroken = keys.map((k) => k.replaceAll(' ', '\u00a0')).join('\u00a0· ');
-  return wrappedLines(unbroken, width).map((line) => line.replaceAll('\u00a0', ' '));
+  return wrappedKeys(keys, width);
 }
 
 /**

@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { ContextBreakdown } from '../interaction/contextview';
 import { Panel } from './components';
 import {
@@ -11,7 +11,8 @@ import {
   openContextState,
   type Span,
 } from './contextscreen';
-import { useKeyInput } from './keyinput';
+import { eachKey, useKeyInput, useKeyState, useKeysPaused } from './keyinput';
+import { toPageKey } from './settings';
 import { screenReader, theme } from './theme';
 
 /** A span's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
@@ -40,6 +41,8 @@ export function ContextPanel({
   breakdown,
   width,
   rows,
+  isWorking,
+  onSummarize,
   onClose,
 }: {
   breakdown: ContextBreakdown;
@@ -47,31 +50,37 @@ export function ContextPanel({
   width: number;
   /** Rows the panel may take, its padding included. */
   rows: number;
+  /** Whether quail is working now, not as of the last frame: `/compact` is refused then. */
+  isWorking: () => boolean;
+  /** Closes the panel, whose numbers a summary changes, and runs `/compact`. */
+  onSummarize: () => void;
   onClose: () => void;
 }) {
-  const [state, setState] = useState(() => openContextState(breakdown));
-  // Two keys can arrive before the next render; the second acts on what the first left.
-  const latest = useRef(state);
+  const [state, stateNow, setState] = useKeyState(() => openContextState(breakdown));
   const isPadded = rows >= PADDED_LEAST_ROWS;
-  const o: ContextScreenOptions = { width, rows: isPadded ? rows - 2 : rows, grid: !screenReader() };
-  useKeyInput((_input, key) => {
-    const next = contextKey(
-      latest.current,
-      {
-        up: key.upArrow,
-        down: key.downArrow,
-        left: key.leftArrow,
-        right: key.rightArrow,
-        enter: key.return,
-        escape: key.escape,
-      },
-      o,
-    );
-    if (next === 'close') return onClose();
-    latest.current = next;
-    setState(next);
+  const options = (): ContextScreenOptions => ({
+    width,
+    rows: isPadded ? rows - 2 : rows,
+    grid: !screenReader(),
+    working: isWorking(),
   });
-  const screen = contextScreen(state, o);
+  const keysPaused = useKeysPaused(true);
+  // The panel has the keys until the next frame: a second `s` before then must not ask for a second summary.
+  const isLeaving = useRef(false);
+  useKeyInput(
+    eachKey((input, key) => {
+      const pressed = toPageKey(input, key);
+      const letter = pressed.ctrl || pressed.meta || pressed.enter || pressed.escape ? '' : pressed.input;
+      // The prompt takes keys until the panel is up, and an `s` of what was being typed there must not summarize.
+      if (isLeaving.current || (letter && !keysPaused())) return;
+      const next = contextKey(stateNow(), { ...pressed, summarize: letter === 's' }, options());
+      if (typeof next !== 'string') return setState(next);
+      isLeaving.current = true;
+      if (next === 'close') return onClose();
+      onSummarize();
+    }),
+  );
+  const screen = contextScreen(state, options());
   const gap = screen.spaced ? 1 : 0;
   return (
     <Panel bar={theme.accent} paddingY={isPadded ? 1 : 0}>
@@ -103,7 +112,8 @@ export function ContextPanel({
           {note}
         </Text>
       ))}
-      <Text color={theme.faint}>{screen.footer}</Text>
+      {screen.message ? <Text color={theme.err}>{screen.message}</Text> : null}
+      {screen.footer ? <Text color={theme.faint}>{screen.footer}</Text> : null}
     </Panel>
   );
 }

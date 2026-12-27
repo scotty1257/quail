@@ -1785,20 +1785,26 @@ export class Session {
     return (m) => sizeOf(m) + Math.ceil(sent(m) * each);
   }
 
+  /** Whether /compact would find nothing to take out as the conversation is now. Looking changes nothing. */
+  get nothingToCompact(): boolean {
+    return this.compactionPlan() === undefined;
+  }
+
   /**
    * What a compaction for `budget` would take out: the turns before `cut`, which don't fit `allowance` tokens, and the
    * `older` tool output of the kept ones. Undefined when everything would stay as it is (a chat that fits, a latest
-   * turn with nothing old in it): a summary would only make the conversation longer.
+   * turn with nothing old in it): a summary would only make the conversation longer. Looking doesn't freeze the prefix.
    */
   private compactionPlan(budget?: number): { cut: number; older: number[]; allowance: number } | undefined {
     const { messages } = this.conversation.view;
     if (!messages.some((m) => m.role === 'user')) return undefined;
+    const { system } = this.prefix ?? this.buildPrefix().prefix;
     const tokensOf = this.pictureSizer();
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
       512,
       Math.floor((budget ?? this.contextBudget) * this.config.compaction.target) -
-        estimateTokens(this.frozenPrefix.system, { model: this.model }) -
+        estimateTokens(system, { model: this.model }) -
         1500,
     );
     const cut = keepFrom(messages, allowance, tokensOf);

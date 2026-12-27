@@ -1,6 +1,7 @@
 import type { Message, ToolCall } from 'ollama';
 import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
+import { NOTHING_TO_COMPACT } from '../interaction/contextview';
 import { LEADING_PROJECT_FILES, type MessagePart, messageParts } from '../interaction/strip';
 import { jsonObjectIn } from '../llm/nearjson';
 import { estimateTokens } from '../llm/tokens';
@@ -206,7 +207,7 @@ export type CompactOutcome = 'compacted' | 'nothing' | 'unfinished' | 'changed';
 /** What a manual /compact tells the user for each outcome. */
 export function compactNotice(outcome: CompactOutcome): { text: string; tone: 'ok' | 'info' | 'warn' } {
   if (outcome === 'compacted') return { text: 'Conversation summarized', tone: 'ok' };
-  if (outcome === 'nothing') return { text: 'Nothing to compact yet', tone: 'info' };
+  if (outcome === 'nothing') return { text: NOTHING_TO_COMPACT, tone: 'info' };
   if (outcome === 'changed')
     return {
       text: 'The conversation changed while it was being summarized, so it was left as it is. Run /compact again.',

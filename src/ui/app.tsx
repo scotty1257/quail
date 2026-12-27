@@ -497,13 +497,17 @@ export function App({
   });
 
   // ── the action search ─────────────────────────────────────────────────────
-  /** Runs a picked action as if its command had been typed, but the draft and the ↑ history stay as they are. */
+  /** Does what a picked action does: most run their command (runPicked), a few are a key. */
   function runAction(action: TerminalAction, words?: string) {
     if (action.value === EXPAND_KEY) return toggleExpanded();
     if (action.value === REDRAW_KEY) return redraw();
     if (action.asks !== undefined && words === undefined) return askWords(action, action.asks);
+    runPicked(words === undefined ? action.value : `${action.value} ${words}`);
+  }
+
+  /** Runs a command as if it had been typed, but the draft and the ↑ history stay as they are. */
+  function runPicked(line: string) {
     setScroll(0);
-    const line = words === undefined ? action.value : `${action.value} ${words}`;
     guarded(() => runSlash(line, { ...slashHost(), picked: true }), failed);
   }
   // A turn can go on while the list or its box is open: what is picked acts on what is on screen by then.
@@ -876,7 +880,17 @@ export function App({
         ) : null}
 
         {context && !approval ? (
-          <ContextPanel breakdown={context} width={width - 4} rows={boxRows} onClose={() => setContext(null)} />
+          <ContextPanel
+            breakdown={context}
+            width={width - 4}
+            rows={boxRows}
+            isWorking={() => exiting.current || mustQueue()}
+            onSummarize={() => {
+              setContext(null);
+              runPicked('/compact');
+            }}
+            onClose={() => setContext(null)}
+          />
         ) : null}
 
         {review ? (

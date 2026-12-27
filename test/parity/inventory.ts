@@ -114,6 +114,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
   'session-command:ask': { destination: LAUNCHER_MODE, test: WINDOW_TEST },
   'flag:--continue': { destination: 'Continue on a recent folder in the launcher', test: WINDOW_TEST },
   'slash:/config': { destination: 'Quail ▸ Settings… (⌘,) shows config.toml and opens it', test: WINDOW_TEST },
+  'slash:/compact': {
+    destination: 'Summarize now in the menu of the ring by Send; /compact does it too',
+    test: 'test/web-contextmenu-page.test.ts',
+  },
   'slash:/context': {
     destination: 'The ring by Send opens where the context goes; /context opens it too',
     test: 'test/web-contextmenu.test.ts',
@@ -177,6 +181,10 @@ const WEB: Record<string, WebMapping> = {
   'answer:pick': native(
     'Question card where the approval card is drawn: one button per option',
     'test/web-question.test.ts',
+  ),
+  'slash:/compact': native(
+    'Summarize now in the menu of the ring by Send, or /compact',
+    'test/web-contextmenu-page.test.ts',
   ),
   'slash:/context': native(
     'The ring by Send, or /context: a menu of where the context goes',

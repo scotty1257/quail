@@ -29,6 +29,7 @@ Classifications:
 | session-command:chat | session-command | chat | Mode picker in a new window; one window per folder and mode |
 | session-command:code | session-command | code | Mode picker in a new window; one window per folder and mode |
 | slash:/auto | slash | toggle auto mode (approve edits & commands) | Auto switch under the message box; Conversation ▸ Auto Mode |
+| slash:/compact | slash | summarize the conversation to free context | Summarize now in the menu of the ring by Send; /compact does it too |
 | slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results | The ring by Send opens where the context goes; /context opens it too |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) | View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch |
@@ -194,7 +195,6 @@ Classifications:
 | slash:/chat | slash | switch this conversation to chat mode (the personal assistant) |  |
 | slash:/clear | slash | start a fresh conversation |  |
 | slash:/code | slash | switch this conversation to code mode (edit files, run commands) |  |
-| slash:/compact | slash | summarize the conversation to free context |  |
 | slash:/connect | slash | set a hosted provider’s API key: /connect openrouter or /connect nvidia |  |
 | slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list · /copy html) |  |
 | slash:/delete | slash | delete a message you sent, its answer and everything after it: /delete [n] |  |
@@ -401,7 +401,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/chat | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/clear | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/code | slash | Type it in the composer; the hub runs it and shows its output |
-| slash:/compact | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/compact | slash | Summarize now in the menu of the ring by Send, or /compact |
 | slash:/config | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/context | slash | The ring by Send, or /context: a menu of where the context goes |
 | slash:/copy | slash | Type it in the composer; the hub runs it and shows its output |

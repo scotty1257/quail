@@ -26,11 +26,12 @@ import { type CommandContext, type CommandHost, overtaken, stillIdle, type Tone 
 
 export async function cmdCompact(ctx: CommandContext) {
   const { host } = ctx;
-  const news = await caughtUp(host);
-  if (news) host.notice(news, 'info');
   // A summary keeps nothing until it is whole, so one stopped halfway changed nothing.
   const stopped = () => host.notice('Stopped the summary, so the conversation is unchanged.', 'info');
+  // Held before anything is waited for: a second /compact of the same moment, from another window, would run too.
   await host.working('compacting', async (signal) => {
+    const news = await caughtUp(host);
+    if (news) host.notice(news, 'info');
     try {
       const held = await host.session().secretHeldBack(signal);
       if (held) return host.notice(held, 'warn');

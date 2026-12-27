@@ -79,6 +79,12 @@ export function wrappedLines(text: string, width: number, max = Number.POSITIVE_
   return [...lines.slice(0, kept - 1), truncateEnd(lines.slice(kept - 1).join(' '), width)];
 }
 
+/** A panel's keys in one line, with a dot between; in a narrow window on more lines, which break between two keys. */
+export function wrappedKeys(keys: string[], width: number): string[] {
+  const unbroken = keys.map((k) => k.replaceAll(' ', '\u00a0')).join('\u00a0· ');
+  return wrappedLines(unbroken, width).map((line) => line.replaceAll('\u00a0', ' '));
+}
+
 /** The box's words as the screen rows they are drawn on: the question, then each row of the list. */
 export interface QuestionLayout {
   title: string[];

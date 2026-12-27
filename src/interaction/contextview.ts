@@ -36,7 +36,14 @@ export type ContextBreakdown = {
   categories: ContextCategory[];
   /** The biggest single messages and results, largest first. */
   largest: ContextPart[];
+  /** `/compact` would find nothing to take out, and say NOTHING_TO_COMPACT. */
+  nothingToCompact?: true;
+  /** The model runs at a hosted provider (isHosted), where what a request carries is what it costs. */
+  hosted?: true;
 };
+
+/** What `/compact` says when there is too little to summarize, for a front end that says so before it is asked. */
+export const NOTHING_TO_COMPACT = 'Nothing to compact yet';
 
 /** The space no category fills: what is free, and what is held back for summarizing. */
 export type ContextSpaceId = 'free' | 'buffer';

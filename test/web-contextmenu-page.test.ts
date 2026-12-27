@@ -117,8 +117,12 @@ const NOTHING: ContextBreakdown = {
   largest: [],
 };
 
-/** A conversation the engine has counted `used` tokens in (none: not counted yet), and how to change the count. */
-function conversation() {
+/**
+ * A conversation the engine has counted `used` tokens in (none: not counted yet), and how to change the count. `refuses`
+ * is the engine's answer to a command.
+ */
+function conversation(refuses?: string) {
+  const lines: unknown[] = [];
   const listeners = new Set<(f: unknown) => void>();
   const connection = {
     onEvent: (fn: (f: unknown) => void) => {
@@ -131,7 +135,13 @@ function conversation() {
     },
     offers: () => false,
     capabilities: [],
-    request: async (method: string) => (method === 'session.context' ? NOTHING : {}),
+    request: async (method: string, params: { line?: string }) => {
+      if (method === 'session.context') return NOTHING;
+      if (method !== 'command.invoke') return {};
+      lines.push(params.line);
+      if (refuses) throw new Error(refuses);
+      return { ran: true };
+    },
   } as never;
   let state = emptyConversation();
   // Subscribed to for real, so a change draws the page once, as a frame from the engine does.
@@ -145,13 +155,17 @@ function conversation() {
     resets: () => 0,
   } as never;
   const at = mountPoint();
+  const change = (status: Partial<typeof state.status>) =>
+    act(async () => {
+      state = { ...state, status: { ...state.status, ...status } };
+      for (const fn of changed) fn();
+    });
   return {
+    /** The commands the engine got. */
+    lines,
     open: () => act(async () => at.render(createElement(Conversation, { connection, conversations, sessionId: 's' }))),
-    count: (contextUsed: number) =>
-      act(async () => {
-        state = { ...state, status: { ...state.status, contextUsed, contextLimit: 100_000 } };
-        for (const fn of changed) fn();
-      }),
+    count: (contextUsed: number) => change({ contextUsed, contextLimit: 100_000 }),
+    busy: (busy: boolean) => change({ busy }),
     typeContext: (seq: number) =>
       act(async () => {
         const controller = { kind: 'client.effect', effect: 'open', surface: 'context' };
@@ -197,11 +211,52 @@ describe('the ring and its menu in a conversation', () => {
   });
 });
 
+describe('Summarize now in a conversation', () => {
+  const button = () =>
+    menu()?.findAll((n) => n.tagName === 'BUTTON' && n.textContent.includes('Summarize now'))[0] as FakeNode;
+  const summarize = () => act(async () => void button().dispatchEvent(new FakeEvent('click')));
+
+  it('runs /compact once, as typing it does, shuts the menu and leaves the focus on the ring', async () => {
+    const page = conversation();
+    await page.open();
+    await page.count(12_000);
+    await press();
+    const twice = button();
+    await summarize();
+    await act(async () => void twice.dispatchEvent(new FakeEvent('click')));
+    expect(page.lines).toEqual(['/compact']);
+    expect(menuOpen()).toBe(false);
+    expect(win.document.activeElement === ring()).toBe(true);
+  });
+
+  it('shows the engine’s own words when it refuses, as another window asked for a summary first', async () => {
+    const refusal = 'quail is already summarizing this conversation. Wait for it to finish, or press Stop.';
+    const page = conversation(refusal);
+    await page.open();
+    await page.count(12_000);
+    await press();
+    await summarize();
+    expect(win.document.body.textContent).toContain(refusal);
+  });
+
+  it('waits while Quail works', async () => {
+    const page = conversation();
+    await page.open();
+    await page.count(12_000);
+    await press();
+    await page.busy(true);
+    await summarize();
+    expect(menu()?.textContent).toContain('Wait until Quail is done');
+    expect(menuOpen()).toBe(true);
+    expect(page.lines).toEqual([]);
+  });
+});
+
 /** The dock with the menu in it, open until it is closed. */
 function Dock({ onKeyDown, ...menuProps }: DockProps) {
   const [open, setOpen] = useState(true);
   const toggle = { open, onOpen: () => setOpen(true), onClose: () => setOpen(false) };
-  const props = { ...menuProps, ...toggle, sessionId: 's', blocked: false };
+  const props = { ...menuProps, ...toggle, sessionId: 's', blocked: false, busy: false, onSummarize: () => {} };
   return createElement('div', { onKeyDown }, createElement(SessionContextMenu, props));
 }
 type DockProps = Pick<Parameters<typeof SessionContextMenu>[0], 'connection' | 'anchorRef'> & {

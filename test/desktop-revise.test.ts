@@ -598,6 +598,33 @@ describe('session.revise when something else is going on', () => {
     expect((await compacting).ok).toBe(true);
   });
 
+  // The context panel's button in two windows, or one double-click: the second comes before the first has begun.
+  it('two /compact at one moment make one summary, and the second is told that one is being made', async () => {
+    const { a, sessionId, generation } = await longTurns();
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0, generation });
+    fake.responder = (r) => (isCompaction(r) ? { content: facts } : undefined);
+    const replies = await Promise.all([a, b].map((c) => c.call('command.invoke', { sessionId, line: '/compact' })));
+    expect(replies.map((r) => (r.ok ? 'ran' : r.error.message))).toEqual([
+      'ran',
+      'quail is already summarizing this conversation. Wait for it to finish, or press Stop.',
+    ]);
+    expect(fake.requests.filter(isCompaction)).toHaveLength(1);
+    expect(a.texts().filter((t) => t === 'Conversation summarized')).toHaveLength(1);
+  });
+
+  it('session.context says beforehand whether /compact has anything to do', async () => {
+    const { a, sessionId } = await longTurns();
+    const nothing = async () => (await a.result('session.context', { sessionId })).nothingToCompact;
+    expect(await nothing()).toBeUndefined();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts } : undefined);
+    await a.result('command.invoke', { sessionId, line: '/compact' });
+    expect(a.texts().at(-1)).toBe('Conversation summarized');
+    expect(await nothing()).toBe(true);
+    await a.result('command.invoke', { sessionId, line: '/compact' });
+    expect(a.texts().at(-1)).toBe('Nothing to compact yet');
+  });
+
   it('a command typed while a turn runs is told to stop the turn first', async () => {
     const { a, sessionId } = await threeTurns();
     const { until, release } = held();

@@ -6,9 +6,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ContextBreakdown } from '../src/interaction/contextview';
 import type { Connection } from '../web/src/connection';
+import { summarizeCost, summarizeWaits } from '../web/src/summarizenow';
 import type * as Menu from '../web/src/views/ContextMenu';
 import { contrast, declared, ROOT, THEMES, themeValue } from './css';
-import { FakeNode, installFakeWindow } from './fake-dom';
+import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
 
 const seen = vi.hoisted(() => ({ popover: undefined as Record<string, unknown> | undefined }));
 /** The popover's own opening is Astryx's; its stand-in draws the contents while it is open. */
@@ -120,9 +121,13 @@ describe('the context menu', () => {
   afterEach(() => act(async () => root?.unmount()));
 
   /** The menu over an engine that answers `session.context` with `answer`. */
-  async function mount(answer: () => Promise<unknown>, o: { open?: boolean; blocked?: boolean } = {}) {
+  async function mount(
+    answer: () => Promise<unknown>,
+    o: { open?: boolean; blocked?: boolean; busy?: boolean; waiting?: string } = {},
+  ) {
     const request = vi.fn(answer);
     const onClose = vi.fn();
+    const onSummarize = vi.fn();
     const focus = vi.fn();
     const container = win.document.createElement('div') as FakeNode;
     win.document.body.appendChild(container);
@@ -132,12 +137,25 @@ describe('the context menu', () => {
       sessionId: 's1',
       open: o.open ?? true,
       blocked: o.blocked ?? false,
+      busy: o.busy ?? false,
+      waiting: o.waiting,
       onClose,
       onOpen: () => {},
+      onSummarize,
       anchorRef: { current: { focus, getBoundingClientRect: () => ({ top: 0, bottom: 0 }) } as unknown as HTMLElement },
     };
-    await act(async () => root?.render(createElement(views.SessionContextMenu, props)));
-    return { request, onClose, container };
+    const draw = (over: Partial<typeof props> = {}) =>
+      act(async () => root?.render(createElement(views.SessionContextMenu, { ...props, ...over })));
+    await draw();
+    /** The Summarize now button, what a screen reader says of it, and a press on it. */
+    const button = () => container.findAll((n) => n.tagName === 'BUTTON' && n.textContent.includes('Summarize now'))[0];
+    const about = () => {
+      const ids = (button()?.getAttribute('aria-describedby') ?? '').split(' ');
+      return container.findAll((n) => ids.includes(n.getAttribute('id') ?? '')).map((n) => n.textContent);
+    };
+    const isOff = () => button()?.getAttribute('aria-disabled') === 'true';
+    const press = () => act(async () => void button()?.dispatchEvent(new FakeEvent('click')));
+    return { request, onClose, onSummarize, focus, container, draw, button, about, isOff, press };
   }
 
   it('asks the engine for the conversation’s context as it opens, and not before', async () => {
@@ -162,5 +180,71 @@ describe('the context menu', () => {
     expect(request).not.toHaveBeenCalled();
     expect(seen.popover).toMatchObject({ isOpen: false, isEnabled: false });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  describe('Summarize now', () => {
+    it('says what it costs, and a press closes the menu, gives the ring the focus and summarizes', async () => {
+      const m = await mount(async () => B);
+      expect(m.isOff()).toBe(false);
+      expect(m.about()).toEqual(['The next reply reads the shorter conversation from the start.']);
+      await m.press();
+      expect(m.onSummarize).toHaveBeenCalledTimes(1);
+      expect(m.onClose).toHaveBeenCalledTimes(1);
+      expect(m.focus).toHaveBeenCalledTimes(1);
+    });
+
+    it('summarizes once however often it is pressed while the menu closes', async () => {
+      const m = await mount(async () => B);
+      await m.press();
+      await m.press();
+      expect(m.onSummarize).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['Quail works', { busy: true }, B, 'Wait until Quail is done'],
+      [
+        'an approval waits',
+        { busy: true, waiting: 'Answer the waiting approval first' },
+        B,
+        'Answer the waiting approval first',
+      ],
+      ['there is too little to summarize', {}, { ...B, nothingToCompact: true }, 'Nothing to compact yet'],
+    ])('is off while %s, and says so', async (_when, state, breakdown, why) => {
+      const m = await mount(async () => breakdown, state);
+      expect(m.isOff()).toBe(true);
+      expect(m.about()).toEqual([why]);
+      await m.press();
+      expect(m.onSummarize).not.toHaveBeenCalled();
+      expect(m.onClose).not.toHaveBeenCalled();
+    });
+
+    it('is not there while the numbers are read, so the press that opened the menu can’t reach it', async () => {
+      expect((await mount(() => new Promise(() => {}))).button()).toBeUndefined();
+    });
+
+    it('goes by numbers read again once Quail is done, as after a summary asked for in another window', async () => {
+      const answers = [B, B, { ...B, used: 4000, nothingToCompact: true }];
+      const m = await mount(async () => answers.shift());
+      await m.draw({ busy: true });
+      expect(m.about()).toEqual(['Wait until Quail is done']);
+      await m.draw({ busy: false });
+      expect(m.about()).toEqual(['Nothing to compact yet']);
+      expect(m.container.textContent).toContain('About 4.0k of 123k usable tokens');
+    });
+  });
+});
+
+describe("Summarize now's words", () => {
+  it('name what waits for the owner before the work it holds up, and that before what there is to summarize', () => {
+    const waiting = 'Answer the waiting question first';
+    expect(summarizeWaits({ busy: true, waiting, nothing: true })).toBe(waiting);
+    expect(summarizeWaits({ busy: true, nothing: true })).toBe('Wait until Quail is done');
+    expect(summarizeWaits({ busy: false, nothing: true })).toBe('Nothing to compact yet');
+    expect(summarizeWaits({ busy: false, nothing: false })).toBeUndefined();
+  });
+
+  it('say what a summary costs where the model runs', () => {
+    expect(summarizeCost(false)).toBe('The next reply reads the shorter conversation from the start.');
+    expect(summarizeCost(true)).toBe('This sends the conversation once more. Later replies send less.');
   });
 });

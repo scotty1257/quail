@@ -372,7 +372,10 @@ export type MethodResults = {
    * were left out to fit the frame.
    */
   'session.diff': { heading: string; patch: string; truncated?: true };
-  /** Names and counts only: the one text in it is the start of a tool result among the `largest`. */
+  /**
+   * Names and counts only: the one text in it is the start of a tool result among the `largest`. `nothingToCompact` and
+   * `hosted` (1.30) are for a button that runs /compact: it has nothing to do now, and what the summary costs.
+   */
   'session.context': ContextBreakdown;
   'session.revise': { action: 'retry' | 'edit' | 'delete'; turn: number; later: number };
   /** `queued` when the message waits for the running turn, else the new turn's id. */

@@ -735,7 +735,7 @@ whose message is still being written is taken, and goes in once that is done.
 
 ## Protocol 1.30
 
-1.30 changes no earlier shape. It adds one optional field and one event.
+1.30 changes no earlier shape. It adds an event and optional fields.
 
 `turn.started` says `untyped: true` when the owner typed no words of its message, live and when a saved conversation is
 replayed: a prompt that quail wrote (a briefing, on the page, from `quail today` or from a schedule), text piped in with
@@ -756,3 +756,11 @@ never passes `total`, and `total` is at least 1.
   newest one, after the `status.changed` that names the running turn when its conversation is rebuilt; the `request`
   before it is not in such a replay, so a `reading` also says that a request is out.
 - What a subagent or a background job reads is not told.
+
+The reply of `session.context` (1.15) has two more optional fields, for a client that offers `/compact` beside the
+numbers:
+
+- `nothingToCompact: true` when `/compact` would find nothing to take out of the conversation as it is now, and answer
+  "Nothing to compact yet". Left out when it has something to do, and by an engine before 1.30, which doesn't say.
+- `hosted: true` when the conversation's model runs at a hosted provider or in Ollama's cloud, so that a summary sends
+  the conversation there once more. Left out for any other model.

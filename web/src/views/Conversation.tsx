@@ -19,7 +19,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { withoutReversal } from '../../../src/util/text';
-import { answerError, questionWaits } from '../approval';
+import { answerError, questionWaits, waitingReason } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { commandRunning } from '../composer';
 import { useComposerController } from '../composing';
@@ -662,8 +662,11 @@ function ConversationView({
                   sessionId={sessionId}
                   open={contextMenu.shown}
                   blocked={question !== undefined}
+                  busy={state.status.busy}
+                  waiting={approvalWaiting ? waitingReason(questionWaits(blocks)) : undefined}
                   onClose={contextMenu.close}
                   onOpen={contextMenu.open}
+                  onSummarize={() => void composer.run('/compact')}
                   anchorRef={contextMenu.button}
                 />
               </div>

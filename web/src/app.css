@@ -1630,6 +1630,25 @@ button.context-meter[aria-expanded="true"] {
   padding-inline-start: var(--spacing-5);
 }
 
+/* The menu's last line: Summarize now, and beside it what that costs or why it is off, on as many lines as it takes. */
+.context-summarize {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+
+.context-summarize > button {
+  flex: none;
+}
+
+/* Under a finger it is a whole target tall, as the message row's buttons are. */
+@media (pointer: coarse) {
+  .context-summarize {
+    --size-element-sm: var(--spacing-10);
+  }
+}
+
 /* == Pages == */
 
 .page-section {

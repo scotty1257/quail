@@ -2126,14 +2126,14 @@
     "id": "slash:/compact",
     "kind": "slash",
     "label": "summarize the conversation to free context",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Summarize now in the menu of the ring by Send; /compact does it too",
     "scenario": "",
-    "test": "",
+    "test": "test/web-contextmenu-page.test.ts",
     "web": {
       "status": "native",
-      "destination": "Type it in the composer; the hub runs it and shows its output",
-      "test": "test/web-contract.test.ts"
+      "destination": "Summarize now in the menu of the ring by Send, or /compact",
+      "test": "test/web-contextmenu-page.test.ts"
     }
   },
   {

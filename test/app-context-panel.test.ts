@@ -5,12 +5,14 @@ import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import { type Config, DEFAULTS } from '../src/config';
 import type * as ModelList from '../src/interaction/modellist';
 import { createSession } from '../src/modes';
 import type * as Store from '../src/store/db';
 import { saveSession } from '../src/store/db';
 import { App } from '../src/ui/app';
+import { KEYS_PAUSE_MS } from '../src/ui/keyinput';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { FakeOllama, held } from './fake-ollama';
 import { NO_LOCAL_SERVER, watchWrites } from './helpers';
@@ -64,7 +66,7 @@ const UP = '\x1b[A';
 const DOWN = '\x1b[B';
 const ESC = '\x1b';
 const CTRL_C = '\x03';
-const FOOTER = '↑↓ select · enter details · esc close';
+const FOOTER = '↑↓ select · enter details · s summarize now · esc close';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(check: () => boolean, what: string, ms = 10_000) {
@@ -252,6 +254,99 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
     } finally {
       a.stop();
     }
+  });
+
+  describe('s, which summarizes', () => {
+    const FACTS = '{"task":"the birds","constraints":[],"decisions":[],"files":[],"progress":"talking"}';
+    const isSummary = (r: { messages: { content: string }[] }) => r.messages.at(-1)!.content.startsWith('[compaction]');
+    const summaries = () => fake.requests.filter(isSummary).length;
+    /** The panel over a conversation with turns that a summary can take out, up long enough to take letters. */
+    async function overLongChat(summary: Partial<ReturnType<typeof held>> = {}) {
+      const a = app();
+      const turn = (n: number) => [
+        { role: 'user', content: `question ${n}` },
+        { role: 'assistant', content: 'lorem ipsum '.repeat(6000) },
+      ];
+      a.session.conversation = Conversation.load({ messages: [1, 2, 3].flatMap(turn) });
+      fake.responder = (r) => (isSummary(r) ? { content: FACTS, until: summary.until } : { content: 'T' });
+      await a.ready('Message quail');
+      await a.type('/context');
+      await until(() => a.plain().includes(FOOTER), 'the panel');
+      return a;
+    }
+
+    it('closes the panel and summarizes once, though the key is held, and types nothing', async () => {
+      const summary = held();
+      const a = await overLongChat(summary);
+      try {
+        await wait(KEYS_PAUSE_MS + 50);
+        for (const s of 'ssss') await a.send(s);
+        await until(() => summaries() === 1, 'the summary to be asked for');
+        expect(a.plain()).not.toContain(FOOTER);
+        expect(a.plain()).not.toMatch(/› s/);
+        summary.release();
+        await until(() => a.plain().includes('Conversation summarized'), 'the summary');
+        expect(summaries()).toBe(1);
+        expect(a.plain()).not.toContain('/compact has to wait');
+      } finally {
+        summary.release();
+        a.stop();
+      }
+    });
+
+    it('is not taken from words still being typed as the panel comes up', async () => {
+      const a = await overLongChat();
+      try {
+        for (const letter of 'as so') await a.send(letter);
+        await wait(100);
+        expect(a.plain()).toContain(FOOTER);
+        expect(summaries()).toBe(0);
+      } finally {
+        a.stop();
+      }
+    });
+
+    it('says what /compact says when there is nothing to summarize', async () => {
+      const a = app();
+      try {
+        await a.ready('Message quail');
+        await a.type('/context');
+        await until(() => a.plain().includes(FOOTER), 'the panel');
+        await wait(KEYS_PAUSE_MS + 50);
+        await a.send('s');
+        await until(() => a.plain().includes('Nothing to compact yet'), 'the sentence');
+        expect(a.plain()).not.toContain(FOOTER);
+      } finally {
+        a.stop();
+      }
+    });
+
+    it('only says why while quail works', async () => {
+      const answer = held();
+      const a = app();
+      fake.responder = (r) =>
+        r.messages.at(-1)?.content.includes('and the garden')
+          ? { first: 'Digging', content: ' now.', until: answer.until }
+          : { content: 'T' };
+      try {
+        await a.ready('Message quail');
+        await a.type('and the garden');
+        await until(() => a.plain().includes('Digging'), 'the turn to run');
+        await a.type('/context');
+        await until(() => a.plain().includes(FOOTER), 'the panel');
+        await wait(KEYS_PAUSE_MS + 50);
+        await a.send('s');
+        const why = "quail is working. Summarize when it's done.";
+        await until(() => a.plain().includes(why), 'why not');
+        expect(a.plain()).toContain(FOOTER);
+        answer.release();
+        await until(() => !a.plain().includes(why), 'the turn to end');
+        expect(summaries()).toBe(0);
+      } finally {
+        answer.release();
+        a.stop();
+      }
+    });
   });
 
   it('gives way to the /model picker when its slow list arrives, so one key never moves both', async () => {

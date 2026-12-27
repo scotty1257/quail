@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { KEYS_PAUSE_MS } from '../src/ui/keyinput';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { FakeOllama, held } from './fake-ollama';
 import { fullscreenApp, hasStatusBar, until, wait } from './fullscreen-app';
@@ -135,7 +136,7 @@ const STATES: [string, (a: App) => Promise<void>, string[]][] = [
   [
     '/context',
     (a) => a.run('/context').then(() => until(() => a.has('Context'), 'the panel')),
-    ['❯ █ System prompt', '↑↓ select'],
+    ['❯ █ System prompt', '↑↓ select', 's summarize now'],
   ],
   [
     "the parts of /context's messages",
@@ -160,6 +161,20 @@ const STATES: [string, (a: App) => Promise<void>, string[]][] = [
       await until(() => a.has('System prompt'), 'the panel');
     },
     ['❯ █ System prompt', '↑↓ select'],
+  ],
+  [
+    'why /context does not summarize now',
+    async (a) => {
+      fake.responder = () => ({ content: 'done', until: answer.until });
+      await a.run('go');
+      await until(() => a.has('Type to queue'), 'the turn');
+      await a.run('/context');
+      await until(() => a.has('System prompt'), 'the panel');
+      await wait(KEYS_PAUSE_MS + 50);
+      await a.press('s');
+      await until(() => a.has('quail is working.'), 'why not');
+    },
+    ['❯ █ System prompt', 'quail is working.'],
   ],
   ['/model', (a) => a.run('/model').then(() => until(() => a.has('❯'), 'the models')), ['esc close']],
   [

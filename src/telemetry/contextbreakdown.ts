@@ -2,6 +2,7 @@ import { isHarnessMessage } from '../agent/kind';
 import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
 import { apportion, type ContextBreakdown, type ContextCategory, type ContextPart } from '../interaction/contextview';
+import { isHosted } from '../llm/providers';
 import { estimateTokens } from '../llm/tokens';
 import { displayText } from '../util/text';
 import { addedContextBlocks, systemPromptParts } from './contextparts';
@@ -210,5 +211,9 @@ function largestItems(items: ContextPart[], scale: number): ContextPart[] {
 
 /** The breakdown of a session as it is now. Reading it changes nothing: before the first turn it freezes no prefix. */
 export function sessionContext(s: Session): ContextBreakdown {
-  return contextBreakdown(s.contextSnapshot(), stripContext);
+  return {
+    ...contextBreakdown(s.contextSnapshot(), stripContext),
+    ...(s.nothingToCompact ? { nothingToCompact: true } : {}),
+    ...(isHosted(s.model) ? { hosted: true } : {}),
+  };
 }
