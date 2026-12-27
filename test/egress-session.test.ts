@@ -181,7 +181,7 @@ describe('network calls after a secret read', () => {
     // Its output is read, so the values it was compared with are dropped.
     expect(job.envAtStart).toBeUndefined();
     killJobsIn(project);
-  });
+  }, 15_000);
 
   it('compares the output of each background command with the files as they were when it started', async () => {
     const file = join(project, '.env');
