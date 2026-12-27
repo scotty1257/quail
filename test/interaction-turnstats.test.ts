@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Frame } from '../src/interaction/blocks';
 import {
   addRequest,
+  addSpending,
   cacheTone,
   EMPTY_TURN_STATS,
   EMPTY_TURN_STATS_STATE,
@@ -12,6 +13,8 @@ import {
   formatTurnLine,
   type RequestStat,
   requestStat,
+  type Spending,
+  spentRow,
   summarizeTurn,
   type TurnStats,
   turnLineParts,
@@ -184,6 +187,112 @@ describe('formatTurnLine', () => {
   });
 });
 
+describe('what a turn cost', () => {
+  const paid = (costUsd: unknown, over: Partial<RequestMetrics> = {}) =>
+    metrics({ backend: 'openai', costUsd: costUsd as number, ...over });
+  const line = (...ms: RequestMetrics[]) => formatTurnLine(summarizeTurn(turnOf(...ms))) ?? '';
+
+  it('ends the line with the sum of its requests', () => {
+    expect(line(paid(0.0031), paid(0.0011))).toMatch(/ · 2 requests · \$0\.0042$/);
+    expect(turnLineParts(summarizeTurn(turnOf(paid(0.128)))).at(-1)).toEqual({ kind: 'cost', text: '$0.13' });
+  });
+
+  it('is "at least" when a hosted request did not say, and not for one on a local model', () => {
+    const silent = metrics({ backend: 'openai', costUnknown: true });
+    expect(line(paid(0.0042), silent)).toMatch(/ · at least \$0\.0042$/);
+    expect(line(paid(0.0042), metrics())).toMatch(/ · 2 requests · \$0\.0042$/);
+    expect(line(silent)).not.toContain('$');
+  });
+
+  it('is left out for a free model and for one that reported none', () => {
+    expect(line(paid(0))).not.toContain('$');
+    expect(line(metrics())).not.toContain('$');
+  });
+
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, '0.0042', null])('takes %j for no cost', (bad) => {
+    expect(requestStat({ metrics: paid(bad) })).not.toHaveProperty('costUsd');
+    expect(line(paid(bad), paid(0.0042))).toMatch(/ · \$0\.0042$/);
+  });
+
+  it('is given for each request in the breakdown', () => {
+    const [first, second, third] = formatRequestRows(turnOf(paid(0.0031), metrics(), paid(0)));
+    expect(first).toMatch(/ · \$0\.0031$/);
+    expect(second).not.toContain('$');
+    expect(third).not.toContain('$');
+  });
+
+  it('reaches the page through its frames', () => {
+    const frames: Frame[] = [
+      { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } } as Frame,
+      assistant(2, paid(0.0042)),
+    ];
+    const s = frames.reduce(foldTurnStats, EMPTY_TURN_STATS_STATE);
+    expect(summarizeTurn(s.turns.t1).costUsd).toBe(0.0042);
+  });
+});
+
+describe('what a turn paid for beside its replies', () => {
+  const paid = (costUsd: number) => metrics({ backend: 'openai', costUsd });
+  const spent = (t: TurnStats, ...more: Spending[]) => more.reduce(addSpending, t);
+  const lineOf = (t: TurnStats) => formatTurnLine(summarizeTurn(t)) ?? '';
+
+  it('is in the line, whose tokens and requests stay those of the replies', () => {
+    const t = spent(turnOf(paid(0.01)), { on: 'subagents', costUsd: 0.5 }, { on: 'dropped', costUsd: 0.02 });
+    expect(lineOf(t)).toMatch(/^340 tokens .* · \$0\.53$/);
+    expect(summarizeTurn(t).requests).toBe(1);
+    expect(lineOf(spent(turnOf(metrics()), { on: 'advice', costUsd: 0.02 }))).toMatch(/ · \$0\.02$/);
+  });
+
+  it('is one last row of the breakdown, which names what there was, in one order', () => {
+    const t = spent(
+      turnOf(paid(0.01)),
+      { on: 'dropped', costUsd: 0.1 },
+      { on: 'subagents', costUsd: 0.2 },
+      { on: 'summaries', costUsd: 0.05 },
+      { on: 'dropped', costUsd: 0.1 },
+      { on: 'memory', costUsd: 0.05 },
+      { on: 'pictures', costUsd: 0.04 },
+      { on: 'search_decision', costUsd: 0.01 },
+      { on: 'advice', costUsd: 0.15 },
+    );
+    expect(formatRequestRows(t)).toEqual([
+      expect.stringMatching(/^#1 .* · \$0\.01$/),
+      'also $0.70: subagents, advice, web search decision, pictures, memory, summaries, dropped replies',
+    ]);
+  });
+
+  it('says what of it is unknown, when the line has a cost', () => {
+    const unknown: Spending = { on: 'dropped', costUnknown: true };
+    expect(spentRow(spent(turnOf(paid(0.01)), unknown))).toBe('also an unknown amount: dropped replies');
+    expect(spentRow(spent(turnOf(paid(0.01)), unknown, { on: 'advice', costUsd: 0.02 }))).toBe(
+      'also at least $0.02: advice, dropped replies',
+    );
+    expect(lineOf(spent(turnOf(paid(0.01)), unknown))).toMatch(/ · at least \$0\.01$/);
+    expect(spentRow(spent(turnOf(metrics()), unknown))).toBeUndefined();
+  });
+
+  it('has no row when it was nothing, or free', () => {
+    expect(spentRow(turnOf(paid(0.01)))).toBeUndefined();
+    expect(spentRow(spent(turnOf(paid(0.01)), { on: 'subagents', costUsd: 0 }))).toBeUndefined();
+  });
+
+  it('reaches the page through its frames, up to the end of the turn and for that turn alone', () => {
+    const event = (seq: number, e: object) => ({ seq, event: { type: 'spent', ...e } }) as Frame;
+    const started = { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } } as Frame;
+    const ended = { seq: 5, controller: { kind: 'turn.ended', turnId: 't1', outcome: 'done' } } as Frame;
+    const s = [
+      started,
+      event(2, { on: 'subagents', costUsd: 0.5 }),
+      assistant(3, paid(0.01)),
+      event(4, { on: 'dropped', costUsd: '3', costUnknown: 'yes' }),
+      ended,
+    ].reduce(foldTurnStats, EMPTY_TURN_STATS_STATE);
+    expect(summarizeTurn(s.turns.t1)).toMatchObject({ costUsd: 0.51, outcome: 'done' });
+    expect(summarizeTurn(s.turns.t1)).not.toHaveProperty('costUnknown');
+    expect(foldTurnStats(s, event(6, { on: 'dropped', costUsd: 1 }))).toBe(s);
+  });
+});
+
 describe('formatRequestRows', () => {
   it('gives each request its own row', () => {
     const rows = formatRequestRows(
@@ -330,6 +439,22 @@ describe('StatsLine in the terminal', () => {
     expect(out.trim()).toBe(
       'ornith · 680 tokens · 87 tok/s · 8.6s · first token 0.4s · prefill 0.4s · ⚡92% cached · 2 requests',
     );
+  });
+
+  it('ends with what the answer cost, and each expanded row with its request', () => {
+    const paid = turnOf(metrics({ costUsd: 0.0031 }), metrics({ costUsd: 0.0011 }));
+    const ends = render({ model: 'openrouter/m', stats: paid, expanded: true })
+      .trim()
+      .split('\n')
+      .map((l) => l.trim().split(' · ').at(-1));
+    expect(ends).toEqual(['$0.0042', '$0.0031', '$0.0011']);
+  });
+
+  it('shows what else the answer paid for under its requests', () => {
+    const stats = addSpending(turnOf(metrics()), { on: 'advice', costUsd: 0.02 });
+    const lines = render({ model: 'ornith', stats, expanded: true }).trim().split('\n');
+    expect(lines[0]).toMatch(/ · \$0\.02$/);
+    expect(lines.at(-1)?.trim()).toBe('also $0.02: advice');
   });
 
   it('adds a row per request when tool output is expanded', () => {

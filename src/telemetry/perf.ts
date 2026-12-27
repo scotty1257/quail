@@ -16,7 +16,8 @@ import {
 } from '../interaction/contextview';
 import { cacheUnknown } from '../interaction/turnstats';
 import { calibration } from '../llm/calibration';
-import type { TelemetryRecord } from '.';
+import { costText, type RequestCost, readUsd, sumCosts } from '../util/cost';
+import { isReplyRecord, type TelemetryLine, type TelemetryRecord } from '.';
 import { type ContextInput, contextBreakdown } from './contextbreakdown';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
@@ -26,10 +27,19 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 const fromCache = (reuse: number | undefined) =>
   reuse === undefined ? "the provider doesn't report what came from its cache" : `**${pct(reuse)} from cache**`;
 
+/** What /perf says before the first reply. A turn stopped as early as that may have been paid for all the same. */
+function beforeReplies(cost: RequestCost): string {
+  const text = costText(cost);
+  if (text) return `_No replies yet in this session. It has cost ${text} so far._`;
+  if (cost.costUnknown) return '_No replies yet in this session. What it has cost so far was not reported._';
+  return '_No model requests yet in this session._';
+}
+
 /** Markdown summary of a session's request performance (/perf). */
 export function perfReport(s: Session): string {
   const p = s.perf;
-  if (!p.requests) return '_No model requests yet in this session._';
+  const cost = costText(p.cost);
+  if (!p.requests) return beforeReplies(p.cost);
   const tps = p.decodeMs > 0 ? (p.decodeTokens / p.decodeMs) * 1000 : 0;
   const tokens = (n: number, estimated: boolean) => `${estimated ? '~' : ''}${n.toLocaleString()}`;
   const rows: [string, string][] = [
@@ -42,6 +52,7 @@ export function perfReport(s: Session): string {
     ],
     ['Model time', secs(p.wallMs)],
   ];
+  if (cost) rows.push(['Cost', cost]);
   const measured = calibration(s.model).contextBudget;
   rows.push([
     'Context',
@@ -71,9 +82,10 @@ export function perfReport(s: Session): string {
   ].join('\n');
 }
 
-export interface ModelStats {
+export interface ModelStats extends RequestCost {
   model: string;
   backend: string;
+  /** Those that asked for a reply. A model with none, such as one that draws, has a cost and no other figures. */
   requests: number;
   sessions: number;
   /** Share of the prompt tokens that came from a cache; absent when no request said. */
@@ -183,12 +195,13 @@ function repairCounts(records: TelemetryRecord[]): ModelStats['repairs'] {
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-/** Aggregate telemetry by model (quail stats). */
-export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
-  const groups = new Map<string, TelemetryRecord[]>();
+/** Aggregate telemetry by model (quail stats). A request beside the replies counts in its model's cost alone. */
+export function statsByModel(records: TelemetryLine[]): ModelStats[] {
+  const groups = new Map<string, TelemetryLine[]>();
   for (const r of records) groups.set(r.model, [...(groups.get(r.model) ?? []), r]);
   return [...groups.entries()]
-    .map(([model, rs]) => {
+    .map(([model, lines]) => {
+      const rs = lines.filter(isReplyRecord);
       const sum = (f: (r: TelemetryRecord) => number, xs = rs) => xs.reduce((a, r) => a + f(r), 0);
       const tool = rs.filter((r) => r.stepType === 'tool');
       const share = (xs: TelemetryRecord[]) => sum((r) => r.cachedTokens, xs) / (sum((r) => r.promptTokens, xs) || 1);
@@ -196,7 +209,7 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
       const decodeTokens = sum((r) => r.decodeTokens);
       return {
         model,
-        backend: rs.at(-1)!.backend,
+        backend: (rs.at(-1) ?? lines.at(-1)!).backend,
         requests: rs.length,
         sessions: new Set(rs.map((r) => r.session)).size,
         ...(cacheUnknown(rs) ? {} : { reuse: share(rs), toolReuse: share(tool) }),
@@ -214,9 +227,19 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
         recoveredCalls: sum((r) => r.recoveredCalls),
         tools: toolFailureStats(rs),
         repairs: repairCounts(rs),
+        ...modelCost(lines),
       };
     })
     .sort((a, b) => b.requests - a.requests);
+}
+
+/**
+ * What one model's requests cost; empty for a model that costs nothing. Once one record has a cost, another without
+ * is one its provider didn't report, or was written before quail kept costs, so the sum is the least it was.
+ */
+function modelCost(records: TelemetryLine[]): RequestCost {
+  const total = sumCosts(records.map((r) => (readUsd(r.costUsd) === undefined ? { costUnknown: true } : r)));
+  return total.costUsd === undefined ? sumCosts(records) : total;
 }
 
 /** How many reloads each cause accounts for, among records that say; undefined when none do. */
@@ -257,16 +280,20 @@ export function statsReport(
     return `No telemetry in the last ${days} day${days === 1 ? '' : 's'}. It is recorded as you use quail (telemetry = true).`;
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
   return stats
-    .map((s) =>
-      [
+    .map((s) => {
+      const cost = costText(s);
+      const costLine = `  ${color.dim('cost  ')}  ${cost || 'not reported'}`;
+      if (!s.requests) return `${color.head(s.model)} ${color.dim('· no replies')}\n${costLine}`;
+      return [
         `${color.head(s.model)} ${color.dim(`· ${s.backend} · ${plural(s.requests, 'request')} in ${plural(s.sessions, 'session')}`)}`,
         `  ${color.dim('cache ')}  ${cacheText(s, color)}`,
         `  ${color.dim('time  ')}  prefill ${secs(s.prefillMs)} of ${secs(s.wallMs)} model time · decode ${s.decodeTps.toFixed(0)} tok/s, ${pct(s.reasoningShare)} reasoning`,
+        ...(cost ? [costLine] : []),
         `  ${color.dim('health')}  ${plural(s.reloads, 'reload')}${reloadCauseText(s.reloadCauses)} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.fullReprocesses, 'full re-read')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
         ...(s.repairs ? [`  ${color.dim('repair')}  ${s.repairs.map(([r, n]) => `${r} ×${n}`).join(', ')}`] : []),
         ...toolFailureLines(s.tools).map((l, i) => (i === 0 ? color.dim(l) : l)),
-      ].join('\n'),
-    )
+      ].join('\n');
+    })
     .join('\n\n');
 }
 

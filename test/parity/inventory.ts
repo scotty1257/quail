@@ -58,6 +58,7 @@ export const EVENT_TYPES = [
   'compacting',
   'compacted',
   'escalated',
+  'spent',
   'checkpoint',
   'tool_progress',
   'plan',

@@ -1307,6 +1307,26 @@ describe("a finished turn's stats", () => {
     expect(badNesting(out)).toEqual([]);
   });
 
+  it('says what each request of a waterfall cost beside its time, and the turn in the pill and the card', () => {
+    const out = draw([answer], {
+      turns: { t1: finished(metrics({ costUsd: 0.0031 }), metrics({ costUsd: 0.0011 })) },
+      current: null,
+    });
+    const rows = [...card(out).matchAll(/<li class="turn-stats-request">(.*?)<\/li>/g)].map((m) => text(m[1]));
+    expect(rows).toEqual(['Request 14.3 s · $0.0031', 'Request 24.3 s · $0.0011']);
+    expect(text(pill(out))).toMatch(/ · \$0\.0042$/);
+    expect(card(out)).toContain('<dt>Cost</dt><dd class="turn-stats-value">$0.0042</dd>');
+    expect(card(out)).not.toContain('turn-stats-spent');
+  });
+
+  it('says under the requests what else the turn paid for', () => {
+    const paid = { ...finished(metrics()), spent: [{ on: 'advice', costUsd: 0.02 }] };
+    const out = draw([answer], { turns: { t1: paid as TurnStats }, current: null });
+    expect(card(out)).toContain('<p class="turn-stats-spent">Also $0.02: advice</p>');
+    expect(text(pill(out))).toMatch(/ · \$0\.02$/);
+    expect(badNesting(out)).toEqual([]);
+  });
+
   it('colours the cache share by how good it is, on the pill’s dot and the card’s cell, after the first turn', () => {
     const later = (m: RequestStat) =>
       draw([FIXTURES.user, answer, user2, { ...answer2, streaming: false } as Block], {

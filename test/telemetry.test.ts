@@ -104,7 +104,7 @@ describe('telemetry', () => {
       { tool: 'read_file', ok: true },
     ]);
     expect(records[2].tools).toEqual([{ tool: 'no_such_tool', ok: false, kind: 'unknown_tool' }]);
-    expect(readTelemetry({ session: s.id })[1].tools).toEqual(records[1].tools);
+    expect(readTelemetry({ session: s.id })[1]).toMatchObject({ tools: records[1].tools });
   });
 
   it('records a call the user declined as denied', async () => {

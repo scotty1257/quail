@@ -135,6 +135,39 @@ describe('the stats of a hosted turn', () => {
   });
 });
 
+describe('what a hosted turn cost', () => {
+  it('ends the pill, and has a cell in the card', () => {
+    const view = statsView(turn([hosted({ costUsd: 0.0042 })]));
+    expect(texts(view?.pill)).toEqual(['100 tok/s', '4.9 s', '$0.0042']);
+    expect(view?.metrics.at(-1)).toEqual({ key: 'cost', label: 'Cost', value: '$0.0042' });
+    expect(view?.timeline.rows[0].cost).toBe('$0.0042');
+  });
+
+  it('is summed over the requests, each row of the waterfall with its own', () => {
+    const view = statsView(turn([hosted({ costUsd: 0.0031 }), hosted({ costUnknown: true }), hosted({ costUsd: 0 })]));
+    expect(texts(view?.pill)?.at(-1)).toBe('at least $0.0031');
+    expect(view?.timeline.rows.map((r) => r.cost)).toEqual(['$0.0031', undefined, undefined]);
+  });
+
+  it('counts what the turn paid for beside its requests, which the card says apart', () => {
+    const spent = [{ on: 'subagents', costUsd: 0.5 } as const, { on: 'dropped', costUsd: 0.1 } as const];
+    const view = statsView({ ...turn([hosted({ costUsd: 0.01 })]), spent });
+    expect(texts(view?.pill)?.at(-1)).toBe('$0.61');
+    expect(cell(view, 'cost')?.value).toBe('$0.61');
+    expect(view?.timeline.rows.map((r) => r.cost)).toEqual(['$0.01']);
+    expect(view?.spent).toBe('Also $0.60: subagents, dropped replies');
+    expect(statsView(turn([hosted({ costUsd: 0.01 })]))).not.toHaveProperty('spent');
+  });
+
+  it('is not said when nothing was reported, or for a free model', () => {
+    for (const requests of [[hosted()], [hosted({ costUsd: 0 })], [request()]]) {
+      const view = statsView(turn(requests));
+      expect(view?.pill.map((p) => p.kind)).not.toContain('cost');
+      expect(cell(view, 'cost')).toBeUndefined();
+    }
+  });
+});
+
 describe("the stats of a conversation's first turn", () => {
   it('mutes the cache share and drops it from the pill, as there was nothing before to reuse', () => {
     const first = statsView(turn([request()]), undefined, { first: true });

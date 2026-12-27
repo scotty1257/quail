@@ -1,5 +1,9 @@
 import type { RequestMetrics } from '../llm/backend';
+import { costText, type RequestCost, readUsd, sumCosts } from '../util/cost';
 import { duration, type Units } from '../util/duration';
+
+/** For the page, which may not import src/util/cost itself. */
+export { costText };
 
 /**
  * How a turn performed: tok/s, time to first token, prefill, model and wall time, request count. One module for every
@@ -8,7 +12,7 @@ import { duration, type Units } from '../util/duration';
  */
 
 /** One model request of a turn: the numbers from an assistant event's `stats.metrics` that the stats read. */
-export interface RequestStat {
+export interface RequestStat extends RequestCost {
   backend: string;
   ttftMs: number;
   prefillMs: number;
@@ -32,9 +36,44 @@ export interface RequestStat {
   endedAt?: number;
 }
 
+/**
+ * What a turn can pay for beside the replies it kept, in the order the breakdown names them: its subagents, the heavy
+ * model's advice, the decision whether to search the web before answering (not the search), the pictures it made, what
+ * saving a memory asked, the summaries (and digests) that made room, and the tries whose reply was dropped.
+ */
+export const SPENT_ON = [
+  'subagents',
+  'advice',
+  'search_decision',
+  'pictures',
+  'memory',
+  'summaries',
+  'dropped',
+] as const;
+
+/** One of SPENT_ON. */
+export type SpentOn = (typeof SPENT_ON)[number];
+
+const SPENT_WORDS: Record<SpentOn, string> = {
+  subagents: 'subagents',
+  advice: 'advice',
+  search_decision: 'web search decision',
+  pictures: 'pictures',
+  memory: 'memory',
+  summaries: 'summaries',
+  dropped: 'dropped replies',
+};
+
+/** What went on one thing beside a turn's replies: the body of a `spent` event. */
+export interface Spending extends RequestCost {
+  on: SpentOn;
+}
+
 /** A turn's requests, oldest first, and when it started and ended (ms since 1970, from frame `at`) and how. */
 export interface TurnStats {
   requests: readonly RequestStat[];
+  /** What it paid for beside them, in the order it came. */
+  spent?: readonly Spending[];
   startedAt?: number;
   endedAt?: number;
   outcome?: 'done' | 'interrupted' | 'error';
@@ -71,13 +110,25 @@ export function requestStat(stats: { metrics: RequestMetrics }): RequestStat {
     r.draftAccepted = m.draftAccepted;
     r.draftProposed = m.draftProposed;
   }
-  return r;
+  return { ...r, ...readCost(m) };
 }
+
+/** The cost in an event, whose fields may hold anything. */
+const readCost = (v: { costUsd?: unknown; costUnknown?: unknown }): RequestCost => {
+  const costUsd = readUsd(v.costUsd);
+  return { ...(costUsd === undefined ? {} : { costUsd }), ...(v.costUnknown === true ? { costUnknown: true } : {}) };
+};
 
 /** The turn with one more finished request, which ended at `endedAt` when the caller knows it. */
 export const addRequest = (t: TurnStats, stats: { metrics: RequestMetrics }, endedAt?: number): TurnStats => ({
   ...t,
   requests: [...t.requests, endedAt === undefined ? requestStat(stats) : { ...requestStat(stats), endedAt }],
+});
+
+/** The turn with what a `spent` event says it paid for beside its requests. */
+export const addSpending = (t: TurnStats, s: Spending): TurnStats => ({
+  ...t,
+  spent: [...(t.spent ?? []), { on: s.on, ...readCost(s) }],
 });
 
 /**
@@ -96,8 +147,11 @@ export const measuredPrefill = (r: Pick<RequestMetrics, 'prefillMs' | 'ttftMs'>)
 export const cacheUnknown = (rs: readonly Pick<RequestMetrics, 'cachedEstimated' | 'cachedTokens'>[]) =>
   rs.every((r) => r.cachedEstimated && r.cachedTokens === 0);
 
-/** A turn's numbers, summed over its requests. Optional fields are absent when nothing measured them. */
-export interface TurnSummary {
+/**
+ * A turn's numbers, summed over its requests. The cost is all that the turn paid for, so it can count more than the
+ * tokens do. Optional fields are absent when nothing measured them.
+ */
+export interface TurnSummary extends RequestCost {
   requests: number;
   outputTokens: number;
   /** Decode tokens over decode time across all requests, as /perf computes it. */
@@ -143,6 +197,7 @@ export function summarizeTurn(t: TurnStats, wallMs?: number): TurnSummary {
     modelMs: sum((r) => r.wallMs),
     loadMs: sum((r) => r.loadMs),
     reasoningTokens: sum((r) => r.reasoningTokens),
+    ...sumCosts([...rs, ...(t.spent ?? [])]),
   };
   if (rs.length && rs[0].ttftMs > 0) s.ttftMs = rs[0].ttftMs;
   if (measured.length) {
@@ -163,13 +218,16 @@ export const cacheTone = (share: number): 'good' | 'fair' | 'poor' =>
 
 /** One part of the turn line, named so a surface can style it (the terminal colours `cache` by `cacheTone`). */
 export interface LinePart {
-  kind: 'tokens' | 'speed' | 'time' | 'ttft' | 'prefill' | 'cache' | 'load' | 'requests' | 'total';
+  kind: 'tokens' | 'speed' | 'time' | 'ttft' | 'prefill' | 'cache' | 'load' | 'requests' | 'total' | 'cost';
   text: string;
 }
 
 /** Times under this are noise, and a part that says "0.0s" says nothing. */
 const SHOWN_MS = 50;
 const count = (n: number) => Math.round(n).toLocaleString('en-US');
+
+/** A cost for the line under an answer; undefined for a free model too, where "$0.00" would say nothing. */
+export const answerCost = (c: RequestCost): string | undefined => (c.costUsd ? costText(c) : undefined);
 
 /**
  * The turn line's parts, in order. Empty for a turn with no output tokens: it said nothing, so there's nothing to
@@ -192,6 +250,8 @@ export function turnLineParts(s: TurnSummary, units: Units = 'packed'): LinePart
   if (s.requests > 1) parts.push({ kind: 'requests', text: `${s.requests} requests` });
   if (s.wallMs !== undefined && s.wallMs - s.modelMs >= 1000)
     parts.push({ kind: 'total', text: `${secs(s.wallMs)} total` });
+  const cost = answerCost(s);
+  if (cost) parts.push({ kind: 'cost', text: cost });
   return parts;
 }
 
@@ -204,14 +264,25 @@ export function formatTurnLine(s: TurnSummary): string | undefined {
 const tps = (tokens: number, ms: number) => `${count((tokens / ms) * 1000)} tok/s`;
 
 /**
+ * What a turn paid for beside its requests, as the last row of its breakdown: "also $0.60: subagents, advice".
+ * Undefined when that was nothing, or when the turn's line shows no cost for it to be part of.
+ */
+export function spentRow(t: TurnStats): string | undefined {
+  const paid = (t.spent ?? []).filter((s) => s.costUsd || s.costUnknown);
+  if (!paid.length || !answerCost(summarizeTurn(t))) return undefined;
+  const on = SPENT_ON.filter((kind) => paid.some((s) => s.on === kind)).map((kind) => SPENT_WORDS[kind]);
+  return `also ${answerCost(sumCosts(paid)) ?? 'an unknown amount'}: ${on.join(', ')}`;
+}
+
+/**
  * One row per request, for the breakdown under the turn line (ctrl+o in the terminal): where each request's time
- * went. Hundredths for first token and prefill, which are often well under a second on a warm cache. `units` as for
- * turnLineParts.
+ * went. Then what the turn paid for beside them (spentRow). Hundredths for first token and prefill, which are often
+ * well under a second on a warm cache. `units` as for turnLineParts.
  */
 export function formatRequestRows(t: TurnStats, units: Units = 'packed'): string[] {
   const secs = (ms: number) => duration(ms / 1000, units);
   const fixed2 = (ms: number) => `${(ms / 1000).toFixed(2)}${units === 'spaced' ? ' s' : 's'}`;
-  return t.requests.map((r, i) => {
+  const rows = t.requests.map((r, i) => {
     const parts: string[] = [];
     if (r.ttftMs > 0) parts.push(`first token ${fixed2(r.ttftMs)}`);
     if (measuredPrefill(r))
@@ -226,8 +297,12 @@ export function formatRequestRows(t: TurnStats, units: Units = 'packed'): string
     if (r.loadMs >= SHOWN_MS) parts.push(`loaded ${secs(r.loadMs)}`);
     else if (r.reloaded) parts.push('reloaded');
     if (r.draftProposed) parts.push(`drafts ${Math.round(((r.draftAccepted ?? 0) / r.draftProposed) * 100)}% accepted`);
+    const cost = answerCost(r);
+    if (cost) parts.push(cost);
     return `#${i + 1}  ${parts.length ? parts.join(' · ') : 'no timing reported'}`;
   });
+  const spent = spentRow(t);
+  return spent ? [...rows, spent] : rows;
 }
 
 /**
@@ -256,11 +331,20 @@ export interface TurnStatsFrame {
 const isOutcome = (o: unknown): o is NonNullable<TurnStats['outcome']> =>
   o === 'done' || o === 'interrupted' || o === 'error';
 
+/** The open turn after one frame's event: the turn itself when the event says nothing of its figures. */
+function afterEvent(t: TurnStats, f: TurnStatsFrame): TurnStats {
+  const ev = f.event as ({ stats?: { metrics?: RequestMetrics } } & Spending & { type: string }) | undefined;
+  if (ev?.type === 'spent') return addSpending(t, ev);
+  if (ev?.type === 'assistant' && ev.stats?.metrics) return addRequest(t, { metrics: ev.stats.metrics }, f.at);
+  return t;
+}
+
 /**
  * Folds one frame into the stats, for a client that sees only frames (the web page's store): turn.started opens a
  * turn (startedAt from the frame's time), each assistant event adds a request to the open turn (endedAt from its
- * time), turn.ended closes the open turn, and transcript.reset starts over, as the transcript does. Immutable; a frame
- * that changes nothing returns `s` itself, so a store can skip a re-render.
+ * time), each spent event adds what the turn paid for beside them, turn.ended closes the open turn, and
+ * transcript.reset starts over, as the transcript does. Immutable; a frame that changes nothing returns `s` itself, so
+ * a store can skip a re-render.
  */
 export function foldTurnStats(s: TurnStatsState, f: TurnStatsFrame): TurnStatsState {
   const c = f.controller;
@@ -281,8 +365,8 @@ export function foldTurnStats(s: TurnStatsState, f: TurnStatsFrame): TurnStatsSt
     };
     return { turns: { ...s.turns, [c.turnId]: closed }, current: null };
   }
-  const ev = f.event as { type: string; stats?: { metrics?: RequestMetrics } } | undefined;
-  if (ev?.type !== 'assistant' || !ev.stats?.metrics || s.current === null) return s;
+  if (s.current === null) return s;
   const t = s.turns[s.current] ?? EMPTY_TURN_STATS;
-  return { ...s, turns: { ...s.turns, [s.current]: addRequest(t, { metrics: ev.stats.metrics }, f.at) } };
+  const next = afterEvent(t, f);
+  return next === t ? s : { ...s, turns: { ...s.turns, [s.current]: next } };
 }

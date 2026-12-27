@@ -1,9 +1,11 @@
 import type { Block } from '../../src/interaction/blocks';
 import type { ModelChoice } from '../../src/interaction/models';
 import {
+  answerCost,
   cacheTone,
   measuredPrefill,
   type RequestStat,
+  spentRow,
   summarizeTurn,
   type TurnStats,
   type TurnSummary,
@@ -22,9 +24,9 @@ import { modelName } from './modelname';
 /** How good a cache share is (see cacheTone). */
 export type CacheTone = ReturnType<typeof cacheTone>;
 
-/** One piece of the pill: the speed, the time, and the cache share with its tone when it is coloured. */
+/** One piece of the pill: the speed, the time, the cache share with its tone when it is coloured, and the cost. */
 export interface PillPart {
-  kind: 'speed' | 'time' | 'cache';
+  kind: 'speed' | 'time' | 'cache' | 'cost';
   text: string;
   tone?: CacheTone;
 }
@@ -46,6 +48,8 @@ export interface TimelineRow {
   label: string;
   /** The request's own time, as the row's right column writes it. */
   duration: string;
+  /** What the request cost, when its provider said and it wasn't free. */
+  cost?: string;
   startMs: number;
   ms: number;
   gapMs: number;
@@ -68,7 +72,7 @@ export interface LegendItem {
 
 /** One cell of the metrics grid: a name, a value, an optional line under it, and the cache's tone when coloured. */
 export interface Metric {
-  key: 'ttft' | 'prefill' | 'output' | 'cache' | 'load' | 'total';
+  key: 'ttft' | 'prefill' | 'output' | 'cache' | 'load' | 'total' | 'cost';
   label: string;
   value: string;
   sub?: string;
@@ -83,6 +87,8 @@ export interface StatsView {
   /** The model's full id, which the card shows, and its short name, which the pill says to a screen reader. */
   model?: { id: string; name: string };
   timeline: Timeline;
+  /** What the turn paid for beside those requests, when it did: "Also $0.60: subagents, advice". */
+  spent?: string;
   legend: LegendItem[];
   metrics: Metric[];
 }
@@ -159,9 +165,11 @@ export function timeline(t: TurnStats): Timeline {
     const startMs = real ? real[i] : end;
     const gapMs = i > 0 ? Math.max(0, startMs - end) : 0;
     end = Math.max(end, startMs + lengths[i]);
+    const cost = answerCost(r);
     return {
       label: `Request ${i + 1}`,
       duration: secs(r.wallMs),
+      ...(cost ? { cost } : {}),
       startMs,
       ms: lengths[i],
       gapMs,
@@ -228,7 +236,7 @@ function outputSub(s: TurnSummary): string {
  * The metric cells, each only when something measured it. The first token's cell notes the wait before prefill when
  * it was a second or more (the first request's: that is the wait the user sat through). The cache's is muted on the
  * first turn, and absent when no request reported its cache. The total shows for several requests, or when tools and
- * approvals took a second or more.
+ * approvals took a second or more, and the cost when one was reported.
  */
 function metricsOf(s: TurnSummary, tl: Timeline, first: boolean): Metric[] {
   const out: Metric[] = [];
@@ -255,13 +263,16 @@ function metricsOf(s: TurnSummary, tl: Timeline, first: boolean): Metric[] {
     const total: Metric = { key: 'total', label: 'Total', value: secs(s.wallMs) };
     out.push(tools >= SHOWN_MS ? { ...total, sub: `${secs(tools)} in tools` } : total);
   }
+  const cost = answerCost(s);
+  if (cost) out.push({ key: 'cost', label: 'Cost', value: cost });
   return out;
 }
 
 /**
- * What a turn's stats show. The pill is the speed and the turn's time, then the cache share; the card names the model
- * by its full id, as routed. The view keeps its short name too, named as the model buttons name it (the catalogue's
- * own name from `models` when it has one, else one read from the id), for the pill to say to a screen reader.
+ * What a turn's stats show. The pill is the speed and the turn's time, then the cache share and the cost; the card
+ * names the model by its full id, as routed. The view keeps its short name too, named as the model buttons name it
+ * (the catalogue's own name from `models` when it has one, else one read from the id), for the pill to say to a screen
+ * reader.
  * Undefined for a turn with no output tokens: it said nothing, so there is nothing to measure.
  *
  * The cache share is coloured by how good it is, except on the conversation's first turn (`first`): there was nothing
@@ -282,13 +293,17 @@ export function statsView(
   ];
   if (s.cacheShare !== undefined && !first)
     pill.push({ kind: 'cache', text: `${percent(s.cacheShare)} cached`, tone: cacheTone(s.cacheShare) });
+  const cost = answerCost(s);
+  if (cost) pill.push({ kind: 'cost', text: cost });
   const tl = timeline(stats);
+  const spent = spentRow(stats);
   const title = `Where the ${secs(turnMs(s))} went${s.requests > 1 ? ` · ${s.requests} requests` : ''}`;
   return {
     pill,
     title,
     ...(model ? { model: { id: model, name: modelName(model, o.models) } } : {}),
     timeline: tl,
+    ...(spent ? { spent: `${spent[0].toUpperCase()}${spent.slice(1)}` } : {}),
     legend: legendOf(tl),
     metrics: metricsOf(s, tl, first),
   };

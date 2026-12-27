@@ -6,12 +6,14 @@ import type { CardDisplay } from '../interaction/card';
 import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
+import type { SpentOn } from '../interaction/turnstats';
 import type { WeatherDisplay } from '../interaction/weather';
 import { type Doubt, doubtAbout, doubtIn, readArguments, strongerDoubt } from '../llm/nearjson';
 import { ARGUMENT_KEYS, renameAliases } from '../llm/toolnames';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
+import type { RequestCost } from '../util/cost';
 import { headText, tailText } from '../util/text';
 import type { EnvValues } from './envvalues';
 import { registerBuiltin, registeredTool, type ToolTraits } from './traits';
@@ -76,6 +78,11 @@ export interface ToolContext {
   ) => Promise<ToolResult>;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
   progress?: (text: string) => void;
+  /**
+   * Counts what a request the tool made to `model` cost, as part of the turn's. Said as soon as it is known, and not in
+   * the result: a call that fails or is stopped may have been paid for as well.
+   */
+  paidFor?: (on: SpentOn, cost: RequestCost, model: string) => void;
   /** True when this exact tool output is still in the conversation (lets read_file skip re-sending a file). */
   inContext?: (tool: string, output: string) => boolean;
   /** The first line of `text`, the content of the file at real path `abs`, the model wasn't shown (src/agent/seen.ts). */

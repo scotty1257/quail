@@ -1,15 +1,18 @@
 import type { Message, Tool } from 'ollama';
-import { cacheUnknown, measuredPrefill } from '../interaction/turnstats';
+import { cacheUnknown, measuredPrefill, type SpentOn } from '../interaction/turnstats';
 import { measuresCache, type RequestMetrics, type Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
+import { unsaidCost } from '../llm/providers';
 import { calibrateTokens, estimateTokens } from '../llm/tokens';
 import { resolveToolName } from '../llm/toolnames';
-import { fromMetrics, record, type SessionPerf, type StepType, type TelemetryRecord } from '../telemetry';
+import { fromMetrics, record, recordSide, type SessionPerf, type StepType, type TelemetryRecord } from '../telemetry';
 import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type ToolDef } from '../tools/registry';
+import { type RequestCost, sumCosts } from '../util/cost';
 import { requestHash } from '../util/hash';
 import type { ToolOutcome } from './failures';
 import { unwrapCall } from './request';
+import type { TurnSpending } from './spending';
 
 /** A request as sent, to find where the next one stops extending it. */
 export interface SentRequest {
@@ -33,6 +36,7 @@ export interface RecorderContext {
   nextStep: StepType;
   think: Think | undefined;
   perf: SessionPerf;
+  spending: TurnSpending;
   /** The conversation's lineage: it changes when history was rewritten on purpose (cut, compaction, rewrite). */
   lineage: number;
 }
@@ -82,6 +86,13 @@ function requestChars(msgs: Message[], toolsJson: string): number {
  * API does. Its zero is then no sign that the prompt was read again.
  */
 const cacheUnseen = (m: RequestMetrics) => cacheUnknown([m]) && !measuredPrefill(m);
+
+/** What a request's cost went to when no reply of the turn's own holds it; undefined for a reply the turn kept. */
+function spentOn(step: StepType, answered: boolean): SpentOn | undefined {
+  if (step === 'consult') return 'advice';
+  if (step === 'compaction') return 'summaries';
+  return answered ? undefined : 'dropped';
+}
 
 /**
  * One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did).
@@ -203,8 +214,7 @@ export class RequestRecorder {
       ...(outcomes?.length ? { tools: outcomes } : {}),
     });
     if (reloadCause && r.reloaded) r.reloadCause = reloadCause;
-    c.perf.add(r);
-    record(r);
+    this.keep(c, r, spentOn(c.nextStep, !watchdog));
     // Every real count teaches the estimator this model's characters per token.
     const { promptTokens, promptEstimated } = stats.metrics;
     if (promptTokens && !promptEstimated) calibrateTokens(c.model, requestChars(msgs, toolsJson), promptTokens);
@@ -234,6 +244,12 @@ export class RequestRecorder {
     this.cancelled = true;
   }
 
+  /** A request whose reply broke off and was dropped, but which its provider may charge for: recorded for its cost. */
+  brokenOff(step: number, think: Think | undefined, cost: RequestCost, wallMs: number, model?: string) {
+    if (cost.costUsd === undefined && !cost.costUnknown) return;
+    this.recordUnanswered(model ? { ...this.ctx(), model } : this.ctx(), step, think, { ...cost, wallMs });
+  }
+
   /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */
   trip(
     step: number,
@@ -243,6 +259,18 @@ export class RequestRecorder {
     model?: string,
   ) {
     const c = model ? { ...this.ctx(), model } : this.ctx();
+    this.cancelled = true; // the cancelled request never became part of the server's cache
+    this.recordUnanswered(c, step, think, { ...unsaidCost(c.model), wallMs }, watchdog);
+  }
+
+  /** The record of a request that brought no reply to keep: nothing is known of it but its time and its cost. */
+  private recordUnanswered(
+    c: RecorderContext,
+    step: number,
+    think: Think | undefined,
+    took: RequestCost & { wallMs: number },
+    watchdog?: TelemetryRecord['watchdog'],
+  ) {
     const { backend } = backendFor(c.host, c.model);
     const r: TelemetryRecord = {
       ...fromMetrics(
@@ -258,8 +286,8 @@ export class RequestRecorder {
           reasoningTokens: 0,
           loadMs: 0,
           reloaded: false,
-          wallMs,
           ttftMs: 0,
+          ...took,
         },
         {
           session: c.id,
@@ -275,10 +303,29 @@ export class RequestRecorder {
           recoveredCalls: 0,
         },
       ),
-      watchdog,
+      ...(watchdog ? { watchdog } : {}),
     };
-    this.cancelled = true; // the cancelled request never became part of the server's cache
+    this.keep(c, r, spentOn(c.nextStep, false));
+  }
+
+  /**
+   * Counts a request beside the conversation's replies (the search decision, a picture, a memory's save): in the turn,
+   * in /perf and in its model's cost in `quail stats`. One that cost nothing leaves no trace.
+   */
+  paidFor(on: SpentOn, cost: RequestCost, model: string) {
+    const { costUsd, costUnknown } = sumCosts([cost]);
+    if (costUsd === undefined && !costUnknown) return;
+    const c = this.ctx();
+    c.perf.addCost(cost);
+    c.spending.add(on, cost);
+    const { backend } = backendFor(c.host, model);
+    recordSide({ session: c.id, turn: c.turns, side: on, backend: backend.name, model, costUsd, costUnknown });
+  }
+
+  /** The one way a record is kept, so that /perf and the turn count the same requests. */
+  private keep(c: RecorderContext, r: TelemetryRecord, on: SpentOn | undefined) {
     c.perf.add(r);
+    if (on) c.spending.add(on, r);
     record(r);
   }
 

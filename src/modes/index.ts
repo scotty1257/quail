@@ -54,6 +54,7 @@ import { memoriesForPrompt } from '../memory';
 import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import type { CompactedCount, Memory, SavedAt } from '../store/db';
+import type { Paid } from '../util/cost';
 import { firstLines } from '../util/count';
 import { headText, nameInOneLine } from '../util/text';
 import { groundTurn } from './grounding';
@@ -958,7 +959,8 @@ export function createSession(o: {
       };
       return context;
     }
-    const grounded = yield* groundTurn(s.config, searchable, s.conversation.view.messages, s.grounding, signal);
+    const paid: Paid = (cost, model) => s.paidFor('search_decision', cost, model);
+    const grounded = yield* groundTurn(s.config, searchable, s.conversation.view.messages, s.grounding, signal, paid);
     return [context, grounded].filter(Boolean).join('\n\n');
   }
 

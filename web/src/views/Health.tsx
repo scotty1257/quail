@@ -5,6 +5,7 @@ import { Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useRef } from 'react';
 import type { ModelStatsRow as ModelRow } from '../../../src/engine/protocol/results';
+import { costText } from '../../../src/interaction/turnstats';
 import { Markdown } from '../markdown';
 import { LoadError, Loading, Page, type Request, useLoad } from './page';
 
@@ -12,17 +13,27 @@ import { LoadError, Loading, Page, type Request, useLoad } from './page';
 const cacheReuse = (reuse: number | undefined) =>
   reuse === undefined ? 'Not reported' : `${Math.round(reuse * 100)}%`;
 
+/** A figure of a model's replies, blank for a model that wrote none and has a cost alone, such as one that draws. */
+const ofReplies = (figure: (m: ModelRow) => ReactNode) => (m: ModelRow) => (m.requests ? figure(m) : null);
+
 const COLUMNS: TableColumn<ModelRow>[] = [
   { key: 'model', header: 'Model', renderCell: (m: ModelRow) => <span className="row-title">{m.model}</span> },
-  { key: 'requests', header: 'Requests', renderCell: (m: ModelRow) => m.requests },
-  { key: 'reuse', header: 'Cache reuse', renderCell: (m: ModelRow) => cacheReuse(m.reuse) },
-  { key: 'decodeTps', header: 'Tokens a second', renderCell: (m: ModelRow) => m.decodeTps.toFixed(1) },
+  { key: 'requests', header: 'Requests', renderCell: ofReplies((m) => m.requests) },
+  { key: 'reuse', header: 'Cache reuse', renderCell: ofReplies((m) => cacheReuse(m.reuse)) },
+  { key: 'decodeTps', header: 'Tokens a second', renderCell: ofReplies((m) => m.decodeTps.toFixed(1)) },
 ];
+
+/** What a model cost: blank for one whose replies came without a cost, but said of one that has nothing else to show. */
+const costCell = (m: ModelRow) => costText(m) || (m.requests ? '' : 'Not reported');
+
+/** Only in the table when some model has something in it. */
+const COST: TableColumn<ModelRow> = { key: 'cost', header: 'Cost', renderCell: costCell };
 
 /** The last 7 days of requests, one row a model; says so plainly when there were none. */
 export function HealthStats({ models }: { models: ModelRow[] }): ReactNode {
   if (!models.length) return <Text type="supporting">No requests in the last 7 days.</Text>;
-  return <Table data={models} columns={COLUMNS} idKey={(m) => `${m.backend}/${m.model}`} />;
+  const columns = models.some(costCell) ? [...COLUMNS, COST] : COLUMNS;
+  return <Table data={models} columns={columns} idKey={(m) => `${m.backend}/${m.model}`} />;
 }
 
 /**

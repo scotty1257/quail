@@ -4910,6 +4910,11 @@ button.row-title:disabled {
   text-align: end;
 }
 
+/* What the turn paid for beside the requests above. */
+.turn-stats-spent {
+  margin: 0;
+}
+
 /* The key to the colours, each with its time across the turn. */
 .turn-stats-legend {
   display: flex;

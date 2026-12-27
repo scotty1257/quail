@@ -10,6 +10,7 @@ import * as store from '../store/db';
 import { folded } from '../store/match';
 import type { MemoryRecord, MemorySource } from '../store/memory';
 import * as journal from '../store/memory';
+import type { Paid } from '../util/cost';
 import { completeFast } from '../util/llm';
 import { classifyFact, linkEntities } from './classify';
 import { dropSubject, sameWording, topicMatch } from './similar';
@@ -128,6 +129,7 @@ async function findDuplicate(
   c: Config,
   text: string,
   vec?: number[],
+  paid?: Paid,
 ): Promise<{ memory: store.Memory; relation: 'duplicate' | 'update' } | undefined> {
   const all = store.memoriesWithEmbeddings();
   const same = all.find((m) => sameFact(text, m.text, c.userName));
@@ -136,7 +138,7 @@ async function findDuplicate(
   const candidates = shortlist(c, all, text, vec ?? (await embedOne(c, text)));
   if (!candidates.length) return;
 
-  const raw = await completeFast(c, {
+  const request = {
     temperature: 0,
     format: {
       type: 'object',
@@ -164,7 +166,8 @@ async function findDuplicate(
         content: `EXISTING:\n${candidates.map((m, i) => `${i + 1}. ${m.text}`).join('\n')}\n\nNEW: ${text}`,
       },
     ],
-  }).catch(() => '');
+  };
+  const raw = await completeFast(c, request, paid).catch(() => '');
   const j = jsonObjectIn(raw);
   if (j?.relation !== 'duplicate' && j?.relation !== 'update') return;
   // Small models often get the index wrong. A wrong guess on "update" deletes an unrelated fact, while keeping a
@@ -173,6 +176,13 @@ async function findDuplicate(
   if (!hit) return;
   const { embedding: _e, ...memory } = hit;
   return { memory, relation: j.relation };
+}
+
+/** Where a fact comes from, and who counts what the fast model cost that compared and sorted it (nobody when unset). */
+export interface RememberOptions {
+  source?: MemorySource;
+  sessionId?: string;
+  paid?: Paid;
 }
 
 /** What saving a fact did: a new memory, one that replaced an older memory, or nothing because it was known. */
@@ -189,18 +199,14 @@ export interface Remembered {
  * one stays in history). A new fact is classified (kind, sensitivity, who it names) before it is saved. This is the
  * one place a fact is compared with what is remembered, so each fact costs at most one call to the judge.
  */
-export async function rememberFact(
-  c: Config,
-  text: string,
-  opts: { source?: MemorySource; sessionId?: string } = {},
-): Promise<Remembered> {
+export async function rememberFact(c: Config, text: string, opts: RememberOptions = {}): Promise<Remembered> {
   const v = await embedOne(c, text);
-  const found = await findDuplicate(c, text, v);
+  const found = await findDuplicate(c, text, v, opts.paid);
   if (found?.relation === 'duplicate') {
     const existing = journal.recordById(found.memory.id);
     if (existing) return { record: existing, outcome: 'duplicate' };
   }
-  const shape = await classifyFact(c, text);
+  const shape = await classifyFact(c, text, opts.paid);
   const input = {
     text,
     kind: shape.kind,
@@ -216,11 +222,7 @@ export async function rememberFact(
 }
 
 /** Save a fact (rememberFact) and return the memory that now says it. */
-export async function saveMemory(
-  c: Config,
-  text: string,
-  opts: { source?: MemorySource; sessionId?: string } = {},
-): Promise<MemoryRecord> {
+export async function saveMemory(c: Config, text: string, opts: RememberOptions = {}): Promise<MemoryRecord> {
   return (await rememberFact(c, text, opts)).record;
 }
 

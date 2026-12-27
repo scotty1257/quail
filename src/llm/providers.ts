@@ -1,5 +1,7 @@
 import { storedKey } from '../config/credentials';
+import type { RequestCost } from '../util/cost';
 import { isLocalHost } from '../util/http';
+import { BackendError } from './backend';
 
 /**
  * OpenAI-compatible providers, hosted or on this machine. A model named `<provider>/<model>` (e.g.
@@ -137,9 +139,21 @@ export const isRemote = (model: string) => remoteModel(model) !== undefined;
  */
 export function hostedModel(model: string): RemoteModel | undefined {
   const r = remoteModel(model);
-  if (!r || r.kind === 'llama-server' || isLocalHost(r.baseUrl)) return undefined;
-  return r;
+  return r && isElsewhere(r) ? r : undefined;
 }
+
+/** Whether a provider is neither llama.cpp's server nor on this machine, so its requests may cost money. */
+export const isElsewhere = (r: RemoteModel) => r.kind !== 'llama-server' && !isLocalHost(r.baseUrl);
+
+/** The cost of a request to `model` that was given up before its provider could say: unknown, or none when local. */
+export const unsaidCost = (model: string): RequestCost => (hostedModel(model) ? { costUnknown: true } : {});
+
+/**
+ * What a request to `model` cost that ended in the error `e`: what the error says, or unknown when the owner `stopped`
+ * a hosted one, whose provider may charge for what it had done by then.
+ */
+export const costOfFailed = (e: unknown, model: string, stopped: boolean): RequestCost =>
+  (e instanceof BackendError ? e.cost : undefined) ?? (stopped ? unsaidCost(model) : {});
 
 /** The tag of a model that runs in Ollama's cloud: `gpt-oss:cloud`, `qwen3-vl:235b-cloud`. */
 const CLOUD_TAG = /:(?:[^:/]+-)?cloud$/i;

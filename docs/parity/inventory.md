@@ -49,6 +49,7 @@ Classifications:
 | event:notice | event | notice |  |
 | event:plan | event | plan |  |
 | event:request | event | request |  |
+| event:spent | event | spent |  |
 | event:text | event | text |  |
 | event:thinking | event | thinking |  |
 | event:tool_draft | event | tool_draft |  |
@@ -366,6 +367,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | event:notice | event | The transcript |
 | event:plan | event | The transcript |
 | event:request | event | Context use in the status line |
+| event:spent | event | The transcript |
 | event:text | event | The transcript |
 | event:thinking | event | The transcript |
 | event:tool_draft | event | The transcript |

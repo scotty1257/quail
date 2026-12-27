@@ -9,7 +9,7 @@ import { type Source, sourcesForItems } from '../interaction/citations';
 import { codeSpans } from '../interaction/codespans';
 import { INTERRUPTED } from '../interaction/strip';
 import { pinForTurn } from '../interaction/turnpins';
-import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
+import { addRequest, addSpending, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import type { Think } from '../llm/backend';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
@@ -346,6 +346,9 @@ export function useTurn({
             model = s.model;
             setLastStats((p) => ({ ...p, tps }));
             setPhase('waiting');
+            break;
+          case 'spent':
+            turnStats = addSpending(turnStats, ev);
             break;
           case 'tool_progress':
             setRunningTool((r) => (r ? { ...r, detail: ev.text } : r));

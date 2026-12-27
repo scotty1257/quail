@@ -2,6 +2,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
+import { type RequestCost, readUsd } from '../util/cost';
+import { isElsewhere, type RemoteModel } from './providers';
 
 /** OpenRouter's model catalog and key check. The catalog is public; it's cached for a day. */
 const OPENROUTER_API = 'https://openrouter.ai/api/v1';
@@ -20,6 +22,26 @@ export interface OpenRouterModel {
   vision: boolean;
   /** Lists `reasoning` among its supported parameters: it can think, and quail can ask how much. */
   reasoning: boolean;
+}
+
+/** What a reply's usage says of its cost, as OpenRouter names it. Another server can send anything here. */
+export interface ReportedCost {
+  cost?: unknown;
+  is_byok?: unknown;
+  cost_details?: { upstream_inference_cost?: unknown } | null;
+}
+
+/**
+ * What a request to `r` cost, from the usage of its reply. OpenRouter puts `cost` in every usage without being asked,
+ * in its credits, which are US$ (openrouter.ai/docs/use-cases/usage-accounting). For a request on the owner's own
+ * provider key (`is_byok`) that is only OpenRouter's fee: the provider bills `upstream_inference_cost` itself, so both
+ * count, and the fee alone is no cost. Another provider's `cost` may be in any unit, so it isn't read.
+ */
+export function requestCost(r: RemoteModel, usage: ReportedCost): RequestCost {
+  const fee = r.provider === 'openrouter' ? readUsd(usage.cost) : undefined;
+  const upstream = usage.is_byok === true ? readUsd(usage.cost_details?.upstream_inference_cost) : 0;
+  if (fee !== undefined && upstream !== undefined) return { costUsd: fee + upstream };
+  return isElsewhere(r) ? { costUnknown: true } : {};
 }
 
 const cachePath = () => join(dataDir(), 'openrouter-models.json');

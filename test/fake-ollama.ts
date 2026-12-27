@@ -23,6 +23,8 @@ export type Reply = {
   /** FakeOpenAI: the prompt and reply token counts to report, in place of 4 characters a token and 10. */
   promptTokens?: number;
   decodeTokens?: number;
+  /** FakeOpenAI: more of the usage to report beside the counts, as OpenRouter's `cost`. */
+  usage?: Record<string, unknown>;
   /**
    * FakeOpenAI: stream the last tool call's arguments as this raw text instead of its JSON (a call whose arguments a
    * reply cut off at its token limit never finished).
@@ -31,7 +33,7 @@ export type Reply = {
   /** Stream nothing until the client gives up (watchdog tests). */
   hang?: boolean;
   /**
-   * FakeOllama: stream nothing until this resolves, for a test that does something while the reply is awaited. A
+   * Stream nothing until this resolves, for a test that does something while the reply is awaited. A
    * delayMs long enough on a quiet Mac runs out on a busy one, and the turn is over before the test has acted (#345).
    */
   until?: Promise<unknown>;

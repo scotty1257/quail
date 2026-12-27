@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import type { RequestCost } from '../util/cost';
 
 /**
  * The seam between quail and a model server. Everything above this file talks to a `Backend` and checks its
@@ -78,8 +79,8 @@ export interface ChatRequest {
   signal?: AbortSignal;
 }
 
-/** What one request cost. Every field is per request; aggregate in telemetry. */
-export interface RequestMetrics {
+/** What one request took, and what it cost in money. Every field is per request; aggregate in telemetry. */
+export interface RequestMetrics extends RequestCost {
   backend: string;
   /** All prompt tokens of the request (server count, or quail's estimate when the server has none). */
   promptTokens: number;
@@ -200,6 +201,8 @@ export interface ErrorDetail {
 export class BackendError extends Error {
   readonly overflow?: ContextOverflow;
   readonly retryAfterMs?: number;
+  /** What the request cost all the same; absent, or with nothing in it, when there was nothing to pay for. */
+  cost?: RequestCost;
 
   constructor(
     message: string,
@@ -317,6 +320,16 @@ export function timeoutPhase(e: unknown): 'connect' | 'reply' | undefined {
   }
   return undefined;
 }
+
+/** Undici's and the system's codes for a connection that was made, and then broke. */
+const BROKEN_CONNECTIONS = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE']);
+
+/**
+ * Whether a fetch that failed with `e` may have reached the server, which then sent no answer: a provider may charge
+ * for what it did by then. Not so when nothing took the connection.
+ */
+export const mayHaveArrived = (e: unknown): boolean =>
+  timeoutPhase(e) === 'reply' || BROKEN_CONNECTIONS.has(connectCode(e) ?? '');
 
 /**
  * A timeout, told apart from a refused connection: which side gave up, and `setting` (where the address is set) for

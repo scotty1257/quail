@@ -58,6 +58,7 @@ import {
 import { type PlaceDetails, readPlaceDetails } from '../../interaction/placedetails';
 import { isPlainLine } from '../../interaction/plainline';
 import { QUESTION_LIMITS } from '../../interaction/question';
+import { SPENT_ON } from '../../interaction/turnstats';
 import {
   hoursInOrder,
   isWeatherDate,
@@ -575,6 +576,16 @@ const agentEventSchemas = {
     to: z.string(),
     reason: z.string(),
   }),
+  /**
+   * 1.28: what the turn paid for beside its replies, whose own cost is in their stats: `on` one thing, since the last
+   * such event. `costUsd` is what providers said, absent when none did, and `costUnknown` that one did not say.
+   */
+  spent: z.strictObject({
+    type: z.literal('spent'),
+    on: z.enum(SPENT_ON),
+    costUsd: z.number().nonnegative().optional(),
+    costUnknown: z.literal(true).optional(),
+  }),
   checkpoint: z.strictObject({ type: z.literal('checkpoint') }),
   tool_progress: z.strictObject({ type: z.literal('tool_progress'), id: z.string(), text: z.string() }),
   plan: z.strictObject({ type: z.literal('plan'), steps: z.array(planStepSchema) }),
@@ -608,6 +619,7 @@ export const agentEventSchema = z.discriminatedUnion('type', [
   agentEventSchemas.compacting,
   agentEventSchemas.compacted,
   agentEventSchemas.escalated,
+  agentEventSchemas.spent,
   agentEventSchemas.checkpoint,
   agentEventSchemas.tool_progress,
   agentEventSchemas.plan,

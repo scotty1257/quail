@@ -248,9 +248,19 @@ export type DoctorCheck = { name: string; status: 'ok' | 'warn' | 'fail'; detail
 
 /**
  * One model's requests over the days asked for (src/telemetry/perf.ts ModelStats). `reuse` is left out (1.25) when
- * nothing reported what came from its cache.
+ * nothing reported what came from its cache. The cost (src/util/cost.ts RequestCost) is left out when no provider
+ * reported one; with `costUnknown` it is the least the requests cost. `requests` counts those that asked for a reply
+ * (1.28): a model with none, such as one that draws, has a cost and no other figures.
  */
-export type ModelStatsRow = { model: string; backend: string; requests: number; reuse?: number; decodeTps: number };
+export type ModelStatsRow = {
+  model: string;
+  backend: string;
+  requests: number;
+  reuse?: number;
+  decodeTps: number;
+  costUsd?: number;
+  costUnknown?: true;
+};
 
 /** A project folder, as projects.list sends it. */
 export type ProjectRow = { name: string; path: string; branch: string; dirty: boolean };

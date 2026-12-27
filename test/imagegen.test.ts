@@ -8,6 +8,7 @@ import { toolsFor } from '../src/modes';
 import { imageGenTool } from '../src/tools/imagegen';
 import type { ToolContext, ToolDef } from '../src/tools/registry';
 import { traitsOf } from '../src/tools/traits';
+import type { RequestCost } from '../src/util/cost';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const dataUrl = (b: Buffer, mime = 'image/png') => `data:${mime};base64,${b.toString('base64')}`;
@@ -163,6 +164,65 @@ describe('generate_image', () => {
     const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };
     expect(r.isError).toBe(true);
     expect(r.output).toContain('socket hang up');
+  });
+});
+
+describe('what a picture cost', () => {
+  /** What the tool says it paid, for a request that ends as `fetchImpl` has it. */
+  async function paid(fetchImpl: typeof fetch, signal = new AbortController().signal, args: object = {}) {
+    const said: [string, RequestCost][] = [];
+    const paidFor: ToolContext['paidFor'] = (on, cost, model) => {
+      expect(model).toBe('openrouter/google/gemini-3.1-flash-image');
+      said.push([on, cost]);
+    };
+    const c: ToolContext = { ...ctx(), signal, paidFor };
+    await Promise.resolve(tool(DEFAULTS, fetchImpl).run({ prompt: 'a quail', ...args }, c)).catch(() => {});
+    return said;
+  }
+  const failing = (e: unknown) => (async () => Promise.reject(e)) as unknown as typeof fetch;
+  const broken = (code: string) => failing(Object.assign(new TypeError('fetch failed'), { cause: { code } }));
+  const unknown = [['pictures', { costUnknown: true }]];
+
+  it('is what the reply reports, with what the provider bills the owner’s own key', async () => {
+    const usage = { cost: 0.04 };
+    expect(await paid(fakeFetch({ ...imageReply(), usage }).fetchImpl)).toEqual([['pictures', { costUsd: 0.04 }]]);
+    const own = { cost: 0.001, is_byok: true, cost_details: { upstream_inference_cost: 0.04 } };
+    const [[, cost]] = await paid(fakeFetch({ ...imageReply(), usage: own }).fetchImpl);
+    expect(cost).toEqual({ costUsd: expect.closeTo(0.041) });
+  });
+
+  it('counts a reply that holds no picture', async () => {
+    const reply = { choices: [{ message: { content: 'I can’t draw that.' } }], usage: { cost: 0.01 } };
+    expect(await paid(fakeFetch(reply).fetchImpl)).toEqual([['pictures', { costUsd: 0.01 }]]);
+  });
+
+  it.each([undefined, null, 'free', { cost: '0.04' }, { cost: 0, is_byok: true }])(
+    'is unknown when the usage is %j',
+    async (usage) => expect(await paid(fakeFetch({ ...imageReply(), usage }).fetchImpl)).toEqual(unknown),
+  );
+
+  it('is unknown when OpenRouter took the request and gave no reply that can be read', async () => {
+    const half = (async () => new Response('{"choices":[{"mess')) as unknown as typeof fetch;
+    const timeout = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    for (const f of [half, failing(timeout), broken('UND_ERR_SOCKET'), broken('UND_ERR_HEADERS_TIMEOUT')])
+      expect(await paid(f)).toEqual(unknown);
+  });
+
+  it('is unknown when the owner stops it once it was sent, and nothing before that', async () => {
+    const stop = new AbortController();
+    const stops = (async () => {
+      stop.abort();
+      throw new DOMException('This operation was aborted', 'AbortError');
+    }) as unknown as typeof fetch;
+    expect(await paid(stops, stop.signal)).toEqual(unknown);
+    expect(await paid(failing(new DOMException('aborted', 'AbortError')), AbortSignal.abort())).toEqual([]);
+  });
+
+  it('is nothing when OpenRouter refused, was never reached, or was never asked', async () => {
+    expect(await paid(fakeFetch({ error: { message: 'No credits' } }, 402).fetchImpl)).toEqual([]);
+    expect(await paid(fakeFetch({ error: { message: 'Busy', code: 429 } }).fetchImpl)).toEqual([['pictures', {}]]);
+    for (const code of ['ECONNREFUSED', 'ENOTFOUND']) expect(await paid(broken(code))).toEqual([]);
+    expect(await paid(fakeFetch(imageReply()).fetchImpl, undefined, { image: 'gone.png' })).toEqual([]);
   });
 });
 

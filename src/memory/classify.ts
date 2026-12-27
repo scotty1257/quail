@@ -3,6 +3,7 @@ import { jsonObjectIn } from '../llm/nearjson';
 import { getDb } from '../store/db';
 import { sameName } from '../store/match';
 import { MEMORY_KINDS, type MemoryKind, type MemoryRecord, recordByUid } from '../store/memory';
+import type { Paid } from '../util/cost';
 import { completeFast } from '../util/llm';
 
 export type EntityKind = 'person' | 'place' | 'organisation' | 'project' | 'pet' | 'thing';
@@ -34,34 +35,35 @@ const classifyPrompt = [
 
 /**
  * Sort a fact with the fast model. Any failure (no server, junk JSON, an unknown kind) gives a plain `fact` with no
- * entities: classification only labels a memory, so it never stops one being saved.
+ * entities: classification only labels a memory, so it never stops one being saved. `paid` is told what it cost.
  */
-export async function classifyFact(c: Config, text: string): Promise<FactShape> {
-  let raw: unknown;
-  try {
-    raw = await completeFast(c, {
-      temperature: 0,
-      format: {
-        type: 'object',
-        properties: {
-          kind: { type: 'string', enum: [...MEMORY_KINDS] },
-          sensitive: { type: 'boolean' },
-          entities: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: { name: { type: 'string' }, kind: { type: 'string', enum: [...ENTITY_KINDS] } },
-              required: ['name', 'kind'],
-            },
+export async function classifyFact(c: Config, text: string, paid?: Paid): Promise<FactShape> {
+  const request = {
+    temperature: 0,
+    format: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: [...MEMORY_KINDS] },
+        sensitive: { type: 'boolean' },
+        entities: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { name: { type: 'string' }, kind: { type: 'string', enum: [...ENTITY_KINDS] } },
+            required: ['name', 'kind'],
           },
         },
-        required: ['kind', 'sensitive', 'entities'],
       },
-      messages: [
-        { role: 'system', content: classifyPrompt },
-        { role: 'user', content: text },
-      ],
-    });
+      required: ['kind', 'sensitive', 'entities'],
+    },
+    messages: [
+      { role: 'system', content: classifyPrompt },
+      { role: 'user', content: text },
+    ],
+  };
+  let raw: unknown;
+  try {
+    raw = await completeFast(c, request, paid);
   } catch {
     return FALLBACK;
   }

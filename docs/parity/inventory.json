@@ -1290,6 +1290,20 @@
     }
   },
   {
+    "id": "event:spent",
+    "kind": "event",
+    "label": "spent",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
+  },
+  {
     "id": "event:text",
     "kind": "event",
     "label": "text",

@@ -15,6 +15,7 @@ import {
   type ErrorDetail,
   isAbort,
   isBadToolCall,
+  mayHaveArrived,
   NO_CAPS,
   type ProviderStop,
   providerStop,
@@ -25,6 +26,7 @@ import {
 } from './backend';
 import { explainRouterError } from './llamalog';
 import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
+import { type ReportedCost, requestCost } from './openrouter';
 import { missingKey, type RemoteModel } from './providers';
 import { blockGoesOn, endsReasoning, TextBefore, THINK_CLOSE, THINK_OPEN } from './thinktag';
 import { estimatePrompt, estimateReply } from './tokens';
@@ -486,7 +488,7 @@ interface MessagePart {
   tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
 }
 
-interface Usage {
+interface Usage extends ReportedCost {
   prompt_tokens?: number;
   completion_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number | null } | null;
@@ -621,8 +623,11 @@ export class OpenAIBackend implements Backend {
       if (isAbort(e, req.signal)) throw abortError();
       if (e instanceof BackendError) throw e;
       const timeout = timeoutPhase(e);
-      if (timeout) throw timeoutError(serverAt(r), timeout, addressSetting(r));
-      throw new BackendError(`Can't reach ${serverAt(r)}.`, 'unavailable', undefined, connectCode(e));
+      const failed = timeout
+        ? timeoutError(serverAt(r), timeout, addressSetting(r))
+        : new BackendError(`Can't reach ${serverAt(r)}.`, 'unavailable', undefined, connectCode(e));
+      if (mayHaveArrived(e)) failed.cost = requestCost(r, {});
+      throw failed;
     }
     if (!res.ok || !res.body) await fail(res, r);
 
@@ -714,6 +719,14 @@ export class OpenAIBackend implements Backend {
       if (d.tool_calls?.length) yield { type: 'progress', args, ...(drafted ? { call: drafted } : {}) };
     };
 
+    /** `e`, which ends the reply, with what the request cost: a provider charges for a reply that breaks off too. */
+    const charged = (e: BackendError): BackendError => {
+      e.cost = requestCost(r, usage);
+      return e;
+    };
+    /** Whether the provider did any work. Its error in place of a reply is its answer, as its status would have been. */
+    const begun = () => !!(content || thinking || calls.length) || requestCost(r, usage).costUsd !== undefined;
+
     const reader = res.body!.getReader();
     const onAbort = () => void reader.cancel().catch(() => {});
     req.signal?.addEventListener('abort', onAbort, { once: true });
@@ -752,18 +765,18 @@ export class OpenAIBackend implements Backend {
       }
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
-      if (e instanceof BackendError) throw e;
+      if (e instanceof BackendError) throw begun() ? charged(e) : e;
       if (e instanceof SyntaxError)
-        throw new BackendError(`${r.provider} sent a reply quail couldn't read: ${e.message}`, 'server');
+        throw charged(new BackendError(`${r.provider} sent a reply quail couldn't read: ${e.message}`, 'server'));
       const timeout = timeoutPhase(e);
-      if (timeout) throw timeoutError(serverAt(r), timeout, addressSetting(r));
-      throw truncatedError(r.provider, (e as Error)?.message); // the connection dropped mid-reply ("terminated")
+      if (timeout) throw charged(timeoutError(serverAt(r), timeout, addressSetting(r)));
+      throw charged(truncatedError(r.provider, (e as Error)?.message)); // the connection dropped mid-reply ("terminated")
     } finally {
       req.signal?.removeEventListener('abort', onAbort);
     }
     if (req.signal?.aborted) throw abortError();
     // Servers end a reply with a finish_reason, [DONE] or both; a stream with neither was cut off.
-    if (!finish && !sawDone) throw truncatedError(r.provider);
+    if (!finish && !sawDone) throw charged(truncatedError(r.provider));
     const tail = split.push('', true);
     if (tail.retract) retract(tail.retract, tail.dropped);
     if (tail.thinking) thinking += tail.thinking;
@@ -775,7 +788,7 @@ export class OpenAIBackend implements Backend {
     const named = calls.filter((c, i) => c.name && !isRepeat(c, calls[i - 1]));
     const stopped = providerStop(finish);
     if (stopped && (named.length || !content.trim()))
-      throw failure ?? stoppedError(r.provider, stopped, named.length > 0);
+      throw charged(failure ?? stoppedError(r.provider, stopped, named.length > 0));
     const read = named.map((c) => readArguments(c.args));
     const toolCalls: ToolCall[] = named.map((c, i) => ({ function: { name: c.name, arguments: read[i] ?? {} } }));
     // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.
@@ -800,6 +813,7 @@ export class OpenAIBackend implements Backend {
       wallMs,
       ttftMs: ttft || wallMs,
       doneReason: finish,
+      ...requestCost(r, usage),
     };
     if (timings) {
       // llama-server: prompt_n is what it evaluated, cache_n what it reused.

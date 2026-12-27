@@ -23,7 +23,8 @@ import { PIPED_NOTE } from '../src/agent/contextnote';
 import { MAX_PIPED_CHARS } from '../src/cli/stdin';
 import { canSandbox } from '../src/sandbox';
 import { wellFormed } from '../src/util/text';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, type Reply } from './fake-ollama';
+import { FakeOpenAI } from './fake-openai';
 
 const run = promisify(execFile);
 const repo = resolve(import.meta.dirname, '..');
@@ -481,6 +482,31 @@ it('marks the token counts of quail -p as estimates when the server reports none
     expect(await usage()).toMatchObject({ estimated: true });
   } finally {
     fake.reportsCounts = true;
+  }
+}, 60_000);
+
+it('puts what a run cost in the usage of its JSON, and leaves it out when nothing reported a cost', async () => {
+  const router = await new FakeOpenAI('openai').start();
+  try {
+    const result = async (format: string, ...replies: Reply[]) => {
+      const { home, cwd } = dirs();
+      const provider = `[providers.openrouter]\nbaseUrl = "${router.base}/v1"\napiKey = "k"\n`;
+      writeConfig(home, `${testConfig()}${provider}`);
+      router.script = replies;
+      const { stdout } = await quail(home, cwd, ['-m', 'openrouter/m', '--output-format', format, '-p', 'say hi']);
+      return JSON.parse(format === 'json' ? stdout : (stdout.trim().split('\n').at(-1) ?? '')).usage;
+    };
+    const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] };
+    const steps = [
+      { ...read, usage: { cost: 0.25 } },
+      { content: 'hello', usage: { cost: 0.5 } },
+    ];
+    expect(await result('json', ...steps)).toMatchObject({ output_tokens: 20, cost_usd: 0.75 });
+    expect(await result('stream-json', ...steps)).toMatchObject({ output_tokens: 20, cost_usd: 0.75 });
+    expect(await result('json', { content: 'hello', usage: { cost: 0 } })).toMatchObject({ cost_usd: 0 });
+    expect(await result('json', { content: 'hello' })).not.toHaveProperty('cost_usd');
+  } finally {
+    router.close();
   }
 }, 60_000);
 

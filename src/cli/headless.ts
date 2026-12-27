@@ -13,6 +13,7 @@ import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
 import { isLookStuck } from '../tools/envvalues';
 import type { ToolResult } from '../tools/registry';
+import { type RequestCost, sumCosts } from '../util/cost';
 import { displayText } from '../util/text';
 import { lookForReader, onClosedPipe } from './closedpipe';
 import { nothingToSend } from './draft';
@@ -88,6 +89,15 @@ const callWords = (ev: { name: string; label: string }): string =>
 /** Marks a usage whose counts are quail's estimates, in whole or in part, because the server reported none. */
 const estimatedUsage = (estimated: boolean | undefined) => (estimated ? { estimated: true } : {});
 
+/**
+ * What the requests cost in US$; left out, and not 0, when nothing reported a cost. `cost_incomplete` marks one that a
+ * hosted provider did not say all of, also when it said nothing.
+ */
+const costJson = ({ costUsd, costUnknown }: RequestCost) => ({
+  ...(costUsd === undefined ? {} : { cost_usd: costUsd }),
+  ...(costUnknown ? { cost_incomplete: true } : {}),
+});
+
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
 export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
   switch (ev.type) {
@@ -106,6 +116,7 @@ export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
           output_tokens: ev.stats.evalTokens,
           tokens_per_sec: ev.stats.tokensPerSec,
           seconds: ev.stats.seconds,
+          ...costJson(ev.stats.metrics),
           ...estimatedUsage(ev.stats.metrics.promptEstimated || ev.stats.metrics.decodeEstimated),
         },
       };
@@ -133,6 +144,8 @@ export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
       return { type: 'escalated', from: ev.from, to: ev.to, reason: ev.reason };
     case 'compacted':
       return { type: 'compacted', context_before: ev.before };
+    case 'spent':
+      return { type: 'spent', on: ev.on, ...costJson(ev) };
     case 'notice':
       return {
         type: 'notice',
@@ -177,6 +190,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
   let final = '';
   let promptTokens = 0;
   let outputTokens = 0;
+  let cost: RequestCost = {};
   let estimated = false;
   const tools: Record<string, unknown>[] = [];
   const skipped: string[] = [];
@@ -240,9 +254,11 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
         if (ev.message.content.trim()) final = ev.message.content.trim();
         promptTokens += ev.stats.promptTokens;
         outputTokens += ev.stats.evalTokens;
+        cost = sumCosts([cost, ev.stats.metrics]);
         estimated ||= !!(ev.stats.metrics.promptEstimated || ev.stats.metrics.decodeEstimated);
         lastText = '';
-      } else if (ev.type === 'tool_end' && !ev.result.hidden) {
+      } else if (ev.type === 'spent') cost = sumCosts([cost, ev]);
+      else if (ev.type === 'tool_end' && !ev.result.hidden) {
         tools.push(toolCallJson(ev));
         if (ev.name === 'exit_plan') {
           final = String(ev.result.display ?? final);
@@ -291,7 +307,12 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     model: session.model,
     plan: session.plan.length ? session.plan : undefined,
     tool_calls: format === 'json' ? tools : undefined,
-    usage: { prompt_tokens: promptTokens, output_tokens: outputTokens, ...estimatedUsage(estimated) },
+    usage: {
+      prompt_tokens: promptTokens,
+      output_tokens: outputTokens,
+      ...costJson(cost),
+      ...estimatedUsage(estimated),
+    },
     duration_ms: Date.now() - started,
   };
   if (format === 'json') print(process.stdout, JSON.stringify(result, null, 2) + '\n');

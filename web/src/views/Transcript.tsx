@@ -635,8 +635,8 @@ function ChangeChips(props: { changes: TurnChanges; session: string; folder?: st
 }
 
 /**
- * The pill's words: the speed in the primary colour, the time, then the cache share after a dot in its tone. Inline
- * text in one span, so the dots between parts keep their spaces.
+ * The pill's words: the speed in the primary colour, the time, the cache share after a dot in its tone, the cost.
+ * Inline text in one span, so the dots between parts keep their spaces.
  */
 function PillParts({ parts }: { parts: readonly PillPart[] }): ReactNode {
   return (
@@ -668,7 +668,8 @@ const placed = (p: Placed): CSSProperties => ({ left: `${p.left}%`, width: `${p.
 
 /**
  * A turn of several requests: a row each, its bar at its real place on the turn's clock, and the tool and approval
- * time before it drawn as a dashed box from the previous request's end. The label and time are text; the track is not.
+ * time before it drawn as a dashed box from the previous request's end. The label, the time and the cost are text; the
+ * track is not.
  */
 function Waterfall({ timeline }: { timeline: Timeline }): ReactNode {
   return (
@@ -682,7 +683,7 @@ function Waterfall({ timeline }: { timeline: Timeline }): ReactNode {
               {gap && <span className="turn-stats-seg-gap" style={placed(gap)} />}
               <SegmentBar segments={row.segments} style={placed(bar)} />
             </span>
-            <span className="turn-stats-request-time">{row.duration}</span>
+            <span className="turn-stats-request-time">{row.cost ? `${row.duration} · ${row.cost}` : row.duration}</span>
           </li>
         );
       })}
@@ -696,7 +697,8 @@ const valueTone = (m: Metric): string =>
 
 /**
  * The card a turn's pill opens, under the answer's row: where the time went (a bar for one request, a waterfall for
- * several), the key to its colours, then the metric cells. Every number is text, so a screen reader hears all of it.
+ * several), what else the turn paid for, the key to the colours, then the metric cells. Every number is text, so a
+ * screen reader hears all of it.
  */
 function StatsCard({ view, id, open }: { view: StatsView; id: string; open: boolean }): ReactNode {
   const { timeline } = view;
@@ -715,6 +717,7 @@ function StatsCard({ view, id, open }: { view: StatsView; id: string; open: bool
       ) : (
         <SegmentBar segments={timeline.rows[0]?.segments ?? []} />
       )}
+      {view.spent && <p className="turn-stats-spent">{view.spent}</p>}
       {view.legend.length > 0 && (
         <ul className="turn-stats-legend">
           {view.legend.map((l) => (

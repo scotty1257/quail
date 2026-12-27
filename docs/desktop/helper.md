@@ -671,3 +671,28 @@ the sentence to show.
 
 On the hub, `/tune` sends a `client.effect` that opens the surface `tune`, to the client that typed it alone. The stdio
 helper serves none of the three, and still answers `/tune` with a `command.output` table.
+
+## Protocol 1.28
+
+1.28 adds one event and changes no earlier shape. The `spent` event says what a turn paid for beside its replies, each of
+which has its own cost in its `assistant` event's `stats.metrics`: `{ type: "spent", on, costUsd?, costUnknown? }`. `on`
+is what it went to:
+
+- `subagents`: everything the turn's subagents asked for, also one that failed or was stopped.
+- `advice`: what the heavy model was asked on a stuck turn.
+- `search_decision`: asking the fast model whether to search the web before the answer. Not the search itself.
+- `pictures`: what `generate_image` made on OpenRouter.
+- `memory`: asking the fast model about a fact the `memory` tool saves: what kind it is, and whether a similar one is
+  known.
+- `summaries`: the summaries and digests that made room in the conversation.
+- `dropped`: tries whose reply was not kept, because it broke off, ran out of tokens while it was thinking or was stopped.
+
+`costUsd` is in US$, as the providers reported it, and is left out when none did. `costUnknown: true` says that a hosted
+provider did not say what some of it cost, so a sum with it is the least the turn cost. Each event counts what was spent
+since the last one of its kind, so a client adds them all up. The last ones come just before `turn.ended`, also when the
+turn failed or was stopped. A client that doesn't know the event can ignore it, and shows too low a cost. It is never
+saved or replayed from a save.
+
+The metrics of an `assistant` event, and a row of `stats.get`, have the same two optional fields. A row's cost counts the
+search decisions, pictures and saved memories too, and its other figures the replies alone. A model that wrote none, such
+as one that draws, has a row with `requests: 0`, whose cost is all there is to show.

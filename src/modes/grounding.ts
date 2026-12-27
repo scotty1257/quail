@@ -11,6 +11,7 @@ import { jsonObjectIn } from '../llm/nearjson';
 import { searchesWeb } from '../mcp/tools';
 import { builtinTool, savedArgs } from '../tools/registry';
 import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
+import type { Paid } from '../util/cost';
 import { countOf } from '../util/count';
 import { completeFast } from '../util/llm';
 
@@ -107,12 +108,13 @@ async function planSearch(
   history: readonly Message[],
   mode: 'auto' | 'always',
   signal?: AbortSignal,
+  paid?: Paid,
 ): Promise<SearchPlan> {
   const recent = saidSoFar(history)
     .slice(-4)
     .map((m) => `${m.role}: ${m.content.slice(0, 400)}`)
     .join('\n');
-  const raw = await completeFast(c, {
+  const request = {
     temperature: 0,
     signal,
     format: {
@@ -127,7 +129,8 @@ async function planSearch(
       },
       { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Latest message: ${input}` },
     ],
-  });
+  };
+  const raw = await completeFast(c, request, paid);
   const j = jsonObjectIn(raw);
   const query = typeof j?.query === 'string' ? j.query.trim() : '';
   return { search: !!j?.search && !!query, query };
@@ -137,6 +140,7 @@ async function planSearch(
  * Search, read the top pages, and build a numbered source block for the prompt. Yields UI events. `input` is what the
  * owner typed; with nothing typed there is nothing to search for. After a stop it gives nothing instead of throwing: the
  * message is not in the conversation yet, so the turn takes it first, and then ends before the model has it (#538).
+ * `paid` is told what deciding cost, whatever was decided.
  */
 export async function* groundTurn(
   c: Config,
@@ -144,13 +148,14 @@ export async function* groundTurn(
   history: readonly Message[],
   mode: 'auto' | 'always',
   signal: AbortSignal,
+  paid?: Paid,
 ): AsyncGenerator<AgentEvent, string | undefined> {
   if (!input.trim() || !searchProvider(c)) return;
   const id = 'ground';
   // Deciding whether to search is quiet; only an actual search shows up in the transcript.
   let plan: SearchPlan;
   try {
-    plan = await planSearch(c, input, history, mode, signal);
+    plan = await planSearch(c, input, history, mode, signal, paid);
   } catch {
     plan = { search: false, query: '' };
   }

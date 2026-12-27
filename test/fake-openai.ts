@@ -129,7 +129,7 @@ export class FakeOpenAI {
     const message = { role: 'assistant', content: r.content ?? null, ...(tool_calls ? { tool_calls } : {}) };
     return {
       choices: [{ index: 0, message, finish_reason: r.doneReason ?? (tool_calls ? 'tool_calls' : 'stop') }],
-      usage: { prompt_tokens: r.promptTokens ?? 100, completion_tokens: r.decodeTokens ?? 10 },
+      usage: { prompt_tokens: r.promptTokens ?? 100, completion_tokens: r.decodeTokens ?? 10, ...r.usage },
     };
   }
 
@@ -188,6 +188,7 @@ export class FakeOpenAI {
         });
         res.writeHead(200, { 'Content-Type': r.whole === 'json' ? 'application/json' : 'text/event-stream' });
         if (r.hang) return;
+        await r.until;
         const send = (j: object) => res.write(`data: ${JSON.stringify(j)}\n\n`);
         for (let k = 0; k < (r.keepAlive?.count ?? 0) && !res.destroyed; k++) {
           res.write(': OPENROUTER PROCESSING\n\n');
@@ -288,6 +289,7 @@ export class FakeOpenAI {
               ...(this.flavor === 'openai'
                 ? { prompt_tokens_details: { cached_tokens: this.cachedCount(cached) } }
                 : {}),
+              ...r.usage,
             },
           });
         if (r.sseEnd === 'no-done') return res.end();

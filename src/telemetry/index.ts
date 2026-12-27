@@ -1,13 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolOutcome } from '../agent/failures';
-import { cacheUnknown } from '../interaction/turnstats';
+import { cacheUnknown, type SpentOn } from '../interaction/turnstats';
 import type { RequestMetrics, Think } from '../llm/backend';
 import { dataDir } from '../paths';
 import { appendPrivateFile } from '../privatefs';
+import { type RequestCost, sumCosts } from '../util/cost';
 
 /**
  * One JSON line per model request, in <data>/telemetry/YYYY-MM-DD.jsonl. Local only — nothing leaves the machine.
+ * Most are a TelemetryRecord; a request beside the replies that cost something has a SideRecord.
  * The number that matters most is `reuse`: the share of prompt tokens served from the KV cache. In an agent loop
  * every step resends the whole conversation, so prefill dominates wall-clock time unless the prefix is reused.
  */
@@ -29,7 +31,7 @@ export type StepType =
   | 'consult' // a stuck turn asking the heavy model for advice (escalation = "consult")
   | 'replay'; // bench forced replay
 
-export interface TelemetryRecord {
+export interface TelemetryRecord extends RequestCost {
   v: 1;
   ts: string;
   session: string;
@@ -97,6 +99,28 @@ export interface TelemetryRecord {
   tools?: ToolOutcome[];
 }
 
+/**
+ * The line of a request beside a conversation's replies: the search decision, a picture, what a memory's save asked.
+ * It says whose it was and what it cost and holds none of a reply's figures, so it counts in a model's cost and nowhere
+ * else.
+ */
+export interface SideRecord extends RequestCost {
+  v: 1;
+  ts: string;
+  session: string;
+  turn: number;
+  /** What it was for. A TelemetryRecord has no such field. */
+  side: SpentOn;
+  backend: string;
+  model: string;
+}
+
+/** A line of the telemetry files. */
+export type TelemetryLine = TelemetryRecord | SideRecord;
+
+/** Whether a line is of a request that asked for a reply, whose tokens, time and cache count. */
+export const isReplyRecord = (r: TelemetryLine): r is TelemetryRecord => !('side' in r);
+
 export function telemetryDir(): string {
   return join(dataDir(), 'telemetry');
 }
@@ -120,6 +144,13 @@ export function record(r: TelemetryRecord) {
       s(r);
     } catch {}
   }
+  append(r);
+}
+
+/** Keeps the line of a request beside the replies. The sinks count requests and tokens, so they don't hear of it. */
+export const recordSide = (r: Omit<SideRecord, 'v' | 'ts'>) => append({ v: 1, ts: new Date().toISOString(), ...r });
+
+function append(r: TelemetryLine) {
   if (!enabled) return;
   try {
     appendPrivateFile(join(telemetryDir(), `${r.ts.slice(0, 10)}.jsonl`), JSON.stringify(r) + '\n');
@@ -155,6 +186,7 @@ export function fromMetrics(
     wallMs: Math.round(m.wallMs),
     ttftMs: Math.round(m.ttftMs),
     doneReason: m.doneReason,
+    ...sumCosts([m]),
   };
 }
 
@@ -177,6 +209,8 @@ export class SessionPerf {
   /** A server that counts no tokens had a part in promptTokens, or in decodeTokens: quail estimated its share. */
   promptEstimated = false;
   decodeEstimated = false;
+  /** What its requests cost, and what else its turns paid for (addCost), as far as the providers said. */
+  cost: RequestCost = {};
   /** Prefill time the cache saved, at this session's observed cold rate. */
   savedMs = 0;
   /** The last request's reuse (0–1). */
@@ -195,6 +229,7 @@ export class SessionPerf {
     this.decodeTokens += r.decodeTokens;
     this.reasoningTokens += r.reasoningTokens;
     this.wallMs += r.wallMs;
+    this.cost = sumCosts([this.cost, r]);
     this.promptEstimated ||= !!r.promptEstimated;
     this.decodeEstimated ||= !!r.decodeEstimated;
     if (r.reloaded) this.reloads++;
@@ -209,6 +244,11 @@ export class SessionPerf {
     this.lastReuse = r.promptTokens ? r.cachedTokens / r.promptTokens : undefined;
   }
 
+  /** Adds what something beside this session's replies cost, such as a subagent. Its other figures are theirs alone. */
+  addCost(cost: RequestCost) {
+    this.cost = sumCosts([this.cost, cost]);
+  }
+
   /** The share of the prompt tokens that came from a cache (0–1), or undefined when no request said. */
   get reuse(): number | undefined {
     if (!this.cacheKnown) return undefined;
@@ -217,7 +257,7 @@ export class SessionPerf {
 }
 
 /** Read telemetry records (newest files first), optionally only for one session. */
-export function readTelemetry(o: { session?: string; days?: number } = {}): TelemetryRecord[] {
+export function readTelemetry(o: { session?: string; days?: number } = {}): TelemetryLine[] {
   let files: string[];
   try {
     files = readdirSync(telemetryDir())
@@ -227,12 +267,12 @@ export function readTelemetry(o: { session?: string; days?: number } = {}): Tele
   } catch {
     return [];
   }
-  const out: TelemetryRecord[] = [];
+  const out: TelemetryLine[] = [];
   for (const f of files.slice(0, o.days ?? 7)) {
     for (const line of readFileSync(join(telemetryDir(), f), 'utf8').split('\n')) {
       if (!line) continue;
       try {
-        const r = JSON.parse(line) as TelemetryRecord;
+        const r = JSON.parse(line) as TelemetryLine;
         if (!o.session || r.session === o.session) out.push(r);
       } catch {}
     }

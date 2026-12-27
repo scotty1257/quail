@@ -8,6 +8,7 @@ import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
+import type { Paid } from '../util/cost';
 import { countOf, firstLines } from '../util/count';
 import { isBlank } from '../util/text';
 import { rejectOnStop } from '../util/within';
@@ -156,7 +157,8 @@ export const memoryTool = defineTool({
           isError: true,
         };
       }
-      const saved = await saveMemory(ctx.config, text, { source: 'tool' });
+      const paid: Paid = (cost, model) => ctx.paidFor?.('memory', cost, model);
+      const saved = await saveMemory(ctx.config, text, { source: 'tool', paid });
       return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
     }
     if (action === 'delete') {

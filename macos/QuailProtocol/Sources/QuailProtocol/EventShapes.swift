@@ -83,6 +83,12 @@ let agentEventFields: [String: [Field]] = [
     "escalated": [
         req("type", .literal("escalated")), req("from", .string), req("to", .string), req("reason", .string),
     ],
+    // 1.28: what the turn paid for beside its replies, in US$ as far as providers said; `costUnknown` when one did not.
+    "spent": [
+        req("type", .literal("spent")),
+        req("on", .oneOf(["subagents", "advice", "search_decision", "pictures", "memory", "summaries", "dropped"])),
+        opt("costUsd", .share), opt("costUnknown", .trueValue),
+    ],
     "checkpoint": [req("type", .literal("checkpoint"))],
     "tool_progress": [req("type", .literal("tool_progress")), req("id", .string), req("text", .string)],
     "plan": [req("type", .literal("plan")), req("steps", .array(planStep))],

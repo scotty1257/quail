@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
 import type { Question } from '../interaction/question';
+import type { Spending } from '../interaction/turnstats';
 import type { Stats } from '../llm/client';
 import type { PlanStep, Risk, ToolDef, ToolResult } from '../tools/registry';
 
@@ -69,6 +70,11 @@ export type AgentEvent =
    */
   | { type: 'compacted'; before: number }
   | { type: 'escalated'; from: string; to: string; reason: string }
+  /**
+   * What the turn paid for beside its replies, each of which says its own cost in its stats: what went `on` one thing
+   * since the last such event. The last ones come at the end of the turn, however it ends.
+   */
+  | ({ type: 'spent' } & Spending)
   | { type: 'checkpoint' }
   | { type: 'tool_progress'; id: string; text: string }
   | { type: 'plan'; steps: PlanStep[] }

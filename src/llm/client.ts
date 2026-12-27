@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import type { Paid } from '../util/cost';
 import { untilStopped, within } from '../util/within';
 import {
   abortError,
@@ -16,7 +17,7 @@ import { LlamaServerBackend } from './llamaserver';
 import { noteModelUse } from './modeluse';
 import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
-import { noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
+import { costOfFailed, noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
 import { pastReload } from './reloadgate';
 import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
@@ -291,12 +292,22 @@ function assistantMessage(
 
 /**
  * Non-streaming helper for background jobs (titles, summaries, memory extraction). '' for a reply that the length limit
- * or the provider cut: half a summary or half a command would pass for a whole one.
+ * or the provider cut: half a summary or half a command would pass for a whole one. `paid` is told what the request
+ * cost, also when it fails or is stopped.
  */
-export async function complete(host: string, o: Omit<ChatOptions, 'tools'>): Promise<string> {
+export async function complete(host: string, o: Omit<ChatOptions, 'tools'>, paid?: Paid): Promise<string> {
+  const sent = !o.signal?.aborted;
   let out = '';
-  for await (const ev of chatStream(host, { ...o, think: false }))
-    if (ev.type === 'done' && !wasCut(ev.stats.metrics.doneReason)) out = ev.message.content;
+  try {
+    for await (const ev of chatStream(host, { ...o, think: false })) {
+      if (ev.type !== 'done') continue;
+      paid?.(ev.stats.metrics, o.model);
+      if (!wasCut(ev.stats.metrics.doneReason)) out = ev.message.content;
+    }
+  } catch (e) {
+    paid?.(costOfFailed(e, o.model, sent && !!o.signal?.aborted), o.model);
+    throw e;
+  }
   return out.trim();
 }
 

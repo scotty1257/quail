@@ -2,6 +2,7 @@ import type { Message, Tool } from 'ollama';
 import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
 import { isBrokenOff, wasCut } from '../llm/backend';
 import { chatStream } from '../llm/client';
+import { costOfFailed } from '../llm/providers';
 import type { RequestRecorder } from './recorder';
 import { buildRequest, type FrozenPrefix } from './request';
 import { Watchdog } from './watchdog';
@@ -81,6 +82,7 @@ async function jsonReply(
   const { messages, tools, replayThinking } = req;
   const watch = new Watchdog(s.stallSec, o.signal);
   const started = Date.now();
+  const sent = !o.signal?.aborted;
   let raw: string | undefined;
   try {
     for await (const ev of chatStream(s.config.host, {
@@ -110,6 +112,8 @@ async function jsonReply(
       else s.recorder.record(messages, tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
     }
   } catch (e) {
+    const cost = costOfFailed(e, s.model, sent && !!o.signal?.aborted);
+    s.recorder.brokenOff(-1, false, cost, Date.now() - started, s.model);
     // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.
     if (isBrokenOff(e) && !o.signal?.aborted) return undefined;
     if (!watch.tripped || o.signal?.aborted) throw e;

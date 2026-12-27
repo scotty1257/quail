@@ -49,6 +49,7 @@ const EVENT_SHAPES: Record<AgentEvent['type'], (e: Loose) => boolean> = {
   compacting: () => true,
   compacted: (e) => isNum(e.before),
   escalated: (e) => isStr(e.from) && isStr(e.to) && isStr(e.reason),
+  spent: (e) => isStr(e.on) && (e.costUsd === undefined || isNum(e.costUsd)),
   checkpoint: () => true,
   tool_progress: (e) => isStr(e.id) && isStr(e.text),
   plan: (e) => Array.isArray(e.steps),

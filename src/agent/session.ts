@@ -16,6 +16,7 @@ import {
 } from '../config';
 import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../interaction/strip';
 import { readPins, type TurnPins } from '../interaction/turnpins';
+import type { SpentOn } from '../interaction/turnstats';
 import {
   BackendError,
   type ContextOverflow,
@@ -39,6 +40,7 @@ import {
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import {
+  costOfFailed,
   isHosted,
   missingKey,
   ollamaLoads,
@@ -96,6 +98,7 @@ import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
 import { WEB_SEARCH } from '../tools/web';
+import type { RequestCost } from '../util/cost';
 import { inOneLine, nameInOneLine, normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { untilStopped, within } from '../util/within';
@@ -177,6 +180,7 @@ import { titleFrom, titleFromText, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { type ReadRow, SavedCopy, type Snapshot } from './savedcopy';
 import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
+import { TurnSpending } from './spending';
 import { withSpokenContext } from './spoken';
 import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
@@ -548,6 +552,8 @@ export class Session {
   private otherReloadNoticed = false;
   /** Detected build commands (checks.auto) the user allowed or declined this session. */
   private autoChecks = new AutoCheckGate();
+  /** What the running turn paid for beside its replies. */
+  private spending = new TurnSpending();
   /** Telemetry per request; it reads the session's current model, turn and step for each record. */
   private recorder = new RequestRecorder(() => ({
     id: this.id,
@@ -559,6 +565,7 @@ export class Session {
     nextStep: this.nextStep,
     think: this.think,
     perf: this.perf,
+    spending: this.spending,
     lineage: this.conversation.view.lineage,
   }));
   private buildSystem: (s: Session) => string;
@@ -1903,6 +1910,7 @@ export class Session {
       viewer3d: this.viewer3d,
       mockups: this.mockups,
       drawsCards: this.tellsOfCards,
+      paidFor: (on, cost, model) => this.paidFor(on, cost, model),
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.history.deleteRecoverable,
       inContext: (tool, output) =>
@@ -1947,6 +1955,11 @@ export class Session {
     return text ? `<reminder>\n${text}\n</reminder>` : '';
   }
 
+  /** Counts what a request to `model` cost that the running turn made beside its replies (RequestRecorder.paidFor). */
+  paidFor(on: SpentOn, cost: RequestCost, model: string) {
+    this.recorder.paidFor(on, cost, model);
+  }
+
   /** Run a subagent (the task tool) to completion and return its report. */
   private async runAgent(
     name: string,
@@ -1962,7 +1975,14 @@ export class Session {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
     if (child.kept && !signal.aborted) tell?.(child.kept);
-    return runSubagent(child, { name, task, parentModel: this.model, signal, progress, notice, approve, interactive });
+    const o = { name, task, parentModel: this.model, signal, progress, notice, approve, interactive };
+    try {
+      return await runSubagent(child, o);
+    } finally {
+      // Paid for whatever became of it: one that failed or was stopped too. Its own recorder kept the records.
+      this.perf.addCost(child.perf.cost);
+      this.spending.add('subagents', child.perf.cost);
+    }
   }
 
   /** A subagent's result as {conclusion, evidence, files}, requested as one more (cached) turn of its conversation. */
@@ -2072,11 +2092,17 @@ export class Session {
   async *run(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
     this.unsent = true;
     this.heldBack = false;
+    this.spending = new TurnSpending(); // a /compact before the turn is no part of what it costs
     try {
-      yield* this.turnEvents(input, opts);
+      for await (const ev of this.turnEvents(input, opts)) {
+        yield* this.spending.events();
+        yield ev;
+      }
     } finally {
       this.arriving = undefined;
       void this.history.endTurn();
+      // Last, so a consumer that stops reading here skips nothing else.
+      yield* this.spending.events();
     }
   }
 
@@ -2394,6 +2420,7 @@ export class Session {
     let failed: StepFailure | undefined;
     let failure: unknown;
     let heard = false;
+    const sent = !opts.signal.aborted;
     try {
       for await (const ev of chatStream(this.config.host, {
         model: this.model,
@@ -2491,6 +2518,9 @@ export class Session {
       }
     } catch (e) {
       failure = e;
+      // A watchdog's cancel is recorded with its trip, below.
+      const cost = costOfFailed(e, this.model, sent && opts.signal.aborted && !watch.tripped);
+      this.recorder.brokenOff(step, stepThink, cost, Date.now() - started);
       const { messages } = this.conversation.view;
       if (refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
       if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);

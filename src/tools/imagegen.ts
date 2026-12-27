@@ -3,8 +3,11 @@ import { basename, relative } from 'node:path';
 import { z } from 'zod';
 import { advice, signInAddressAdvice } from '../advice';
 import type { Config } from '../config';
-import { missingKey, remoteModel } from '../llm/providers';
+import { mayHaveArrived } from '../llm/backend';
+import { type ReportedCost, requestCost } from '../llm/openrouter';
+import { missingKey, type RemoteModel, remoteModel } from '../llm/providers';
 import { resolvePath } from '../pathutil';
+import type { RequestCost } from '../util/cost';
 import { holdsSignIn, withShownAddresses } from '../util/http';
 import { defineTool, type ToolDef, type ToolResult } from './registry';
 import { secretPathReason } from './sensitive';
@@ -50,7 +53,21 @@ async function errorMessage(res: Response): Promise<string> {
   return text.slice(0, 300) || res.statusText;
 }
 
-type Reply = { choices?: { message?: { content?: unknown; images?: { image_url?: { url?: unknown } }[] } }[] };
+type Reply = {
+  choices?: { message?: { content?: unknown; images?: { image_url?: { url?: unknown } }[] } }[];
+  usage?: ReportedCost | null;
+  error?: unknown;
+};
+
+/**
+ * What a reply says its picture cost: unknown when it doesn't, or when there is no `reply` that could be read. An error
+ * in place of a reply is a refusal, which costs nothing.
+ */
+function replyCost(remote: RemoteModel, reply: Reply | undefined): RequestCost {
+  const cost = requestCost(remote, reply?.usage ?? {});
+  const refused = !!reply?.error && !reply.choices && cost.costUsd === undefined;
+  return refused ? {} : cost;
+}
 
 /** The text a model reply carries, for the user to read next to the picture or to explain why there is none. */
 function replyText(content: unknown): string {
@@ -100,6 +117,8 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
         if (typeof url !== 'string') return url;
         parts.push({ type: 'image_url', image_url: { url } });
       }
+      const paid = (cost: RequestCost) => ctx.paidFor?.('pictures', cost, `${remote.provider}/${model}`);
+      const sent = !ctx.signal.aborted;
       let res: Response;
       try {
         res = await (options.fetchImpl ?? fetch)(`${remote.baseUrl}/chat/completions`, {
@@ -109,6 +128,7 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
           signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(IMAGE_TIMEOUT_MS)]),
         });
       } catch (e) {
+        if (sent && (ctx.signal.aborted || mayHaveArrived(e))) paid(replyCost(remote, undefined));
         if (ctx.signal.aborted) throw e;
         if (e instanceof Error && e.name === 'TimeoutError')
           return fail(
@@ -121,7 +141,9 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
         );
       }
       if (!res.ok) return fail(`OpenRouter answered ${res.status}: ${await errorMessage(res)}`, `error ${res.status}`);
-      const message = ((await res.json().catch(() => ({}))) as Reply).choices?.[0]?.message;
+      const reply = (await res.json().catch(() => undefined)) as Reply | undefined;
+      paid(replyCost(remote, reply));
+      const message = reply?.choices?.[0]?.message;
       const text = replyText(message?.content);
       const bytes = dataUrlBytes(message?.images?.[0]?.image_url?.url);
       if (!bytes) return fail(`${model} made no image.${text ? ` It said: "${text}"` : ''}`, 'no image');

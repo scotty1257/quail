@@ -116,7 +116,7 @@ describe('a provider that sends keep-alive comments', () => {
 
   it('is waited for by a side request too, as long and no longer', async () => {
     const s = await session();
-    const recorder = { recordStandalone: vi.fn(), trip: vi.fn() } as never;
+    const recorder = { recordStandalone: vi.fn(), brokenOff: vi.fn(), trip: vi.fn() } as never;
     const source = { config: s.config, model: 'fake/m', recorder, stallSec: 300 };
     const ask = () => standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 });
     waitedFor(800);
@@ -313,7 +313,7 @@ describe('a reply the provider stopped', () => {
 
   it('is no answer to a side request: half a summary is not stored', async () => {
     const s = await session();
-    const recorder = { recordStandalone: vi.fn(), trip: vi.fn() } as never;
+    const recorder = { recordStandalone: vi.fn(), brokenOff: vi.fn(), trip: vi.fn() } as never;
     hosted.script = [{ content: 'Half a sum', doneReason: 'content_filter' }];
     const source = { config: s.config, model: 'fake/m', recorder, stallSec: 30 };
     expect(await standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 })).toBeUndefined();

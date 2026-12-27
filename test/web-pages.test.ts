@@ -3,6 +3,7 @@ import { List } from '@astryxdesign/core/List';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { RequestCost } from '../src/util/cost';
 import { takeDraft } from '../web/src/draft';
 import { GREETINGS, greeting } from '../web/src/greeting';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
@@ -1353,6 +1354,27 @@ describe('the health page', () => {
     const out = html(createElement(HealthStats, { models } as never));
     expect(out).toContain('Not reported');
     expect(out).not.toMatch(/0%|NaN/);
+  });
+
+  it('shows a model that wrote no replies, such as one that draws, by its cost alone', () => {
+    const cells = (cost: RequestCost) => {
+      const model = { model: 'openrouter/draws', backend: 'openai', requests: 0, decodeTps: 0, ...cost };
+      const out = html(createElement(HealthStats, { models: [model] }));
+      return [...out.matchAll(/<td.*?<\/td>/g)].map(([cell]) => cell.replace(/<[^>]+>/g, ''));
+    };
+    expect(cells({ costUsd: 0.25 })).toEqual(['openrouter/draws', '', '', '', '$0.25']);
+    expect(cells({ costUnknown: true })).toEqual(['openrouter/draws', '', '', '', 'Not reported']);
+  });
+
+  it('gives what each model cost once a provider reported any, and no such column on local models alone', () => {
+    const row = { backend: 'openai', requests: 3, reuse: 0.5, decodeTps: 20 };
+    const local = { ...row, model: 'ornith' };
+    const paid = { ...row, model: 'openrouter/m', costUsd: 1.254 };
+    const partly = { ...row, model: 'openrouter/n', costUsd: 0.0042, costUnknown: true as const };
+    const out = html(createElement(HealthStats, { models: [local, paid, partly] }));
+    for (const text of ['Cost', '$1.25', 'at least $0.0042']) expect(out).toContain(text);
+    expect(badNesting(out)).toEqual([]);
+    expect(html(createElement(HealthStats, { models: [local] }))).not.toContain('Cost');
   });
 });
 
