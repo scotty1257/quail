@@ -19,11 +19,11 @@ export function summarizeWaits(o: {
 
 /**
  * What a summary costs. On a local model that is time: the cache holds the long conversation, so the next reply starts
- * over with the short one. On a hosted one it is a request that carries the whole conversation, which the replies after
- * it no longer do.
+ * over with the short one. On a hosted one it is a request that carries the whole conversation, and more of them when
+ * old tool output is digested; the replies after it carry less.
  */
 export function summarizeCost(hosted: boolean): string {
   return hosted
-    ? 'This sends the conversation once more. Later replies send less.'
+    ? 'Summarizing sends the conversation again. Later replies send less.'
     : 'The next reply reads the shorter conversation from the start.';
 }

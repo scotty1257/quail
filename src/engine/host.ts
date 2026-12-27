@@ -466,7 +466,9 @@ export class SessionHost {
         // As /diff, which does not wait for idle: mid-turn it shows what the turn has changed so far.
         return changesOf(live.session, frame.params.scope);
       case 'session.context':
-        // As /context, which does not wait for idle: mid-turn it counts what the conversation holds so far.
+        // As /context, which does not wait for idle: mid-turn it counts what the conversation holds so far. Otherwise
+        // with what another window added, as /compact takes that in before it looks for something to take out.
+        this.catchUp();
         return contextOf(live.session);
       case 'session.revise':
         return this.revise(live, frame.params, sender, frame.requestId);
@@ -2077,11 +2079,15 @@ export class SessionHost {
     return true;
   }
 
-  /** Draws the transcript again from the conversation as it is now. */
+  /**
+   * Draws the transcript again from the conversation as it is now. The replay ends with the last turn's turn.ended, so
+   * while a command holds the conversation the clients are told again that quail works, as replayForReset does.
+   */
   private redraw(live: Live): void {
     this.emitController(live, undefined, { kind: 'transcript.reset' });
     this.replayInto(live);
     this.tellSettingsProblems(live);
+    if (held(live)) this.statusChanged(live, { busy: true });
   }
 
   /**

@@ -23,7 +23,7 @@ export interface ContextState {
   cursor: number;
   /** The row whose parts are open, and how many of its lines are scrolled past. */
   open?: { id: ContextRow['id']; scroll: number };
-  /** The last key asked for a summary while quail worked: the panel says why there is none, until the next key. */
+  /** A summary was asked for while quail worked: the panel says why there is none, until the next of its keys. */
   refused?: true;
 }
 

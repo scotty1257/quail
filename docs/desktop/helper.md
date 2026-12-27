@@ -763,4 +763,11 @@ numbers:
 - `nothingToCompact: true` when `/compact` would find nothing to take out of the conversation as it is now, and answer
   "Nothing to compact yet". Left out when it has something to do, and by an engine before 1.30, which doesn't say.
 - `hosted: true` when the conversation's model runs at a hosted provider or in Ollama's cloud, so that a summary sends
-  the conversation there once more. Left out for any other model.
+  the conversation there again. Left out for any other model.
+
+The numbers are of the conversation as `/compact` would find it: when nothing works on it, `session.context` first takes
+in the turns another window added. Then the events of that come before the reply, as on `session.attach`: a
+`transcript.reset`, the conversation again, and a notice that says so.
+
+When `/compact`, `/retry` or another command that holds the conversation has it drawn again, a `status.changed` with
+`busy: true` follows the replayed turns, so a client goes on showing that quail works.

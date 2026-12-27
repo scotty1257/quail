@@ -1725,11 +1725,13 @@ describe('how full the context is', () => {
     await turnsEnded(2);
     const [, secondTry] = steps();
     // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured. The frames that
-    // say /retry holds the conversation, for its files and then for its message, carry the count as it is then.
+    // say /retry holds the conversation, for its files, after the transcript is drawn again and then for its message,
+    // carry the count as it is then.
     expect(controllers('status.changed').map((c) => [c.contextUsed, c.busy])).toEqual([
       [TITLED, undefined],
       [firstTry.measured, undefined],
       [firstTry.measured, true],
+      [0, true],
       [0, true],
       [0, undefined],
       [secondTry.measured, undefined],
@@ -1753,10 +1755,11 @@ describe('how full the context is', () => {
     await host.handle(request('prompt.answer', { sessionId, promptId: asked.promptId, value: asked.items[0].value }));
     await done;
     expect(replyFor(rewind.requestId)).toMatchObject({ ok: true });
-    // The third frame says /rewind is holding the conversation while the files go back; the last, that it is done.
+    // The third frame says /rewind is holding the conversation while the files go back, the fourth that it still is once
+    // the transcript is drawn again, and the last that it is done.
     const statuses = controllers('status.changed');
-    expect(statuses.map((c) => c.contextUsed)).toEqual([TITLED, step.measured, step.measured, 0]);
-    expect(statuses.slice(-2).map((c) => c.busy)).toEqual([true, false]);
+    expect(statuses.map((c) => c.contextUsed)).toEqual([TITLED, step.measured, step.measured, 0, 0]);
+    expect(statuses.slice(-3).map((c) => c.busy)).toEqual([true, true, false]);
     expect((await snapshot(sessionId)).contextUsed).toBe(0);
   });
 

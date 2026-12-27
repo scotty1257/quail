@@ -729,7 +729,9 @@ describe('/undo, /rewind and /retry while something else happens to the files (#
     expect(replayed).toMatchObject({ busy: true, canStop: false });
     const told = () =>
       controllers('status.changed').flatMap((c) => (c.busy === undefined ? [] : [[c.busy, c.canStop]]));
+    // As it starts, again once the transcript is drawn from what is left, and as it ends.
     expect(told()).toEqual([
+      [true, false],
       [true, false],
       [false, undefined],
     ]);

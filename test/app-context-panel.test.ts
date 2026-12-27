@@ -280,7 +280,7 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
       const a = await overLongChat(summary);
       try {
         await wait(KEYS_PAUSE_MS + 50);
-        for (const s of 'ssss') await a.send(s);
+        for (const s of 's'.repeat(12)) await a.send(s);
         await until(() => summaries() === 1, 'the summary to be asked for');
         expect(a.plain()).not.toContain(FOOTER);
         expect(a.plain()).not.toMatch(/› s/);
@@ -299,6 +299,39 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
       try {
         for (const letter of 'as so') await a.send(letter);
         await wait(100);
+        expect(a.plain()).toContain(FOOTER);
+        expect(summaries()).toBe(0);
+      } finally {
+        a.stop();
+      }
+    });
+
+    it.each(['please', 'so'])('is not taken from “%s”, typed after a rest', async (word) => {
+      const a = await overLongChat();
+      try {
+        await wait(KEYS_PAUSE_MS + 50);
+        for (const letter of word) await a.send(letter);
+        await wait(KEYS_PAUSE_MS + 200);
+        expect(a.plain()).toContain(FOOTER);
+        expect(summaries()).toBe(0);
+        // By itself it counts again.
+        await a.send('s');
+        await until(() => summaries() === 1, 'the summary to be asked for');
+      } finally {
+        a.stop();
+      }
+    });
+
+    it('is not taken from a word whose next letter is read late, as quail stood still', async () => {
+      const a = await overLongChat();
+      try {
+        await wait(KEYS_PAUSE_MS + 50);
+        await a.send('s');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, KEYS_PAUSE_MS + 200);
+        // What was due meanwhile runs first, then the terminal is read.
+        await wait(20);
+        await a.send('o');
+        await wait(KEYS_PAUSE_MS + 200);
         expect(a.plain()).toContain(FOOTER);
         expect(summaries()).toBe(0);
       } finally {

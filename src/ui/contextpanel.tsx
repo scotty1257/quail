@@ -1,8 +1,8 @@
 import { Box, Text } from 'ink';
-import { useRef } from 'react';
 import type { ContextBreakdown } from '../interaction/contextview';
 import { Panel } from './components';
 import {
+  type ContextKey,
   type ContextLine,
   type ContextScreenOptions,
   contextKey,
@@ -11,7 +11,7 @@ import {
   openContextState,
   type Span,
 } from './contextscreen';
-import { eachKey, useKeyInput, useKeyState, useKeysPaused } from './keyinput';
+import { eachKey, useKeyInput, useKeyState, useLoneLetter } from './keyinput';
 import { toPageKey } from './settings';
 import { screenReader, theme } from './theme';
 
@@ -64,21 +64,22 @@ export function ContextPanel({
     grid: !screenReader(),
     working: isWorking(),
   });
-  const keysPaused = useKeysPaused(true);
-  // The panel has the keys until the next frame: a second `s` before then must not ask for a second summary.
-  const isLeaving = useRef(false);
+  const press = (key: ContextKey) => {
+    const next = contextKey(stateNow(), key, options());
+    if (next === 'close') return onClose();
+    if (next === 'summarize') return onSummarize();
+    setState(next);
+  };
+  const type = useLoneLetter('s', () => press({ summarize: true }));
   useKeyInput(
     eachKey((input, key) => {
       const pressed = toPageKey(input, key);
-      const letter = pressed.ctrl || pressed.meta || pressed.enter || pressed.escape ? '' : pressed.input;
-      // The prompt takes keys until the panel is up, and an `s` of what was being typed there must not summarize.
-      if (isLeaving.current || (letter && !keysPaused())) return;
-      const next = contextKey(stateNow(), { ...pressed, summarize: letter === 's' }, options());
-      if (typeof next !== 'string') return setState(next);
-      isLeaving.current = true;
-      if (next === 'close') return onClose();
-      onSummarize();
+      const isText = !(pressed.ctrl || pressed.meta || pressed.enter || pressed.escape) && pressed.input !== '';
+      type(isText ? pressed.input : '');
+      if (!isText) press(pressed);
     }),
+    // Words for the prompt as well: an `s` right after them is one of theirs.
+    { onPaste: () => type(' ') },
   );
   const screen = contextScreen(state, options());
   const gap = screen.spaced ? 1 : 0;

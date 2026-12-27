@@ -20,6 +20,7 @@ import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { capturedUpto, setCapturedUpto } from '../src/store/memory';
 import { startupNotices } from '../src/ui/transcript';
+import { applyFrame, emptyConversation } from '../web/src/store';
 import { FakeOllama, held } from './fake-ollama';
 import { WAITS_FOR_GATE } from './shell-gate';
 
@@ -128,6 +129,12 @@ function client(hub: SessionHub) {
       .slice(at)
       .flatMap((f) => (f.kind === 'event' && f.controller?.kind === 'turn.started' ? [typed(f.controller.input)] : []));
   };
+  /** What the page makes of every frame it got. */
+  const state = () =>
+    frames.reduce(
+      (s, f) => (f.kind === 'event' ? applyFrame(s, f, 0) : s),
+      emptyConversation({ mode: 'chat' } as never),
+    );
   const seq = () => Math.max(0, ...frames.map((f) => (f.kind === 'event' ? f.seq : 0)));
   async function call(method: string, params: Record<string, unknown>) {
     const requestId = `r${++n}`;
@@ -149,7 +156,7 @@ function client(hub: SessionHub) {
     const { turnId } = await result('turn.submit', { sessionId, text });
     await ended(turnId);
   }
-  return { frames, conn, events, notices, shown, call, result, turn, ended, seq };
+  return { frames, conn, events, notices, shown, state, call, result, turn, ended, seq };
 }
 async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
   const deadline = Date.now() + 8000;
@@ -1414,6 +1421,49 @@ describe('changes that shorten a conversation on purpose', () => {
     await page.turn(id, 'on the page');
     expect(rows()).toHaveLength(1);
     expect(saved(id).slice(-2)).toEqual(['in the terminal', 'on the page']);
+  });
+
+  describe('and /compact on a page that has not seen them', () => {
+    const FACTS = JSON.stringify({ task: 'two questions', constraints: [], decisions: [], files: [], progress: '' });
+    const isSummary = (r: { messages: { content: string }[] }) => r.messages.at(-1)?.content.startsWith('[compaction]');
+    /** A page on a chat too short to summarize, to which a terminal then adds two long turns. */
+    async function behind() {
+      const id = await chat();
+      const page = client(newHub());
+      await page.result('session.open', { cwd: root, resume: id });
+      const there = terminal(id);
+      for (const text of ['second', 'third']) await say(there, `${text} ${'lorem ipsum '.repeat(600)}`);
+      return { id, page };
+    }
+
+    it('show the page working for as long as the summary takes', async () => {
+      const { id, page } = await behind();
+      const summary = held();
+      fake.responder = (r) => (isSummary(r) ? { content: FACTS, until: summary.until } : undefined);
+      const isBusy = () => page.state().status.busy;
+      const compacted = page.result('command.invoke', { sessionId: id, line: '/compact' });
+      try {
+        await waitFor(() => fake.requests.some(isSummary) || undefined, 'the summary to be asked for');
+        expect(page.shown()).toHaveLength(3);
+        expect(isBusy()).toBe(true);
+      } finally {
+        summary.release();
+        await compacted;
+      }
+      expect(page.notices().at(-1)).toBe('Conversation summarized');
+      expect(isBusy()).toBe(false);
+    });
+
+    it('count when the page asks whether there is anything to summarize', async () => {
+      const { id, page } = await behind();
+      const context = await page.result('session.context', { sessionId: id });
+      expect(context.nothingToCompact).toBeUndefined();
+      expect(page.shown()).toHaveLength(3);
+      expect(page.notices().at(-1)).toMatch(/went on in another window/);
+      fake.responder = (r) => (isSummary(r) ? { content: FACTS } : undefined);
+      await page.result('command.invoke', { sessionId: id, line: '/compact' });
+      expect(page.notices().at(-1)).toBe('Conversation summarized');
+    });
   });
 });
 

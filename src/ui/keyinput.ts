@@ -194,6 +194,41 @@ export function useKeysPaused(what: unknown): () => boolean {
 }
 
 /**
+ * For a letter that starts something in a panel no text is typed in: runs `act` once `letter` has stood by itself, with
+ * nothing typed for KEYS_PAUSE_MS before it, since the panel came up, or after it. Words meant for the prompt can start
+ * after any rest, and with that very letter. The panel tells it of every key: the text typed, or '' for a key that types
+ * none, which only takes a letter back that still waits.
+ */
+export function useLoneLetter(letter: string, act: () => void): (typed: string) => void {
+  const shownFor = useShownFor(true);
+  const latestAct = useRef(act);
+  latestAct.current = act;
+  const [waiting] = useState(() => ({
+    timer: undefined as NodeJS.Timeout | undefined,
+    typedAt: Number.NEGATIVE_INFINITY,
+  }));
+  useLayoutEffect(() => () => clearTimeout(waiting.timer), [waiting]);
+  return (typed) => {
+    const isLetter = typed !== '' && [...typed].every((c) => c === letter);
+    const isAfterRest = Math.min(shownFor(), presses.down - waiting.typedAt) >= KEYS_PAUSE_MS;
+    if (typed) waiting.typedAt = clock();
+    // Held down or pressed twice, it is still by itself.
+    if (isLetter && waiting.timer) return;
+    clearTimeout(waiting.timer);
+    waiting.timer = undefined;
+    if (!isLetter || !isAfterRest) return;
+    const until = clock() + KEYS_PAUSE_MS;
+    // By this clock, not the timer's: after quail stood still the timer goes off before the keys typed meanwhile are read.
+    const check = () => {
+      const left = until - clock();
+      waiting.timer = left > 0 ? setTimeout(check, Math.ceil(left)) : undefined;
+      if (!waiting.timer) latestAct.current();
+    };
+    check();
+  };
+}
+
+/**
  * For a box that a key can answer: has a terminal that can mark the repeats of a held key do so while the box is open.
  * `typing`: text is typed in it now.
  */

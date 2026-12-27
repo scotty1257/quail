@@ -245,6 +245,6 @@ describe("Summarize now's words", () => {
 
   it('say what a summary costs where the model runs', () => {
     expect(summarizeCost(false)).toBe('The next reply reads the shorter conversation from the start.');
-    expect(summarizeCost(true)).toBe('This sends the conversation once more. Later replies send less.');
+    expect(summarizeCost(true)).toBe('Summarizing sends the conversation again. Later replies send less.');
   });
 });
