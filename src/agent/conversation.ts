@@ -5,6 +5,7 @@ import { keptTurns, type PinnedFacts, renderPinned, withSummary } from './compac
 import { kindOf } from './kind';
 import { alwaysHolds, type StoredMessage, withText } from './request';
 import { ownerTurnCount } from './revise';
+import { type Owed, owedIn } from './steer';
 import { INTERRUPTED_BY_USER } from './toolcall';
 
 /**
@@ -14,7 +15,7 @@ import { INTERRUPTED_BY_USER } from './toolcall';
  * Here every change goes through `apply`, which keeps them in line:
  *
  * - The cache prefix is sacred (docs/performance.md). `append` and `amendLast` only ever add bytes after what was
- *   sent, so `lineage` stays; `cut`, `compact`, `rewrite` and `restore` change sent bytes, so `lineage` bumps. The request
+ *   sent, and `owe` adds none, so `lineage` stays; `cut`, `compact`, `rewrite` and `restore` change sent bytes, so `lineage` bumps. The request
  *   recorder compares `lineage` to tell an intended rewrite from a broken prefix.
  * - A memo ("the model has been told this git status / reminder") is recorded only with the bytes that carry it, and
  *   forgotten whenever `lineage` bumps, since the bytes may be gone. Never on an append: that would resend every step.
@@ -88,6 +89,8 @@ export type Change =
   | { kind: 'append'; messages: StoredMessage[]; told?: Tells }
   /** Add `text` to the end of the last message (a reminder on the newest, not yet sent, message). */
   | { kind: 'amendLast'; text: string; told?: Tells }
+  /** Note on the last message which checks are left to do (StoredMessage.owes). It is never sent, so no byte changes. */
+  | { kind: 'owe'; owes: Owed }
   /** Keep only the first `count` messages (/retry, /edit, /delete, /rewind). */
   | { kind: 'cut'; count: number }
   /**
@@ -247,6 +250,12 @@ export class Conversation {
           : s.messages;
         return this.commit({ ...s, messages, told: recordTold(s.told, c.told, messages.length) }, false, []);
       }
+      case 'owe': {
+        const last = s.messages.at(-1);
+        if (!last) throw new Error('owe on an empty conversation');
+        const messages = freezeAll([...s.messages.slice(0, -1), { ...last, owes: c.owes }]);
+        return this.commit({ ...s, messages }, false, []);
+      }
       case 'cut': {
         if (!Number.isInteger(c.count) || c.count < 0 || c.count > s.messages.length)
           throw new Error(`cut to ${c.count} of ${s.messages.length} messages`);
@@ -266,7 +275,9 @@ export class Conversation {
         const summary = c.pinned ? renderPinned(c.pinned) : s.summary;
         const gone = s.messages.slice(0, c.cut);
         const tail = s.messages.slice(c.cut);
-        const kept = summary && tail.length ? keptTurns(tail, summary, c.tokensOf) : tail;
+        const kept: StoredMessage[] = summary && tail.length ? keptTurns(tail, summary, c.tokensOf) : [...tail];
+        const owes = tail.some((m) => m.owes) ? undefined : owedIn(gone);
+        if (owes && kept.length) kept[0] = { ...kept[0], owes };
         const next: State = {
           ...s,
           messages: freezeAll(kept),

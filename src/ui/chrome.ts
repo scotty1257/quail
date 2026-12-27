@@ -21,6 +21,12 @@ export function terminalTitle(cwd: string, state: { busy: boolean; waiting: bool
   return `${mark}quail · ${project}${tail}`;
 }
 
+/** What the alert says at the end of a long turn: its answer, or `refused`, why its message was not sent. */
+export function endAlert(seconds: number, cwd: string, answer: string, refused?: string) {
+  const subtitle = `${refused ? 'Stopped after' : 'Done in'} ${duration(seconds)} · ${tildify(cwd)}`;
+  return { subtitle, body: speakable(refused ?? answer, 200) };
+}
+
 /** What a notification says quail waits to do: the call as the approval box writes it, on one line. */
 export const waitingWords = (req: { tool: { name: string }; label: string }): string =>
   `${toolVerb[req.tool.name] ?? req.tool.name} ${inOneLine(req.label)}`.trim();
@@ -171,9 +177,10 @@ export function useTerminalChrome({
   }, [approval]);
 
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
-  const finished = (wallSeconds: number, answer: string) => {
+  const finished = (wallSeconds: number, answer: string, refused?: string) => {
     if (!titled || wallSeconds < ui.notifyAfter) return;
-    alert('quail', `Done in ${duration(wallSeconds)} · ${tildify(cwd)}`, speakable(answer, 200));
+    const { subtitle, body } = endAlert(wallSeconds, cwd, answer, refused);
+    alert('quail', subtitle, body);
   };
 
   /** ctrl+l: fullscreen repaints its frame; inline wipes the screen (not the scrollback) and reprints the transcript. */

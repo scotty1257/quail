@@ -7,6 +7,7 @@ import { Ghostty, type GhosttyCell } from 'ghostty-web';
 import { createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import { createSession } from '../src/modes';
 import { FakeOllama, type FakeRequest, held, type Reply } from './fake-ollama';
 
@@ -187,6 +188,43 @@ describe('a streamed answer with --inline', { timeout: 30_000 }, () => {
       expect(items.filter((item) => printed.filter((l) => l === `• ${item}`).length !== 1)).toEqual([]);
     } finally {
       quail.close();
+    }
+  });
+});
+
+describe('a message sent into the running turn with --inline', { timeout: 30_000 }, () => {
+  it.each([
+    ['', 'on the screen'],
+    ['true', 'to a screen reader'],
+  ])('says how, and then that it goes in (INK_SCREEN_READER=%s: %s)', async (reader) => {
+    vi.stubEnv('INK_SCREEN_READER', reader);
+    const { until, release } = held();
+    const step = { tool_calls: [{ function: { name: 'list_files', arguments: {} } }], until };
+    const quail = open('code', 100, 24, (req) =>
+      req.messages.some((m) => m.role === 'tool') ? { content: 'Tabs it is.' } : step,
+    );
+    const shows = (text: string) => soon(() => expect(quail.screen().join('\n')).toContain(text));
+    const type = async (keys: string) => {
+      typeRows(quail.stdin, [keys]);
+      await new Promise((r) => setTimeout(r, LET_GO_MS + 50));
+    };
+    try {
+      await shows('esc to interrupt');
+      await type('use tabs');
+      await type('\r');
+      await shows('enter to send it now');
+      await type('\r');
+      await shows('goes in after this step');
+      release();
+      await shows('Tabs it is.');
+      const printed = quail.lines().join('\n');
+      expect(printed.indexOf('use tabs')).toBeGreaterThan(printed.indexOf('List'));
+      expect(printed).not.toContain('goes in after this step');
+      expect(printed).not.toContain('Interrupted');
+    } finally {
+      release();
+      quail.close();
+      vi.stubEnv('INK_SCREEN_READER', undefined);
     }
   });
 });

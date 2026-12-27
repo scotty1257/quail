@@ -45,6 +45,7 @@ import { Header } from './header';
 import { loadHistory } from './history';
 import { TextInput } from './input';
 import { isLiveItem, useItemRenderer } from './items';
+import { countsQuickPresses, pressesSoFar } from './keyinput';
 import { autoAnswersWaiting, guarded, nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { mentionCandidates } from './mentions';
@@ -179,6 +180,8 @@ export function App({
   // @mention paths per folder, re-listed at most every few seconds so new files show up.
   const mentionPaths = useMemo(() => createPathCache(), []);
 
+  // What was sent and hasn't started; ↑ in an empty input takes the newest back to edit.
+  const queue = useRef(followups ?? new FollowupQueue());
   const {
     busy,
     isBusy,
@@ -199,11 +202,15 @@ export function App({
     oneShot,
     width,
     transcript: { push, notice },
+    steering: queue.current.steering,
     redrawFrom: (s) => redrawTranscript({ clearScreen, reset, replay }, s),
     rerender: () => rerender(),
-    finished: (wall, answer) => finished(wall, answer),
+    finished: (...end) => finished(...end),
     refreshStatus: () => refreshStatus(),
-    onStart: (typed, picked) => queue.current.started(typed, picked),
+    onStart: (typed, picked) => {
+      queue.current.started(typed, picked);
+      showQueue();
+    },
     onIdle: () => {
       // The turn that /exit stopped: what quail still waits for stays on screen.
       if (exiting.current) return showRemembering();
@@ -235,12 +242,13 @@ export function App({
     () => (editId === undefined ? [] : history.current.filter((line) => routeInput(line).kind === 'message')),
     [editId],
   );
-  // What was sent and hasn't started; ↑ in an empty input takes the newest back to edit.
-  const queue = useRef(followups ?? new FollowupQueue());
   const [queued, setQueued] = useState<Queued>({ labels: [] });
+  /** The last Enter that was to send a message in may have been the one before it, held down, so it did nothing. */
+  const tooSoon = useRef(false);
   const showQueue = () => {
-    const { readying, leavesText } = queue.current;
-    setQueued({ labels: queue.current.labels(), waitsFor: readying?.waitsFor, again: !leavesText });
+    const { readying, leavesText, goesIn } = queue.current;
+    const pause = tooSoon.current || !countsQuickPresses();
+    setQueued({ labels: queue.current.labels(), waitsFor: readying?.waitsFor, again: !leavesText, goesIn, pause });
   };
   /**
    * Whether what is sent now has to wait: for the work that runs, or behind what was sent before it. A turn is over a
@@ -255,6 +263,28 @@ export function App({
     const back = queue.current.recall();
     showQueue();
     return back;
+  };
+  /** The press of Enter that last sent something from the prompt box, or sent a message into the turn. */
+  const lastEnter = useRef(0);
+  /**
+   * Enter on the empty box while a turn runs: the oldest of what waits goes in at the turn's next step. Not with the
+   * press that queued it, held or read twice, nor with one that only leaves what the owner has scrolled up to.
+   */
+  const sendIn = () => {
+    const press = pressesSoFar();
+    const isRepeat = press === lastEnter.current;
+    // Noted first: held down, the press that went back to the end comes again there, where it would send the message.
+    lastEnter.current = press;
+    if (scroll > 0 || abortRef.current?.signal.aborted) return;
+    tooSoon.current = isRepeat;
+    const refused = isRepeat ? undefined : queue.current.sendIn();
+    if (refused) notice(refused, 'info');
+    showQueue();
+  };
+  const submitTyped = (value: string, typed?: string) => {
+    lastEnter.current = pressesSoFar();
+    tooSoon.current = false;
+    submit(value, typed);
   };
   const putBack = useRef<(text: string) => void>(null);
   /** What was typed while an /edit waited, for when its box, back after Esc, has closed. */
@@ -593,7 +623,7 @@ export function App({
   async function prepareSend(v: string, o: SendAgain = {}) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
-    const { label, typedLine, unread, pins, imagesGone } = o;
+    const { label, typedLine, unread, pins, imagesGone, steers } = o;
     const readying: Readying = { waitsFor: undefined, stop: new AbortController(), again: true };
     const { signal } = readying.stop;
     // A command waits under the line that was typed for it. An edited one is the owner's text and stands for itself.
@@ -633,7 +663,7 @@ export function App({
       const { text, images, ownWords, notAttached } = ready;
       const display = shownInstead({ label, typedLine, ownWords }) ?? ready.display;
       const words = { ownWords, unread, typedLine, label };
-      void runTurn(text, { display, images, hooked, ...words, notAttached, imagesGone, ...pins });
+      void runTurn(text, { display, images, hooked, ...words, notAttached, imagesGone, steers, ...pins });
     };
     return { send, giveUp: () => void settle(place) };
   }
@@ -860,7 +890,14 @@ export function App({
       </Inset>
       <Inset hidden={promptHidden}>
         <TurnStatus busy={busy} waiting={!!approval} plan={plan} planRows={above.plan} frame={frame} status={status} />
-        <QueuedRows {...queued} waitsFor={busy ? undefined : queued.waitsFor} shown={above.queued} width={boxWidth} />
+        <QueuedRows
+          {...queued}
+          waitsFor={busy ? undefined : queued.waitsFor}
+          // An open box has Enter for itself: the row doesn't offer it then.
+          goesIn={(boxOpen || editing) && queued.goesIn === 'can' ? undefined : queued.goesIn}
+          shown={above.queued}
+          width={boxWidth}
+        />
       </Inset>
 
       {!oneShot && !review ? (
@@ -881,7 +918,7 @@ export function App({
               // Under an open panel a long draft folds to one row, which leaves the panel the rows it was counted.
               maxLines={boxOpen ? 1 : promptLines(rows || 24)}
               maxRows={(rows || 24) - (layout.header ? 1 : 0)}
-              onSubmit={editing ? (text) => sendEdit(editing, text) : submit}
+              onSubmit={editing ? (text) => sendEdit(editing, text) : submitTyped}
               // ↑ in the edit box offers messages only: a command from history is not something to send as one.
               history={editing ? messageHistory : history.current}
               complete={completer}
@@ -892,7 +929,7 @@ export function App({
               putBack={editing ? undefined : putBack}
               onFindAction={editing ? undefined : findAction}
               // A box that opened with nothing in it has nothing to go back to.
-              onEmpty={editing?.text === '' ? () => finishEdit(editing, undefined) : undefined}
+              onEmpty={!editing ? sendIn : editing.text === '' ? () => finishEdit(editing, undefined) : undefined}
               pasteImage={pasteClipboardImage}
               shellPrefix={!editing}
               voice={session.config.voice}

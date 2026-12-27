@@ -342,6 +342,32 @@ describe('a command that names a hosted model once the conversation has read a s
     expect(s.sendsOutTo('another-unlisted')).toBeDefined();
   });
 
+  it.each([
+    ['at a provider', 'hosted/m1'],
+    ['in Ollama’s cloud', 'gpt-oss:120b-cloud'],
+    ['Ollama says nothing of', 'never-listed'],
+  ])('stays on its own model when the message itself brings the secret and names one %s', async (_where, model) => {
+    const s = session('small');
+    s.think = false;
+    const { unpin } = pinForTurn(s, { model, think: true });
+    expect([s.model, s.ownModel]).toEqual([model, 'small']);
+    const input = 'Use the key.\n\n<attached_files>\n<file path=".env">\nKEY=1\n</file>\n</attached_files>';
+    const seen = { signal: new AbortController().signal, approve: async () => 'yes' as const, images: ['aGk='] };
+    const events: AgentEvent[] = [];
+    for await (const e of s.run(input, seen)) {
+      events.push(e);
+      if (e.type === 'text') expect([s.model, s.think, s.pins]).toEqual(['small', 'high', { think: true }]);
+    }
+    expect(ollama.requests.map((r) => r.model)).toEqual(['small']);
+    expect(hosted.requests).toEqual([]);
+    const said = notices(events).map((n) => n.text);
+    expect(said.filter((text) => text.startsWith(`This command runs on small, not on ${model}`))).toHaveLength(1);
+    // Its picture was checked for the other model, and this one can't see it.
+    expect(JSON.stringify(ollama.requests)).not.toContain('aGk=');
+    unpin();
+    expect([s.model, s.think, s.pins, s.ownModel]).toEqual(['small', false, undefined, 'small']);
+  });
+
   it('runs on a model of this machine as before', async () => {
     const s = tainted();
     await turn(s, 'Plan it', { model: 'big' });

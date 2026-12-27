@@ -60,6 +60,8 @@ export interface UserTurn {
   command?: string;
   /** The model and thinking the command that wrote it named (StoredMessage.pins). */
   pins?: TurnPins;
+  /** It carries on the work before it, and a resend goes on doing so (StoredMessage.steers). */
+  steers?: true;
 }
 
 /**
@@ -71,7 +73,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
   messages.forEach((m, index) => {
     if (!isOwnerMessage(m)) return;
     const number = compactedTurns + turns.length + 1;
-    const { ownWords, unread, typedLine, label, imagesGone } = m as StoredMessage;
+    const { ownWords, unread, typedLine, label, imagesGone, steers } = m as StoredMessage;
     const pins = readPins((m as StoredMessage).pins);
     const command = commandLine(m as StoredMessage);
     const shown = stripContext(m.content);
@@ -91,6 +93,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
       ...(label ? { label } : {}),
       ...(command ? { command } : {}),
       ...(pins ? { pins } : {}),
+      ...(steers ? { steers } : {}),
     });
   });
   return turns;

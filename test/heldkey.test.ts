@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KeyPresses, LET_GO_MS } from '../src/interaction/heldkey';
+import { KeyPresses, LET_GO_MS, tellsPresses, UNKNOWN_PACE } from '../src/interaction/heldkey';
 
 /** A Mac whose keyboard settings were never changed: half a second, then twelve a second. */
 const MAC = { first: 500, every: 83 };
@@ -35,6 +35,54 @@ describe('KeyPresses', () => {
     expect(presses([...held(0, 2000), 2700]).at(-1)).toBe(true);
     expect(presses([0, 330], { first: 225, every: 30 })).toEqual([true, true]);
     expect(presses([0, 1000], { first: 1020, every: 30 })).toEqual([true, false]);
+  });
+
+  describe('a gap that no key held down makes', () => {
+    /** Which reads of one key, at these times, are of a key that was pressed again. */
+    function pressedAgain(times: number[], pace = MAC) {
+      const keys = new KeyPresses();
+      keys.pace = pace;
+      return times.map((at) => {
+        const isNew = keys.note('y', at);
+        expect(!isNew || keys.isPressed, `a new press at ${at}`).toBe(true);
+        return keys.isPressed;
+      });
+    }
+
+    it('is of a second press, also of one too soon to answer an approval', () => {
+      expect(presses([0, 300, 600, 900])).toEqual([true, false, false, false]);
+      expect(pressedAgain([0, 300, 600, 900])).toEqual([true, true, true, true]);
+      // After repeats, any gap that is longer than theirs.
+      expect(pressedAgain([...held(0, 2000), 2450]).at(-1)).toBe(true);
+    });
+
+    it.each([
+      ['as a Mac comes', MAC],
+      ['at the fastest the settings go', { first: 225, every: 30 }],
+      ['at the slowest', { first: 1800, every: 1800 }],
+      ['with a short delay and a slow repeat', { first: 225, every: 900 }],
+    ])('is never in those of a held one, read up to 90 ms late: %s', (_what, pace) => {
+      const times = held(0, 8000, pace);
+      for (const late of [0, 40, 90])
+        for (const odd of [0, 1]) {
+          const read = times.map((at, i) => (i % 2 === odd ? at + late : at));
+          expect(pressedAgain(read, pace).slice(1), `${late}`).toEqual(times.slice(1).map(() => false));
+        }
+    });
+
+    it('can’t be told where the first repeat may be as late, nor where the pace is not known', () => {
+      expect(pressedAgain([0, 500])).toEqual([true, false]);
+      expect(pressedAgain([0, 100])).toEqual([true, false]);
+      expect(pressedAgain([0, 300, 600], UNKNOWN_PACE)).toEqual([true, false, false]);
+    });
+
+    it.each([
+      [MAC, true],
+      [{ first: 225, every: 30 }, false],
+      [UNKNOWN_PACE, false],
+    ])('is there to be told at the pace %o: %s', (pace, tells) => {
+      expect(tellsPresses(pace)).toBe(tells);
+    });
   });
 
   it('takes a held key for one press also when one of its times is too early, as after a change of the clock', () => {

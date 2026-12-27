@@ -48,8 +48,9 @@ const hasBegun = (pressed: StopTarget, now: StopTarget | undefined): now is Stop
   typeof now.turnId === 'string';
 
 /**
- * Sends a Stop. One that names its turn can only stop that turn, so it is sent again until the engine answers, however
- * long the page is offline. One for a command could stop a later command, so it is sent once. A command whose page has
+ * Sends a Stop. One that names its turn can only stop that turn, or in its first 5 seconds the one that carries its work
+ * on after a message was sent in, so it is sent again until the engine answers, however long the page is offline: after
+ * that it stops nothing the owner started later. One for a command could stop a later command, so it is sent once. A command whose page has
  * gone comes back with the answer, to the message box. When its message has begun to run before the Stop arrived, the
  * engine stopped nothing, and the turn that `now` says began as that command is stopped instead. Rejects with a
  * sentence for the owner when the Stop was refused or lost.

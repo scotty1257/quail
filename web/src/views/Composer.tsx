@@ -58,6 +58,7 @@ import { carriesFiles, takeDroppedFiles } from '../filedrop';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
 import { justAnswered } from '../questionfocus';
+import { rowAction, rowSubjects } from '../rowname';
 import { showCaret } from '../showcaret';
 import {
   changesNothing,
@@ -181,8 +182,15 @@ export function Attachments({
 export const queuedLabel = (stopped: boolean): string =>
   stopped ? 'Not sent: Quail was stopped.' : 'Queued, sends when Quail is done';
 
-/** The label, while Quail works, over the ones it does not send when done: Stop left them, or the engine closed. */
-const FOR_OWNER_LABEL = 'Not sent: press Send once Quail is done.';
+/** The label over the one that goes into the running turn, in the terminal's words (src/ui/queuedrows.tsx). */
+const GOES_IN_LABEL = 'Goes in after this step';
+
+/**
+ * The label, while Quail works, over the ones it does not send when done: Stop left them, or the engine closed. Into a
+ * running turn each can be sent now; while a command holds the conversation there is none.
+ */
+const forOwnerLabel = (turnRuns: boolean): string =>
+  turnRuns ? 'Not sent until you press Send now.' : 'Not sent: press Send once Quail is done.';
 
 /** How long something passing lasts before the page says it, in ms, so that a line about it does not flash. */
 const SAID_AFTER_MS = 200;
@@ -207,26 +215,37 @@ interface QueuedActions {
 
 /**
  * The messages queued while quail works, above the box under a small label, first to go at the top. Pressing one
- * puts it back in the box to edit; its ✕ drops it. Once Stop has left them waiting (`stopped`), each can be sent. Until
- * then those that wait for the owner (`forOwner`, their places) are listed apart, as they don't go when quail is done.
+ * puts it back in the box to edit; its ✕ drops it. While a turn runs (`turnRuns`) each can be sent into it, and the one
+ * that was (`next`, its place) stands first until it goes in. Once Stop has left them waiting (`stopped`), each can be
+ * sent. Until then those that wait for the owner (`forOwner`, their places) are listed apart, as they don't go when
+ * quail is done.
  */
 export function QueuedMessages({
   queue,
   forOwner = [],
+  next,
+  turnRuns = false,
   stopped = false,
   ...actions
 }: {
   queue: string[];
   forOwner?: readonly number[];
+  next?: number;
+  turnRuns?: boolean;
   stopped?: boolean;
 } & QueuedActions): ReactNode {
   if (!queue.length) return null;
-  const rows = queue.map((text, index) => ({ text, index }));
-  const apart = (row: QueuedRow) => !stopped && forOwner.includes(row.index);
+  const subjects = rowSubjects(queue.map((name) => ({ name })));
+  const rows = queue.map((text, index) => ({ text, index, subject: subjects[index] }));
+  const goesIn = (row: QueuedRow) => !stopped && row.index === next;
+  const apart = (row: QueuedRow) => !stopped && !goesIn(row) && forOwner.includes(row.index);
+  const rest = rows.filter((r) => !goesIn(r) && !apart(r));
+  const send = stopped ? 'Send' : turnRuns ? 'Send now' : undefined;
   return (
     <div className="queued">
-      <QueuedList label={queuedLabel(stopped)} rows={rows.filter((r) => !apart(r))} canSend={stopped} {...actions} />
-      <QueuedList label={FOR_OWNER_LABEL} rows={rows.filter(apart)} canSend={false} {...actions} />
+      <QueuedList label={GOES_IN_LABEL} rows={rows.filter(goesIn)} {...actions} />
+      <QueuedList label={queuedLabel(stopped)} rows={rest} send={send} {...actions} />
+      <QueuedList label={forOwnerLabel(turnRuns)} rows={rows.filter(apart)} send={send} {...actions} />
     </div>
   );
 }
@@ -235,16 +254,23 @@ interface QueuedRow {
   text: string;
   /** Its place in the whole queue. */
   index: number;
+  /** What its buttons say it is about: its first words. */
+  subject: string;
 }
 
 function QueuedList({
   label,
   rows,
-  canSend,
+  send,
   onSend,
   onEdit,
   onRemove,
-}: { label: string; rows: QueuedRow[]; canSend: boolean } & QueuedActions): ReactNode {
+}: {
+  label: string;
+  rows: QueuedRow[];
+  /** The words on the button that sends one; none when it can't be sent now. */
+  send?: string;
+} & QueuedActions): ReactNode {
   const labelId = useId();
   if (!rows.length) return null;
   return (
@@ -253,7 +279,7 @@ function QueuedList({
         {label}
       </p>
       <ul className="queued-list" aria-labelledby={labelId}>
-        {rows.map(({ text, index }) => (
+        {rows.map(({ text, index, subject }) => (
           // The queue holds words only, and the same words can wait twice: the place is the key.
           <li key={index} className="queued-item">
             <Tooltip content="Edit it in the box" hasHoverIndication={false}>
@@ -261,12 +287,20 @@ function QueuedList({
                 {text}
               </button>
             </Tooltip>
-            {canSend && <Button variant="ghost" size="sm" label="Send" onClick={() => onSend(index)} />}
+            {send && (
+              <Button
+                variant="ghost"
+                size="sm"
+                label={send}
+                aria-label={rowAction(send, subject)}
+                onClick={() => onSend(index)}
+              />
+            )}
             <IconButton
               className="queued-remove"
               variant="ghost"
               size="sm"
-              label="Remove from the queue"
+              label={rowAction('Remove from the queue', subject)}
               icon={<Icon icon={Xmark} />}
               onClick={() => onRemove(index)}
             />
@@ -511,10 +545,12 @@ export function Composer({
   controller,
   sessionId,
   busy = false,
+  turnRuns = false,
   canStop = busy,
   queue = [],
   queueIds,
   queueForOwner,
+  queueNext,
   onError,
   footer,
   onSend,
@@ -535,6 +571,8 @@ export function Composer({
   /** The conversation it writes to; none on the home page. */
   sessionId?: string;
   busy?: boolean;
+  /** What keeps quail busy is a turn, which a waiting message can be sent into; not a command (/compact). */
+  turnRuns?: boolean;
   /** Whether Stop ends what runs (stopWorks); without it, whatever runs can be stopped. */
   canStop?: boolean;
   queue?: string[];
@@ -542,6 +580,8 @@ export function Composer({
   queueIds?: readonly string[];
   /** The places in `queue` of those only the owner sends (ConversationState.queueForOwner). */
   queueForOwner?: readonly number[];
+  /** The place in `queue` of the one that goes into the running turn (ConversationState.queueNext). */
+  queueNext?: number;
   /** Says why a send failed; the text is already back in the box. */
   onError: (message: string) => void;
   /** The footer row: the status line in a conversation, the Mode and Project pickers on home. */
@@ -930,6 +970,8 @@ export function Composer({
       <QueuedMessages
         queue={queue}
         forOwner={queueForOwner}
+        next={queueNext}
+        turnRuns={turnRuns}
         stopped={queueStopped}
         onSend={(i) => void composer.sendQueued(i)}
         onEdit={(i) => void composer.takeQueued(i)}

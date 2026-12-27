@@ -863,6 +863,11 @@ describe('applyFrame', () => {
     const old = applyFrame(s, at(7, { kind: 'queue.updated', items: ['next'] }), 0);
     expect(old.queueIds).toEqual([]);
     expect(old.queueImages).toEqual([]);
+    // The one the owner sent into the running turn, until it has gone or was taken back.
+    expect(s.queueNext).toBeUndefined();
+    const marked = applyFrame(s, at(7, { kind: 'queue.updated', items: ['old', 'next'], ids, next: 1 }), 0);
+    expect(marked.queueNext).toBe(1);
+    expect(applyFrame(marked, at(8, { kind: 'queue.updated', items: ['old'] }), 0).queueNext).toBeUndefined();
     s = applyFrame(
       s,
       at(7, { kind: 'status.changed', mode: 'code', auto: true, planMode: false, model: 'm', think: false }),

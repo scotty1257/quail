@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { TalkInput } from '../web/src/voice/useTalk';
+import type { Talk, TalkInput } from '../web/src/voice/useTalk';
 import { installFakeWindow } from './fake-dom';
 
 /*
@@ -17,6 +17,14 @@ vi.mock('../web/src/voice/speaker', () => ({
     return 'done';
   },
   stopSpeaking: () => {},
+}));
+
+const mic = vi.hoisted(() => ({ speech: (_: 'start' | 'end') => {} }));
+vi.mock('../web/src/voice/listen', () => ({
+  listen: async (_request: unknown, on: { onSpeech: (e: 'start' | 'end') => void }) => {
+    mic.speech = on.onSpeech;
+    return { finish: async () => 'fix the test', cancel: () => {} };
+  },
 }));
 
 const win = installFakeWindow();
@@ -39,9 +47,11 @@ afterEach(async () => {
 
 type Shown = Pick<TalkInput, 'caughtUp' | 'ended' | 'blocks'>;
 
+let talk: Talk;
+
 function Harness(shown: Shown) {
-  useTalk({
-    request: (async () => ({})) as unknown as TalkInput['request'],
+  talk = useTalk({
+    request: (async () => ({ turnId: 't1' })) as unknown as TalkInput['request'],
     sessionId: 's',
     available: true,
     busy: false,
@@ -61,7 +71,7 @@ async function mount(first: Shown) {
 }
 
 const answered = (turnId: string, text: string) => ({
-  ended: { turnId, outcome: 'done' },
+  ended: { turnId, outcome: 'done' as const },
   blocks: [{ kind: 'assistant', turnId, text }],
 });
 
@@ -77,5 +87,27 @@ describe('reading answers aloud after a replay', () => {
     await show({ caughtUp: true, ...answered('saved-3', 'An old answer.') });
     await show({ caughtUp: true, ...answered('t1', 'A new answer.') });
     expect(spoken).toEqual(['A new answer.']);
+  });
+
+  it('reads nothing of a turn whose work goes on in the turn of a message sent into it, then its answer', async () => {
+    const show = await mount({ caughtUp: true, blocks: [] });
+    const cut = answered('t1', 'I will look at the tests first.');
+    await show({ caughtUp: true, ...cut, ended: { ...cut.ended, goesOn: true } });
+    expect(spoken).toEqual([]);
+    await show({ caughtUp: true, ...answered('t2', 'Done, with tabs.') });
+    expect(spoken).toEqual(['Done, with tabs.']);
+  });
+
+  it('answers what was said in Talk at the end of the turn that carried the work on', async () => {
+    const show = await mount({ caughtUp: true, blocks: [] });
+    await act(async () => talk.toggle());
+    await act(async () => mic.speech('end'));
+    expect(talk.phase).toBe('thinking');
+    const cut = answered('t1', 'I will look at the tests first.');
+    await show({ caughtUp: true, ...cut, ended: { ...cut.ended, goesOn: true } });
+    expect(talk.phase).toBe('thinking');
+    expect(spoken).toEqual([]);
+    await show({ caughtUp: true, ...answered('t2', 'Done, with tabs.') });
+    expect(spoken).toEqual(['Done, with tabs.']);
   });
 });

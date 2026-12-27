@@ -114,6 +114,8 @@ let controllerFields: [String: [Field]] = [
         opt("turn", .sequence),
         // 1.25: the message was not sent and waits in the queue again.
         opt("queued", .bool),
+        // 1.29: it ended for a message that was sent into it, whose turn starts next and carries the work on.
+        opt("goesOn", .bool),
     ],
     "approval.requested": [
         req("kind", .literal("approval.requested")), req("decisionId", .string), req("tool", .string),
@@ -131,7 +133,13 @@ let controllerFields: [String: [Field]] = [
         req("kind", .literal("approval.answered")), req("decisionId", .string), req("answer", Methods.answer),
     ],
     "approval.expired": [req("kind", .literal("approval.expired")), req("decisionId", .string)],
-    "queue.updated": [req("kind", .literal("queue.updated")), req("items", .array(.string))],
+    "queue.updated": [
+        req("kind", .literal("queue.updated")), req("items", .array(.string)),
+        // 1.25: the name of each item, the places of those only a client sends, and how many images each has.
+        opt("ids", .array(.string)), opt("forOwner", .array(.count)), opt("images", .array(.count)),
+        // 1.29: the place of the one that goes into the running turn at its next step.
+        opt("next", .count),
+    ],
     "status.changed": [
         req("kind", .literal("status.changed")), req("mode", .oneOf(modes)), req("auto", .bool),
         req("planMode", .bool), req("model", .string),

@@ -16,7 +16,9 @@ import { Composer } from '../web/src/views/Composer';
 
 const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
 
-const composer = (props: { busy?: boolean; queue?: string[]; queueForOwner?: number[] } = {}) =>
+const composer = (
+  props: { busy?: boolean; turnRuns?: boolean; queue?: string[]; queueForOwner?: number[]; queueNext?: number } = {},
+) =>
   renderToStaticMarkup(
     createElement(Composer, { connection, sessionId: 's', busy: false, queue: [], onError: () => {}, ...props }),
   );
@@ -154,21 +156,40 @@ describe('the composer markup', () => {
       expect(html).toMatch(new RegExp(`<button type="button" class="queued-edit"[^>]*>${text}</button>`));
     }
     expect(
-      html.match(/<button [^>]*class="[^"]*\bqueued-remove\b[^"]*"[^>]*aria-label="Remove from the queue"/g),
-    ).toHaveLength(2);
+      [
+        ...html.matchAll(
+          /<button [^>]*class="[^"]*\bqueued-remove\b[^"]*"[^>]*aria-label="Remove from the queue: ([^"]+)"/g,
+        ),
+      ].map(([, of]) => of),
+    ).toEqual(['first', 'second']);
     expect(html).toContain('Edit it in the box');
     // Above the box, as the queue runs: first to go at the top.
     expect(html.indexOf('first')).toBeLessThan(html.indexOf('second'));
     expect(html.indexOf('queued-list')).toBeLessThan(html.indexOf('<textarea'));
   });
 
+  /** Each list of waiting messages in the page: its label and its messages, with the button that sends each. */
+  const lists = (html: string, { withButtons = false } = {}) =>
+    [
+      ...html.matchAll(
+        /<p id="([^"]+)" class="queued-label">([^<]+)<\/p><ul class="queued-list" aria-labelledby="\1">(.*?)<\/ul>/g,
+      ),
+    ].map(([, , label, rows]) => [
+      label,
+      rows
+        .split('</li>')
+        .slice(0, -1)
+        .map((row) => {
+          const text = /class="queued-edit"[^>]*>([^<]+)</.exec(row)?.[1];
+          // The words on the button, and the name a screen reader has for it, which starts with them.
+          const shown = />(Send[^<]*)</.exec(row)?.[1];
+          const named = /aria-label="(Send[^"]*)"/.exec(row)?.[1];
+          expect(named).toBe(shown && `${shown}: ${text}`);
+          return withButtons ? [text, shown] : text;
+        }),
+    ]);
+
   it('lists those only the owner sends apart while quail works, and with the rest once it has stopped', () => {
-    const lists = (html: string) =>
-      [
-        ...html.matchAll(
-          /<p id="([^"]+)" class="queued-label">([^<]+)<\/p><ul class="queued-list" aria-labelledby="\1">(.*?)<\/ul>/g,
-        ),
-      ].map(([, , label, rows]) => [label, [...rows.matchAll(/class="queued-edit"[^>]*>([^<]+)</g)].map((m) => m[1])]);
     const queue = ['old one', 'new one', 'old two'];
     expect(lists(composer({ busy: true, queue, queueForOwner: [0, 2] }))).toEqual([
       ['Queued, sends when Quail is done', ['new one']],
@@ -177,6 +198,48 @@ describe('the composer markup', () => {
     expect(lists(composer({ busy: true, queue: ['old one'], queueForOwner: [0] }))).toEqual([
       ['Not sent: press Send once Quail is done.', ['old one']],
     ]);
+  });
+
+  it('offers to send each into the running turn, those only the owner sends too', () => {
+    const html = composer({ busy: true, turnRuns: true, queue: ['old one', 'new one'], queueForOwner: [0] });
+    expect(lists(html, { withButtons: true })).toEqual([
+      ['Queued, sends when Quail is done', [['new one', 'Send now']]],
+      ['Not sent until you press Send now.', [['old one', 'Send now']]],
+    ]);
+  });
+
+  it('shows the one that goes in first, and that it does so after this step', () => {
+    const html = composer({ busy: true, turnRuns: true, queue: ['one', 'two', 'three'], queueNext: 1 });
+    expect(lists(html, { withButtons: true })).toEqual([
+      ['Goes in after this step', [['two', undefined]]],
+      [
+        'Queued, sends when Quail is done',
+        [
+          ['one', 'Send now'],
+          ['three', 'Send now'],
+        ],
+      ],
+    ]);
+    // It can still be taken back.
+    expect(html.match(/aria-label="Remove from the queue: /g)).toHaveLength(3);
+  });
+
+  it('names each button by the first words of its message, and tells two alike apart', () => {
+    const long = `Use tabs in every file ${'that you have written so far '.repeat(6)}`;
+    const html = composer({ busy: true, turnRuns: true, queue: [long, 'go on', 'go on'], queueNext: 1 });
+    const names = [...html.matchAll(/aria-label="((?:Send now|Remove from the queue): [^"]+)"/g)].map(([, n]) => n);
+    expect(names).toHaveLength(5);
+    expect(new Set(names).size).toBe(5);
+    expect(names).toContain('Remove from the queue: go on, 1 of 2');
+    expect(names).toContain('Send now: go on, 2 of 2');
+    const cut = names.find((n) => n.startsWith('Send now: Use tabs in every file')) ?? '';
+    expect(cut).toMatch(/…$/);
+    expect(cut.length).toBeLessThan(100);
+  });
+
+  it('offers no such thing while a command holds the conversation, which has no step to go in at', () => {
+    const html = composer({ busy: true, queue: ['one'] });
+    expect(lists(html, { withButtons: true })).toEqual([['Queued, sends when Quail is done', [['one', undefined]]]]);
   });
 
   it('shows no queue when nothing waits', () => {

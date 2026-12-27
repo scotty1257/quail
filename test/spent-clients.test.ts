@@ -11,10 +11,12 @@ import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { closeDb } from '../src/store/db';
 import { App } from '../src/ui/app';
+import { setKeyPace } from '../src/ui/keyinput';
 import { costText } from '../src/util/cost';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { held, type Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
+import { wait } from './fullscreen-app';
 import { tempDir, watchWrites } from './helpers';
 
 /**
@@ -67,6 +69,20 @@ const turnReplies = (until?: Promise<void>): Reply[] => [
 ];
 const WHOLE_TURN = { cost: '$0.15', rest: 'also $0.12: memory, dropped replies' };
 
+/**
+ * A turn of $0.18 that drops a try, once `until` settles, and runs a subagent, and that ends there for the message
+ * that waits; then that message's turn, of $0.02.
+ */
+const steeredReplies = (until: Promise<void>): Reply[] => [
+  { thinking: 'Hm, let me see. ', doneReason: 'length', until, ...cost(0.08) },
+  { tool_calls: [{ function: { name: 'task', arguments: { task: 'Look for it', agent: 'explore' } } }], ...cost(0.01) },
+  { tool_calls: [{ function: { name: 'list_dir', arguments: { path: '.' } } }], ...cost(0.02) },
+  { content: 'Found it.', ...cost(0.03) },
+  { content: JSON.stringify({ conclusion: 'Found it.', evidence: [], files: [] }), ...cost(0.04) },
+  { content: 'Tabs it is.', ...cost(0.02) },
+];
+const CUT_TURN = { cost: '$0.18', rest: 'also $0.17: subagents, dropped replies' };
+
 type EventFrame = Extract<Frame, { kind: 'event' }>;
 
 describe('on a page', () => {
@@ -87,16 +103,24 @@ describe('on a page', () => {
     }
     const spent = () => events().flatMap(({ event }) => (event?.type === 'spent' ? [event.on] : []));
     const ended = () => events().some((f) => f.controller?.kind === 'turn.ended');
-    /** What the page says the turn cost, and what it says the rest went to. */
+    /** What the page says each turn cost, and what it says the rest went to. */
     function shown() {
       const drawn = events().reduce(
         (state, f) => applyFrame(state, JSON.parse(JSON.stringify(f)), 1),
         emptyConversation({ mode: 'chat' } as never),
       );
-      const [turn] = Object.values(drawn.stats.turns);
-      return { cost: costText(summarizeTurn(turn)), rest: formatRequestRows(turn).at(-1) };
+      return Object.values(drawn.stats.turns).map((turn) => ({
+        cost: costText(summarizeTurn(turn)),
+        rest: formatRequestRows(turn).find((row) => row.startsWith('also ')),
+      }));
     }
-    return { result, spent, ended, shown };
+    /** What was spent beside the replies, and the ends of the turns, in the order they came. */
+    const spentAndEnds = () =>
+      events().flatMap(({ event, controller: c }) => {
+        if (event?.type === 'spent') return [event.on];
+        return c?.kind === 'turn.ended' ? [c.goesOn ? 'ended for the message' : 'ended'] : [];
+      });
+    return { result, spent, ended, shown, spentAndEnds };
   }
 
   it('is the same for one that joins in the middle of the turn, or after it', async () => {
@@ -119,13 +143,35 @@ describe('on a page', () => {
     await late.result('session.attach', { sessionId, afterSeq: 0 });
     for (const each of [first, joined, late]) {
       expect(each.spent()).toEqual(['memory', 'dropped']);
-      expect(each.shown()).toEqual(WHOLE_TURN);
+      expect(each.shown()).toEqual([WHOLE_TURN]);
+    }
+  });
+
+  it('is on the turn that spent it, when that ends for a message that was sent into it', async () => {
+    const root = realpathSync(tempDir('spent-root'));
+    hub = new SessionHub({ config: testConfig(), roots: [root] });
+    const p = page();
+    const { sessionId } = await p.result('session.open', { cwd: root, mode: 'code' });
+    const dropped = held();
+    router.script = steeredReplies(dropped.until);
+    await p.result('turn.submit', { sessionId, text: 'go' });
+    await p.result('turn.submit', { sessionId, text: 'use tabs', queue: true });
+    expect(await p.result('queue.send', { sessionId, index: 0, text: 'use tabs' })).toMatchObject({ next: true });
+    dropped.release();
+    await vi.waitFor(() => expect(p.spentAndEnds().at(-1)).toBe('ended'), 8000);
+
+    const late = page();
+    await late.result('session.attach', { sessionId, afterSeq: 0 });
+    for (const each of [p, late]) {
+      expect(each.spentAndEnds()).toEqual(['dropped', 'subagents', 'ended for the message', 'ended']);
+      expect(each.shown()).toEqual([CUT_TURN, { cost: '$0.02', rest: undefined }]);
     }
   });
 });
 
 describe('in the terminal app', () => {
-  it('is in the line under the answer, and Ctrl+O names what it was', async () => {
+  /** The app in `mode`, what its last frame shows, and a wait for some text there. */
+  function terminal(mode: 'chat' | 'code') {
     const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
     Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
     const stdout = Object.assign(new PassThrough(), { columns: 140, rows: 50 }) as unknown as NodeJS.WriteStream;
@@ -137,7 +183,7 @@ describe('in the terminal app', () => {
     const shows = (text: string) => vi.waitFor(() => expect(plain()).toContain(text), 10_000);
     const session = createSession({
       config: testConfig(),
-      mode: 'chat',
+      mode,
       cwd: tempDir('spent-app'),
       model: 'openrouter/m',
     });
@@ -148,17 +194,52 @@ describe('in the terminal app', () => {
       exitOnCtrlC: false,
       patchConsole: false,
     });
+    const send = async (text: string) => {
+      stdin.push(text);
+      await shows(`› ${text}`);
+      stdin.push('\r');
+    };
+    return { stdin, plain, shows, send, stop: () => app.unmount() };
+  }
+
+  it('is in the line under the answer, and Ctrl+O names what it was', async () => {
+    const { stdin, plain, shows, send, stop } = terminal('chat');
     try {
       router.script = turnReplies();
-      stdin.push('hi');
-      await shows('› hi');
-      stdin.push('\r');
+      await send('hi');
       await shows(` · ${WHOLE_TURN.cost}`);
       expect(plain()).not.toContain(WHOLE_TURN.rest);
       stdin.push('\x0f'); // Ctrl+O
       await shows(WHOLE_TURN.rest);
     } finally {
-      app.unmount();
+      stop();
     }
   });
+
+  it('is under the turn that spent it, when that ends for a message that was sent into it', async () => {
+    setKeyPace({ first: 300, every: 50 });
+    const { stdin, plain, shows, send, stop } = terminal('code');
+    const dropped = held();
+    try {
+      router.script = steeredReplies(dropped.until);
+      await send('go');
+      await vi.waitFor(() => expect(router.requests).toHaveLength(1), 5000);
+      await send('use tabs');
+      await shows('queued: use tabs');
+      await wait(700); // so that this Enter can't be the one that queued it, held down
+      stdin.push('\r');
+      await shows('goes in after this step');
+      dropped.release();
+      await shows(' · $0.02');
+      stdin.push('\x0f'); // Ctrl+O
+      await shows(CUT_TURN.rest);
+      // Each turn's line, then its requests one by one and what else it paid for.
+      const costs = [...plain().matchAll(/ · (\$[\d.]+)$|(also \$.*)$/gm)].map((m) => m[1] ?? m[2]);
+      expect(costs).toEqual([CUT_TURN.cost, '$0.01', CUT_TURN.rest, '$0.02', '$0.02']);
+    } finally {
+      dropped.release();
+      stop();
+      setKeyPace(undefined);
+    }
+  }, 30_000);
 });

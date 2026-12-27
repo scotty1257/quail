@@ -7,6 +7,7 @@ import type { View } from './conversation';
 import type { ToolOutcome } from './failures';
 import { RefusedStreak } from './refused';
 import { RepeatedCalls } from './repeats';
+import type { Owed } from './steer';
 import { StuckWatch } from './stuck';
 
 /**
@@ -71,6 +72,10 @@ export class TurnState {
   stopBlocks = 0;
   /** A file-changing tool succeeded this turn. Unlike Session.turn.edited, verify doesn't clear it. */
   edited = false;
+  /** `verify` ran on the edits and hasn't passed: it failed, or was stopped. */
+  unverified = false;
+  /** The checks that a turn before this one left (owedIn), until this one has made them. */
+  owed?: Owed;
   /** The finish gate (checks.finishGate) already sent the model back this turn; it fires once. */
   finishChecked = false;
   /**

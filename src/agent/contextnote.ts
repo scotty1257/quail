@@ -17,3 +17,15 @@ export const PIPED_NOTE = [
 export function withPipedNote(extra: string | undefined): string {
   return [extra, `<context>\n${PIPED_NOTE}\n</context>`].filter(Boolean).join('\n\n');
 }
+
+/**
+ * The harness blocks that go in front of a message (`extra`) with `text` added: inside the first <context> block when
+ * they start with one, else in a <context> block of its own in front. stripContext takes either out of what is shown.
+ */
+export function inContext(extra: string | undefined, text: string): string {
+  if (extra && /^<context>\n/.test(extra) && extra.includes('\n</context>')) {
+    return extra.replace('\n</context>', () => `\n${text}\n</context>`);
+  }
+  const block = `<context>\n${text}\n</context>`;
+  return extra ? `${block}\n\n${extra}` : block;
+}

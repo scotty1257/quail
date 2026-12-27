@@ -167,7 +167,9 @@ async function readyToSend(host: CommandHost, plan: Revision): Promise<ReadyMess
   const label = plan.action === 'retry' ? plan.turn.label : undefined;
   const pins = plan.action === 'retry' ? retryPins(plan.turn, host.session().cwd) : undefined;
   const gone = plan.turn.imagesGone ? { imagesGone: plan.turn.imagesGone } : undefined;
-  const opts = { ...images, ...own, ...gone, ...typedLine, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
+  const steers = plan.turn.steers ? { steers: plan.turn.steers } : undefined;
+  const kept = { ...images, ...own, ...gone, ...typedLine, ...steers };
+  const opts = { ...kept, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
   if (host.prepare) return host.prepare(plan.text, Object.keys(opts).length ? opts : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }

@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { queueLabel, savedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import { closeDb, getDb, loadSessionById } from '../src/store/db';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held as heldReply } from './fake-ollama';
 
 /*
  * Quail's engine killed (kill -9) while it sends a message that waited (#543): after each step of the turn the message
@@ -75,7 +75,7 @@ class Engine {
     return reply.result as Record<string, unknown>;
   }
 
-  async open(resume?: string): Promise<this> {
+  async open(resume?: string, mode = 'chat'): Promise<this> {
     this.send({
       kind: 'hello',
       protocol: { major: 1, minor: 0 },
@@ -83,7 +83,7 @@ class Engine {
       requires: [],
     });
     await this.until('ready', () => this.frames.find((f) => f.kind === 'ready'));
-    const opened = await this.ask('session.open', { cwd: folder, mode: 'chat', ...(resume ? { resume } : {}) });
+    const opened = await this.ask('session.open', { cwd: folder, mode, ...(resume ? { resume } : {}) });
     this.sessionId = String(opened.sessionId);
     return this;
   }
@@ -300,6 +300,38 @@ describe('an engine killed while it sends a message that waited', () => {
     const { places } = await placesOf(id, 'and the hotel');
     expect(places).toEqual({ waits: 0, said: 1 });
   }, 60_000);
+
+  it.each([
+    ['before the step it goes in at', false],
+    ['while a hook reads it, once the turn has ended for it', true],
+  ])(
+    'with a message sent into the running turn, %s: it waits again, and goes once',
+    async (_when, isTaken) => {
+      // Lets the first message through and holds the other.
+      hook(`grep -q hotel || exit 0; ${held('hooked')}`);
+      const engine = await newEngine().open(undefined, 'code');
+      const answer = heldReply();
+      const step = { tool_calls: [{ function: { name: 'list_files', arguments: {} } }], until: answer.until };
+      fake.responder = (req) => (req.tools?.length && fake.requests.length === 1 ? step : undefined);
+      const { turnId } = await engine.ask('turn.submit', { text: 'first' });
+      await vi.waitFor(() => expect(fake.requests).toHaveLength(1), WAIT);
+      for (const text of ['and the train', 'and the hotel']) await engine.ask('turn.submit', { text, queue: true });
+      expect(await engine.press('and the hotel')).toBeNull();
+      if (isTaken) {
+        answer.release();
+        await engine.ended(turnId);
+        await runs('hooked');
+      }
+      await engine.kill();
+      answer.release();
+      fake.responder = undefined;
+
+      const { again, places } = await placesOf(engine.sessionId, 'and the hotel');
+      expect(places).toEqual({ waits: 1, said: 0 });
+      await goesOnce(again, 'and the hotel');
+    },
+    60_000,
+  );
 
   it('before a command it wrote is in the conversation: that waits as it was written, and its shell part runs once', async () => {
     const id = await waitingIn('/slow one');

@@ -51,7 +51,8 @@ export const LATE = {
   'session.revise': press('change the conversation', 'Do it again'),
   // The page shows it above the box as not sent yet, until it goes (Connection.unsure).
   'turn.submit': 'own',
-  // It names its turn and stops no other. One that names none is for a command: see pressOf.
+  // It names its turn, and stops no other but the one that carries that work on, in its first 5 seconds. One that names
+  // none is for a command: see pressOf.
   'turn.interrupt': 'own',
   // Auto on, an hour late, would let commands run that nobody is there to ask about.
   'session.setAuto': press('change auto mode', 'Change it again'),

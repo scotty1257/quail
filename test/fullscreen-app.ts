@@ -25,7 +25,15 @@ export async function until(done: () => boolean, what: string, ms = 10_000) {
 /** The app on a terminal of this size, with what it wrote and the rows of its last frame. */
 export async function fullscreenApp(
   fake: FakeOllama,
-  o: { columns: number; rows: number; mode?: 'chat' | 'code'; followups?: FollowupQueue },
+  o: {
+    columns: number;
+    rows: number;
+    mode?: 'chat' | 'code';
+    followups?: FollowupQueue;
+    /** Settings of the display; without them quail neither rings nor notifies. */
+    ui?: Partial<Config['ui']>;
+    hooks?: Config['hooks'];
+  },
 ) {
   const { columns, rows, mode = 'chat', followups } = o;
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
@@ -49,7 +57,8 @@ export async function fullscreenApp(
     memory: { ...DEFAULTS.memory, capture: 'off' },
     checkpoints: false,
     models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
-    ui: { ...DEFAULTS.ui, notify: false },
+    ui: { ...DEFAULTS.ui, notify: false, ...o.ui },
+    hooks: o.hooks ?? [],
   };
   const cwd = tempDir('small-terminal-cwd');
   const session = createSession({ config, mode, cwd, model: 'small' });

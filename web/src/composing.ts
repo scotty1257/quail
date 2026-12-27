@@ -418,8 +418,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let restored = false;
   let restoredAs: Unsent | undefined;
   let connected = false;
-  /** A queued message's Send is unanswered: pressed again, it would name a message already on its way. */
-  let sendingQueued = false;
+  /** The last Send of a queued message that is unanswered, with its id or place: pressed again, it is on its way. */
+  let sendingQueued: { message: string | number } | undefined;
   /**
    * The pictures on their way into the box; each resolves with whether all of them were attached. They are the
    * conversation's, not this composer's: one that takes over from another waits for what was picked there.
@@ -966,8 +966,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async sendQueued(index) {
       const { sessionId } = ctx;
       const params = sessionId ? queuedRecall(sessionId, ctx.queue, index, ctx.queueIds) : undefined;
-      if (!params || sendingQueued) return;
-      sendingQueued = true;
+      const press = { message: params?.id ?? index };
+      // Pressed twice, a message goes once. Another one goes too: of several, the engine takes the last.
+      if (!params || press.message === sendingQueued?.message) return;
+      sendingQueued = press;
       const taken = deps.onSending?.();
       // The pressed row leaves the page, so the keyboard goes on in the box.
       view?.focus();
@@ -977,7 +979,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       } catch (e) {
         complain(e, QUEUED_UNSENT);
       } finally {
-        sendingQueued = false;
+        if (sendingQueued === press) sendingQueued = undefined;
       }
     },
 

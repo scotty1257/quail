@@ -892,6 +892,29 @@ describe('a queued message that a stopped turn left waiting', () => {
     expect(ids).toEqual(['b2', 'a1']);
   });
 
+  it('goes in place of one that was pressed before it, also before that is answered', async () => {
+    const sent: unknown[] = [];
+    const answers: ((reply: unknown) => void)[] = [];
+    const a = composer('a', {
+      request: (_method, params) => {
+        sent.push((params as { text: string }).text);
+        return new Promise((resolve) => answers.push(resolve));
+      },
+    });
+    const presses = [0, 1, 1, 0].map((index) => a.c.sendQueued(index));
+    // The third repeats the one before it. The last doesn't: it changes the choice back.
+    expect(sent).toEqual(['first', 'second', 'first']);
+    // The answer to an earlier one says nothing of the last, which is still on its way.
+    answers[0]({});
+    await presses[0];
+    await a.c.sendQueued(0);
+    expect(sent).toHaveLength(3);
+    for (const answer of answers) answer({});
+    await Promise.all(presses);
+    void a.c.sendQueued(0);
+    expect(sent).toHaveLength(4);
+  });
+
   it('goes once when Send is pressed twice, and can be pressed again after an answer', async () => {
     let answer: (reply: unknown) => void = () => {};
     const request = vi.fn(() => new Promise((resolve) => (answer = resolve)));
@@ -1329,5 +1352,16 @@ describe('the message box on the page', () => {
     expect(sends()).toHaveLength(1);
     await act(async () => void sends()[0].dispatchEvent(new FakeEvent('click', {})));
     expect(p.methods).toContain('queue.send');
+  });
+
+  it('sends a queued message into the running turn, and shows that it goes in until it has', async () => {
+    const p = await mount({ busy: true, turnRuns: true, queue: ['use tabs', 'then the tests'] });
+    const sends = () => p.node.querySelectorAll('button').filter((b) => b.textContent === 'Send now');
+    expect(sends()).toHaveLength(2);
+    await act(async () => void sends()[1].dispatchEvent(new FakeEvent('click', {})));
+    expect(p.methods).toContain('queue.send');
+    await p.show({ queueNext: 1 });
+    expect(sends()).toHaveLength(1);
+    expect(p.node.querySelector('.queued-label')?.textContent).toBe('Goes in after this step');
   });
 });

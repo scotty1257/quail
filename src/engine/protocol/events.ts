@@ -662,6 +662,11 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * let it through. A client takes it out of the conversation, as it shows in the queue.
      */
     queued: z.literal(true).optional(),
+    /**
+     * 1.29: the turn ended between two steps for a message that was sent into it (queue.send). The turn of that message
+     * starts next and carries the work on, so a client says of neither that quail has finished until that one ends.
+     */
+    goesOn: z.literal(true).optional(),
   }),
   z.strictObject({
     kind: z.literal('approval.requested'),
@@ -708,7 +713,8 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   /**
    * The messages that wait, oldest first. `ids` (1.25) names each of `items`, in their order, for `queue.send` and
    * `queue.recall`. `forOwner` (1.25) is the places in `items` of those that go only when a client sends one, whatever
-   * turn ends. `images` (1.25) is how many images each of `items` has. Each is left out when it would say nothing.
+   * turn ends. `images` (1.25) is how many images each of `items` has. `next` (1.29) is the place of the one that goes
+   * into the running turn at its next step (queue.send). Each is left out when it would say nothing.
    */
   z.strictObject({
     kind: z.literal('queue.updated'),
@@ -716,6 +722,7 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     ids: z.array(z.string()).optional(),
     forOwner: z.array(z.number().int().nonnegative()).optional(),
     images: z.array(z.number().int().nonnegative()).optional(),
+    next: z.number().int().nonnegative().optional(),
   }),
   /**
    * The last three (1.3) are how full the context is, for a client's meter. `contextUsed` is the tokens the

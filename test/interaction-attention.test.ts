@@ -97,4 +97,45 @@ describe('attention counts', () => {
     expect(tracker.counts()).toEqual({ waiting: 1, running: 0 });
     expect(counts.at(-1)).toEqual({ waiting: 1, running: 0 });
   });
+
+  it('tells of work that went on in the turn of another message once, at its end, by the time of both turns', () => {
+    const sent: string[] = [];
+    let now = 0;
+    const tracker = new Attention({
+      hidden: () => true,
+      now: () => now,
+      notify: (n) => sent.push(n.title),
+      onCounts: () => {},
+      notifyAfterMs: 1000,
+    });
+    const at = (time: number, controller: object) => {
+      now = time;
+      tracker.onFrame({ sessionId: 'a', controller }, '/p/a');
+    };
+    at(0, started);
+    at(5000, { ...ended, goesOn: true });
+    expect(sent).toEqual([]);
+    expect(tracker.counts().running).toBe(1);
+    at(5000, { ...started, turnId: 'u' });
+    at(5100, { ...ended, turnId: 'u', turn: 2 });
+    expect(sent).toEqual(['Quail has finished']);
+    expect(tracker.counts().running).toBe(0);
+    // The next turn is as long as it is by itself.
+    at(5200, started);
+    at(5300, ended);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('says that the work stopped, not that a reply is ready, when that message was refused', () => {
+    const { tracker, sent } = setup();
+    const on = (controller: object) => tracker.onFrame({ sessionId: 'a', controller }, '/p/site');
+    on(started);
+    on({ ...ended, turn: 1, goesOn: true });
+    on({ ...started, turnId: 'u' });
+    // It has no number: nothing was stored for it.
+    on({ ...ended, turnId: 'u', turn: undefined });
+    const body = 'Your message in site was not sent, so the work before it does not go on.';
+    expect(sent).toEqual([{ body, sessionId: 'a' }]);
+    expect(notificationFor({ kind: 'refused' }, '/p/site').title).toBe('Quail has stopped');
+  });
 });

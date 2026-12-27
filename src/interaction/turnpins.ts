@@ -21,6 +21,9 @@ export function readPins(value: unknown): TurnPins | undefined {
   return Object.keys(pins).length ? pins : undefined;
 }
 
+/** What a turn's message is called in keptOn: one that goes on with a command's work runs on that command's model. */
+export const turnOf = (steers: boolean | undefined): string => (steers ? 'This message' : 'This command');
+
 /** Why `who` runs on the conversation's model `own` and not on the one `named` for it (Session.sendsOutTo). */
 export const keptOn = (who: string, own: string, named: string, out: { taint: string; place: string }): string =>
   `${who} runs on ${own}, not on ${named}: this conversation ${out.taint}, and ${named} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
@@ -29,10 +32,14 @@ export const keptOn = (who: string, own: string, named: string, out: { taint: st
  * `pins` as the conversation may follow them now: without their model once it has read a secret and may not leave for
  * that model's provider (Session.sendsOutTo), and then with why.
  */
-function allowed(s: Pick<Session, 'model' | 'sendsOutTo'>, pins: TurnPins): { pins: TurnPins; kept?: string } {
+function allowed(
+  s: Pick<Session, 'model' | 'sendsOutTo'>,
+  pins: TurnPins,
+  who = turnOf(false),
+): { pins: TurnPins; kept?: string } {
   const { model, think } = pins;
   const out = model ? s.sendsOutTo(model) : undefined;
-  return model && out ? { pins: { think }, kept: keptOn('This command', s.model, model, out) } : { pins };
+  return model && out ? { pins: { think }, kept: keptOn(who, s.model, model, out) } : { pins };
 }
 
 /** What a message for a turn on `pins` is readied against (readyMessage): its pictures go to the model it runs on. */
@@ -55,18 +62,20 @@ export function readyOn(s: ReadySession & Pick<Session, 'sendsOutTo'>, pins: Tur
 /**
  * Give the session what a command's file names for one turn. `unpin` puts the conversation's own back when that turn is
  * over. A conversation that may not go to the model stays on its own, and `kept` tells the owner why; that is decided
- * here, when the turn starts, because the command may have waited in the queue while a secret was read.
+ * here, when the turn starts, because the command may have waited in the queue while a secret was read. The session
+ * decides it again with the turn's message at hand, and may take the model back then (Session.leavesPinned).
  *
  * A model without a level gets the one it starts at, as after /model: the conversation's was chosen for another. The
  * session knows the turn is a command's meanwhile: its saves go on naming the conversation's model (Session.ownModel),
  * and the message is stored with the pins, so that quail knows where the conversation has been sent.
  */
 export function pinForTurn(
-  s: Pick<Session, 'model' | 'think' | 'config' | 'mode' | 'pins' | 'awayFrom' | 'sendsOutTo'>,
+  s: Pick<Session, 'model' | 'think' | 'config' | 'mode' | 'pins' | 'awayFrom' | 'unpin' | 'sendsOutTo'>,
   named: TurnPins,
+  who?: string,
 ): { unpin: () => void; kept?: string } {
   const { model, think } = s;
-  const { pins, kept } = allowed(s, named);
+  const { pins, kept } = allowed(s, named, who);
   s.pins = readPins(pins);
   if (pins.model) {
     s.awayFrom = model;
@@ -76,7 +85,8 @@ export function pinForTurn(
   if (pins.think !== undefined) s.think = thinkAsAsked(s.config, on, s.mode, pins.think);
   else if (pins.model) s.think = thinkOf(startingLevel(s.config, on, s.mode));
   const pinned = s.think;
-  const unpin = () => {
+  s.unpin = () => {
+    s.unpin = undefined;
     s.pins = undefined;
     // A level the owner picked meanwhile stays, unless it was for the command's model.
     if (pins.model || s.think === pinned) s.think = think;
@@ -84,5 +94,5 @@ export function pinForTurn(
     s.model = model;
     s.awayFrom = undefined;
   };
-  return { unpin, kept };
+  return { unpin: () => s.unpin?.(), kept };
 }

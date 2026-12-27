@@ -91,6 +91,8 @@ export interface ConversationState {
   queueIds: readonly string[];
   /** The places in `queue` of those that wait for the owner to send one, whatever turn ends. */
   queueForOwner: readonly number[];
+  /** The place in `queue` of the message sent into the running turn, which goes in after its next step. */
+  queueNext?: number;
   /** How many images each message in `queue` has, in its order; none when no message has any. */
   queueImages: readonly number[];
   /** The newest tool result in full, which /output shows. */
@@ -120,8 +122,11 @@ export interface ConversationState {
   prepared?: string;
   /** The engine generation that numbers the turns, from the last open or attach reply. */
   generation?: string;
-  /** How the last turn ended, from its turn.ended; cleared when the next turn starts. */
-  ended?: { turnId: string; outcome: 'done' | 'interrupted' | 'error' };
+  /**
+   * How the last turn ended, from its turn.ended; cleared when the next turn starts. `goesOn` when it ended for a
+   * message sent into it, whose turn carries the work on: quail has not finished.
+   */
+  ended?: { turnId: string; outcome: 'done' | 'interrupted' | 'error'; goesOn?: true };
   /**
    * Where the conversation stands (web/src/phase.ts): idle, working, waiting for the first token or on the owner, with
    * the busy line, the hatch and the times of the turn this page watched run. Derived from the rest after every
@@ -396,7 +401,7 @@ function applyController(s: ConversationState, c: Controller): ConversationState
         ...s,
         status: { ...s.status, busy: false },
         pending: [],
-        ended: { turnId: c.turnId, outcome: c.outcome },
+        ended: { turnId: c.turnId, outcome: c.outcome, ...(c.goesOn ? { goesOn: true } : {}) },
         // Only a turn that made a request has a line to lead with its model.
         turnModels:
           s.status.model && s.stats.turns[c.turnId]?.requests.length
@@ -421,6 +426,7 @@ function applyController(s: ConversationState, c: Controller): ConversationState
         queue: c.items,
         queueIds: c.ids ?? [],
         queueForOwner: c.forOwner ?? [],
+        queueNext: c.next,
         queueImages: c.images ?? [],
       };
     case 'status.changed': {

@@ -12,6 +12,7 @@ import {
   blockedByHook,
   type Session,
 } from '../agent/session';
+import type { Steering } from '../agent/steer';
 import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone } from '../attachments';
 import { type Config, isMode, type Mode, routeModel } from '../config';
@@ -38,7 +39,7 @@ import {
   type Tone,
 } from '../interaction/slash';
 import { INTERRUPTED } from '../interaction/strip';
-import { pinForTurn, readyOn } from '../interaction/turnpins';
+import { pinForTurn, readyOn, turnOf } from '../interaction/turnpins';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, promptCommandNamed } from '../mcp/prompts';
@@ -171,6 +172,12 @@ type Served = { ok: true; result: MethodResult<Method>; after?: () => void } | {
 
 type CallStart = Extract<AgentEvent, { type: 'tool_start' }>;
 
+/**
+ * How long a Stop may name the turn that ended for the running one's message: enough for one pressed as the one became
+ * the other. A page that was offline sends its Stop again much later, when the owner may have asked for other work.
+ */
+const STOP_CARRIES_MS = 5000;
+
 /** One turn in flight: its id, the signal that interrupts it, and the promise that settles when it has ended. */
 interface RunningTurn {
   turnId: string;
@@ -178,6 +185,10 @@ interface RunningTurn {
   images?: string[];
   controller: AbortController;
   done: Promise<void>;
+  /** The message it ends for, taken out of the queue at a step (SessionHost.steering): it starts the next turn. */
+  endsFor?: Input;
+  /** The turn before it, when that ended for this one's message: a Stop may name that one `until` then (interrupt). */
+  carriesOn?: { turnId: string; until: number };
   /** The call that is running now, so a replay can show it as running. */
   call?: CallStart;
 }
@@ -215,6 +226,11 @@ interface Live {
    * with the conversation, so what a stopped turn left waiting is offered again when it is next opened.
    */
   queue: Input[];
+  /**
+   * The queued message (Input.id) that a client sent into the running turn, and who did: it goes at the turn's next
+   * step, or first of all when the turn ends before that. Not saved: it still waits until then.
+   */
+  next?: { id: string; sender: Sender };
   /**
    * The saved conversation that keeps the queue (Session.savedUid; after /clear the cleared one, until the new one is
    * saved), and the messages in it (Input.id) when this engine last read or wrote it: what tells one that another
@@ -713,9 +729,11 @@ export class SessionHost {
     });
   }
 
-  private newTurn(live: Live): RunningTurn {
+  private newTurn(live: Live, carriesOn?: string): RunningTurn {
     live.turns += 1;
-    const turn: RunningTurn = { turnId: `t${live.turns}`, controller: new AbortController(), done: Promise.resolve() };
+    const turnId = `t${live.turns}`;
+    const turn: RunningTurn = { turnId, controller: new AbortController(), done: Promise.resolve() };
+    if (carriesOn) turn.carriesOn = { turnId: carriesOn, until: Date.now() + STOP_CARRIES_MS };
     live.turn = turn;
     return turn;
   }
@@ -725,15 +743,20 @@ export class SessionHost {
    * `stopped` on its way ends as it starts, as a turn does that is stopped before the model answers. Returns the turn's
    * id, or undefined when the message waits, or when the conversation closed while a command got it ready: a turn there
    * would change files with nobody to see it. Only a stopped one still goes, as its conversation was cut for it.
+   * `carriesOn` is the turn that ended for this message (RunningTurn).
    */
-  private startTurn(live: Live, input: Input, stopped?: AbortSignal): string | undefined {
+  private startTurn(
+    live: Live,
+    input: Input,
+    { stopped, carriesOn }: { stopped?: AbortSignal; carriesOn?: string } = {},
+  ): string | undefined {
     if (live.closing && !stopped?.aborted) return;
     if (held(live)) {
       live.queue.push(joining(input));
       this.queueChanged(live);
       return;
     }
-    const turn = this.newTurn(live);
+    const turn = this.newTurn(live, carriesOn);
     if (stopped?.aborted) turn.controller.abort();
     turn.done = this.runTurn(live, turn, input);
     return turn.turnId;
@@ -768,6 +791,7 @@ export class SessionHost {
    * word too, so each attaches no more than this client may.
    */
   private async sendQueued(live: Live, at: QueuedName, sender: Sender): Promise<Served> {
+    if (live.turn && !live.closing) return this.sendIn(live, live.turn, at, sender);
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
     // It still waits: the close has saved it, or is about to.
     if (live.closing) return failure('unavailable', CLOSING);
@@ -781,11 +805,7 @@ export class SessionHost {
     }
     const named = live.queue[index];
     if (named.writing) return busy(`${nameInOneLine(at.text)} is still being prepared. Send it again in a moment.`);
-    // Sending one says nothing about the ones held back at another time, so those still wait.
-    const goes = (queued: Input) => ({ ...sentBy(queued, sender), heldWith: undefined });
-    const followersGo = () => {
-      live.queue = live.queue.map((queued) => (queued.heldWith === named.heldWith ? goes(queued) : queued));
-    };
+    const followersGo = () => letFollowersGo(live, named, sender);
     if (isUnwritten(named)) return this.writeWaiting(live, index, followersGo);
     const input = this.takeToSend(live, index);
     if (!input) return ok<'queue.send'>({ turnId: null }, () => this.takenElsewhere(live));
@@ -793,8 +813,62 @@ export class SessionHost {
     const turn = this.newTurn(live);
     return ok<'queue.send'>({ turnId: turn.turnId }, () => {
       this.queueChanged(live);
-      turn.done = this.runTurn(live, turn, goes(input));
+      turn.done = this.runTurn(live, turn, goesBy(input, sender));
     });
+  }
+
+  /**
+   * Sends the queued message the client names into the running turn, which ends for it at its next step (steering). Until
+   * then it waits as before, and can be taken back. Pressed again it is the same press, and of several the last one goes.
+   */
+  private sendIn(live: Live, { controller }: RunningTurn, at: QueuedName, sender: Sender): Served {
+    if (controller.signal.aborted) return busy('Quail is stopping. Send the message once it has stopped.');
+    const isListed = queuedIndex(live.queue, at) !== undefined;
+    // Another engine on the same conversation may have sent it already.
+    this.refreshQueue(live);
+    const index = queuedIndex(live.queue, at);
+    const named = index === undefined ? undefined : live.queue[index];
+    if (!named?.id) {
+      return ok<'queue.send'>({ turnId: null }, isListed ? () => this.takenElsewhere(live) : undefined);
+    }
+    if (isUnwritten(named) && !named.writing) {
+      const { cmd } = parseSlash(named.line);
+      return busy(`${cmd} has to be prepared first, so it can't go in now. Send it once quail is done.`);
+    }
+    live.next = { id: named.id, sender };
+    return ok<'queue.send'>({ turnId: null, next: true }, () => this.queueChanged(live));
+  }
+
+  /** What a running turn asks at each step about the message that was sent into it (Live.next). */
+  private steering(live: Live, turn: RunningTurn): Steering {
+    const isReady = () => {
+      const index = nextIndex(live);
+      return index !== undefined && !isUnwritten(live.queue[index]);
+    };
+    return {
+      waits: isReady,
+      take: () => {
+        if (!isReady()) return false;
+        // Another engine on the same conversation may have sent or dropped it meanwhile.
+        this.refreshQueue(live);
+        turn.endsFor = this.takeNext(live);
+        this.queueChanged(live);
+        return turn.endsFor !== undefined;
+      },
+    };
+  }
+
+  /** Takes the message that was sent into the turn out of the queue, as its sender sends it. */
+  private takeNext(live: Live): Input | undefined {
+    const { next } = live;
+    const index = nextIndex(live);
+    live.next = undefined;
+    if (!next || index === undefined) return undefined;
+    const named = live.queue[index];
+    const input = this.takeToSend(live, index);
+    if (!input) return undefined;
+    if (named.heldWith) letFollowersGo(live, named, next.sender);
+    return goesBy(input, next.sender);
   }
 
   /** The message the owner pressed is in no list any more, and no turn shows where it went (take). */
@@ -1039,7 +1113,7 @@ export class SessionHost {
    * goes back to where it is noted as being sent (claimToSend), under its own name, so that it is in one place whenever
    * quail is killed. When that place is gone, another engine that lists it still may have taken it.
    */
-  private waitsAgain(live: Live, { waited, ...input }: Input): boolean {
+  private waitsAgain(live: Live, { waited, steers: _over, ...input }: Input): boolean {
     try {
       if (waited && store.waitAgain(waited)) {
         const { uid, ids } = live.queueSaved;
@@ -1448,12 +1522,12 @@ export class SessionHost {
         const hooked = await live.session.promptHook(ready.text, stop.signal);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords, notAttached } = ready;
-        const { unread, typedLine, label, pins, imagesGone } = o ?? {};
-        const sent = { ...optional({ unread, typedLine, label, pins, imagesGone }), notAttached };
+        const { unread, typedLine, label, pins, imagesGone, steers } = o ?? {};
+        const sent = { ...optional({ unread, typedLine, label, pins, imagesGone, steers }), notAttached };
         const input = { text, attached: ready.text, images, hooked, ownWords, ...sent };
         const send = () => {
           this.release(live, stop);
-          this.startTurn(live, input, stop.signal);
+          this.startTurn(live, input, { stopped: stop.signal });
         };
         return { send, stop: stop.signal };
       },
@@ -1714,11 +1788,14 @@ export class SessionHost {
 
   /**
    * Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. A Stop
-   * that names a turn stops that one or nothing, and one for no turn (null) stops only the command.
+   * that names a turn stops that one, or for a moment the one that carries its work on (STOP_CARRIES_MS), or nothing.
+   * One for no turn (null) stops only the command.
    */
   private interrupt(live: Live, turnId?: string | null): Served {
     const turn = live.turn;
-    const meant = turnId === undefined || (turn?.turnId ?? null) === turnId;
+    // One pressed as a turn ended for a message still names that turn, and means the work, which this one carries on.
+    const before = turn?.carriesOn && Date.now() < turn.carriesOn.until ? turn.carriesOn.turnId : undefined;
+    const meant = turnId === undefined || (turn?.turnId ?? null) === turnId || (!!turnId && before === turnId);
     if (!meant) return ok<'turn.interrupt'>({ interrupted: false });
     if (!turn && !live.working.size) return ok<'turn.interrupt'>({ interrupted: false });
     const [stop, stopped] = [...live.writing].find(([writing]) => isPreparing(live, writing)) ?? [];
@@ -1845,7 +1922,7 @@ export class SessionHost {
     // A command's own reading counts from when its message is said, and before the model for it is chosen.
     if (input.read) session.egress.note(input.read);
     if (input.pins?.model) await session.learnWhereModelsRun(turn.controller.signal);
-    const { unpin, kept } = pinForTurn(session, input.pins ?? {});
+    const { unpin, kept } = pinForTurn(session, input.pins ?? {}, turnOf(input.steers));
     turn.images = input.images;
     this.emitController(live, turnId, {
       kind: 'turn.started',
@@ -1871,8 +1948,10 @@ export class SessionHost {
       const ready =
         toSend === undefined ? undefined : await readied(session, { ...input, text: toSend }, turn.controller.signal);
       // A refused message sends nothing, as when a hook blocks one: the notice says why and what to change.
-      if (ready && 'refused' in ready) this.emitEvent(live, turnId, { type: 'notice', text: ready.refused });
-      else if (ready) {
+      if (ready && 'refused' in ready) {
+        const text = input.steers ? session.sayRefused(ready.refused) : ready.refused;
+        this.emitEvent(live, turnId, { type: 'notice', text });
+      } else if (ready) {
         if (ready.notAttached) this.emitEvent(live, turnId, { type: 'notice', text: ready.notAttached });
         const events = live.session.run(ready.text, {
           signal: turn.controller.signal,
@@ -1883,7 +1962,8 @@ export class SessionHost {
           ...(spoken ? { spoken } : {}),
           ownWords: ready.ownWords,
           unread: input.unread,
-          ...optional({ label: input.label, typedLine, waited, imagesGone: input.imagesGone }),
+          ...optional({ label: input.label, typedLine, waited, imagesGone: input.imagesGone, steers: input.steers }),
+          steering: this.steering(live, turn),
         });
         for await (const event of events) {
           turn.call = runningAfter(event, turn.call);
@@ -1913,9 +1993,21 @@ export class SessionHost {
     const typed = lastTyped(session);
     const stored = typed > typedBefore ? { turn: typed } : {};
     if (waited && !stored.turn && !unsent) this.neverSent(live, waited);
-    this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored, ...optional({ queued }) });
+    // Stop, or a close, that came as the turn ended for it: the message waits on.
+    const follows = outcome === 'done' && !live.closing ? turn.endsFor : undefined;
+    const goesOn = follows && (true as const);
+    if (turn.endsFor && !follows) this.waitsAgain(live, turn.endsFor);
+    this.emitController(live, turnId, {
+      kind: 'turn.ended',
+      turnId,
+      outcome,
+      ...stored,
+      ...optional({ queued, goesOn }),
+    });
     // A first message that was refused or blocked was never stored, so there is nothing for its title to name.
     if (firstTitle && live.session.title === null) this.statusChanged(live, { title: '' });
+    // The command's pins as they are by now: the turn left the model they name if that one may not have the message.
+    const { pins } = session;
     // Only after turn.ended: a page puts the model of the last status before it under the answer.
     unpin();
     // It went on as a second copy: that has a name of its own, and what still waits is saved with it.
@@ -1934,14 +2026,21 @@ export class SessionHost {
     // The next queued message runs once this turn has ended. After a stop the terminal goes on with its queue too; a
     // client can show what waits and offer to send it, so here that is left to the owner.
     if (outcome === 'interrupted' || unsent) this.holdQueue(live);
+    // A close can still have come with the frame: then the message waits in the conversation.
+    // It goes on with this turn's work, so also on the model that a command named for that.
+    else if (follows && !live.closing)
+      this.startTurn(live, { ...follows, pins: follows.pins ?? pins, steers: true }, { carriesOn: turnId });
+    else if (follows) this.waitsAgain(live, follows);
     else this.runQueued(live);
     this.dropUnsaid(live);
   }
 
   /** The owner stopped what ran: the messages left waiting go only when they send one (sendQueued). */
   private holdQueue(live: Live): void {
+    const wasNext = live.next !== undefined;
+    live.next = undefined;
     // Nothing to hold back, but the turn may have saved the conversation for the first time since they were queued.
-    if (live.queue.every((input) => input.heldWith)) this.refreshQueue(live);
+    if (!wasNext && live.queue.every((input) => input.heldWith)) this.refreshQueue(live);
     else {
       live.queue = heldBack(live.queue);
       this.queueChanged(live);
@@ -1977,14 +2076,18 @@ export class SessionHost {
   }
 
   /**
-   * Start the oldest message that waits for quail and not for the owner, when nothing holds the conversation. A command
-   * still being written holds it from now on, so nothing goes before it; one that came back unwritten is written now.
+   * Start the message that was sent into the turn that has just ended, or else the oldest one that waits for quail and
+   * not for the owner, when nothing holds the conversation. A command still being written holds it from now on, so
+   * nothing goes before it; one that came back unwritten is written now.
    */
   private runQueued(live: Live): void {
     if (held(live) || this.live !== live || live.closing) return;
     // Another engine on the same conversation may have sent or dropped it meanwhile.
     this.refreshQueue(live);
-    const index = live.queue.findIndex((input) => !input.heldWith);
+    const pressed = nextIndex(live);
+    if (pressed !== undefined && live.next) letGo(live, live.queue[pressed], live.next.sender);
+    live.next = undefined;
+    const index = pressed ?? live.queue.findIndex((input) => !input.heldWith);
     if (index < 0) return;
     const { writing } = live.queue[index];
     if (writing) {
@@ -2224,8 +2327,32 @@ function letGoOf(live: Live, queue: ReadonlySet<Input>): void {
   }
 }
 
+/** The place in the queue of the message that was sent into the running turn (Live.next), while it still waits. */
+function nextIndex({ queue, next }: Live): number | undefined {
+  const index = next ? queue.findIndex(({ id }) => id === next.id) : -1;
+  return index < 0 ? undefined : index;
+}
+
+/** A queued message as `sender` sends it, which nothing holds back any more. */
+const goesBy = (queued: Input, sender: Sender): Input => ({ ...sentBy(queued, sender), heldWith: undefined });
+
+/**
+ * Lets the messages that were held back together with `named` follow it, on the word of the client that sends that one.
+ * Sending one says nothing about the ones held back at another time, so those still wait.
+ */
+function letFollowersGo(live: Live, named: Input, sender: Sender): void {
+  live.queue = live.queue.map((queued) => (queued.heldWith === named.heldWith ? goesBy(queued, sender) : queued));
+}
+
+/** Lets `named` go where it stands in the queue, and those that were held back together with it. */
+function letGo(live: Live, named: Input, sender: Sender): void {
+  if (named.heldWith) letFollowersGo(live, named, sender);
+  else live.queue = live.queue.map((queued) => (queued === named ? goesBy(queued, sender) : queued));
+}
+
 /** The frame that lists the messages waiting in a conversation. */
-const queueFrame = ({ queue }: Live) => {
+const queueFrame = (live: Live) => {
+  const { queue } = live;
   const forOwner = queue.flatMap((input, i) => (input.heldWith ? [i] : []));
   const ids = queue.map((input) => input.id ?? '');
   const images = queue.map((input) => input.images?.length ?? 0);
@@ -2235,6 +2362,7 @@ const queueFrame = ({ queue }: Live) => {
     ...(ids.length ? { ids } : {}),
     ...(forOwner.length ? { forOwner } : {}),
     ...(images.some((n) => n > 0) ? { images } : {}),
+    ...optional({ next: nextIndex(live) }),
   };
 };
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertChannels } from '../src/ui/chrome';
+import { alertChannels, endAlert } from '../src/ui/chrome';
 import { digitPrefix } from '../src/ui/components';
 
 describe('picker rows', () => {
@@ -8,6 +8,19 @@ describe('picker rows', () => {
     expect(digitPrefix(8, '')).toBe('9. ');
     expect(digitPrefix(9, '')).toBe('   ');
     expect(digitPrefix(0, 'abc')).toBe('');
+  });
+});
+
+describe('the alert after a long turn', () => {
+  it('has the answer, or why the message had none', () => {
+    expect(endAlert(75, '/p/site', 'Both files are **done**.')).toEqual({
+      subtitle: 'Done in 1m 15s · /p/site',
+      body: 'Both files are done.',
+    });
+    expect(endAlert(75, '/p/site', '', 'A UserPromptSubmit hook blocked this message.')).toEqual({
+      subtitle: 'Stopped after 1m 15s · /p/site',
+      body: 'A UserPromptSubmit hook blocked this message.',
+    });
   });
 });
 

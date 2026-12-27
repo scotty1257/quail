@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Stopped } from '../web/src/store';
-import { FakeEvent, installFakeWindow } from './fake-dom';
+import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
  * What is written in one conversation's box, when switching. Switching from one open conversation to another (a row
@@ -485,6 +485,23 @@ describe('a conversation deleted on another device while it is on screen', () =>
       `${GOES_ALONG} 3 images of messages that were waiting did not go along. Attach them again.`,
     );
     await p.leave();
+  });
+
+  it('can send a waiting message into a turn that runs, not while a command holds the conversation', async () => {
+    const waits = { ...emptyConversation({ title: 'Coveys', busy: true }), queue: ['use tabs'] };
+    const sendsNow = (p: { container: FakeNode }) =>
+      p.container.querySelectorAll('button').filter((b) => b.textContent === 'Send now').length;
+    const turn = await shown({ ...waits, running: 't1' });
+    expect(sendsNow(turn)).toBe(1);
+    await turn.leave();
+    const command = await shown({ ...waits, holding: 'holding-3' });
+    expect(command.container.textContent).toContain('use tabs');
+    expect(sendsNow(command)).toBe(0);
+    await command.leave();
+    const goesIn = await shown({ ...waits, running: 't1', queueNext: 0 });
+    expect(goesIn.container.textContent).toContain('Goes in after this step');
+    expect(sendsNow(goesIn)).toBe(0);
+    await goesIn.leave();
   });
 });
 

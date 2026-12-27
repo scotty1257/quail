@@ -2,7 +2,12 @@
  * What needs the owner while the owner is away. An approval's `block` is its approval.requested line or its
  * transcript block; one that carries a `question` is a question from ask_user, which waits as an approval does.
  */
-export type AttentionEvent = { kind: 'approval'; block: unknown } | { kind: 'done' } | { kind: 'error' };
+export type AttentionEvent =
+  | { kind: 'approval'; block: unknown }
+  | { kind: 'done' }
+  | { kind: 'error' }
+  /** A turn ended for the owner's message, and that was not sent: quail is not at work, and there is no reply. */
+  | { kind: 'refused' };
 
 /** The project's folder name, which is all a notification may say about where. */
 function projectName(cwd: string): string {
@@ -35,6 +40,10 @@ export function notificationFor(event: AttentionEvent, cwd: string): { title: st
       return { title: 'Quail has finished', body: `The reply in ${project} is ready.` };
     case 'error':
       return { title: 'Quail stopped with an error', body: `Open ${project} to see what went wrong.` };
+    case 'refused': {
+      const body = `Your message in ${project} was not sent, so the work before it does not go on.`;
+      return { title: 'Quail has stopped', body };
+    }
   }
 }
 
@@ -68,6 +77,11 @@ interface Moment {
   at?: number;
 }
 
+/** When the work of the running turn began, and whether that was in the turn before, which ended for this one's message. */
+interface Began extends Moment {
+  carriesOn?: true;
+}
+
 /** Milliseconds between two frames, by one clock: the engine's when both say, as the client's may be set otherwise. */
 function between(from: Moment, to: Moment): number {
   return from.at !== undefined && to.at !== undefined ? to.at - from.at : to.heard - from.heard;
@@ -80,14 +94,18 @@ function between(from: Moment, to: Moment): number {
  */
 export class Attention {
   private readonly waiting = new Set<string>();
-  private readonly started = new Map<string, Moment>();
+  private readonly started = new Map<string, Began>();
+  /** The conversations whose turn has just ended for a message that carries its work on (turn.ended's `goesOn`). */
+  private readonly goOn = new Set<string>();
 
   constructor(private readonly deps: AttentionDeps) {}
 
   /** `at` is when the frame's body happened by the engine's clock, which a replayed turn.started still tells. */
   onFrame(f: { sessionId: string; at?: number; controller?: unknown }, cwd: string): void {
     const now: Moment = { heard: this.deps.now(), ...(f.at === undefined ? {} : { at: f.at }) };
-    const line = f.controller as { kind?: string; decisionId?: string; turnId?: string; outcome?: string } | undefined;
+    const line = f.controller as
+      | { kind?: string; decisionId?: string; turnId?: string; outcome?: string; turn?: number; goesOn?: boolean }
+      | undefined;
     switch (line?.kind) {
       case 'approval.requested':
         this.waiting.add(`${f.sessionId}/${line.decisionId}`);
@@ -100,10 +118,16 @@ export class Attention {
         this.report();
         return;
       case 'turn.started':
-        this.started.set(f.sessionId, now);
+        // Work that goes on in this turn is as long as both turns are.
+        if (!this.goOn.delete(f.sessionId)) this.started.set(f.sessionId, now);
+        else this.started.set(f.sessionId, { ...(this.started.get(f.sessionId) ?? now), carriesOn: true });
         this.report();
         return;
       case 'turn.ended': {
+        if (line.goesOn) {
+          this.goOn.add(f.sessionId);
+          return;
+        }
         const began = this.started.get(f.sessionId);
         this.started.delete(f.sessionId);
         this.report();
@@ -114,7 +138,9 @@ export class Attention {
         const after = this.deps.notifyAfterMs;
         const limit = typeof after === 'number' ? after : after(f.sessionId);
         const slow = began !== undefined && between(began, now) >= limit;
-        if (line.outcome === 'done' && slow) this.raise(f.sessionId, { kind: 'done' }, cwd);
+        // A turn that stored no message has no number and no reply.
+        const isRefused = began?.carriesOn && line.turn === undefined;
+        if (line.outcome === 'done' && slow) this.raise(f.sessionId, { kind: isRefused ? 'refused' : 'done' }, cwd);
         return;
       }
     }
@@ -128,6 +154,7 @@ export class Attention {
   reset(): void {
     this.waiting.clear();
     this.started.clear();
+    this.goOn.clear();
     this.report();
   }
 

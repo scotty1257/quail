@@ -552,13 +552,14 @@ describe('session.revise when something else is going on', () => {
     expect(await a.result('queue.send', gone)).toEqual({ turnId: null });
     const sent = await a.result('queue.send', { sessionId, index: 0, text: 'fourth, queued' });
     expect(sent.turnId).toEqual(expect.any(String));
-    // While that turn runs there is nothing to hurry.
-    expect((await a.call('queue.send', { sessionId, index: 0, text: 'fourth, queued' })).ok).toBe(false);
+    // Pressed again it is in the queue no more: nothing else starts, and nothing goes into its own turn.
+    expect(await a.result('queue.send', { sessionId, index: 0, text: 'fourth, queued' })).toEqual({ turnId: null });
     await waitFor(
       () => a.events().some((f) => f.controller?.kind === 'turn.ended' && f.turnId === sent.turnId),
       'the queued message to run',
     );
     expect(JSON.stringify(fake.requests.at(-1)?.messages.at(-1))).toContain('fourth, queued');
+    expect(a.events().filter((f) => f.controller?.kind === 'turn.started')).toHaveLength(4);
   });
 
   // No turn runs, so "Stop the turn first" would point at nothing: the refusal names what is running.

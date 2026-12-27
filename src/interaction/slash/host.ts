@@ -44,6 +44,8 @@ export interface SendAgain {
   pins?: TurnPins;
   /** How many of its images are gone, for the model to be told again (StoredMessage). */
   imagesGone?: number;
+  /** It carries on the work before it (StoredMessage.steers). */
+  steers?: true;
 }
 
 /**

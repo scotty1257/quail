@@ -325,8 +325,8 @@ replayed.
 1.20 adds one method and changes no earlier shape. `queue.send` runs a queued message now, named as `queue.recall`
 names one: its place (`index`) and its words (`text`), both required, and from 1.25 its `id`. What waits when the owner
 stops a turn never starts on its own, so this is how a client sends what is left. The reply is `{ "turnId": … }`, or
-`{ "turnId": null }` when that message is no longer queued and nothing starts. While a turn runs it is refused as
-`busy`.
+`{ "turnId": null }` when that message is no longer queued and nothing starts. Before 1.29 it was refused as `busy`
+while a turn ran; now the message goes into that turn (Protocol 1.29).
 
 ## Protocol 1.21
 
@@ -443,7 +443,8 @@ in another engine on the same conversation and after a restart.
 
 A custom command with a shell part, or an MCP prompt, can take a while to write its message, and it keeps its place
 meanwhile. With nothing else running it holds the conversation, as `/compact` does (`busy` in `status.changed`), so a
-message sent after it waits; behind a turn it is in the queue under its line, and `queue.send` answers `busy` for it.
+message sent after it waits; behind a turn it is in the queue under its line, and sent into that turn (`queue.send`,
+1.29) it goes once it is written.
 `turn.interrupt` ends the writing, and the reply to `command.invoke` is then `cancelled`: nothing was sent. When it
 fails, the reply is `invalid` with why, and what waits behind it runs.
 
@@ -696,3 +697,38 @@ saved or replayed from a save.
 The metrics of an `assistant` event, and a row of `stats.get`, have the same two optional fields. A row's cost counts the
 search decisions, pictures and saved memories too, and its other figures the replies alone. A model that wrote none, such
 as one that draws, has a row with `requests: 0`, whose cost is all there is to show.
+
+## Protocol 1.29
+
+1.29 lets a client send a waiting message into the running turn, and adds only optional fields. `queue.send` (1.20) does
+that while a turn runs, where it was refused as `busy`. No answer being written and no tool that runs is cut off: when
+the calls of the current step have their results, the turn ends as `done`, and the message starts a turn of its own,
+with a number and a checkpoint. The model is told that the message came while it worked, and to carry on with that work
+in the light of it, also when `session.revise` sends the message again. The second turn runs on the model that had the
+work, the heavy one too, and an unfinished plan stays. When the conversation or the message holds a secret and that model
+runs elsewhere, the turn runs on the conversation's own model, and one `notice` says so. It also checks the files the
+first turn edited; if it is stopped or fails before that, the next turn that runs checks them.
+
+- The reply is `{ "turnId": null, "next": true }`: the turn that the message will start has no id yet. A client from
+  before 1.29 reads it as a message that starts nothing now, and the `queue.updated` events show it where it is.
+- `queue.updated` says in `next` the place in `items` of the message that goes in. It waits like the others until then:
+  `queue.recall` takes it back, and when the conversation closes or the engine is killed, it is saved as one that waits.
+- One message goes in at a time. A second `queue.send` for the same one, from any client, changes nothing, and one for
+  another message puts that in its place. The others wait in their order, and run after the message's turn.
+- `turn.ended` says `goesOn: true` when the turn ended for a message. The next `turn.started` brings it, and the work
+  goes on there, so a client does not say that quail has finished.
+- When a hook refuses the message, that turn ends without a `turn` number, and one `notice` says why and that the work
+  before it stopped there. A client says that quail has stopped, not that a reply is ready.
+- An open approval or question is answered first. When the answer ends the turn, or the turn ends by itself before
+  another step, the message still goes first, as any queued one does.
+- `turn.interrupt` holds it back with the rest, and `next` is gone. In the first 5 seconds of the message's turn, the id
+  of the turn that ended for it stops that turn too: a Stop pressed just as the one became the other still stops the
+  work. After that it answers `{ "interrupted": false }`, so a Stop that a client sends again when it is back online
+  stops nothing that was asked for later.
+
+A step counts only when it ended in tool results. After one of quail's own messages to the model (an automatic check, a
+Stop hook) the message waits for the next such step or the end of the turn.
+
+`queue.send` is still refused as `busy`, with a sentence to show: while the turn is stopping, while a command holds the
+conversation and no turn runs (`/compact`), and for a command that came back unwritten with a saved conversation. One
+whose message is still being written is taken, and goes in once that is done.

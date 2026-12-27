@@ -37,6 +37,8 @@ interface Seen {
   running: boolean;
   /** The turn that had ended last; none while one runs. */
   ended?: string;
+  /** The message that was to go into the running turn (nextIn). */
+  next?: string;
 }
 
 /**
@@ -110,8 +112,12 @@ export class Announcer {
     // A rebuild closes the last turn it replays, also one that is still running: it runs on while the status is busy.
     // A command that holds the conversation (/compact) is busy too, but no turn started, so the last one stays ended.
     const running = status.busy && (!ended || before?.running === true);
-    this.seen = { running, ended: running ? undefined : ended?.turnId };
-    if (before && ended && !status.busy && isNews(ended.turnId, before)) this.say(endWords(state, ended));
+    const next = nextIn(state);
+    this.seen = { running, ended: running ? undefined : ended?.turnId, next };
+    // A turn that ended for the owner's message is not the end of the work: that message's turn goes on with it.
+    if (before && ended && !ended.goesOn && !status.busy && isNews(ended.turnId, before))
+      this.say(endWords(state, ended));
+    if (before && next !== undefined && next !== before.next) this.say('Your message goes in after this step.');
 
     const known = this.waiting.get(id);
     this.waiting.set(id, new Set(state.pending.map((p) => p.decisionId)));
@@ -139,6 +145,10 @@ export class Announcer {
     for (const fn of this.listeners) fn();
   }
 }
+
+/** The waiting message that goes into the running turn, by its id: its place changes as others leave the queue. */
+const nextIn = ({ queueNext, queueIds }: ConversationState): string | undefined =>
+  queueNext === undefined ? undefined : (queueIds[queueNext] ?? `${queueNext}`);
 
 /**
  * Whether a turn's end is one the page has not told. A rebuild names every turn anew (`saved-1`), so its last turn is

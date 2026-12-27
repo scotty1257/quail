@@ -7,7 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { activeRecords, addRecord, forgetRecord } from '../src/store/memory';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { NO_LOCAL_SERVER } from './helpers';
 import { WAITS_FOR_GATE } from './shell-gate';
 
@@ -382,6 +382,31 @@ describe('a connection that drops around a message', () => {
     await settled();
     expect(w.at()?.queue).toEqual(['one']);
     expect(w.composer.getSnapshot().text).toBe('');
+  });
+
+  it('has a message sent into the running turn still marked when the connection dropped, and it goes in once', async () => {
+    const answer = held();
+    fake.script = [
+      { tool_calls: [{ function: { name: 'calculate', arguments: { expression: '2+2' } } }], until: answer.until },
+      { content: 'Did two.' },
+      { content: 'Did one.' },
+    ];
+    const w = await writing();
+    await w.send('start');
+    for (const text of ['one', 'two']) await w.send(text);
+    await waitFor(() => (w.at()?.queue.length === 2 ? 1 : undefined), 'the queue');
+    w.context();
+    w.sockets[0].cutAt = { method: 'queue.send', heard: true };
+    await w.composer.sendQueued(1);
+    await w.back();
+    await waitFor(() => (w.at()?.queueNext === 1 ? 1 : undefined), 'the mark');
+    answer.release();
+    await waitFor(() => (w.words().length === 3 ? 1 : undefined), 'both messages');
+    await w.idle();
+    await settled();
+    expect(w.words()).toEqual(['start', 'two', 'one']);
+    expect(w.at()?.queueNext).toBeUndefined();
+    expect(w.errors).toEqual([]);
   });
 
   it('says nothing went wrong when a waiting message was sent', async () => {

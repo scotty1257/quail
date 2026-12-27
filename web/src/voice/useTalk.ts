@@ -31,7 +31,7 @@ export interface TalkInput {
   busy: boolean;
   approvalWaiting: boolean;
   /** How the last turn ended (the store's `ended`). */
-  ended?: { turnId: string; outcome: string };
+  ended?: { turnId: string; outcome: string; goesOn?: true };
   blocks: Blocks;
   /** The page has caught up: a turn that ends now ended live, not in a replay. */
   caughtUp: boolean;
@@ -189,6 +189,11 @@ export function useTalk(input: TalkInput): Talk {
     const i = latest.current;
     const ended = i.ended;
     if (!ended) return;
+    // The work goes on in the turn of a message the owner sent in, and the answer to both comes at the end of that one.
+    if (ended.goesOn) {
+      if (awaitedTurn.current === ended.turnId) awaitedTurn.current = undefined;
+      return;
+    }
     const answer = ended.outcome === 'done' ? finalAnswer(i.blocks, ended.turnId) : '';
     const phase = current.current.phase;
     if (phase === 'thinking' || phase === 'paused') {

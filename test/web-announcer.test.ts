@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WORK_CUT_SHORT, withWorkCutShort } from '../src/agent/steer';
 import { Announcer } from '../web/src/announcer';
 import type { Connection, EventFrame, Follower } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
@@ -70,6 +71,11 @@ function page() {
       frame({ turnId, event: { type: 'notice', text, ...more } as never }),
     end: (turnId: string, outcome: 'done' | 'interrupted' | 'error' = 'done', sessionId?: string) =>
       frame({ turnId, controller: { kind: 'turn.ended', turnId, outcome } }, sessionId),
+    /** The turn ended for a message the owner sent into it, whose turn carries the work on. */
+    goesOn: (turnId: string) =>
+      frame({ turnId, controller: { kind: 'turn.ended', turnId, outcome: 'done', goesOn: true } }),
+    queue: (items: string[], next?: number) =>
+      frame({ controller: { kind: 'queue.updated', items, ids: items.map((i) => `id-${i}`), next } }),
     asks: (decisionId: string, more: object) =>
       frame({
         turnId: 't1',
@@ -228,6 +234,59 @@ describe('the end of a turn', () => {
     p.end('t1', 'error');
     expect(p.said[0]).toMatch(/…$/);
     expect(p.said[0].length).toBeLessThan(300);
+  });
+});
+
+describe('a message sent into the running turn', () => {
+  it('says once when it goes in, and that quail finished only when the work has ended', async () => {
+    const p = await opened();
+    p.start('t1');
+    p.queue(['use tabs', 'and commit']);
+    await settle();
+    expect(p.said).toEqual([]);
+    p.queue(['use tabs', 'and commit'], 1);
+    p.queue(['use tabs', 'and commit'], 1);
+    // Another message leaves the queue: the marked one has a new place and is the same message.
+    p.queue(['and commit'], 0);
+    await settle();
+    expect(p.said).toEqual(['Your message goes in after this step.']);
+    p.goesOn('t1');
+    await settle();
+    p.queue([]);
+    p.start('t2');
+    p.text('t2', 'With tabs.');
+    await settle();
+    expect(p.said).toHaveLength(1);
+    p.end('t2');
+    await settle();
+    expect(p.said).toEqual(['Your message goes in after this step.', 'Quail finished.']);
+  });
+
+  it('says why it was refused, and that the work stopped for it', async () => {
+    const p = await opened();
+    p.start('t1');
+    await settle();
+    p.goesOn('t1');
+    p.start('t2');
+    p.notice('t2', withWorkCutShort('A UserPromptSubmit hook blocked this message: not that'));
+    p.end('t2');
+    await settle();
+    expect(p.said).toEqual([
+      `Quail stopped: A UserPromptSubmit hook blocked this message: not that. ${WORK_CUT_SHORT}`,
+    ]);
+  });
+
+  it('says it for the message pressed after it, and nothing when it is there as the conversation opens', async () => {
+    const p = page();
+    await p.open('s', () => {
+      p.start('t1');
+      p.queue(['use tabs', 'and commit'], 0);
+    });
+    await settle();
+    expect(p.said).toEqual([]);
+    p.queue(['use tabs', 'and commit'], 1);
+    await settle();
+    expect(p.said).toEqual(['Your message goes in after this step.']);
   });
 });
 

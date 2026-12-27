@@ -602,6 +602,7 @@ function ConversationView({
                   controller={composer}
                   sessionId={sessionId}
                   busy={state.status.busy}
+                  turnRuns={state.status.busy && state.running !== undefined}
                   canStop={stopWorks(state.status)}
                   stop={stopOf(sessionId, state)}
                   approvalWaiting={approvalWaiting}
@@ -617,6 +618,7 @@ function ConversationView({
                   queue={state.queue}
                   queueIds={state.queueIds}
                   queueForOwner={state.queueForOwner}
+                  queueNext={state.queueNext}
                   onError={setError}
                   voice={voice}
                   keepRecording={() => goneNow.current}

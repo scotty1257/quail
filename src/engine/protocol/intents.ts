@@ -143,7 +143,12 @@ export const methodSchemas = {
   'queue.recall': z.union([z.strictObject({ sessionId }), queuedMessage]),
   /**
    * 1.20: runs a queued message now, named as `queue.recall` names one. What a stopped turn left waiting never starts
-   * on its own, so this is how the owner sends it. Refused as busy while a turn runs.
+   * on its own, so this is how the owner sends it.
+   *
+   * 1.29: while a turn runs, the message goes into it: the turn ends between two of its steps, and the message starts
+   * the next one (queue.updated's `next`). Of several, the one named last goes. A turn that ends by itself first has it
+   * follow at once. Refused as busy, as every one was before, while the turn is stopping and while a command holds the
+   * conversation, and for a command whose message would still have to be written.
    */
   'queue.send': queuedMessage,
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),

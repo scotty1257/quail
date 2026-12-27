@@ -10,6 +10,7 @@ import { CALL_TOOL } from '../tools/meta';
 import type { ShownImage } from '../tools/registry';
 import type { MessageKind } from './kind';
 import { leftOutNote, type PicturesLeftOut } from './refusedpicture';
+import type { Owed } from './steer';
 
 /**
  * The only code that turns session state into a request body.
@@ -132,6 +133,11 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `imagesGone` is how many of the message's images its save could not give back (src/store/images.ts). The model is told
  * where they were, so it does not answer about a picture it never got.
+ *
+ * `steers` marks a message that the turn before it ended for (src/agent/steer.ts): sent again, it still carries that work
+ * on. `owes` says which checks of edited files were still to be made after the message, and it holds until a later one
+ * says otherwise. It is kept with the messages, and not by the session, so that it goes where the work goes: a cut that
+ * takes the work takes it too, and a retry, a reopened conversation and a copy have it as it was there.
  */
 export type StoredMessage = Message & {
   at?: number;
@@ -155,6 +161,8 @@ export type StoredMessage = Message & {
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
   takenFor?: string;
+  steers?: true;
+  owes?: Owed;
 };
 
 /** What requests carry in place of a message's own text and calls. */

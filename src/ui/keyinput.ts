@@ -1,6 +1,6 @@
 import { type Key, useApp, useInput, usePaste } from 'ink';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { type KeyPace, KeyPresses, type Told, UNKNOWN_PACE } from '../interaction/heldkey';
+import { type KeyPace, KeyPresses, type Told, tellsPresses, UNKNOWN_PACE } from '../interaction/heldkey';
 import { promptText } from '../util/text';
 import { stoodStill, watchStill } from './awake';
 import { handOver, mayBeRepeat, openBox, takeBack, typesIn } from './keyreports';
@@ -12,6 +12,9 @@ const presses = new KeyPresses();
 export function setKeyPace(pace: KeyPace | undefined): void {
   presses.pace = pace ?? UNKNOWN_PACE;
 }
+
+/** Whether pressesSoFar can count a second press that comes soon after the first. If not, the owner has to pause. */
+export const countsQuickPresses = (): boolean => tellsPresses(presses.pace);
 
 /** Since when the screen has been quail's: Infinity while another program has the terminal (see whileAway). */
 let screenSince = Number.NEGATIVE_INFINITY;
@@ -66,6 +69,16 @@ let latest = 0;
 /** How many times a key has gone down. While the clock stands still, only this tells one press from the next. */
 let pressCount = 0;
 
+/** The same, with the presses that came too soon to answer anything but can't be a held key (KeyPresses.isPressed). */
+let quickPressCount = 0;
+
+/**
+ * How many times a key has gone down so far. The same number at two keys is one press: a key held down, or two in one
+ * read. So the Enter that sent a message is told from a second one, which does something else (Enter on an empty box).
+ * Not for a box that asks: what answers one has to be a press beyond doubt (useShownFor, useHeldSinceBefore).
+ */
+export const pressesSoFar = (): number => quickPressCount;
+
 /** The key noted in this turn of the event loop. */
 let noted: string | undefined;
 
@@ -77,6 +90,7 @@ function noteKey(name: string, told?: Told): void {
     noted = undefined;
   });
   if (presses.note(name, clock(), told)) pressCount++;
+  if (presses.isPressed) quickPressCount++;
   watchStill();
 }
 

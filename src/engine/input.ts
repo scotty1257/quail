@@ -78,6 +78,8 @@ export interface Input {
    * saved.
    */
   waited?: Waited;
+  /** In a turn: the turn before it ended for this message (TurnOptions.steering). Not saved. */
+  steers?: boolean;
 }
 
 /** Whether it is a command with no message yet: one being written, or one whose engine stopped before it was. */
@@ -151,7 +153,8 @@ export function queueToSave(queue: readonly Input[]): string | null {
 
 /** One message as queueToSave has it. */
 export function inputToSave(input: Input): string {
-  const { hooked: _asked, heldWith: _held, kept: _kept, writing: _writing, waited: _waited, ...saved } = input;
+  const { hooked: _asked, heldWith: _held, kept: _kept, writing: _writing, ...rest } = input;
+  const { waited: _waited, steers: _steers, ...saved } = rest;
   return JSON.stringify(saved);
 }
 

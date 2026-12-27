@@ -7,8 +7,9 @@ import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../ag
 import { shellRunMessages } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { codeSpans } from '../interaction/codespans';
+import type { FollowupSteering } from '../interaction/followups';
 import { INTERRUPTED } from '../interaction/strip';
-import { pinForTurn } from '../interaction/turnpins';
+import { pinForTurn, turnOf } from '../interaction/turnpins';
 import { addRequest, addSpending, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import type { Think } from '../llm/backend';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
@@ -62,6 +63,8 @@ export interface TurnOptions {
   label?: string;
   /** How many images of a retried or edited message are gone (StoredMessage). */
   imagesGone?: number;
+  /** The turn before this one ended for this message (Steering). */
+  steers?: boolean;
 }
 
 /** A pending approval: the request and the answer the agent loop is waiting on. */
@@ -154,6 +157,7 @@ export function useTurn({
   oneShot,
   width,
   transcript,
+  steering,
   redrawFrom,
   rerender,
   finished,
@@ -166,10 +170,13 @@ export function useTurn({
   oneShot?: boolean;
   width: number;
   transcript: Pick<Transcript, 'push' | 'notice'>;
+  /** Sends a follow-up into the running turn, which then ends for it (FollowupQueue.steering). */
+  steering: FollowupSteering;
   /** Draws the transcript again from a conversation that changed elsewhere. */
   redrawFrom: (s: Session) => Promise<void>;
   rerender: () => void;
-  finished: (wallSeconds: number, answer: string) => void;
+  /** After the turn: how long quail worked, its answer, and why the message was not sent, if it was refused. */
+  finished: (wallSeconds: number, answer: string, refused?: string) => void;
   refreshStatus: () => void;
   onStart: (typed: string, picked?: boolean) => void;
   onIdle: () => void;
@@ -195,6 +202,8 @@ export function useTurn({
   const [verbNote, setVerbNote] = useState<string | undefined>(undefined);
   const [turnStart, setTurnStart] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+  /** When the work began that the next turn carries on, if the last one ended for its message. */
+  const cutWorkBegan = useRef<number | undefined>(undefined);
 
   /** Quail starts or ends work, a turn or not (/compact): the clock and the counts beside it start from now. */
   function setWorking(on: boolean) {
@@ -232,7 +241,7 @@ export function useTurn({
 
     // Per-command overrides (custom commands can pin a model or thinking).
     if (opts.model) await s.learnWhereModelsRun(ac.signal);
-    const { unpin, kept } = pinForTurn(s, opts);
+    const { unpin, kept } = pinForTurn(s, opts, turnOf(opts.steers));
     if (kept && !ac.signal.aborted) notice(kept, 'warn');
 
     let text$ = '';
@@ -252,6 +261,12 @@ export function useTurn({
     let model = s.model;
     /** The heavy model this turn was handed to, for as long as it has it. */
     let calledIn: string | undefined;
+    /** The turn ended for a message that carries its work on: nothing is finished yet, to say aloud or ring for. */
+    let cutShort = false;
+    const workBegan = (opts.steers && cutWorkBegan.current) || turnStarted;
+    /** Until the model is asked, the last notice: why it never was, when the message was refused. */
+    let refused: string | undefined;
+    let isAsked = false;
 
     const commitThought = () => {
       if (thinking$ && !thoughtCommitted) {
@@ -318,9 +333,12 @@ export function useTurn({
         typedLine: opts.typedLine,
         ...(opts.label ? { label: opts.label } : {}),
         imagesGone: opts.imagesGone,
+        steers: opts.steers,
+        steering: { waits: steering.waits, take: () => (cutShort = steering.take(s.pins)) },
       })) {
         switch (ev.type) {
           case 'request':
+            isAsked = true;
             setPhase('waiting');
             break;
           case 'thinking':
@@ -402,6 +420,7 @@ export function useTurn({
             );
             break;
           case 'notice':
+            refused = ev.text;
             if (calledIn && s.model !== calledIn) {
               // The heavy model couldn't answer and gave the turn back: this notice says so.
               calledIn = undefined;
@@ -414,12 +433,12 @@ export function useTurn({
             break;
         }
       }
-      if (s.config.voice.speak && spoken) speak(spoken, s.config.voice);
+      if (!cutShort && s.config.voice.speak && spoken) speak(spoken, s.config.voice);
       const wall = (Date.now() - turnStarted) / 1000;
       setLastStats((p) => ({ tps: p?.tps ?? 0, wall }));
       if (turnStats.requests.some((r) => r.decodeTokens > 0))
         push({ kind: 'stats', model, stats: turnStats, wallMs: wall * 1000 });
-      finished(wall, spoken);
+      if (!cutShort) finished((Date.now() - workBegan) / 1000, spoken, isAsked ? undefined : refused);
     } catch (e) {
       commitThought();
       if (text$.trim()) commitText(true);
@@ -428,6 +447,7 @@ export function useTurn({
       else notice(err.message, 'error');
     } finally {
       unpin();
+      cutWorkBegan.current = cutShort ? workBegan : undefined;
       live.stop();
       setLiveText('');
       setLiveLinks(undefined);

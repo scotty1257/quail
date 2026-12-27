@@ -174,6 +174,29 @@ function resourceServer(name: string, over: Partial<McpClient> = {}) {
   } as unknown as McpClient;
 }
 
+describe('what a typed prompt brings into the conversation', () => {
+  const read = async (text: string, server = 'docs') => {
+    const [command] = promptCommands([{ name: server, prompts: [{ name: 'review' }], getPrompt: async () => text }]);
+    return expandPromptCommand(command, '');
+  };
+  const part = (uri: string, text = 'x') => `<resource uri="${uri}">\n${text}\n</resource>`;
+
+  it('counts as read when it is a file, or comes from a server of files', async () => {
+    expect(await read(`User: ${part('note://1')}\n\nUser: ${part('file:///x.ts')}`)).toMatchObject({
+      read: 'read file:///x.ts through MCP server docs',
+    });
+    expect(await read(part('file:///a"b">c.ts'))).toMatchObject({ read: expect.stringContaining('file:///a"b">c.ts') });
+    // One whose server doesn't say what it is.
+    expect(await read(part(''))).toMatchObject({ read: expect.stringContaining('through MCP server docs') });
+    for (const text of [part('note://1'), 'Review it.'])
+      expect(await read(text, 'files')).toMatchObject({ read: expect.stringMatching(/ files, which reads files/) });
+  });
+
+  it('counts for nothing otherwise', async () => {
+    for (const text of ['Review it.', part('note://1')]) expect(await read(text)).toEqual({ text });
+  });
+});
+
 describe('resource tools for the model', () => {
   it('offers no resource tools when no running server declared resources', () => {
     expect(resourceTools([])).toEqual([]);

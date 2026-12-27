@@ -15,7 +15,7 @@ import {
   routeModel,
 } from '../config';
 import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../interaction/strip';
-import { readPins, type TurnPins } from '../interaction/turnpins';
+import { keptOn, pinForTurn, readPins, type TurnPins, turnOf } from '../interaction/turnpins';
 import type { SpentOn } from '../interaction/turnstats';
 import {
   BackendError,
@@ -182,6 +182,7 @@ import { type ReadRow, SavedCopy, type Snapshot } from './savedcopy';
 import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
 import { TurnSpending } from './spending';
 import { withSpokenContext } from './spoken';
+import { NOTHING_OWED, owedBy, owedIn, type Steering, withSteerContext, withWorkCutShort } from './steer';
 import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
@@ -291,6 +292,8 @@ interface TurnOptions {
    * so they run once. /retry and /edit ask first: they cut the conversation before the message is sent again.
    */
   hooked?: PromptHook;
+  /** Lets the owner send a waiting message in at a step of the turn, which then ends for it (Steering). */
+  steering?: Steering;
 }
 
 /** A turn's options, with what goes with the message that starts it. */
@@ -308,9 +311,15 @@ type MessageOptions = TurnOptions & {
   typedLine?: string;
   /** What a search may be planned from, for a message nobody typed that asks for one all the same. Not kept with it. */
   searchFor?: string;
+  /** The turn before this message ended for it (TurnOptions.steering), also when it is sent again since. */
+  steers?: boolean;
   /** Where the message waited until this turn, noted as being sent until the conversation is saved with it. */
   waited?: Waited;
 };
+
+/** Why the heavy model doesn't get the conversation (Session.sendsOutTo). */
+const notSentTo = (heavy: string, out: { taint: string; place: string }): string =>
+  `Didn't send this conversation to ${heavy}: it ${out.taint}, and ${heavy} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
 
 /** What the owner said with a message, as what is looked up for it reads it (SessionInit.beforeTurn). */
 export interface TurnWords {
@@ -356,6 +365,7 @@ function ownersMessage(content: string, opts: MessageOptions): StoredMessage {
   if (opts.label) message.label = opts.label;
   if (opts.images?.length) message.images = opts.images;
   if (opts.imagesGone) message.imagesGone = opts.imagesGone;
+  if (opts.steers) message.steers = true;
   return message;
 }
 
@@ -400,6 +410,8 @@ export class Session {
   private toldProviders = new Set<string>();
   /** What the custom command that started the running turn names for it (pinForTurn); stored with its message. */
   pins?: TurnPins;
+  /** Puts back what those pins changed, while a turn has them (pinForTurn). */
+  unpin?: () => void;
   /** Off, on, or a level; `true` is the provider's default. Set from the model's starting level. */
   think: Think;
   auto: boolean;
@@ -523,7 +535,7 @@ export class Session {
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
   /** The message of the turn that has begun, from when it may be sent until it is in the conversation (saveAtExit). */
-  private arriving?: StoredMessage;
+  arriving?: StoredMessage;
   /**
    * The last message sent is in no conversation, so that no request can carry it: the UserPromptSubmit hooks still
    * check it, or Stop came before they had let it through (#542). The front end gives it back to the owner.
@@ -533,6 +545,11 @@ export class Session {
   heldBack = false;
   /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
   stoppedBy?: TurnGuard;
+  /**
+   * The last turn ended for a message that the owner sent in, and that one's turn hasn't run. `handover`: it had been
+   * handed to the heavy model by then. What it had still to check is with the messages (StoredMessage.owes).
+   */
+  private cutShort?: { handover?: { from: string; to: string } };
   /**
    * A call written as text didn't run, and the turn ended before the owner said yes to one (TurnState.sentBack). The next
    * turn's calls ask for it, as the later ones of that turn would have; so do the parent's when this is a subagent.
@@ -1103,6 +1120,7 @@ export class Session {
   clear(o: { archiveAs?: string } = {}) {
     const { unsaid } = this;
     this.egress.reset();
+    this.cutShort = undefined;
     this.textHeldBack = undefined;
     // A new conversation: a new lineage, so the next request is not compared with the last one.
     this.conversation = Conversation.load();
@@ -1839,6 +1857,7 @@ export class Session {
    * so every front end calls it rather than applying a cut itself.
    */
   cutTo(count: number, o: { resending?: boolean } = {}) {
+    this.cutShort = undefined;
     const derivedTitle = this.title !== null && this.title === titleFrom(this.conversation.view.messages);
     const applied = this.conversation.apply({ kind: 'cut', count });
     if (!applied.ok) return;
@@ -2106,7 +2125,29 @@ export class Session {
     }
   }
 
+  /**
+   * `why` a message is refused, as the owner is told. When the last turn ended for that message, nothing carries its work
+   * on, and the same notice says so, once. A front end asks this when it refuses the message itself.
+   */
+  sayRefused(why: string): string {
+    const { cutShort } = this;
+    this.cutShort = undefined;
+    return cutShort ? withWorkCutShort(why) : why;
+  }
+
+  /**
+   * Whether the turn ends here, between two steps, for a message the owner sent in. Only after tool results: a user
+   * message after one of quail's own (a check, advice) would be two in a row, which some chat templates refuse.
+   */
+  private endsForMessage(state: TurnState, { signal, steering }: TurnOptions): boolean {
+    if (signal.aborted || this.conversation.view.messages.at(-1)?.role !== 'tool' || !steering?.take()) return false;
+    const from = state.handedOverFrom;
+    this.cutShort = from === undefined ? {} : { handover: { from, to: this.model } };
+    return true;
+  }
+
   private async *turnEvents(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
+    if (!opts.steers) this.cutShort = undefined;
     this.retrySettings();
     if (this.settingsNotice) yield this.settingsNotice;
     this.settingsNotice = undefined;
@@ -2115,11 +2156,9 @@ export class Session {
     const held = await this.secretHeldBack(opts.signal);
     if (held) {
       this.heldBack = true;
-      yield { type: 'notice', text: held, ends: true };
+      yield { type: 'notice', text: this.sayRefused(held), ends: true };
       return;
     }
-    const startModel = this.model;
-    const { awayFrom } = this;
     this.turn = opts.spoken ? { spoken: true } : {};
     this.stoppedBy = undefined;
     // Before anything else reads the message, as the model does that plans a web search for it: a hook may refuse it.
@@ -2131,16 +2170,22 @@ export class Session {
     this.unsent = false;
     for (const w of h?.warnings ?? []) yield { type: 'notice', text: w };
     if (h?.block) {
-      yield { type: 'notice', text: blockedByHook(h.block) };
+      yield { type: 'notice', text: this.sayRefused(blockedByHook(h.block)) };
       return;
     }
     this.arriving = ownersMessage(input, opts);
+    // Which model the turn runs on is settled first, with the message at hand: only that one's server is made ready.
+    const { handover } = this.cutShort ?? {};
+    this.cutShort = undefined;
+    const leftPinned = yield* this.leavesPinned(opts);
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
+    const startModel = this.model;
+    const { awayFrom } = this;
+    // Not when this turn starts on another model than the heavy one took the work from (a command's own).
+    const hasWork = handover?.from === startModel ? handover.to : undefined;
+    const heavy = hasWork !== undefined && (yield* this.mayHaveMessage(hasWork, opts.signal)) ? hasWork : undefined;
     await this.learnContextWindows(opts.signal);
-    // A provider with a start command is started now, and a local/… model stops what quail started for one.
-    const { prepareModelServer } = await import('../models/providerstart');
-    for await (const text of prepareModelServer(this.config, this.model, { signal: opts.signal }))
-      yield { type: 'notice', text };
+    yield* this.prepareServer(heavy ?? startModel, opts.signal);
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -2161,6 +2206,7 @@ export class Session {
 
     // Said aloud in Talk mode: the message's own <context> asks for a spoken answer (never the cached prefix).
     if (opts.spoken) extra = withSpokenContext(extra);
+    if (opts.steers) extra = withSteerContext(extra);
     if (hasInputBlock(opts.ownWords)) extra = withPipedNote(extra);
 
     if (h?.context.length)
@@ -2184,12 +2230,17 @@ export class Session {
     // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.
     const state = new TurnState(this.callable());
     // This message's own were checked as it was readied. Asked again, a server that never answers holds it twice as long.
-    if (hadPictures) yield* this.leaveOutUnseenPictures(opts.signal);
+    // Those of a message that was to go to a command's model were checked for that one.
+    if ((hadPictures || leftPinned) && !heavy) yield* this.leaveOutUnseenPictures(opts.signal);
     if (this.textHeldBack !== undefined) state.sentBack = 'now';
+    state.heavyRefused = heavy !== hasWork;
     this.running = { state, from };
 
     try {
+      if (heavy) yield* this.stayOn(heavy, state, opts.signal);
       for (let step = 0; step < this.config.maxSteps; step++) {
+        // Not while a plan is made, when nothing can be put right: at the step after it was approved.
+        if (!this.planMode) this.takeOver(state);
         yield* this.makeRoom(state, opts.signal);
         this.sinceCompaction++;
         if (this.sideRequestHold > 0) this.sideRequestHold--;
@@ -2226,6 +2277,9 @@ export class Session {
         state.endStep();
         const unsaved = this.saveAndReport();
         if (unsaved) yield unsaved;
+        if (this.endsForMessage(state, opts)) return;
+        // A handover that was put off for a message which then didn't go in (runToolCalls).
+        yield* this.escalate(state, opts.signal);
         const refused = state.refused.endStep(calls.length);
         if (refused) {
           yield this.stopped('refused-calls', refusedStepsNotice(refused, opts));
@@ -2256,6 +2310,7 @@ export class Session {
         };
         this.add(cut);
       }
+      this.leaveOwed(state);
       if (state.escalated && this.config.models.heavy !== startModel) {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
         this.model = startModel;
@@ -2265,6 +2320,78 @@ export class Session {
       const unsaved = this.saveAndReport();
       if (unsaved) yield unsaved;
     }
+  }
+
+  /**
+   * The files that an earlier turn left unchecked (StoredMessage.owes) count as edited by this one, whatever message
+   * started it. Once a turn, and only in code mode, which alone has these checks.
+   */
+  private takeOver(state: TurnState) {
+    if (state.owed || this.mode !== 'code') return;
+    const owed = owedIn(this.conversation.view.messages);
+    if (!owed) return;
+    state.owed = owed;
+    this.turn.edited ||= owed.verify;
+    state.edited ||= owed.finishGate;
+    state.uiEdited ||= owed.tryIt;
+  }
+
+  /**
+   * Notes with the last message which checks the turn leaves to the next: its own when it ended for a message, and else
+   * those it had taken over and never came to, as when it was stopped or failed.
+   */
+  private leaveOwed(state: TurnState) {
+    if (this.mode !== 'code') return;
+    if (this.cutShort) this.takeOver(state); // one whose plan was approved in its last step hasn't yet
+    const left = owedBy(state, !!this.turn.edited);
+    const { owed } = state;
+    if (this.cutShort) {
+      if (owed || left.verify || left.finishGate || left.tryIt) this.conversation.apply({ kind: 'owe', owes: left });
+    } else if (owed) this.conversation.apply({ kind: 'owe', owes: { ...owed, verify: owed.verify && left.verify } });
+  }
+
+  /**
+   * Takes the turn off the model that its command's file names when that one may not have the turn's message. That model
+   * was chosen (pinForTurn) before what the message attaches was read, and the message can be the owner's own words, sent
+   * into the turn of the command. Returns whether it did, and tells the owner.
+   */
+  private async *leavesPinned({ signal, steers }: MessageOptions): AsyncGenerator<AgentEvent, boolean> {
+    const { model: named, pins, awayFrom: own } = this;
+    if (!pins?.model || own === undefined) return false;
+    await this.learnWhereModelsRun(signal);
+    const out = this.sendsOutTo(named, own);
+    if (!out) return false;
+    this.unpin?.();
+    pinForTurn(this, { think: pins.think });
+    if (!signal.aborted) yield { type: 'notice', text: keptOn(turnOf(steers), this.model, named, out) };
+    return true;
+  }
+
+  /**
+   * Whether `heavy`, which has the work that the turn's message goes on with, may have that message too: by the rule a
+   * handover follows (escalationTarget), with what the message attaches and what that model has read itself counted. It
+   * is loaded and has read the conversation, so the work stays with it; if not, the owner is told.
+   */
+  private async *mayHaveMessage(heavy: string, signal: AbortSignal): AsyncGenerator<AgentEvent, boolean> {
+    await this.learnWhereModelsRun(signal);
+    const out = this.sendsOutTo(heavy);
+    if (out && !signal.aborted) yield { type: 'notice', text: notSentTo(heavy, out) };
+    return !out;
+  }
+
+  /** A provider with a start command is started now, and a local/… model stops what quail started for one. */
+  private async *prepareServer(model: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    const { prepareModelServer } = await import('../models/providerstart');
+    for await (const text of prepareModelServer(this.config, model, { signal })) yield { type: 'notice', text };
+  }
+
+  /** The turn starts on the heavy model, as one that was handed to it: it can give it back, and does at its end. */
+  private async *stayOn(heavy: string, state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    state.escalated = true;
+    state.handedOverFrom = this.model;
+    this.awayFrom ??= this.model;
+    this.model = heavy;
+    yield* this.leaveOutUnseenPictures(signal);
   }
 
   /**
@@ -2925,6 +3052,8 @@ export class Session {
       this.nextStep = 'try_it';
       return 'again';
     }
+    // Whatever an earlier turn left is checked by now, or nothing checks it.
+    if (state.owed && !this.planMode) state.owed = NOTHING_OWED;
     const h = state.stopBlocks < 3 && (await this.runHook('Stop', opts.signal, { result: assistant?.content }));
     if (!h) return 'done';
     for (const w of h.warnings) yield { type: 'notice', text: w };
@@ -3001,6 +3130,7 @@ export class Session {
       yield { type: 'notice', text: run.skip };
       return 'passed';
     }
+    state.unverified = true;
     const r = yield* runVerify(verify, {
       config: this.config,
       cwd: this.cwd,
@@ -3009,6 +3139,7 @@ export class Session {
       offline: run.offline,
     });
     if (opts.signal.aborted) return 'done';
+    state.unverified = !r.ok;
     if (r.ok) return 'passed';
     state.verifyRounds++;
     this.add({ role: 'user', kind: 'harness', content: r.message });
@@ -3122,6 +3253,8 @@ export class Session {
       text: `${heavy} couldn't answer: ${why.replace(/\.$/, '')}. ${from} carries on with the turn.`,
       discard: true,
     };
+    // Making the heavy one's server ready may have stopped this one's, in a turn that started there (turnEvents).
+    yield* this.prepareServer(from, signal);
     yield* this.leaveOutUnseenPictures(signal);
     return 'retry';
   }
@@ -3144,10 +3277,7 @@ export class Session {
     const out = this.sendsOutTo(heavy);
     if (out) {
       state.heavyRefused = true;
-      yield {
-        type: 'notice',
-        text: `Didn't send this conversation to ${heavy}: it ${out.taint}, and ${heavy} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`,
-      };
+      yield { type: 'notice', text: notSentTo(heavy, out) };
       return;
     }
     return heavy;
@@ -3158,12 +3288,13 @@ export class Session {
    * it read a secret or a file outside the project (the egress guard, `[permissions] askNetworkAfterSecrets`) and
    * `model` doesn't run on this machine, as far as quail knows (runsHere). A session model on the same server has
    * already sent it everything, so that move sends nothing new out. Both are looked up as the profile routes them:
-   * between turns the session's own may still be a name for another model.
+   * between turns the session's own may still be a name for another model. `from`: the model it goes from, when the
+   * session is on `model` already.
    */
-  sendsOutTo(model: string): { taint: string; place: string } | undefined {
+  sendsOutTo(model: string, from = this.model): { taint: string; place: string } | undefined {
     const { host } = this.config;
     const to = routeModel(this.config, model);
-    const own = routeModel(this.config, this.model);
+    const own = routeModel(this.config, from);
     if (to === own || runsHere(host, to)) return;
     const server = serverOf(host, to);
     if (server !== undefined && server === serverOf(host, own)) return;
@@ -3357,7 +3488,8 @@ export class Session {
       }
     }
     if (cut) yield* this.runner.cutOff(calls[calls.length - 1], cutOffAt, state);
-    yield* this.escalate(state, opts.signal);
+    // The turn is about to end for a message: the heavy model would be loaded for nothing.
+    if (!opts.steering?.waits()) yield* this.escalate(state, opts.signal);
   }
 
   /** What the tool-call runner reads from this session, live, and the session's steps it calls back into. */

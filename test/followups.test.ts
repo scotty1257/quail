@@ -149,4 +149,111 @@ describe('follow-up queue', () => {
     expect(q.labels()).toEqual(['one']);
     expect(q.length).toBe(1);
   });
+
+  describe('a message sent into the running turn', () => {
+    const run = () => ({ turn: vi.fn(), shell: vi.fn() });
+    const readying = () => ({ waitsFor: 'command' as const, stop: new AbortController() });
+    /** A queue whose turn runs, with these behind it. */
+    const working = (...texts: string[]) => {
+      const q = new FollowupQueue();
+      q.started('the first');
+      for (const text of texts) q.push({ text });
+      return q;
+    };
+
+    it('is the oldest, taken once at a step, and starts the next turn as one that steers', () => {
+      const q = working('second', 'third');
+      expect(q.goesIn).toBe('can');
+      expect(q.steering.waits()).toBe(false);
+      expect(q.steering.take()).toBe(false);
+      expect(q.sendIn()).toBeUndefined();
+      expect(q.goesIn).toBe('asked');
+      expect(q.steering.waits()).toBe(true);
+      expect(q.steering.take()).toBe(true);
+      expect(q.steering.take()).toBe(false);
+      expect(q.ended(false)).toBeUndefined();
+      const to = run();
+      drainNext(q, to);
+      expect(to.turn).toHaveBeenLastCalledWith('second', expect.objectContaining({ steers: true }));
+      // The one behind it waits for that turn, as ever.
+      q.started('second');
+      expect(q.goesIn).toBe('can');
+      expect(q.steering.waits()).toBe(false);
+      drainNext(q, to);
+      expect(to.turn.mock.lastCall?.[1].steers).toBeUndefined();
+    });
+
+    it('goes on with the model of the turn’s command, unless it is one that names its own', () => {
+      const pins = { model: 'other', think: false };
+      for (const [own, model] of [
+        [{}, 'other'],
+        [{ model: 'mine' }, 'mine'],
+      ] as const) {
+        const q = working();
+        q.push({ text: 'second', ...own });
+        q.push({ text: 'third' });
+        q.sendIn();
+        q.steering.take(pins);
+        const to = run();
+        drainNext(q, to);
+        drainNext(q, to);
+        expect(to.turn.mock.calls.map(([, opts]) => opts.model)).toEqual([model, undefined]);
+      }
+    });
+
+    it('is an ordinary one again when the turn ends by itself, or is stopped, before the step', () => {
+      const q = working('second');
+      q.sendIn();
+      q.ended(false);
+      expect(q.goesIn).toBeUndefined();
+      const to = run();
+      drainNext(q, to);
+      expect(to.turn.mock.lastCall?.[1].steers).toBeUndefined();
+    });
+
+    it('can be taken back once marked, and not once the turn has ended for it', () => {
+      const q = working('second');
+      q.sendIn();
+      expect(q.recall()).toBe('second');
+      expect(q.steering.waits()).toBe(false);
+      q.push({ text: 'third' });
+      q.sendIn();
+      q.steering.take();
+      expect(q.recall()).toBeUndefined();
+      expect(q.waiting()).toEqual(['third']);
+    });
+
+    it('is none without a turn: while /compact runs, for one', () => {
+      const q = new FollowupQueue();
+      q.push({ text: 'second' });
+      expect(q.goesIn).toBeUndefined();
+      expect(q.sendIn()).toBeUndefined();
+      expect(q.steering.waits()).toBe(false);
+    });
+
+    it('is no !cmd, which says why', () => {
+      const q = new FollowupQueue();
+      q.started('the first');
+      q.push({ text: 'npm test', shell: true });
+      q.push({ text: 'second' });
+      expect(q.goesIn).toBeUndefined();
+      expect(q.sendIn()).toBe(
+        "A shell command sends nothing to the model, so it can't go in now: it runs when quail is done.",
+      );
+      expect(q.steering.waits()).toBe(false);
+    });
+
+    it('goes in as it was readied, once it is', () => {
+      const q = working();
+      const place = { text: '', display: '/review', readying: readying() };
+      q.push(place);
+      q.sendIn();
+      expect(q.goesIn).toBe('asked');
+      expect(q.steering.waits()).toBe(false);
+      expect(q.steering.take()).toBe(false);
+      q.settle(place, { text: 'Review it.', display: '/review' });
+      expect(q.steering.waits()).toBe(true);
+      expect(q.steering.take()).toBe(true);
+    });
+  });
 });

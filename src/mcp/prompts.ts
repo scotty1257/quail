@@ -1,5 +1,7 @@
 import { aboutLine } from './about';
 import type { McpClient, McpPrompt } from './client';
+import { resourceReadTaint } from './resources';
+import { readsFiles } from './tools';
 
 /**
  * MCP prompts as slash commands: each running server's prompts become /<server>:<prompt>, and typing one fetches the
@@ -20,8 +22,11 @@ export interface PromptCommand {
   server: PromptServer;
 }
 
-/** What a typed prompt command turned into: the turn's text, or why there is no turn. */
-export type PromptExpansion = { text: string } | { error: string };
+/**
+ * What a typed prompt command turned into: the turn's text, or why there is no turn. `read`: what the server read for
+ * it that the egress guard counts, as for a custom command (Expansion.read).
+ */
+export type PromptExpansion = { text: string; read?: string } | { error: string };
 
 /**
  * The commands for these servers' prompts, in server order. A name that can't be typed (it holds whitespace) is left
@@ -129,6 +134,22 @@ function restOf(text: string, words: Token[], named: Token[]): string {
 export const promptCommandNamed = (cmd: string, commands: PromptCommand[]): PromptCommand | undefined =>
   commands.find((c) => c.name.toLowerCase() === cmd.toLowerCase());
 
+/** The address of each resource in a prompt's text, as McpClient.getPrompt writes it. */
+const RESOURCE = /<resource uri="([\s\S]*?)">\n/g;
+
+/**
+ * What a prompt's text holds that must not leave the machine, by the rule for a resource the model reads
+ * (resourceReadTaint). A resource without an address counts, and so does any text of a server that looks like a file
+ * server: quail can't see which files it read.
+ */
+function promptReadTaint(server: string, text: string): string | undefined {
+  for (const [, uri] of text.matchAll(RESOURCE)) {
+    const read = uri ? resourceReadTaint({ uri, server }) : `read an unnamed resource through MCP server ${server}`;
+    if (read) return read;
+  }
+  if (readsFiles(server, '')) return `used a prompt of MCP server ${server}, which reads files quail can't check`;
+}
+
 /**
  * What a prompt command sends for the arguments typed after it: the prompt's text for the turn, or an error to show
  * instead (a usage line, or the server's own error when prompts/get failed). `signal` stops waiting for the server.
@@ -145,7 +166,8 @@ export async function expandPromptCommand(
     // An empty turn would send the model nothing to answer.
     if (!text.trim())
       return { error: `MCP server "${command.server.name}" returned an empty prompt for ${command.prompt.name}.` };
-    return { text };
+    const read = promptReadTaint(command.server.name, text);
+    return { text, ...(read && { read }) };
   } catch (e) {
     return {
       error: `MCP server "${command.server.name}" couldn't give the prompt ${command.prompt.name}: ${(e as Error).message}`,
