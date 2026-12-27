@@ -1,6 +1,93 @@
 import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
-import { type MouseEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import {
+  createContext,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { MoreHoriz } from '../icons';
 import { type MenuPoint, rowMenuPoint, selectionAt } from '../rowmenu';
+
+/** Holds the rows a menu is in as they are; what it returns lets them go. */
+type HoldRows = () => () => void;
+
+const RowsHold = createContext<HoldRows | undefined>(undefined);
+
+/**
+ * Draws a list of conversations from `rows`, and keeps it as it is while the menu of one of them is open. The engine's
+ * news reorders these lists at any time, and a menu goes with its row: React moves a row by taking it out of the page
+ * for a moment, which shuts the menu, and one that goes under another heading is drawn anew. The keyboard would be
+ * nowhere then, and the Escape meant for the menu would decline an approval that waits.
+ */
+export function SteadyRows<T>({ rows, children }: { rows: T; children: (rows: T) => ReactNode }): ReactNode {
+  const [held, setHeld] = useState<{ rows: T }>();
+  const shown = held ? held.rows : rows;
+  const drawn = useRef(shown);
+  useLayoutEffect(() => {
+    drawn.current = shown;
+  }, [shown]);
+  /** How many menus are open: a right-click opens the next one before the last has gone. */
+  const menus = useRef(0);
+  const hold = useCallback(() => {
+    menus.current++;
+    setHeld((last) => last ?? { rows: drawn.current });
+    return () => {
+      menus.current--;
+      if (menus.current === 0) setHeld(undefined);
+    };
+  }, []);
+  return <RowsHold.Provider value={hold}>{children(shown)}</RowsHold.Provider>;
+}
+
+/** Keeps the list this row is in as it is while the row's menu is open. */
+function useRowsHeld(isOpen: boolean): void {
+  const hold = useContext(RowsHold);
+  useEffect(() => (isOpen ? hold?.() : undefined), [isOpen, hold]);
+}
+
+/**
+ * A row's ⋯: a quiet icon button that opens its menu. `className` shows it only while the row is pointed at or has the
+ * keyboard (app.css).
+ */
+export function RowMore({
+  label,
+  className,
+  items,
+}: {
+  label: string;
+  className: string;
+  items: DropdownMenuOption[];
+}): ReactNode {
+  const [isOpen, setOpen] = useState(false);
+  useRowsHeld(isOpen);
+  return (
+    <DropdownMenu
+      isMenuOpen={isOpen}
+      onOpenChange={setOpen}
+      placement="below"
+      alignment="end"
+      items={items}
+      renderTrigger={(trigger) => (
+        <IconButton
+          className={className}
+          variant="ghost"
+          size="sm"
+          label={label}
+          icon={<Icon icon={MoreHoriz} />}
+          {...trigger}
+        />
+      )}
+    />
+  );
+}
 
 /** What a row spreads on its own element to hear its right-clicks. */
 interface RowHandlers {
@@ -44,6 +131,7 @@ export function useRowMenu(label: string, items: () => DropdownMenuOption[]): { 
 function PointMenu({ at, label, items }: { at: MenuPoint; label: string; items: DropdownMenuOption[] }): ReactNode {
   const [isOpen, setOpen] = useState(false);
   useLayoutEffect(() => setOpen(true), []);
+  useRowsHeld(isOpen);
   return (
     <DropdownMenu
       isMenuOpen={isOpen}

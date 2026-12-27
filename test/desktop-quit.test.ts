@@ -54,10 +54,10 @@ const fake = await vi.hoisted(async () => {
     stole: 0,
     /* The menu bar as it was last set. */
     menu: [] as any[],
-    /* The right-click menus opened, in order, and what their items asked of a window or the Mac. */
+    /* The right-click menus opened, in order, how each was, and what their items asked of a window or the Mac. */
     popped: [] as any[][],
+    poppedAt: [] as any[],
     done: [] as unknown[][],
-    clipboard: ['text/plain'] as string[],
   };
   const nativeTheme = { themeSource: 'system', shouldUseDarkColors: false };
   const powerMonitor = new EventEmitter();
@@ -86,6 +86,11 @@ const fake = await vi.hoisted(async () => {
     replaceMisspelling = (word: string) => state.done.push(['replaceMisspelling', word]);
     showDefinitionForSelection = () => state.done.push(['showDefinitionForSelection']);
     copyImageAt = (x: number, y: number) => state.done.push(['copyImageAt', x, y]);
+    cut = () => state.done.push(['cut', this.id]);
+    copy = () => state.done.push(['copy', this.id]);
+    paste = () => state.done.push(['paste', this.id]);
+    pasteAndMatchStyle = () => state.done.push(['pasteAndMatchStyle', this.id]);
+    selectAll = () => state.done.push(['selectAll', this.id]);
     session = {
       addWordToSpellCheckerDictionary: (word: string) => state.done.push(['addWordToSpellCheckerDictionary', word]),
     };
@@ -120,6 +125,7 @@ const fake = await vi.hoisted(async () => {
     }
     show() {}
     focus() {}
+    isFocused = () => state.focused === this;
     restore() {}
     isDestroyed = () => false;
     isMinimized = () => false;
@@ -199,10 +205,16 @@ const fake = await vi.hoisted(async () => {
     },
     Menu: {
       setApplicationMenu: (menu: any[]) => (state.menu = menu),
-      buildFromTemplate: (t: any[]) => Object.assign([...t], { popup: () => state.popped.push(t) }),
+      buildFromTemplate: (t: any[]) =>
+        Object.assign([...t], {
+          popup: (o: unknown) => {
+            state.popped.push(t);
+            state.poppedAt.push(o);
+          },
+        }),
     },
+    /* With nothing that reads it: macOS asks the owner before an app reads what another app copied. */
     clipboard: {
-      read: async () => [{ types: state.clipboard }],
       writeText: async (text: string) => state.done.push(['writeText', text]),
     },
     MessageChannelMain: class {
@@ -317,8 +329,8 @@ beforeEach(() => {
     unregisteredAll: false,
     stole: 0,
     popped: [],
+    poppedAt: [],
     done: [],
-    clipboard: ['text/plain'],
   });
   Object.assign(fake.nativeTheme, { themeSource: 'system', shouldUseDarkColors: false });
   for (const file of ['windows.json', 'theme.json', 'engine.log'])
@@ -896,7 +908,7 @@ describe('A right-click', () => {
     mediaType: 'none',
     hasImageContents: false,
     ...o,
-    editFlags: { canCut: false, canCopy: true, canPaste: true, canSelectAll: false },
+    editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true },
   });
   /* Right-clicks in a window, chooses the item, and returns what that did. */
   const choose = async (win: any, params: object, label: string) => {
@@ -935,19 +947,39 @@ describe('A right-click', () => {
     expect(fake.state.popped).toEqual([]);
   });
 
-  it('offers Paste for what the clipboard holds', async () => {
+  it('edits in the window that was clicked, with another in front', async () => {
     const home = await launchApp();
-    const pastes = async (types: string[]) => {
-      fake.state.clipboard = types;
-      home.webContents.emit('context-menu', {}, clicked({ isEditable: true }));
-      await settle();
-      return fake.state.popped.at(-1)?.flatMap((item: any) => (item.role?.startsWith('paste') ? [item.role] : []));
+    fake.state.focused = home;
+    const behind = editedDocument('notes.md');
+    const at = behind.webContents.id;
+    const typing = { isEditable: true };
+    expect(await choose(behind, typing, 'Cut')).toEqual([['cut', at]]);
+    expect(await choose(behind, typing, 'Copy')).toEqual([['copy', at]]);
+    expect(await choose(behind, typing, 'Paste')).toEqual([['paste', at]]);
+    expect(await choose(behind, typing, 'Select All')).toEqual([['selectAll', at]]);
+    if (process.platform === 'darwin')
+      expect(await choose(behind, typing, 'Paste and Match Style')).toEqual([['pasteAndMatchStyle', at]]);
+  });
+
+  it.runIf(process.platform === 'darwin')('speaks in the window in front alone, whose words macOS reads', async () => {
+    const home = await launchApp();
+    fake.state.focused = home;
+    const speaks = (win: any) => {
+      win.webContents.emit('context-menu', {}, clicked({ selectionText: 'kestrel' }));
+      return fake.state.popped.at(-1)?.some((item: any) => item.role === 'startSpeaking');
     };
-    expect(await pastes(['text/plain'])).toEqual(
-      process.platform === 'darwin' ? ['paste', 'pasteAndMatchStyle'] : ['paste'],
-    );
-    expect(await pastes(['image/png'])).toEqual(['paste']);
-    expect(await pastes(['electron application/findtext'])).toEqual([]);
+    expect(speaks(home)).toBe(true);
+    expect(speaks(editedDocument('notes.md'))).toBe(false);
+  });
+
+  it('opens at the pointer, and from the keyboard at the words it is about', async () => {
+    const home = await launchApp();
+    const openedBy = (menuSourceType: string) => {
+      home.webContents.emit('context-menu', {}, clicked({ isEditable: true, menuSourceType }));
+      return fake.state.poppedAt.at(-1);
+    };
+    expect(openedBy('mouse')).toEqual({ window: home });
+    expect(openedBy('keyboard')).toEqual({ window: home, x: 12, y: 34 });
   });
 
   it('does nothing for a window that closed while its menu was open', async () => {

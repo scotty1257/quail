@@ -26,8 +26,15 @@ export type ContextParams = Pick<
   editFlags: Pick<ContextMenuParams['editFlags'], 'canCut' | 'canCopy' | 'canPaste' | 'canSelectAll'>;
 };
 
-/** What an item asks of the main process, where no role of Electron's does it. */
+/**
+ * An edit, by the name of the clicked page's own method for it. Electron's roles of the same names act on the window in
+ * front, and a right-click leaves a window that is behind where it is: Paste would land in the other one's box.
+ */
+type EditCommand = 'cut' | 'copy' | 'paste' | 'pasteAndMatchStyle' | 'selectAll';
+
+/** What an item asks of the main process, for the page that was clicked. */
 export type ContextDeed =
+  | { kind: 'edit'; command: EditCommand }
   | { kind: 'replace'; word: string }
   | { kind: 'learn'; word: string }
   | { kind: 'lookUp' }
@@ -37,8 +44,8 @@ export type ContextDeed =
 
 export interface ContextMenuOptions {
   platform: NodeJS.Platform;
-  /** The types of data on the clipboard (ClipboardItem.types), which say what Paste would do. */
-  clipboard: readonly string[];
+  /** Whether the clicked window is the one in front, the only one whose selection macOS reads aloud. */
+  focused: boolean;
   act: (deed: ContextDeed) => void;
 }
 
@@ -46,9 +53,6 @@ type Items = MenuItemConstructorOptions[];
 
 /** How many spellings a misspelled word is offered. */
 const MAX_SPELLINGS = 5;
-
-/** What ⌘F last looked for, which Electron lists with the clipboard's types though no Paste gives it. */
-const FIND_TEXT = 'electron application/findtext';
 
 /** How much of a selection Look Up names: enough to know it by, in a menu of a usual width. */
 const LOOK_UP_CHARS = 25;
@@ -62,7 +66,7 @@ const LOOK_UP_CHARS = 25;
  * gone is taken for one.
  */
 export function contextMenuTemplate(params: ContextParams, o: ContextMenuOptions): Items {
-  if (params.frame?.parent !== null) return copyItems(params);
+  if (params.frame?.parent !== null) return copyItems(params, o);
   if (params.isEditable) return inSections(...spellingSections(params, o), editItems(params, o));
   return inSections(linkItems(params, o), imageItems(params, o), ...selectionSections(params, o));
 }
@@ -73,9 +77,14 @@ const inSections = (...sections: Items[]): Items =>
     .filter((items) => items.length > 0)
     .flatMap((items, i) => (i > 0 ? [{ type: 'separator' }, ...items] : items));
 
+const editItem = (label: string, command: EditCommand, o: ContextMenuOptions): MenuItemConstructorOptions => ({
+  label,
+  click: () => o.act({ kind: 'edit', command }),
+});
+
 /** Copy, when there is text to copy. */
-const copyItems = ({ selectionText, editFlags }: ContextParams): Items =>
-  editFlags.canCopy && selectionText.trim() ? [{ role: 'copy' }] : [];
+const copyItems = ({ selectionText, editFlags }: ContextParams, o: ContextMenuOptions): Items =>
+  editFlags.canCopy && selectionText.trim() ? [editItem('Copy', 'copy', o)] : [];
 
 function spellingSections({ misspelledWord, dictionarySuggestions }: ContextParams, o: ContextMenuOptions): Items[] {
   if (!misspelledWord) return [];
@@ -89,16 +98,19 @@ function spellingSections({ misspelledWord, dictionarySuggestions }: ContextPara
   ];
 }
 
-/** The edits that would do something here. Chromium says what the box allows, and not whether there is any to paste. */
-function editItems({ editFlags }: ContextParams, { platform, clipboard }: ContextMenuOptions): Items {
-  const pastes = editFlags.canPaste && clipboard.some((type) => type !== FIND_TEXT);
-  const pastesText = editFlags.canPaste && clipboard.includes('text/plain');
+/**
+ * The edits the box allows. Paste is there with nothing to paste too: finding out reads the clipboard, and macOS asks
+ * the owner before an app reads what another app copied.
+ */
+function editItems({ editFlags }: ContextParams, o: ContextMenuOptions): Items {
   return [
-    ...(editFlags.canCut ? [{ role: 'cut' } as const] : []),
-    ...(editFlags.canCopy ? [{ role: 'copy' } as const] : []),
-    ...(pastes ? [{ role: 'paste' } as const] : []),
-    ...(pastesText && platform === 'darwin' ? [{ role: 'pasteAndMatchStyle' } as const] : []),
-    ...(editFlags.canSelectAll ? [{ role: 'selectAll' } as const] : []),
+    ...(editFlags.canCut ? [editItem('Cut', 'cut', o)] : []),
+    ...(editFlags.canCopy ? [editItem('Copy', 'copy', o)] : []),
+    ...(editFlags.canPaste ? [editItem('Paste', 'paste', o)] : []),
+    ...(editFlags.canPaste && o.platform === 'darwin'
+      ? [editItem('Paste and Match Style', 'pasteAndMatchStyle', o)]
+      : []),
+    ...(editFlags.canSelectAll ? [editItem('Select All', 'selectAll', o)] : []),
   ];
 }
 
@@ -117,13 +129,20 @@ function imageItems({ mediaType, hasImageContents, x, y }: ContextParams, o: Con
   return [{ label: 'Copy Image', click: () => o.act({ kind: 'copyImage', x, y }) }];
 }
 
-/** Look Up, Copy and Start Speaking, as macOS sets them out; the dictionary and the voice are macOS's. */
+/**
+ * Look Up, Copy and Start Speaking, as macOS sets them out; the dictionary and the voice are macOS's. Speaking is a role
+ * of Electron's alone, so it is offered only where that role finds these words.
+ */
 function selectionSections(params: ContextParams, o: ContextMenuOptions): Items[] {
   const text = params.selectionText.replace(/\s+/g, ' ').trim();
   if (!text) return [];
-  if (o.platform !== 'darwin') return [copyItems(params)];
+  if (o.platform !== 'darwin') return [copyItems(params, o)];
   const lookUp = `Look Up “${asLabel(clipToWords(text, LOOK_UP_CHARS))}”`;
-  return [[{ label: lookUp, click: () => o.act({ kind: 'lookUp' }) }], copyItems(params), [{ role: 'startSpeaking' }]];
+  return [
+    [{ label: lookUp, click: () => o.act({ kind: 'lookUp' }) }],
+    copyItems(params, o),
+    o.focused ? [{ role: 'startSpeaking' }] : [],
+  ];
 }
 
 /**

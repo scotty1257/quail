@@ -1,5 +1,5 @@
 import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell';
-import { DropdownMenu, DropdownMenuItem, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
+import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { type UsePopoverReturn, usePopover } from '@astryxdesign/core/Popover';
@@ -24,7 +24,6 @@ import {
   Brain,
   Laptop,
   LogOut,
-  MoreHoriz,
   NavArrowDown,
   NavArrowRight,
   Settings,
@@ -39,7 +38,7 @@ import { modeLabel, renameBlurCancels } from '../sessions';
 import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
 import { onEscape, RisingBanner, saveAndClose, usePending } from './page';
-import { useRowMenu } from './RowMenu';
+import { RowMore, SteadyRows, useRowMenu } from './RowMenu';
 import { type RenameKeeper, useKeptRename } from './renames';
 import { rowMenu } from './Sessions';
 
@@ -370,7 +369,7 @@ function RecentRowItem({
         className="shell-recent-title"
         data-recent={item.id}
         endContent={item.activity && <ActivityMark activity={item.activity} />}
-        actions={menu && <RecentRowMenu label={moreName} items={items(menu)} />}
+        actions={menu && <RowMore className="shell-recent-more" label={moreName} items={items(menu)} />}
       />
       {menu && rightClick.menu}
     </div>
@@ -396,30 +395,6 @@ function ActivityMark({ activity }: { activity: ChatActivity }): ReactNode {
   );
 }
 
-/**
- * A Recent row's ⋯: a quiet icon button, shown while the row is pointed at or has the keyboard (app.css), opening the
- * row menu the Conversations page has.
- */
-function RecentRowMenu({ label, items }: { label: string; items: DropdownMenuOption[] }): ReactNode {
-  return (
-    <DropdownMenu
-      placement="below"
-      alignment="end"
-      items={items}
-      renderTrigger={(trigger) => (
-        <IconButton
-          className="shell-recent-more"
-          variant="ghost"
-          size="sm"
-          label={label}
-          icon={<Icon icon={MoreHoriz} />}
-          {...trigger}
-        />
-      )}
-    />
-  );
-}
-
 /** Recent's conversations, the id of the open one among them, what their ⋯ menus do, and what picking one does. */
 interface RecentProps {
   recent: RecentItem[];
@@ -435,18 +410,24 @@ interface RecentProps {
  * alone: the drawer's fold button stands in for it.
  */
 function RecentGroups({ recent, firstHidden, ...rows }: RecentProps & { firstHidden: boolean }): ReactNode {
-  return recentGroups(recent, Date.now()).map((group, i) => (
-    <SideNavSection
-      key={group.label}
-      title={group.label}
-      isHeaderHidden={firstHidden && i === 0}
-      className="shell-recent-group"
-    >
-      {group.items.map((c) => (
-        <RecentRow key={c.id} item={c} {...rows} />
-      ))}
-    </SideNavSection>
-  ));
+  return (
+    <SteadyRows rows={recentGroups(recent, Date.now())}>
+      {(groups) =>
+        groups.map((group, i) => (
+          <SideNavSection
+            key={group.label}
+            title={group.label}
+            isHeaderHidden={firstHidden && i === 0}
+            className="shell-recent-group"
+          >
+            {group.items.map((c) => (
+              <RecentRow key={c.id} item={c} {...rows} />
+            ))}
+          </SideNavSection>
+        ))
+      }
+    </SteadyRows>
+  );
 }
 
 /**

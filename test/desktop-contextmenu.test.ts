@@ -33,11 +33,11 @@ const words = (selectionText: string, o: Partial<ContextParams> = {}) =>
 const box = (o: Partial<ContextParams> = {}) =>
   click({ isEditable: true, editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true }, ...o });
 
-function open(params: ContextParams, o: { platform?: NodeJS.Platform; clipboard?: string[] } = {}) {
+function open(params: ContextParams, o: { platform?: NodeJS.Platform; focused?: boolean } = {}) {
   const done: ContextDeed[] = [];
   const items = contextMenuTemplate(params, {
     platform: o.platform ?? 'darwin',
-    clipboard: o.clipboard ?? ['text/plain'],
+    focused: o.focused ?? true,
     act: (deed) => done.push(deed),
   });
   const choose = (label: string) => {
@@ -54,27 +54,29 @@ const names = (items: MenuItemConstructorOptions[]) =>
 
 describe('a right-click in text you type in', () => {
   it('offers the edits that would do something', () => {
-    expect(open(box()).names).toEqual(['cut', 'copy', 'paste', 'pasteAndMatchStyle', 'selectAll']);
+    expect(open(box()).names).toEqual(['Cut', 'Copy', 'Paste', 'Paste and Match Style', 'Select All']);
     const nothingSelected = { ...NO_EDITS, canPaste: true, canSelectAll: true };
-    expect(open(box({ editFlags: nothingSelected })).names).toEqual(['paste', 'pasteAndMatchStyle', 'selectAll']);
+    expect(open(box({ editFlags: nothingSelected })).names).toEqual(['Paste', 'Paste and Match Style', 'Select All']);
     // A password is never cut or copied.
-    expect(open(box({ editFlags: { ...NO_EDITS, canPaste: true } })).names).toEqual(['paste', 'pasteAndMatchStyle']);
+    expect(open(box({ editFlags: { ...NO_EDITS, canPaste: true } })).names).toEqual(['Paste', 'Paste and Match Style']);
+    expect(open(box({ editFlags: { ...NO_EDITS, canSelectAll: true } })).names).toEqual(['Select All']);
+    expect(open(box(), { platform: 'linux' }).names).toEqual(['Cut', 'Copy', 'Paste', 'Select All']);
   });
 
-  it('offers Paste only with something on the clipboard, and Paste and Match Style only with words on it', () => {
-    const empty = { ...NO_EDITS, canPaste: true };
-    expect(open(box({ editFlags: empty }), { clipboard: [] }).names).toEqual([]);
-    // What was last looked for with ⌘F, which Electron lists with the rest.
-    expect(open(box({ editFlags: empty }), { clipboard: ['electron application/findtext'] }).names).toEqual([]);
-    expect(open(box({ editFlags: empty }), { clipboard: ['image/png'] }).names).toEqual(['paste']);
-    expect(open(box({ editFlags: empty }), { clipboard: ['text/html', 'text/plain'] }).names).toHaveLength(2);
+  it('asks for each edit in the window that was clicked, and for no role, which acts on the one in front', () => {
+    const { items, names, choose, done } = open(box(), { focused: false });
+    expect(items.flatMap((item) => item.role ?? [])).toEqual([]);
+    for (const name of names) choose(name);
+    expect(done).toEqual(
+      ['cut', 'copy', 'paste', 'pasteAndMatchStyle', 'selectAll'].map((command) => ({ kind: 'edit', command })),
+    );
   });
 
   it('puts up to five spellings first, then Add to Dictionary', () => {
     const { names, choose, done } = open(
       box({ misspelledWord: 'wrld', dictionarySuggestions: ['world', 'wild', 'weld', 'wold', 'wrud', 'ward'] }),
     );
-    expect(names.slice(0, 9)).toEqual(['world', 'wild', 'weld', 'wold', 'wrud', '-', 'Add to Dictionary', '-', 'cut']);
+    expect(names.slice(0, 9)).toEqual(['world', 'wild', 'weld', 'wold', 'wrud', '-', 'Add to Dictionary', '-', 'Cut']);
     choose('wild');
     choose('Add to Dictionary');
     expect(done).toEqual([
@@ -93,13 +95,18 @@ describe('a right-click in text you type in', () => {
 describe('a right-click on what the page shows', () => {
   it('looks up, copies and speaks selected text', () => {
     const { names, choose, done } = open(words('kestrel'));
-    expect(names).toEqual(['Look Up “kestrel”', '-', 'copy', '-', 'startSpeaking']);
+    expect(names).toEqual(['Look Up “kestrel”', '-', 'Copy', '-', 'startSpeaking']);
     choose('Look Up “kestrel”');
-    expect(done).toEqual([{ kind: 'lookUp' }]);
+    choose('Copy');
+    expect(done).toEqual([{ kind: 'lookUp' }, { kind: 'edit', command: 'copy' }]);
+  });
+
+  it('speaks only in the window in front, the one whose selection macOS would read', () => {
+    expect(open(words('kestrel'), { focused: false }).names).toEqual(['Look Up “kestrel”', '-', 'Copy']);
   });
 
   it('offers only Copy off the Mac, which has the dictionary and the voice', () => {
-    expect(open(words('kestrel'), { platform: 'linux' }).names).toEqual(['copy']);
+    expect(open(words('kestrel'), { platform: 'linux' }).names).toEqual(['Copy']);
   });
 
   it('names a long selection by its start, on one line, with its & and what can’t be seen written out', () => {
@@ -115,7 +122,7 @@ describe('a right-click on what the page shows', () => {
 
   it('opens a link in the browser and copies its address', () => {
     const { names, choose, done } = open(words('the docs', { linkURL: 'https://example.com/a?b=c&d' }));
-    expect(names).toEqual(['Open Link', 'Copy Link', '-', 'Look Up “the docs”', '-', 'copy', '-', 'startSpeaking']);
+    expect(names).toEqual(['Open Link', 'Copy Link', '-', 'Look Up “the docs”', '-', 'Copy', '-', 'startSpeaking']);
     choose('Open Link');
     choose('Copy Link');
     expect(done).toEqual([
@@ -168,8 +175,8 @@ describe('a right-click in a mockup’s frame, which the model wrote', () => {
   };
 
   it('offers Copy for selected text and nothing else, whatever is under it', () => {
-    expect(open(words('Buy now', { frame: FRAME, ...everything })).names).toEqual(['copy']);
-    expect(open(box({ frame: FRAME, selectionText: 'typed', ...everything })).names).toEqual(['copy']);
+    expect(open(words('Buy now', { frame: FRAME, ...everything })).names).toEqual(['Copy']);
+    expect(open(box({ frame: FRAME, selectionText: 'typed', ...everything })).names).toEqual(['Copy']);
   });
 
   it('offers nothing without a selection', () => {
@@ -178,13 +185,13 @@ describe('a right-click in a mockup’s frame, which the model wrote', () => {
   });
 
   it('is taken to be one when the frame is already gone', () => {
-    expect(open(words('Buy now', { frame: null, ...everything })).names).toEqual(['copy']);
+    expect(open(words('Buy now', { frame: null, ...everything })).names).toEqual(['Copy']);
   });
 });
 
 describe('a right-click in the built-in terminal', () => {
   it('is no menu: what Chromium reports there is the hidden field that takes its keys', () => {
-    // As Electron 45 reports it over the terminal's canvas, on a Mac with words on the clipboard.
+    // As Electron 45 reports it over the terminal's canvas, on a Mac.
     const terminal = click({ editFlags: { ...NO_EDITS, canPaste: true, canSelectAll: true } });
     expect(open(terminal).items).toEqual([]);
   });

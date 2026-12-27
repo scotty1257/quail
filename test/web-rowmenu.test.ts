@@ -105,31 +105,40 @@ describe('what a row’s menu gains in the app', () => {
   });
 });
 
-/** A row of the Conversations page and the sidebar's Recent, in a page with the page's own styles. */
+/** The Conversations page's list and the sidebar's Recent, in a page with the page's own styles. */
 const ROWS = {
   stdin: {
     contents: `
       import { createElement as h, Fragment } from 'react';
       import { flushSync } from 'react-dom';
       import { createRoot } from 'react-dom/client';
-      import { SessionItem } from './web/src/views/Sessions';
+      import { SessionList } from './web/src/views/Sessions';
       import { RecentList } from './web/src/views/Shell';
       const asked = [];
       const say = (what) => (c) => void asked.push(what + ' ' + (c.id ?? c));
       const nothing = () => {};
-      const saved = (id) => ({ id, title: 'Title of ' + id, mode: 'chat', model: 'm', cwd: '/w', created: 1, updated: 1 });
       const actions = { rename: async () => {} };
       const recentMenu = { rename: async () => {}, pin: say('pin'), remove: say('delete'), preview: say('preview'), deleting: false };
+      const today = Date.now();
+      const selected = new Set();
+      let root;
+      /** Draws the page's rows and the sidebar's, each list as { heading: ids }, the way the engine's news of them does. */
+      export const draw = (page, sidebar) => flushSync(() => root.render(h(Fragment, {},
+        h(SessionList, {
+          groups: Object.entries(page).map(([label, ids]) => ({ key: label, label, says: 'time', rows: ids.map((id) => (
+            { id, title: 'Title of ' + id, mode: 'chat', model: 'm', cwd: '/w', created: 1, updated: today })) })),
+          selected, actions, onSelect: nothing, onDelete: say('delete'), onInspect: say('preview'), onPin: say('pin'),
+        }),
+        // Out of the page's flow, as the sidebar is: neither list moves the other.
+        h('div', { style: { position: 'absolute', top: 300, width: 260 } }, h(RecentList, {
+          recent: Object.entries(sidebar).flatMap(([label, ids]) =>
+            ids.map((id) => ({ id, title: 'Title of ' + id, updated: label === 'Today' ? today : 1, mode: 'chat' }))),
+          menu: recentMenu, current: 'home',
+        })),
+      )));
       export const start = (at) => {
-        flushSync(() => createRoot(at).render(h(Fragment, {},
-          h('ul', { style: { padding: 0, margin: 0 } }, ['s1', 's2'].map((id) => h(SessionItem, {
-            key: id, session: saved(id), selected: false, actions, onSelect: nothing,
-            onDelete: say('delete'), onInspect: say('preview'), onPin: say('pin'),
-          }))),
-          h('div', { style: { width: 260 } }, h(RecentList, {
-            recent: [{ id: 'r1', title: 'Title of r1', updated: 1, mode: 'chat' }], menu: recentMenu, current: 'home',
-          })),
-        )));
+        root = createRoot(at);
+        draw({ Today: ['s1', 's2'] }, { Today: ['r1'] });
         return asked;
       };`,
     resolveDir: process.cwd(),
@@ -272,5 +281,63 @@ describe.runIf(process.platform === 'darwin')('a right-click on a row, in a real
       await settled();
       return { open: openMenus().length, back: document.activeElement === link };`);
     expect(got).toEqual({ open: 0, back: true });
+  }, 60_000);
+
+  /*
+   * Opens the menu of each list's first row, by a right-click and by its ⋯, has news come in that draws the lists
+   * otherwise, and closes it with Escape: what was seen of it, by list and way. (Of two rows that trade places, React
+   * moves the first.)
+   */
+  const underNews = (news: string) =>
+    rows(`
+      const out = {};
+      const rowOf = (el) => el?.closest('.session-row, .shell-recent-row');
+      const drawn = () => [...document.querySelectorAll('[data-session], [data-recent]')]
+        .map((row) => row.dataset.session ?? row.dataset.recent).join(' ');
+      for (const [list, row] of [['page', '[data-session="s1"]'], ['sidebar', '[data-recent="r1"]']])
+        for (const way of ['right-click', 'button']) {
+          T.draw({ Today: ['s1', 's2'] }, { Today: ['r1', 'r2'] });
+          await settled();
+          const more = rowOf(document.querySelector(row)).querySelector('button');
+          more.focus();
+          if (way === 'button') more.click();
+          else rightClick(...middle(row));
+          await settled();
+          const place = () => JSON.stringify(openMenus()[0]?.getBoundingClientRect());
+          const before = place();
+          ${news}
+          await settled();
+          const seen = {
+            open: openMenus().length,
+            focusIn: openMenus()[0]?.contains(document.activeElement) ?? false,
+            stays: place() === before,
+          };
+          document.activeElement.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+          );
+          await settled();
+          const back = rowOf(document.activeElement) === rowOf(document.querySelector(row));
+          out[list + ' ' + way] = { ...seen, shut: openMenus().length === 0, back, after: drawn() };
+        }
+      return out;`);
+
+  it('stays open, with the keyboard, when the list changes order under it, which the list shows after', async () => {
+    const got = await underNews(`T.draw({ Today: ['s2', 's1'] }, { Today: ['r2', 'r1'] });`);
+    const kept = { open: 1, focusIn: true, stays: true, shut: true, back: true, after: 's2 s1 r2 r1' };
+    expect(got).toEqual({
+      'page right-click': kept,
+      'page button': kept,
+      'sidebar right-click': kept,
+      'sidebar button': kept,
+    });
+  }, 60_000);
+
+  it('stays open when its row goes under another heading, or drops off the list', async () => {
+    const moved = await underNews(`T.draw({ Today: ['s2'], Older: ['s1'] }, { Today: ['r2'], Older: ['r1'] });`);
+    const gone = await underNews(`T.draw({ Today: ['s2'] }, { Today: ['r2'] });`);
+    for (const [name, seen] of [...Object.entries(moved), ...Object.entries(gone)])
+      expect(seen, name).toMatchObject({ open: 1, focusIn: true, stays: true, shut: true });
+    expect(moved['page button'].after).toBe('s2 s1 r2 r1');
+    expect(gone['page button'].after).toBe('s2 r2');
   }, 60_000);
 });

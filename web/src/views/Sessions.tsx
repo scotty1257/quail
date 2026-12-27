@@ -3,7 +3,7 @@ import { useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
+import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -32,7 +32,6 @@ import {
   EditPencil,
   Eye,
   Folder,
-  MoreHoriz,
   Pin,
   PinSlash,
   Search,
@@ -106,7 +105,7 @@ import {
   useLoad,
   usePending,
 } from './page';
-import { useRowMenu } from './RowMenu';
+import { RowMore, SteadyRows, useRowMenu } from './RowMenu';
 import { type RenameKeeper, renameLostText, useKeptRename, useRenameKeeper } from './renames';
 
 export interface SessionActions {
@@ -596,22 +595,7 @@ export const SessionItem = memo(function SessionItem({
         )}
       </div>
       <div className="row-actions session-actions" ref={buttons}>
-        <DropdownMenu
-          placement="below"
-          alignment="end"
-          items={items()}
-          renderTrigger={(trigger) => (
-            <IconButton
-              // Shown while the row is pointed at or has the keyboard (app.css).
-              className="session-more"
-              variant="ghost"
-              size="sm"
-              label={moreName}
-              icon={<Icon icon={MoreHoriz} />}
-              {...trigger}
-            />
-          )}
-        />
+        <RowMore className="session-more" label={moreName} items={items()} />
       </div>
       {menu}
     </li>
@@ -677,36 +661,40 @@ export function SessionList({
   }
   return (
     <div className="session-days" data-narrow={narrow || undefined}>
-      {groups.map((group, i) => (
-        <section key={group.key}>
-          {/* By its place, not its key: a folder's path is no id. */}
-          <h2 className="session-day" id={`${id}-${i}`}>
-            {group.label}
-          </h2>
-          {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a list's role once list-style is none. */}
-          <ul className="session-list" role="list" aria-labelledby={`${id}-${i}`}>
-            {group.rows.map((session) => (
-              <SessionItem
-                key={session.id}
-                session={session}
-                defaultFolders={defaultFolders}
-                says={group.says}
-                now={group.says === 'day' ? undefined : now}
-                words={words}
-                previewing={session.id === previewing}
-                selected={selected.has(session.id)}
-                actions={actions}
-                deleting={deleting}
-                onSelect={onSelect}
-                onDelete={onDelete}
-                onInspect={onInspect}
-                onPin={onPin}
-                renames={renames}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
+      <SteadyRows rows={groups}>
+        {(steady) =>
+          steady.map((group, i) => (
+            <section key={group.key}>
+              {/* By its place, not its key: a folder's path is no id. */}
+              <h2 className="session-day" id={`${id}-${i}`}>
+                {group.label}
+              </h2>
+              {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a list's role once list-style is none. */}
+              <ul className="session-list" role="list" aria-labelledby={`${id}-${i}`}>
+                {group.rows.map((session) => (
+                  <SessionItem
+                    key={session.id}
+                    session={session}
+                    defaultFolders={defaultFolders}
+                    says={group.says}
+                    now={group.says === 'day' ? undefined : now}
+                    words={words}
+                    previewing={session.id === previewing}
+                    selected={selected.has(session.id)}
+                    actions={actions}
+                    deleting={deleting}
+                    onSelect={onSelect}
+                    onDelete={onDelete}
+                    onInspect={onInspect}
+                    onPin={onPin}
+                    renames={renames}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))
+        }
+      </SteadyRows>
     </div>
   );
 }
