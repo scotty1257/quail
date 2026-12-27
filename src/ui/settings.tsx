@@ -137,8 +137,8 @@ export function saveSetting(
   return { text: savedMessage(field, value, note), tone: 'ok' };
 }
 
-/** Ink's key flags in the shape pageKey reads. */
-function toPageKey(input: string, key: Key): PageKey {
+/** Ink's key flags in the shape pageKey reads, and the /tune panel's tuneKey. */
+export function toPageKey(input: string, key: Key): PageKey {
   return {
     input,
     up: key.upArrow,

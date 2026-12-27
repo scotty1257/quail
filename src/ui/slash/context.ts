@@ -1,8 +1,10 @@
 import type { RefObject } from 'react';
 import type { Session } from '../../agent/session';
+import type { Config, Mode } from '../../config';
 import type { ContextBreakdown } from '../../interaction/contextview';
 import type { ViewerShown } from '../../interaction/slash';
 import type { SendAgain } from '../../interaction/slash/host';
+import type { TuneView } from '../../models/tune';
 import type { SelectItem } from '../components';
 import type { ConflictPrompt } from '../conflict';
 import type { Followup } from '../followups';
@@ -38,6 +40,13 @@ export type EditPrompt = {
   isTyped: (text: string) => boolean;
   onDone: (text: string | undefined) => void;
 };
+
+/** What the /tune panel opens on: a model's values as they were read, and the config and mode they are for. */
+export interface TuneOpening {
+  config: Config;
+  mode: Mode;
+  view: TuneView;
+}
 
 /** What a slash command can see and change: the session, the transcript, and the parts of the App it drives. */
 export interface SlashContext {
@@ -89,6 +98,8 @@ export interface SlashContext {
   openModelBrowser: (b: ModelBrowser) => void;
   /** Open the /context panel on where the context goes now. */
   openContext: (b: ContextBreakdown) => void;
+  /** Open the /tune panel. */
+  openTune: (t: TuneOpening) => void;
   /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */
   setConflict: (c: ConflictPrompt | null) => void;
   setConnect: (c: { provider: string }) => void;

@@ -61,14 +61,14 @@ function browseKey(
 }
 
 /** -1 or 1 for the keys that move the cursor (arrows, ctrl+p, ctrl+n), or undefined for any other key. */
-function cursorStep(key: PageKey): -1 | 1 | undefined {
+export function cursorStep(key: PageKey): -1 | 1 | undefined {
   if (key.up || (key.ctrl && key.input === 'p')) return -1;
   if (key.down || (key.ctrl && key.input === 'n')) return 1;
   return undefined;
 }
 
 /** Wrap an index into 0..n-1, so moving past either end comes back round. */
-function wrap(index: number, n: number): number {
+export function wrap(index: number, n: number): number {
   return (index + n) % n;
 }
 
@@ -108,10 +108,15 @@ function draftKey(state: PageState, key: PageKey, fields: ConfigField[]): PageRe
   const draft = state.draft ?? '';
   if (key.escape) return { state: { cursor } };
   if (key.enter) return submitDraft(cursor, draft, fields[cursor]);
-  if (key.backspace) return { state: { cursor, draft: draft.slice(0, -1) } };
-  if (key.ctrl && key.input === 'u') return { state: { cursor, draft: '' } };
-  if (isTyping(key)) return { state: { cursor, draft: draft + key.input } };
-  return { state };
+  const edited = editedDraft(draft, key);
+  return { state: edited === undefined ? state : { cursor, draft: edited } };
+}
+
+/** A draft after a key that edits it (a character, backspace, ctrl+u), or undefined for any other key. */
+export function editedDraft(draft: string, key: PageKey): string | undefined {
+  if (key.backspace) return draft.slice(0, -1);
+  if (key.ctrl && key.input === 'u') return '';
+  return isTyping(key) ? draft + key.input : undefined;
 }
 
 /** The page after a paste, which only adds to the draft of a field being edited: it changes and saves no setting. */
@@ -199,15 +204,19 @@ export function pageLayout(
   return { help: isRoomForHelp ? help : [], message: said, listRows: list.rows, spaced: list.spaced };
 }
 
-/** One row of the settings page: a section heading, or a field with its index in CONFIG_FIELDS. */
-export type PageRow = { heading: string } | { field: ConfigField; index: number };
+/** One row of a page's list: a section heading, or a field with its index among the fields. */
+export type PageRow<F = ConfigField> = { heading: string } | { field: F; index: number };
 
 /**
  * The rows to draw, with a heading before each section's first field, and where the cursor's row falls among them.
  * When the rows don't fit `height`, the window is centred on the cursor and moved up to take the cursor's section
- * heading in, so the cursor row is always inside it.
+ * heading in, so the cursor row is always inside it. For the /tune panel's rows too.
  */
-export function pageRows(fields: ConfigField[], cursor: number, height: number): { rows: PageRow[]; cursor: number } {
+export function pageRows<F extends { section: string }>(
+  fields: F[],
+  cursor: number,
+  height: number,
+): { rows: PageRow<F>[]; cursor: number } {
   const all = allRows(fields);
   const at = all.findIndex((r) => 'field' in r && r.index === cursor);
   if (all.length <= height) return { rows: all, cursor: at };
@@ -215,8 +224,8 @@ export function pageRows(fields: ConfigField[], cursor: number, height: number):
   return { rows: all.slice(start, start + height), cursor: at - start };
 }
 
-function allRows(fields: ConfigField[]): PageRow[] {
-  const rows: PageRow[] = [];
+function allRows<F extends { section: string }>(fields: F[]): PageRow<F>[] {
+  const rows: PageRow<F>[] = [];
   let section: string | undefined;
   fields.forEach((field, index) => {
     if (field.section !== section) {
@@ -229,7 +238,7 @@ function allRows(fields: ConfigField[]): PageRow[] {
 }
 
 /** The first row of a window of `height` rows that holds row `at`, with its section heading when it fits. */
-function windowStart(rows: PageRow[], at: number, height: number): number {
+function windowStart(rows: PageRow<unknown>[], at: number, height: number): number {
   const centred = at - Math.floor(height / 2);
   const start = Math.min(Math.max(centred, 0), rows.length - height);
   const heading = sectionHeadingBefore(rows, at);
@@ -237,7 +246,7 @@ function windowStart(rows: PageRow[], at: number, height: number): number {
 }
 
 /** The index of the heading that starts the section of row `at`. */
-function sectionHeadingBefore(rows: PageRow[], at: number): number {
+function sectionHeadingBefore(rows: PageRow<unknown>[], at: number): number {
   let i = at;
   while (i > 0 && !('heading' in rows[i])) i--;
   return i;

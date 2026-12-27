@@ -62,10 +62,12 @@ import {
   redrawTranscript,
   runSlash,
   type SlashHost,
+  type TuneOpening,
 } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
+import { TunePanel } from './tunepanel';
 import { canStop, InlineFrame, openPlan, TurnStatus, TurnView, useTurn } from './turn';
 import { abovePrompt, chromeLayout, PROMPT_BESIDE_BOX_MIN_ROWS, promptLines, transcriptKey } from './viewport';
 
@@ -167,6 +169,8 @@ export function App({
   const [connect, setConnect] = useState<{ provider: string } | null>(null);
   // /settings: the settings page, open in place of the input until esc or ctrl+c closes it.
   const [settings, setSettings] = useState(false);
+  // /tune: the values of the model it was asked for, as they were when the panel opened.
+  const [tune, setTune] = useState<TuneOpening | null>(null);
   const [review, setReview] = useState<string[] | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   // ctrl+t push-to-talk is recording or transcribing in the prompt.
@@ -382,13 +386,14 @@ export function App({
   }
 
   /**
-   * Opens a dialog in place of the /context panel or a list. Those can be opened while another command is still
-   * reading its own list (/model's catalogues, /resume's sessions); both on screen would both take each key.
+   * Opens a dialog in place of the /context or /tune panel or a list. Those can be opened while another command is
+   * still reading its own list (/model's catalogues, /resume's sessions); both on screen would both take each key.
    */
   const inPlaceOfLists =
     <A extends unknown[]>(open: (...args: A) => void) =>
     (...args: A) => {
       setContext(null);
+      setTune(null);
       setPicker(null);
       open(...args);
     };
@@ -419,6 +424,14 @@ export function App({
     openContext: (b) => {
       setBrowser(null);
       setContext(b);
+    },
+    openTune: (t) => {
+      // The values took a moment to read: quail may be leaving by now, or another panel or list may be open.
+      if (exiting.current) return;
+      setContext(null);
+      setPicker(null);
+      setBrowser(null);
+      setTune(t);
     },
     setConflict: inPlaceOfLists(setConflict),
     setConnect: inPlaceOfLists(setConnect),
@@ -642,7 +655,7 @@ export function App({
     [commands, mentionPaths, session.cwd],
   );
   const ctxPct = Math.round(session.contextUsage * 100);
-  const boxOpen = !!(approval || picker || browser || context || conflict || connect || settings);
+  const boxOpen = !!(approval || picker || browser || context || conflict || connect || settings || tune);
   const promptHidden = boxOpen && (rows || 24) < PROMPT_BESIDE_BOX_MIN_ROWS;
   // The input box is three rows when it holds one line; the viewport measures the real height after each frame.
   const layout = chromeLayout(rows || 24, columns || 80, { inputRows: promptHidden ? 0 : 3, fullscreen });
@@ -689,12 +702,13 @@ export function App({
     review: !!review,
     connect: !!connect,
     closeConnect: () => setConnect(null),
-    picker: !!picker || !!browser || !!context || !!conflict || settings,
+    picker: !!picker || !!browser || !!context || !!conflict || settings || !!tune,
     closePicker: () => {
       setPicker(null);
       setBrowser(null);
       setContext(null);
       setSettings(false);
+      setTune(null);
       if (conflict) answerConflict(conflict, 'cancel');
     },
     dictating,
@@ -757,6 +771,20 @@ export function App({
             maxRows={boxRows - 1}
             onApplied={(field) => applySetting(session, field.key)}
             onClose={() => setSettings(false)}
+          />
+        ) : null}
+        {tune ? (
+          <TunePanel
+            key={tune.view.model}
+            {...tune}
+            path={configPath()}
+            width={boxWidth}
+            maxRows={boxRows - 1}
+            // An approval, or a box that was opened while the values were read. It stays mounted, with what is typed.
+            aside={!!(approval || settings || connect || conflict)}
+            isWorking={() => exiting.current || mustQueue()}
+            say={(text, tone) => noticeRef.current(text, tone)}
+            onClose={() => setTune(null)}
           />
         ) : null}
         {approval?.req.question ? (

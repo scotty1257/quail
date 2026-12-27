@@ -16,6 +16,7 @@ import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../inte
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, type PromptCommand, promptCommandNamed } from '../mcp/prompts';
 import { flushCapture } from '../memory/capture';
+import { tuneView } from '../models/tune';
 import { resolvePath } from '../pathutil';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { tildify } from '../util/format';
@@ -38,6 +39,7 @@ export {
   type SlashCommand,
   type SlashContext,
   type SlashHost,
+  type TuneOpening,
 } from './slash/context';
 
 /** What /copy says when the terminal has no clipboard to put the answer on. */
@@ -147,6 +149,11 @@ export function commandHostFor(
       h.openModelBrowser(new ModelBrowser(listEntries(local, others as SelectItem<string>[], session.model), deps));
     },
     showContext: () => h.openContext(sessionContext(session)),
+    // Read first, so that the panel comes up whole: quail's llama-server is asked what it runs the model with.
+    showTune: async () => {
+      const { config, model, mode } = session;
+      h.openTune({ config, mode, view: await tuneView(config, model, mode) });
+    },
     replaceSession: (next) => {
       session = next;
       h.switchSession(next);
