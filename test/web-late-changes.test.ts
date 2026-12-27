@@ -119,6 +119,7 @@ const PRESSES: Partial<Record<Method, string>> = {
   'command.invoke': late('run the command', 'Do it again'),
   'sessions.rename': late('rename the conversation', 'Rename it again'),
   'sessions.pin': late('pin or unpin the conversation', 'Do it again'),
+  'sessions.seen': late('note that you have seen the reply', 'Open the conversation again'),
   'sessions.delete': late('go on with the delete', 'Press Delete again'),
   'memory.add': late('add the fact', 'Add it again'),
   'memory.forget': late('forget the fact', 'Press Forget again'),

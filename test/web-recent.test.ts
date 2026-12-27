@@ -33,6 +33,15 @@ describe('withActivity', () => {
     expect(marked.map((r) => r.activity)).toEqual(['running', undefined, 'waiting']);
     expect(marked[1]).toBe(items[1]);
   });
+
+  it('marks a reply that was not seen, but never on the conversation on screen, whose other marks stay', () => {
+    const marks = (shown: string | undefined, activity: 'unseen' | 'running') =>
+      withActivity(recentItems(rows(2)), new Map([['s0', activity]]), shown).map((r) => r.activity);
+    expect(marks(undefined, 'unseen')).toEqual(['unseen', undefined]);
+    expect(marks('s1', 'unseen')).toEqual(['unseen', undefined]);
+    expect(marks('s0', 'unseen')).toEqual([undefined, undefined]);
+    expect(marks('s0', 'running')).toEqual(['running', undefined]);
+  });
 });
 
 describe('openTitle', () => {

@@ -38,6 +38,7 @@ import {
   Trash,
   Xmark,
 } from '../icons';
+import type { Activities } from '../live';
 import { type SavedStore, savedRows, useSaved } from '../saved';
 import {
   allModes,
@@ -89,6 +90,7 @@ import {
   writeGroupBy,
 } from '../sessions';
 import { browserStorage } from '../theme';
+import { ActivityMark } from './ActivityMark';
 import { useDeleteQuestion } from './deleteQuestion';
 import { NothingYet } from './Nest';
 import {
@@ -382,6 +384,9 @@ const NO_FOLDERS: readonly string[] = [];
 
 const nothing = () => {};
 
+/** No marks: every conversation is at rest. */
+const NO_ACTIVITIES: Activities = new Map();
+
 /** No search: nothing in a row is marked. */
 const NO_WORDS: string[] = [];
 
@@ -415,6 +420,7 @@ export const SessionItem = memo(function SessionItem({
   now,
   words = NO_WORDS,
   previewing = false,
+  unseen = false,
   selected,
   actions,
   deleting = false,
@@ -436,6 +442,8 @@ export const SessionItem = memo(function SessionItem({
   words?: string[];
   /** The Preview panel beside the list shows this conversation. */
   previewing?: boolean;
+  /** It has a reply its owner has not seen. */
+  unseen?: boolean;
   selected: boolean;
   actions: SessionActions;
   /** A delete is running: the menu's Delete waits for it, so its question is never one whose Delete does nothing. */
@@ -507,6 +515,7 @@ export const SessionItem = memo(function SessionItem({
       data-session={session.id}
       data-selected={selected || undefined}
       data-previewing={previewing || undefined}
+      data-unseen={unseen || undefined}
       {...row}
     >
       <div
@@ -573,6 +582,12 @@ export const SessionItem = memo(function SessionItem({
         ) : (
           <a className="row-title" href={`/c/${session.id}`} aria-current={previewing || undefined}>
             <Marked text={name} words={words} />
+            {unseen && (
+              <>
+                {' '}
+                <ActivityMark activity="unseen" />
+              </>
+            )}
           </a>
         )}
         {session.description && (
@@ -616,6 +631,7 @@ export function SessionList({
   actions,
   query = '',
   filter = NO_FILTER,
+  activities = NO_ACTIVITIES,
   deleting = false,
   narrow = false,
   onSelect,
@@ -636,6 +652,8 @@ export function SessionList({
   actions: SessionActions;
   query?: string;
   filter?: SessionFilter;
+  /** The marks the sidebar draws. This list shows only which conversations have a new reply. */
+  activities?: Activities;
   deleting?: boolean;
   narrow?: boolean;
   onSelect: (id: string, checked: boolean, range: boolean) => void;
@@ -680,6 +698,7 @@ export function SessionList({
                     now={group.says === 'day' ? undefined : now}
                     words={words}
                     previewing={session.id === previewing}
+                    unseen={activities.get(session.id) === 'unseen'}
                     selected={selected.has(session.id)}
                     actions={actions}
                     deleting={deleting}
@@ -955,6 +974,7 @@ function rowMenuButton(id: string): HTMLElement | undefined {
 export function SessionsPage({
   request,
   saved,
+  activities,
   query,
   onQuery,
 }: {
@@ -962,6 +982,8 @@ export function SessionsPage({
   request: Request;
   /** The saved conversations, shared with the sidebar's Recent list: a change made here shows there too. */
   saved: SavedStore;
+  /** The marks the sidebar draws, for the conversations with a new reply. */
+  activities?: Activities;
   query: string;
   onQuery: (query: string) => void;
 }): ReactNode {
@@ -1208,6 +1230,7 @@ export function SessionsPage({
               actions={actions}
               query={query}
               filter={filter}
+              activities={activities}
               deleting={deleting !== undefined}
               narrow={isMobile}
               onSelect={select}

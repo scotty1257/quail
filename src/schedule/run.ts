@@ -8,7 +8,7 @@ import { checkProfile, failed, loadProfile } from '../models/profile';
 import { readyModel } from '../models/ready';
 import { createSession } from '../modes';
 import { shutdown } from '../shutdown';
-import { takeDbRecovery } from '../store/db';
+import { markUnseen, takeDbRecovery } from '../store/db';
 import { setCapturedUpto } from '../store/memory';
 import { noteEnded, noteStarted, type Schedule, scheduleById, wasRemoved } from '../store/schedules';
 import { briefingPrompt } from '../today';
@@ -126,6 +126,7 @@ async function runLocked(config: Config, schedule: Schedule, parts: RunParts, te
     const { unsaved, saved } = keep(session);
     const why = failure ?? (unsaved && `The conversation could not be saved: ${unsaved}`);
     const reason = why === undefined ? undefined : oneLine(why);
+    markForOwner(session);
     if (isNoted(schedule.id, { failure: reason, session: saved }, parts.log))
       tell(outcomeText(schedule, reason, saved));
   };
@@ -175,6 +176,18 @@ function keep(session: Session | undefined): { saved?: string; unsaved?: string 
     return { saved: savedAs(session), unsaved: session.unsaved ?? (e as Error).message };
   }
   return { saved: savedAs(session), unsaved: session.unsaved };
+}
+
+/**
+ * Marks the conversation as one with a reply its owner has not seen: nobody watched the run. An open Quail shows that
+ * when it next reads its lists. The run went as it did either way, so a database that can't be written is let be.
+ */
+function markForOwner(session: Session | undefined): void {
+  try {
+    if (session?.savedUid !== undefined) markUnseen(session.savedUid);
+  } catch {
+    // The notification still says that the run answered.
+  }
 }
 
 /** A conversation that was never saved has an id too, which leads nowhere. */

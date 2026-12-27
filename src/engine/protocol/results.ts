@@ -443,6 +443,8 @@ export type MethodResults = {
   'session.live': {
     sessions: LiveSession[];
     roots: string[];
+    /** The conversations with a reply their owner has not seen, open or not (1.30); left out when there are none. */
+    unseen?: string[];
     userName?: string;
     notify?: { on: boolean; afterSeconds: number };
   };
@@ -451,6 +453,7 @@ export type MethodResults = {
   'sessions.inspect': SessionGlance;
   'sessions.rename': { renamed: true };
   'sessions.pin': { pinned: boolean };
+  'sessions.seen': { seen: true };
   /**
    * `waited` (1.25) has an entry for each conversation deleted with messages waiting: nothing else has them now, but
    * for DELETED_KEPT_MS request.outcome repeats them to the client that asked. After that it says `waitedGone`.

@@ -597,6 +597,8 @@ export class Conversations {
    * says nothing about which frames were missed: the next attach must start it over (see generationOf).
    */
   private readonly rebuilding = new Set<string>();
+  /** The conversations the page may have missed something of since the connection dropped, until a replay is in. */
+  private readonly behind = new Set<string>();
   /** Why the page does not hear from a conversation it was asked to show; it is asked for again by attach(). */
   private readonly stops = new Map<string, Stopped>();
   /** The conversations the engine said it closed, until it says what came of the change it closed them for. */
@@ -612,7 +614,9 @@ export class Conversations {
     private readonly now: () => number = Date.now,
   ) {
     connection.onState((state) => {
-      if (state === 'offline') cutSentImages();
+      if (state !== 'offline') return;
+      cutSentImages();
+      for (const id of this.states.keys()) this.behind.add(id);
     });
     connection.onEvent((frame) => {
       // The images this page sent are kept beside the transcript (sent.ts): a rebuilt transcript or a closed
@@ -673,6 +677,14 @@ export class Conversations {
   /** Whether the page has caught up with a conversation's replay, so what arrives now is live (see fence). */
   caughtUp(sessionId: string): boolean {
     return this.states.get(sessionId)?.caughtUp ?? false;
+  }
+
+  /**
+   * Whether the page holds everything said in a conversation: it has caught up, and on this connection. After a drop
+   * `caughtUp` stays as it was until the engine answers the next attach, though a reply may have come meanwhile.
+   */
+  holdsAll(sessionId: string): boolean {
+    return this.caughtUp(sessionId) && !this.behind.has(sessionId);
   }
 
   subscribe(fn: () => void): () => void {
@@ -835,6 +847,7 @@ export class Conversations {
         if (!newest()) return;
         this.replaying.delete(sessionId);
         this.rebuilding.delete(sessionId);
+        this.behind.delete(sessionId);
         const state = this.states.get(sessionId);
         if (state) this.set(sessionId, withPhase({ ...state, caughtUp: true }, sessionId));
       },

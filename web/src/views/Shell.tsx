@@ -30,12 +30,12 @@ import {
   Sidebar,
   User,
 } from '../icons';
-import type { ChatActivity } from '../live';
 import type { Mode } from '../pickers';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { modeLabel, renameBlurCancels } from '../sessions';
 import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
+import { ACTIVITY_TEXT, ActivityMark } from './ActivityMark';
 import { Logo, type LogoSize } from './Logo';
 import { onEscape, RisingBanner, saveAndClose, usePending } from './page';
 import { RowMore, SteadyRows, useRowMenu } from './RowMenu';
@@ -358,7 +358,11 @@ function RecentRowItem({
   const moreName = `More for ${item.title}`;
   const rightClick = useRowMenu(moreName, () => (menu ? items(menu) : []));
   return (
-    <div className="shell-recent-row" {...(menu ? rightClick.row : {})}>
+    <div
+      className="shell-recent-row"
+      data-unseen={item.activity === 'unseen' || undefined}
+      {...(menu ? rightClick.row : {})}
+    >
       <SideNavItem
         label={item.title}
         aria-label={item.mode && rowName(item, item.mode)}
@@ -379,21 +383,6 @@ function RecentRowItem({
 /** A row's name for a screen reader, which reads it in place of the dot and the mark: title, mode, activity. */
 const rowName = (item: RecentItem, mode: Mode): string =>
   [item.title, modeLabel(mode), item.activity && ACTIVITY_TEXT[item.activity]].filter(Boolean).join(', ');
-
-/** What each mark says to a pointer and, after the title, to a screen reader. */
-const ACTIVITY_TEXT: Record<ChatActivity, string> = { running: 'Running', waiting: 'Waiting for you' };
-
-/**
- * A row's mark: an open ring that turns while the conversation runs, a filled diamond while it waits for an answer.
- * The shapes differ, so neither the colour nor the motion has to be seen to tell them apart.
- */
-function ActivityMark({ activity }: { activity: ChatActivity }): ReactNode {
-  return (
-    <span className="shell-recent-mark" data-activity={activity} title={ACTIVITY_TEXT[activity]}>
-      <span className="sr-only">{ACTIVITY_TEXT[activity]}</span>
-    </span>
-  );
-}
 
 /** Recent's conversations, the id of the open one among them, what their ⋯ menus do, and what picking one does. */
 interface RecentProps {

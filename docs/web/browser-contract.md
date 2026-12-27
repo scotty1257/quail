@@ -30,6 +30,14 @@ slash command typed in the composer, every page and every approval, is in the br
 | `!cmd` in the message box | (none: an input rule, not an inventory id) | The terminal runs it in your shell; the Mac app has no `!` handling either. The cloud engine has no way to run a shell line you typed, and sending it to the model as a message would pass it off as one. The page keeps your text and says so. | Ask Quail to run the command: it asks before it does. Or run it in the terminal. |
 | Find in the page (⌘F) | (none: a menu item of the Quail app, not an inventory id) | A browser has its own Find, and a page that took ⌘F would hide it. The app's window has none, so there the page draws a bar. | Press ⌘F: the browser's Find searches the page. |
 
+## Replies you haven't seen
+
+A conversation with a new reply is bold with a dot in the browser as in the Mac app, and the mark is the engine's, so a
+phone, a laptop and the app agree. A page takes it away by saying that it shows the conversation: the request
+`sessions.seen`, which any signed-in page may send. It learns of a mark from `unseen` in the answer to `session.live`,
+and from `unseen` on the `live` frame after that (protocol 1.30, in `docs/desktop/helper.md`). A page counts as shown
+only while the browser says it is visible: not in a background tab, and not on a phone that is locked.
+
 ## The model list
 
 The page's model picker (Model on the home page, or the model's name under a conversation's composer) lists the

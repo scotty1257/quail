@@ -89,6 +89,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-viewer-scene.json',
       'event-viewer-snapshot-requested.json',
       'hello.json',
+      'live-unseen.json',
       'live.json',
       'log.json',
       'ready-hub.json',
@@ -136,6 +137,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-sessions-inspect.json',
       'request-sessions-list.json',
       'request-sessions-pin.json',
+      'request-sessions-seen.json',
       'request-todos-set.json',
       'request-tune-get.json',
       'request-tune-reload.json',
@@ -238,7 +240,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(79);
+    expect(Object.keys(methodSchemas)).toHaveLength(80);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -249,6 +251,7 @@ describe('request params are checked against their method', () => {
         'session.revise',
         'sessions.inspect',
         'sessions.pin',
+        'sessions.seen',
         'todos.set',
         'tune.get',
         'tune.set',

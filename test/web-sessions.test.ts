@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequestError } from '../web/src/connection';
+import type { ChatActivity } from '../web/src/live';
 import { MODES } from '../web/src/pickers';
 import { calendarDaysAgo } from '../web/src/recent';
 import { savedStore } from '../web/src/saved';
@@ -908,6 +909,32 @@ describe('a search’s words, marked', () => {
       expect(out).toContain('run &lt;b onclick=&quot;x()&quot;&gt;<mark>tram</mark>&lt;/b&gt; &amp; go');
       expect(out).not.toContain('<b ');
     });
+  });
+
+  it('marks a conversation with a new reply by a bold title and a dot, unless it runs or waits', () => {
+    const list = (activity?: ChatActivity) =>
+      renderToStaticMarkup(
+        createElement(SessionList, {
+          groups: [{ key: 'today', label: 'Today', says: 'day', rows: [row('s1', { title: 'Lisbon' }), row('s2')] }],
+          activities: new Map(activity ? [['s1', activity]] : []),
+          selected: new Set<string>(),
+          actions: {} as never,
+          onSelect() {},
+          onDelete() {},
+          onInspect() {},
+        }),
+      );
+    const marked = list('unseen');
+    // Inside the link, so its name says it and a press on the dot opens the conversation too.
+    expect(marked).toMatch(/<a class="row-title" href="\/c\/s1">Lisbon <span [^>]*title="New reply"[^>]*>.*?<\/a>/);
+    expect(marked.match(/<li [^>]*data-unseen="true"/g)).toHaveLength(1);
+    expect(marked.match(/New reply/g)).toHaveLength(2);
+    for (const other of [list(), list('running'), list('waiting')]) {
+      expect(other).not.toContain('data-unseen');
+      expect(other).not.toContain('New reply');
+      expect(other).toContain('<a class="row-title" href="/c/s1">Lisbon</a>');
+    }
+    expect(declared('.session-row[data-unseen] a.row-title', 'font-weight')).toBe('var(--font-weight-semibold)');
   });
 
   it('keeps the engine’s line with a hit the page adds', () => {

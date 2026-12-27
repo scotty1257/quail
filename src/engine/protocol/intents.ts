@@ -237,6 +237,11 @@ function dataMethodSchemas() {
      * ones first, each with `pinnedAt`. Its last-active time does not change.
      */
     'sessions.pin': z.strictObject({ sessionId, pinned: z.boolean() }),
+    /**
+     * 1.30: a page shows the conversation, to its last reply, in a window its owner can see. The mark that the reply
+     * was not seen goes, for every client. Nothing else changes, and a conversation that has no mark is no error.
+     */
+    'sessions.seen': z.strictObject({ sessionId }),
     'sessions.delete': z.strictObject({ sessionIds: z.array(sessionId).min(1).max(100) }),
     /** `after` (1.24) is the uid of the last memory a cut list gave: the reply goes on from there. */
     'memory.list': z.strictObject({

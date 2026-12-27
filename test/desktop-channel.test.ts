@@ -9,12 +9,14 @@ import { type FramePort, serveChannel } from '../src/engine/channel';
 import { SessionHub } from '../src/engine/hub';
 import { type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { decodePart } from '../src/model3d/wire';
+import * as store from '../src/store/db';
 import { MAX_INVALID_FRAMES, serveSocket } from '../src/web/wschannel';
 
 let hub: SessionHub;
 let root = '';
 
 beforeEach(() => {
+  store.closeDb();
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-channel-'));
   root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-channel-root-')));
   hub = new SessionHub({ config: structuredClone(DEFAULTS) as Config, roots: [root] });
@@ -160,6 +162,41 @@ describe('serveChannel', () => {
     expect(hub.live()).toEqual([expect.objectContaining({ clients: 1 })]);
     m.hangUp();
     expect(hub.live()).toEqual([expect.objectContaining({ clients: 0 })]);
+  });
+
+  it('takes a word that a reply was seen only after hello, and from a client that is signed in', async () => {
+    const seen = { kind: 'request', requestId: 's', method: 'sessions.seen', params: { sessionId: 'talk0001' } };
+    store.saveSession({ id: 'talk0001', mode: 'chat', model: 'm', title: null, cwd: root }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    const { uid } = store.getDb().prepare('SELECT uid FROM sessions').get() as { uid: string };
+    store.markUnseen(uid);
+    const unseen = () => store.unseenSessions().map((s) => s.id);
+
+    const early = memoryPort();
+    serveChannel(early.port, hub, { operator: false });
+    early.send(seen);
+    expect((await early.replyTo('s')).error?.code).toBe('invalid');
+    expect(unseen()).toEqual(['talk0001']);
+
+    let signedIn = true;
+    const left = memoryPort();
+    serveChannel(left.port, hub, { operator: false, signedIn: () => signedIn });
+    left.send(hello);
+    signedIn = false;
+    left.send(seen);
+    expect(left.state.closed).toBe(true);
+    expect(unseen()).toEqual(['talk0001']);
+
+    const page = memoryPort();
+    serveChannel(page.port, hub, { operator: false, signedIn: () => true });
+    page.send(hello);
+    page.send({ ...seen, requestId: 'bad', params: { sessionId: '' } });
+    expect((await page.replyTo('bad')).error?.code).toBe('invalid');
+    expect(unseen()).toEqual(['talk0001']);
+    page.send(seen);
+    expect((await page.replyTo('s')).ok).toBe(true);
+    expect(unseen()).toEqual([]);
   });
 
   it('closes the port once signedIn says no', async () => {

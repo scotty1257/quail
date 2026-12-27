@@ -191,6 +191,10 @@ function initSchema(handle: DB): void {
     // finding them never reads a conversation's messages, which this column is stored after.
     addColumn(handle, 'sessions', 'pinned_at', 'INTEGER');
     handle.exec('CREATE INDEX IF NOT EXISTS sessions_pinned ON sessions(pinned_at) WHERE pinned_at IS NOT NULL');
+    // When a turn ended in the conversation that no page has shown since (ms since the epoch), NULL when there is none.
+    // Indexed as the pin is, and for the same reason.
+    addColumn(handle, 'sessions', 'unseen_at', 'INTEGER');
+    handle.exec('CREATE INDEX IF NOT EXISTS sessions_unseen ON sessions(unseen_at) WHERE unseen_at IS NOT NULL');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
@@ -1096,6 +1100,36 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
   return getDb()
     .prepare(sql)
     .all(...(mode ? [mode] : [])) as unknown as PinnedSession[];
+}
+
+/** A saved conversation with a reply its owner has not seen, as much of it as a list or a menu names it by. */
+export type UnseenSession = Pick<SessionRow, 'id' | 'title' | 'cwd'>;
+
+/**
+ * Notes that a turn ended in the saved conversation `uid` (SavedAt) and that no page showed it; whether there is such a
+ * conversation. By its uid, so it is this one that is marked, wherever /clear has moved its row meanwhile. Like a pin
+ * it changes neither the conversation's `updated` time nor its place in the lists.
+ */
+export function markUnseen(uid: string): boolean {
+  return getDb().prepare('UPDATE sessions SET unseen_at = ? WHERE uid = ?').run(Date.now(), uid).changes > 0;
+}
+
+/**
+ * Takes the mark off the session saved under exactly this id; whether it had one. A page says so after every turn it
+ * shows, mostly of a session with no mark, and an update writes the whole row again, so the index is asked first.
+ */
+export function markSeen(id: string): boolean {
+  if (!unseenSessions().some((s) => s.id === id)) return false;
+  return getDb().prepare('UPDATE sessions SET unseen_at = NULL WHERE id = ?').run(id).changes > 0;
+}
+
+/** unseenSessions' query, for the test that the index finds the rows. */
+export const UNSEEN_SESSIONS = `SELECT id, title, cwd FROM sessions WHERE unseen_at IS NOT NULL
+  ORDER BY unseen_at DESC`;
+
+/** The sessions with a reply their owner has not seen, the newest reply first; no conversation's messages are read. */
+export function unseenSessions(): UnseenSession[] {
+  return getDb().prepare(UNSEEN_SESSIONS).all() as unknown as UnseenSession[];
 }
 
 /**

@@ -536,6 +536,183 @@ describe('the session hub', () => {
     });
   });
 
+  describe('keeps which replies their owner has not seen (protocol 1.30)', () => {
+    type LiveFrame = Extract<Frame, { kind: 'live' }>;
+    /** Whether each `live` frame of a conversation at rest says its reply was not seen. */
+    const dots = (frames: Frame[], sessionId: string) =>
+      frames
+        .filter((f): f is LiveFrame => f.kind === 'live' && f.sessionId === sessionId && !f.running)
+        .map((f) => f.unseen ?? false);
+    const unseenNow = async (c: ReturnType<typeof client>) =>
+      ((await c.result('session.live', {})).unseen as string[] | undefined) ?? [];
+    const updated = (id: string) => store.loadSessionById(id)?.updated;
+    const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    /** A new hub that waits `seenWaitMs` for a page that follows a conversation to say it shows the reply. */
+    const waits = async (seenWaitMs: number) => {
+      await hub.closeAll();
+      hub = new SessionHub({ config: testConfig(), roots: [root], seenWaitMs });
+    };
+    const open = async (a: ReturnType<typeof client>) =>
+      (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    const ends = async (a: ReturnType<typeof client>, sessionId: string, text = 'hi') => {
+      const before = a.events().length;
+      await a.result('turn.submit', { sessionId, text });
+      return waitFor(() => controllerOf(a.events().slice(before), 'turn.ended'), 'the turn to end');
+    };
+
+    it('marks a reply no page said it showed, tells every client, and clears it when one shows it', async () => {
+      await waits(20);
+      const a = client();
+      const elsewhere = client();
+      const sessionId = await open(a);
+      fake.script = [{ content: 'Hello.' }];
+      await ends(a, sessionId);
+      const saved = updated(sessionId);
+      await waitFor(() => dots(elsewhere.frames, sessionId).at(-1) || undefined, 'the mark');
+      // At rest first, then marked: nothing in between says it is still running.
+      expect(dots(elsewhere.frames, sessionId)).toEqual([false, true]);
+      expect(await unseenNow(elsewhere)).toContain(sessionId);
+      // Any signed-in page may say so: one that shows it in another window need not have opened it here.
+      expect(await elsewhere.result('sessions.seen', { sessionId })).toEqual({ seen: true });
+      expect(dots(a.frames, sessionId)).toEqual([false, true, false]);
+      expect(await unseenNow(a)).not.toContain(sessionId);
+      expect(updated(sessionId)).toBe(saved);
+      const told = elsewhere.frames.filter((f) => f.kind === 'live');
+      expect(told.every((f) => decodeFrame(JSON.stringify(f)).ok)).toBe(true);
+    });
+
+    it('never tells anyone of a reply the page on screen shows at once', async () => {
+      await waits(150);
+      const a = client();
+      const elsewhere = client();
+      const sessionId = await open(a);
+      fake.script = [{ content: 'Hello.' }];
+      await ends(a, sessionId);
+      await a.result('sessions.seen', { sessionId });
+      await settle(250);
+      expect(dots(elsewhere.frames, sessionId)).toEqual([false]);
+      expect(await unseenNow(elsewhere)).not.toContain(sessionId);
+    });
+
+    it('marks at once a reply in a conversation no window has open', async () => {
+      await waits(60_000);
+      const a = client();
+      const elsewhere = client();
+      const sessionId = await open(a);
+      const { until, release } = held();
+      fake.script = [{ first: 'one ', content: 'two', until }];
+      await a.result('turn.submit', { sessionId, text: 'hi' });
+      a.conn.detach();
+      release();
+      await waitFor(() => dots(elsewhere.frames, sessionId).at(-1) || undefined, 'the mark');
+    });
+
+    it('marks a turn that failed, and not one the owner stopped', async () => {
+      await waits(1);
+      const a = client();
+      const failed = await open(a);
+      fake.script = [{ error: { status: 400, message: 'the model fell over' } }];
+      expect(await ends(a, failed)).toMatchObject({ outcome: 'error' });
+      const stopped = await open(a);
+      fake.script = [slowReply()];
+      const { turnId } = await a.result('turn.submit', { sessionId: stopped, text: 'hi' });
+      await waitFor(() => a.events().find((f) => f.sessionId === stopped && f.event?.type === 'text'), 'some text');
+      await a.result('turn.interrupt', { sessionId: stopped, turnId });
+      await waitFor(
+        () =>
+          controllerOf(
+            a.events().filter((f) => f.sessionId === stopped),
+            'turn.ended',
+          ),
+        'the stop',
+      );
+      await waitFor(() => dots(a.frames, failed).at(-1) || undefined, 'the mark of the failure');
+      await settle(50);
+      expect(await unseenNow(a)).toContain(failed);
+      expect(await unseenNow(a)).not.toContain(stopped);
+    });
+
+    it('marks nothing for a command, which answers on the page that ran it', async () => {
+      await waits(1);
+      const a = client();
+      const sessionId = await open(a);
+      fake.script = [{ content: 'Hello.' }];
+      await ends(a, sessionId);
+      await waitFor(() => dots(a.frames, sessionId).at(-1) || undefined, 'the mark');
+      await a.result('sessions.seen', { sessionId });
+      await a.result('command.invoke', { sessionId, line: '/context' });
+      await settle(50);
+      expect(await unseenNow(a)).not.toContain(sessionId);
+    });
+
+    it('keeps the mark through a restart, and one still waiting to be told when the engine stops', async () => {
+      await waits(60_000);
+      const a = client();
+      const sessionId = await open(a);
+      fake.script = [{ content: 'Hello.' }];
+      await ends(a, sessionId);
+      await waits(60_000);
+      const later = client();
+      expect(await unseenNow(later)).toContain(sessionId);
+      // It is known from the start, so nothing is news of it.
+      expect(dots(later.frames, sessionId)).toEqual([]);
+      await later.result('sessions.seen', { sessionId });
+      expect(await unseenNow(later)).not.toContain(sessionId);
+    });
+
+    it('drops the mark of a conversation that is deleted, and takes a word about one that is not there', async () => {
+      await waits(1);
+      const a = client();
+      const elsewhere = client();
+      const sessionId = await open(a);
+      fake.script = [{ content: 'Hello.' }];
+      await ends(a, sessionId);
+      await waitFor(() => dots(elsewhere.frames, sessionId).at(-1) || undefined, 'the mark');
+      await a.result('sessions.delete', { sessionIds: [sessionId] });
+      expect(dots(elsewhere.frames, sessionId).at(-1)).toBe(false);
+      expect(await unseenNow(elsewhere)).not.toContain(sessionId);
+      expect(await a.result('sessions.seen', { sessionId })).toEqual({ seen: true });
+    });
+
+    it('hears of a mark another process made, as a schedule does, when a list is read', async () => {
+      await waits(1);
+      const a = client();
+      await a.result('session.live', {});
+      const sessionId = `sched-${++nextRequest}`;
+      store.saveSession({ id: sessionId, mode: 'chat', model: 'm', title: 'Today', cwd: root }, [
+        { role: 'user', content: 'hi' },
+      ]);
+      const { uid } = store.getDb().prepare('SELECT uid FROM sessions WHERE id = ?').get(sessionId) as { uid: string };
+      store.markUnseen(uid);
+      await a.result('sessions.list', {});
+      expect(dots(a.frames, sessionId)).toEqual([true]);
+    });
+
+    it('says nothing between a turn that ended for a message and the turn of that message', async () => {
+      await waits(1);
+      const a = client();
+      const elsewhere = client();
+      const cwd = projectDir();
+      const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+      writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+      const { until, release } = held();
+      fake.script = [
+        { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }], until },
+        { content: 'Both done.' },
+      ];
+      await a.result('turn.submit', { sessionId, text: 'first' });
+      await a.result('turn.submit', { sessionId, text: 'second', queue: true });
+      await a.result('queue.send', { sessionId, index: 0, text: 'second' });
+      release();
+      await waitFor(() => a.events().filter((f) => f.controller?.kind === 'turn.ended')[1], 'the second turn to end');
+      expect(a.events().find((f) => f.controller?.kind === 'turn.ended')?.controller).toMatchObject({ goesOn: true });
+      await waitFor(() => dots(elsewhere.frames, sessionId).at(-1) || undefined, 'the mark');
+      const told = elsewhere.frames.filter((f): f is LiveFrame => f.kind === 'live' && f.sessionId === sessionId);
+      expect(told.filter((f) => f.unseen && f.running)).toEqual([]);
+    });
+  });
+
   describe('says when the saved conversations change, to every client (protocol 1.25)', () => {
     const told = (frames: Frame[]) => frames.flatMap((f) => (f.kind === 'saved' ? [f.deleted] : []));
 

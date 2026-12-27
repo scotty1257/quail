@@ -76,6 +76,8 @@ export const LATE = {
   'sessions.inspect': 'reads',
   'sessions.rename': press('rename the conversation', 'Rename it again'),
   'sessions.pin': press('pin or unpin the conversation', 'Do it again'),
+  // Late, it could take the mark off a newer reply that this page has not shown.
+  'sessions.seen': press('note that you have seen the reply', 'Open the conversation again'),
   // The conversation may have been continued on another device by then.
   'sessions.delete': press('go on with the delete', 'Press Delete again'),
 
@@ -181,6 +183,7 @@ const STARTS_WORK: Partial<Record<Method, string>> = {
 const APART_FROM_WORK: ReadonlySet<Method> = new Set([
   'sessions.rename',
   'sessions.pin',
+  'sessions.seen',
   'viewer.camera',
   'viewer.clip',
   'mockup.open',

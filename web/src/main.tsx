@@ -32,7 +32,7 @@ import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
 import { appBridge, tellAppSignedOut } from './iosapp';
-import { liveActivity } from './live';
+import { type Activities, liveActivity } from './live';
 import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
@@ -40,6 +40,7 @@ import { nothingFocused } from './questionfocus';
 import { neighbours, openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
+import { watchSeen } from './seen';
 import { askShortcuts } from './shortcuts';
 import { getCollapsed, setCollapsed, useCollapsible } from './sidebar';
 import { stopOf } from './stop';
@@ -96,8 +97,17 @@ const request = connection.request.bind(connection) as Connection['request'];
 /** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
 const saved = savedStore(request);
 connection.onSaved(() => saved.changedElsewhere());
-/** Which conversations run or wait for an answer, for the marks in Recent. */
+/** Which conversations run, wait for an answer or have a new reply, for the marks in the lists. */
 const live = liveActivity(connection);
+/** Says which conversation its owner sees, so that its reply is marked as new nowhere. */
+const seen = watchSeen({
+  conversations,
+  live,
+  visible: () => document.visibilityState === 'visible',
+  // A lost answer costs a mark that goes the next time the conversation is on screen, and is nothing to tell the owner.
+  say: (sessionId) => void connection.request('sessions.seen', { sessionId }).catch(() => {}),
+});
+document.addEventListener('visibilitychange', seen.check);
 /** Tells a screen reader what happens in the conversation on screen, and when the page is offline. */
 const announcer = new Announcer(conversations);
 
@@ -215,8 +225,8 @@ function App() {
     if (state === 'ready') saved.refresh();
   }, [state, route.page, openId, liveTitle]);
 
-  // A conversation that starts, stops or waits is marked in Recent, whichever window it is open in, and its row is
-  // brought up to date. A new one is saved a moment after its turn starts, so the list is read once more then.
+  // A conversation that starts, stops, waits or has a new reply is marked, whichever window it is open in, and its row
+  // is brought up to date. A new one is saved a moment after its turn starts, so the list is read once more then.
   const activities = useSyncExternalStore(live.subscribe, live.view);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a change of the marks is the trigger
   useEffect(() => {
@@ -228,6 +238,7 @@ function App() {
 
   const notice = (state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined;
   useEffect(() => announcer.show(openId), [openId]);
+  useEffect(() => seen.show(openId), [openId]);
   useEffect(() => {
     if (state === 'offline' && notice) announcer.offline(notice);
     if (state === 'ready') announcer.online();
@@ -324,6 +335,7 @@ function App() {
       openId ? { id: openId, title: liveTitle, mode: liveMode, waiting: liveWaiting, gone } : undefined,
     ),
     activities,
+    openId,
   );
   // Beside the page last asked for, not the one drawn: a key pressed again while that page comes in goes on from it.
   const beside = () => {
@@ -371,7 +383,14 @@ function App() {
       client={bridge ? 'desktop' : 'browser'}
       onSignOut={signOutAndLeave}
     >
-      <Body route={route} open={open} go={go} search={search} appChallenge={appChallenge.current} />
+      <Body
+        route={route}
+        open={open}
+        go={go}
+        search={search}
+        activities={activities}
+        appChallenge={appChallenge.current}
+      />
       {recentMenu.dialogs}
       <ActionSearch
         route={route}
@@ -569,12 +588,14 @@ function Body({
   open,
   go,
   search,
+  activities,
   appChallenge,
 }: {
   route: Route;
   open: (o: StartOptions, handover?: Handover) => Promise<void>;
   go: (route: Route) => void;
   search: (route: Route) => void;
+  activities: Activities;
   appChallenge: string | undefined;
 }) {
   const voice = useVoiceAvailable(connection);
@@ -586,6 +607,7 @@ function Body({
         <SessionsPage
           request={request}
           saved={saved}
+          activities={activities}
           query={route.q ?? ''}
           onQuery={(q) => search({ page: 'sessions', q })}
         />

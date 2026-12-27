@@ -56,6 +56,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('sessions.inspect'),
   requestFor('sessions.rename'),
   requestFor('sessions.pin'),
+  requestFor('sessions.seen'),
   requestFor('sessions.delete'),
   requestFor('memory.list'),
   requestFor('memory.add'),
@@ -171,13 +172,15 @@ const eventFrame = z
 /**
  * Whether a conversation is running, or waiting for its owner (1.19): what the hub sends every client when either
  * changes, followed or not, so a list can mark conversations no window shows. State alone: never a word of the
- * conversation. `waiting` is an approval or a question the owner has not answered.
+ * conversation. `waiting` is an approval or a question the owner has not answered. `unseen` (1.30) is a reply that no
+ * page has shown its owner; it is left out when there is none, and each frame says all three.
  */
 const liveFrame = z.strictObject({
   kind: z.literal('live'),
   sessionId: z.string().min(1),
   running: z.boolean(),
   waiting: z.boolean(),
+  unseen: z.literal(true).optional(),
   extensions: extensionsSchema.optional(),
 });
 

@@ -9,7 +9,7 @@ import { logPath, takeLock } from '../src/schedule/files';
 import { installAgent } from '../src/schedule/launchd';
 import { fireSchedule, type RunParts } from '../src/schedule/run';
 import { shutdown } from '../src/shutdown';
-import { closeDb, getDb, listSessions, loadSession } from '../src/store/db';
+import { closeDb, getDb, listSessions, loadSession, unseenSessions } from '../src/store/db';
 import { capturedUpto } from '../src/store/memory';
 import { addSchedule, deleteSchedule, scheduleById } from '../src/store/schedules';
 import { type FakeLaunchd, fakeLaunchd } from './fake-launchd';
@@ -94,6 +94,24 @@ describe('a run of a schedule', () => {
       ],
     ]);
     expect(launchd.calls).toEqual([]);
+  });
+
+  it('leaves its answer marked as not seen, since nobody watched it come, and so for one that failed', async () => {
+    fake.script = [{ content: 'Nothing is due.' }, { error: { status: 400, message: 'the model fell over' } }];
+    await fireSchedule(config(), schedule('What is due?'), parts);
+    const [answered] = listSessions();
+    expect(unseenSessions().map((s) => s.id)).toEqual([answered.id]);
+    await fireSchedule(config(), schedule('And tomorrow?'), parts);
+    expect(
+      unseenSessions()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(
+      listSessions()
+        .map((s) => s.id)
+        .sort(),
+    );
+    expect(listSessions()).toHaveLength(2);
   });
 
   it('reads nothing its prompt names, and runs nothing in it', async () => {

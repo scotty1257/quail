@@ -762,9 +762,10 @@ textarea[dir="ltr"] {
 }
 
 /*
- * A running conversation's ring, open on one side so it reads as a ring at rest too, and a waiting one's filled
- * diamond. The shape tells them apart, and from the round dot in the mode's colour at the row's start; the diamond is
- * ink, which no mode's dot is.
+ * A running conversation's ring, open on one side so it reads as a ring at rest too, a waiting one's filled diamond,
+ * and the dot of a new reply. The shape tells them apart, and from the round dot in the mode's colour at the row's
+ * start; the diamond is ink, which no mode's dot is, and the new reply's dot stands at the row's end, with a bold
+ * title.
  */
 .shell-recent-mark {
   box-sizing: border-box;
@@ -784,6 +785,15 @@ textarea[dir="ltr"] {
 .shell-recent-mark[data-activity="waiting"] {
   background-color: var(--color-text-primary);
   rotate: 45deg;
+}
+
+.shell-recent-mark[data-activity="unseen"] {
+  border-radius: 50%;
+  background-color: var(--color-accent);
+}
+
+.shell-recent-row[data-unseen] .shell-recent-title {
+  font-weight: var(--font-weight-semibold);
 }
 
 @keyframes quail-mark-turn {
@@ -2615,6 +2625,19 @@ button.row-title:disabled {
 .session-row a.row-title:hover,
 .session-row a.row-title:focus-visible {
   color: var(--color-text-accent);
+}
+
+/* A new reply: the title is bold, and its dot follows the last word, over the link's reach so it has its own tip. */
+.session-row[data-unseen] a.row-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.session-row a.row-title > .shell-recent-mark {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  margin-inline-start: var(--spacing-0-5);
+  vertical-align: middle;
 }
 
 .session-text {
@@ -8126,6 +8149,11 @@ button.row-title:disabled {
   .astryx-checkbox-indicator::before,
   .astryx-checkbox-indicator[data-checked]::before {
     background-color: Canvas;
+  }
+
+  /* A new reply's dot is a fill too. */
+  .shell-recent-mark[data-activity="unseen"] {
+    background-color: CanvasText;
   }
 
   /* An SVG keeps the colour it was given unless it is asked to be forced as well. */

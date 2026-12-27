@@ -207,6 +207,51 @@ describe('Connection', () => {
     expect(seen).toEqual(['running', 'waiting', 'running', undefined]);
   });
 
+  it('marks a reply no page has shown, on a page that connects later too, until a page says it was seen', async () => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: testConfig(), roots: [root], seenWaitMs: 1 });
+    const writer = connect().connection;
+    const chats = new Conversations(writer);
+    const live = liveActivity(connect().connection);
+    fake.script = [{ content: 'Hello.' }];
+    const id = await chats.open({ cwd: project(), mode: 'chat' });
+    await chats.submit(id, 'hi');
+    await waitFor(() => (live.view().get(id) === 'unseen' ? 1 : undefined), 'the dot');
+    const late = liveActivity(connect().connection);
+    await waitFor(() => (late.view().get(id) === 'unseen' ? 1 : undefined), 'the dot on a new page');
+    // Running wins over it, and once that turn is stopped the reply before it is still one nobody saw.
+    const { until, release } = held();
+    fake.script = [{ first: 'one ', content: 'two', until }];
+    const { turnId } = await chats.submit(id, 'more');
+    await waitFor(() => (live.view().get(id) === 'running' ? 1 : undefined), 'the ring');
+    await writer.request('turn.interrupt', { sessionId: id, turnId: turnId ?? null });
+    await waitFor(() => (live.view().get(id) === 'unseen' ? 1 : undefined), 'the dot again');
+    release();
+    await writer.request('sessions.seen', { sessionId: id });
+    await waitFor(() => (live.view().size + late.view().size === 0 ? 1 : undefined), 'the dots to go');
+  });
+
+  it('holds all of a conversation again only once what it missed offline is in', async () => {
+    let reconnect: (() => void) | undefined;
+    const { connection, sockets } = connect((_ms, fn) => {
+      reconnect = fn;
+    });
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    expect(conversations.holdsAll(id)).toBe(false);
+    await waitFor(() => (conversations.holdsAll(id) ? 1 : undefined), 'the open to finish');
+    sockets[0].drop();
+    const retry = await waitFor(() => reconnect, 'the retry to be scheduled');
+    expect(conversations.holdsAll(id)).toBe(false);
+    const states: boolean[] = [];
+    connection.onState((state) => {
+      if (state === 'ready') states.push(conversations.holdsAll(id));
+    });
+    retry();
+    await waitFor(() => (conversations.holdsAll(id) ? 1 : undefined), 'the missed frames');
+    expect(states).toEqual([false]);
+  });
+
   it('reconnect resumes without duplicate blocks', async () => {
     const whole = new Conversations(connect().connection);
     fake.script = [slowReply()];

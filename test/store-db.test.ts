@@ -1038,6 +1038,70 @@ describe('pinned facts and summary are saved with the session', () => {
   });
 });
 
+describe('a reply its owner has not seen', () => {
+  const save = (id: string) =>
+    store.saveSession({ id, mode: 'chat', model: 'm', title: `Title of ${id}`, cwd: '/x' }, [
+      { role: 'user', content: 'hi' },
+    ]);
+  const column = (id: string, name: 'uid' | 'updated') =>
+    (store.getDb().prepare(`SELECT ${name} AS value FROM sessions WHERE id = ?`).get(id) as { value: never }).value;
+  const unseen = () => store.unseenSessions().map((s) => s.id);
+
+  it('is kept with the conversation until it is seen, and never moves it in the lists', () => {
+    const path = tempDb();
+    store.getDb(path);
+    save('seen0001');
+    store.getDb().prepare('UPDATE sessions SET updated = 1000 WHERE id = ?').run('seen0001');
+    expect(store.unseenSessions()).toEqual([]);
+    expect(store.markUnseen(column('seen0001', 'uid'))).toBe(true);
+    expect(store.unseenSessions()).toEqual([{ id: 'seen0001', title: 'Title of seen0001', cwd: '/x' }]);
+    expect(column('seen0001', 'updated')).toBe(1000);
+    // Another start of quail reads the same.
+    store.closeDb();
+    store.getDb(path);
+    expect(unseen()).toEqual(['seen0001']);
+    expect(store.markSeen('seen0001')).toBe(true);
+    expect(unseen()).toEqual([]);
+    expect(store.markSeen('seen0001')).toBe(false);
+    expect(column('seen0001', 'updated')).toBe(1000);
+  });
+
+  it('lists the newest reply first', () => {
+    store.getDb(tempDb());
+    const now = vi.spyOn(Date, 'now');
+    for (const [at, id] of ['seen0002', 'seen0003', 'seen0004'].entries()) {
+      save(id);
+      now.mockReturnValue(5000 + at);
+      store.markUnseen(column(id, 'uid'));
+    }
+    now.mockReturnValue(9000);
+    store.markUnseen(column('seen0002', 'uid'));
+    now.mockRestore();
+    expect(unseen()).toEqual(['seen0002', 'seen0004', 'seen0003']);
+  });
+
+  it('stays with the conversation when it is saved again or cleared, and goes with one that is deleted', () => {
+    store.getDb(tempDb());
+    save('seen0005');
+    const uid = column('seen0005', 'uid');
+    store.markUnseen(uid);
+    save('seen0005');
+    expect(unseen()).toEqual(['seen0005']);
+    store.archiveSession('seen0005', 'seen0006');
+    expect(unseen()).toEqual(['seen0006']);
+    store.deleteSessionsById(['seen0006']);
+    expect(unseen()).toEqual([]);
+    expect(store.markUnseen(uid)).toBe(false);
+  });
+
+  it('finds them without reading the conversations', () => {
+    store.getDb(tempDb());
+    const plan = store.getDb().prepare(`EXPLAIN QUERY PLAN ${store.UNSEEN_SESSIONS}`).all() as { detail: string }[];
+    expect(plan.map((step) => step.detail).join()).toContain('USING INDEX sessions_unseen');
+    expect(plan.map((step) => step.detail).join()).not.toContain('TEMP B-TREE');
+  });
+});
+
 describe('pinning a conversation to the top of the lists', () => {
   const save = (id: string, mode = 'chat') =>
     store.saveSession({ id, mode, model: 'm', title: id, cwd: '/x' }, [{ role: 'user', content: 'hi' }]);

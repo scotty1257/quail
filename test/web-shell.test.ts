@@ -150,6 +150,28 @@ describe('the app shell', () => {
     expect(declaredAtTop(mark('waiting'), 'background-color')).toBe('var(--color-text-primary)');
   });
 
+  it('marks a conversation with a new reply by a dot and a bold title, and says so', () => {
+    const recent = [
+      { id: 'a', title: 'Alpha', updated: NOW, mode: 'chat' as const, activity: 'unseen' as const },
+      { id: 'b', title: 'Beta', updated: NOW, mode: 'chat' as const },
+    ];
+    for (const html of [drawer({ current: 'home', recent }), panel({ current: 'home', recent })]) {
+      expect(html).toContain('aria-label="Alpha, Chat, New reply"');
+      expect(html).toContain('aria-label="Beta, Chat"');
+      expect(html.match(/data-activity="unseen" title="New reply"/g)).toHaveLength(1);
+      expect(html.match(/<div class="shell-recent-row" data-unseen="true"/g)).toHaveLength(1);
+      // The link is what the rule makes bold, and Astryx's label inside it takes the weight.
+      expect(html).toMatch(/<a [^>]*class="[^"]*\bshell-recent-title\b[^>]*>(?:<span[^>]*><\/span>)*<span[^>]*>Alpha</);
+    }
+    expect(declaredAtTop('.shell-recent-row[data-unseen] .shell-recent-title', 'font-weight')).toBe(
+      'var(--font-weight-semibold)',
+    );
+    // Round and filled, in the accent: neither the open ring nor the diamond.
+    const mark = '.shell-recent-mark[data-activity="unseen"]';
+    expect(declaredAtTop(mark, 'border-radius')).toBe('50%');
+    expect(declaredAtTop(mark, 'background-color')).toBe('var(--color-accent)');
+  });
+
   describe('on a wide window, the icon rail', () => {
     it('lists New, Conversations, Projects and Extensions, each an icon named by its label, its tooltip', () => {
       const html = render({ current: 'extensions' });

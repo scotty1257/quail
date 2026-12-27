@@ -7,8 +7,8 @@ import { type Mode, shownMode } from './pickers';
  * One row of the sidebar's Recent list. `updated` is when it was last saved (ms since the epoch), which picks its date
  * group; the open conversation before its first save has none. `pinned` puts it under Pinned, before the days. `mode`
  * colours its dot, and is left out for a mode the page does not know. `activity` marks one the engine is working in,
- * or that waits for its owner. `waiting` is how many messages wait in it unsent, for the question before a delete.
- * `cwd` is a saved conversation's folder, which the app's row menu reveals.
+ * that waits for its owner, or that has a reply they have not seen. `waiting` is how many messages wait in it unsent,
+ * for the question before a delete. `cwd` is a saved conversation's folder, which the app's row menu reveals.
  */
 export interface RecentItem {
   id: string;
@@ -21,11 +21,14 @@ export interface RecentItem {
   cwd?: string;
 }
 
-/** Recent's rows with the mark each has now; one at rest has none. */
-export function withActivity(items: RecentItem[], activities: Activities): RecentItem[] {
+/**
+ * Recent's rows with the mark each has now; one at rest has none. The conversation `onScreen` is never marked as one
+ * with a new reply: the page draws that reply, and it takes the engine a moment to hear so (seen.ts).
+ */
+export function withActivity(items: RecentItem[], activities: Activities, onScreen?: string): RecentItem[] {
   return items.map((item) => {
     const activity = activities.get(item.id);
-    return activity ? { ...item, activity } : item;
+    return activity && !(activity === 'unseen' && item.id === onScreen) ? { ...item, activity } : item;
   });
 }
 

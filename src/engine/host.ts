@@ -439,6 +439,7 @@ export class SessionHost {
       frame.method === 'session.live' ||
       frame.method === 'session.attach' ||
       frame.method === 'request.outcome' ||
+      frame.method === 'sessions.seen' ||
       frame.method === 'viewer.mesh' ||
       frame.method === 'image.read' ||
       isDataRequest(frame) ||
@@ -1686,6 +1687,15 @@ export class SessionHost {
       busy: held(live),
       waiting: live.approvals.size > 0 || live.prompts.size > 0,
     };
+  }
+
+  /**
+   * Which saved conversation this is, for the mark that a reply was not seen: the id its row is under, which is another
+   * than the one it is open under once it went on as a second copy, and its uid (Session.savedId, savedUid).
+   */
+  saved(): { id?: string; uid?: string } {
+    const session = this.live?.session;
+    return { id: session?.savedId, uid: session?.savedUid };
   }
 
   /** The conversation's tools, for the hub to tell which MCP servers are still needed; none before session.open. */

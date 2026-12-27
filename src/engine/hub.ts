@@ -28,6 +28,7 @@ import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
 import { CAPABILITIES, type Capability, DELETED_KEPT_MS, ONCE_METHODS } from './protocol/version';
+import { SEEN_WAIT_MS, UnseenReplies } from './unseen';
 import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
 import { removedProject } from './workspace';
 
@@ -67,6 +68,8 @@ export interface HubOptions {
   eventBuffer?: number;
   /** Default IDLE_CLOSE_MS; the tests shorten it. */
   idleCloseMs?: number;
+  /** Default SEEN_WAIT_MS; the tests shorten it. */
+  seenWaitMs?: number;
   /**
    * Speech in and out for the voice.* methods. Default: whisper.cpp and Caramel-2, when both resolve for `config`
    * (resolveVoiceEngine), looked up once when first needed. `false` turns voice off; the tests pass a fake engine.
@@ -199,10 +202,12 @@ export class SessionHub {
   /** This hub's own id, in its ready frame: a page tells by it that `asked` starts empty after a restart. */
   readonly instance = randomUUID();
   private clientCount = 0;
-  /** Every attached client, whatever it follows: each is told which conversations run or wait (tellActivity). */
+  /** Every attached client, whatever it follows: each is told which conversations run, wait or are unseen. */
   private readonly attached = new Set<Client>();
   /** What the clients were last told of each conversation that runs or waits; one at rest has no entry. */
   private readonly active = new Map<string, Activity>();
+  /** The conversations with a reply that no page has shown their owner. */
+  private readonly unseen: UnseenReplies;
   /** Set for good once closeAll starts: nothing more is served, since what it began would be cut off unsaved. */
   private stopping = false;
   /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
@@ -239,6 +244,12 @@ export class SessionHub {
     this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
     this.eventBuffer = o.eventBuffer ?? 5000;
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
+    this.unseen = new UnseenReplies({
+      waitMs: o.seenWaitMs ?? SEEN_WAIT_MS,
+      changed: (sessionIds) => {
+        for (const id of sessionIds) this.tellLive(id);
+      },
+    });
   }
 
   /** Connects a client. It is an operator only when the transport says so (`o.operator === true`). */
@@ -321,6 +332,7 @@ export class SessionHub {
     this.opening.clear();
     for (const c of all) clearTimeout(c.idleTimer);
     await Promise.all(all.map((c) => c.host.closeAll()));
+    this.unseen.close();
     // Here and not in the host's closeAll: only a process that is ending has to run these early. After an idle close
     // they keep their own time.
     await flushAllCaptures();
@@ -352,7 +364,8 @@ export class SessionHub {
         return this.open(client, frame as Extract<RequestFrame, { method: 'session.open' }>);
       case 'session.attach':
         return this.attachTo(client, frame as Extract<RequestFrame, { method: 'session.attach' }>);
-      case 'session.live':
+      case 'session.live': {
+        const unseen = this.unseen.read().map((s) => s.id);
         return send(client, {
           kind: 'reply',
           requestId: frame.requestId,
@@ -360,10 +373,19 @@ export class SessionHub {
           result: {
             sessions: this.live(),
             roots: this.roots,
+            ...(unseen.length > 0 ? { unseen } : {}),
             notify: { on: this.config.ui.notify, afterSeconds: this.config.ui.notifyAfter },
             ...(this.config.userName.trim() ? { userName: this.config.userName.trim() } : {}),
           } satisfies MethodResult<'session.live'>,
         });
+      }
+      case 'sessions.seen': {
+        // Any client the transport let in may say so, as it may pin or rename: only it knows what its window shows.
+        const { sessionId } = frame.params;
+        this.unseen.seen(sessionId, this.conversations.get(sessionId)?.host.saved().id);
+        const result: MethodResult<'sessions.seen'> = { seen: true };
+        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result });
+      }
       case 'command.list': {
         // A conversation's project commands only for a client that follows it; any other id is refused, never home's.
         const { sessionId } = frame.params;
@@ -440,6 +462,8 @@ export class SessionHub {
       this.asked.forget(deleted);
       // A conversation closed for a change that was then refused still needs its pages told: they ask for it again.
       if (changed || held.length > 0) this.tellSaved(deleted);
+      // A deleted conversation's mark went with it. A list that is read may show one that another process marked.
+      if (changed || frame.method === 'sessions.list') this.unseen.read();
     }
   }
 
@@ -883,12 +907,22 @@ export class SessionHub {
     for (const client of conversation.clients) send(client, frame);
     if (!replayed) this.tellObservers(conversation, frame);
     this.tellActivity(conversation);
+    if (!replayed) this.noteEnded(conversation, frame);
+  }
+
+  /**
+   * Marks a conversation whose turn ended until a page shows it: its reply, or why it failed. Not one its owner
+   * stopped, who was there, nor one that ended for a message, whose turn goes on with the work.
+   */
+  private noteEnded(conversation: Conversation, frame: EventFrame): void {
+    const ended = frame.controller;
+    if (ended?.kind !== 'turn.ended' || ended.outcome === 'interrupted' || ended.goesOn) return;
+    this.unseen.ended(conversation.id, conversation.host.saved().uid, conversation.clients.size > 0);
   }
 
   /**
    * Tells every attached client when a conversation starts or stops running or waiting for its owner, so a list marks
-   * the ones no window shows. Any client may ask session.live for the same facts and more; this says two booleans and
-   * nothing of the conversation. One the hub no longer runs, or whose host has closed it, is at rest.
+   * the ones no window shows. One the hub no longer runs, or whose host has closed it, is at rest.
    */
   private tellActivity(conversation: Conversation): void {
     const { id } = conversation;
@@ -901,7 +935,17 @@ export class SessionHub {
     if (now.running === told.running && now.waiting === told.waiting) return;
     if (now.running || now.waiting) this.active.set(id, now);
     else this.active.delete(id);
-    for (const client of this.attached) send(client, { kind: 'live', sessionId: id, ...now });
+    this.tellLive(id);
+  }
+
+  /**
+   * Tells every attached client what a conversation is marked with now. Any client may ask session.live for the same
+   * facts and more; this says three booleans and nothing of the conversation.
+   */
+  private tellLive(sessionId: string): void {
+    const activity = this.active.get(sessionId) ?? AT_REST;
+    const unseen = this.unseen.has(sessionId) ? { unseen: true as const } : {};
+    for (const client of this.attached) send(client, { kind: 'live', sessionId, ...activity, ...unseen });
   }
 
   /** Tells every attached client that the saved conversations changed, and which are gone, so each list reads again. */
