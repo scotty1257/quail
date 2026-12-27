@@ -254,7 +254,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'schedules.add':
       return schedulesAdd(ctx, frame.params);
     case 'schedules.run':
-      return onThisMac(() => told(runFromPage(frame.params.id, ctx.config, macOf(ctx))));
+      return schedulesRun(ctx, frame.params.id);
     case 'schedules.remove':
       return onThisMac(() => told(removeFromPage(frame.params.id, macOf(ctx))));
     case 'doctor.run': {
@@ -331,9 +331,9 @@ const OPERATOR_METHODS: ReadonlySet<DataMethod> = new Set([
 ]);
 
 /**
- * Whether a method is about the scheduled questions: one makes launchd run quail later by itself, and the list says what
- * the owner asks and when. A browser gets none of it, also from a `quail web` that runs on the owner's Mac. By the start
- * of its name, so that one added later is refused too.
+ * Whether a method is about the scheduled questions: one makes launchd run quail later by itself, and the list says
+ * what the owner asks and when. A browser gets none of it, also from a `quail web` that runs on the owner's Mac. By the
+ * start of its name, so that one added later is refused too.
  */
 const isAboutSchedules = (method: DataMethod): boolean => method.startsWith('schedules.');
 
@@ -730,8 +730,15 @@ function onThisMac(act: () => DataResult): DataResult {
 }
 
 /** What came of an action on a scheduled question, as its reply. */
-const told = ({ ok: done, text }: Said): DataResult =>
-  done ? ok<'schedules.run' | 'schedules.remove'>({ note: text }) : failure('unavailable', text);
+const told = ({ ok: done, text, gone }: Said): DataResult =>
+  done ? ok<'schedules.add' | 'schedules.remove'>({ note: text }) : failure(gone ? 'notFound' : 'unavailable', text);
+
+const schedulesRun = (ctx: DataContext, id: number): DataResult =>
+  onThisMac(() => {
+    const { started, ...said } = runFromPage(id, ctx.config, macOf(ctx));
+    if (!said.ok) return told(said);
+    return ok<'schedules.run'>({ note: said.text, ...(started === undefined ? {} : { started }) });
+  });
 
 function schedulesList(ctx: DataContext): DataResult {
   if (noSchedulesHere() !== undefined) return ok<'schedules.list'>({ schedules: null, examples: [] });
@@ -739,7 +746,7 @@ function schedulesList(ctx: DataContext): DataResult {
   return ok<'schedules.list'>({ schedules, examples: [...WHEN_EXAMPLES] });
 }
 
-/** A row without a link to a conversation deleted since, and with no more of the question than the page's form takes. */
+/** A row with no link to a conversation deleted since, and no more of the question than the page's form takes. */
 function scheduleForPage({ session, prompt, ...row }: ScheduleRow): ScheduleRow {
   const shown = wholeCharacters(prompt, SCHEDULE_LIMITS.questionChars);
   return {

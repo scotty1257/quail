@@ -31,14 +31,22 @@ export interface Launchd {
 /** QUAIL_LAUNCHCTL_BIN is for tests, which must never change the Mac they run on (test/setup.ts). */
 const launchctlBin = () => process.env.QUAIL_LAUNCHCTL_BIN || '/bin/launchctl';
 
-/** How long launchctl may take. Ending a run that is going on waits for it to save. */
+/** How long launchctl may take. */
 const LAUNCHCTL_TIMEOUT_MS = 30_000;
+
+/**
+ * How long it may take to end an agent. It waits for a run that is going on to save, and all of the engine waits with
+ * it, every conversation in the app. Nobody needs that answer (removeAgent), so it is not waited for.
+ */
+const BOOTOUT_TIMEOUT_MS = 3000;
+
+const timeoutOf = ([verb]: string[]) => (verb === 'bootout' ? BOOTOUT_TIMEOUT_MS : LAUNCHCTL_TIMEOUT_MS);
 
 /** Not asked with another HOME: agents would be loaded from there now, and be gone at the next login. */
 function runLaunchctl(args: string[]): Answer {
   const problem = process.env.QUAIL_LAUNCHCTL_BIN ? undefined : notOwnersHome();
   if (problem) return { code: null, problem };
-  const r = spawnSync(launchctlBin(), args, { encoding: 'utf8', timeout: LAUNCHCTL_TIMEOUT_MS });
+  const r = spawnSync(launchctlBin(), args, { encoding: 'utf8', timeout: timeoutOf(args) });
   if (r.status === 0) return { code: 0 };
   const said = r.error?.message ?? [r.stderr, r.stdout].find((s) => s?.trim())?.trim();
   return { code: r.status, problem: said?.split('\n')[0] || `launchctl ended with ${r.status ?? r.signal}` };
@@ -89,6 +97,10 @@ export function installAgent(d: Launchd, id: number, plist: string): void {
  * Takes a schedule's agent away: the file first, since launchd would read it again at the next login, then the agent,
  * which ends a run that is going on. Either may be gone already. Ending the agent a run belongs to ends that run, so
  * nothing after this is sure to happen there.
+ *
+ * The run may still be ending when this returns, or go on when launchctl was given up on before launchd heard of it.
+ * With its file gone nothing starts the agent after the next login. With its row gone, which goes before this, the run
+ * tells nobody how it went, and takes the agent away itself when it is done (fireSchedule).
  */
 export function removeAgent(d: Launchd, id: number): void {
   rmSync(agentPath(d, id), { force: true });

@@ -60,7 +60,8 @@ function fakeEngine(rows: ScheduleRow[] | null) {
       if (method === 'config.fields') return { fields: [] };
       if (method === 'schedules.list')
         return { schedules: engine.rows, examples: engine.rows ? ['hourly', 'daily 8:00'] : [] };
-      if (method === 'schedules.run') return { note: RUNS };
+      if (method === 'schedules.run')
+        return { note: RUNS, started: engine.rows?.find((r) => r.id === params.id)?.started };
       if (method === 'schedules.remove') {
         engine.rows = (engine.rows ?? []).filter((r) => r.id !== params.id);
         return { note: 'The question is removed. The conversations it made are still in your list.' };
@@ -209,6 +210,34 @@ describe('Run now', () => {
     expect(engine.of('schedules.list')).toHaveLength(reads);
   });
 
+  it('waits for the new run when the question ran at its own time since the list was read', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const engine = fakeEngine([WEEKDAYS]);
+    await open(engine);
+    engine.rows = [{ ...WEEKDAYS, started: 5_000, last: 'answered 10:00' }];
+    engine.answers['schedules.run'] = () => ({ note: RUNS, started: 5_000 });
+    await page.press('Run now: What is due today?');
+    expect(rowsShown()[0].textContent).toContain('starting…');
+    expect(rowsShown()[0].textContent).toContain(RUNS);
+    engine.rows = [{ ...WEEKDAYS, started: 9_000, last: 'answered 10:05' }];
+    await act(async () => vi.advanceTimersByTime(LOOK_AGAIN_MS));
+    expect(rowsShown()[0].textContent).toContain('answered 10:05');
+  });
+
+  it('does not look while the window is hidden, and does again once it is back', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const engine = fakeEngine([{ ...WEEKDAYS, running: true }]);
+    await open(engine);
+    const readsIn = async (state: string) => {
+      Object.assign(page.win.document, { visibilityState: state });
+      const before = engine.of('schedules.list').length;
+      for (let i = 0; i < 2; i++) await act(async () => vi.advanceTimersByTime(LOOK_AGAIN_MS));
+      return engine.of('schedules.list').length - before;
+    };
+    expect(await readsIn('hidden')).toBe(0);
+    expect(await readsIn('visible')).toBe(2);
+  });
+
   it('looks again at a run macOS started by itself, but not while the section is folded away', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     const engine = fakeEngine([{ ...WEEKDAYS, running: true }]);
@@ -295,6 +324,42 @@ describe('Remove', () => {
   });
 });
 
+describe('a press on a row that is out of date', () => {
+  it('shows how the question stands when it could not be started', async () => {
+    const engine = fakeEngine([WEEKDAYS]);
+    await open(engine);
+    engine.rows = [{ ...WEEKDAYS, running: true, last: 'running since 10:00' }];
+    engine.answers['schedules.run'] = () => Promise.reject(new RequestError('unavailable', 'It is running already.'));
+    await page.press('Run now: What is due today?');
+    expect(rowsShown()[0].textContent).toContain('running since 10:00');
+    expect(rowsShown()[0].textContent).toContain('It is running already.');
+  });
+
+  it('reads the list again when the question could not be removed', async () => {
+    const engine = fakeEngine([WEEKDAYS]);
+    await open(engine);
+    engine.rows = [{ ...WEEKDAYS, last: 'answered 10:00' }];
+    engine.answers['schedules.remove'] = () => Promise.reject(new RequestError('unavailable', 'The disk is full.'));
+    await page.press('Remove: What is due today?');
+    await page.press('Remove: What is due today?');
+    expect(rowsShown()[0].textContent).toContain('answered 10:00');
+    expect(rowsShown()[0].textContent).toContain('The disk is full.');
+  });
+
+  const GONE = 'The question is not in the list any more.';
+  it.each(['schedules.run', 'schedules.remove'])('says under the list that one is gone: %s', async (method) => {
+    const engine = fakeEngine([WEEKDAYS, HOURLY]);
+    await open(engine);
+    engine.rows = [HOURLY];
+    engine.answers[method] = () => Promise.reject(new RequestError('notFound', GONE));
+    if (method === 'schedules.run') await page.press('Run now: What is due today?');
+    else for (let i = 0; i < 2; i++) await page.press('Remove: What is due today?');
+    expect(rowsShown()).toHaveLength(1);
+    expect(page.text()).toContain(GONE);
+    expect(page.focused()).toBe('Run now');
+  });
+});
+
 describe('Add a question', () => {
   const fill = async (when: string, question: string) => {
     await page.press('Add a question');
@@ -307,6 +372,9 @@ describe('Add a question', () => {
     await page.press('Add a question');
     expect(page.focused()).toBe('When');
     expect(saidBeside('When')).toContain('hourly · daily 8:00');
+    // In quotes it would be typed with them.
+    expect(saidBeside('Question')).toContain('the word today ');
+    expect(saidBeside('Question')).not.toMatch(/["“”]/);
   });
 
   it('adds it, shows its row, and says once what to do now', async () => {

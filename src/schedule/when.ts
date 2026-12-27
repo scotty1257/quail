@@ -128,14 +128,19 @@ export interface AddForm {
 /** What to say beside each field of the form that quail can't read. */
 export type FieldRefusals = Partial<Record<keyof AddForm, string>>;
 
-/** What the form holds: the question as it was typed, with its quotes, or what is wrong with every field at once. */
-export function readForm({ when, question }: AddForm): Extract<Added, { timing: Timing }> | { refused: FieldRefusals } {
+/**
+ * What the form holds, or what is wrong with every field at once. A field that is all in quotes loses them, as on the
+ * line of a command: README shows both parts in quotes, and `"today"` is meant as the briefing.
+ */
+export function readForm(form: AddForm): Extract<Added, { timing: Timing }> | { refused: FieldRefusals } {
+  const when = unquoted(form.when.trim());
+  const prompt = unquoted(form.question.trim());
   const timing = parseTiming(when);
-  if (timing && !isBlank(question)) return { timing, prompt: question.trim() };
+  if (timing && !isBlank(prompt)) return { timing, prompt };
   return {
     refused: {
-      ...(timing ? {} : { when: notATime(when.trim()) }),
-      ...(isBlank(question) ? { question: 'Say what to ask.' } : {}),
+      ...(timing ? {} : { when: notATime(when) }),
+      ...(isBlank(prompt) ? { question: 'Say what to ask.' } : {}),
     },
   };
 }

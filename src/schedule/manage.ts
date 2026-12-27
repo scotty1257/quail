@@ -53,7 +53,7 @@ export interface Typed extends Parts {
 
 export const typedAs = (command: Typed['command']): Typed => ({ command, ...thisMac() });
 
-/** The words that differ by where a sentence is read: beside a command to type next, or beside a row and its buttons. */
+/** The words that differ by where a sentence is read: where a command is typed, or beside a row and its buttons. */
 interface Words {
   /** What it calls a schedule, in the middle of a sentence. */
   name: (id: number) => string;
@@ -101,12 +101,18 @@ interface Asked extends Parts {
 export interface Said {
   ok: boolean;
   text: string;
+  /** Refused because there is no such schedule, so a list that still shows it is out of date. */
+  gone?: true;
 }
+
+/** What came of a run: when it was started, `started` is when the one before it was, to tell the two apart by. */
+export type SaidOfRun = Said & { started?: number };
 
 /** What came of it: a sentence, or the list. */
 export type Outcome = Said | { rows: ScheduleRow[] };
 
 const refused = (text: string): Said => ({ ok: false, text });
+const isGone = (text: string): Said => ({ ok: false, gone: true, text });
 const done = (text: string): Said => ({ ok: true, text });
 
 /** Adds what the settings page's form holds, or says beside each field what is wrong with it. */
@@ -116,7 +122,7 @@ export function addFromPage(form: AddForm, config: Config, mac: Parts): Said | {
 }
 
 /** The page's Run now. */
-export const runFromPage = (id: number, config: Config, mac: Parts): Said =>
+export const runFromPage = (id: number, config: Config, mac: Parts): SaidOfRun =>
   runNow(id, config, { ...mac, words: PAGE_WORDS });
 
 /** The page's Remove. */
@@ -225,15 +231,17 @@ const plistFor = (id: number, timing: Timing, program: string[]) =>
 function remove(id: number, { launchd, words }: Asked): Said {
   const known = deleteSchedule(id);
   const ours = isOurs(launchd, id);
-  if (!known && !ours) return refused(words.unknown(id));
+  if (!known && !ours) return isGone(words.unknown(id));
   if (ours || readAgent(launchd, id) === undefined) removeAgent(launchd, id);
   removeFiles(id);
   return done(`${capital(words.name(id))} is removed. The conversations it made are still in your list.`);
 }
 
 /** Has launchd start one now, so that it runs just as it will at its time. */
-function runNow(id: number, config: Config, { launchd, words }: Asked): Said {
-  if (!scheduleById(id)) return refused(words.unknown(id));
+function runNow(id: number, config: Config, { launchd, words }: Asked): SaidOfRun {
+  // Read before anything is started: a run that begins from here on is a new one.
+  const schedule = scheduleById(id);
+  if (!schedule) return isGone(words.unknown(id));
   const name = words.name(id);
   if (isRunning(id)) return refused(`${capital(name)} is running already.`);
   const again = `${capital(words.remove(id))} and add it again.`;
@@ -242,7 +250,8 @@ function runNow(id: number, config: Config, { launchd, words }: Asked): Said {
   const failure = startAgent(launchd, id);
   if (failure) return refused(`macOS would not start ${name} (${failure}). ${again}`);
   const later = config.ui.notify ? 'A notification says when it has answered.' : `${words.list} says how it went.`;
-  return done(`${capital(name)} has started. ${later}`);
+  const { started } = schedule;
+  return { ...done(`${capital(name)} has started. ${later}`), ...(started === null ? {} : { started }) };
 }
 
 /** The variable each search provider's key is in. */

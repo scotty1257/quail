@@ -28,9 +28,10 @@ export const LOOK_AGAIN_MS = 3000;
 /** How long a run may take to show up after Run now: macOS starts a new program, which first loads quail. */
 export const STARTS_WITHIN_MS = 60_000;
 
-/** A press of Run now that worked: when it was, and the start of the run before it, which a new run's differs from. */
+/** A press of Run now that worked. */
 export interface Pressed {
   at: number;
+  /** When the run before it began, as the engine said then: the page's own row may be older than that. */
   started?: number;
 }
 
@@ -40,7 +41,7 @@ export type Run = 'starting' | 'running' | 'notStarted';
 /** What goes on with a question now; undefined when nothing does. */
 export function runOf(row: ScheduleRow, pressed: Pressed | undefined, now: number): Run | undefined {
   if (row.running) return 'running';
-  if (!pressed || row.started !== pressed.started) return undefined;
+  if (!pressed || (row.started ?? 0) > (pressed.started ?? 0)) return undefined;
   return now - pressed.at < STARTS_WITHIN_MS ? 'starting' : 'notStarted';
 }
 

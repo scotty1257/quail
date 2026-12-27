@@ -441,8 +441,8 @@ export class SessionHub {
   /**
    * Serves a data method of ONCE_METHODS, and keeps its reply for the page that asked, by its sign-in and the id of its
    * request: only the reply says what was undone or added, or has the messages that waited in a deleted conversation,
-   * and the page may have lost it with its connection. Another delete of the same conversation is another request, and is never answered with these.
-   * The messages are let go after a minute, and the reply then says that they are.
+   * and the page may have lost it with its connection. Another delete of the same conversation is another request, and
+   * is never answered with these. The messages are let go after a minute, and the reply then says that they are.
    */
   private async dataOnce(client: Client, frame: DataRequest): Promise<void> {
     const { requestId } = frame;

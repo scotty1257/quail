@@ -1354,8 +1354,8 @@ export function keysPageSection(bridge: KeysBridge): PageSection {
 
 /**
  * The settings page: Appearance, the config fields, then the passkeys and signed-in devices with revoke (the app
- * shows its Keys, its scheduled questions and its engine instead), with a search box and a list of the sections. `startQuery` is what the
- * search box starts with, and `section` names a section to open the page at.
+ * shows its Keys, its scheduled questions and its engine instead), with a search box and a list of the sections.
+ * `startQuery` is what the search box starts with, and `section` names a section to open the page at.
  */
 export function SettingsPage({
   request,

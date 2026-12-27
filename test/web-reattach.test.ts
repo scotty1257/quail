@@ -65,7 +65,13 @@ function project() {
 
 import { CAPABILITIES, DELETED_KEPT_MS, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { type ComposerController, createComposer } from '../web/src/composing';
-import { Connection, type ConnectionState, MAX_ATTACH_DROPS, type WebSocketLike } from '../web/src/connection';
+import {
+  Connection,
+  type ConnectionState,
+  MAX_ATTACH_DROPS,
+  type MethodParams,
+  type WebSocketLike,
+} from '../web/src/connection';
 import { sentImages } from '../web/src/sent';
 import { deleteEach } from '../web/src/sessions';
 import { sendStop, stopOf } from '../web/src/stop';
@@ -1210,36 +1216,56 @@ describe('an undo in the memories whose reply the connection lost', () => {
   });
 });
 
-describe('a scheduled question added in the app, whose reply the connection lost', () => {
+describe('a scheduled question added or run in the app, whose reply the connection lost', () => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
   const mac = () => ({ launchd: fakeLaunchd(), program: () => ['/bin/sh', '/bin/cat'] });
   beforeEach(() => void Object.defineProperty(process, 'platform', { value: 'darwin' }));
   afterEach(() => void Object.defineProperty(process, 'platform', platform));
 
-  /** Adds one, which the engine hears. `meanwhile` happens before the page is back. */
-  async function added(meanwhile: () => unknown = () => {}) {
-    await newHub({ mac: mac() });
+  const NEWS = { when: 'hourly', question: 'news' };
+  const CANNOT_TELL = 'Quail can’t tell whether that went through. Look for it in the list before you do it again.';
+
+  /** What the page hears of a request that the engine heard. `meanwhile` happens before the page is back. */
+  async function lost<M extends 'schedules.add' | 'schedules.run'>(
+    method: M,
+    params: MethodParams<M>,
+    meanwhile: () => unknown = () => {},
+  ) {
+    const parts = mac();
+    await newHub({ mac: parts });
     const back: (() => void)[] = [];
     const app = page((_ms, fn) => back.push(fn), { operator: true });
-    await app.connection.request('schedules.list', {});
-    app.sockets[0].cutAt = { method: 'schedules.add', heard: true };
-    const adding = app.connection.request('schedules.add', { when: 'hourly', question: 'news' }).catch((e: Error) => e);
-    await waitFor(() => (back.length > 0 && listSchedules().length === 1 ? 1 : undefined), 'the drop');
+    if (method === 'schedules.run') await app.connection.request('schedules.add', NEWS);
+    else await app.connection.request('schedules.list', {});
+    app.sockets[0].cutAt = { method, heard: true };
+    const asking = app.connection.request(method, params).catch((e: Error) => e);
+    const heard = () => parts.launchd.calls.some((c) => c.startsWith(method === 'schedules.run' ? 'kick' : 'boot'));
+    await waitFor(() => (back.length > 0 && heard() ? 1 : undefined), 'the drop');
     await meanwhile();
     for (const open of back) open();
-    return adding;
+    return { told: await asking, calls: parts.launchd.calls.map((c) => c.split(' ')[0]) };
   }
+  const restarted = () => newHub({ mac: mac() });
 
   it('says that it was added once the page is back, and is not added twice', async () => {
-    expect(await added()).toMatchObject({ note: expect.stringMatching(/^The question runs hourly/) });
+    const { told } = await lost('schedules.add', NEWS);
+    expect(told).toMatchObject({ note: expect.stringMatching(/^The question runs hourly/) });
     expect(listSchedules()).toHaveLength(1);
   });
 
-  it('says where to look when the engine started again meanwhile', async () => {
-    expect(await added(() => newHub({ mac: mac() }))).toMatchObject({
-      message: 'Quail can’t tell whether that went through. Look for it in the list before you do it again.',
-    });
+  it('says that a run has started once the page is back, and does not start another', async () => {
+    const { told, calls } = await lost('schedules.run', { id: 1 });
+    expect(told).toMatchObject({ note: expect.stringMatching(/^The question has started/) });
+    expect(calls).toEqual(['bootstrap', 'kickstart']);
+  });
+
+  it('says where to look for one added when the engine started again meanwhile', async () => {
+    expect((await lost('schedules.add', NEWS, restarted)).told).toMatchObject({ message: CANNOT_TELL });
     expect(listSchedules()).toHaveLength(1);
+  });
+
+  it('says where to look for a run when the engine started again meanwhile', async () => {
+    expect((await lost('schedules.run', { id: 1 }, restarted)).told).toMatchObject({ message: CANNOT_TELL });
   });
 });
 

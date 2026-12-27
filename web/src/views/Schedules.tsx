@@ -6,6 +6,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import type { MethodResult, ScheduleRow } from '../../../src/engine/protocol/results';
 import { codeSpans } from '../../../src/interaction/codespans';
+import type { RequestError } from '../connection';
 import { useFocusAfterRow } from '../focus';
 import { routePath } from '../router';
 import { rowAction, rowSubjects } from '../rowname';
@@ -47,7 +48,7 @@ export type ScheduleList = Loaded<MethodResult<'schedules.list'> | undefined>;
 const isSeen = (part: HTMLElement | null): boolean =>
   document.visibilityState !== 'hidden' && part?.checkVisibility() === true;
 
-/** Reads the list again every few seconds while `goesOn` and the owner can see it, since nothing says that a run ended. */
+/** Reads the list again every few seconds while `goesOn` and the owner can see it: nothing says that a run ended. */
 function useLookAgain(part: RefObject<HTMLElement | null>, goesOn: boolean, { loading, reload }: ScheduleList): void {
   const isLoading = useRef(loading);
   isLoading.current = loading;
@@ -241,7 +242,7 @@ function AddQuestion({
         <TextArea
           ref={question}
           label="Question"
-          description="It can look things up, and changes nothing. “today” alone asks for your day’s briefing."
+          description="It can look things up, and changes nothing. Type just the word today for your day’s briefing."
           rows={3}
           value={form.question}
           onChange={change('question')}
@@ -285,17 +286,27 @@ export function ScheduledQuestions({ request, list }: { request: Request; list: 
   const goesOn = rows.some((row) => ['starting', 'running'].includes(runOf(row, pressed[row.id], Date.now()) ?? ''));
   useLookAgain(all, goesOn, list);
 
-  const run = async ({ id, started }: ScheduleRow) => {
+  /**
+   * Does something with a question and reads the list again, also after a refusal: the row that was pressed is then not
+   * how the question stands. What a refusal says goes in that row, or under the list for a question whose row goes.
+   */
+  const act = async (press: () => Promise<void>) => {
     setNote(undefined);
-    const said = await request('schedules.run', { id });
-    setPressed((now) => ({ ...now, [id]: { at: Date.now(), started, note: said.note } }));
-    list.reload();
+    try {
+      await press();
+    } catch (e) {
+      if ((e as Partial<RequestError>).code !== 'notFound') throw e;
+      setNote((e as Error).message);
+    } finally {
+      list.reload();
+    }
   };
-  const remove = async ({ id }: ScheduleRow) => {
-    setNote(undefined);
-    setNote((await request('schedules.remove', { id })).note);
-    list.reload();
-  };
+  const run = ({ id }: ScheduleRow) =>
+    act(async () => {
+      const said = await request('schedules.run', { id });
+      setPressed((now) => ({ ...now, [id]: { ...said, at: Date.now() } }));
+    });
+  const remove = ({ id }: ScheduleRow) => act(async () => setNote((await request('schedules.remove', { id })).note));
   const add = async (form: QuestionForm) => {
     const added = await request('schedules.add', form);
     if ('refused' in added) return added.refused;

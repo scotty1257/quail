@@ -1,13 +1,13 @@
-import { chmodSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { takeLock } from '../src/schedule/files';
-import { agentPath, readAgent } from '../src/schedule/launchd';
+import { agentPath, macLaunchd, readAgent } from '../src/schedule/launchd';
 import { addFromPage, manageSchedules, type Parts, removeFromPage, runFromPage } from '../src/schedule/manage';
 import { programIn } from '../src/schedule/plist';
 import { closeDb, getDb } from '../src/store/db';
-import { listSchedules } from '../src/store/schedules';
+import { listSchedules, noteEnded, noteStarted } from '../src/store/schedules';
 import { type FakeLaunchd, fakeLaunchd } from './fake-launchd';
 import { tempDir } from './helpers';
 
@@ -59,6 +59,18 @@ describe('adding a question from the form', () => {
     const question = '"Quoted", then\n\nweekdays 8:00 on a line of its own';
     add('hourly', `  ${question}\n`);
     expect(listSchedules()[0].prompt).toBe(question);
+  });
+
+  it('takes the quotes off as `quail schedule add` does, so that "today" is the briefing', () => {
+    for (const [when, question] of [
+      ['daily 8:00', '"today"'],
+      ['“daily 8:00”', '“today”'],
+      ['"daily 8:00"', " 'today' "],
+    ])
+      expect(add(when, question)).toMatchObject({ ok: true });
+    manageSchedules(['add "daily 8:00" "today"'], config(), { ...mac, command: '/schedule' });
+    expect(listSchedules().map((s) => [s.timing, s.prompt])).toEqual(Array(4).fill(['daily 8:00', 'today']));
+    expect(add('hourly', '""')).toEqual({ refused: { question: 'Say what to ask.' } });
   });
 
   it('says beside each field what it can’t read, and makes nothing', () => {
@@ -126,6 +138,13 @@ describe('the buttons beside a question', () => {
     expect(said(runFromPage(1, quiet, mac))).toBe('The question has started. The list says how it went.');
   });
 
+  it('says when the run before this one started, to tell the new one by', () => {
+    expect(runFromPage(1, config(), mac)).not.toHaveProperty('started');
+    noteStarted(1, 5_000);
+    noteEnded(1, {});
+    expect(runFromPage(1, config(), mac)).toMatchObject({ ok: true, started: 5_000 });
+  });
+
   it('says why it can’t run', () => {
     const lock = takeLock(1);
     expect(said(runFromPage(1, config(), mac))).toBe('refused: The question is running already.');
@@ -147,11 +166,28 @@ describe('the buttons beside a question', () => {
     expect([listSchedules(), agents(), [...launchd.loaded]]).toEqual([[], [], []]);
   });
 
+  it('removes it in seconds while a run goes on, which launchctl waits for much longer', () => {
+    const script = join(tempDir('slow-launchctl'), 'launchctl');
+    writeFileSync(script, '#!/bin/sh\n[ "$1" = bootout ] && exec /bin/sleep 25\nexit 0\n', { mode: 0o755 });
+    vi.stubEnv('QUAIL_LAUNCHCTL_BIN', script);
+    const slow = { ...mac, launchd: macLaunchd() };
+    expect(addFromPage({ when: 'hourly', question: 'b' }, config(), slow)).toMatchObject({ ok: true });
+    noteStarted(2);
+    const run = takeLock(2);
+    const before = Date.now();
+    expect(said(removeFromPage(2, slow))).toMatch(/^The question is removed\./);
+    expect(Date.now() - before).toBeLessThan(12_000);
+    // Nothing starts it again, and the run that goes on finds that nobody waits for it.
+    expect(readAgent(slow.launchd, 2)).toBeUndefined();
+    expect(noteEnded(2, { session: 'late' })).toBe(false);
+    run?.release();
+  }, 40_000);
+
   it('says so when it is gone already', () => {
     removeFromPage(1, mac);
     const calls = launchd.calls.length;
     for (const outcome of [runFromPage(1, config(), mac), removeFromPage(1, mac)])
-      expect(said(outcome)).toBe('refused: The question is not in the list any more.');
+      expect(outcome).toEqual({ ok: false, gone: true, text: 'The question is not in the list any more.' });
     expect(launchd.calls).toHaveLength(calls);
   });
 });

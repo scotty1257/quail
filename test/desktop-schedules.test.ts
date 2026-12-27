@@ -217,6 +217,14 @@ describe('what the page changes', () => {
     expect(await rows()).toEqual([]);
   });
 
+  it('says with a run when the one before it started', async () => {
+    await answer('schedules.add', { when: 'hourly', question: 'news' });
+    expect(await answer('schedules.run', { id: 1 })).not.toHaveProperty('started');
+    noteStarted(1, 5_000);
+    noteEnded(1, {});
+    expect(await answer('schedules.run', { id: 1 })).toMatchObject({ started: 5_000 });
+  });
+
   it('answers with what is wrong beside each field, and adds nothing', async () => {
     expect(await answer('schedules.add', { when: '8am', question: ' ' })).toEqual({
       refused: { when: expect.stringMatching(/^"8am" is not a time quail knows/), question: 'Say what to ask.' },
@@ -225,10 +233,12 @@ describe('what the page changes', () => {
   });
 
   it('says why something could not be done', async () => {
-    expect((await ask('schedules.run', { id: 9 })).error).toEqual({
-      code: 'unavailable',
-      message: 'The question is not in the list any more.',
-    });
+    // Its own code, since the page's row for it goes and can't show the sentence.
+    for (const method of ['schedules.run', 'schedules.remove'])
+      expect((await ask(method, { id: 9 })).error).toEqual({
+        code: 'notFound',
+        message: 'The question is not in the list any more.',
+      });
     launchd.refuses.bootstrap = 'no';
     expect((await ask('schedules.add', { when: 'hourly', question: 'a' })).error?.message).toMatch(
       /^The question was not added\. macOS would not take the schedule/,

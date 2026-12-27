@@ -735,7 +735,7 @@ whose message is still being written is taken, and goes in once that is done.
 
 ## Protocol 1.30
 
-1.30 changes no earlier shape. It adds an event and optional fields.
+1.30 changes no earlier shape. It adds an event, optional fields and methods.
 
 `turn.started` says `untyped: true` when the owner typed no words of its message, live and when a saved conversation is
 replayed: a prompt that quail wrote (a briefing, on the page, from `quail today` or from a schedule), text piped in with
@@ -772,24 +772,28 @@ in the turns another window added. Then the events of that come before the reply
 When `/compact`, `/retry` or another command that holds the conversation has it drawn again, a `status.changed` with
 `busy: true` follows the replayed turns, so a client goes on showing that quail works.
 
-1.30 adds four methods for the questions quail asks by itself at set times (`quail schedule`), and changes no earlier
-shape. A schedule makes macOS run quail later with nobody there, so all four, the list too, are for the desktop app alone:
-the hub answers any other client with `untrusted`, whatever it sends, also a browser on a `quail web` that runs on the
-Mac. The stdio helper serves none of them.
+Four methods are for the questions quail asks by itself at set times (`quail schedule`). A schedule makes macOS run
+quail later with nobody there, so all four, the list too, are for the desktop app alone: the hub answers any other
+client with `untrusted`, whatever it sends, also a browser on a `quail web` that runs on the Mac. The stdio helper
+serves none of them.
 
 - `schedules.list`: `{ schedules, examples }`. `examples` are the times that can be typed. `schedules` is `null` on a
-  computer without launchd, where a client offers nothing, and otherwise has a row for each question:
-  `{ id, timing, prompt, next, last, session?, wrong, running?, started? }`. `timing` is as it was typed (`weekdays
-  8:00`), `prompt` is the question on one line, cut at 4,000 characters, and `next` and `last` are in words: "next Mon 28
-  Dec, 08:00" or why it won't run, and "answered Fri 25 Dec, 08:01". `wrong` says that one of them is a problem.
-  `session` is the conversation of the last run, while it is saved. `running` is there while a run goes on, and `started`
-  is when the last one began.
-- `schedules.add`: takes `when` (at most 100 characters) and `question` (at most 4,000). It replies with `{ note }`, what
-  to know about the new question in sentences, or with `{ refused: { when?, question? } }`, a sentence for each text that
-  quail can't read, to show beside its field. Nothing was added then.
-- `schedules.run` and `schedules.remove`: take an `id` from the list and reply with `{ note }`.
+  computer without launchd, where a client offers nothing, and otherwise has a row for each question: `{ id, timing,
+  prompt, next, last, session?, wrong, running?, started? }`. `timing` is as it was typed (`weekdays 8:00`), `prompt`
+  is the question on one line, cut at 4,000 characters, and `next` and `last` are in words: "next Mon 28 Dec, 08:00"
+  or why it won't run, and "answered Fri 25 Dec, 08:01". `wrong` says that one of them is a problem. `session` is the
+  conversation of the last run, while it is saved. `running` is there while a run goes on, and `started` is when the
+  last one began.
+- `schedules.add`: takes `when` (at most 100 characters) and `question` (at most 4,000). It replies with `{ note }`,
+  what to know about the new question in sentences, or with `{ refused: { when?, question? } }`, a sentence for each
+  text that quail can't read, to show beside its field. Nothing was added then.
+- `schedules.run`: takes an `id` from the list and replies with `{ note, started? }`. `started` is when the run before
+  this one began, so that a client whose list is older doesn't take that one for the new run.
+- `schedules.remove`: takes an `id` and replies with `{ note }`. A run that goes on may take a few seconds more to
+  end.
 
-What macOS or the database refuses is an `unavailable` error, with the sentence to show. `schedules.add` and
-`schedules.run` are among the requests that must not be made twice: after a dropped connection, a client asks
-`request.outcome` what became of one. Nothing is sent when a run ends, as it is another process: a client reads the list
-again while a row has `running`, and for a while after `schedules.run`, until `started` has changed.
+An `id` that is no longer in the list is `notFound`, and what macOS or the database refuses is `unavailable`, each
+with the sentence to show. `schedules.add` and `schedules.run` are among the requests that must not be made twice:
+after a dropped connection, a client asks `request.outcome` what became of one. Nothing is sent when a run ends, as it
+is another process: a client reads the list again while a row has `running`, and for a while after `schedules.run`,
+until the row's `started` is later than the reply's.

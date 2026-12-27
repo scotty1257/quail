@@ -60,6 +60,14 @@ describe('a run started from the page', () => {
     expect(runOf(row({ started: 51_000 }), pressed, soon)).toBeUndefined();
   });
 
+  it('is starting while the row on the page is older than the run before the press', () => {
+    // The question ran at its own time since the list was read: the engine says when, and the row will.
+    const since = { started: 5_000, at: 50_000 };
+    expect(runOf(row({ started: 1_000 }), since, soon)).toBe('starting');
+    expect(runOf(row({ started: 5_000 }), since, soon)).toBe('starting');
+    expect(runOf(row({ started: 51_000 }), since, soon)).toBeUndefined();
+  });
+
   it('is starting for a question that never ran, too', () => {
     const never = row({ started: undefined, last: 'not run yet' });
     expect(runOf(never, { at: 50_000 }, soon)).toBe('starting');

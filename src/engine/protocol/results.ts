@@ -487,7 +487,11 @@ export type MethodResults = {
   'schedules.list': { schedules: ScheduleRow[] | null; examples: string[] };
   /** Added, with what to know about it in sentences; or what is wrong with each text, to show beside its field. */
   'schedules.add': { note: string } | { refused: { when?: string; question?: string } };
-  'schedules.run': { note: string };
+  /**
+   * `started` is when the run before this one began, read as this one was asked for: a client whose list is older would
+   * else take a run it had not heard of for the new one.
+   */
+  'schedules.run': { note: string; started?: number };
   'schedules.remove': { note: string };
   'doctor.run': { checks: DoctorCheck[]; markdown: string };
   'stats.get': { days: number; models: ModelStatsRow[] };
