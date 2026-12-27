@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
@@ -8,10 +8,10 @@ import type { StoredMessage } from '../src/agent/request';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
-import { savedConversation } from '../src/interaction/lifecycle';
+import { savedConversation, switchMode } from '../src/interaction/lifecycle';
 import { cutConversation } from '../src/interaction/revise';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
-import { captureFromSession, liveSource } from '../src/memory/capture';
+import { cancelCapture, captureFromSession, captureScheduled, flushCapture, liveSource } from '../src/memory/capture';
 import { Viewer3d } from '../src/model3d/viewer';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
@@ -553,6 +553,111 @@ describe('what goes with a fork', () => {
   });
 });
 
+describe('/retry in a fork', () => {
+  it('says that the files are as the copied turn left them: its checkpoint stayed with the original', async () => {
+    const cwd = mkdtempSync(join(root, 'retry-'));
+    const write = { name: 'write_file', arguments: { path: 'a.txt', content: 'one\n' } };
+    fake.script = [{ tool_calls: [{ function: write }] }, { content: 'Wrote it.' }];
+    const s = session([], { cwd }, { checkpoints: true });
+    await say(s, 'write a.txt');
+    const copy = await fork(s);
+    const host = commandHost(copy);
+    await runCommand(host, '/retry');
+    expect(host.notice).toHaveBeenCalledWith(
+      'Retrying. The files that turn changed are as it left them. No checkpoint was taken before it here, so /rewind cannot put them back.',
+      'info',
+    );
+    expect(host.submit).toHaveBeenCalledWith('write a.txt', undefined);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one\n');
+    // The original has the checkpoint, and /retry there still puts the file back.
+    const there = commandHost(s);
+    await runCommand(there, '/retry');
+    expect(there.notice).toHaveBeenCalledWith('Retrying — restored 1 file first.', 'info');
+    expect(existsSync(join(cwd, 'a.txt'))).toBe(false);
+  });
+});
+
+describe('the project’s rules in a fork', () => {
+  const RULES = '[permissions]\ndeny = ["read_file(a.txt)"]\n';
+  const MISTAKE = `${RULES}ASK = ["write_file"]\n`;
+  const BROKEN = '[permissions\n';
+  /** An original that began under `before`, whose settings file then became `after` (none when it is gone). */
+  function changedTo(before: string, now?: string) {
+    const cwd = mkdtempSync(join(root, 'rules-'));
+    mkdirSync(join(cwd, '.quail'));
+    const file = join(cwd, '.quail', 'settings.toml');
+    writeFileSync(file, before);
+    const s = session(three(), { cwd });
+    expect(s.settings.rules.deny).toEqual(['read_file(a.txt)']);
+    if (now === undefined) rmSync(file);
+    else writeFileSync(file, now);
+    return { s, file };
+  }
+
+  it.each([
+    ['with a mistake, then gone', MISTAKE, undefined],
+    ['with a mistake, then unreadable', MISTAKE, BROKEN],
+    ['fine, then gone', RULES, undefined],
+    ['fine, then unreadable', RULES, BROKEN],
+  ])('a settings file that was %s leaves the copy the deny rule the original keeps', async (_, before, now) => {
+    const { s, file } = changedTo(before, now);
+    const copy = await fork(s);
+    expect(s.settings.rules.deny).toEqual(['read_file(a.txt)']);
+    expect(copy.settings.rules.deny).toEqual(['read_file(a.txt)']);
+    // The file is still looked for there, and adds to what the copy has.
+    writeFileSync(file, '[permissions]\ndeny = ["read_file(b.txt)"]\n');
+    copy.retrySettings();
+    expect(copy.settings.rules.deny).toEqual(['read_file(a.txt)', 'read_file(b.txt)']);
+    expect(s.settings.rules.deny).not.toContain('read_file(b.txt)');
+  });
+
+  it.each([
+    ['gone', undefined],
+    ['unreadable', BROKEN],
+  ])('a switch of mode keeps the rule too when the file is %s, and says what became of it', async (_, now) => {
+    const { s } = changedTo(RULES, now);
+    const next = switchMode(s, 'chat');
+    expect(next.settings.rules.deny).toEqual(['read_file(a.txt)']);
+    fake.script = [{ content: 'here' }];
+    const notices: string[] = [];
+    const turn = next.run('go on', { signal: new AbortController().signal, approve: async () => 'yes' });
+    for await (const e of turn) if (e.type === 'notice') notices.push(e.text);
+    expect(notices).toEqual([
+      expect.stringMatching(now ? /^quail can't read .*settings\.toml/ : /^This project's settings file is gone\./),
+    ]);
+  });
+
+  it('a file that can be read applies as it is now, as when a conversation is opened', async () => {
+    const { s } = changedTo(RULES, '[permissions]\ndeny = ["read_file(b.txt)"]\n');
+    expect((await fork(s)).settings.rules.deny).toEqual(['read_file(b.txt)']);
+  });
+
+  it('a rule allowed in one is not added to the other', async () => {
+    const { s } = changedTo(RULES);
+    const copy = await fork(s);
+    copy.settings.rules.allow.push('write_file');
+    expect(s.settings.rules.allow).not.toContain('write_file');
+  });
+});
+
+describe('a fork of a conversation that was deleted in another window', () => {
+  it('says that the copy is what is left, and not that /resume goes back', async () => {
+    const s = session();
+    s.title = 'The parser';
+    s.save();
+    store.deleteSessionsById([s.id]);
+    const host = commandHost(s);
+    await runCommand(host, '/fork');
+    expect(host.notice).toHaveBeenLastCalledWith(
+      'This is a copy of “The parser”, which was deleted in another window. The copy is what is left of it.',
+      'ok',
+    );
+    expect(rows().map((r) => r.id)).toEqual([host.session().id]);
+    // Its cursor went with it, so reading it again would bring back facts the owner may have forgotten.
+    expect(captureScheduled(s.id)).toBe(false);
+  });
+});
+
 describe('a fork and its original', () => {
   it('go on separately, and each is reopened as it went on', async () => {
     fake.script = [{ content: 'in the copy' }, { content: 'in the original' }];
@@ -623,6 +728,26 @@ describe('a fork and its original', () => {
 });
 
 describe('memory and a fork', () => {
+  const AUTO = { memory: { capture: 'auto', remote: '' } } as const;
+
+  it('the original has what no capture has read of it yet read, since the copy never does', async () => {
+    const s = session(three(), { mode: 'chat' }, AUTO);
+    // Left unread by an earlier run: no turn was sent in this one, so nothing waits.
+    setCapturedUpto(s.id, 2);
+    expect(captureScheduled(s.id)).toBe(false);
+    await fork(s);
+    expect(captureScheduled(s.id)).toBe(true);
+    await flushCapture(s.id);
+    expect(capturedUpto(s.id)).toBe(11);
+  });
+
+  it('nothing is read again in an original that was read to its end', async () => {
+    const s = session(three(), { mode: 'chat' }, AUTO);
+    setCapturedUpto(s.id, 11);
+    await fork(s);
+    expect(captureScheduled(s.id)).toBe(false);
+  });
+
   it('capture reads the shared part once, in the original, also when that has not been read yet', async () => {
     const s = session(three(), { mode: 'chat' }, { memory: { capture: 'auto', remote: '' } });
     setCapturedUpto(s.id, 2); // the last turns are read a little after they end
@@ -631,6 +756,7 @@ describe('memory and a fork', () => {
     expect(capturedUpto(s.id)).toBe(2);
     const cut = await fork(s, '/fork 2');
     expect(capturedUpto(cut.id)).toBe(9);
+    cancelCapture(s.id);
     // Nothing new was said there, so nothing is asked of a model.
     fake.reset();
     await captureFromSession(copy.config, liveSource(copy));

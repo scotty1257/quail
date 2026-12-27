@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,8 +9,11 @@ import { SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
+import { captureScheduled } from '../src/memory/capture';
+import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { FakeOllama, held } from './fake-ollama';
+import { typedMessage } from './helpers';
 
 /**
  * /fork on a page, typed or by an answer's Fork button (both send command.invoke): the copy opens beside the original,
@@ -197,12 +201,74 @@ describe('/fork on a page', () => {
     gate.release();
   });
 
-  it('a bad number is said in the conversation, and nothing is copied', async () => {
+  it('is refused to the page that asked alone, as Edit and Delete are, and nothing is copied', async () => {
     const { a, sessionId } = await twoTurns();
-    await a.result('command.invoke', { sessionId, line: '/fork 99' });
-    expect(a.drawn(sessionId)).toContain('There is no message 99. This conversation has messages 1 to 2.');
-    expect(a.effects()).toEqual([]);
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    const [seenByA, seenByB] = [a.events().length, b.events().length];
+    for (const [line, message] of [
+      ['/fork 99', 'There is no message 99. This conversation has messages 1 to 2.'],
+      ['/fork abc', '“abc” is not a message number. Give the number of the message, as in /fork 2.'],
+    ])
+      expect(await a.call('command.invoke', { sessionId, line })).toMatchObject({ ok: false, error: { message } });
+    expect([a.events().length, b.events().length]).toEqual([seenByA, seenByB]);
     expect(rows()).toHaveLength(1);
+  });
+
+  it('is refused so too under an answer that was summarized away', async () => {
+    const first = client();
+    const cwd = project();
+    const sessionId = randomUUID();
+    const messages = [typedMessage('third'), { role: 'assistant', content: 'three' }];
+    createSession({
+      config: testConfig(),
+      mode: 'chat',
+      cwd,
+      model: 'small',
+      id: sessionId,
+      messages,
+      summary: 'They talked.',
+      compacted: { away: 4, turns: 2 },
+    }).save();
+    await first.result('session.attach', { sessionId, afterSeq: 0 });
+    const before = first.events().length;
+    expect(await first.call('command.invoke', { sessionId, line: '/fork 1' })).toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/^Message 1 was summarized .* The oldest message still whole is 3\.$/) },
+    });
+    expect(first.events()).toHaveLength(before);
+  });
+
+  it('a page that lost its connection meanwhile is told where the copy is, not to make another', async () => {
+    const { a, sessionId } = await twoTurns();
+    const asked = `r${++n}`;
+    const forking = a.conn.handle({
+      kind: 'request',
+      requestId: asked,
+      method: 'command.invoke',
+      params: { sessionId, line: '/fork' },
+    } as never);
+    a.conn.detach();
+    await forking;
+    const again = client();
+    await again.result('session.attach', { sessionId, afterSeq: 0 });
+    expect(await again.result('request.outcome', { sessionId, asked })).toMatchObject({
+      reply: { ok: false, error: { message: expect.stringMatching(/It is saved, on the Conversations page\.$/) } },
+    });
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('has the original read by memory capture, which goes on by itself', async () => {
+    const { a, sessionId } = await twoTurns();
+    // As after a restart: its last turns were not read, and no turn has been sent since.
+    await hub.closeAll();
+    hub = new SessionHub({ config: { ...testConfig(), memory: { capture: 'auto', remote: '' } }, roots: [root] });
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    expect(captureScheduled(sessionId)).toBe(false);
+    const copy = await b.fork(sessionId);
+    expect([captureScheduled(sessionId), captureScheduled(copy)]).toEqual([true, false]);
+    expect(a.effects()).toEqual([]);
   });
 
   it('messages that wait stay with the original', async () => {
@@ -242,14 +308,19 @@ describe('/fork on a page', () => {
     expect(a.drawn(left).slice(0, 2)).toEqual(['first', 'one']);
   });
 
-  it('says where the copy is when it can’t be opened here, and moves nobody', async () => {
+  it('says where the copy is when it can’t be opened here, to who asked, and moves nobody', async () => {
     const { a, sessionId, cwd } = await twoTurns();
+    const seen = a.events().length;
     renameSync(cwd, `${cwd}-gone`);
-    await a.result('command.invoke', { sessionId, line: '/fork' });
-    expect(a.effects()).toEqual([]);
-    expect(a.drawn(sessionId).at(-1)).toMatch(
-      /^The copy is saved as “first \(fork\)”, but it couldn’t be opened\. This conversation works in .* no longer there\./,
-    );
+    expect(await a.call('command.invoke', { sessionId, line: '/fork' })).toMatchObject({
+      ok: false,
+      error: {
+        message: expect.stringMatching(
+          /^The copy is saved as “first \(fork\)”, but it couldn’t be opened\. This conversation works in .* no longer there\./,
+        ),
+      },
+    });
+    expect(a.events()).toHaveLength(seen);
     expect(rows()).toHaveLength(2);
   });
 });
@@ -266,10 +337,12 @@ describe('/fork over the app’s own pipe', () => {
     await ask('turn.submit', { sessionId, text: 'first' });
     await waitFor(() => (host.info()?.busy ? undefined : true), 'the turn to end');
     await ask('command.invoke', { sessionId, line: '/fork' });
-    const notices = frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event.text] : []));
-    expect(notices.at(-1)).toBe(
-      'The copy is saved as “first (fork)”, but it couldn’t be opened. Open it from the Conversations page.',
-    );
+    expect(frames.findLast((f) => f.kind === 'reply')).toMatchObject({
+      ok: false,
+      error: {
+        message: 'The copy is saved as “first (fork)”, but it couldn’t be opened. Open it from the Conversations page.',
+      },
+    });
     expect(host.info()?.sessionId).toBe(sessionId);
     expect(rows()).toHaveLength(2);
     await host.closeAll();

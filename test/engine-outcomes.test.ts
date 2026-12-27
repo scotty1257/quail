@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_REPLY_CHARS, MAX_REQUESTS, RequestMemory } from '../src/engine/outcomes';
+import { MAX_REPLY_CHARS, MAX_REQUESTS, RequestMemory, whenLost } from '../src/engine/outcomes';
 import type { RequestOutcome } from '../src/engine/protocol/results';
 
 /*
@@ -60,7 +60,7 @@ describe('the replies the hub remembers', () => {
   it('says to run a command again whose work was for the page that lost the reply', async () => {
     const memory = new RequestMemory();
     const copy = memory.remember('s', 'copy');
-    copy.actsOnPage = true;
+    copy.toldIfLost = whenLost({ effect: 'copy' });
     memory.answered(copy, ok({ ran: true }));
     await memory.serve(copy, Promise.resolve());
     const told = await memory.outcome('s', 'copy');
@@ -68,6 +68,23 @@ describe('the replies the hub remembers', () => {
     // Not given back: it ran, and asking twice says the same.
     expect(await memory.outcome('s', 'copy')).toEqual(told);
     expect(memory.gaveBack('s', 'copy')).toBe(false);
+  });
+
+  it('says where the copy of /fork is, which running it again would make once more', async () => {
+    const memory = new RequestMemory();
+    const fork = memory.remember('s', 'fork');
+    fork.toldIfLost = whenLost({ effect: 'open', surface: 'conversation' });
+    memory.answered(fork, ok({ ran: true }));
+    await memory.serve(fork, Promise.resolve());
+    expect(await memory.outcome('s', 'fork')).toMatchObject({
+      ok: false,
+      error: {
+        code: 'unavailable',
+        message: 'The connection dropped before this page could open the copy. It is saved, on the Conversations page.',
+      },
+    });
+    // Another pane opens again at a second try, and nothing is made twice.
+    expect(whenLost({ effect: 'open', surface: 'changes' })).toContain('Run the command again.');
   });
 
   it('forgets a deleted conversation, and no other', async () => {

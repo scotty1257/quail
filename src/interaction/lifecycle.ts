@@ -10,7 +10,8 @@ import { type CompactedCount, queuedCounts, type SavedAt, sessionImages } from '
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
  * waiting for the model to finish. The offer to remember facts from a chat needs another model call, so it is only
- * made when nothing was running: someone who quits mid-turn wants out now.
+ * made when nothing was running: someone who quits mid-turn wants out now. Captures that wait, as of a conversation
+ * that was left for this one, are read either way, and ctrl+c skips them (requestExit in src/ui/app.tsx).
  */
 export function exitSteps(o: { busy: boolean; mode: Mode; userTurns: number; capture?: 'auto' | 'ask' | 'off' }): {
   abortTurn: boolean;
@@ -114,13 +115,15 @@ export function resumeSession(current: Session, saved: SavedSession, savedIn?: s
  * its own. It is opened as /resume opens any other, so it keeps this run's choices, and gets with that what no row
  * says: the plan (unless a turn that was left out wrote it, as after a cut), and the prompt and tools as the original
  * sent them, so the model's cache is reused. What the owner allowed for the session is not copied: they answered for
- * the other conversation. `current` goes on as it was. Throws when the copy can't be saved.
+ * the other conversation. A deny rule the original keeps from a settings file that is broken or gone holds in the copy
+ * too (keepLooking). `current` goes on as it was. Throws when the copy can't be saved.
  */
 export function forkSession(current: Session, count: number): Session {
   const leftOut = current.conversation.view.messages.slice(count);
   const next = resumeSession(current, current.saveFork(forkTitle(current.title), count), current.savedIn);
   next.egress.fromElsewhere = current.egress.fromElsewhere;
   next.toldGone = current.toldGone;
+  next.keepLooking(current);
   if (!touchedPlan(leftOut)) next.plan = structuredClone(current.plan);
   next.sharePrefix(current);
   return next;

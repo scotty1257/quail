@@ -14,6 +14,7 @@ import type { Session } from '../../agent/session';
 import { isProjectMode } from '../../config';
 import { type Checkpoint, FilesChanged, RestoreError, rewindReport } from '../../git/checkpoints';
 import type { Conflict } from '../../git/fileside';
+import { captureNotice, captureUnread, liveSource } from '../../memory/capture';
 import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
 import { nameInOneLine } from '../../util/text';
@@ -21,7 +22,7 @@ import { type Changes, readChanges } from '../changes';
 import { conflictEffects, conflictPatch } from '../conflictpatch';
 import { forkSession } from '../lifecycle';
 import { caughtUp, cutConversation, reviseConversation } from '../revise';
-import { type CommandContext, stillIdle } from './host';
+import { type CommandContext, type CommandHost, overtaken, stillIdle, type Tone } from './host';
 
 export async function cmdCompact(ctx: CommandContext) {
   const { host } = ctx;
@@ -191,30 +192,48 @@ export async function cmdFork(ctx: CommandContext) {
   const s = host.session();
   // Cut or summarized elsewhere: the number was read off messages that may have others by now.
   if (news && arg && s.conversation.view.lineage !== lineage)
-    return host.notice(`${news} Nothing was copied. Look it over, then try again.`, 'warn');
+    return refuse(host, `${news} Nothing was copied. Look it over, then try again.`);
   if (news) host.notice(news, 'info');
-  if (!stillIdle(ctx)) return;
+  const late = overtaken(ctx);
+  if (late) return refuse(host, late);
   const count = forkedMessages(ctx);
   if (count === undefined) return;
   // What is only in memory would be in the copy alone, were quail to end before the next save.
   s.save();
-  const unsaved = s.saveNotice();
+  const deleted = s.savedId === undefined;
+  const unsaved = deleted ? undefined : s.saveNotice();
   if (unsaved) host.notice(unsaved, 'warn');
   let copy: Session;
   try {
     copy = forkSession(s, count);
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    return host.notice(
-      `quail couldn’t save the copy (${why}), so you are still in the original. Nothing was changed.`,
-      'error',
-    );
+    const kept = `quail couldn’t save the copy (${why}), so you are still in the original. Nothing was changed.`;
+    return refuse(host, kept, 'error');
   }
-  const said = `This is a copy of ${s.title ? `“${s.title}”` : 'your conversation'}. The original is as it was`;
-  if (host.openBeside) return host.openBeside(copy, `${said}, on the Conversations page.`);
+  // Its cursor went with a deleted row: read again from the start, facts that were forgotten since would come back.
+  if (!deleted) captureUnread(s.config, liveSource(s), (saved) => host.notice(captureNotice(saved), 'info'));
+  const back = host.openBeside ? ', on the Conversations page.' : ': /resume goes back to it.';
+  const said = deleted ? copyOfDeleted(s.title) : `${copyOf(s.title)}. The original is as it was${back}`;
+  if (host.openBeside) {
+    const unopened = await host.openBeside(copy, said);
+    return unopened ? refuse(host, unopened) : undefined;
+  }
   host.replaceSession(copy);
   await host.resetTranscript();
-  host.notice(`${said}: /resume goes back to it.`, 'ok');
+  host.notice(said, 'ok');
+}
+
+const copyOf = (title: string | null) => `This is a copy of ${title ? `“${title}”` : 'your conversation'}`;
+
+/** What a fork says when another window deleted the original meanwhile: there is nothing to go back to. */
+const copyOfDeleted = (title: string | null) =>
+  `${copyOf(title)}, which was deleted in another window. The copy is what is left of it.`;
+
+/** Says why a command did nothing: to who typed it alone where others read the transcript too, or as a notice. */
+function refuse(host: CommandHost, why: string, tone: Tone = 'warn'): void {
+  if (host.refuse) host.refuse(why);
+  else host.notice(why, tone);
 }
 
 /** How many messages `/fork [n]` copies; undefined, once the owner is told why, when it can't. */
@@ -225,7 +244,7 @@ function forkedMessages(ctx: CommandContext): number | undefined {
   if (!found) return undefined;
   const point = forkPoint(s.conversation.view, found.turn.number);
   if (point.ok) return point.count;
-  refused(ctx, point);
+  refuse(ctx.host, point.message, point.tone);
   return undefined;
 }
 
@@ -244,7 +263,8 @@ function refused(ctx: CommandContext, outcome: { ok: true } | Refusal) {
 
 /**
  * The message `/edit [n]`, `/delete [n]` or `/fork n` names. A number that names none, or an argument that is no
- * number, gets the sentence and the last few messages with their numbers, and undefined comes back.
+ * number, gets the sentence and the last few messages with their numbers, and undefined comes back. /fork leaves the
+ * conversation alone, so where others read it too only who typed it gets the sentence, and nobody the list.
  */
 function namedTurn(ctx: CommandContext, verb: 'edit' | 'delete' | 'fork') {
   const { host, arg } = ctx;
@@ -255,6 +275,10 @@ function namedTurn(ctx: CommandContext, verb: 'edit' | 'delete' | 'fork') {
   const sentence = Number.isNaN(number)
     ? `“${arg}” is not a message number. Give the number of the message, as in ${ctx.cmd} 2.`
     : found.message;
+  if (verb === 'fork' && host.refuse) {
+    host.refuse(sentence);
+    return undefined;
+  }
   host.notice(sentence, found.tone ?? 'warn');
   const turns = userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns);
   if (turns.length && found.reason !== 'nothing') host.say(numberedMessages(turns.slice(-LISTED_MESSAGES)));

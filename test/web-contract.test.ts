@@ -110,8 +110,14 @@ describe('slash commands in the browser', () => {
     .map((e) => e.id.slice(e.id.indexOf(':') + 1))
     .filter((name) => !NOT_IN_COMPOSER.has(name));
 
+  /** A fresh chat has nothing to copy, and /fork says so in its reply, to who asked alone. */
+  const NOTHING_TO_FORK = {
+    ok: false,
+    error: { code: 'invalid', message: 'There is no message to fork yet. Send one first.' },
+  };
+
   it.each(composerCommands)('%s runs over command.invoke', async (name) => {
     const reply = await invoke(name);
-    expect(reply, name).toMatchObject({ ok: true });
+    expect(reply, name).toMatchObject(name === '/fork' ? NOTHING_TO_FORK : { ok: true });
   });
 });

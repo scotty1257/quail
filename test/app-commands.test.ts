@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,10 +17,11 @@ import type * as Capture from '../src/memory/capture';
 import { createSession } from '../src/modes';
 import { commandsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
-import { loadSessionById } from '../src/store/db';
+import { deleteMemory, loadSessionById, saveSession } from '../src/store/db';
+import { activeRecords, capturedUpto } from '../src/store/memory';
 import { App } from '../src/ui/app';
-import { FakeOllama } from './fake-ollama';
-import { WAIT_FOR_GO, watchWrites } from './helpers';
+import { FakeOllama, type FakeRequest } from './fake-ollama';
+import { typedMessage, WAIT_FOR_GO, watchWrites } from './helpers';
 
 /*
  * Slash commands in the running terminal app, for what the page has to match (test/desktop-commands.test.ts): what a
@@ -109,7 +111,7 @@ async function until(check: () => boolean, what: string, ms = 10_000) {
 }
 
 /** The app in a code project, with ways to press keys and read the last frame without its colours. */
-async function app() {
+async function app(memory: Partial<Config['memory']> = {}) {
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   stdin.isTTY = true;
   stdin.setRawMode = () => stdin;
@@ -129,7 +131,7 @@ async function app() {
     checkpoints: true,
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
     local: { ...DEFAULTS.local, start: false, port: 9 },
-    memory: { ...DEFAULTS.memory, capture: 'off' },
+    memory: { ...DEFAULTS.memory, capture: 'off', ...memory },
     models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
   };
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-commands-cwd-'));
@@ -162,7 +164,12 @@ async function app() {
   const read = (file: string) => readFileSync(join(cwd, file), 'utf8').trim();
   /** The conversation on screen, which a switch of mode or /resume replaces. */
   const now = () => current;
-  return { session, now, plain, read, send, type, stop: () => ink.unmount() };
+  /** Whether quail has left. */
+  let left = false;
+  void ink.waitUntilExit().then(() => {
+    left = true;
+  });
+  return { session, now, plain, read, send, type, left: () => left, stop: () => ink.unmount() };
 }
 
 type RunningApp = Awaited<ReturnType<typeof app>>;
@@ -803,6 +810,81 @@ describe('/fork in the terminal', { timeout: 30_000 }, () => {
       expect(words(a.session.id)).toEqual(['First answer.', 'Second answer.']);
       expect(words(copy.id)).toEqual(['First answer.', 'Another second answer.']);
     } finally {
+      a.stop();
+    }
+  });
+});
+
+describe('memory capture as the terminal goes on in another conversation', { timeout: 30_000 }, () => {
+  const FACT = 'Remember that I keep bees.';
+  const reads = (r: FakeRequest) => /what a personal assistant should remember/.test(r.messages[0].content);
+  /** The app after a turn with something to remember, whose reading waits for `gate` once it has begun. */
+  async function told() {
+    const gate = held();
+    fake.responder = (r) => {
+      if (reads(r)) return { content: '{"facts":["Keeps bees."]}', until: gate.until };
+      return r.format ? { content: '{}' } : undefined;
+    };
+    const a = await app({ capture: 'auto', remote: '' });
+    fake.script = [{ content: 'Noted.' }];
+    await a.type(FACT);
+    await until(() => a.plain().includes('Noted.'), 'the answer');
+    await wait(200);
+    expect(fake.requests.filter(reads)).toHaveLength(0);
+    return { a, gate };
+  }
+  const facts = () => activeRecords().map((r) => r.text);
+  afterEach(() => {
+    fake.responder = undefined;
+    for (const { id } of activeRecords()) deleteMemory(id);
+  });
+
+  it.each([
+    ['/fork', () => '/fork'],
+    ['/resume', (other: string) => `/resume ${other}`],
+  ])('%s has the conversation that is left read at once, and /exit waits for that', async (_, line) => {
+    const other = randomUUID();
+    saveSession({ id: other, mode: 'code', model: 'small', title: 'Another', cwd: '/tmp' }, [typedMessage('hi')]);
+    const { a, gate } = await told();
+    try {
+      await a.type(line(other));
+      await until(() => a.now().id !== a.session.id, 'the other conversation');
+      await until(() => fake.requests.some(reads), 'the last turn to be read');
+      await a.type('/exit');
+      await until(() => a.plain().includes('Looking for things worth remembering'), 'quail to say what it waits for');
+      await wait(200);
+      expect(a.left()).toBe(false);
+      gate.go();
+      await until(a.left, 'quail to leave');
+      expect(facts()).toEqual(['Keeps bees.']);
+      expect(capturedUpto(a.session.id)).toBe(2);
+    } finally {
+      gate.go();
+      a.stop();
+    }
+  });
+
+  it('waits for it too when it is left in the middle of a turn, which is stopped first', async () => {
+    const { a, gate } = await told();
+    const answer = held();
+    try {
+      await a.type('/fork');
+      await until(() => fake.requests.some(reads), 'the last turn to be read');
+      const sent = fake.requests.length;
+      fake.script = [{ first: 'Working', until: answer.until, content: '.' }];
+      await a.type('go on');
+      await until(() => fake.requests.length > sent, 'the turn to begin');
+      await a.type('/exit');
+      await until(() => fake.aborted > 0, 'the turn to stop');
+      await wait(200);
+      expect(a.left()).toBe(false);
+      expect(a.plain()).toContain('Looking for things worth remembering');
+      gate.go();
+      await until(a.left, 'quail to leave');
+      expect(facts()).toEqual(['Keeps bees.']);
+    } finally {
+      gate.go();
+      answer.go();
       a.stop();
     }
   });

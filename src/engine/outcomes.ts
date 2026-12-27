@@ -31,19 +31,21 @@ export interface Asked {
   chars: number;
   /**
    * Its work was for the page that asked: a copy to its clipboard, a file to save, a pane to open. The hub sends that
-   * once and keeps it nowhere, just ahead of the reply, so a page that lost the reply is taken to have lost both.
+   * once and keeps it nowhere, just ahead of the reply, so a page that lost the reply is taken to have lost both. This
+   * is what such a page is told (whenLost): that the command ran would be true, and would hide that nothing was copied.
    */
-  actsOnPage?: boolean;
+  toldIfLost?: string;
 }
 
-/** What a page is told of such a command: that it ran would be true, and would hide that nothing was copied. */
-const LOST_ON_THE_WAY: RequestOutcome = {
-  ok: false,
-  error: {
-    code: 'unavailable',
-    message: 'The connection dropped before this page got the result. Run the command again.',
-  },
-};
+/**
+ * What a page is told when it lost what a command did on it. Most are run again. The copy that /fork made is saved,
+ * though, and running it again would make another: that page is told where the copy is.
+ */
+export function whenLost(did: { effect: string; surface?: string }): string {
+  if (did.effect === 'open' && did.surface === 'conversation')
+    return 'The connection dropped before this page could open the copy. It is saved, on the Conversations page.';
+  return 'The connection dropped before this page got the result. Run the command again.';
+}
 
 /**
  * Where the requests for no conversation are kept, by the sign-in that made them: a delete, whose conversations are
@@ -107,7 +109,9 @@ export class RequestMemory {
     const asked = this.asked.get(place);
     if (asked) {
       await asked.served;
-      if (asked.reply) return asked.actsOnPage && asked.reply.ok ? LOST_ON_THE_WAY : asked.reply;
+      const { reply, toldIfLost } = asked;
+      if (reply?.ok && toldIfLost) return { ok: false, error: { code: 'unavailable', message: toldIfLost } };
+      if (reply) return reply;
     }
     const told = waiting();
     if (told) return told;

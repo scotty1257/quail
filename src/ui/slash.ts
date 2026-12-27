@@ -155,6 +155,9 @@ export function commandHostFor(
       h.openTune({ config, mode, view: await tuneView(config, model, mode) });
     },
     replaceSession: (next) => {
+      // The conversation that is left (/resume, /fork) is captured now, as for /clear: nothing else here would wait for
+      // it. The same one in another mode goes on, and so does its wait.
+      if (next.id !== session.id) void flushCapture(session.id).catch(() => {});
       session = next;
       h.switchSession(next);
     },

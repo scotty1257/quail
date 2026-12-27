@@ -57,7 +57,8 @@ const CHANGED = 'The conversation changed while quail was getting ready, so noth
  *
  * 1. The message to send is got ready (host.prepare): a message the front end would refuse (an image for a model
  *    that can't see, a hook that blocks it) is refused here, while the conversation is whole.
- * 2. A retry puts its turn's files back (as /retry always has; an edit or a delete leaves files alone and says so).
+ * 2. A retry puts its turn's files back (as /retry always has; an edit or a delete leaves files alone and says so, and
+ *    so does a retry with no checkpoint to put back).
  * 3. The conversation is cut, every client's transcript is redrawn from what is left, and a notice says what
  *    happened.
  * 4. A retry or an edit sends the message, as prepared.
@@ -124,13 +125,13 @@ export async function reviseConversation(
       // Held by this command from here on, so no turn can start: only a Stop or a change to the conversation counts.
       const stoppedOrChanged = () =>
         signal.aborted || message?.stop?.aborted ? refusal('send', STOPPED_BEFORE_SENT) : changed();
-      const files = await restoreTurnFiles(s, at, stoppedOrChanged);
+      const files = await restoreTurnFiles(s, plan, stoppedOrChanged);
       if ('ok' in files) return files;
-      const { restored, left } = files;
+      const { restored, left, asLeft } = files;
       const now = restored ? changed() : stoppedOrChanged();
       if (now) return now;
       const first = restored ? ` — restored ${restored} file${restored === 1 ? '' : 's'} first` : '';
-      const revised = await cut(`Retrying${first}.`, 'info');
+      const revised = await cut([`Retrying${first}.`, asLeft].filter(Boolean).join(' '), 'info');
       // A nested repository's files were not restored: the retry starts from them as they are, and the owner should know.
       if (left.length) host.notice(left.join(' '), 'warn');
       return revised;
@@ -194,23 +195,24 @@ const UNKNOWN_POSITIONS_RETRY =
   "Didn't retry: this conversation was summarized before quail kept track of where its turns begin, so it can't tell which files to put back. /edit sends the message again and leaves the files as they are.";
 
 /**
- * Put the files back as they were before the turn at `at` (/retry), and return how many changed and the sentences
+ * Put the files back as they were before the turn that `plan` retries, and return how many changed and the sentences
  * for what the restore left alone (a nested repository), as /rewind says them. /retry has no
  * dialog, so a file that may hold the owner's changes is never overwritten or deleted here: that is a refusal which
- * names /rewind, where the owner sees what would be lost. No checkpoint means nothing to restore. `halted` is asked
- * last, when comparing the files is done and none has been touched.
+ * names /rewind, where the owner sees what would be lost. Without a checkpoint (they are off, or this is a copy that
+ * /fork made of the turn) there is nothing to restore, and the retry starts from the turn's own edits: `asLeft` says so
+ * when it made any. `halted` is asked last, when comparing the files is done and none has been touched.
  */
 async function restoreTurnFiles(
   s: Session,
-  at: number,
+  plan: Revision,
   halted: () => Refusal | undefined,
-): Promise<{ restored: number; left: string[] } | Refusal> {
+): Promise<{ restored: number; left: string[]; asLeft?: string } | Refusal> {
   const cps = s.history;
   // A reopened conversation reads its checkpoints back in the background: this waits, or there are none to restore.
   if ((await cps.checkpoints()).length && !s.conversation.view.numbering.known)
     return refusal('files', UNKNOWN_POSITIONS_RETRY);
-  const cp = await cps.checkpointBefore(s.conversation.view.position(at));
-  if (!cp) return { restored: 0, left: [] };
+  const cp = await cps.checkpointBefore(s.conversation.view.position(plan.turn.index));
+  if (!cp) return { restored: 0, left: [], asLeft: await filesLeft(s, plan) };
   try {
     const { conflicts } = await cps.planRestore(cp);
     if (conflicts.length) {
@@ -236,10 +238,10 @@ async function restoreTurnFiles(
 }
 
 /**
- * The sentence about files for an edit or a delete, or '' when the dropped turns changed none. The dropped turns'
- * file changes are not undone; the notice says so and names the way back. The checkpoint taken before the first
- * dropped turn knows best (it also sees what a command changed); without one, the conversation's own record of its
- * edit and write calls is used, and /rewind has nothing to go back to.
+ * The sentence about files for an edit, a delete or a retry with no checkpoint, or '' when the dropped turns changed
+ * none. The dropped turns' file changes are not undone; the notice says so and names the way back. The checkpoint taken
+ * before the first dropped turn knows best (it also sees what a command changed); without one, the conversation's own
+ * record of its edit and write calls is used, and /rewind has nothing to go back to.
  */
 async function filesLeft(s: Session, plan: Revision): Promise<string> {
   const at = plan.turn.index;
@@ -262,5 +264,5 @@ async function filesLeft(s: Session, plan: Revision): Promise<string> {
   if (cp) return `${left} /rewind puts them back.`;
   if (!s.conversation.view.numbering.known)
     return `${left} /rewind cannot put them back in a conversation summarized by an older quail.`;
-  return `${left} No checkpoint was taken before ${them}, so /rewind cannot put them back.`;
+  return `${left} No checkpoint was taken before ${them} here, so /rewind cannot put them back.`;
 }

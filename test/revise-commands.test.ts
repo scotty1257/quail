@@ -116,6 +116,19 @@ describe('revising a conversation', () => {
     expect(host.submit).toHaveBeenCalledWith('third question', undefined);
   });
 
+  it('retries on top of the turn’s own edits when no checkpoint can put them back, and says so', async () => {
+    const s = session(three().slice(0, 8));
+    const host = commandHost(s);
+    expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: true, turn: 2 });
+    expect(vi.mocked(host.notice).mock.calls).toEqual([
+      [
+        'Retrying. The files that turn changed are as it left them. No checkpoint was taken before it here, so /rewind cannot put them back.',
+        'info',
+      ],
+    ]);
+    expect(host.submit).toHaveBeenCalledWith('edit the file', undefined);
+  });
+
   it('retries with the images the message was sent with', async () => {
     const s = session([{ role: 'user', content: 'what is this?', images: ['aGk='] }, said('a picture')]);
     const host = commandHost(s);
@@ -144,7 +157,7 @@ describe('revising a conversation', () => {
     expect(texts(s)).toEqual(['first question']);
     expect(host.submit).toHaveBeenCalledWith('write the file instead', undefined);
     expect(host.notice).toHaveBeenCalledWith(
-      'Message 2 was replaced and sent again, and the message after it was dropped. The files those turns changed are as they left them. No checkpoint was taken before them, so /rewind cannot put them back.',
+      'Message 2 was replaced and sent again, and the message after it was dropped. The files those turns changed are as they left them. No checkpoint was taken before them here, so /rewind cannot put them back.',
       'ok',
     );
     // The reset comes before the notice and the new turn, so both land under the redrawn conversation.
@@ -187,7 +200,7 @@ describe('revising a conversation', () => {
       'first answer',
     ]);
     expect(host.notice).toHaveBeenCalledWith(
-      'Deleted message 2 and the message after it. The files those turns changed are as they left them. No checkpoint was taken before them, so /rewind cannot put them back.',
+      'Deleted message 2 and the message after it. The files those turns changed are as they left them. No checkpoint was taken before them here, so /rewind cannot put them back.',
       'ok',
     );
   });

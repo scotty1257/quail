@@ -25,7 +25,7 @@ import type { SendAgain } from '../interaction/slash/host';
 import { readyOn } from '../interaction/turnpins';
 import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
-import { captureScheduled, flushCapture } from '../memory/capture';
+import { capturesUnfinished, flushAllCaptures } from '../memory/capture';
 import { configPath } from '../paths';
 import { autoModeWarning } from '../startup';
 import { unlessStopped } from '../util/unlessstopped';
@@ -205,6 +205,8 @@ export function App({
     refreshStatus: () => refreshStatus(),
     onStart: (typed, picked) => queue.current.started(typed, picked),
     onIdle: () => {
+      // The turn that /exit stopped: what quail still waits for stays on screen.
+      if (exiting.current) return showRemembering();
       giveBack();
       drainQueue();
     },
@@ -353,6 +355,11 @@ export function App({
   }, []);
 
   // ── leaving: offer to remember things from the chat ───────────────────────
+  function showRemembering() {
+    setBusy(true);
+    setPhase('remembering');
+  }
+
   async function requestExit() {
     const s = sessionRef.current;
     if (exiting.current) return exit();
@@ -360,21 +367,20 @@ export function App({
     queue.current.stop();
     const userTurns = s.conversation.view.messages.filter((m) => m.role === 'user').length;
     const steps = exitSteps({ busy, mode: s.mode, userTurns, capture: s.config.memory.capture });
-    if (!busy && captureScheduled(s.id)) {
-      // The last turn's facts haven't been captured yet: do it now rather than lose them.
-      setBusy(true);
-      setPhase('remembering');
-      await flushCapture(s.id).catch(() => {});
-      setBusy(false);
-    }
     if (steps.abortTurn) {
       approval?.resolve('no');
       setApproval(null);
       abortRef.current?.abort();
     }
+    if (capturesUnfinished()) {
+      // The last turn's facts, here or in a conversation that was left for this one, haven't been captured yet: do it
+      // now rather than lose them. ctrl+c leaves at once.
+      showRemembering();
+      await flushAllCaptures('as long as it takes').catch(() => {});
+      setBusy(false);
+    }
     if (!steps.offerMemories) return exit();
-    setBusy(true);
-    setPhase('remembering');
+    showRemembering();
     try {
       const facts = await suggestMemories(s.config, s.conversation.view.messages);
       setBusy(false);

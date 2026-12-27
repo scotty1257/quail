@@ -66,6 +66,11 @@ export interface CommandHost {
   say(markdown: string): void;
   /** Say one line about what the command did, in its tone; without one it is information. */
   notice(text: string, tone?: Tone): void;
+  /**
+   * Say why the command did nothing to the one who typed it, and to nobody else: for a client whose transcript others
+   * read too. Without it that is a notice.
+   */
+  refuse?(why: string): void;
   /** Ask the owner to choose from a list; undefined when they cancel. */
   pick(p: { title: string; items: PickItem[] }): Promise<string | undefined>;
   /**
@@ -101,9 +106,10 @@ export interface CommandHost {
   /**
    * Open a copy of the conversation beside it, for the owner to go on in (/fork), and say `said` there. For a client
    * where others can have the conversation open: it stays theirs as it is, and only who typed the command moves to the
-   * copy. Without it the copy takes the conversation's place (replaceSession).
+   * copy. Resolves to why the copy could not be opened, and where it is, when it could not. Without it the copy takes
+   * the conversation's place (replaceSession).
    */
-  openBeside?(copy: Session, said: string): Promise<void>;
+  openBeside?(copy: Session, said: string): Promise<string | undefined>;
   /**
    * Start a new, empty conversation (/clear). What was said so far is kept as a saved conversation, and its memory
    * capture is not lost. The terminal gives the session a new id; a client that has the conversation open by its id
@@ -191,15 +197,16 @@ export type CommandHandler = (ctx: CommandContext) => void | Promise<void>;
  * too. Says so when it may not.
  */
 export function stillIdle(ctx: CommandContext): boolean {
-  if (!ctx.host.busy()) return true;
-  if (ctx.host.closing?.())
-    ctx.host.notice(`The conversation was closed before ${ctx.cmd} could finish, so nothing was changed.`, 'warn');
-  else
-    ctx.host.notice(
-      `quail started working before ${ctx.cmd} could finish, so nothing was changed. Run ${ctx.cmd} again when quail is done.`,
-      'warn',
-    );
-  return false;
+  const why = overtaken(ctx);
+  if (why) ctx.host.notice(why, 'warn');
+  return !why;
+}
+
+/** Why a command that waited may not go on (stillIdle), for one that says so itself; undefined when it may. */
+export function overtaken({ host, cmd }: CommandContext): string | undefined {
+  if (!host.busy()) return undefined;
+  if (host.closing?.()) return `The conversation was closed before ${cmd} could finish, so nothing was changed.`;
+  return `quail started working before ${cmd} could finish, so nothing was changed. Run ${cmd} again when quail is done.`;
 }
 
 /**

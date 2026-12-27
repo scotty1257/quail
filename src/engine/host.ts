@@ -1106,9 +1106,14 @@ export class SessionHost {
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     if (cmd === '/say') return failure('unavailable', this.hubServed ? SAY_ON_AN_OLD_PAGE : SAY_NOT_HERE);
     // A command that is no built-in takes its place at once: a message read with it from the socket would go first.
+    let refused: string | undefined;
+    const refuse = (why: string) => {
+      refused = why;
+    };
     const outcome = findBuiltin(cmd)
-      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand(host, line))
+      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand({ ...host, refuse }, line))
       : 'unknown';
+    if (refused !== undefined) return failure('invalid', refused);
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
     const command = { line, images, asked: this.clientsId(requestId) };
@@ -1416,9 +1421,10 @@ export class SessionHost {
       },
       openBeside: async (copy, said) => {
         const refused = this.openCopy ? await this.openCopy(copy, said) : 'Open it from the Conversations page.';
-        if (refused === undefined) return effect({ effect: 'open', surface: 'conversation', arg: copy.id });
         const named = copy.title ? ` as “${copy.title}”` : '';
-        notice(`The copy is saved${named}, but it couldn’t be opened. ${refused}`, 'warn');
+        if (refused !== undefined) return `The copy is saved${named}, but it couldn’t be opened. ${refused}`;
+        effect({ effect: 'open', surface: 'conversation', arg: copy.id });
+        return undefined;
       },
       clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {

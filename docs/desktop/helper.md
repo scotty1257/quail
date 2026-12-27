@@ -307,8 +307,9 @@ conversation. `/diff turn`, `/diff git`, a chat, and the stdio helper still prin
 On the hub, `/fork` saves a copy of the conversation, runs it beside the original, and sends the client that asked a
 `client.effect` that opens the surface `conversation`, with the copy's id as `arg`. The client then attaches to it as to
 any other. The original goes on as it was: whoever else follows it is told nothing, and every client gets a `saved`
-frame, as there is a conversation more to list. The stdio helper, which runs one conversation, stays in the original and
-answers with a notice that names the saved copy.
+frame, as there is a conversation more to list. A `/fork` that can't be made is refused in the error reply, as
+`session.revise` is, and the conversation shows nothing. The stdio helper, which runs one conversation, stays in the
+original, and its error reply names the saved copy.
 
 A new conversation's first `turn.started` is followed at once by a `status.changed` whose `title` is the one its save
 will give it. If the message is refused, a `status.changed` with an empty title follows `turn.ended`.
@@ -555,7 +556,8 @@ on it. After a sign-out no change is held for the next sign-in.
 
 A command that sent the client a `client.effect` (a copy, a file to save, a pane to open) is the exception. The hub sends
 an effect once and keeps it nowhere, so for such a command the reply told is an `unavailable` error that says to run it
-again, not `ran: true`.
+again, not `ran: true`. For `/fork` it says that the copy is saved and on the Conversations page: run again, the command
+would make another.
 
 The hub's `ready` frame names this start of the engine in `engine.instance`. A `null` from the engine the request went to
 means that it never came. From another start it says nothing: the request may have run before the restart, so a client

@@ -22,7 +22,7 @@ import { type ShownImage, singleQuoted, type ToolDef } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
 import { changesSaved, type DataContext, type DataRequest, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
-import { type Asked, madeUnder, RequestMemory } from './outcomes';
+import { type Asked, madeUnder, RequestMemory, whenLost } from './outcomes';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
@@ -701,11 +701,12 @@ export class SessionHub {
    * Sends an effect (clipboard, saved file, page change) to the one client whose request ran the command, and keeps
    * it nowhere: not in the replay buffer, so a reload, a reconnect or a second device never carries it out again, and
    * not to the observers. A request nobody is waiting on any more (its client left) drops it: fails closed. The page
-   * is then told to run the command again (Asked.actsOnPage).
+   * is then told what to do instead (Asked.toldIfLost).
    */
   private sendToRequester(requestId: string, frame: Frame): void {
     const target = this.inFlight.get(requestId);
-    if (target?.asked) target.asked.actsOnPage = true;
+    const did = frame.kind === 'event' ? frame.controller : undefined;
+    if (target?.asked && did?.kind === 'client.effect') target.asked.toldIfLost = whenLost(did);
     if (target) send(target.client, frame);
   }
 

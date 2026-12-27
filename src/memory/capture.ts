@@ -84,9 +84,7 @@ export interface Captured extends MemoryRecord {
 export async function captureFromSession(c: Config, s: CaptureSource): Promise<Captured[]> {
   if (c.memory.capture !== 'auto') return [];
   const total = s.messages.length;
-  let from = capturedUpto(s.id);
-  if (from > total) from = 0;
-  const fresh = s.messages.slice(from);
+  const fresh = unread(s);
   if (!fresh.some((m) => m.role === 'user')) {
     setCapturedUpto(s.id, total);
     return [];
@@ -98,6 +96,12 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<C
     // (src/memory/episodes.ts); a failure costs only the episode.
     await summariseEpisode(c, s).catch(() => undefined);
   }
+}
+
+/** The messages no capture has read: from the cursor on, or all of them when the conversation was compacted below it. */
+function unread(s: CaptureSource): readonly Message[] {
+  const from = capturedUpto(s.id);
+  return s.messages.slice(from > s.messages.length ? 0 : from);
 }
 
 /** Saves the facts in `fresh`, the messages up to `total` that no capture has read, and moves the cursor past them. */
@@ -294,13 +298,32 @@ export async function flushCapture(sessionId: string): Promise<void> {
 }
 
 /**
- * Runs every session's scheduled capture now and waits for them, and for any already running, for CAPTURE_EXIT_MS at
- * most: the process is about to end. What a capture did not get to is read when its conversation goes on, since its
- * cursor has not moved.
+ * Runs every session's scheduled capture now and waits for them, and for any already running: the process is about to
+ * end. It waits for CAPTURE_EXIT_MS at most, or with 'as long as it takes' until they are done, where the owner can
+ * leave at once all the same (ctrl+c in the terminal). What a capture did not get to is read when its conversation goes
+ * on, since its cursor has not moved.
  */
-export async function flushAllCaptures(): Promise<void> {
+export async function flushAllCaptures(wait: 'briefly' | 'as long as it takes' = 'briefly'): Promise<void> {
   for (const id of [...pending.keys()]) void flushCapture(id);
-  await within(CAPTURE_EXIT_MS, Promise.all(running));
+  const all = Promise.all(running);
+  await (wait === 'briefly' ? within(CAPTURE_EXIT_MS, all) : all);
+}
+
+/** Whether a capture of any session waits or is reading, which flushAllCaptures would wait for. */
+export function capturesUnfinished(): boolean {
+  return pending.size > 0 || running.size > 0;
+}
+
+/**
+ * Schedules a capture for a conversation that is left for a copy of it (/fork), when the owner said something there that
+ * none has read: the copy never reads what both have, and the original may not be opened again. One that waits already
+ * reads it all.
+ */
+export function captureUnread(c: Config, s: CaptureSource, onSaved: (saved: Captured[]) => void): void {
+  if (c.memory.capture !== 'auto' || captureScheduled(sessionOf(s))) return;
+  try {
+    if (unread(s).some((m) => m.role === 'user')) scheduleCapture(c, s, onSaved);
+  } catch {}
 }
 
 /** Whether a capture is waiting for this session. */

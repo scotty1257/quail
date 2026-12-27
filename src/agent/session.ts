@@ -662,9 +662,11 @@ export class Session {
   }
 
   /**
-   * For a copy of `original`'s conversation (/fork): its requests start with the bytes the original's do, so the model
-   * reads only what is new. One that has sent nothing yet has nothing to share, and each builds its own. The tools stay
-   * this session's, by name: some keep what they last saw (screen), which belongs to the other conversation.
+   * For a copy of `original`'s conversation (/fork): its requests start with the bytes the original's do, so what the
+   * model read of the prompt, the tools and the copied messages is reused. Its first message in a project still
+   * carries the project's files again, as a session's first does. An original that has sent nothing yet has nothing to
+   * share, and each builds its own. The tools stay this session's, by name: some keep what they last saw (screen),
+   * which belongs to the other conversation.
    */
   sharePrefix(original: Session) {
     const { prefix, surface } = original;
@@ -840,16 +842,24 @@ export class Session {
   }
 
   /**
-   * For the same conversation in another mode (switchMode), when the project's settings file had a mistake in `previous`
-   * and is gone: the settings `previous` has go on here, and so does looking for the file.
+   * For a conversation that goes on in this session: in another mode (switchMode), or as a copy (/fork). When the
+   * project's settings file is gone or has a mistake now, `previous` keeps the rules it has from it, so they go on here
+   * too, with what the file still adds, and so does looking for the file. A file without mistakes applies as it is now.
+   * The settings are a copy: both conversations can go on, and a rule allowed in one is not the other's.
    */
   keepLooking(previous: Session): void {
-    if (this.settings.projectFile) return;
+    const gone = !this.settings.projectFile;
+    const problem = projectProblem(this.settings);
+    if (!gone && !problem) return;
     previous.retrySettings();
-    if (!previous.settingsGone) return;
-    this.settings = previous.settings;
-    this.settingsGone = true;
-    this.settingsNotice = previous.settingsNotice;
+    const held = previous.settings;
+    const kept = !!held.projectFile && !held.unreadable;
+    if (!kept && !previous.settingsGone) return;
+    // `previous` had no reason to look at a file it read without a mistake, so nobody has been told of this yet.
+    const news = !previous.settingsGone && !projectProblem(held);
+    this.settings = withAddedRules(structuredClone(held), this.settings);
+    this.settingsGone = gone;
+    this.settingsNotice = news ? { type: 'notice', text: problem ?? fileGone(kept) } : previous.settingsNotice;
   }
 
   /** The front end has just shown `texts` (what is wrong with the settings), so the next turn doesn't say one again. */

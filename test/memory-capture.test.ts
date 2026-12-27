@@ -221,6 +221,23 @@ describe('flushAllCaptures, as quail stops', () => {
     ).toEqual(['Keeps bees.', 'Likes jazz.']);
   });
 
+  it('waits past its limit when asked to: a second ctrl+c leaves the terminal at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let answer = (_: string) => {};
+    client.complete.mockImplementation(() => new Promise<string>((resolve) => (answer = resolve)));
+    capture.scheduleCapture(config(), chat('slow', 'I like jazz.'), () => {});
+    let done = false;
+    const flushed = capture.flushAllCaptures('as long as it takes').then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(capture.CAPTURE_EXIT_MS + 1);
+    expect([done, capture.capturesUnfinished()]).toEqual([false, true]);
+    client.complete.mockResolvedValue('');
+    answer('');
+    await flushed;
+    expect(capture.capturesUnfinished()).toBe(false);
+  });
+
   it('gives up after its limit when the model does not answer', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     client.complete.mockImplementation(() => new Promise(() => {}));
