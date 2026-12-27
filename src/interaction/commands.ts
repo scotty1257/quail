@@ -223,6 +223,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'words',
     destination: 'Conversation → Restore',
   }),
+  command('/fork', {
+    title: 'Fork the conversation',
+    help: 'go on in a copy of this conversation, up to message n: /fork [n]',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'words',
+    destination: 'Fork under an answer',
+  }),
   command('/rewind', {
     title: 'Rewind to an earlier turn',
     help: 'restore files + conversation to an earlier turn',

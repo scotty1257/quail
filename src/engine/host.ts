@@ -133,6 +133,17 @@ export interface HostOptions {
    */
   toolsReplaced?: () => void;
   /**
+   * Opens a copy of the conversation (/fork) beside it, as one that clients can attach to, with `said` as its newest
+   * line. Resolves to why it can't, or to undefined once it is open. Only the hub, which runs many conversations,
+   * passes it.
+   */
+  openCopy?: (copy: Session, said: string) => Promise<string | undefined>;
+  /**
+   * The session for the saved conversation this host is about to open, made already: the copy /fork made, which has
+   * what its row doesn't say (auto, the thinking level, the prompt as it was sent).
+   */
+  ready?: Session;
+  /**
    * How to set a provider's key where this engine runs (src/llm/keyadvice.ts). Only quail web passes it, whose pages
    * take no key: /connect answers with it. Absent, /connect asks the client to open its own place for keys.
    */
@@ -306,6 +317,10 @@ export class SessionHost {
   private readonly leftBehind: (requestId: string) => string | undefined;
   /** See HostOptions.toolsReplaced. */
   private readonly toolsReplaced?: () => void;
+  /** See HostOptions.openCopy. */
+  private readonly openCopy?: HostOptions['openCopy'];
+  /** See HostOptions.ready. Used once: after a close the saved row may say more than this session does. */
+  private ready?: Session;
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
@@ -330,6 +345,8 @@ export class SessionHost {
     this.leftBehind = o.leftBehind ?? (() => undefined);
     this.clientsId = o.clientsId ?? (() => undefined);
     if (o.toolsReplaced) this.toolsReplaced = o.toolsReplaced;
+    if (o.openCopy) this.openCopy = o.openCopy;
+    if (o.ready) this.ready = o.ready;
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
     this.hubServed = viewers !== undefined;
@@ -525,15 +542,20 @@ export class SessionHost {
     const refusal = params.model === undefined ? undefined : await this.modelRefusal(params.model, modeDefault);
     if (refusal) return refusal;
     const model = routeModel(this.config, params.model ?? resumed?.model ?? modeDefault);
-    const session = createSession({
-      config: this.config,
-      mode,
-      cwd: params.cwd,
-      model,
-      ...savedConversation(resumed),
-      // The page draws cards. The Mac app, which the stdio helper serves, has none.
-      drawsCards: this.hubServed,
-    });
+    const { ready } = this;
+    this.ready = undefined;
+    const session =
+      ready && ready.id === resumed?.id
+        ? ready
+        : createSession({
+            config: this.config,
+            mode,
+            cwd: params.cwd,
+            model,
+            ...savedConversation(resumed),
+            // The page draws cards. The Mac app, which the stdio helper serves, has none.
+            drawsCards: this.hubServed,
+          });
     // Messages that were waiting when it closed wait again, and only the owner sends them.
     const queue = keptQueue(resumed?.queued ?? null);
     const live: Live = {
@@ -1391,6 +1413,12 @@ export class SessionHost {
         this.statusChanged(live);
         this.tellSettingsProblems(live, told);
         this.toolsReplaced?.();
+      },
+      openBeside: async (copy, said) => {
+        const refused = this.openCopy ? await this.openCopy(copy, said) : 'Open it from the Conversations page.';
+        if (refused === undefined) return effect({ effect: 'open', surface: 'conversation', arg: copy.id });
+        const named = copy.title ? ` as “${copy.title}”` : '';
+        notice(`The copy is saved${named}, but it couldn’t be opened. ${refused}`, 'warn');
       },
       clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {

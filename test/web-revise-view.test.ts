@@ -115,9 +115,9 @@ describe('the revision buttons under a message', () => {
     const named = (row: string) => [...row.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows.map(named)).toEqual([
       ['Copy message', 'Edit message', 'Delete message'],
-      ['Copy message'],
+      ['Copy message', 'Fork'],
       ['Copy message', 'Edit message', 'Delete message'],
-      ['Copy message', 'Retry'],
+      ['Copy message', 'Retry', 'Fork'],
     ]);
   });
 });

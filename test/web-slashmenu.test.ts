@@ -52,6 +52,7 @@ describe('the commands the menu offers', () => {
     '/retry',
     '/edit',
     '/delete',
+    '/fork',
     '/rewind',
     '/undo',
     '/diff',

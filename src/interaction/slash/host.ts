@@ -99,6 +99,12 @@ export interface CommandHost {
   /** Make another session the current one (/resume, /code, /chat). */
   replaceSession(next: Session): void;
   /**
+   * Open a copy of the conversation beside it, for the owner to go on in (/fork), and say `said` there. For a client
+   * where others can have the conversation open: it stays theirs as it is, and only who typed the command moves to the
+   * copy. Without it the copy takes the conversation's place (replaceSession).
+   */
+  openBeside?(copy: Session, said: string): Promise<void>;
+  /**
    * Start a new, empty conversation (/clear). What was said so far is kept as a saved conversation, and its memory
    * capture is not lost. The terminal gives the session a new id; a client that has the conversation open by its id
    * keeps the id and moves the old conversation to another (Session.clear). Rejects, with a sentence to show, when

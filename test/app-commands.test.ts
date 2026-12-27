@@ -767,3 +767,43 @@ describe('/undo and /rewind while something else happens, in the terminal (#492)
     }
   });
 });
+
+describe('/fork in the terminal', { timeout: 30_000 }, () => {
+  it('goes on in the copy, whose transcript is on screen, and /resume goes back to the original', async () => {
+    const a = await app();
+    try {
+      fake.script = [
+        { content: 'First answer.' },
+        { content: 'Second answer.' },
+        { content: 'Another second answer.' },
+        { content: 'Third answer.' },
+      ];
+      await a.type('one way');
+      await until(() => a.plain().includes('First answer.'), 'the first answer');
+      await wait(200);
+      await a.type('go on');
+      await until(() => a.plain().includes('Second answer.'), 'the second answer');
+      await wait(200);
+      await a.type('/fork 1');
+      await until(() => a.plain().includes('This is a copy of “one way”.'), 'the copy');
+      expect(a.plain()).toContain('First answer.');
+      expect(a.plain()).not.toContain('Second answer.');
+      const copy = a.now();
+      expect(copy.id).not.toBe(a.session.id);
+      await a.type('another way');
+      await until(() => a.plain().includes('Another second answer.'), 'the answer in the copy');
+      expect(userTexts(2)).toEqual(['one way', 'another way']);
+      await wait(200);
+      await a.type(`/resume ${a.session.id}`);
+      await until(() => a.plain().includes('Resumed “one way”'), 'the original');
+      expect(a.plain()).toContain('Second answer.');
+      expect(a.plain()).not.toContain('Another second answer.');
+      const words = (id: string) =>
+        loadSessionById(id)?.messages.flatMap((m) => (m.role === 'assistant' ? [m.content] : []));
+      expect(words(a.session.id)).toEqual(['First answer.', 'Second answer.']);
+      expect(words(copy.id)).toEqual(['First answer.', 'Another second answer.']);
+    } finally {
+      a.stop();
+    }
+  });
+});

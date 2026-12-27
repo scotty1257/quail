@@ -463,6 +463,12 @@ export class EgressGuard {
   /** Another window's turns brought the taint, and the owner has not chosen a model since (Session.secretHeldBack). */
   fromElsewhere = false;
 
+  /**
+   * The conversation was opened from a row that didn't say what it had read. Its messages have been judged since, but
+   * nobody counted its calls as they ran.
+   */
+  private unrecorded = false;
+
   /** What tainted the conversation, or undefined. */
   get taint(): string | undefined {
     return this.first;
@@ -490,6 +496,14 @@ export class EgressGuard {
   }
 
   /**
+   * The taint to save with a copy of the conversation (/fork): null, not known, where the original's wasn't recorded
+   * and nothing was found in its messages. The copy is then judged again as it is opened, never taken for clean.
+   */
+  get toCopy(): string | null {
+    return this.toSave || (this.unrecorded ? null : '');
+  }
+
+  /**
    * Take up a conversation where it was left, by /resume or in another mode: the taint saved with it, and what its
    * messages show it read. `saved` is SessionInit.egress, and `tools` are this session's.
    *
@@ -503,6 +517,7 @@ export class EgressGuard {
     o: { cwd: string; tools: readonly ToolDef[]; saved?: string | null; viewer3d?: Viewer3d },
   ) {
     const recorded = o.saved != null;
+    if (!recorded && messages.length) this.unrecorded = true;
     const asked = recorded ? o.tools.filter((t) => !dependsOnServers(t)) : o.tools;
     const tools = new Map(asked.map((t) => [t.name, t]));
     this.note(o.saved ?? undefined);
@@ -574,6 +589,7 @@ export class EgressGuard {
   /** A fresh conversation (/clear). */
   reset() {
     this.fromElsewhere = false;
+    this.unrecorded = false;
     this.first = undefined;
     this.judging.clear();
     this.seen = new WeakSet();

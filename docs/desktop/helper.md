@@ -304,6 +304,12 @@ rows now carry `waiting` beside `busy`. It says nothing else about the conversat
 On the hub, `/diff` with no scope sends a `client.effect` that opens the surface `changes` for a Code or Work
 conversation. `/diff turn`, `/diff git`, a chat, and the stdio helper still print the patch.
 
+On the hub, `/fork` saves a copy of the conversation, runs it beside the original, and sends the client that asked a
+`client.effect` that opens the surface `conversation`, with the copy's id as `arg`. The client then attaches to it as to
+any other. The original goes on as it was: whoever else follows it is told nothing, and every client gets a `saved`
+frame, as there is a conversation more to list. The stdio helper, which runs one conversation, stays in the original and
+answers with a notice that names the saved copy.
+
 A new conversation's first `turn.started` is followed at once by a `status.changed` whose `title` is the one its save
 will give it. If the message is refused, a `status.changed` with an empty title follows `turn.ended`.
 

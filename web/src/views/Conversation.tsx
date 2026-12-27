@@ -165,8 +165,8 @@ function ConversationView({
         const seen = effectSeen.current;
         if (f.sessionId !== sessionId || seen.sessionId !== sessionId || f.seq <= seen.seq) return;
         seen.seq = f.seq;
-        clientEffect(f, (surface) => {
-          const action = surfaceAction(surface, desktopBridge() !== undefined);
+        clientEffect(f, (surface, arg) => {
+          const action = surfaceAction(surface, desktopBridge() !== undefined, arg);
           if ('go' in action) onGo?.(action.go);
           else if ('show' in action && action.show === 'context') {
             askContext();
@@ -369,7 +369,7 @@ function ConversationView({
   const title = state?.status.title;
   const model = state?.status.model || undefined;
   // What a message offers after Copy: the owner's own words can be edited, retried and deleted; quail's last answer
-  // retried; any answer shared.
+  // retried; any answer forked from and shared.
   const { actionsFor: revisionsOf } = revisions;
   const actionsFor = useCallback(
     (message: MessageBlock): MessageAction[] => {

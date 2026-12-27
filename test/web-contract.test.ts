@@ -37,6 +37,12 @@ describe('what a command asks the page to open', () => {
     expect(surfaceAction('elsewhere')).toEqual({ error: expect.stringMatching(/can't open/i) });
   });
 
+  it('goes to the copy /fork made, by its id, and nowhere when that is not one', () => {
+    expect(surfaceAction('conversation', false, 'a1b2-c3')).toEqual({ go: { page: 'conversation', id: 'a1b2-c3' } });
+    for (const id of [undefined, '', '../settings', 'a/b'])
+      expect(surfaceAction('conversation', false, id), id).toEqual({ error: expect.stringMatching(/can't open/i) });
+  });
+
   it('goes to where keys are set for /connect in the app, the one page that takes a key', () => {
     expect(surfaceAction('connect', true)).toEqual({ go: { page: 'settings', section: 'Keys' } });
     expect(surfaceAction('connect')).toEqual({ error: expect.stringMatching(/can't open/i) });

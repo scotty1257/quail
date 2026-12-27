@@ -5,6 +5,7 @@ import {
   aboutColumns,
   emptyConversation,
   endSending,
+  inTransaction,
   keepWebChoice,
   type LoadedSession,
   loadSessionById,
@@ -19,7 +20,7 @@ import {
   standing,
   type Waited,
 } from '../store/db';
-import { shareCaptured } from '../store/memory';
+import { setCapturedUpto, shareCaptured } from '../store/memory';
 
 /** A conversation as its Session has it now, for a save. */
 export interface Snapshot {
@@ -194,6 +195,29 @@ export class SavedCopy {
     this.start(copy, now, { ...overlaid(seen.about, all), title });
     this.notice = splitNotice(title);
     return title;
+  }
+
+  /**
+   * Saves `now` as another conversation, in a row of its own, and returns that row (/fork). This one goes on as it
+   * was. `egress` is the copy's taint, null for one that isn't known. Throws when the copy can't be saved.
+   *
+   * Memory capture has nothing to read in it but what is said there: the original reads what both have, or already
+   * has. Its cursor may still be behind, as a turn is read a little after it ends, so the copy doesn't take that one
+   * (shareCaptured), or both would read the last turns.
+   */
+  fork(now: Snapshot, egress: string | null): LoadedSession {
+    // A part or mockups the session has yet to read back are in the row it was opened from.
+    const about = overlaid(this.seen?.about, aboutColumns(now.about));
+    const id = inTransaction(() => {
+      const at = { id: randomUUID(), cwd: now.cwd };
+      const columns = { ...about, title: now.about.title, egress, checkpoints: null };
+      const saved = saveNewConversation(at, columns, now.words);
+      setCapturedUpto(saved.id, now.words.messages.length);
+      return saved.id;
+    });
+    const copy = loadSessionById(id);
+    if (!copy) throw new Error('it was gone as soon as it was saved');
+    return copy;
   }
 
   /** The row holds `now`, with `about` the columns written: a null one was left as it was. */

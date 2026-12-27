@@ -199,6 +199,7 @@ Classifications:
 | slash:/edit | slash | put a message you sent back in the prompt to change and send again: /edit [n] |  |
 | slash:/exit | slash | quit |  |
 | slash:/export | slash | save this conversation as Markdown, or as a web page to send: /export html [path] |  |
+| slash:/fork | slash | go on in a copy of this conversation, up to message n: /fork [n] |  |
 | slash:/heavy | slash | toggle the heavy model for hard problems |  |
 | slash:/help | slash | show commands and shortcuts |  |
 | slash:/jobs | slash | background commands: /jobs, /jobs kill <n>, /jobs <n> (output) |  |
@@ -404,6 +405,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/edit | slash | Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one |
 | slash:/exit | slash | /exit leaves the conversation for the home page |
 | slash:/export | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/fork | slash | Fork under each answer, or /fork in the composer: the page goes on in the copy |
 | slash:/heavy | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/help | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/jobs | slash | Type it in the composer; the hub runs it and shows its output |

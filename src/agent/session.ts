@@ -78,7 +78,7 @@ import {
   saveRule,
   withAddedRules,
 } from '../settings';
-import { type CompactedCount, sessionImages, type Waited } from '../store/db';
+import { type CompactedCount, type LoadedSession, sessionImages, type Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
@@ -661,6 +661,23 @@ export class Session {
     this.prefixDate = from.prefixDate;
   }
 
+  /**
+   * For a copy of `original`'s conversation (/fork): its requests start with the bytes the original's do, so the model
+   * reads only what is new. One that has sent nothing yet has nothing to share, and each builds its own. The tools stay
+   * this session's, by name: some keep what they last saw (screen), which belongs to the other conversation.
+   */
+  sharePrefix(original: Session) {
+    const { prefix, surface } = original;
+    if (!prefix || !surface) return;
+    const declared = new Set([...surface.core, ...surface.extras].map((t) => t.name));
+    this.prefix = prefix;
+    this.prefixDate = original.prefixDate;
+    this.surface = toolSurface(
+      this.tools.filter((t) => declared.has(t.name)),
+      this.config.tools.surface,
+    );
+  }
+
   /** Tools the model can reach: the declared core set (incl. tool_search/call_tool) and the long tail. */
   private surface?: { core: ToolDef[]; extras: ToolDef[] };
 
@@ -935,6 +952,37 @@ export class Session {
       },
       cwd: this.cwd,
     };
+  }
+
+  /**
+   * Saves a copy of the conversation's first `count` messages as a conversation of its own, titled `title`, and
+   * returns its row (/fork). This session and its own row stay as they are. Throws when the copy can't be saved.
+   *
+   * What the conversation has read (the egress taint) goes with the copy whole, also when the message that read it is
+   * left out, as cutTo keeps it: what is left was shaped by it. Messages are judged while they are all here, whatever
+   * the guard's setting, since the copy can't be judged by one it doesn't have. The checkpoints stay behind: both
+   * conversations are in one folder, and rewinding the files under both would lose work.
+   */
+  saveFork(title: string | null, count: number): LoadedSession {
+    const { view } = this.conversation;
+    this.egress.scan(view.messages, this.cwd);
+    const { words, about, ...now } = this.snapshot();
+    const whole = count >= view.messages.length;
+    const held = this.textHeldBack;
+    return this.savedCopy.fork(
+      {
+        ...now,
+        // The server's count is of the whole conversation; a part of it is counted by its first request.
+        words: { ...words, messages: words.messages.slice(0, count), promptTokens: whole ? words.promptTokens : 0 },
+        about: {
+          ...about,
+          title,
+          checkpoints: undefined,
+          textHeldBack: held !== undefined && held < view.position(count) ? held : undefined,
+        },
+      },
+      this.egress.toCopy,
+    );
   }
 
   /** The conversation was made from this saved row, so its next save goes on from that one. */

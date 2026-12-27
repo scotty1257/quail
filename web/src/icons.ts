@@ -20,6 +20,7 @@ import {
   Eye as EyeGlyph,
   Folder as FolderGlyph,
   GitCompare as GitCompareGlyph,
+  GitFork as GitForkGlyph,
   Globe as GlobeGlyph,
   Journal as JournalGlyph,
   Laptop as LaptopGlyph,
@@ -113,6 +114,7 @@ export const EditPencil = iconoir(EditPencilGlyph, 'edit-pencil');
 export const Eye = iconoir(EyeGlyph, 'eye');
 export const Folder = iconoir(FolderGlyph, 'folder');
 export const GitCompare = iconoir(GitCompareGlyph, 'git-compare');
+export const GitFork = iconoir(GitForkGlyph, 'git-fork');
 export const Globe = iconoir(GlobeGlyph, 'globe');
 export const Journal = iconoir(JournalGlyph, 'journal');
 export const Laptop = iconoir(LaptopGlyph, 'laptop');

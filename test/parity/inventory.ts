@@ -199,6 +199,10 @@ const WEB: Record<string, WebMapping> = {
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
     T.revise,
   ),
+  'slash:/fork': native(
+    'Fork under each answer, or /fork in the composer: the page goes on in the copy',
+    'test/web-fork.test.ts',
+  ),
   'cli:bench': notInBrowser(BENCH),
   'cli:eval': notInBrowser(BENCH),
   'cli:pull': notInBrowser(LOCAL_SERVER),

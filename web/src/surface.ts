@@ -1,4 +1,4 @@
-import type { Route } from './router';
+import { parseRoute, type Route } from './router';
 
 /** What the page does when a command asks it to open something (a client.effect `open`). */
 export type SurfaceAction = { go: Route } | { show: 'output' | 'context' | 'changes' | 'tune' } | { error: string };
@@ -6,11 +6,18 @@ export type SurfaceAction = { go: Route } | { show: 'output' | 'context' | 'chan
 /**
  * The page's answer to a command's `open`: /settings goes to the Settings page, /exit (`home`) leaves for home,
  * /output shows the last tool output in place, /context opens the context's breakdown at the ring by Send, /diff the
- * Changes pane, and /tune the dialog of the model's values. /connect takes a provider key in the desktop app alone (`inApp`): Settings' Keys, where one is stored
- * in the Keychain. On quail web the engine answers it itself (src/llm/keyadvice.ts).
+ * Changes pane, and /tune the dialog of the model's values. /connect takes a provider key in the desktop app alone
+ * (`inApp`): Settings' Keys, where one is stored in the Keychain. On quail web the engine answers it itself
+ * (src/llm/keyadvice.ts). /fork goes to the copy it made (`conversation`, whose id is `arg`), as an address naming it
+ * would.
  */
-export function surfaceAction(surface: string, inApp = false): SurfaceAction {
+export function surfaceAction(surface: string, inApp = false, arg = ''): SurfaceAction {
   switch (surface) {
+    case 'conversation': {
+      const copy = parseRoute(`/c/${arg}`);
+      if (copy.page === 'conversation') return { go: copy };
+      break;
+    }
     case 'settings':
       return { go: { page: 'settings' } };
     case 'home':

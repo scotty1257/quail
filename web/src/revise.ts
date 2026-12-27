@@ -8,12 +8,15 @@ import { type KeptEdit, type Late, mergeLate, type Unsent } from './unsent';
 /** What the buttons under a message can do to the conversation, as session.revise names it. */
 export type Revision = 'edit' | 'retry' | 'delete';
 
+/** What a button under a message does: a revision, or Fork, which leaves the conversation as it is and copies it. */
+export type Offered = Revision | 'fork';
+
 /**
  * A button under a message: what it does, the block it is drawn under, the message it names (its number), its name,
  * and why it is off, if it is.
  */
 export interface RevisionOffer {
-  action: Revision;
+  action: Offered;
   id: string;
   turn: number;
   label: string;
@@ -21,10 +24,11 @@ export interface RevisionOffer {
 }
 
 /** The buttons' names, which are also their tooltips while they can be pressed. */
-export const REVISION_LABELS: Record<Revision, string> = {
+export const REVISION_LABELS: Record<Offered, string> = {
   edit: 'Edit message',
   retry: 'Retry',
   delete: 'Delete message',
+  fork: 'Fork',
 };
 
 /** Why the buttons are off while a turn (or /compact) runs: the engine would refuse with `busy`. */
@@ -68,22 +72,28 @@ export const EDIT_STALE = 'The conversation changed while you were editing, so n
 export const EDIT_NO_IMAGES =
   'An edited message keeps the images it was sent with and can’t take new ones. Remove the attachments, or press Escape and send them in a new message.';
 
-/** The newest of the owner's messages, when the engine has numbered it: the only one Retry can name. */
-function lastNumbered(blocks: Block[]): { id: string; turn: number; turnId: string } | undefined {
+/** One of the owner's messages, by its block and the number the engine gave it. */
+type Numbered = { id: string; turn: number };
+
+/** The newest message the owner sent in `blocks`, when the engine has numbered it. */
+function lastNumbered(blocks: Block[]): Numbered | undefined {
   const last = blocks.findLast((b) => b.kind === 'user');
-  return last?.kind === 'user' && last.turn !== undefined
-    ? { id: last.id, turn: last.turn, turnId: last.turnId }
-    : undefined;
+  return last?.kind === 'user' && last.turn !== undefined ? { id: last.id, turn: last.turn } : undefined;
 }
 
 /**
- * The answer of the newest turn that carries Retry: its last reply with words that is not an aside before a tool call
- * (see asideIds), as statsAnswers chooses the answer whose row carries the stats. An aside's row has Copy alone, so
- * Retry there would never be drawn.
+ * The answer to the owner's message `asked`, which carries Retry and Fork: the last reply with words before the
+ * owner's next message that is not an aside before a tool call (see asideIds), as statsAnswers chooses the answer
+ * whose row carries the stats. An aside's row has Copy alone, so a button there would never be drawn.
+ *
+ * It goes by place and not by turn id: what quail said to an automatic check belongs to the answer, and a saved
+ * conversation shows it as a turn of its own.
  */
-function newestAnswer(blocks: Block[], turnId: string | undefined): Block | undefined {
-  if (turnId === undefined) return undefined;
-  const turn = blocks.filter((b) => b.turnId === turnId);
+function answerTo(asked: Numbered | undefined, blocks: Block[]): Block | undefined {
+  if (!asked) return undefined;
+  const after = blocks.slice(blocks.findIndex((b) => b.id === asked.id) + 1);
+  const next = after.findIndex((b) => b.kind === 'user');
+  const turn = next < 0 ? after : after.slice(0, next);
   const asides = asideIds(turn);
   return turn.findLast((b) => b.kind === 'assistant' && b.text.trim() !== '' && !asides.has(b.id));
 }
@@ -91,11 +101,11 @@ function newestAnswer(blocks: Block[], turnId: string | undefined): Block | unde
 /**
  * The revisions a message offers, in the order its row draws them. Under the owner's message: Edit (when its words
  * can be sent as a message: a command is shown as it was typed, and the model got what it stands for), Delete. Under
- * quail's last answer to the newest message: Retry, which redoes that answer; Edit is the way to change what was
- * asked. Only when the newest turn has no answer to carry it (it failed or was declined before quail said anything) is
- * Retry under the newest message, between Edit and Delete. A message gets them only once the engine has numbered it
- * (turn.ended), as the terminal's /edit and /delete count; one still running, blocked by a hook or run with `!` has
- * none.
+ * quail's answer to any of them: Fork, which goes on from there in a copy. Under the answer to the newest message,
+ * Retry comes before it and redoes that answer; Edit is the way to change what was asked. Only when the newest turn
+ * has no answer to carry it (it failed or was declined before quail said anything) is Retry under the newest message,
+ * between Edit and Delete. A message gets them only once the engine has numbered it (turn.ended), as the terminal's
+ * /edit and /delete count; one still running, blocked by a hook or run with `!` has none.
  *
  * While quail works, or while a change this page asked for is unanswered, the buttons stay, each off with the
  * reason, so the row does not jump about as turns start and end.
@@ -106,7 +116,7 @@ export function revisionsFor(
   o: { busy: boolean; pending: boolean },
 ): RevisionOffer[] {
   const reason = o.pending ? REVISE_PENDING : o.busy ? REVISE_WHILE_BUSY : undefined;
-  const offer = (action: Revision, turn: number): RevisionOffer => ({
+  const offer = (action: Offered, turn: number): RevisionOffer => ({
     action,
     id: message.id,
     turn,
@@ -114,19 +124,20 @@ export function revisionsFor(
     ...(reason ? { reason } : {}),
   });
   const last = lastNumbered(blocks);
-  const answer = newestAnswer(blocks, last?.turnId);
-  const answered = answer !== undefined;
   if (message.kind === 'user') {
     const turn = message.turn;
     if (turn === undefined) return [];
     const actions: Revision[] = [];
     if (message.text.trim() !== '' && routeInput(message.text).kind === 'message') actions.push('edit');
-    if (last?.turn === turn && !answered) actions.push('retry');
+    if (last?.turn === turn && !answerTo(last, blocks)) actions.push('retry');
     actions.push('delete');
     return actions.map((action) => offer(action, turn));
   }
-  if (!last || message.turnId !== last.turnId) return [];
-  return answer?.id === message.id ? [offer('retry', last.turn)] : [];
+  const place = blocks.findIndex((b) => b.id === message.id);
+  const asked = lastNumbered(blocks.slice(0, place));
+  if (!asked || answerTo(asked, blocks)?.id !== message.id) return [];
+  const fork = offer('fork', asked.turn);
+  return asked.id === last?.id ? [offer('retry', asked.turn), fork] : [fork];
 }
 
 /**
@@ -135,7 +146,7 @@ export function revisionsFor(
  */
 export function revisionAnchor(blocks: Block[]): string {
   const last = lastNumbered(blocks);
-  return [last?.id, last?.turn, newestAnswer(blocks, last?.turnId)?.id].join(' ');
+  return [last?.id, last?.turn, answerTo(last, blocks)?.id].join(' ');
 }
 
 /** The session.revise request: the message by its number, and the new text for an edit alone. */
@@ -160,6 +171,23 @@ export async function submitRevision(
     return undefined;
   } catch (e) {
     return (e as Error).message || 'Quail could not change the conversation. Try again.';
+  }
+}
+
+/**
+ * Fork under an answer: the command /fork, up to the message it answers. The engine then tells this page alone to
+ * open the copy (surfaceAction's `conversation`). Resolves with the refusal to show, as submitRevision does.
+ */
+export async function submitFork(
+  request: (method: 'command.invoke', params: { sessionId: string; line: string }) => Promise<unknown>,
+  sessionId: string,
+  turn: number,
+): Promise<string | undefined> {
+  try {
+    await request('command.invoke', { sessionId, line: `/fork ${turn}` });
+    return undefined;
+  } catch (e) {
+    return (e as Error).message || 'Quail could not copy the conversation. Try again.';
   }
 }
 

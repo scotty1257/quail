@@ -15,7 +15,7 @@ import type { Block } from '../../../src/interaction/blocks';
 import type { ComposerController } from '../composing';
 import type { Connection } from '../connection';
 import { messageBox, type Next, takeOver } from '../focus';
-import { EditPencil, Restart, Trash } from '../icons';
+import { EditPencil, GitFork, Restart, Trash } from '../icons';
 import {
   deleteQuestion,
   editArrived,
@@ -27,6 +27,7 @@ import {
   keptName,
   leavesEdit,
   messageOf,
+  type Offered,
   REVISE_PENDING,
   REVISE_WHILE_BUSY,
   type Revising,
@@ -38,6 +39,7 @@ import {
   revising,
   revisionAnchor,
   revisionsFor,
+  submitFork,
   submitRevision,
   unsentEdit,
 } from '../revise';
@@ -46,7 +48,7 @@ import { dropEdit, type KeptEdit, keepEdit, keptEdits, subscribeUnsent } from '.
 import { focusOnMount, type MessageAction } from './MessageActions';
 import type { MessageBlock } from './Transcript';
 
-const ICONS: Record<Revision, typeof EditPencil> = { edit: EditPencil, retry: Restart, delete: Trash };
+const ICONS: Record<Offered, typeof EditPencil> = { edit: EditPencil, retry: Restart, delete: Trash, fork: GitFork };
 
 /**
  * The revision buttons for a message's row, each pressing `act` with its offer. `refocus` names the message whose
@@ -244,8 +246,8 @@ const redrawn = (a: Revising, b: Revising) =>
   a.editing !== b.editing || a.confirming !== b.confirming || a.pending !== b.pending || a.refocus !== b.refocus;
 
 /**
- * Edit, Retry and Delete for one conversation: the buttons under its messages, the inline question before a delete,
- * and the edit in the composer. Every change goes through session.revise; when one goes ahead the engine resets the
+ * Edit, Retry, Delete and Fork for one conversation: the buttons under its messages, the inline question before a
+ * delete, and the edit in the composer. Every change goes through session.revise; when one goes ahead the engine resets the
  * transcript and replays what is left, so nothing here edits the transcript itself. A refusal is the engine's
  * sentence, handed to `onError` as it is.
  *
@@ -370,7 +372,15 @@ export function useRevisions({
   };
   const say = (refused: string | undefined) => refused && latest.current.onError(refused);
 
+  /** Changes nothing here. The buttons are off until the engine answers: a second press would make a second copy. */
+  const fork = async (turn: number) => {
+    step({ type: 'pending', on: true });
+    say(await submitFork((method, params) => latest.current.connection.request(method, params), sessionId, turn));
+    step({ type: 'pending', on: false });
+  };
+
   const act = (offer: RevisionOffer) => {
+    if (offer.action === 'fork') return void fork(offer.turn);
     if (offer.action === 'delete') return step({ type: 'ask', id: offer.id });
     step({ type: 'answered' });
     if (offer.action === 'retry') return void revise('retry', offer.turn).then(say);

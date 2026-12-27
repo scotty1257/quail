@@ -1,5 +1,6 @@
 import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
+import { forkPoint } from '../../agent/fork';
 import {
   findTurn,
   isTypedAsItStands,
@@ -9,6 +10,7 @@ import {
   type UserTurn,
   userTurns,
 } from '../../agent/revise';
+import type { Session } from '../../agent/session';
 import { isProjectMode } from '../../config';
 import { type Checkpoint, FilesChanged, RestoreError, rewindReport } from '../../git/checkpoints';
 import type { Conflict } from '../../git/fileside';
@@ -17,6 +19,7 @@ import { ago, tildify } from '../../util/format';
 import { nameInOneLine } from '../../util/text';
 import { type Changes, readChanges } from '../changes';
 import { conflictEffects, conflictPatch } from '../conflictpatch';
+import { forkSession } from '../lifecycle';
 import { caughtUp, cutConversation, reviseConversation } from '../revise';
 import { type CommandContext, stillIdle } from './host';
 
@@ -177,6 +180,55 @@ export async function cmdDelete(ctx: CommandContext) {
   refused(ctx, await reviseConversation(host, { action: 'delete', turn: found.turn.number }));
 }
 
+/**
+ * `/fork [n]`: go on in a copy of the conversation, or of what there is up to message n and its answer. The original
+ * stays as it is, for /resume or for whoever has it open.
+ */
+export async function cmdFork(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const { lineage } = host.session().conversation.view;
+  const news = await caughtUp(host);
+  const s = host.session();
+  // Cut or summarized elsewhere: the number was read off messages that may have others by now.
+  if (news && arg && s.conversation.view.lineage !== lineage)
+    return host.notice(`${news} Nothing was copied. Look it over, then try again.`, 'warn');
+  if (news) host.notice(news, 'info');
+  if (!stillIdle(ctx)) return;
+  const count = forkedMessages(ctx);
+  if (count === undefined) return;
+  // What is only in memory would be in the copy alone, were quail to end before the next save.
+  s.save();
+  const unsaved = s.saveNotice();
+  if (unsaved) host.notice(unsaved, 'warn');
+  let copy: Session;
+  try {
+    copy = forkSession(s, count);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    return host.notice(
+      `quail couldn’t save the copy (${why}), so you are still in the original. Nothing was changed.`,
+      'error',
+    );
+  }
+  const said = `This is a copy of ${s.title ? `“${s.title}”` : 'your conversation'}. The original is as it was`;
+  if (host.openBeside) return host.openBeside(copy, `${said}, on the Conversations page.`);
+  host.replaceSession(copy);
+  await host.resetTranscript();
+  host.notice(`${said}: /resume goes back to it.`, 'ok');
+}
+
+/** How many messages `/fork [n]` copies; undefined, once the owner is told why, when it can't. */
+function forkedMessages(ctx: CommandContext): number | undefined {
+  const s = ctx.host.session();
+  if (!ctx.arg && !s.unsaid) return s.conversation.view.messages.length;
+  const found = namedTurn(ctx, 'fork');
+  if (!found) return undefined;
+  const point = forkPoint(s.conversation.view, found.turn.number);
+  if (point.ok) return point.count;
+  refused(ctx, point);
+  return undefined;
+}
+
 /** What /delete asks: the message by number and its first words, and how much goes with it. */
 function deleteQuestion(plan: Revision): string {
   const what = `message ${plan.turn.number}, “${oneLine(asShown(plan.turn), 60)}”`;
@@ -191,10 +243,10 @@ function refused(ctx: CommandContext, outcome: { ok: true } | Refusal) {
 }
 
 /**
- * The message `/edit [n]` or `/delete [n]` names. A number that names none, or an argument that is no number, gets
- * the sentence and the last few messages with their numbers, and undefined comes back.
+ * The message `/edit [n]`, `/delete [n]` or `/fork n` names. A number that names none, or an argument that is no
+ * number, gets the sentence and the last few messages with their numbers, and undefined comes back.
  */
-function namedTurn(ctx: CommandContext, verb: 'edit' | 'delete') {
+function namedTurn(ctx: CommandContext, verb: 'edit' | 'delete' | 'fork') {
   const { host, arg } = ctx;
   const s = host.session();
   const number = arg === '' ? undefined : /^\d+$/.test(arg) ? Number(arg) : Number.NaN;

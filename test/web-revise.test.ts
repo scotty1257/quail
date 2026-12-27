@@ -10,6 +10,7 @@ import {
   REVISE_PENDING,
   REVISE_WHILE_BUSY,
   reviseParams,
+  revisionAnchor,
   revisionsFor,
   submitRevision,
 } from '../web/src/revise';
@@ -54,20 +55,35 @@ describe('which revisions a message offers', () => {
   it('offers no Edit for a command, whose typed line is not what the model got', () => {
     const blocks = [user('u1', 't1', '/recipe pancakes', 1), answer('a1', 't1', 'Flour, eggs, milk.')];
     expect(names(revisionsFor(at(blocks, 'u1'), blocks, IDLE))).toEqual(['delete']);
-    expect(names(revisionsFor(at(blocks, 'a1'), blocks, IDLE))).toEqual(['retry']);
+    expect(names(revisionsFor(at(blocks, 'a1'), blocks, IDLE))).toEqual(['retry', 'fork']);
   });
 
-  it("offers Retry under quail's last answer only, naming the last message", () => {
-    expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE)).toEqual([{ action: 'retry', id: 'a2', turn: 2, label: 'Retry' }]);
-    expect(revisionsFor(at(TWO, 'a1'), TWO, IDLE)).toEqual([]);
-    // An earlier reply in the same turn is not the answer.
+  it("offers Retry under quail's last answer only, naming the last message, and Fork under every answer", () => {
+    expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE)).toEqual([
+      { action: 'retry', id: 'a2', turn: 2, label: 'Retry' },
+      { action: 'fork', id: 'a2', turn: 2, label: 'Fork' },
+    ]);
+    expect(revisionsFor(at(TWO, 'a1'), TWO, IDLE)).toEqual([{ action: 'fork', id: 'a1', turn: 1, label: 'Fork' }]);
+    // An earlier reply in the same turn is not the answer: a fork there would copy what came after it too.
     expect(revisionsFor(at(TWO, 'a2a'), TWO, IDLE)).toEqual([]);
+  });
+
+  it('puts them under the reply to an automatic check, which a saved conversation shows as a turn of its own', () => {
+    // As replayed: the check has no message on the page, and its turn no number.
+    const checked = [...TWO.slice(0, 2), answer('a1b', 't1-check', 'The test failed; fixed it.'), ...TWO.slice(2)];
+    expect(revisionsFor(at(checked, 'a1'), checked, IDLE)).toEqual([]);
+    expect(revisionsFor(at(checked, 'a1b'), checked, IDLE)).toMatchObject([{ action: 'fork', turn: 1 }]);
+    const newest = checked.slice(0, 3);
+    expect(revisionsFor(at(newest, 'a1'), newest, IDLE)).toEqual([]);
+    expect(names(revisionsFor(at(newest, 'a1b'), newest, IDLE))).toEqual(['retry', 'fork']);
+    // The rows are drawn again as that reply arrives, or the one before it would keep its buttons.
+    expect(revisionAnchor(newest)).not.toBe(revisionAnchor(newest.slice(0, 2)));
   });
 
   it('offers Retry under the newest message when its turn has no answer to carry it (it failed or was declined)', () => {
     const unanswered = [...TWO.slice(0, 2), user('u2', 't2', 'Now add a test', 2), answer('a2', 't2', '  ')];
     expect(names(revisionsFor(at(unanswered, 'u2'), unanswered, IDLE))).toEqual(['edit', 'retry', 'delete']);
-    expect(revisionsFor(at(unanswered, 'a1'), unanswered, IDLE)).toEqual([]);
+    expect(names(revisionsFor(at(unanswered, 'a1'), unanswered, IDLE))).toEqual(['fork']);
   });
 
   it('offers Retry under the answer that has the full row, not an aside after it that has Copy alone', () => {
@@ -94,7 +110,7 @@ describe('which revisions a message offers', () => {
       answer('a3', 't1', ''),
     ];
     expect(names(revisionsFor(at(blocks, 'u1'), blocks, IDLE))).toEqual(['edit', 'delete']);
-    expect(names(revisionsFor(at(blocks, 'a1'), blocks, IDLE))).toEqual(['retry']);
+    expect(names(revisionsFor(at(blocks, 'a1'), blocks, IDLE))).toEqual(['retry', 'fork']);
     expect(revisionsFor(at(blocks, 'a2'), blocks, IDLE)).toEqual([]);
   });
 
@@ -103,7 +119,10 @@ describe('which revisions a message offers', () => {
     expect(revisionsFor(at(running, 'u3'), running, IDLE)).toEqual([]);
     // The last message has no number, so neither it nor the answer before it can be retried.
     expect(names(revisionsFor(at(running, 'u2'), running, IDLE))).toEqual(['edit', 'delete']);
-    expect(revisionsFor(at(running, 'a2'), running, IDLE)).toEqual([]);
+    expect(names(revisionsFor(at(running, 'a2'), running, IDLE))).toEqual(['fork']);
+    // Nor has the answer that is being written.
+    const writing = [...running, answer('a3', 't3', 'Writing them')];
+    expect(revisionsFor(at(writing, 'a3'), writing, IDLE)).toEqual([]);
   });
 
   it('leaves Edit off a message with no words (images only): an edit needs text', () => {
@@ -113,7 +132,7 @@ describe('which revisions a message offers', () => {
 
   it('names each button for what it does', () => {
     expect(revisionsFor(at(TWO, 'u2'), TWO, IDLE).map((o) => o.label)).toEqual(['Edit message', 'Delete message']);
-    expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE).map((o) => o.label)).toEqual(['Retry']);
+    expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE).map((o) => o.label)).toEqual(['Retry', 'Fork']);
   });
 
   it('keeps the buttons while quail works, each disabled with the reason', () => {
@@ -121,7 +140,7 @@ describe('which revisions a message offers', () => {
     expect(names(busy)).toEqual(['edit', 'delete']);
     expect(busy.every((o) => o.reason === REVISE_WHILE_BUSY)).toBe(true);
     const pending = revisionsFor(at(TWO, 'a2'), TWO, { busy: false, pending: true });
-    expect(pending.map((o) => o.reason)).toEqual([REVISE_PENDING]);
+    expect(pending.map((o) => o.reason)).toEqual([REVISE_PENDING, REVISE_PENDING]);
     expect(revisionsFor(at(TWO, 'u1'), TWO, IDLE).every((o) => o.reason === undefined)).toBe(true);
   });
 });
@@ -205,7 +224,7 @@ describe('an edit in the composer', () => {
     // Retry is as it was: it names the newest message of all, so an unnumbered one leaves nothing to retry.
     const idle = { busy: false, pending: false };
     const a4 = thenRun.find((b) => b.id === 'a4') as Parameters<typeof revisionsFor>[0];
-    expect(revisionsFor(a4, four, idle).map((o) => o.action)).toEqual(['retry']);
-    expect(revisionsFor(a4, thenRun, idle)).toEqual([]);
+    expect(revisionsFor(a4, four, idle).map((o) => o.action)).toEqual(['retry', 'fork']);
+    expect(revisionsFor(a4, thenRun, idle).map((o) => o.action)).toEqual(['fork']);
   });
 });

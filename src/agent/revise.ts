@@ -29,7 +29,7 @@ export function ownerTurnCount(messages: readonly Message[]): number {
   return messages.filter(isOwnerMessage).length;
 }
 
-/** One message the owner typed, as /edit, /delete and session.revise name it. */
+/** One message the owner typed, as /edit, /delete, /fork and session.revise name it. */
 export interface UserTurn {
   /** 1 for the conversation's first message. A message compaction summarised away keeps its number. */
   number: number;
@@ -177,9 +177,10 @@ export function findTurn(
   const turn = turns.find((t) => t.number === wanted);
   if (turn) return { ok: true, turn, turns };
   if (Number.isInteger(wanted) && wanted >= 1 && wanted <= s.numbering.turns) {
+    const gone = verb === 'fork' ? 'quail can’t fork there any more' : "it can't be changed any more";
     return refusal(
       'compacted',
-      `Message ${wanted} was summarized to save context, so it can't be changed any more. The oldest message still whole is ${turns[0].number}.`,
+      `Message ${wanted} was summarized to save context, so ${gone}. The oldest message still whole is ${turns[0].number}.`,
     );
   }
   return refusal(

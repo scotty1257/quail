@@ -119,6 +119,7 @@ describe('the slash-command registry', () => {
         '/retry',
         '/edit',
         '/delete',
+        '/fork',
         '/rewind',
         '/undo',
         '/clear',

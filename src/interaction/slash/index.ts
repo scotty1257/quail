@@ -20,7 +20,7 @@ import {
   cmdTrust,
   cmdWeb,
 } from './general';
-import { cmdCompact, cmdDelete, cmdDiff, cmdEdit, cmdRetry, cmdRewind, cmdUndo } from './history';
+import { cmdCompact, cmdDelete, cmdDiff, cmdEdit, cmdFork, cmdRetry, cmdRewind, cmdUndo } from './history';
 import type { CommandHandler, CommandHost } from './host';
 import { cmdMockup } from './mockup';
 import { cmdConnect, cmdHeavy, cmdModel } from './model';
@@ -56,6 +56,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/retry': cmdRetry,
   '/edit': cmdEdit,
   '/delete': cmdDelete,
+  '/fork': cmdFork,
   '/rewind': cmdRewind,
   '/undo': cmdUndo,
   '/diff': cmdDiff,

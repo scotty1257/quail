@@ -1,5 +1,7 @@
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import { forkTitle } from '../agent/fork';
+import { touchedPlan } from '../agent/revise';
 import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
@@ -84,14 +86,16 @@ export function waitingNotice({ savedId }: Pick<Session, 'savedId'>): string | u
  * The session /resume switches to: the saved conversation, with this run's choices kept. The --allow and --deny
  * rules, auto mode and plan mode (code mode only) were picked for this run, not for the session on disk, so
  * resuming another conversation mustn't reset them. The thinking level belongs to the model (keepThink). /web belongs
- * to each conversation, but a run that turned search off doesn't get it back by going to another one.
+ * to each conversation, but a run that turned search off doesn't get it back by going to another one. `savedIn` is
+ * the folder its calls ran in, when that isn't this run's (SessionInit.savedIn).
  */
-export function resumeSession(current: Session, saved: SavedSession): Session {
+export function resumeSession(current: Session, saved: SavedSession, savedIn?: string): Session {
   const mode: Mode = isMode(saved.mode) ? saved.mode : 'chat';
   const next = createSession({
     config: current.config,
     mode,
     cwd: current.cwd,
+    savedIn,
     model: saved.model,
     ...savedConversation(saved),
     rules: current.cliRules,
@@ -102,6 +106,23 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
+  return next;
+}
+
+/**
+ * The session /fork goes on in: a copy of `current`'s conversation, or of its first `count` messages, saved as one of
+ * its own. It is opened as /resume opens any other, so it keeps this run's choices, and gets with that what no row
+ * says: the plan (unless a turn that was left out wrote it, as after a cut), and the prompt and tools as the original
+ * sent them, so the model's cache is reused. What the owner allowed for the session is not copied: they answered for
+ * the other conversation. `current` goes on as it was. Throws when the copy can't be saved.
+ */
+export function forkSession(current: Session, count: number): Session {
+  const leftOut = current.conversation.view.messages.slice(count);
+  const next = resumeSession(current, current.saveFork(forkTitle(current.title), count), current.savedIn);
+  next.egress.fromElsewhere = current.egress.fromElsewhere;
+  next.toldGone = current.toldGone;
+  if (!touchedPlan(leftOut)) next.plan = structuredClone(current.plan);
+  next.sharePrefix(current);
   return next;
 }
 

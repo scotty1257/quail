@@ -11,6 +11,7 @@ import {
   statSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import type { Session } from '../agent/session';
 import type { Config } from '../config';
 import type { McpHost } from '../mcp/host';
 import { flushAllCaptures } from '../memory/capture';
@@ -655,7 +656,7 @@ export class SessionHub {
    * Builds a host whose frames go through the hub. The conversation is registered when session.open replies with
    * its id; the frames a resumed open sends after that reply then reach the opener through the fan-out.
    */
-  private newHost(opener: Client): SessionHost {
+  private newHost(opener: Client, ready?: Session): SessionHost {
     let conversation: Conversation | undefined;
     const host = new SessionHost({
       config: this.config,
@@ -665,6 +666,8 @@ export class SessionHub {
       viewers: () => [...(conversation?.clients ?? [])].map((c) => c.id),
       clientsId: (requestId) => this.inFlight.get(requestId)?.requestId,
       toolsReplaced: () => this.stopUnusedServers(),
+      openCopy: (copy, said) => this.openCopy(copy, said),
+      ready,
       send: (frame, o) => {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
@@ -731,18 +734,8 @@ export class SessionHub {
     if (!conversation) {
       // Two tabs reattaching at once after a restart share one reopen, so one engine serves the conversation.
       const pending = this.reopening.get(sessionId);
-      let outcome: Reopened;
-      if (pending) outcome = await pending;
-      else {
-        const opening = this.reopen(sessionId);
-        this.reopening.set(sessionId, opening);
-        try {
-          outcome = await opening;
-        } finally {
-          this.reopening.delete(sessionId);
-        }
-        reopened = 'conversation' in outcome;
-      }
+      const outcome = await (pending ?? this.reopenOnce(sessionId));
+      reopened = !pending && 'conversation' in outcome;
       if ('refusal' in outcome) return reply(client, frame.requestId, outcome.refusal.code, outcome.refusal.message);
       conversation = outcome.conversation;
     }
@@ -784,15 +777,41 @@ export class SessionHub {
     for (const f of frames) send(client, f);
   }
 
+  /** reopen, noted while it runs: whoever comes for the conversation meanwhile waits for the one engine it gets. */
+  private async reopenOnce(sessionId: string, copy?: Copied): Promise<Reopened> {
+    const opening = this.reopen(sessionId, copy);
+    this.reopening.set(sessionId, opening);
+    try {
+      return await opening;
+    } finally {
+      this.reopening.delete(sessionId);
+    }
+  }
+
+  /**
+   * Opens the copy /fork made beside its original, for the page that asked to attach to (HostOptions.openCopy). It is
+   * let in as any saved conversation is, so its folder is checked again. The original and its clients are not touched,
+   * and hear only what every page does: that there is a conversation more. One nobody comes to closes when idle.
+   */
+  private async openCopy(session: Session, said: string): Promise<string | undefined> {
+    const outcome = await this.reopenOnce(session.id, { session, said });
+    this.tellSaved([]);
+    if ('refusal' in outcome) return outcome.refusal.message;
+    const { conversation } = outcome;
+    if (conversation.clients.size === 0) this.scheduleIdleClose(session.id, conversation);
+    return undefined;
+  }
+
   /**
    * Opens a saved conversation that isn't running (the server restarted, or it was closed for being idle), so a
    * link to it still works. Its folder must still be inside the roots. The id must be whole: a prefix would open a
    * conversation under another id than the one the client follows. Throws the store's DamagedSession for a
    * conversation whose saved messages cannot be read, before any engine is made for it. When its folder can't be used
    * or the engine itself refuses to open it, that is the answer, never as `notFound`: "no conversation has that id"
-   * would be false, would send the owner looking for a wrong link, and tells a page it was deleted.
+   * would be false, would send the owner looking for a wrong link, and tells a page it was deleted. A `copy` just made
+   * of another conversation has its session already.
    */
-  private async reopen(sessionId: string): Promise<Reopened> {
+  private async reopen(sessionId: string, copy?: Copied): Promise<Reopened> {
     const saved = store.loadSessionById(sessionId);
     if (!saved) return NO_SUCH_CONVERSATION;
     const folder = this.savedFolderRefusal(sessionId, saved.cwd);
@@ -815,7 +834,7 @@ export class SessionHub {
       following: new Set(),
       detached: false,
     };
-    const host = this.newHost(nobody);
+    const host = this.newHost(nobody, copy?.session);
     this.opening.add(host);
     try {
       await host.handle(
@@ -832,7 +851,7 @@ export class SessionHub {
     const conversation = this.conversations.get(sessionId);
     if (!conversation) return refusal ? { refusal } : NO_SUCH_CONVERSATION;
     conversation.clients.clear();
-    host.notice('This conversation was reopened from its last save.');
+    host.notice(copy?.said ?? 'This conversation was reopened from its last save.');
     return { conversation };
   }
 
@@ -1028,6 +1047,12 @@ type Refusal = { code: ErrorCode; message: string };
 
 /** What reopening a saved conversation came to: the running conversation, or why there is none. */
 type Reopened = { conversation: Conversation } | { refusal: Refusal };
+
+/** The copy /fork made of a conversation: the session that goes on in it, and what is said at its end. */
+interface Copied {
+  session: Session;
+  said: string;
+}
 
 /** The answer for an id no saved conversation has. */
 const NO_SUCH_CONVERSATION: Reopened = {

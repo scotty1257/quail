@@ -2235,6 +2235,20 @@
     }
   },
   {
+    "id": "slash:/fork",
+    "kind": "slash",
+    "label": "go on in a copy of this conversation, up to message n: /fork [n]",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Fork under each answer, or /fork in the composer: the page goes on in the copy",
+      "test": "test/web-fork.test.ts"
+    }
+  },
+  {
     "id": "slash:/heavy",
     "kind": "slash",
     "label": "toggle the heavy model for hard problems",
