@@ -20,6 +20,11 @@ export interface RequestSource {
 export interface ContinuationSource extends RequestSource {
   prefix: FrozenPrefix;
   history: readonly Message[];
+  /**
+   * The name the conversation's own requests carry, so this one reaches the host that has them cached. Not Claude's
+   * cache: that isn't found again by a request with a `format`, as each of these is (ChatRequest.cacheKey).
+   */
+  cacheKey: string;
 }
 
 /** How a side request is answered: JSON in `format`, at most `maxTokens` of it. */
@@ -45,7 +50,8 @@ export async function continuation(
   const reasoning = reasoningReplay(s.config, s.model);
   const req = buildRequest({ prefix: s.prefix, history: s.history, reasoning, model: s.model });
   req.messages.push({ role: 'user', content: instruction });
-  return jsonReply(s, { messages: req.messages, tools: req.tools, replayThinking: reasoning === 'preserve' }, o);
+  const { messages, tools } = req;
+  return jsonReply(s, { messages, tools, replayThinking: reasoning === 'preserve', cacheKey: s.cacheKey }, o);
 }
 
 /**
@@ -76,7 +82,7 @@ export async function standaloneText(
 
 async function jsonReply(
   s: RequestSource,
-  req: { messages: Message[]; tools?: Tool[]; replayThinking: boolean; standalone?: boolean },
+  req: { messages: Message[]; tools?: Tool[]; replayThinking: boolean; standalone?: boolean; cacheKey?: string },
   o: Omit<JsonRequestOptions, 'format'> & { format?: object },
 ): Promise<string | undefined> {
   const { messages, tools, replayThinking } = req;
@@ -98,6 +104,7 @@ async function jsonReply(
       replayThinking,
       // A standalone request is cut to fit by the caller, and one a little too long is better cut than refused.
       refuseTooLong: !req.standalone,
+      cacheKey: req.cacheKey,
       signal: watch.signal,
     })) {
       if (ev.type !== 'done') {

@@ -2079,6 +2079,7 @@ export class Session {
       model: this.model,
       prefix: this.frozenPrefix,
       history: o.history ?? this.conversation.view.messages,
+      cacheKey: this.id,
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
     };
@@ -2635,6 +2636,7 @@ export class Session {
         maxTokens: cap > 0 ? cap : undefined,
         replayThinking: reasoning === 'preserve',
         refuseTooLong: true,
+        cacheKey: this.id,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
       });

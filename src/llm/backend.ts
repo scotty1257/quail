@@ -76,6 +76,13 @@ export interface ChatRequest {
   replayThinking?: boolean;
   /** Ask for an error when the prompt is longer than the window, on a server that would cut it silently (Ollama). */
   refuseTooLong?: boolean;
+  /**
+   * The conversation this request goes on with: a random name (Session.id), the same for each of its requests. A hosted
+   * provider then finds what it cached of the ones before. Left out of a request that stands alone: Claude's cache
+   * charges a quarter more for text it stores, which only pays when it is read again. For the same reason a request
+   * with a `format` names its conversation but has Claude store nothing (OpenAIBackend.body).
+   */
+  cacheKey?: string;
   signal?: AbortSignal;
 }
 

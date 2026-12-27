@@ -87,6 +87,8 @@ export interface ChatOptions {
   extraTools?: Tool[];
   /** Refuse a prompt longer than the window instead of cutting its start (ChatRequest.refuseTooLong). */
   refuseTooLong?: boolean;
+  /** The conversation this request goes on with, for a hosted provider's cache (ChatRequest.cacheKey). */
+  cacheKey?: string;
   signal?: AbortSignal;
 }
 
@@ -187,6 +189,7 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
       maxTokens: o.maxTokens,
       replayThinking: o.replayThinking,
       refuseTooLong: o.refuseTooLong,
+      cacheKey: o.cacheKey,
       templateKwargs: o.templateKwargs,
       signal: o.signal,
     })) {
