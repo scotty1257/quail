@@ -3,7 +3,7 @@ import type { Session } from '../agent/session';
 import { namedPaths } from '../attachments';
 import { type Config, routeModel } from '../config';
 import { firstMessageTitle } from '../interaction/text';
-import { beforeModelUse, type HeldModel } from '../models/inuse';
+import { beforeModelUse, type HeldModel, usedElsewhere } from '../models/inuse';
 import { checkProfile, failed, loadProfile } from '../models/profile';
 import { readyModel } from '../models/ready';
 import { createSession } from '../modes';
@@ -16,7 +16,7 @@ import { displayText, headText, plainLine } from '../util/text';
 import { isLogged, removeFiles, takeLock, trimLog } from './files';
 import { type Launchd, macLaunchd, removeAgent } from './launchd';
 import { type Notify, showNotification } from './notify';
-import { type Patience, usedElsewhere, waitForRoom, withOneModel } from './room';
+import { type Patience, waitForRoom, withOneModel } from './room';
 
 /**
  * One run of a schedule: `quail schedule fire <id>`, which launchd starts. Nobody is there, so whatever comes of it is

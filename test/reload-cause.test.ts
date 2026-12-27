@@ -228,6 +228,14 @@ describe('reload cause logic', () => {
     expect(reloadVerdict(facts({ prevUse: undefined }))).toBe('own'); // a model quail never sent: a handover
   });
 
+  it('calls a reload own after an unload the owner asked for, or a start of the server by quail', () => {
+    noteModelUse('h', 'm', 5_000);
+    const prevUse = lastModelUse('h', 'm');
+    expect(reloadVerdict(facts({ prevUse, unloadedAt: 5_001 }))).toBe('own');
+    expect(reloadVerdict(facts({ prevUse, unloadedAt: 4_999, sentAt: 6_000 }))).toBe('ask');
+    expect(reloadVerdict(facts({ prevUse, serverStarted: true }))).toBe('own');
+  });
+
   it('records unknown once the keep_alive since the previous request has run out', () => {
     noteModelUse('h', 'm', 1_000);
     const prevUse = lastModelUse('h', 'm');

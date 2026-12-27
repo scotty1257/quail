@@ -35,6 +35,7 @@ Classifications:
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) | View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch |
 | slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
 | slash:/tune | slash | set this model’s temperature, context window and more | /tune opens a dialog with the model's values, a field for each, and Reload model |
+| slash:/unload | slash | take the model out of memory until your next message | Unload beside the loaded model in the model list, or /unload |
 
 ## engine-only
 
@@ -566,6 +567,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | slash:/schedule | slash | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
+| slash:/unload | slash | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:chat:screen | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:code:screen | tool | A macOS tool; the cloud engine runs on Linux. |

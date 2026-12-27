@@ -25,6 +25,7 @@ import { undoOwnChange } from '../memory/commands';
 import { recentEpisodes, searchEpisodes } from '../memory/episodes';
 import { rebuildProfile, storedProfile } from '../memory/profile';
 import { isLoadKey, isTuneKey, reloadTuned, saveTune, tuneView, untunable } from '../models/tune';
+import { ModelInUse, unloadModels } from '../models/unload';
 import { configPath } from '../paths';
 import {
   addFromPage,
@@ -92,6 +93,7 @@ export const DATA_METHODS = [
   'doctor.run',
   'stats.get',
   'models.list',
+  'models.unload',
   'files.complete',
   'projects.list',
   'projects.clone',
@@ -267,6 +269,8 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     }
     case 'models.list':
       return modelsList(ctx);
+    case 'models.unload':
+      return modelsUnload(ctx);
     case 'projects.list':
       return ok<'projects.list'>({ projects: listProjects() });
     case 'projects.clone':
@@ -342,8 +346,8 @@ const LOADING_IN_THE_APP = 'Change this in the Quail app or the terminal.';
 
 /**
  * The refusal for a client that isn't the operator calling an operator method, reading a server's definition (its env
- * and headers can hold literal secrets), changing how a model loads, or asking anything about the scheduled questions;
- * undefined when the call may go on. Anything but an explicit `operator: true` is a browser.
+ * and headers can hold literal secrets), changing how a model loads and when, or asking anything about the scheduled
+ * questions; undefined when the call may go on. Anything but an explicit `operator: true` is a browser.
  */
 function operatorRefusal(ctx: DataContext, frame: DataRequest): DataResult | undefined {
   if (ctx.operator === true) return undefined;
@@ -357,6 +361,7 @@ function operatorRefusal(ctx: DataContext, frame: DataRequest): DataResult | und
     return failure('untrusted', "An MCP server's settings can only be seen in the desktop app.");
   }
   if (frame.method === 'tune.reload') return failure('untrusted', 'Reload it in the Quail app or the terminal.');
+  if (frame.method === 'models.unload') return failure('untrusted', 'Unload it in the Quail app or the terminal.');
   if (frame.method === 'tune.set' && isTuneKey(frame.params.key) && isLoadKey(frame.params.key)) {
     return failure('untrusted', LOADING_IN_THE_APP);
   }
@@ -378,6 +383,15 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
   );
   // Only the mark: which catalogue failed, and how, stays on the engine.
   return ok<'models.list'>({ models, defaults, ...(incomplete ? { incomplete: true } : {}) });
+}
+
+/** Takes the model out of memory; `busy` while something uses it. operatorRefusal has kept a browser from it. */
+async function modelsUnload(ctx: DataContext): Promise<DataResult> {
+  try {
+    return ok<'models.unload'>({ note: await unloadModels(ctx.config) });
+  } catch (e) {
+    return failure(e instanceof ModelInUse ? 'busy' : 'unavailable', e instanceof Error ? e.message : String(e));
+  }
 }
 
 /**

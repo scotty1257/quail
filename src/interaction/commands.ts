@@ -43,6 +43,8 @@ export interface CommandDescriptor {
   args: CommandArgs;
   /** Where the native Mac app offers this command. */
   destination: string;
+  /** It is about the computer quail runs on, so only who is at it is offered it (CommandHost.atThisMachine). */
+  atThisMachine?: true;
 }
 
 /** Builds a descriptor, filling `id` from the name so the two can't drift apart. */
@@ -127,6 +129,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     category: 'model',
     args: 'none',
     destination: 'Model button → Models & Providers',
+  }),
+  command('/unload', {
+    title: 'Unload the model',
+    help: 'take the model out of memory until your next message',
+    category: 'model',
+    args: 'none',
+    destination: 'Model button → Models & Providers',
+    atThisMachine: true,
   }),
   command('/output', {
     title: 'Show the last tool’s output',

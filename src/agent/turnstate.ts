@@ -41,6 +41,8 @@ export interface EarlierLoad {
   ms: number;
   /** quail's use of the model before that, which tells why it was gone (reloadVerdict). */
   prevUse?: ModelUse;
+  /** quail started the model's server first, and part of `ms` is the wait for that. */
+  serverStarted?: boolean;
 }
 
 /**

@@ -19,7 +19,6 @@ import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '
 import { type Next, useFocusAfter } from '../focus';
 import { setHomeBackground, useHomeBackground } from '../homebackground';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
-import type { ModelList } from '../modelpicker';
 import { rowAction, rowSubjects } from '../rowname';
 import {
   changesModelList,
@@ -48,7 +47,7 @@ import {
 import { disclosure, useCollapsible } from '../sidebar';
 import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
 import { setReadAloud, useReadAloud } from '../voice/readaloud';
-import { ModelPicker, useModels } from './ModelPicker';
+import { type LoadedModels, ModelPicker, useModels } from './ModelPicker';
 import {
   ErrorLine,
   LoadError,
@@ -111,7 +110,7 @@ type OnSet = (key: string, value: Value) => Promise<SaveAnswer | undefined>;
  * hears a picker open and close, so the page reads a fresh list as one opens, as home does.
  */
 export interface ModelSource {
-  loaded: Loaded<ModelList | undefined>;
+  loaded: LoadedModels;
   onOpenChange: (open: boolean) => void;
 }
 

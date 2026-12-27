@@ -3,6 +3,7 @@ import { listModels, type ModelInfo, modelCapabilities } from '../llm/client';
 import { isOllamaCloud, listProviders, remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { type LocalModel, listLocalModels } from '../models/local';
+import { runningStartedServers } from '../models/providerstart';
 import { isLocalHost } from '../util/http';
 import { costOf, labOf, localChoice, type ModelChoice } from './models';
 
@@ -48,11 +49,12 @@ export async function listModelChoices(config: Config, o: ModelListOptions = {})
   const far = await catalogueChoices(near.providers, o.fetchImpl, o.catalogueMaxAgeMs);
   // A configured model that a catalogue lists comes from the catalogue, with its price and details.
   const listed = new Set(far.models.map((m) => m.id));
+  const started = runningStartedServers();
   return {
     models: [
       ...near.local.map(folderChoice),
       ...near.ollama,
-      ...near.configured.filter((id) => !listed.has(id)).map(configuredChoice),
+      ...near.configured.filter((id) => !listed.has(id)).map((id) => configuredChoice(id, started)),
       ...far.models,
     ],
     local: near.local,
@@ -172,16 +174,20 @@ function ollamaChoice(m: ModelInfo, caps: string[], ollamaHere: boolean): ModelC
   return { id: m.name, label: m.name, lab: labOf(m.name), ...where, detail };
 }
 
-/** A `[providers.x] models` entry: free on a server on this machine, otherwise hosted at a price quail isn't told. */
-function configuredChoice(id: string): ModelChoice {
+/**
+ * A `[providers.x] models` entry: free on a server on this machine, otherwise hosted at a price quail isn't told. One
+ * of the providers `started`, whose server quail started and still runs, has its model in memory, as /unload can free.
+ */
+function configuredChoice(id: string, started: string[]): ModelChoice {
   const onThisMachine = isLocalHost(remoteModel(id)?.baseUrl ?? '') && !isOllamaCloud(id);
-  return {
+  const choice: ModelChoice = {
     id,
     label: id,
     lab: labOf(id),
     location: onThisMachine ? 'local' : 'remote',
     cost: onThisMachine ? 'free' : 'unknown',
   };
+  return withDetail(choice, started.some((name) => id.startsWith(`${name}/`)) ? 'loaded' : '');
 }
 
 async function openRouterChoices(fetchImpl?: typeof fetch, maxAgeMs?: number): Promise<ModelChoice[]> {

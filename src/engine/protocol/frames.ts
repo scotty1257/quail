@@ -80,6 +80,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('doctor.run'),
   requestFor('stats.get'),
   requestFor('models.list'),
+  requestFor('models.unload'),
   requestFor('files.complete'),
   requestFor('projects.list'),
   requestFor('projects.clone'),

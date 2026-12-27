@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -286,4 +287,28 @@ describe('offeredModels', () => {
     const { models } = await listModelChoices(cloudConfig(), { current: 'nous/Hermes-5' });
     expect(models.map((m) => m.id)).toEqual(['nous/Hermes-4-405B', 'nous/Hermes-4-70B', 'nous/Hermes-5']);
   });
+
+  // quail knows a server it started by the path `ps` gives, and the `ps` of Linux gives just the name.
+  it.runIf(process.platform === 'darwin')(
+    'says that the model of a server quail started is loaded while the server runs, and of no other server',
+    async () => {
+      const server = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+      try {
+        const config = macConfig();
+        const own = (models: string[]) => ({ kind: 'llama-server' as const, baseUrl: 'http://127.0.0.1:9/v1', models });
+        config.providers = { ...config.providers, quokka: own(['big']), numbat: own(['big']) };
+        setProviders(config.providers);
+        const details = async () => {
+          const { models } = await listModelChoices(config);
+          return ['quokka/big', 'numbat/big'].map((id) => models.find((m) => m.id === id)?.detail);
+        };
+        expect(await details()).toEqual([undefined, undefined]);
+        const started = { quokka: { pid: server.pid, bin: '/bin/sleep' } };
+        writeFileSync(join(process.env.QUAIL_DATA_DIR ?? '', 'provider-servers.json'), JSON.stringify(started));
+        expect(await details()).toEqual(['loaded', undefined]);
+      } finally {
+        server.kill();
+      }
+    },
+  );
 });

@@ -27,6 +27,7 @@ import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdSchedule } from './schedule';
 import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmdTodos } from './session';
 import { cmdTune } from './tune';
+import { cmdUnload } from './unload';
 import { cmdView3d } from './view3d';
 
 export type { CommandContext, CommandHandler, CommandHost, ModelChoices, PickItem, Tone, ViewerShown } from './host';
@@ -43,6 +44,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/heavy': cmdHeavy,
   '/think': cmdThink,
   '/tune': cmdTune,
+  '/unload': cmdUnload,
   '/output': cmdOutput,
   '/auto': cmdAuto,
   '/plan': cmdPlan,

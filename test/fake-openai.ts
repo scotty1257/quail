@@ -51,6 +51,15 @@ export class FakeOpenAI {
   loads: string[] = [];
   /** Router: how long a load takes, asked for by POST /models/load or by a request for a model that isn't loaded. */
   loadDelayMs = 20;
+  /** Router: the models POST /models/unload was asked for, in order. */
+  unloads: string[] = [];
+  /**
+   * Router: how long a model takes to go after /models/unload answered. Until then it is listed as loaded, as
+   * llama-server 1.2.0 lists it, and a request to it is refused as one that was being answered is (503).
+   */
+  unloadDelayMs = 0;
+  /** Router: the models on their way out. */
+  private leaving = new Set<string>();
   /**
    * Router: when set, a load ends by count and not by the clock: after this many model lists have shown the model
    * as loading (0: before any list can). A test of what a poll sees must not depend on how fast the polls come.
@@ -151,7 +160,11 @@ export class FakeOpenAI {
             data: [{ id: this.singleModel, object: 'model', owned_by: 'llamacpp', meta: { n_ctx_train: 262144 } }],
           });
         if (url.searchParams.get('reload') === '1') await this.holdReload;
-        if (/^\/(v1\/chat\/completions|slots\/\d+)$/.test(url.pathname)) await this.loadFor(body.model);
+        if (/^\/(v1\/chat\/completions|slots\/\d+)$/.test(url.pathname)) {
+          if (this.leaving.has(String(body.model)))
+            return json(503, { error: { code: 503, message: 'server is shutting down', type: 'unavailable_error' } });
+          await this.loadFor(body.model);
+        }
         if (this.routerModels) {
           const routed = this.routerAnswer(url, body, json);
           if (routed !== undefined) return routed;
@@ -371,7 +384,8 @@ export class FakeOpenAI {
       return json(200, { success: true });
     }
     if (url.pathname === '/models/unload') {
-      for (const m of models) if (m.id === body.model) m.status = 'unloaded';
+      this.unloads.push(String(body.model));
+      this.unloadSoon(String(body.model));
       return json(200, { success: true });
     }
     const slot = /^\/slots\/(\d+)$/.exec(url.pathname);
@@ -408,6 +422,21 @@ export class FakeOpenAI {
     await new Promise((ok) => setTimeout(ok, this.loadDelayMs));
     m.status = 'loaded';
     this.lastPrompt = '';
+  }
+
+  /** Router: `id` goes out of memory, `unloadDelayMs` from now. */
+  private unloadSoon(id: string) {
+    const m = this.routerModels?.find((x) => x.id === id);
+    if (!m) return;
+    if (!this.unloadDelayMs) {
+      m.status = 'unloaded';
+      return;
+    }
+    this.leaving.add(id);
+    setTimeout(() => {
+      m.status = 'unloaded';
+      this.leaving.delete(id);
+    }, this.unloadDelayMs);
   }
 
   /** The router reading its preset file again (`presetFile`). */
@@ -455,6 +484,11 @@ export class FakeOpenAI {
     return error(400, 'Invalid action');
   }
 
+  /** Its server ended and was started again: nothing of a conversation is in its cache. */
+  forgetCache() {
+    this.lastPrompt = '';
+  }
+
   reset() {
     this.script = [];
     this.responder = undefined;
@@ -475,6 +509,9 @@ export class FakeOpenAI {
     this.presetFile = undefined;
     this.reloads = 0;
     this.holdReload = undefined;
+    this.unloads = [];
+    this.unloadDelayMs = 0;
+    this.leaving.clear();
   }
 
   close() {

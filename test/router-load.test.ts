@@ -12,6 +12,7 @@ import { LlamaServerBackend, STATUS_LIMIT_MS } from '../src/llm/llamaserver';
 import { resetModelUse } from '../src/llm/modeluse';
 import { OpenAIBackend } from '../src/llm/openai';
 import { DEFAULT_PROVIDERS, localProvider, type RemoteModel, setProviders } from '../src/llm/providers';
+import { unloadModels } from '../src/models/unload';
 import { createSession } from '../src/modes';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { FakeOpenAI } from './fake-openai';
@@ -334,6 +335,19 @@ describe('a conversation whose model was unloaded in between', () => {
       expect(records.map((r) => r.reloadCause)).toEqual(['unknown', 'unknown']);
     });
 
+    it("is quail's own when the owner had it unloaded, and only for the load after that", async () => {
+      const s = session('chat');
+      llama.routerModels = [{ id: 'chat-model', status: 'loaded' }];
+      await run(s, 'first');
+      await unloadModels({ ...s.config, host: '127.0.0.1:9' }, { pollMs: 5 });
+      expect(llama.unloads).toEqual(['chat-model']);
+      await run(s, 'second');
+      llama.routerModels = [{ id: 'chat-model', status: 'unloaded' }];
+      await run(s, 'third');
+      expect(records.map((r) => r.reloadCause)).toEqual([undefined, 'own', 'unknown']);
+      expect(s.perf).toMatchObject({ fullReprocesses: 0 });
+    });
+
     it("isn't quail's own for a model that quail used on another server", async () => {
       const s = session('chat');
       await run(s, 'first');
@@ -342,5 +356,22 @@ describe('a conversation whose model was unloaded in between', () => {
       await run(s, 'second');
       expect(records.at(-1)).toMatchObject({ reloaded: true, reloadCause: 'unknown' });
     });
+  });
+
+  it('counts the wait for a server that quail starts for a provider, which is no server that lost the cache', async () => {
+    const s = session('chat', 'mine/chat-model');
+    mine.script = [{ content: 'one' }, { content: 'two' }];
+    await run(s, `first ${'context '.repeat(1000)}`);
+    Object.assign(s.config.providers.mine, { start: [process.execPath] });
+    mine.loading = true; // stopped, and on its way up again
+    mine.forgetCache();
+    setTimeout(() => (mine.loading = false), LOAD_MS);
+    const events = await run(s, 'second');
+    expect(events.filter((e) => e.type === 'notice').map((e) => e.text)).toEqual([
+      expect.stringMatching(/^Starting the server for mine/),
+    ]);
+    expect(records[1]).toMatchObject({ reloaded: true, reloadCause: 'own' });
+    expect(records[1].loadMs).toBeGreaterThan(LOAD_MS * 0.8);
+    expect(records[1].fullReprocess).toBeUndefined();
   });
 });

@@ -11,8 +11,8 @@ const ALIASES = {
 };
 
 describe('command descriptors', () => {
-  it('has the 44 built-in commands', () => {
-    expect(COMMAND_DESCRIPTORS).toHaveLength(44);
+  it('has the 45 built-in commands', () => {
+    expect(COMMAND_DESCRIPTORS).toHaveLength(45);
   });
 
   it('gives each command a unique id of slash: plus its name', () => {

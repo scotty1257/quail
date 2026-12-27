@@ -9715,11 +9715,13 @@ button.row-title:disabled {
   background-color: var(--color-overlay-pressed);
 }
 
-/* A row's name with its tags after it (In use, Loaded). The name gives way to them when the row is too narrow. */
+/* A row's name with its tags after it (In use, Loaded). In a row too narrow for both, beside Unload on a phone's width,
+   the tags go under the name rather than squeeze it to a word a line. */
 .model-row-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-2);
+  gap: var(--spacing-1) var(--spacing-2);
   min-width: 0;
 }
 
@@ -9727,6 +9729,11 @@ button.row-title:disabled {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Unload on a loaded model's row keeps its label whole; the name and the facts beside it give way. */
+.model-unload {
+  flex: none;
 }
 
 /* The whole id and the facts under a row's name wrap rather than cut, as the id is what tells two quantisations of

@@ -5,6 +5,7 @@ import { isHosted } from '../llm/providers';
 import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { alive } from '../util/alive';
+import { noteLoadedAgain, pastUnload } from './unloading';
 
 /**
  * Which models on this Mac each running quail uses. The Mac holds one large model at a time, and a turn takes the
@@ -20,10 +21,17 @@ import { alive } from '../util/alive';
  */
 export const IN_USE_MINUTES = 15;
 
+/** A conversation, which holds a model for the whole of its turn. */
+export interface Holder {
+  title?: string | null;
+}
+
 /** One use of a model by this process: a turn's, or that of a request or a load, which has no `owner`. */
 interface Use {
-  owner?: object;
+  owner?: Holder;
   model: string;
+  /** It gets the model into memory, and asks it nothing. */
+  isLoad?: boolean;
   running: boolean;
   /** When it last ended. */
   ended: number;
@@ -46,7 +54,7 @@ let written: { path: string; text: string } | undefined;
 const isRecent = (ended: number) => Math.abs(Date.now() - ended) < IN_USE_MINUTES * 60_000;
 
 /** `owner`, a conversation of this process, has a turn on `model` now, and on no other. */
-export function holdModel(owner: object, model: string): void {
+export function holdModel(owner: Holder, model: string): void {
   const own = uses.find((use) => use.owner === owner && use.model === model);
   if (own?.running) return;
   endTurns(owner);
@@ -56,26 +64,29 @@ export function holdModel(owner: object, model: string): void {
 }
 
 /** `owner`'s turn has ended. */
-export function restModel(owner: object): void {
+export function restModel(owner: Holder): void {
   endTurns(owner);
   writeNote();
 }
 
-function endTurns(owner: object): void {
+function endTurns(owner: Holder): void {
   for (const use of uses)
     if (use.owner === owner && use.running) Object.assign(use, { running: false, ended: Date.now() });
 }
 
 /** `owner` is closed, so nobody comes back to its model. */
-export function letGoOfModel(owner: object): void {
+export function letGoOfModel(owner: Holder): void {
   uses = uses.filter((use) => use.owner !== owner);
   writeNote();
 }
 
+/** What a use is for, where that isn't a request: `loading` gets the model into memory. */
+export type UseFor = 'loading';
+
 /** Something outside a turn begins to use `model`, or a request in one. Returns what ends that. */
-export function beginUse(model: string): () => void {
+export function beginUse(model: string, what?: UseFor): () => void {
   if (isHosted(model)) return () => {};
-  const use: Use = { model, running: true, ended: 0 };
+  const use: Use = { model, isLoad: what === 'loading', running: true, ended: 0 };
   uses.push(use);
   writeNote();
   return () => {
@@ -88,14 +99,43 @@ export function beginUse(model: string): () => void {
   };
 }
 
+/**
+ * beginUse, once the owner's unload of the model is over when one is under way (src/models/unloading.ts): asked before
+ * that, the model would go in the middle of its answer. It is noted first, so an unload that begins now sees it.
+ */
+export async function startUse(model: string, signal?: AbortSignal, what?: UseFor): Promise<() => void> {
+  const end = beginUse(model, what);
+  if (isHosted(model)) return end;
+  await pastUnload(signal);
+  noteLoadedAgain();
+  return end;
+}
+
 /** Runs `work`, which uses `model`: a load, say. */
-export async function whileUsing<T>(model: string, work: () => Promise<T>): Promise<T> {
-  const end = beginUse(model);
+export async function whileUsing<T>(model: string, work: () => Promise<T>, what?: UseFor): Promise<T> {
+  const end = await startUse(model, undefined, what);
   try {
     return await work();
   } finally {
     end();
   }
+}
+
+/** What uses a model in this process now: a conversation's turn, or else a load or another request outside of one. */
+export interface UseNow {
+  model: string;
+  by: { conversation: Holder } | 'load' | 'request';
+}
+
+/** What this process uses now, the conversations first: a turn's own request is noted beside it. */
+export function usesNow(): UseNow[] {
+  const now = uses.filter((use) => use.running);
+  const turns = now.flatMap((use) => (use.owner ? [{ model: use.model, by: { conversation: use.owner } }] : []));
+  const others = now.filter((use) => !use.owner);
+  return [
+    ...turns,
+    ...others.map((use) => ({ model: use.model, by: use.isLoad ? ('load' as const) : ('request' as const) })),
+  ];
 }
 
 /** Writes what this process uses, when that has changed. Never throws: a turn doesn't depend on this. */
@@ -144,6 +184,14 @@ export interface HeldModel {
   model: string;
   used: 'now' | 'lately' | 'unknown';
 }
+
+/** What another quail does with a model, as the start of a sentence: that it is in use is said only when it is. */
+export const usedElsewhere = ({ model, used }: HeldModel): string =>
+  ({
+    now: `Another quail is using ${model}`,
+    lately: `Another quail used ${model} less than ${IN_USE_MINUTES} minutes ago`,
+    unknown: `Another quail may be using ${model}`,
+  })[used];
 
 /** The models in use in the other running quails, those that are used now first. */
 export function modelsHeldElsewhere(): HeldModel[] {

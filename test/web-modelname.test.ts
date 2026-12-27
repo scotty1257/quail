@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { catalogueName, modelName, nameFromId } from '../web/src/modelname';
+import { nameFromId } from '../src/util/modelname';
+import { catalogueName, modelName } from '../web/src/modelname';
 
 describe("a model's readable name", () => {
   // The owner's cases, and the models in this Mac's llama-server folder.

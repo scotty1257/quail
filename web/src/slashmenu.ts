@@ -38,12 +38,13 @@ const NEEDS_A_CONVERSATION = new Set([
 /** The commands the web engine never runs: it answers them by pointing at the Conversations page. */
 const NOT_ON_THE_WEB = new Set(['/resume', '/sessions']);
 
-/** The built-ins as the engine lists them, for what must show before it answers, or when it doesn't. */
-export const BUILT_IN_COMMANDS: readonly CommandEntry[] = COMMAND_DESCRIPTORS.map(({ name, aliases, help }) => ({
-  name,
-  aliases: [...aliases],
-  help,
-}));
+/**
+ * The built-ins as the engine lists them, for what must show before it answers, or when it doesn't. Without those that
+ * only the app is offered: whether this page is the app's is the engine's to say.
+ */
+export const BUILT_IN_COMMANDS: readonly CommandEntry[] = COMMAND_DESCRIPTORS.filter((d) => !d.atThisMachine).map(
+  ({ name, aliases, help }) => ({ name, aliases: [...aliases], help }),
+);
 
 /**
  * What to ask for before running a command that does nothing without words after its name; undefined for one that runs
@@ -128,6 +129,8 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
   },
   '/think': { group: 'Model', here: 'Turn the model’s thinking on or off.' },
   '/tune': { group: 'Model', here: 'See and set how this model answers: temperature, top-p and more.' },
+  // Only the app's engine lists it.
+  '/unload': { group: 'Model', here: 'Take the model out of memory until your next message.' },
   '/web': { group: 'Model', here: 'Change when Quail searches the web in ask and chat: off, auto or always.' },
   '/say': { group: 'Model', here: 'Turn reading answers aloud on this device on or off.' },
   '/retry': { group: 'This conversation', here: 'Run your last message again, undoing its answer first.' },

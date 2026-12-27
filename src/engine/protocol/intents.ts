@@ -284,6 +284,8 @@ function dataMethodSchemas() {
     'doctor.run': z.strictObject({}),
     'stats.get': z.strictObject({ days: z.number().int().min(1).max(365).optional() }),
     'models.list': z.strictObject({}),
+    /** 1.30: takes the model out of memory. For the desktop app on this machine alone. */
+    'models.unload': z.strictObject({}),
     'files.complete': z.strictObject({ sessionId, prefix: z.string().max(500) }),
     'projects.list': z.strictObject({}),
     'projects.clone': z.strictObject({

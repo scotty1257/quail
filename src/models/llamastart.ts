@@ -76,6 +76,23 @@ export async function readModelList(
   }
 }
 
+/** The models a router has in memory, or is loading into it. */
+export const inMemory = (router: ModelListEntry[]): ModelListEntry[] =>
+  router.filter((m) => m.status?.value === 'loaded' || m.status?.value === 'loading');
+
+/**
+ * Asks the router on `port` to unload a model. It says yes before the model is gone, and lists it as loaded until then
+ * (llama-server 1.2.0). Never throws: whether it went is in the list (readModelList).
+ */
+export async function askToUnload(port: number, id: string): Promise<void> {
+  await fetch(`http://127.0.0.1:${port}/models/unload`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: id }),
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => {});
+}
+
 /**
  * Why a `-m` llama-server on the port can't stand in for quail's: it answers every `local/<name>` with its one model,
  * whatever the name says, so a switch to another model would silently not happen.

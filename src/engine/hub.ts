@@ -373,7 +373,12 @@ export class SessionHub {
             : undefined;
         if (sessionId !== undefined && cwd === undefined)
           return reply(client, frame.requestId, 'notFound', 'No open conversation has that session id.');
-        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: commandList(cwd) });
+        return send(client, {
+          kind: 'reply',
+          requestId: frame.requestId,
+          ok: true,
+          result: commandList(cwd, client.operator === true),
+        });
       }
       case 'request.outcome':
         return this.tellOutcome(client, frame);

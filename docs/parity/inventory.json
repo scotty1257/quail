@@ -2625,6 +2625,19 @@
     }
   },
   {
+    "id": "slash:/unload",
+    "kind": "slash",
+    "label": "take the model out of memory until your next message",
+    "classification": "native",
+    "destination": "Unload beside the loaded model in the model list, or /unload",
+    "scenario": "",
+    "test": "test/web-unload.test.ts",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
+  },
+  {
     "id": "slash:/view3d",
     "kind": "slash",
     "label": "open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open",

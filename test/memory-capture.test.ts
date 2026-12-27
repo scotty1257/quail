@@ -19,6 +19,7 @@ const memory = await import('../src/memory');
 const capture = await import('../src/memory/capture');
 const { exitSteps } = await import('../src/interaction/lifecycle');
 const { localProvider } = await import('../src/llm/providers');
+const unloading = await import('../src/models/unloading');
 
 type Capture = 'auto' | 'ask' | 'off';
 const config = (mode: Capture = 'auto', embed = '') => {
@@ -199,6 +200,45 @@ describe('scheduleCapture', () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('scheduleCapture once the owner unloaded the model', () => {
+  let loadedAgain = () => {};
+  beforeEach(() => {
+    vi.useFakeTimers();
+    replies({ facts: ['Lives in Leeds.'] });
+    loadedAgain = unloading.noteLoadedAgain;
+    unloading.beginUnload()(true);
+  });
+  afterEach(() => loadedAgain());
+
+  it('leaves the model out, and captures once something has loaded one again', async () => {
+    const saved = vi.fn();
+    capture.scheduleCapture(config(), chat('left-out', 'I live in Leeds.'), saved);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.complete).not.toHaveBeenCalled();
+    loadedAgain();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(saved).toHaveBeenCalledOnce();
+  });
+
+  it('doesn’t load it as quail stops either: what was said is read when the conversation goes on', async () => {
+    const s = chat('stopped-out', 'I live in Leeds.');
+    capture.scheduleCapture(config(), s, vi.fn());
+    await capture.flushAllCaptures('as long as it takes');
+    expect(client.complete).not.toHaveBeenCalled();
+    expect(journal.capturedUpto(s.id)).toBe(0);
+    capture.cancelCapture(s.id);
+  });
+
+  it('goes on when a hosted model reads for it, which takes no memory here', async () => {
+    const c = config();
+    c.models.fast = 'openrouter/some/model';
+    const saved = vi.fn();
+    capture.scheduleCapture(c, chat('hosted-reads', 'I live in Leeds.'), saved);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(saved).toHaveBeenCalledOnce();
   });
 });
 

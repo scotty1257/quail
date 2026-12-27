@@ -76,6 +76,7 @@ describe('module layering', () => {
       'schedule.ts',
       'session.ts',
       'tune.ts',
+      'unload.ts',
       'view3d.ts',
     ]);
     for (const f of files) {

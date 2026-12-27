@@ -9,7 +9,16 @@ import { alive } from '../util/alive';
 import { shownAddress } from '../util/http';
 import { untilStopped } from '../util/within';
 import { beforeModelUse, whileUsing } from './inuse';
-import { expandHome, llamaHealth, llamaHealthIn, managedLocal, readModelList } from './llamastart';
+import {
+  askToUnload,
+  expandHome,
+  inMemory,
+  llamaHealth,
+  llamaHealthIn,
+  managedLocal,
+  readModelList,
+} from './llamastart';
+import { pastUnload } from './unloading';
 
 /**
  * Servers quail starts for a provider of the user's own (`[providers.<name>] start`), such as a patched llama.cpp
@@ -162,19 +171,30 @@ export function stopStartedServers(keep?: string, o: ProviderStartOptions = {}):
   return stopped;
 }
 
+/**
+ * Stops the servers quail started, as stopStartedServers does, and waits until they have ended, for `timeoutMs` at
+ * most. Names those that did, and those that still run.
+ */
+export async function endStartedServers(o: ProviderStartOptions = {}): Promise<{ ended: string[]; left: string[] }> {
+  const started = readStarted();
+  const runs = (name: string) => (o.command ?? processCommand)(started[name].pid) === started[name].bin;
+  const stopped = stopStartedServers(undefined, o);
+  const until = Date.now() + (o.timeoutMs ?? 15_000);
+  let left = stopped.filter(runs);
+  while (left.length && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, o.pollMs ?? 200));
+    left = left.filter(runs);
+  }
+  return { ended: stopped.filter((name) => !left.includes(name)), left };
+}
+
 /** Unload whatever quail's `[local]` router has in memory, when it is running. Never throws. */
 async function unloadLocalModels(config: Config): Promise<void> {
   const local = managedLocal(config, 'local/x');
   if (!local) return;
   const list = await readModelList(local.port, 1000);
   if (!list || !('router' in list)) return;
-  for (const m of list.router.filter((e) => e.status?.value === 'loaded' || e.status?.value === 'loading'))
-    await fetch(`http://127.0.0.1:${local.port}/models/unload`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: m.id }),
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => {});
+  for (const m of inMemory(list.router)) await askToUnload(local.port, m.id);
 }
 
 /** Where a started provider server writes its output, appended run after run. */
@@ -283,14 +303,17 @@ function stoppedMessage(name: string, exit: string, from: number): string {
 /**
  * Get the server for `model` ready before a turn: a provider with `start` is started when it isn't running, and a
  * `local/…` model on quail's router stops the provider servers quail started, so the two don't share the GPU. Yields
- * a line for each thing it does (a start is announced before the wait, which can take a minute). Throws a
- * ProviderStartError when a start fails. For a turn that Stop has already ended it does nothing.
+ * a line for each thing it does (a start is announced before the wait, which can take a minute), and returns how long
+ * a start took in ms, when it made one. Throws a ProviderStartError when a start fails. For a turn that Stop has already
+ * ended it does nothing.
  */
 export async function* prepareModelServer(
   config: Config,
   model: string,
   o: ProviderStartOptions = {},
-): AsyncGenerator<string> {
+): AsyncGenerator<string, number | undefined> {
+  // The owner may be unloading: a server that is on its way out still answers.
+  await pastUnload(o.signal);
   if (o.signal?.aborted) return;
   if (managedLocal(config, model)) {
     await beforeModelUse(model, o.signal);
@@ -301,7 +324,9 @@ export async function* prepareModelServer(
   const p = startableProvider(config, model);
   if (!p || (await untilStopped(o.signal, llamaHealth(p.port))) === 'ok' || o.signal?.aborted) return;
   yield `Starting the server for ${p.name} (log: ${providerLogPath(p.name)})…`;
-  await whileUsing(model, () => ensureProviderServer(config, p, o));
+  const asked = Date.now();
+  await whileUsing(model, () => ensureProviderServer(config, p, o), 'loading');
+  return Date.now() - asked;
 }
 
 /**

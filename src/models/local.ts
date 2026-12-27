@@ -400,7 +400,7 @@ export interface LoadOptions {
  * while loading, when a single-model server holds the port, or after the timeout.
  */
 export const loadLocalModel = (local: LocalServer, id: string, o: LoadOptions = {}): Promise<void> =>
-  whileUsing(`local/${id}`, () => loadAndWait(local, id, o));
+  whileUsing(`local/${id}`, () => loadAndWait(local, id, o), 'loading');
 
 async function loadAndWait(local: LocalServer, id: string, o: LoadOptions): Promise<void> {
   const list = await routerList(local.port, 5000);

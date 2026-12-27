@@ -67,7 +67,7 @@ export interface TelemetryRecord extends RequestCost {
   reloaded: boolean;
   /**
    * Why a reloaded model reloaded: 'own' when quail used another model since its previous request to this one (a heavy
-   * handover, a fast-model or embedding call), 'other' when Ollama listed a model quail didn't use this turn, 'unknown'
+   * handover, a fast-model or embedding call), started its server, or unloaded it on the owner's word, 'other' when Ollama listed a model quail didn't use this turn, 'unknown'
    * otherwise (including a quick or turn-first reload, which quail doesn't ask Ollama about, and a failed check).
    */
   reloadCause?: 'own' | 'other' | 'unknown';

@@ -430,9 +430,10 @@ export class SessionHost {
     if (frame.method === 'session.open') return this.open(frame.params);
     if (frame.method === 'command.list') {
       const { sessionId } = frame.params;
-      if (sessionId === undefined) return ok<'command.list'>(commandList(undefined));
+      // The one client of this host is the app that started it, on this machine.
+      if (sessionId === undefined) return ok<'command.list'>(commandList(undefined, true));
       const live = this.liveFor(sessionId);
-      return live ? ok<'command.list'>(commandList(live.session.cwd)) : notFound();
+      return live ? ok<'command.list'>(commandList(live.session.cwd, true)) : notFound();
     }
     if (
       frame.method === 'session.live' ||
@@ -1457,9 +1458,9 @@ export class SessionHost {
       closing: () => live.closing,
       offeredModels: (wanted) => this.offeredModels(this.config, wanted),
       commands: () => [
-        ...COMMAND_DESCRIPTORS.filter((d) => !OPENED_BY_CLIENT.has(d.name)).map(
-          (d) => [d.name, d.name === '/say' ? SAY_HELP : d.help] as [string, string],
-        ),
+        ...commandsFor(sender.mentionRoots === undefined)
+          .filter((d) => !OPENED_BY_CLIENT.has(d.name))
+          .map((d) => [d.name, d.name === '/say' ? SAY_HELP : d.help] as [string, string]),
         ...ownHelp(live.session.cwd),
       ],
       shortcuts: PAGE_SHORTCUTS,
@@ -2739,14 +2740,17 @@ function failure(code: ErrorCode, message: string): Served {
   return { ok: false, error: { code, message } };
 }
 
+/** The built-in commands a client is offered: those about this computer only at it. */
+const commandsFor = (atThisMachine: boolean) => COMMAND_DESCRIPTORS.filter((d) => atThisMachine || !d.atThisMachine);
+
 /**
  * command.list's reply: the built-ins as the shared descriptors give them, and the owner's own commands for a
  * conversation in `cwd` (undefined: no conversation, so no project's). The hub resolves `cwd` from a conversation the
- * client follows; this host from its one live conversation.
+ * client follows; this host from its one live conversation. `atThisMachine`: the client is at this computer.
  */
-export function commandList(cwd: string | undefined): MethodResult<'command.list'> {
+export function commandList(cwd: string | undefined, atThisMachine: boolean): MethodResult<'command.list'> {
   return {
-    commands: COMMAND_DESCRIPTORS.map((d) => ({
+    commands: commandsFor(atThisMachine).map((d) => ({
       name: d.name,
       aliases: [...d.aliases],
       help: d.help,

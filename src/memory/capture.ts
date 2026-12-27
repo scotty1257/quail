@@ -1,5 +1,8 @@
 import type { Message } from 'ollama';
 import type { Config } from '../config';
+import { isHosted } from '../llm/providers';
+import { fastModel } from '../models/providerstart';
+import { isUnloaded } from '../models/unloading';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
 import { within } from '../util/within';
 import { summariseEpisode } from './episodes';
@@ -216,6 +219,9 @@ const running = new Set<Promise<void>>();
  * Capture from a session CAPTURE_DELAY_MS after a turn ends. A new turn cancels it (cancelCapture), so capture never
  * runs while a turn does; scheduling again restarts the wait. `onSaved` hears what was saved (only when something
  * was) so the front end can show captureNotice. Failures are dropped: capture is a background nicety.
+ *
+ * After the owner unloaded the model it waits until something has loaded one again: they want the memory for something
+ * else. When quail stops before that, the messages are read when their conversation goes on, as the cursor hasn't moved.
  */
 export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Captured[]) => void): void {
   const key = sessionOf(s);
@@ -229,15 +235,23 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Ca
       await afterCapture(c, source.model);
     } catch {}
   };
-  const run = () => {
+  const wouldLoad = () => isUnloaded() && !isHosted(fastModel(c, source.model));
+  const run = async () => {
+    if (wouldLoad()) {
+      waiting.timer = later();
+      return;
+    }
     pending.delete(waiting.key);
     const work = captured().finally(() => running.delete(work));
     running.add(work);
     return work;
   };
-  const timer = setTimeout(run, CAPTURE_DELAY_MS);
-  timer.unref?.();
-  const waiting: Pending = { key, timer, run, source };
+  const later = () => {
+    const timer = setTimeout(run, CAPTURE_DELAY_MS);
+    timer.unref?.();
+    return timer;
+  };
+  const waiting: Pending = { key, timer: later(), run, source };
   pending.set(key, waiting);
 }
 

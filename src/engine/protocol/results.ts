@@ -497,6 +497,8 @@ export type MethodResults = {
   'stats.get': { days: number; models: ModelStatsRow[] };
   /** `incomplete` when a hosted catalogue could not be read, so the list may be missing models. */
   'models.list': { models: ModelChoice[]; defaults: Record<string, string>; incomplete?: true };
+  /** `note` is the sentence to show: what was unloaded, and what the next message does. */
+  'models.unload': { note: string };
   'files.complete': { paths: string[] };
   'projects.list': { projects: ProjectRow[] };
   'projects.clone': { project: { name: string; path: string } };

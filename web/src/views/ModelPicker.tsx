@@ -18,6 +18,8 @@ import {
 } from 'react';
 import type { ModelLocation } from '../../../src/interaction/models';
 import type { Connection } from '../connection';
+import { desktopBridge } from '../desktop';
+import { useFocusAfter } from '../focus';
 import {
   COST_OPTIONS,
   type CostChoice,
@@ -26,6 +28,7 @@ import {
   forgetModels,
   INCOMPLETE_TEXT,
   labOptions,
+  leavesText,
   liveLine,
   type ModelList,
   modelsToShow,
@@ -44,13 +47,24 @@ import {
   startCursor,
   switchLine,
   toggleLocation,
+  withoutLoaded,
   writePickedModel,
 } from '../modelpicker';
+import { rowAction } from '../rowname';
 import { browserStorage } from '../theme';
 import { coarsePointer } from '../viewport';
 import { LabMark } from './LabMark';
 import { MenuPopover } from './MenuPopover';
-import { LoadError, type Loaded, Loading, type Request, useLoad } from './page';
+import { LoadError, type Loaded, Loading, type Request, ResultLine, useLoad, usePending } from './page';
+
+/** The model list as a page holds it, for a picker to show. */
+export type LoadedModels = Loaded<ModelList | undefined> & {
+  /**
+   * Takes the loaded model out of memory and reads the list again; resolves to what the engine says about it, and
+   * rejects with why it didn't. Only in the desktop app: the engine takes it from nobody else.
+   */
+  unload?: () => Promise<string>;
+};
 
 /** Asks the engine for the models a conversation can run on, with each mode's default. */
 export async function loadModels(request: Request): Promise<ModelList> {
@@ -67,7 +81,7 @@ export async function loadModels(request: Request): Promise<ModelList> {
 export function useModels(
   request: Request,
   o: { open: boolean; eager: boolean },
-): Loaded<ModelList | undefined> & { refresh: () => void } {
+): LoadedModels & { refresh: () => void } {
   const refreshing = useRef(false);
   const loaded = useLoad(async () => {
     const refresh = refreshing.current;
@@ -87,7 +101,14 @@ export function useModels(
     refreshing.current = true;
     reload();
   }, [reload]);
-  return { ...modelsToShow(rememberedModels(), loaded), reload, refresh };
+  const unload = useCallback(async () => {
+    try {
+      return (await request('models.unload', {})).note;
+    } finally {
+      refresh(); // also when it failed: some of it may have worked
+    }
+  }, [request, refresh]);
+  return { ...modelsToShow(rememberedModels(), loaded), reload, refresh, ...(desktopBridge() ? { unload } : {}) };
 }
 
 /** The line in place of the rows when the filters leave none, with the way back. */
@@ -114,6 +135,44 @@ function RowName({ row }: { row: PickerRow }): ReactNode {
   );
 }
 
+/**
+ * Unload on a loaded model's row, a button of its own beside the one that picks the model. The filter box's Right Arrow
+ * comes here; `onLeave` is any key that goes back. It leaves with the row's Loaded mark, and `next` takes the focus.
+ */
+function UnloadButton({
+  name,
+  isRunning,
+  onPress,
+  onFocus,
+  onLeave,
+  next,
+}: {
+  name: string;
+  isRunning: boolean;
+  onPress: () => void;
+  onFocus: () => void;
+  onLeave: (e: KeyboardEvent) => void;
+  next: () => HTMLElement | null;
+}): ReactNode {
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusAfter(button, next);
+  const label = isRunning ? 'Unloading…' : 'Unload';
+  return (
+    <Button
+      ref={button}
+      className="model-unload"
+      variant="secondary"
+      size="sm"
+      label={label}
+      aria-label={rowAction(label, name)}
+      isDisabled={isRunning}
+      onClick={onPress}
+      onFocus={onFocus}
+      onKeyDown={onLeave}
+    />
+  );
+}
+
 const LOCATIONS: { value: ModelLocation; label: string }[] = [
   { value: 'local', label: 'Local' },
   { value: 'remote', label: 'Remote' },
@@ -122,7 +181,8 @@ const LOCATIONS: { value: ModelLocation; label: string }[] = [
 /**
  * The picker's contents: the filter box, the chips (Local and Remote when the list has both, Lab and cost), then a
  * row per model: its readable name, with its whole id and its facts under it. Typing filters, the arrows move the
- * highlight, Enter picks it. While the list loads it says so, and a list that could not be read offers a retry.
+ * highlight, Enter picks it. In the app a loaded model's row has Unload, which Right Arrow reaches. While the list
+ * loads it says so, and a list that could not be read offers a retry.
  */
 export function ModelPickerPanel({
   loaded,
@@ -130,29 +190,38 @@ export function ModelPickerPanel({
   onPick,
   onEscape,
 }: {
-  loaded: Loaded<ModelList | undefined>;
+  loaded: LoadedModels;
   /** The model to mark: the conversation's, or the one chosen on home. */
   current?: string;
   onPick: (id: string) => void;
   /** Escape in the filter box: the menu closes. */
   onEscape?: () => void;
 }): ReactNode {
-  if (loaded.data) return <ModelRows list={loaded.data} current={current} onPick={onPick} onEscape={onEscape} />;
+  if (loaded.data) {
+    const { data, unload } = loaded;
+    return <ModelRows list={data} current={current} onPick={onPick} onEscape={onEscape} onUnload={unload} />;
+  }
   if (loaded.error) return <LoadError what="models" error={loaded.error} onRetry={loaded.reload} />;
   return <Loading text="Loading models…" />;
 }
 
 function ModelRows({
-  list,
+  list: read,
   current,
   onPick,
   onEscape,
+  onUnload,
 }: {
   list: ModelList;
   current?: string;
   onPick: (id: string) => void;
   onEscape?: () => void;
+  onUnload?: LoadedModels['unload'];
 }): ReactNode {
+  const [isUnloading, run] = usePending();
+  const [unloaded, setUnloaded] = useState<{ text: string; nth: number; list?: ModelList }>();
+  // The list on screen is from before the unload until the next one is read.
+  const list = useMemo(() => (unloaded?.list === read ? withoutLoaded(read) : read), [unloaded, read]);
   const [filter, setFilter] = useState(EMPTY_FILTER);
   // Until a key or a filter moves it, the highlight is on the current model.
   const [moved, setMoved] = useState<number>();
@@ -170,6 +239,7 @@ function ModelRows({
     setLimit(PAGE);
   };
 
+  const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   // The marker after the last drawn row: once it scrolls within a few rows of view, the next page is drawn, so the
@@ -192,20 +262,42 @@ function ModelRows({
     listRef.current?.querySelector('.model-cursor')?.scrollIntoView?.({ block: 'nearest' });
   }, [cursor, filter]);
 
+  const latest = useRef(read);
+  latest.current = read;
+  const unload = (press: NonNullable<typeof onUnload>) =>
+    run(async () => {
+      const say = (text: string, list?: ModelList) => setUnloaded((was) => ({ text, nth: (was?.nth ?? 0) + 1, list }));
+      try {
+        say(await press(), latest.current);
+        // The rows change places without the mark, so the highlight goes back to where the list opens.
+        setMoved(undefined);
+      } catch (e) {
+        say((e as Error).message);
+      }
+    });
+
+  // Escape closes the menu and gives the focus back to its button. The press is claimed here, so Astryx's layer
+  // stack (which honours a claimed press) does not close it a second time, and no Escape handler further out (the
+  // dock's, which leaves an edit) acts on it too. An input method's Escape cancels its composition instead.
+  const escapes = (e: KeyboardEvent): boolean => {
+    if (e.key !== 'Escape' || !onEscape || isImeKeyEvent(e.nativeEvent)) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    onEscape();
+    return true;
+  };
   const onKeyDown = (e: KeyboardEvent) => {
-    // Escape closes the menu and gives the focus back to its button. The press is claimed here, so Astryx's layer
-    // stack (which honours a claimed press) does not close it a second time, and no Escape handler further out (the
-    // dock's, which leaves an edit) acts on it too. An input method's Escape cancels its composition instead.
-    if (e.key === 'Escape' && onEscape && !isImeKeyEvent(e.nativeEvent)) {
-      e.preventDefault();
-      e.stopPropagation();
-      onEscape();
-      return;
-    }
+    if (escapes(e)) return;
     // Enter picks the highlighted row, unless it is confirming an input method's composition.
     if (e.key === 'Enter' && !isImeKeyEvent(e.nativeEvent)) {
       e.preventDefault();
       if (rows[cursor]) onPick(rows[cursor].id);
+      return;
+    }
+    if (e.key === 'ArrowRight' && leavesText(e, e.target as HTMLInputElement) && !isImeKeyEvent(e.nativeEvent)) {
+      const button = listRef.current?.querySelector<HTMLElement>('.model-cursor .model-unload');
+      if (button) e.preventDefault();
+      button?.focus();
       return;
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -215,9 +307,17 @@ function ModelRows({
     if (atEnd) setLimit(moreRows(limit, total));
     setMoved(atEnd ? cursor + 1 : moveCursor(cursor, e.key, rows.length));
   };
+  const filterBox = () => panelRef.current?.querySelector('input') ?? null;
+  // On Unload, Left Arrow goes back to the filter box, and the other two arrows go on moving the highlight.
+  const leaveUnload = (e: KeyboardEvent) => {
+    if (escapes(e) || !['ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    filterBox()?.focus();
+    if (e.key === 'ArrowLeft') e.preventDefault();
+    else onKeyDown(e);
+  };
 
   return (
-    <div className="model-picker">
+    <div ref={panelRef} className="model-picker">
       <TextInput
         type="search"
         label="Filter models"
@@ -267,6 +367,7 @@ function ModelRows({
         </div>
       </div>
       {list.incomplete && <Text type="supporting">{INCOMPLETE_TEXT}</Text>}
+      {onUnload && <ResultLine text={unloaded?.text} nth={unloaded?.nth} />}
       <div ref={listRef} className="model-rows">
         {none && <Text type="supporting">{NO_MODELS_TEXT}</Text>}
         {!none && rows.length === 0 && <EmptyRows onClear={() => change(EMPTY_FILTER)} />}
@@ -281,6 +382,19 @@ function ModelRows({
                   {[row.id, row.hint].filter(Boolean).join(' · ')}
                 </Text>
               }
+              endContent={
+                onUnload &&
+                row.loaded && (
+                  <UnloadButton
+                    name={row.name}
+                    isRunning={isUnloading}
+                    onPress={() => void unload(onUnload)}
+                    onFocus={() => setMoved(i)}
+                    onLeave={leaveUnload}
+                    next={filterBox}
+                  />
+                )
+              }
               className={i === cursor ? 'model-cursor' : undefined}
               aria-current={i === cursor ? 'true' : undefined}
               // The pointer and the arrows move one highlight, so two rows never look chosen.
@@ -293,7 +407,14 @@ function ModelRows({
       </div>
       {/* The filter box keeps focus while the arrows move, so the highlight is read out from here. */}
       <p className="sr-only" aria-live="polite">
-        {none ? NO_MODELS_TEXT : liveLine(rows.length, hidden, rows[cursor] && spokenRow(rows[cursor], rows))}
+        {none
+          ? NO_MODELS_TEXT
+          : liveLine(
+              rows.length,
+              hidden,
+              rows[cursor] && spokenRow(rows[cursor], rows),
+              onUnload && rows[cursor]?.loaded,
+            )}
       </p>
     </div>
   );
@@ -310,7 +431,7 @@ interface ModelPickerProps {
   anchorRef: RefObject<HTMLElement | null>;
   /** False while the button must open nothing (a slash command's question is showing). */
   enabled?: boolean;
-  loaded: Loaded<ModelList | undefined>;
+  loaded: LoadedModels;
   current?: string;
   onPick: (id: string) => void;
 }

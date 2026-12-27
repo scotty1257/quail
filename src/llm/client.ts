@@ -1,5 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
-import { beforeModelUse, beginUse, whileUsing } from '../models/inuse';
+import { beforeModelUse, startUse, whileUsing } from '../models/inuse';
 import type { Paid } from '../util/cost';
 import { untilStopped, within } from '../util/within';
 import {
@@ -153,7 +153,7 @@ export function chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamE
 /** The request, once it may have the model, and noted for the other quails on this Mac while it is out. */
 async function* noted(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
   await beforeModelUse(o.model, o.signal);
-  const end = beginUse(o.model);
+  const end = await startUse(o.model, o.signal);
   try {
     yield* streamed(host, o);
   } finally {
@@ -450,7 +450,8 @@ export async function warmup(host: string, model: string, keep: string, numCtx?:
   try {
     await beforeModelUse(model);
     const options = numCtx !== undefined ? { options: { num_ctx: numCtx } } : {};
-    await whileUsing(model, () => ollamaClient(host).generate({ model, prompt: '', keep_alive: keep, ...options }));
+    const load = () => ollamaClient(host).generate({ model, prompt: '', keep_alive: keep, ...options });
+    await whileUsing(model, load, 'loading');
   } catch {}
 }
 

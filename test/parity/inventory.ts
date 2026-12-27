@@ -126,6 +126,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
     destination: "/tune opens a dialog with the model's values, a field for each, and Reload model",
     test: 'test/web-tune.test.ts',
   },
+  'slash:/unload': {
+    destination: 'Unload beside the loaded model in the model list, or /unload',
+    test: 'test/web-unload.test.ts',
+  },
   'slash:/diff': {
     destination: 'View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch',
     test: 'test/desktop-hub.test.ts',
@@ -207,6 +211,7 @@ const WEB: Record<string, WebMapping> = {
   ),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
   'slash:/schedule': notInBrowser(SCHEDULES),
+  'slash:/unload': notInBrowser(LOCAL_SERVER),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
     T.revise,

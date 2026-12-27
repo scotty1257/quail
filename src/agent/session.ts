@@ -68,6 +68,7 @@ import type { Viewer3d } from '../model3d/viewer';
 import { holdModel, letGoOfModel, restModel } from '../models/inuse';
 import { noteServerSeen } from '../models/seen';
 import { reloadCount, requestSampling, tunesWindow } from '../models/tune';
+import { unloadedAt } from '../models/unloading';
 import { canSandbox } from '../sandbox';
 import {
   fileGone,
@@ -164,7 +165,14 @@ import {
   refusedOutright,
   withPictureNews,
 } from './refusedpicture';
-import { foreignModels, otherProgramNotice, PS_TIMEOUT_MS, type ReloadCause, reloadVerdict } from './reloadcause';
+import {
+  foreignModels,
+  otherProgramNotice,
+  PS_TIMEOUT_MS,
+  type ReloadCause,
+  type ReloadFacts,
+  reloadVerdict,
+} from './reloadcause';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
   asSent,
@@ -2228,7 +2236,7 @@ export class Session {
     const heavy = hasWork !== undefined && (yield* this.mayHaveMessage(hasWork, opts.signal)) ? hasWork : undefined;
     await this.learnContextWindows(opts.signal);
     const runsOn = heavy ?? startModel;
-    yield* this.prepareServer(runsOn, opts.signal);
+    const startMs = yield* this.prepareServer(runsOn, opts.signal);
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -2282,7 +2290,10 @@ export class Session {
     state.heavyRefused = heavy !== hasWork;
     this.running = { state, from };
     const loadMs = this.turn.loadMs as number | undefined;
-    if (loadMs !== undefined) state.earlierLoad = { model: runsOn, ms: loadMs, prevUse };
+    if (loadMs !== undefined || startMs !== undefined) {
+      const ms = (startMs ?? 0) + (loadMs ?? 0);
+      state.earlierLoad = { model: runsOn, ms, prevUse, serverStarted: startMs !== undefined };
+    }
 
     try {
       if (heavy) yield* this.stayOn(heavy, state, opts.signal);
@@ -2431,10 +2442,15 @@ export class Session {
    * A provider with a start command is started now, and a local/… model stops what quail started for one. `model` has
    * the turn from here on: a scheduled run leaves it alone.
    */
-  private async *prepareServer(model: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+  private async *prepareServer(model: string, signal: AbortSignal): AsyncGenerator<AgentEvent, number | undefined> {
     holdModel(this, model);
     const { prepareModelServer } = await import('../models/providerstart');
-    for await (const text of prepareModelServer(this.config, model, { signal })) yield { type: 'notice', text };
+    const lines = prepareModelServer(this.config, model, { signal });
+    for (;;) {
+      const line = await lines.next();
+      if (line.done) return line.value;
+      yield { type: 'notice', text: line.value };
+    }
   }
 
   /** The turn starts on the heavy model, as one that was handed to it: it can give it back, and does at its end. */
@@ -2638,9 +2654,10 @@ export class Session {
         if (ev.type === 'done') {
           const { earlierLoad } = state;
           state.earlierLoad = undefined;
+          let serverStarted: boolean | undefined;
           if (earlierLoad?.model === this.model) {
             ev.stats = countLoad(ev.stats, earlierLoad.ms);
-            prevUse = earlierLoad.prevUse;
+            ({ prevUse, serverStarted } = earlierLoad);
           }
           const m = ev.message;
           if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
@@ -2652,7 +2669,7 @@ export class Session {
           if (state.leftOutCall) state.sentBack = 'now';
           for (const [i, raw] of (ev.stats.unreadArguments ?? []).entries())
             if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
-          const reload = await this.reloadCause(ev.stats.metrics, step, prevUse, sentAt);
+          const reload = await this.reloadCause(ev.stats.metrics, { step, prevUse, sentAt, serverStarted });
           if (reload?.notice) yield { type: 'notice', text: reload.notice };
           // Out of tokens while still thinking: nothing usable came back.
           const { doneReason } = ev.stats.metrics;
@@ -2849,26 +2866,22 @@ export class Session {
   /**
    * Why the model reloaded for this request, when it did, and the user's notice the first time another program is
    * the cause. Only a slow reload in the middle of a turn asks Ollama what it has loaded (one quick /api/ps call), so
-   * normal steps wait for nothing; a failed call leaves the cause unknown and says nothing. `prevUse` is quail's
-   * previous request to this model, `sentAt` when this one was sent. The notice is an event for the user, never a
-   * message the model sees: the conversation and its cached prefix are untouched.
+   * normal steps wait for nothing; a failed call leaves the cause unknown and says nothing. The notice is an event for
+   * the user, never a message the model sees: the conversation and its cached prefix are untouched.
    */
   private async reloadCause(
     m: RequestMetrics,
-    step: number,
-    prevUse: ModelUse | undefined,
-    sentAt: number,
+    request: Pick<ReloadFacts, 'step' | 'prevUse' | 'sentAt' | 'serverStarted'>,
   ): Promise<{ cause: ReloadCause; notice?: string } | undefined> {
     const { host } = this.config;
     const server = modelServer(host, remoteModel(this.model));
     const verdict = reloadVerdict({
       model: this.model,
       metrics: m,
-      step,
-      prevUse,
-      sentAt,
+      ...request,
       keepAlive: keepAlive(this.config, this.model),
       usedSince: (seq) => modelsUsedSince(server, seq),
+      unloadedAt: unloadedAt(),
     });
     if (verdict !== 'ask') return verdict && { cause: verdict };
     const loaded = await loadedModelsWithin(host, PS_TIMEOUT_MS);

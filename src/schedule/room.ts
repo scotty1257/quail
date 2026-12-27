@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Config } from '../config';
 import { loadedModelsWithin } from '../llm/client';
 import { isHosted, remoteModel } from '../llm/providers';
-import { checkModelUse, type HeldModel, IN_USE_MINUTES, modelsHeldElsewhere } from '../models/inuse';
+import { checkModelUse, type HeldModel, modelsHeldElsewhere, usedElsewhere } from '../models/inuse';
 import { llamaHealth, managedLocal, readModelList } from '../models/llamastart';
 import { runningStartedServers, startableProvider } from '../models/providerstart';
 
@@ -16,14 +16,6 @@ import { runningStartedServers, startableProvider } from '../models/providerstar
 const LOOK_LIMIT_MS = 2000;
 
 const providerOf = (model: string) => model.slice(0, model.indexOf('/'));
-
-/** What another quail does with a model, as the start of a sentence: that it is in use is said only when it is. */
-export const usedElsewhere = ({ model, used }: HeldModel): string =>
-  ({
-    now: `Another quail is using ${model}`,
-    lately: `Another quail used ${model} less than ${IN_USE_MINUTES} minutes ago`,
-    unknown: `Another quail may be using ${model}`,
-  })[used];
 
 /**
  * The model in use in another quail that `model` would take the place of now, or undefined. llama-server and Ollama

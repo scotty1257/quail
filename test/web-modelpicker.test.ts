@@ -15,6 +15,7 @@ import {
   isLoaded,
   labMark,
   labOptions,
+  leavesText,
   liveLine,
   MENU_HEIGHT,
   menuPlacement,
@@ -42,6 +43,7 @@ import {
   startCursor,
   switchLine,
   toggleLocation,
+  withoutLoaded,
   writePickedModel,
 } from '../web/src/modelpicker';
 import { LabMark } from '../web/src/views/LabMark';
@@ -196,6 +198,19 @@ describe("the model picker's filters", () => {
     expect(isLoaded({})).toBe(false);
   });
 
+  it('marks no model as loaded once the model is unloaded, and keeps the rest of the list', () => {
+    const vision = { ...ORNITH, id: 'local/v', detail: 'loaded · vision' };
+    const list = {
+      models: [vision, { ...ORNITH, detail: 'loaded' }, QWEN],
+      defaults: { chat: 'local/v' },
+      incomplete: true,
+    };
+    expect(withoutLoaded(list)).toEqual({
+      ...list,
+      models: [{ ...vision, detail: 'vision' }, { ...ORNITH, detail: '' }, QWEN],
+    });
+  });
+
   it("names a row by its catalogue's name when the list has one, and a filter matches the name or the id", () => {
     const named = { ...QWEN, name: 'Qwen: Qwen3 Coder 480B A35B' };
     const models = [ORNITH, named, SONNET];
@@ -247,6 +262,27 @@ describe("the model picker's keys", () => {
     // A list that shrank under the cursor brings it back inside.
     expect(moveCursor(9, 'ArrowUp', 3)).toBe(1);
     expect(moveCursor(0, 'ArrowDown', 0)).toBe(0);
+  });
+});
+
+describe('the way from the filter box to Unload', () => {
+  const at = (selectionStart: number, selectionEnd = selectionStart) => ({
+    value: 'orn',
+    selectionStart,
+    selectionEnd,
+  });
+
+  it('is Right Arrow at the end of the text, or in an empty box', () => {
+    expect(leavesText({ key: 'ArrowRight' }, at(3))).toBe(true);
+    expect(leavesText({ key: 'ArrowRight' }, { value: '', selectionStart: 0, selectionEnd: 0 })).toBe(true);
+  });
+
+  it('leaves the arrow to the text while there is some to move through or to select', () => {
+    expect(leavesText({ key: 'ArrowRight' }, at(1))).toBe(false);
+    expect(leavesText({ key: 'ArrowRight' }, at(0, 3))).toBe(false);
+    for (const modifier of ['shiftKey', 'altKey', 'metaKey', 'ctrlKey'])
+      expect(leavesText({ key: 'ArrowRight', [modifier]: true }, at(3))).toBe(false);
+    expect(leavesText({ key: 'ArrowLeft' }, at(3))).toBe(false);
   });
 });
 
@@ -426,6 +462,12 @@ describe("the picker's line for a screen reader", () => {
     // Every match is in reach by scrolling, so the count is all of them, not the rows drawn so far.
     expect(liveLine(50, 253, 'local/a')).toBe('303 models match. local/a is highlighted.');
     expect(liveLine(0, 0, undefined)).toBe(EMPTY_TEXT);
+  });
+
+  it('says how to reach the Unload button of the highlighted row', () => {
+    expect(liveLine(3, 0, 'local/a', true)).toBe(
+      '3 models match. local/a is highlighted. Right Arrow goes to its Unload button.',
+    );
   });
 
   it('names the highlighted row with its tags, and with its id when another row shown has the same name', () => {

@@ -109,6 +109,8 @@ export const LATE = {
   'doctor.run': 'reads',
   'stats.get': 'reads',
   'models.list': 'reads',
+  // What the owner needed the memory for may be over by then.
+  'models.unload': press('unload the model', 'Press Unload again'),
   'files.complete': 'reads',
 
   // Projects. A clone makes a new folder, and is refused when there is one of that name.

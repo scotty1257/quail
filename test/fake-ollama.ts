@@ -197,7 +197,10 @@ export class FakeOllama {
             }),
           );
         }
-        if (req.url === '/api/generate' && j.keep_alive === 0) this.unloaded.push(j.model);
+        if (req.url === '/api/generate' && j.keep_alive === 0) {
+          this.unloaded.push(j.model);
+          if (this.ps !== 'error') this.ps = this.ps.filter((name) => name !== j.model);
+        }
         if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
         if (req.url === '/api/embed') return res.writeHead(404).end('{"error":"model not found"}');
         if (req.url === '/api/show') {

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { holdFocus } from '../web/src/composer';
 import {
+  BUILT_IN_COMMANDS,
   changesNothing,
   commandHint,
   commandMenu,
@@ -86,6 +87,7 @@ describe('the commands the menu offers', () => {
       '/heavy',
       '/think',
       '/tune',
+      '/unload',
       '/auto',
       '/plan',
       '/agents',
@@ -116,6 +118,11 @@ describe('the commands the menu offers', () => {
       expect(names(offeredCommands(ALL, place))).not.toContain('/resume');
       expect(names(offeredCommands(ALL, place))).not.toContain('/sessions');
     }
+  });
+
+  it('does not offer what only the app may do before the engine has listed it', () => {
+    expect(names([...BUILT_IN_COMMANDS])).not.toContain('/unload');
+    expect(names([...BUILT_IN_COMMANDS])).toContain('/tune');
   });
 
   it('offers a command it does not know, which the engine may have added since', () => {
@@ -194,6 +201,7 @@ describe('the order of the slash menu', () => {
       '/heavy',
       '/think',
       '/tune',
+      '/unload',
       '/web',
       '/say',
     ]);
