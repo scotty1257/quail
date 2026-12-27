@@ -907,6 +907,7 @@ export function createSession(o: {
     input: string,
     signal: AbortSignal,
     { typed, searchable, shown }: TurnWords,
+    runsOn: string,
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (isProjectMode(s.mode)) yield* tellLeftOut(s);
     if (s.mode === 'work') {
@@ -968,7 +969,8 @@ export function createSession(o: {
       return context;
     }
     const paid: Paid = (cost, model) => s.paidFor('search_decision', cost, model);
-    const grounded = yield* groundTurn(s.config, searchable, s.conversation.view.messages, s.grounding, signal, paid);
+    const job = { inUse: runsOn, paid };
+    const grounded = yield* groundTurn(s.config, searchable, s.conversation.view.messages, s.grounding, signal, job);
     return [context, grounded].filter(Boolean).join('\n\n');
   }
 

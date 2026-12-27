@@ -233,12 +233,13 @@ function people(): MemoryCommandResult {
 
 /**
  * /memory and its subcommands, shared by the terminal, the CLI and (through the command host) the browser. `args` are
- * the words after /memory, and `at` is where the answer is read.
+ * the words after /memory, `at` is where the answer is read, and `inUse` the model of the conversation it was typed in.
  */
 export async function runMemoryCommand(
   c: Config,
   args: string[],
   at: ReadIn = 'conversation',
+  inUse?: string,
 ): Promise<MemoryCommandResult> {
   const [sub = '', ...rest] = args;
   switch (sub) {
@@ -271,7 +272,7 @@ export async function runMemoryCommand(
     case 'profile':
       if (rest[0] === 'rebuild') {
         try {
-          return { markdown: profileMarkdown(await rebuildProfile(c), at) };
+          return { markdown: profileMarkdown(await rebuildProfile(c, inUse), at) };
         } catch (e) {
           return error((e as Error).message);
         }

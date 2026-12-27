@@ -10,8 +10,7 @@ import * as store from '../store/db';
 import { folded } from '../store/match';
 import type { MemoryRecord, MemorySource } from '../store/memory';
 import * as journal from '../store/memory';
-import type { Paid } from '../util/cost';
-import { completeFast } from '../util/llm';
+import { completeFast, type SessionJob } from '../util/llm';
 import { classifyFact, linkEntities } from './classify';
 import { dropSubject, sameWording, topicMatch } from './similar';
 import { NEVER_SAID, REVIEW_FACTS, soundsOneOff, WORTH_SAVING, worthReading } from './worth';
@@ -128,8 +127,8 @@ function shortlist(c: Config, all: Stored[], text: string, v?: number[]): Stored
 async function findDuplicate(
   c: Config,
   text: string,
-  vec?: number[],
-  paid?: Paid,
+  vec: number[] | undefined,
+  job: SessionJob,
 ): Promise<{ memory: store.Memory; relation: 'duplicate' | 'update' } | undefined> {
   const all = store.memoriesWithEmbeddings();
   const same = all.find((m) => sameFact(text, m.text, c.userName));
@@ -167,7 +166,7 @@ async function findDuplicate(
       },
     ],
   };
-  const raw = await completeFast(c, request, paid).catch(() => '');
+  const raw = await completeFast(c, request, job).catch(() => '');
   const j = jsonObjectIn(raw);
   if (j?.relation !== 'duplicate' && j?.relation !== 'update') return;
   // Small models often get the index wrong. A wrong guess on "update" deletes an unrelated fact, while keeping a
@@ -178,11 +177,10 @@ async function findDuplicate(
   return { memory, relation: j.relation };
 }
 
-/** Where a fact comes from, and who counts what the fast model cost that compared and sorted it (nobody when unset). */
-export interface RememberOptions {
+/** Where a fact comes from, and the session whose job it is to compare and sort it (none when unset). */
+export interface RememberOptions extends SessionJob {
   source?: MemorySource;
   sessionId?: string;
-  paid?: Paid;
 }
 
 /** What saving a fact did: a new memory, one that replaced an older memory, or nothing because it was known. */
@@ -201,12 +199,12 @@ export interface Remembered {
  */
 export async function rememberFact(c: Config, text: string, opts: RememberOptions = {}): Promise<Remembered> {
   const v = await embedOne(c, text);
-  const found = await findDuplicate(c, text, v, opts.paid);
+  const found = await findDuplicate(c, text, v, opts);
   if (found?.relation === 'duplicate') {
     const existing = journal.recordById(found.memory.id);
     if (existing) return { record: existing, outcome: 'duplicate' };
   }
-  const shape = await classifyFact(c, text, opts.paid);
+  const shape = await classifyFact(c, text, opts);
   const input = {
     text,
     kind: shape.kind,
@@ -349,7 +347,7 @@ function saidAboutSelf(messages: readonly Message[], mode: string): string[] {
 export async function suggestMemories(
   c: Config,
   messages: readonly Message[],
-  opts: { mode?: string; limit?: number } = {},
+  opts: SessionJob & { mode?: string; limit?: number } = {},
 ): Promise<string[]> {
   const limit = opts.limit ?? REVIEW_FACTS;
   const said = saidAboutSelf(messages, opts.mode ?? 'chat');
@@ -364,7 +362,7 @@ export async function suggestMemories(
       .slice(0, 200)
       .map((m) => `- ${m.text}`)
       .join('\n') || '(none)';
-  const raw = await completeFast(c, {
+  const request = {
     temperature: 0.1,
     format: {
       type: 'object',
@@ -378,7 +376,8 @@ export async function suggestMemories(
       },
       { role: 'user', content: transcript },
     ],
-  });
+  };
+  const raw = await completeFast(c, request, opts);
   const facts = jsonObjectIn(raw)?.facts;
   if (!Array.isArray(facts)) return [];
   const out: string[] = [];

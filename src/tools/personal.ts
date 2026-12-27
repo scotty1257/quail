@@ -158,7 +158,7 @@ export const memoryTool = defineTool({
         };
       }
       const paid: Paid = (cost, model) => ctx.paidFor?.('memory', cost, model);
-      const saved = await saveMemory(ctx.config, text, { source: 'tool', paid });
+      const saved = await saveMemory(ctx.config, text, { source: 'tool', paid, inUse: ctx.model });
       return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
     }
     if (action === 'delete') {

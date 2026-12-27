@@ -443,3 +443,30 @@ describe('background jobs while a provider server holds the GPU', () => {
     expect(fastModel(config)).toBe('local/ornith-35b-gguf');
   });
 });
+
+describe("background jobs of a session on quail's own router", () => {
+  const local = () => {
+    const config = configWith(8091, [BIN], 8080);
+    config.models.fast = 'local/qwen4';
+    return config;
+  };
+
+  it("use the session's model: the router holds one, so loading the fast one would unload the conversation's", () => {
+    expect(fastModel(local(), 'local/gemma')).toBe('local/gemma');
+    expect(fastModel(local(), 'local/qwen4')).toBe('local/qwen4');
+  });
+
+  it('keep the fast model where it takes nothing from the session', () => {
+    const config = local();
+    expect(fastModel(config)).toBe('local/qwen4');
+    expect(fastModel(config, 'openrouter/x/y')).toBe('local/qwen4');
+    expect(fastModel(config, 'quokka/quokka')).toBe('local/qwen4');
+    const hosted = { ...config, models: { ...config.models, fast: 'openrouter/x/y' } };
+    expect(fastModel(hosted, 'local/gemma')).toBe('openrouter/x/y');
+  });
+
+  it('still go to a server quail started, which holds the GPU', () => {
+    writeFileSync(startedFile(), JSON.stringify({ quokka: { pid: process.pid, bin: BIN } }));
+    expect(fastModel(local(), 'local/gemma')).toBe('quokka/quokka');
+  });
+});

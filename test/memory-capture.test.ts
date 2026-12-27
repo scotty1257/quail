@@ -18,6 +18,7 @@ const journal = await import('../src/store/memory');
 const memory = await import('../src/memory');
 const capture = await import('../src/memory/capture');
 const { exitSteps } = await import('../src/interaction/lifecycle');
+const { localProvider } = await import('../src/llm/providers');
 
 type Capture = 'auto' | 'ask' | 'off';
 const config = (mode: Capture = 'auto', embed = '') => {
@@ -425,5 +426,45 @@ describe('the notice and the exit review', () => {
     expect(exitSteps({ busy: false, mode: 'chat', userTurns: 2, capture: 'ask' }).offerMemories).toBe(true);
     expect(exitSteps({ busy: false, mode: 'chat', userTurns: 2, capture: 'auto' }).offerMemories).toBe(false);
     expect(exitSteps({ busy: false, mode: 'chat', userTurns: 2, capture: 'off' }).offerMemories).toBe(false);
+  });
+});
+
+describe("the model a capture uses, on quail's own router", () => {
+  /** Two models of a router that holds one at a time: another one for a capture would unload the conversation's. */
+  const onRouter = () => {
+    const c = config();
+    c.providers = { ...c.providers, local: localProvider(c.local.port) };
+    c.models.fast = 'local/fast';
+    return c;
+  };
+  const asked = () => client.complete.mock.calls.map((call) => call[1].model);
+  const talk = () => {
+    const s = chat('routed', 'I moved to Lisbon.', 'I like jazz.', 'I keep bees.');
+    return { ...s, model: 'local/first', conversation: { view: { messages: s.messages } } };
+  };
+
+  it("is the session's for every step, the summary and the profile included", async () => {
+    const c = onRouter();
+    for (const text of ['Lives in Porto.', 'Is a nurse.', 'Plays chess.', 'Runs.', 'Has a cat.'])
+      journal.addRecord({ text, source: 'user' });
+    replies({ facts: ['Lives in Porto by the river.'] });
+    capture.scheduleCapture(c, capture.liveSource(talk()), vi.fn());
+    await capture.flushCapture('routed');
+    const systems = client.complete.mock.calls.map((call) => String(call[1].messages[0].content)).join('\n');
+    expect(systems).toMatch(/what a personal assistant should remember/);
+    expect(systems).toMatch(/maintain a list of facts/);
+    expect(systems).toMatch(/sort facts/);
+    expect(systems).toMatch(/profile of the user/);
+    expect(asked().length).toBeGreaterThanOrEqual(5);
+    expect(new Set(asked())).toEqual(new Set(['local/first']));
+  });
+
+  it('is the one the session has when the capture runs, not when it was scheduled', async () => {
+    replies({ facts: [] });
+    const s = talk();
+    capture.scheduleCapture(onRouter(), capture.liveSource(s), vi.fn());
+    s.model = 'local/second';
+    await capture.flushCapture('routed');
+    expect(new Set(asked())).toEqual(new Set(['local/second']));
   });
 });

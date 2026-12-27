@@ -707,7 +707,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # code  = "local/ornith-35b-gguf"
 # work  = "local/ornith-35b-gguf"  # quail work: documents and research (left out, it follows code)
 # heavy = "local/ornith-35b-gguf"  # /heavy and escalation (the same model: one model is in memory at a time)
-# fast  = "local/ornith-35b-gguf"  # summaries, titles, grounding, shell commands
+# fast  = "local/ornith-35b-gguf"  # summaries, memories, grounding, ?? (a chat on another local model uses its own)
 # embed = ""                  # semantic memory, off when empty (e.g. "embeddinggemma" after ollama pull embeddinggemma)
 # agent = ""                  # subagents (empty = current model, avoids swapping models)
 

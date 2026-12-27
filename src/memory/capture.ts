@@ -29,11 +29,13 @@ export interface CaptureSource {
   mode: string;
   cwd: string;
   messages: readonly Message[];
+  /** The session's model, which reads the conversation when the fast one would unload it (SessionJob.inUse). */
+  model?: string;
 }
 
 /**
- * A session as a capture source that reads it when asked, not when made: a capture scheduled after a turn sees a cut
- * or a /clear made in the wait.
+ * A session as a capture source that reads it when asked, not when made: a capture scheduled after a turn sees a cut,
+ * a /clear or a /model made in the wait.
  */
 export function liveSource(s: {
   id: string;
@@ -41,6 +43,7 @@ export function liveSource(s: {
   savedId?: string;
   mode: string;
   cwd: string;
+  model?: string;
   conversation: { readonly view: { readonly messages: readonly Message[] } };
 }): CaptureSource {
   return {
@@ -58,6 +61,9 @@ export function liveSource(s: {
     },
     get messages() {
       return s.conversation.view.messages;
+    },
+    get model() {
+      return s.model;
     },
   };
 }
@@ -132,11 +138,12 @@ interface Reading {
 const inFlight = new Map<string, Reading>();
 
 async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
-  const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS });
+  const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS, inUse: s.model });
   const saved: Captured[] = [];
   for (const fact of facts) {
     if (looksSecret(fact)) continue;
-    const { record, outcome, replaced } = await rememberFact(c, fact, { source: 'auto', sessionId: s.id });
+    const from = { source: 'auto', sessionId: s.id, inUse: s.model } as const;
+    const { record, outcome, replaced } = await rememberFact(c, fact, from);
     if (outcome === 'duplicate') continue;
     // A fact that rewords one saved a moment ago takes its place in the list: one memory, reported once.
     const earlier = saved.findIndex((r) => r.uid === replaced?.uid);
@@ -177,6 +184,9 @@ function pinned(s: CaptureSource): PinnedSource {
       look();
       return messages;
     },
+    get model() {
+      return s.model;
+    },
     rekey(to) {
       // Read now, while the session still holds the conversation. A second copy is saved under its own id and stays there.
       look();
@@ -216,7 +226,7 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Ca
     try {
       const saved = await captureFromSession(c, source);
       if (saved.length) onSaved(saved);
-      await afterCapture(c);
+      await afterCapture(c, source.model);
     } catch {}
   };
   const run = () => {
@@ -233,14 +243,15 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Ca
 
 /**
  * What follows a capture. A Mac that syncs sends what it saved to the cloud and takes the cloud's profile, which is
- * built there from every device's memories; otherwise the profile is rebuilt here once enough has changed.
+ * built there from every device's memories; otherwise the profile is rebuilt here once enough has changed. `inUse` is
+ * the model of the session that was captured.
  */
-export async function afterCapture(c: Config): Promise<void> {
+export async function afterCapture(c: Config, inUse?: string): Promise<void> {
   if (c.memory.remote) {
     await syncMemory(c);
     return;
   }
-  if (profileIsStale()) await rebuildProfile(c);
+  if (profileIsStale()) await rebuildProfile(c, inUse);
 }
 
 /**

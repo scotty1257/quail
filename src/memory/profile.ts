@@ -1,5 +1,6 @@
 import type { Config, Mode } from '../config';
 import { jsonObjectIn } from '../llm/nearjson';
+import { fastModel } from '../models/providerstart';
 import { getDb } from '../store/db';
 import { activeRecords } from '../store/memory';
 import { completeFast } from '../util/llm';
@@ -48,43 +49,58 @@ const emptySections = () => Object.fromEntries(PROFILE_SECTIONS.map((k) => [k, '
 /**
  * Rebuild the profile from the active memories with one fast-model call, and store it. With nothing remembered the
  * profile is stored empty without a call: a model asked to describe no facts makes one up, and an owner who forgot
- * everything should not keep the old profile. Throws a sentence that names the fast model and what to check when the
- * call fails or the reply isn't a profile.
+ * everything should not keep the old profile. `inUse` is the model of the session that asked, when one did
+ * (SessionJob.inUse). Throws a sentence that names the model asked and what to check when the call fails or the reply
+ * isn't a profile.
  */
-export async function rebuildProfile(c: Config): Promise<Profile> {
+export async function rebuildProfile(c: Config, inUse?: string): Promise<Profile> {
   const upto = newestEvent();
   const facts = activeRecords(300)
     .map((r) => `- (${r.kind}) ${r.text}`)
     .join('\n');
-  const sections = facts ? await askForSections(c, facts) : emptySections();
+  const sections = facts ? await askForSections(c, facts, inUse) : emptySections();
   const profile: Profile = { sections, builtAt: Date.now(), fromEvents: upto };
   storeProfile(profile);
   return profile;
 }
 
-async function askForSections(c: Config, facts: string): Promise<Profile['sections']> {
-  const model = `The fast model (${c.models.fast})`;
+/** The model a rebuild asks, as an error names it, and how to have it ask another. */
+function modelAsked(c: Config, inUse?: string) {
+  const model = fastModel(c, inUse);
+  if (model === c.models.fast)
+    return {
+      asked: `The fast model (${model})`,
+      change: { first: 'Check models.fast in config.toml', or: 'pick another models.fast' },
+    };
+  return {
+    asked: `The model in use (${model})`,
+    change: { first: 'Switch with /model', or: 'switch with /model' },
+  };
+}
+
+async function askForSections(c: Config, facts: string, inUse?: string): Promise<Profile['sections']> {
+  const { asked, change } = modelAsked(c, inUse);
+  const request = {
+    temperature: 0.1,
+    format: {
+      type: 'object',
+      properties: Object.fromEntries(PROFILE_SECTIONS.map((k) => [k, { type: 'string' }])),
+      required: [...PROFILE_SECTIONS],
+    },
+    messages: [
+      { role: 'system', content: profilePrompt },
+      { role: 'user', content: facts },
+    ],
+  };
   let raw: string;
   try {
-    raw = await completeFast(c, {
-      temperature: 0.1,
-      format: {
-        type: 'object',
-        properties: Object.fromEntries(PROFILE_SECTIONS.map((k) => [k, { type: 'string' }])),
-        required: [...PROFILE_SECTIONS],
-      },
-      messages: [
-        { role: 'system', content: profilePrompt },
-        { role: 'user', content: facts },
-      ],
-    });
+    raw = await completeFast(c, request, { inUse });
   } catch (e) {
     const reason = (e as Error).message.trim().replace(/([^.!?])$/, '$1.');
-    throw new Error(`${model} couldn't build the profile. ${reason} Check models.fast in config.toml, then try again.`);
+    throw new Error(`${asked} couldn't build the profile. ${reason} ${change.first}, then try again.`);
   }
   const sections = parseSections(raw);
-  if (!sections)
-    throw new Error(`${model} didn't return a profile. Try the rebuild again, or pick another models.fast.`);
+  if (!sections) throw new Error(`${asked} didn't return a profile. Try the rebuild again, or ${change.or}.`);
   return sections;
 }
 

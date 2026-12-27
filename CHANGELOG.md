@@ -230,6 +230,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
+- Chatting with a local model no longer reloads it around every message. Deciding whether to search the web, and saving and summarising memories, now use the conversation's own model when `models.fast` is another model on the same llama-server. Loading that one and then yours again added about 14 seconds to a message, and more in a long conversation.
 - A message sent while llama-server is loading another conversation's model waits for it, and says so after a few seconds, instead of ending in "model limit reached".
 - `/retry` says so when no checkpoint was taken before the turn, so its file changes are still there.
 - What you said last is still remembered when you leave quail soon after `/resume`.

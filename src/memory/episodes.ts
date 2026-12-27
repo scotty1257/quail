@@ -35,6 +35,8 @@ interface EpisodeSource {
   mode: string;
   cwd: string;
   messages: readonly Message[];
+  /** The session's model now (SessionJob.inUse). */
+  model?: string;
 }
 
 /**
@@ -65,24 +67,25 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
     )
     .join('\n')
     .slice(-12000);
+  const request = {
+    temperature: 0.1,
+    format: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        summary: { type: 'string' },
+        topics: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['title', 'summary', 'topics'],
+    },
+    messages: [
+      { role: 'system', content: episodePrompt },
+      { role: 'user', content: transcript },
+    ],
+  };
   let raw: unknown;
   try {
-    raw = await completeFast(c, {
-      temperature: 0.1,
-      format: {
-        type: 'object',
-        properties: {
-          title: { type: 'string' },
-          summary: { type: 'string' },
-          topics: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['title', 'summary', 'topics'],
-      },
-      messages: [
-        { role: 'system', content: episodePrompt },
-        { role: 'user', content: transcript },
-      ],
-    });
+    raw = await completeFast(c, request, { inUse: s.model });
   } catch {
     return;
   }

@@ -12,6 +12,7 @@ const client = vi.hoisted(() => ({
 vi.mock('../src/llm/client', () => client);
 
 const { DEFAULTS } = await import('../src/config');
+const { localProvider } = await import('../src/llm/providers');
 const store = await import('../src/store/db');
 const journal = await import('../src/store/memory');
 const memory = await import('../src/memory');
@@ -92,6 +93,23 @@ describe('the profile', () => {
     await expect(failure).rejects.toThrow(/fast model \(tiny-model\)/);
     await expect(failure).rejects.toThrow(/Can't reach Ollama/);
     await expect(failure).rejects.toThrow(/models\.fast/);
+  });
+
+  it("names the session's model when that was asked, and says how to switch it", async () => {
+    journal.addRecord({ text: 'Is a nurse.', source: 'user' });
+    const c = config();
+    c.providers = { ...c.providers, local: localProvider(c.local.port) };
+    c.models.fast = 'local/fast';
+    client.complete.mockRejectedValue(new Error('Compute error.'));
+    const failure = profile.rebuildProfile(c, 'local/chat');
+    await expect(failure).rejects.toThrow(
+      /^The model in use \(local\/chat\) couldn't build the profile\. Compute error\./,
+    );
+    await expect(failure).rejects.toThrow(/Switch with \/model, then try again\.$/);
+    replies({ identity: 7 });
+    const unread = profile.rebuildProfile(c, 'local/chat');
+    await expect(unread).rejects.toThrow(/^The model in use \(local\/chat\) didn't return a profile\./);
+    await expect(unread).rejects.not.toThrow(/models\.fast/);
   });
 
   it('is stale after five memory events', async () => {

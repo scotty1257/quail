@@ -72,7 +72,7 @@ function serverInUse(others: HeldModel[], keep?: string): HeldModel | undefined 
 
 /**
  * One on the `[local]` router, when that has another model than `model` in memory. Which one doesn't matter: the other
- * quail may have a search planned by its fast model just then. A router that doesn't say what it has is busy with it.
+ * quail may have a subagent or the heavy model at work just then. A router that doesn't say what it has is busy with it.
  */
 async function routedInUse(config: Config, others: HeldModel[], model: string): Promise<HeldModel | undefined> {
   const held = others.find((other) => managedLocal(config, other.model));

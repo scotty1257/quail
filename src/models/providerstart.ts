@@ -305,15 +305,21 @@ export async function* prepareModelServer(
 }
 
 /**
- * The model background jobs (grounding, titles, memory) should use: `[models] fast`, unless it runs on quail's
- * `[local]` router while a server quail started for a provider holds the GPU. Loading the fast model there too would
- * put two large models in memory and fail both ("Compute error"), so the jobs go to that provider's server instead,
- * as `<provider>/<provider>`: a llama-server started with `-m` answers whatever model id a request names.
+ * The model background jobs (grounding, titles, memory) should use: `[models] fast`, unless that would push out the
+ * model in use. `inUse` is the model of the session the job belongs to, when there is one.
+ *
+ * - A server quail started for a provider holds the GPU. Loading the fast model on quail's `[local]` router too would
+ *   put two large models in memory and fail both ("Compute error"), so the jobs go to that provider's server instead,
+ *   as `<provider>/<provider>`: a llama-server started with `-m` answers whatever model id a request names.
+ * - The session's model is on the router as well. The router holds one model, so the fast one would unload it, and the
+ *   next message would load it again and read the whole conversation again. On the 48 GB Mac that took a median of 14 s
+ *   over 56 such pairs; the same search decision on the model already loaded takes 0.6–0.8 s and keeps the
+ *   conversation's cache (2026-12-27). So the job uses the session's model.
  */
-export function fastModel(config: Config): string {
+export function fastModel(config: Config, inUse?: string): string {
   const fast = config.models.fast;
   if (!managedLocal(config, fast)) return fast;
   for (const [name, { pid }] of Object.entries(readStarted()))
     if (config.providers[name]?.start && alive(pid)) return `${name}/${name}`;
-  return fast;
+  return inUse && managedLocal(config, inUse) ? inUse : fast;
 }

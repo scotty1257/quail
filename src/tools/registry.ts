@@ -44,6 +44,8 @@ export interface ToolContext {
   cwd: string;
   config: Config;
   signal: AbortSignal;
+  /** The session's model, for a tool that has a background job of its own to do (SessionJob.inUse). */
+  model?: string;
   /** The conversation the call belongs to (a subagent's is its parent's): whose /undo can revert what it writes. */
   conversation?: string;
   /** Run shell commands inside the OS sandbox (set for auto-approved commands). */

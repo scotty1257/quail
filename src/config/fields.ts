@@ -90,7 +90,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'models.fast',
     section: 'Models',
     label: 'Fast model',
-    help: 'A quick model for titles, summaries and web grounding.',
+    help: 'A quick model for summaries, memories and web grounding. A conversation on another local model uses its own for these, so nothing has to swap in.',
     kind: 'text',
     applies: 'restart',
   },

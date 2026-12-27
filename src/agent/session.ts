@@ -217,12 +217,16 @@ export interface SessionInit {
   model: string;
   tools: ToolDef[];
   systemPrompt: (s: Session) => string;
-  /** Runs before each turn; may yield UI events and return extra context for the user message. */
+  /**
+   * Runs before each turn; may yield UI events and return extra context for the user message. `runsOn` is the model the
+   * turn starts on, which `s.model` isn't yet when the heavy model keeps the work that the message goes on with.
+   */
   beforeTurn?: (
     s: Session,
     input: string,
     signal: AbortSignal,
     words: TurnWords,
+    runsOn: string,
   ) => AsyncGenerator<AgentEvent, string | undefined>;
   id?: string;
   messages?: Message[];
@@ -1946,6 +1950,7 @@ export class Session {
       cwd: this.cwd,
       config: this.config,
       signal,
+      model: this.model,
       conversation: this.history.conversation,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
@@ -2215,7 +2220,8 @@ export class Session {
     const hasWork = handover?.from === startModel ? handover.to : undefined;
     const heavy = hasWork !== undefined && (yield* this.mayHaveMessage(hasWork, opts.signal)) ? hasWork : undefined;
     await this.learnContextWindows(opts.signal);
-    yield* this.prepareServer(heavy ?? startModel, opts.signal);
+    const runsOn = heavy ?? startModel;
+    yield* this.prepareServer(runsOn, opts.signal);
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -2223,7 +2229,7 @@ export class Session {
 
     let extra: string | undefined;
     if (this.beforeTurn) {
-      const gen = this.beforeTurn(this, input, opts.signal, turnWords(input, opts));
+      const gen = this.beforeTurn(this, input, opts.signal, turnWords(input, opts), runsOn);
       for (;;) {
         const r = await gen.next();
         if (r.done) {
