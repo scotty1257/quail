@@ -304,7 +304,7 @@ it('fetch_url is the only tool it has that sends to an address the model picks',
     reading.filter((t) => !!traitsOf(t).opensAddress === is).map((t) => t.name),
   );
   expect(picks).toEqual(['fetch_url']);
-  const onThisMac = ['notes', 'now', 'reminders'];
+  const onThisComputer = process.platform === 'darwin' ? ['notes', 'now', 'reminders'] : ['now'];
   const services = ['company', 'location', 'places', 'quote', 'route', 'weather', 'web_search'];
-  expect(fixed.sort()).toEqual([...onThisMac, ...services].sort());
+  expect(fixed.sort()).toEqual([...onThisComputer, ...services].sort());
 });

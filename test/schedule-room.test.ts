@@ -121,7 +121,9 @@ const load = (id: string) => {
   for (const m of router.routerModels ?? []) m.status = m.id === id ? 'loaded' : 'unloaded';
 };
 
-describe('a run that needs the memory another quail’s model is in', () => {
+// Schedules run on a Mac only, and so does this: quail knows a server it started by the path `ps` gives, and the `ps` of
+// Linux gives just the name.
+describe.runIf(process.platform === 'darwin')('a run that needs the memory another quail’s model is in', () => {
   it('leaves the server running, and says which model was in use and how to run it later', async () => {
     const server = startedServer();
     another('quokka/quokka');

@@ -102,7 +102,8 @@ afterEach(() => {
 const ESC = '\x1b';
 const CTRL_C = '\x03';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function until(check: () => boolean, what: string, ms = 10_000) {
+/** The longest answers here take 9 seconds to stream, and on CI the tests with one came to 10. */
+async function until(check: () => boolean, what: string, ms = 20_000) {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
