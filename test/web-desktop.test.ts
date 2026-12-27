@@ -251,8 +251,15 @@ describe('the commands that move about', () => {
 
   it('leave a dialog what is in it, marks on an image say, as a new conversation does', () => {
     const view = { sessionId: 'b', previous: 'a', next: 'c', dialogHolds: true };
-    for (const kind of ['back', 'forward', 'previousConversation', 'nextConversation', 'newConversation'] as const)
-      expect(commandAction({ kind }, view), kind).toBeUndefined();
+    const leaving = [
+      'back',
+      'forward',
+      'previousConversation',
+      'nextConversation',
+      'newConversation',
+      'settings',
+    ] as const;
+    for (const kind of leaving) expect(commandAction({ kind }, view), kind).toBeUndefined();
     // The page stays where it is for these.
     for (const kind of ['toggleSidebar', 'shortcuts'] as const)
       expect(commandAction({ kind }, view), kind).toEqual({ deed: kind });

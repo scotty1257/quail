@@ -341,6 +341,7 @@ const LEAVE_PAGE = new Set<DesktopCommand['kind']>([
   'previousConversation',
   'nextConversation',
   'newConversation',
+  'settings',
 ]);
 
 /**

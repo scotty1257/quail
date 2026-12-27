@@ -32,7 +32,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: 'enter', does: 'Send, or queue while a reply runs' },
       { keys: 'shift+enter', does: 'Start a new line' },
       { keys: 'mod+enter', does: 'Send from inside a code block' },
-      { keys: 'up', does: 'Take back the last message you queued, when the box is empty' },
+      { keys: 'up', does: 'Bring back a message you sent or queued, when the box is empty' },
       { keys: '/', does: 'List the commands' },
       { keys: '@', does: 'Attach a file or folder' },
       { keys: 'tab', does: 'Complete a command or a path' },

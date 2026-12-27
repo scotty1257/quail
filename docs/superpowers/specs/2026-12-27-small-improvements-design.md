@@ -10,7 +10,8 @@ Everything works from the keyboard, has a name a screen reader can say, and hold
 ## 1. Right-click menus (app)
 
 - Text you type in: up to five spellings for a misspelled word (or "No Guesses Found"), Add to Dictionary, then Cut, Copy,
-  Paste, Paste and Match Style and Select All, each only when it would do something.
+  Paste, Paste and Match Style and Select All, each only when the box allows it. Whether there is anything to paste is
+  not looked at: macOS asks the owner before an app reads what another app copied.
 - Selected text: Look Up "…", Copy, Start Speaking. A link: Open Link and Copy Link. A picture: Copy Image.
 - Inside a mockup's frame, whose content the model wrote: Copy only. A link there is never offered.
 - A conversation in the sidebar or on the Conversations page: its own ⋯ menu, opened where you clicked, in the browser
