@@ -22,10 +22,14 @@ const there = (pid: number) => {
     return false;
   }
 };
+/** Whether `done` comes true in time. Once is enough: pgrep leaves out a process that is just becoming a program. */
 const until = async (done: () => boolean, ms: number) => {
   const end = Date.now() + ms;
-  while (!done() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
-  return done();
+  while (!done()) {
+    if (Date.now() >= end) return false;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return true;
 };
 /** The number a command has written to a file. */
 const numberIn = async (file: string) => {
@@ -370,10 +374,14 @@ describe('the guard of a command', () => {
       { command: 'echo $$' } as never,
       toolCtx(tempDir('guard-unsure')) as never,
     )) as { output: string };
-    kill.mockRestore();
     const pgid = Number.parseInt(output, 10);
-    expect(guardsOf(pgid)).toHaveLength(1);
-    expect(await until(() => guardsOf(pgid).length === 0, 5000)).toBe(true);
+    const looks = () => kill.mock.calls.filter(([pid]) => pid === -pgid).length;
+    const first = looks();
+    expect(await until(() => looks() > first, LOOK_AGAIN_MS + 4000)).toBe(true);
+    // Not listed at once: a command this short can end before its guard has started.
+    expect(await until(() => guardsOf(pgid).length === 1, 5000)).toBe(true);
+    kill.mockRestore();
+    expect(await until(() => guardsOf(pgid).length === 0, LOOK_AGAIN_MS + 4000)).toBe(true);
   }, 20_000);
 
   it('stays with a command that quail may not signal', async () => {
