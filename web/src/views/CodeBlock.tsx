@@ -4,6 +4,7 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { memo, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { type Next, useFocusAfter } from '../focus';
 import { readerJumped } from '../follow';
 import { type CodeToken, highlight, type TokenKind } from '../highlight';
 import { WrapText } from '../icons';
@@ -105,6 +106,28 @@ function LineNumbers({ text }: { text: string }): ReactNode {
 }
 
 /**
+ * Wrap, pressed while the lines are wrapped. It goes once every line fits, which can be at a press of its own
+ * (unwrapped in a window widened since), so it hands the focus on to `next`.
+ */
+function WrapButton(props: { wrapped: boolean; onWrap: (on: boolean) => void; next: Next }): ReactNode {
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusAfter(button, props.next);
+  return (
+    <Tooltip content={<DrawnWords words={WRAP_LABEL} />}>
+      <ToggleButton
+        ref={button}
+        size="sm"
+        isIconOnly
+        label={WRAP_LABEL}
+        icon={<Icon icon={WrapText} />}
+        isPressed={props.wrapped}
+        onPressedChange={props.onWrap}
+      />
+    </Tooltip>
+  );
+}
+
+/**
  * A fenced code block: its language, its buttons, and the code coloured through the Custom Highlight API with its line
  * numbers beside it. Copy says "Copy code", then "Copied" with a tick for a moment after it has written `text` to the
  * clipboard. Wrap is there while a line runs past the edge, and while the lines are wrapped, to undo it; the numbers go
@@ -125,6 +148,7 @@ export const CodeBlock = memo(function CodeBlock({
 }): ReactNode {
   const ref = useRef<HTMLElement>(null);
   const box = useRef<HTMLPreElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
   const [copied, onCopied] = useCopied();
   const [wrapped, setWrapped] = useState(false);
   const runsOver = useRunsOver(box, wrapped);
@@ -148,20 +172,10 @@ export const CodeBlock = memo(function CodeBlock({
       <div className="code-head">
         <span className="code-lang">{lang || 'text'}</span>
         <div className="code-tools">
-          {(wrapped || runsOver) && (
-            <Tooltip content={<DrawnWords words={WRAP_LABEL} />}>
-              <ToggleButton
-                size="sm"
-                isIconOnly
-                label={WRAP_LABEL}
-                icon={<Icon icon={WrapText} />}
-                isPressed={wrapped}
-                onPressedChange={wrap}
-              />
-            </Tooltip>
-          )}
+          {(wrapped || runsOver) && <WrapButton wrapped={wrapped} onWrap={wrap} next={() => copyButton.current} />}
           <Tooltip content={<DrawnWords words={copyLabel(copied)} />}>
             <IconButton
+              ref={copyButton}
               size="sm"
               variant="ghost"
               label={copyLabel(copied)}

@@ -120,6 +120,41 @@ describe('tableCopy', () => {
     // The space that keeps a number's groups together is the number's own.
     expect(tableCopy({ head: ['H'], rows: [['10\u202f000']] }).text).toBe('H\n10\u202f000');
   });
+
+  it('puts an apostrophe before a cell that a spreadsheet would run, and before no other', () => {
+    const runs = [
+      '=HYPERLINK("https://example.com/?"&A1,"Open")',
+      '=1+1',
+      ' =1+1',
+      '\n=1+1',
+      '+SUM(A1:A9)',
+      '-SUM(A1:A9)',
+      "-2+3+cmd|' /C calc'!A0",
+      '@SUM(A1:A9)',
+      '+LOG10(A1)',
+    ];
+    for (const cell of runs) {
+      const { html, text } = tableCopy({ head: [cell], rows: [['a', cell]] });
+      expect(text).toBe(`'${cell.trim()}\na\t'${cell.trim()}`);
+      expect(html.match(/<t[hd]>&#39;[=+@-]/g), cell).toHaveLength(2);
+    }
+    for (const cell of [
+      '-5',
+      '+3 %',
+      '- item',
+      '-',
+      '@name',
+      'a = b(c)',
+      '(-5)',
+      'f(x) | g',
+      '+1 (555) 010-0000',
+      '-5 (est.)',
+    ])
+      expect(tableCopy({ head: ['H'], rows: [[cell]] }), cell).toEqual({
+        html: `<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>${cell}</td></tr></tbody></table>`,
+        text: `H\n${cell}`,
+      });
+  });
 });
 
 describe("Copy table under an answer's table", () => {

@@ -123,6 +123,29 @@ describe('Wrap beside Copy', () => {
     expect(b.wrap()).toBeNull();
   });
 
+  it('gives the focus to Copy when it goes holding it, and leaves it with whoever else has it', async () => {
+    const b = await block();
+    const focused = () => win.document.activeElement?.getAttribute('aria-label');
+    const other = win.document.createElement('button');
+    other.setAttribute('aria-label', 'Other');
+    win.document.body.appendChild(other);
+    for (const [holder, next] of [
+      ['Wrap lines', 'Copy code'],
+      ['Other', 'Other'],
+    ]) {
+      await b.layOut(420);
+      await b.press(b.wrap());
+      // The window is widened until every line fits, and the lines are unwrapped.
+      await b.layOut(300);
+      win.document.querySelector(`[aria-label="${holder}"]`)?.focus();
+      await b.press(b.wrap());
+      expect(focused()).toBe(holder);
+      await b.layOut(300);
+      expect(b.wrap()).toBeNull();
+      expect(focused()).toBe(next);
+    }
+  });
+
   it('copies the same text wrapped as not', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { clipboard: { writeText } });
@@ -283,6 +306,7 @@ describe.runIf(process.platform === 'darwin')('a code block laid out', { timeout
     expect(back).toEqual(before);
   });
 
+  // The words after the slash are what a screen reader hears of them: nothing, since they are the button's name already.
   it('keeps Copy table in reach while a wide table scrolls, on the side the table reads from', async () => {
     const wide = (cell: string) => `| ${Array(12).fill(cell).join(' | ')} |\\n|${'---|'.repeat(12)}\\n`;
     const got = await inView(
@@ -308,7 +332,8 @@ describe.runIf(process.platform === 'darwin')('a code block laid out', { timeout
       PHONE,
     );
     const [ltr, rtl, page] = got;
-    for (const table of [ltr, rtl]) expect(table).toMatchObject({ moved: 0, scrolled: 200, words: '"Copy table"' });
+    for (const table of [ltr, rtl])
+      expect(table).toMatchObject({ moved: 0, scrolled: 200, words: '"Copy table" / ""' });
     expect(ltr.fromLeft).toBeLessThan(ltr.fromRight);
     expect(rtl.fromRight).toBeLessThan(rtl.fromLeft);
     expect(page).toBe(PHONE.width);
