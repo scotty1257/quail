@@ -10,7 +10,7 @@ import { searchProvider } from '../../tools/web';
 import { ago, tildify } from '../../util/format';
 import { literalMarkdown } from '../../util/literalmarkdown';
 import { pickCopy } from '../copy';
-import { resumeSession, switchMode, waitingNotice } from '../lifecycle';
+import { resumeSession, savedAs, switchMode, waitingNotice } from '../lifecycle';
 import { caughtUp } from '../revise';
 import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
 import { replyShown } from '../strip';
@@ -74,7 +74,7 @@ export async function cmdResume(ctx: CommandContext) {
   if (cmd === '/resume' && arg) return load(arg);
   const sessions = store.describeSessions(
     (cmd === '/sessions' && arg ? await store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
-      (x) => x.id !== s.id,
+      (x) => x.id !== savedAs(s),
     ),
   );
   if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');

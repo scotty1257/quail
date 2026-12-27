@@ -22,6 +22,7 @@ import { activeRecords, capturedUpto } from '../src/store/memory';
 import { App } from '../src/ui/app';
 import { FakeOllama, type FakeRequest } from './fake-ollama';
 import { typedMessage, WAIT_FOR_GO, watchWrites } from './helpers';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 /*
  * Slash commands in the running terminal app, for what the page has to match (test/desktop-commands.test.ts): what a
@@ -859,6 +860,29 @@ describe('memory capture as the terminal goes on in another conversation', { tim
       await until(a.left, 'quail to leave');
       expect(facts()).toEqual(['Keeps bees.']);
       expect(capturedUpto(a.session.id)).toBe(2);
+    } finally {
+      gate.go();
+      a.stop();
+    }
+  });
+
+  it('reads a second copy at once too when it is left for its original, which has the same session id', async () => {
+    const { a, gate } = await told();
+    try {
+      const { id, cwd } = a.session;
+      // Too long for one line of the box, so it is not looked for there.
+      await a.send(`!${WAITS_FOR_GATE}`);
+      await a.send('\r');
+      await until(() => existsSync(join(cwd, 'started')), 'the command to run');
+      const row = loadSessionById(id);
+      if (!row) throw new Error('not saved');
+      saveSession(row, [...row.messages, typedMessage('elsewhere')]);
+      writeFileSync(join(cwd, 'gate'), '');
+      await until(() => a.session.savedId !== id, 'the second copy');
+      await a.type(`/resume ${id}`);
+      await until(() => a.now() !== a.session, 'the original');
+      // Well before the wait after a turn is over, when it would be read anyway if no turn began in the original.
+      await until(() => fake.requests.some(reads), 'the copy to be read', 3000);
     } finally {
       gate.go();
       a.stop();

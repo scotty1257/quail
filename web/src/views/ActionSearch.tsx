@@ -4,6 +4,7 @@ import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import {
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -54,7 +55,7 @@ import { chosenFolderStart } from './Projects';
 /** What the search needs from the page it opens over. */
 export interface ActionSearchProps {
   route: Route;
-  connection: Pick<Connection, 'request'>;
+  connection: Pick<Connection, 'request' | 'isReady' | 'onState'>;
   conversations: Pick<Conversations, 'get' | 'stopped' | 'subscribe'>;
   /** Where the saved conversations are found by title. */
   saved: Pick<SavedStore, 'titles'>;
@@ -71,9 +72,9 @@ const LABEL = 'Find an action or a conversation';
 const NO_BOX = 'The command did not run, because this conversation is not open.';
 
 /**
- * How long the words typed wait for the engine before the first action is highlighted without its conversations. It
- * answers in a few ms, or within the network's delay in quail web; one that is away must not keep the keyboard from
- * the actions.
+ * How long the words typed, and an Enter pressed on them, wait for the engine before the first action is first without
+ * its conversations. It answers in a few ms, or within the network's delay in quail web; one that is away must not keep
+ * the keyboard from the actions.
  */
 const TITLES_WAIT_MS = 500;
 
@@ -98,6 +99,8 @@ export function ActionSearch(props: ActionSearchProps): ReactNode {
   const [openAt, setOpenAt] = useState<string>();
   const open = offered && openAt === place;
   const nothingFocused = useRef(false);
+  /** Whether the engine left the search waiting, the last time it was asked (useTitles). */
+  const isSlow = useRef(false);
 
   // Drawn at once, so the dialog has given the focus back before what was picked runs.
   const close = useCallback(() => {
@@ -116,7 +119,6 @@ export function ActionSearch(props: ActionSearchProps): ReactNode {
   const goingTo = useRef<string>(undefined);
   // Another page has come up under it, whose actions are others: it does not open again on the way back. A conversation
   // picked here has the keyboard in its message box: the box that had it before went away with its page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the page is the trigger
   useEffect(() => {
     setOpenAt(undefined);
     if (goingTo.current === place && !coarsePointer()) composerAsks.ask('focus');
@@ -157,7 +159,7 @@ export function ActionSearch(props: ActionSearchProps): ReactNode {
       width={600}
       padding={0}
     >
-      {open && <SearchBox {...props} onPick={pick} onEscape={() => closeBy('Escape')} />}
+      {open && <SearchBox {...props} isSlow={isSlow} onPick={pick} onEscape={() => closeBy('Escape')} />}
     </Dialog>
   );
 }
@@ -244,38 +246,71 @@ interface TitlesFound {
   rows: readonly SessionRow[];
   /** They are all there is for these words (answersTitles). */
   isAnswered: boolean;
-  /** Nothing more is waited for: it has answered, it could not, or it has had TITLES_WAIT_MS. */
+  /** Nothing more is waited for: it has answered, it could not, or it has had its time (TITLES_WAIT_MS). */
   isSettled: boolean;
 }
 
-/** Asks the engine for the conversations whose title holds the words typed, unless its last answer has them all. */
-function useTitles(saved: ActionSearchProps['saved'], query: string): TitlesFound {
+/** Whether there is an engine to ask now. What is asked without one waits for it, however long that takes. */
+function useIsReady(connection: ActionSearchProps['connection']): boolean {
+  const subscribe = useCallback((fn: () => void) => connection.onState(fn), [connection]);
+  return useSyncExternalStore(subscribe, () => connection.isReady());
+}
+
+/**
+ * Asks the engine for the conversations whose title holds the words typed, unless its last answer has them all. Only
+ * the words in the box are asked for, and only while there is an engine: with the connection back, those that are still
+ * there are asked for then.
+ *
+ * `isSlow` says that it left words waiting, for this opening of the search and the next: from then on nothing waits,
+ * until an answer has come.
+ */
+function useTitles(saved: ActionSearchProps['saved'], query: string, engine: EngineView): TitlesFound {
+  const { isReady, isSlow } = engine;
   const [answer, setAnswer] = useState<TitleAnswer>();
   const [gaveUpOn, setGaveUpOn] = useState<string>();
   const isAnswered = answersTitles(query, answer);
   useEffect(() => {
     if (isAnswered) return;
+    const letGo = () => {
+      isSlow.current = true;
+      setGaveUpOn(query);
+    };
+    if (!isReady) return letGo();
+    if (isSlow.current) letGo();
     // An answer for words typed over is dropped. One that comes after the wait still shows.
     let current = true;
-    const giveUp = () => current && setGaveUpOn(query);
-    const waited = setTimeout(giveUp, TITLES_WAIT_MS);
-    saved.titles(query).then((rows) => current && setAnswer({ query, rows }), giveUp);
+    const waited = setTimeout(letGo, TITLES_WAIT_MS);
+    saved.titles(query).then(
+      (rows) => {
+        isSlow.current = false;
+        if (!current) return;
+        setAnswer({ query, rows });
+        setGaveUpOn(undefined);
+      },
+      () => current && setGaveUpOn(query),
+    );
     return () => {
       current = false;
       clearTimeout(waited);
     };
-  }, [saved, query, isAnswered]);
+  }, [saved, query, isAnswered, isReady, isSlow]);
   return { rows: answer?.rows ?? NO_ROWS, isAnswered, isSettled: isAnswered || gaveUpOn === query };
 }
 
+/** The engine as the search finds it: whether it is there, and whether it last left the search waiting (useTitles). */
+interface EngineView {
+  isReady: boolean;
+  isSlow: RefObject<boolean>;
+}
+
 /** The folders a conversation's row leaves out, as on the Conversations page (findDefaultFolders); none until known. */
-function useDefaultFolders({ request }: ActionSearchProps['connection']): readonly string[] {
-  const [folders, setFolders] = useState<readonly string[]>([]);
+function useDefaultFolders({ request }: ActionSearchProps['connection'], isReady: boolean): readonly string[] {
+  const [folders, setFolders] = useState<readonly string[]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked once, each time the search opens
   useEffect(() => {
-    findDefaultFolders(request).then(setFolders, () => {});
-  }, []);
-  return folders;
+    if (isReady && !folders) findDefaultFolders(request).then(setFolders, () => {});
+  }, [isReady]);
+  return folders ?? [];
 }
 
 /** Keeps a key from everything else on the page. */
@@ -289,17 +324,23 @@ function keepKey(e: Event): void {
  * in the same box, which keeps the focus throughout.
  */
 function SearchBox({
+  isSlow,
   onPick,
   onEscape,
   ...page
-}: ActionSearchProps & { onPick: (action: PaletteAction, words?: string) => void; onEscape: () => void }): ReactNode {
+}: ActionSearchProps & {
+  isSlow: EngineView['isSlow'];
+  onPick: (action: PaletteAction, words?: string) => void;
+  onEscape: () => void;
+}): ReactNode {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const actions = paletteActions(useActionView(page));
   const [query, setQuery] = useState('');
-  const titles = useTitles(page.saved, query);
-  const defaults = useDefaultFolders(page.connection);
+  const isReady = useIsReady(page.connection);
+  const titles = useTitles(page.saved, query, { isReady, isSlow });
+  const defaults = useDefaultFolders(page.connection, isReady);
   const conversations = conversationRows(titles.rows, query, { defaults, now: Date.now() });
   const sections = actionSections(actions, query, conversations);
   const rows = sections.flatMap((section) => section.rows);
@@ -309,8 +350,8 @@ function SearchBox({
    * Enter does nothing.
    *
    * Undefined from each letter typed until the first row is sure to stay the first: conversations go above the actions,
-   * so until the engine has answered for these words nothing is highlighted, and an Enter pressed that soon does
-   * nothing either. An action typed by its whole name is first whatever is found.
+   * so until the engine has answered for these words nothing is highlighted, and an Enter pressed that soon is held
+   * (heldOn). An action typed by its whole name is first whatever is found.
    */
   const [marked, setMarked] = useState<string>();
   const isFirstSure = titles.isSettled || namesAction(actions, query);
@@ -347,6 +388,7 @@ function SearchBox({
   useEffect(() => showSelected(list.current), [selected, query, asking, rows.length]);
 
   const type = (text: string) => {
+    dropHeld();
     setQuery(text);
     setMarked(undefined);
   };
@@ -358,11 +400,31 @@ function SearchBox({
     setWords('');
     setAsking({ action, question });
   };
+  /**
+   * The words an Enter was pressed on before their first row was sure. It picks that row once it is, so the same words
+   * and Enter do the same however long the engine takes. Whatever is done in between drops it: the press was for the
+   * search as it stood.
+   */
+  const heldOn = useRef<string>(undefined);
+  const dropHeld = useCallback(() => {
+    heldOn.current = undefined;
+  }, []);
   const enter = () => {
+    dropHeld();
     if (asking) {
       if (words.trim()) onPick(asking.action, words.trim());
     } else if (rows[selected]) choose(rows[selected]);
+    else if (marked === undefined && !isFirstSure) heldOn.current = query;
   };
+  const enterHeld = useRef(() => {});
+  enterHeld.current = () => {
+    if (heldOn.current === query && isFirstSure) enter();
+  };
+  // After the drawing that made the first row sure, not in it: a pick closes the search at once (flushSync).
+  useEffect(() => {
+    if (isFirstSure) queueMicrotask(() => enterHeld.current());
+  }, [isFirstSure]);
+  useEffect(() => dropHeld, [dropHeld]);
   const onKeyDown = (e: KeyboardEvent) => {
     // An input method's own Enter and arrows choose what is being composed.
     if (isImeKeyEvent(e.nativeEvent)) return;
@@ -371,6 +433,7 @@ function SearchBox({
       if (!e.repeat) enter();
       return;
     }
+    dropHeld();
     if (!listed || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
     const next = nextAnswer(e.key, { at: selected, count: rows.length, typing: true });
     if (next === undefined) return;
@@ -387,7 +450,14 @@ function SearchBox({
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: a press beside the box leaves the focus in it, and does nothing else.
-    <div className="action-box" onMouseDown={(e) => e.target !== input.current && holdFocus(e)}>
+    <div
+      className="action-box"
+      onMouseDown={(e) => {
+        dropHeld();
+        if (e.target !== input.current) holdFocus(e);
+      }}
+      onBlur={dropHeld}
+    >
       <TextInput
         ref={input}
         hasAutoFocus
@@ -413,7 +483,10 @@ function SearchBox({
             sections,
             selected,
             words: (row) => ({ id: row.id, name: row.name, hint: row.about, key: row.key }),
-            onHover: (i) => setMarked(rows[i].id),
+            onHover: (i) => {
+              dropHeld();
+              setMarked(rows[i].id);
+            },
             onPick: choose,
           })}
         </div>

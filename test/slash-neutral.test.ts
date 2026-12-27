@@ -500,6 +500,17 @@ describe('commands without the terminal UI', () => {
       expect(lists).toEqual([lists[0], lists[0], lists[0]]);
     });
 
+    it('/resume lists the original of a second copy, and not the copy, which is the one here', async () => {
+      store.saveSession({ id: 'copy', mode: 'chat', model: 'm', title: 'The kitchen (2)', cwd: '/x' }, [
+        { role: 'user', content: 'hello' },
+      ]);
+      for (const line of ['/resume', '/sessions kitchen']) {
+        const { host } = recordingHost({ id: 'one', savedId: 'copy', mode: 'chat' });
+        await runCommand(host, line);
+        expect(vi.mocked(host.pick).mock.calls[0][0].items.map((i) => i.value)).toEqual(['one']);
+      }
+    });
+
     it('/resume <id> looks for that conversation, also in a mode whose list would be empty', async () => {
       const { host, calls } = recordingHost({ mode: 'code' });
       await runCommand(host, '/resume');

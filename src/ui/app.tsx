@@ -20,6 +20,7 @@ import { loadSkills } from '../custom/skills';
 import { TITLES_SHOWN } from '../interaction/actionsearch';
 import type { ContextBreakdown } from '../interaction/contextview';
 import { routeInput } from '../interaction/input';
+import { savedAs } from '../interaction/lifecycle';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
 import type { SendAgain } from '../interaction/slash/host';
@@ -541,7 +542,7 @@ export function App({
       search: findableActions((typed) => searchTitles(typed, TITLES_SHOWN)),
       onSelect: (value) => {
         // The conversation on screen is where the owner is by closing the list.
-        if (value === resumeLine(sessionRef.current.id)) return;
+        if (value === resumeLine(savedAs(sessionRef.current))) return;
         // A conversation's row is no action of the list, and says the whole command.
         latestRunAction.current(actions.find((a) => a.value === value) ?? { label: value, value });
       },

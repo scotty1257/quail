@@ -155,7 +155,7 @@ describe('the saved-conversations store', () => {
     expect((await store.search('parser')).map((r) => r.id)).toEqual(['a']);
   });
 
-  it('asks for the titles that hold the words, again when the connection dropped under it', async () => {
+  it('asks once for the titles that hold the words, and leaves asking again after a drop to the action search', async () => {
     const asked: unknown[] = [];
     let drops = 1;
     const store = savedStore((async (method: string, params: unknown) => {
@@ -163,6 +163,7 @@ describe('the saved-conversations store', () => {
       if (drops-- > 0) throw new RequestError('offline', 'The connection dropped.');
       return { sessions: [row('a', 1)] };
     }) as never);
+    await expect(store.titles(' parser ')).rejects.toThrow('The connection dropped.');
     expect((await store.titles(' parser ')).map((r) => r.id)).toEqual(['a']);
     const request = ['sessions.list', { query: 'parser', titles: true, limit: 6 }];
     expect(asked).toEqual([request, request]);

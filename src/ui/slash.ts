@@ -12,6 +12,7 @@ import { ownHelpRows } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../custom/skills';
 import { editRefusal } from '../interaction/input';
+import { savedAs } from '../interaction/lifecycle';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, type PromptCommand, promptCommandNamed } from '../mcp/prompts';
@@ -158,7 +159,7 @@ export function commandHostFor(
     replaceSession: (next) => {
       // The conversation that is left (/resume, /fork) is captured now, as for /clear: nothing else here would wait for
       // it. The same one in another mode goes on, and so does its wait.
-      if (next.id !== session.id) void flushCapture(session.id).catch(() => {});
+      if (savedAs(next) !== savedAs(session)) void flushCapture(session.id).catch(() => {});
       session = next;
       h.switchSession(next);
     },

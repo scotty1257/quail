@@ -10,7 +10,8 @@ import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import type * as Dictate from '../src/voice/dictate';
 import { FakeOllama, held } from './fake-ollama';
 import { fullscreenApp, until, wait } from './fullscreen-app';
-import { tempDir } from './helpers';
+import { realTempDir, tempDir } from './helpers';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 /*
  * The action search (ctrl+p) in the running terminal app: what it opens over, that a pick leaves the draft and the ↑
@@ -471,6 +472,42 @@ describe('a conversation found by its title', { timeout: 30_000 }, () => {
       await until(() => !a.has(TITLE), 'the list to close');
       await wait(100);
       expect(a.has('Resumed') || a.has('Answer to')).toBe(false);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('is the original again when this window went on in a second copy of it, which is the one on screen', async () => {
+    const a = await open();
+    const project = realTempDir('app-actions-project');
+    try {
+      a.session.cwd = project;
+      await a.press('!echo printed\r');
+      await until(() => store.loadSessionById(a.session.id) !== undefined, 'the conversation to be saved');
+      // Another window writes in it while something runs here.
+      await a.press(`!${WAITS_FOR_GATE}\r`);
+      await until(() => existsSync(join(project, 'started')), 'the command to run');
+      const row = store.loadSessionById(a.session.id);
+      if (!row) throw new Error('not saved');
+      const elsewhere = { role: 'assistant', content: 'Elsewhere.' };
+      store.saveSession({ ...row, title: 'Two windows' }, [...row.messages, elsewhere]);
+      writeFileSync(join(project, 'gate'), '');
+      await until(() => a.has('also went on in another window'), 'the second copy');
+      const copy = a.session.savedId ?? '';
+      expect(copy).not.toBe(a.session.id);
+      store.renameSession(copy, 'My copy');
+
+      await search(a, 'my copy');
+      await a.press(ENTER);
+      await until(() => !a.has(TITLE), 'the list to close');
+      await wait(100);
+      expect(a.has('Resumed')).toBe(false);
+
+      await search(a, 'two windows');
+      expect(a.has('❯ Two windows')).toBe(true);
+      await a.press(ENTER);
+      await until(() => a.has('Resumed “Two windows”'), 'the original');
+      expect(a.has('Elsewhere.')).toBe(true);
     } finally {
       a.stop();
     }

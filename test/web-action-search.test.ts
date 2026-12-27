@@ -11,8 +11,9 @@ import { inPage } from './terminal-harness';
  * `start(o)` puts a conversation (or `route`'s page) and the search on the page, fed by hand: `ask`, `approve` and
  * `busy` are the engine's frames, `requests` what it was sent. `commands` is its answer to command.list, or what to do
  * instead of one, and `titles(query)` its answer to a search of the conversations' titles: none, unless it is given.
- * `others` are the ids of more conversations that are open. With `app` the page has the desktop's bridge, and
- * `menu(kind)` is a press in its menu.
+ * `others` are the ids of more conversations that are open. `connected(is)` drops the connection, which fails what was
+ * asked and not answered, or brings it back. With `app` the page has the desktop's bridge, and `menu(kind)` is a press
+ * in its menu.
  */
 const ENTRY = {
   stdin: {
@@ -22,6 +23,7 @@ const ENTRY = {
       import { allowHeld } from './web/src/approval';
       import { Conversations } from './web/src/store';
       import { keepHeldEnter } from './web/src/focus';
+      import { RequestError } from './web/src/connection';
       import { savedStore } from './web/src/saved';
       import { ActionSearch } from './web/src/views/ActionSearch';
       import { Conversation } from './web/src/views/Conversation';
@@ -32,10 +34,14 @@ const ENTRY = {
         const menuFns = new Set();
         const requests = [];
         const log = [];
+        const stateFns = new Set();
+        const dropped = new Set();
+        let ready = true;
         const connection = {
+          isReady: () => ready,
           onSaved: () => () => {},
           onEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
-          onState: () => () => {},
+          onState: (fn) => { stateFns.add(fn); fn(ready ? 'ready' : 'offline'); return () => stateFns.delete(fn); },
           onUnsure: () => () => {},
           follow: () => {},
           offers: () => false,
@@ -44,7 +50,10 @@ const ENTRY = {
             requests.push([method, params]);
             if (method === 'command.list') return o.commands ? o.commands() : new Promise(() => {});
             if (method === 'command.invoke') return new Promise(() => {});
-            if (method === 'sessions.list') return { sessions: (await o.titles?.(params.query)) ?? [] };
+            if (method === 'sessions.list') {
+              const drop = new Promise((_, fail) => dropped.add(() => fail(new RequestError('offline', 'Dropped.'))));
+              return { sessions: (await Promise.race([o.titles?.(params.query), drop])) ?? [] };
+            }
             if (method === 'session.live') return { sessions: [], roots: ['/home/me'] };
             return method === 'session.open' ? { sessionId: params.cwd ?? 's', mode: 'code', model: 'm', title: 'T' } : {};
           },
@@ -87,6 +96,12 @@ const ENTRY = {
         return {
           requests, log,
           show: (route) => show(route),
+          connected: (is) => {
+            ready = is;
+            if (!is) for (const drop of dropped) drop();
+            dropped.clear();
+            for (const fn of [...stateFns]) fn(is ? 'ready' : 'offline');
+          },
           menu: (kind) => { for (const fn of [...menuFns]) fn({ kind }); },
           busy: (busy = true) => frame({ kind: 'status.changed', mode: 'code', model: 'm', auto: false, planMode: false, busy }),
           ask: (promptId, title, labels, type = 'pick') =>
@@ -593,30 +608,200 @@ describe.runIf(process.platform === 'darwin')('the action search', () => {
     expect([got.open, got.turns, got.lines]).toEqual([false, [], []]);
   }, 60_000);
 
-  it('highlights nothing until the engine has looked, so an Enter that comes sooner opens nothing', async () => {
+  it.each([
+    [0, 0],
+    [90, 0],
+    [90, 30],
+    [90, 80],
+    [150, 0],
+  ])(
+    'opens the first row once, however long the engine takes: it answers after %i ms, and Enter came at %i',
+    async (answers, at) => {
+      const got = await page(
+        `
+        const ms = (n) => new Promise((r) => setTimeout(r, n));
+        await find();
+        write(field(), 'comp');
+        const early = { marked: marked() ?? 'none', rows: rows().includes('Compact the conversation'), note: note() };
+        if (${at}) await ms(${at});
+        press('Enter');
+        // Held down until after the row has opened.
+        for (let i = 0; i < 10; i++) { await ms(20); press('Enter', { repeat: true }); }
+        const opened = p.log.length;
+        // And once more, by someone who thought it was lost.
+        press('Enter');
+        await ms(200);
+        return { early, opened, open: !!dialog(), log: p.log, lines: lines(), turns: sent('turn.submit') };
+      `,
+        {
+          start: `{ others: ['c1'], titles: () => new Promise((done) =>
+            setTimeout(() => done([{ id: 'c1', title: 'Compare ferries', cwd: '/w', updated: 1 }]), ${answers})) }`,
+        },
+      );
+      // The actions show at once, and none is highlighted, because a conversation may still come above them.
+      expect(got.early).toEqual({ marked: 'none', rows: true, note: '' });
+      expect(got.opened).toBe(1);
+      expect(got.log).toEqual([['go', { page: 'conversation', id: 'c1' }]]);
+      expect([got.open, got.lines, got.turns]).toEqual([false, [], []]);
+    },
+    60_000,
+  );
+
+  it('runs the first action for a held Enter when no answer comes, and waits no more until one does', async () => {
     const got = await page(
       `
       await find();
       write(field(), 'comp');
-      const early = { marked: marked() ?? 'none', rows: rows().includes('Compact the conversation'), note: note() };
+      const start = performance.now();
       press('Enter');
-      const pressed = { open: !!dialog(), did: [p.log.length, lines().length] };
-      answer([{ id: 'c1', title: 'Compare ferries', cwd: '/w', updated: 1 }]);
-      await soon();
-      const then = marked();
-      // Typed whole, an action is first whatever is found: it does not wait.
-      write(field(), 'compact');
-      const named = marked();
+      while (dialog() && performance.now() - start < 3000) await soon();
+      const waited = performance.now() - start;
+      await wait();
+      const first = lines();
+      await later();
+      // Opened again, it does not wait for an engine that kept it waiting.
+      await find();
+      write(field(), 'comp'); await wait();
+      const again = marked();
       press('Enter'); await wait();
-      return { early, pressed, then, named, log: p.log, lines: lines() };
+      const second = { open: !!dialog(), lines: lines() };
+      await later();
+      await find();
+      write(field(), 'comp'); await wait();
+      answer([{ id: 'c1', title: 'Compare ferries', cwd: '/w', updated: 1 }]); await soon();
+      // It has answered: the next words wait for it again.
+      write(field(), 'compa');
+      write(field(), 'the'); await wait();
+      return { waited, first, again, second, then: marked() ?? 'none', log: p.log };
     `,
       { start: HELD_TITLES },
     );
-    expect(got.early).toEqual({ marked: 'none', rows: true, note: '' });
-    expect(got.pressed).toEqual({ open: true, did: [0, 0] });
-    expect(got.then).toBe('Compare ferries');
-    expect(got.named).toBe('Compact the conversation');
-    expect([got.log, got.lines]).toEqual([[], ['/compact']]);
+    expect(got.waited).toBeGreaterThan(400);
+    expect(got.waited).toBeLessThan(1500);
+    expect(got.first).toEqual(['/compact']);
+    expect(got.again).toBe('Compact the conversation');
+    expect(got.second).toEqual({ open: false, lines: ['/compact', '/compact'] });
+    expect([got.then, got.log]).toEqual(['none', []]);
+  }, 60_000);
+
+  it('does not wait with an action typed by its whole name, which is first whatever is found', async () => {
+    const got = await page(
+      `
+      await find();
+      write(field(), 'settings');
+      const named = marked();
+      press('Enter');
+      return { named, open: !!dialog(), log: p.log };
+    `,
+      { start: HELD_TITLES },
+    );
+    expect(got).toEqual({ named: 'Settings', open: false, log: [['go', { page: 'settings' }]] });
+  }, 60_000);
+
+  it('drops a held Enter for whatever is done before the engine answers', async () => {
+    const got = await page(
+      `
+      const found = [{ id: 'c1', title: 'Compare ferries', cwd: '/w', updated: 1 }];
+      const point = (el, type) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      const other = document.createElement('dialog');
+      other.innerHTML = '<button>Reload</button>';
+      document.body.append(other);
+      const between = {
+        nothing: () => {},
+        edit: () => { write(field(), 'compa'); },
+        'edit and back': () => { write(field(), 'compa'); write(field(), 'comp'); },
+        'an arrow down': () => press('ArrowDown'),
+        'an arrow in the words': () => press('ArrowLeft'),
+        hover: () => point(dialog().querySelector('[role="option"]'), 'mousemove'),
+        'a click in the box': () => point(field(), 'mousedown'),
+        Escape: () => press('Escape'),
+        'the key that opened it': () => press('p', { metaKey: true }),
+        'another page': () => p.show({ page: 'health' }),
+        'another dialog': () => other.showModal(),
+      };
+      const did = {};
+      for (const [name, act] of Object.entries(between)) {
+        p.show({ page: 'conversation', id: 's' }); await wait();
+        await find();
+        write(field(), 'comp');
+        press('Enter');
+        const before = p.log.length + lines().length;
+        await act(); await wait();
+        answer(found);
+        await soon();
+        did[name] = p.log.length + lines().length - before;
+        other.close();
+        await wait();
+        if (dialog()) press('Escape');
+        await later();
+      }
+      return did;
+    `,
+      { start: `{ others: ['c1'], ...${HELD_TITLES} }` },
+    );
+    const { nothing, ...others } = got;
+    expect(nothing).toBe(1);
+    expect(Object.keys(others)).toHaveLength(10);
+    expect(Object.entries(others).filter(([, count]) => count !== 0)).toEqual([]);
+  }, 60_000);
+
+  it('asks for the words of a held Enter first when the first row needs some', async () => {
+    const got = await page(
+      `
+      await find();
+      write(field(), 'rena');
+      press('Enter');
+      answer([]);
+      await soon();
+      const asked = { note: note(), words: field().value };
+      press('Enter'); await wait();
+      return { asked, open: !!dialog(), lines: lines() };
+    `,
+      { start: HELD_TITLES },
+    );
+    expect(got.asked).toEqual({
+      note: 'Rename the conversation: press Enter to run it, or Esc to go back.',
+      words: '',
+    });
+    expect([got.open, got.lines]).toEqual([true, []]);
+  }, 60_000);
+
+  it('waits for nothing while the connection is down, and asks for the last words alone once it is back', async () => {
+    const got = await page(
+      `
+      const queries = () => sent('sessions.list').map((q) => q.query);
+      const folders = () => sent('session.live').length;
+      await find();
+      write(field(), 'comp');
+      press('Enter');
+      const held = lines().length;
+      p.connected(false);
+      await soon();
+      const cut = { held, open: !!dialog(), lines: lines(), asked: queries() };
+      await later();
+      const folderAsks = folders();
+      await find();
+      for (const words of ['c', 'co', 'com', 'comp']) { write(field(), words); await wait(); }
+      const down = { marked: marked(), asked: queries().length, folders: folders() - folderAsks };
+      p.connected(true); await wait();
+      const back = { asked: queries(), marked: marked() };
+      answer([{ id: 'c1', title: 'Compare ferries', cwd: '/w', updated: 1 }]); await soon();
+      const answered = { first: rows()[0], marked: marked() };
+      // Closed over a dropped search, nothing is asked again.
+      write(field(), 'zoo'); await wait();
+      const count = queries().length;
+      p.connected(false); await wait();
+      press('Escape'); await wait();
+      p.connected(true); await soon();
+      return { cut, down, back, answered, closed: queries().length - count };
+    `,
+      { start: HELD_TITLES },
+    );
+    expect(got.cut).toEqual({ held: 0, open: false, lines: ['/compact'], asked: ['comp'] });
+    expect(got.down).toEqual({ marked: 'Compact the conversation', asked: 1, folders: 0 });
+    expect(got.back).toEqual({ asked: ['comp', 'comp'], marked: 'Compact the conversation' });
+    expect(got.answered).toEqual({ first: 'Compare ferries', marked: 'Compact the conversation' });
+    expect(got.closed).toBe(0);
   }, 60_000);
 
   it('gives the keyboard to the actions when the engine is slow, and what it then finds moves no highlight', async () => {

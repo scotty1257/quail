@@ -23,7 +23,9 @@ Everything works from the keyboard, has a name a screen reader can say, and hold
   actions follow under Actions. An empty search is as today, and one that starts with `/` finds only commands.
 - Conversations come first, except when an action's name is exactly what was typed: "settings" and Enter still opens
   Settings.
-- Rows never change under a pressed Enter: it opens the row that was marked when it went down.
+- Rows never change under a pressed Enter: it opens the row that was marked when it went down. One pressed before the
+  conversations are in waits for them, half a second at most, and opens the first row then. Anything done in between
+  (an edit, an arrow, a click, Esc) drops it.
 - In the terminal, ctrl+p does the same, and picking one resumes it as `/resume` would.
 
 ## 3. A bar while the model reads (all three)

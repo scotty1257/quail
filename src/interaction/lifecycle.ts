@@ -84,6 +84,12 @@ export function waitingNotice({ savedId }: Pick<Session, 'savedId'>): string | u
 }
 
 /**
+ * The id of the saved conversation a session is. When another window wrote in it too, that is the second copy this one
+ * went on in: the row under the session's own id is the other window's then, and can be gone to like any other.
+ */
+export const savedAs = ({ id, savedId }: Pick<Session, 'id' | 'savedId'>): string => savedId ?? id;
+
+/**
  * The session /resume switches to: the saved conversation, with this run's choices kept. The --allow and --deny
  * rules, auto mode and plan mode (code mode only) were picked for this run, not for the session on disk, so
  * resuming another conversation mustn't reset them. The thinking level belongs to the model (keepThink). /web belongs

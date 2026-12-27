@@ -52,8 +52,8 @@ export interface SavedStore {
   search(query: string): Promise<SessionRow[]>;
   /**
    * The conversations the action search (⌘P) lists for the words typed: by title alone, however old, best first and
-   * TITLES_SHOWN at most. Asked again when the connection drops, as a search is. An engine from before protocol 1.30
-   * can't read the request, and finds none.
+   * TITLES_SHOWN at most. Asked once: a drop fails it, and only the action search knows whether its words still stand
+   * once the connection is back. An engine from before protocol 1.30 can't read the request, and finds none.
    */
   titles(query: string): Promise<SessionRow[]>;
   rename(id: string, title: string): Promise<void>;
@@ -164,7 +164,7 @@ export function savedStore(request: Request): SavedStore {
       if (!takesTitles) return [];
       const params = { query: query.trim(), titles: true, limit: TITLES_SHOWN };
       try {
-        return (await untilAnswered(() => request('sessions.list', params))).sessions;
+        return (await request('sessions.list', params)).sessions;
       } catch (e) {
         if (!isUnread(e)) throw e;
         takesTitles = false;
