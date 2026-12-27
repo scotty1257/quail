@@ -9647,6 +9647,67 @@ button.row-title:disabled {
   pointer-events: none;
 }
 
+/* The /tune dialog: a model's values in two groups, each a field over what applies now and what the maker suggests, in
+   as many columns as the dialog fits. The contents start on the header's inset, as the preview dialog's do. */
+.tune {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-6);
+  min-width: 0;
+  padding-inline: var(--spacing-4);
+  padding-block-end: var(--spacing-4);
+}
+
+.tune-title {
+  overflow-wrap: anywhere;
+}
+
+.tune-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--spacing-8) * 8)), 1fr));
+  gap: var(--spacing-4) var(--spacing-8);
+}
+
+.tune-group > :first-child {
+  grid-column: 1 / -1;
+}
+
+.tune-row,
+.tune-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.tune-foot {
+  gap: var(--spacing-2);
+}
+
+/* The facts and the buttons on one line, as tall with a button as without, so using one moves nothing under it. */
+.tune-about,
+.tune-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--spacing-3);
+}
+
+.tune-about {
+  column-gap: var(--spacing-1);
+  min-block-size: var(--size-element-sm);
+}
+
+/* With no facts before it, a button's word starts where they would, its padding outside the row. */
+.tune-facts:empty {
+  display: none;
+}
+
+.tune-facts:empty + * {
+  margin-inline-start: calc(var(--spacing-3) * -1);
+}
+
 /* Screenshot…'s picker (ScreenshotPicker): the screens, then the windows, each a grid of thumbnails over their names,
    as many columns as the dialog fits. The contents start on the header's inset, as the preview dialog's do. */
 .shot-picker {

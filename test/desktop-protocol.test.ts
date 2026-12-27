@@ -126,6 +126,10 @@ describe('valid and invalid frame fixtures', () => {
       'request-sessions-list.json',
       'request-sessions-pin.json',
       'request-todos-set.json',
+      'request-tune-get.json',
+      'request-tune-reload.json',
+      'request-tune-reset.json',
+      'request-tune-set.json',
       'request-turn-interrupt.json',
       'request-turn-submit-queued.json',
       'request-turn-submit.json',
@@ -223,7 +227,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(71);
+    expect(Object.keys(methodSchemas)).toHaveLength(74);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -235,6 +239,9 @@ describe('request params are checked against their method', () => {
         'sessions.inspect',
         'sessions.pin',
         'todos.set',
+        'tune.get',
+        'tune.set',
+        'tune.reload',
         'config.set',
         'files.complete',
         'image.read',
@@ -394,8 +401,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.26 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 26 });
+  it('is 1.27 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 27 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

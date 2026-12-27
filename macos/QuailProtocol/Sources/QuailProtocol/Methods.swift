@@ -10,6 +10,10 @@ enum Methods {
 
     private static let sessionId = req("sessionId", .nonEmptyString)
     private static let uid = req("uid", .nonEmptyString)
+    /// The model whose values a tune method is about, and the mode whose temperature applies while none is set.
+    private static let tuned = [
+        req("model", .text(min: 1, max: 500)), req("mode", .oneOf(["code", "work", "chat", "ask"])),
+    ]
 
     /// The params fields of each method. The keys are the method names a request may carry.
     static let paramFields: [String: [Field]] = [
@@ -69,6 +73,10 @@ enum Methods {
         "todos.set": [req("id", .sequence), req("done", .bool)],
         "config.fields": [],
         "config.set": [req("key", .nonEmptyString), req("value", .anyOf([.string, .number, .bool]))],
+        // 1.27: the /tune dialog. A `value` of null takes the owner's value out.
+        "tune.get": tuned,
+        "tune.set": tuned + [req("key", .text(min: 1, max: 50)), req("value", .anyOf([.number, .null]))],
+        "tune.reload": tuned,
         "doctor.run": [],
         "stats.get": [opt("days", .count)],
         "models.list": [],

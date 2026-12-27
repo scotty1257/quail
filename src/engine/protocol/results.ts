@@ -204,6 +204,45 @@ export type FieldWithValue = {
   note?: string;
 };
 
+/** One value of the /tune dialog (src/models/tune.ts TuneRow), 1.27. */
+export type TuneRow = {
+  key:
+    | 'temperature'
+    | 'topP'
+    | 'topK'
+    | 'minP'
+    | 'presencePenalty'
+    | 'repeatPenalty'
+    /** These two change how the model loads, and only the desktop app may set them. */
+    | 'ctxSize'
+    | 'batchSize';
+  group: 'Answering' | 'Loading';
+  label: string;
+  help: string;
+  min: number;
+  max: number;
+  /** Whether it takes whole numbers only. */
+  integer: boolean;
+  /** The owner's value; absent when none is set. */
+  value?: number;
+  /** What applies now, in words: "0.2 in code mode", "65536 after a reload". */
+  now: string;
+  /** What the model's maker suggests; without `value` it is no one number to set. */
+  maker?: { text: string; value?: number };
+  /** Why this client can't change it. */
+  locked?: string;
+};
+
+/** The /tune dialog of one model (src/models/tune.ts TuneView), 1.27. */
+export type TuneView = {
+  model: string;
+  /** The model's name, short enough for a heading. */
+  name: string;
+  rows: TuneRow[];
+  /** Whether the saved loading values wait for the model to load again. */
+  reload: boolean;
+};
+
 /** One doctor check. */
 export type DoctorCheck = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix?: string };
 
@@ -405,6 +444,10 @@ export type MethodResults = {
    * what it doesn't reach (a conversation where web search was turned off), in sentences to show after "Saved.".
    */
   'config.set': { saved: true; applies: 'now' | 'restart'; note?: string };
+  /** The rows as they are after what was asked. `note` is a sentence to show, such as how the reload went. */
+  'tune.get': { view: TuneView; note?: string };
+  'tune.set': { view: TuneView; note?: string };
+  'tune.reload': { view: TuneView; note?: string };
   'doctor.run': { checks: DoctorCheck[]; markdown: string };
   'stats.get': { days: number; models: ModelStatsRow[] };
   /** `incomplete` when a hosted catalogue could not be read, so the list may be missing models. */

@@ -517,8 +517,9 @@ export function valueToSave(field: FieldWithValue, next: Value | null, saved: Va
   return next === before || text === before ? undefined : text;
 }
 
-/** The sentence under a number field whose text could not be read as a number; undefined when it was fine. */
+/** The sentence under a number field whose text is not a number it takes; undefined when it was fine. */
 export function numberEntryMessage(error: { kind: string } | null): string | undefined {
+  if (error?.kind === 'fractional') return 'Enter a whole number.';
   return error?.kind === 'unreadable' ? 'Enter a number.' : undefined;
 }
 

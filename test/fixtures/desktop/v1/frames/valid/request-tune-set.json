@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r18","method":"tune.set","params":{"model":"local/ornith-35b-gguf","mode":"code","key":"temperature","value":0.8}}

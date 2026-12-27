@@ -88,7 +88,8 @@ within five seconds, the engine gets the app's own environment with Homebrew's a
 and Health says the keys exported in `~/.zshrc` are missing.
 
 **Settings for the person at the Mac.** Settings can change the machine settings a browser can't: `local.*`,
-auto-approve, the sandbox and permissions. It shows where config.toml is, with **Open config.toml**, the app's
+auto-approve, the sandbox and permissions. So can `/tune`, whose loading values (the context window, the prompt batch
+size) and Reload model a browser doesn't have. Settings shows where config.toml is, with **Open config.toml**, the app's
 version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and
 devices aren't in the app; memory sync with quail.fly still works once `quail remote login` has been run.
 

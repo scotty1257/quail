@@ -19,11 +19,13 @@ import type {
   MethodResult,
   MethodResults,
   SessionRow,
+  TuneView,
 } from '../src/engine/protocol/results';
 import type { Catalog, CatalogPlugin, CatalogServer, CatalogSkill } from '../src/extensions/catalog';
 import type { McpStatus } from '../src/mcp';
 import type { McpServerConfig } from '../src/mcp/transport';
 import { storeEpisode } from '../src/memory/episodes';
+import type { TuneView as EngineTuneView } from '../src/models/tune';
 import * as store from '../src/store/db';
 import { addRecord, editRecord } from '../src/store/memory';
 import type { Connection } from '../web/src/connection';
@@ -50,6 +52,10 @@ describe('method results', () => {
     expectTypeOf<CatalogPlugin>().toExtend<ExtensionPluginRow>();
     expectTypeOf<McpStatus>().toExtend<McpServerStatus>();
     expectTypeOf<McpServerConfig>().toEqualTypeOf<McpServerDefinition>();
+  });
+
+  it("restates the /tune dialog's rows as the engine builds them", () => {
+    expectTypeOf<EngineTuneView>().toEqualTypeOf<TuneView>();
   });
 
   it("types the web client's request by its method", () => {

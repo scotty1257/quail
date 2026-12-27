@@ -634,3 +634,32 @@ which sends no binary, serves neither.
 
 The reply to `config.set` has an optional `note`: what else the change does, or what it does not reach in a conversation
 that is already open, in sentences to show after "Saved.".
+
+## Protocol 1.27
+
+1.27 adds three methods and one surface, for the values `/tune` sets for a local model, and changes no earlier shape.
+Each takes the full `model` id and the conversation's `mode`, whose temperature is what applies while the owner set
+none, and each replies with `{ view, note? }`:
+
+- `tune.get`: the values as they are.
+- `tune.set`: also takes a `key` and a `value`. It saves that number for the model, or takes the owner's out when `value`
+  is `null`. The next request to the model has an answering value, in every conversation.
+- `tune.reload`: gives the llama-server quail started the saved loading values, and loads the model again if it was
+  loaded. `note` is the sentence that says how that went. It is refused as `busy` while any conversation has a turn, a
+  command or a waiting approval.
+
+`view` is `{ model, name, rows, reload }`, always with every row, so a client shows the reply in place of the last one.
+A row is `{ key, group, label, help, min, max, integer, value?, now, maker?, locked? }`. Its `group` is `Answering` (sent
+with each request) or `Loading` (needs the model to load again, and only a model on quail's own llama-server has these).
+`value` is there when the owner set one. `now` says in words what applies, and `maker` what the model's maker suggests:
+`text` to show, and a `value` when it is one number that can be set. `reload` is true while the server has other loading
+values than the saved ones.
+
+Any client may read, and set the answering values. The loading ones are for the desktop app alone, as `local.*` is in
+`config.set`: any other client gets those rows with `locked`, the sentence that says where to change them, and `untrusted`
+for a `tune.set` of one (a reset too) and for `tune.reload`. A row that nobody can change has its own reason in `locked`.
+A hosted model, one that isn't in the models folder, an unknown key and a value outside the limits are `invalid`, with
+the sentence to show.
+
+On the hub, `/tune` sends a `client.effect` that opens the surface `tune`, to the client that typed it alone. The stdio
+helper serves none of the three, and still answers `/tune` with a `command.output` table.

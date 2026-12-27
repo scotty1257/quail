@@ -33,6 +33,7 @@ describe('what a command asks the page to open', () => {
     expect(surfaceAction('output')).toEqual({ show: 'output' });
     expect(surfaceAction('context')).toEqual({ show: 'context' });
     expect(surfaceAction('changes')).toEqual({ show: 'changes' });
+    expect(surfaceAction('tune')).toEqual({ show: 'tune' });
     expect(surfaceAction('elsewhere')).toEqual({ error: expect.stringMatching(/can't open/i) });
   });
 

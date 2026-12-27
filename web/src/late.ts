@@ -96,6 +96,10 @@ export const LATE = {
   'todos.set': press('change the todo', 'Press its box again'),
   'config.fields': 'reads',
   'config.set': press('change the setting', 'Change it again'),
+  'tune.get': 'reads',
+  'tune.set': press('change the value', 'Change it again'),
+  // It stops what the model is saying by then.
+  'tune.reload': press('reload the model', 'Press Reload model again'),
   'doctor.run': 'reads',
   'stats.get': 'reads',
   'models.list': 'reads',

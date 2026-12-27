@@ -547,6 +547,7 @@ export class SessionHub {
         client.following.has(sessionId) ? this.conversations.get(sessionId)?.host.info()?.cwd : undefined,
       isLive: (sessionId) => this.conversations.has(sessionId),
       renameLive: (sessionId, title) => this.conversations.get(sessionId)?.host.rename(sessionId, title) ?? false,
+      working: () => this.hosts().some((host) => !host.idle()),
       closeIdle: (sessionId) => this.closeIdle(sessionId, held),
       closeIdleIn: (folder) => this.closeIdleIn(folder, held),
       liveCwds: () => this.live().map((c) => c.cwd),

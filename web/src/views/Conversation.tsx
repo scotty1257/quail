@@ -79,6 +79,7 @@ import { SideRow } from './SideRow';
 import { StatusBar } from './StatusBar';
 import { TerminalPane } from './Terminal';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
+import { TuneDialog, type Tuned } from './Tune';
 import { useViewerSource, Viewer } from './Viewer';
 import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
 
@@ -142,6 +143,10 @@ function ConversationView({
   // The status line's model button, where the model menu opens and which toggles it.
   const modelButton = useRef<HTMLButtonElement>(null);
 
+  // The model whose values /tune has open.
+  const [tuned, setTuned] = useState<Tuned>();
+  const closeTune = useCallback(() => setTuned(undefined), []);
+
   // Where the context goes, at the ring by Send or from /context.
   const contextMenu = useContextMenu(state?.status.contextUsed);
   const askContext = contextMenu.ask;
@@ -169,6 +174,10 @@ function ConversationView({
             setFirstOnItsWay(false);
           } else if ('show' in action && action.show === 'changes') {
             setDiffOpen(sessionId, true);
+            setFirstOnItsWay(false);
+          } else if ('show' in action && action.show === 'tune') {
+            const status = conversations.get(sessionId)?.status;
+            if (status) setTuned({ model: status.model, mode: status.mode });
             setFirstOnItsWay(false);
           } else if ('show' in action) setOutputAt(conversations.get(sessionId)?.transcript.turnId ?? null);
           else setError(action.error);
@@ -704,6 +713,7 @@ function ConversationView({
           focusAfter={focusAfter('mockups')}
         />
       )}
+      <TuneDialog connection={connection} tuned={tuned} onClose={closeTune} />
     </div>
   );
   // The 3D viewer sits beside the transcript while the conversation has a part open, the mockups while it has a set

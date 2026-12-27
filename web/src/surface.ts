@@ -1,12 +1,12 @@
 import type { Route } from './router';
 
 /** What the page does when a command asks it to open something (a client.effect `open`). */
-export type SurfaceAction = { go: Route } | { show: 'output' | 'context' | 'changes' } | { error: string };
+export type SurfaceAction = { go: Route } | { show: 'output' | 'context' | 'changes' | 'tune' } | { error: string };
 
 /**
  * The page's answer to a command's `open`: /settings goes to the Settings page, /exit (`home`) leaves for home,
- * /output shows the last tool output in place, /context opens the context's breakdown at the ring by Send, and /diff
- * the Changes pane. /connect takes a provider key in the desktop app alone (`inApp`): Settings' Keys, where one is stored
+ * /output shows the last tool output in place, /context opens the context's breakdown at the ring by Send, /diff the
+ * Changes pane, and /tune the dialog of the model's values. /connect takes a provider key in the desktop app alone (`inApp`): Settings' Keys, where one is stored
  * in the Keychain. On quail web the engine answers it itself (src/llm/keyadvice.ts).
  */
 export function surfaceAction(surface: string, inApp = false): SurfaceAction {
@@ -18,6 +18,7 @@ export function surfaceAction(surface: string, inApp = false): SurfaceAction {
     case 'output':
     case 'context':
     case 'changes':
+    case 'tune':
       return { show: surface };
     case 'connect':
       if (inApp) return { go: { page: 'settings', section: 'Keys' } };

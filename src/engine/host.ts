@@ -1376,6 +1376,8 @@ export class SessionHost {
       // Only the hub's pages have the popover (they ask for session.context as it opens); the stdio helper's app
       // doesn't know the surface, so there the command prints its report.
       ...(this.hubServed ? { showContext: () => effect({ effect: 'open', surface: 'context' }) } : {}),
+      // The dialog of the model's values, which reads tune.get as it opens; the stdio helper serves no such method.
+      ...(this.hubServed ? { showTune: () => effect({ effect: 'open', surface: 'tune' }) } : {}),
       // The Changes pane, which the pages have for a conversation in a project (Code and Work); a chat has none.
       ...(this.hubServed && (live.session.mode === 'code' || live.session.mode === 'work')
         ? { showChanges: () => effect({ effect: 'open', surface: 'changes' }) }

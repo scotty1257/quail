@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { type Config, followServers, readConfig, routeModel } from '../config';
+import { type Config, followServers, type Mode, readConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { MCP_SERVER_NAME, mcpServerProblem, removeMcpServerFromFile, saveMcpServer } from '../config/mcpedit';
@@ -24,6 +24,7 @@ import { entitiesWithCounts, recordsAbout } from '../memory/classify';
 import { undoOwnChange } from '../memory/commands';
 import { recentEpisodes, searchEpisodes } from '../memory/episodes';
 import { rebuildProfile, storedProfile } from '../memory/profile';
+import { isLoadKey, isTuneKey, reloadTuned, saveTune, tuneView, untunable } from '../models/tune';
 import { configPath } from '../paths';
 import * as store from '../store/db';
 import { folded } from '../store/match';
@@ -44,7 +45,7 @@ import { type Input, queueLabel, savedQueue } from './input';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
-import type { MethodResult, WaitedMessages } from './protocol/results';
+import type { MethodResult, TuneView, WaitedMessages } from './protocol/results';
 import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
 import { cloneProject, listProjects, removeProject } from './workspace';
 
@@ -70,6 +71,9 @@ export const DATA_METHODS = [
   'todos.set',
   'config.fields',
   'config.set',
+  'tune.get',
+  'tune.set',
+  'tune.reload',
   'doctor.run',
   'stats.get',
   'models.list',
@@ -110,6 +114,8 @@ export interface DataContext {
   isLive(sessionId: string): boolean;
   /** Gives a running conversation its new title, so its next save keeps it; false when it is not running. */
   renameLive?(sessionId: string, title: string): boolean;
+  /** Whether any running conversation is working: a turn, a command or a waiting approval. Unsaid counts as yes. */
+  working?(): boolean;
   /** Closes a running conversation that is not working (saved, its pages told); false when a turn or approval holds it. */
   closeIdle?(sessionId: string): Promise<boolean>;
   /** Closes the idle running conversations in a folder, so a project they use can be removed. */
@@ -220,6 +226,12 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     }
     case 'config.set':
       return configSet(ctx, frame.params.key, frame.params.value);
+    case 'tune.get':
+      return tuneGet(ctx, frame.params);
+    case 'tune.set':
+      return tuneSet(ctx, frame.params);
+    case 'tune.reload':
+      return tuneReload(ctx, frame.params);
     case 'doctor.run': {
       const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: null })))();
       return ok<'doctor.run'>({ checks, markdown: doctorMarkdown(checks) });
@@ -293,10 +305,13 @@ const OPERATOR_METHODS: ReadonlySet<DataMethod> = new Set([
   'extensions.restart',
 ]);
 
+/** Why a browser can't set what a model loads with: it is what the machine runs, as `local.*` is. */
+const LOADING_IN_THE_APP = 'Change this in the Quail app or the terminal.';
+
 /**
- * The refusal for a client that isn't the operator calling an operator method, or reading a server's definition (its
- * env and headers can hold literal secrets); undefined when the call may go on. Anything but an explicit
- * `operator: true` is a browser.
+ * The refusal for a client that isn't the operator calling an operator method, reading a server's definition (its env
+ * and headers can hold literal secrets), or changing how a model loads; undefined when the call may go on. Anything
+ * but an explicit `operator: true` is a browser.
  */
 function operatorRefusal(ctx: DataContext, frame: DataRequest): DataResult | undefined {
   if (ctx.operator === true) return undefined;
@@ -305,6 +320,10 @@ function operatorRefusal(ctx: DataContext, frame: DataRequest): DataResult | und
   }
   if (frame.method === 'extensions.get' && frame.params.kind !== 'skill') {
     return failure('untrusted', "An MCP server's settings can only be seen in the desktop app.");
+  }
+  if (frame.method === 'tune.reload') return failure('untrusted', 'Reload it in the Quail app or the terminal.');
+  if (frame.method === 'tune.set' && isTuneKey(frame.params.key) && isLoadKey(frame.params.key)) {
+    return failure('untrusted', LOADING_IN_THE_APP);
   }
   return undefined;
 }
@@ -618,6 +637,53 @@ function configSet(ctx: DataContext, key: string, value: TomlScalar): DataResult
     const note = [changes, ctx.applySetting?.(field.key)].filter(Boolean).join(' ');
     return ok<'config.set'>({ saved: true, applies: field.applies, ...(note && { note }) });
   });
+}
+
+type Tuned = { model: string; mode: Mode };
+
+/**
+ * The /tune dialog's rows for this client. A browser's loading rows are locked, and say where to change them; one that
+ * can't be changed there either keeps its own reason.
+ */
+async function tuneShown(ctx: DataContext, { model, mode }: Tuned): Promise<TuneView> {
+  const view = await tuneView(ctx.config, model, mode);
+  if (ctx.operator === true) return view;
+  const rows = view.rows.map((r) => (isLoadKey(r.key) ? { ...r, locked: r.locked ?? LOADING_IN_THE_APP } : r));
+  return { ...view, rows };
+}
+
+async function tuneGet(ctx: DataContext, tuned: Tuned): Promise<DataResult> {
+  const why = untunable(ctx.config, tuned.model);
+  if (why) return failure('invalid', why);
+  return ok<'tune.get'>({ view: await tuneShown(ctx, tuned) });
+}
+
+/** Saves one value of a model, or takes it out (null); operatorRefusal has kept a browser from the loading ones. */
+async function tuneSet(ctx: DataContext, params: Tuned & { key: string; value: number | null }): Promise<DataResult> {
+  const { model, key, value } = params;
+  if (!isTuneKey(key)) return failure('invalid', `There is no value called ${key} to tune.`);
+  // saveTune takes undefined for a reset, so only null may become it.
+  const wanted = value === null ? undefined : typeof value === 'number' ? value : Number.NaN;
+  try {
+    saveTune(configPath(), ctx.config, model, key, wanted);
+  } catch (e) {
+    return failure('invalid', e instanceof Error ? e.message : String(e));
+  }
+  return ok<'tune.set'>({ view: await tuneShown(ctx, params) });
+}
+
+/** Has the model load again with its saved values, which would cut off a reply that is streaming from it. */
+async function tuneReload(ctx: DataContext, tuned: Tuned): Promise<DataResult> {
+  const why = untunable(ctx.config, tuned.model);
+  if (why) return failure('invalid', why);
+  if (ctx.working?.() !== false) return failure('busy', "Quail is working. Reload when it's done.");
+  let note: string;
+  try {
+    note = await reloadTuned(ctx.config, tuned.model);
+  } catch (e) {
+    return failure('unavailable', e instanceof Error ? e.message : String(e));
+  }
+  return ok<'tune.reload'>({ view: await tuneShown(ctx, tuned), note });
 }
 
 /** What a browser sees instead of a server's own error: its stderr or a url in the message can hold a secret. */

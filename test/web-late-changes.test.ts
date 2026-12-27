@@ -126,6 +126,8 @@ const PRESSES: Partial<Record<Method, string>> = {
   'memory.undo': late('undo the last change', 'Press Undo last change again'),
   'todos.set': late('change the todo', 'Press its box again'),
   'config.set': late('change the setting', 'Change it again'),
+  'tune.set': late('change the value', 'Change it again'),
+  'tune.reload': late('reload the model', 'Press Reload model again'),
   'projects.remove': late('remove the project', 'Press Remove again'),
   'extensions.skill.save': late('save the skill', 'Press Save again'),
   'extensions.skill.delete': late('delete the skill', 'Press Delete again'),

@@ -206,6 +206,7 @@ export const methodSchemas = {
  */
 function dataMethodSchemas() {
   const uid = z.string().min(1);
+  const tuned = { model: z.string().min(1).max(500), mode: modeSchema };
   return {
     'sessions.list': z.strictObject({
       mode: z.string().min(1).optional(),
@@ -253,6 +254,14 @@ function dataMethodSchemas() {
     'todos.set': z.strictObject({ id: z.number().int().positive(), done: z.boolean() }),
     'config.fields': z.strictObject({}),
     'config.set': z.strictObject({ key: z.string().min(1), value: z.union([z.string(), z.number(), z.boolean()]) }),
+    /**
+     * 1.27: the /tune dialog. `model` is the full id, and `mode` the conversation's, whose temperature is what applies
+     * while none is set. A `value` of null takes the owner's value out. The engine knows the keys, and says so in a
+     * sentence when it gets another.
+     */
+    'tune.get': z.strictObject(tuned),
+    'tune.set': z.strictObject({ ...tuned, key: z.string().min(1).max(50), value: z.number().nullable() }),
+    'tune.reload': z.strictObject(tuned),
     'doctor.run': z.strictObject({}),
     'stats.get': z.strictObject({ days: z.number().int().min(1).max(365).optional() }),
     'models.list': z.strictObject({}),
