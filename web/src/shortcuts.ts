@@ -3,17 +3,20 @@
  * neither of them holds the sheet.
  */
 
-const toggles = new Set<() => void>();
+/** What is asked of the sheet: `show` leaves one that is open as it is, where `toggle` closes it. */
+export type SheetAsk = 'toggle' | 'show';
 
-/** Opens the sheet, or closes it when it is open. */
-export function toggleShortcuts(): void {
-  for (const toggle of toggles) toggle();
+const sheets = new Set<(ask: SheetAsk) => void>();
+
+/** Opens the sheet, or closes it when it is open and `ask` is to toggle it. */
+export function askShortcuts(ask: SheetAsk): void {
+  for (const sheet of sheets) sheet(ask);
 }
 
-/** Listens for toggleShortcuts; the returned function stops listening. */
-export function onToggleShortcuts(toggle: () => void): () => void {
-  toggles.add(toggle);
+/** Listens for askShortcuts; the returned function stops listening. */
+export function onShortcuts(sheet: (ask: SheetAsk) => void): () => void {
+  sheets.add(sheet);
   return () => {
-    toggles.delete(toggle);
+    sheets.delete(sheet);
   };
 }

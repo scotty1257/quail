@@ -52,8 +52,11 @@ export type DesktopCommand =
   /** View ▸ Previous Conversation and Next Conversation: the one above or below in the sidebar (neighbours). */
   | { kind: 'previousConversation' }
   | { kind: 'nextConversation' }
-  /** Help ▸ Keyboard Shortcuts: open the list of keys, or close it (views/Shortcuts.tsx). */
-  | { kind: 'shortcuts' }
+  /**
+   * Help ▸ Keyboard Shortcuts: open the list of keys, or close it (views/Shortcuts.tsx). With `show`, asked from another
+   * window, it only opens.
+   */
+  | { kind: 'shortcuts'; show?: true }
   /** Control+Option+Space, from anywhere on the Mac: put the keyboard in the message box (composerask.ts). */
   | { kind: 'focusComposer' }
   /** Control+Option+D, from anywhere on the Mac: start or stop dictation in the message box, as the mic button does. */
@@ -319,13 +322,26 @@ export interface CommandView {
   questionWaiting?: boolean;
   /** Whether Allow Once came from a key still held down, or before the call could be read (allowFromMenu). */
   tooSoon?: boolean;
+  /** Whether a dialog is open that going to another page would close with what is in it, read as a command arrives. */
+  dialogHolds?: boolean;
   /** The conversations above and below this one in the sidebar, by id, read when the command arrives. */
   previous?: string;
   next?: string;
 }
 
 /** What a command does to the window itself, which takes neither the engine nor another page. */
-export type WindowDeed = Extract<DesktopCommand['kind'], 'back' | 'forward' | 'toggleSidebar' | 'shortcuts'>;
+export type WindowDeed =
+  | Extract<DesktopCommand['kind'], 'back' | 'forward' | 'toggleSidebar' | 'shortcuts'>
+  | 'showShortcuts';
+
+/** The commands with a key that leave the page, which wait while a dialog holds something (CommandView.dialogHolds). */
+const LEAVE_PAGE = new Set<DesktopCommand['kind']>([
+  'back',
+  'forward',
+  'previousConversation',
+  'nextConversation',
+  'newConversation',
+]);
 
 /**
  * What the page does for a command: a request to send, a page to go to, a folder to reveal or one to open, or what to
@@ -362,6 +378,7 @@ export function menuPressTime(at: unknown, clock: { page: number; wall: number }
  * Skip does.
  */
 export function commandAction(c: DesktopCommand, view: CommandView): CommandAction | undefined {
+  if (view.dialogHolds && LEAVE_PAGE.has(c.kind)) return undefined;
   switch (c.kind) {
     case 'stop':
       // As the Stop button does: a stopped turn starts nothing after it, a message that waits for its pictures neither.
@@ -403,8 +420,9 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
     case 'back':
     case 'forward':
     case 'toggleSidebar':
-    case 'shortcuts':
       return { deed: c.kind };
+    case 'shortcuts':
+      return { deed: c.show ? 'showShortcuts' : 'shortcuts' };
     case 'previousConversation':
       return conversationAction(view.previous);
     case 'nextConversation':

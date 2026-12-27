@@ -1232,7 +1232,8 @@ function runMenuCommand(command: MenuCommand): void {
   else if (command === 'reload') reloadFocusedWindow();
   else if (command === 'guide') openOutside(`${REPOSITORY_URL}/blob/main/README.md`);
   else if (command === 'whatsNew') openOutside(`${REPOSITORY_URL}/blob/main/CHANGELOG.md`);
-  else if (command.kind === 'openFolder' || command.kind === 'shortcuts') openInFrontWindow(command);
+  else if (command.kind === 'openFolder') openInFrontWindow(command);
+  else if (command.kind === 'shortcuts') openShortcuts();
   else if (command.kind === 'openConversation') showConversation(command.sessionId);
   else sendToFocusedWindow(command);
 }
@@ -1281,6 +1282,16 @@ function showSettings(): void {
   if (win && way === 'command') inbox.send(win.webContents.id, { kind: 'settings' });
   else if (win && way === 'load') void win.loadURL(`${APP_ORIGIN}/settings`);
   else createWindow('/settings');
+}
+
+/**
+ * The list of keys in the front window, or in a new one: ⌘/ closes it again there. From another window, a document's,
+ * it only ever shows, since a list open in the window behind is not one the owner means to close.
+ */
+function openShortcuts(): void {
+  const focused = BrowserWindow.getFocusedWindow();
+  const isHere = focused !== null && focused === frontWindow();
+  openInFrontWindow(isHere ? { kind: 'shortcuts' } : { kind: 'shortcuts', show: true });
 }
 
 /** Sends a folder to start a conversation in, or the ask for the list of keys, to the front window, or to a new one. */

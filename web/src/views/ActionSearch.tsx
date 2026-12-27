@@ -82,7 +82,19 @@ const TITLES_WAIT_MS = 500;
 const placeOf = (route: Route): string => (route.page === 'conversation' ? `conversation ${route.id}` : route.page);
 
 /** Whether something else is open over the page, which the search and the shortcuts sheet must not cover. */
-export const dialogOpen = (): boolean => document.querySelector('dialog[open], .mockup-compare') !== null;
+export const dialogOpen = (): boolean => document.querySelector(OPEN_OVER) !== null;
+
+const OPEN_OVER = 'dialog[open], .mockup-compare';
+
+/** What is open over the page with nothing in it to lose: the search, the list of keys and a phone's sidebar. */
+const HOLDS_NOTHING = '.action-search, :has(.shortcut-list, .astryx-mobile-nav-drawer)';
+
+/**
+ * Whether something is open over the page that holds what the owner did in it, as an image does the marks drawn on it.
+ * It asks before Escape throws them away, and going to another page would close it unasked.
+ */
+export const dialogHolds = (): boolean =>
+  [...document.querySelectorAll(OPEN_OVER)].some((open) => !open.matches(HOLDS_NOTHING));
 
 /**
  * The action search (⌘P): a box over the page that finds a page, a slash command or something the window does by its

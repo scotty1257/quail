@@ -5,13 +5,13 @@ import { shortcutGroups } from '../../../src/interaction/shortcuts';
 import { holdAllow, isAllowKey } from '../approval';
 import { noteTaken } from '../questionfocus';
 import { type Route, scrollKey } from '../router';
-import { onToggleShortcuts } from '../shortcuts';
+import { onShortcuts, type SheetAsk } from '../shortcuts';
 import { dialogOpen } from './ActionSearch';
 
 const TITLE = 'Keyboard shortcuts';
 
 /**
- * Every key of the page in one list (src/interaction/shortcuts.ts), with the app's own in the app: Help ▸ Keyboard
+ * The keys of the page in one list (src/interaction/shortcuts.ts), with the app's own in the app: Help ▸ Keyboard
  * Shortcuts (⌘/) opens and closes it there, and the action search opens it in a browser too, which keeps ⌘/ for itself.
  *
  * It may open over an approval that waits, and leaves it as it is: Allow Once is held back while it is open
@@ -19,12 +19,12 @@ const TITLE = 'Keyboard shortcuts';
  */
 export function ShortcutsSheet({ app, route }: { app: boolean; route: Route }): ReactNode {
   const [isOpen, setIsOpen] = useState(false);
-  const toggle = useRef(() => {});
-  toggle.current = () => {
-    if (isOpen) setIsOpen(false);
+  const answer = useRef((_ask: SheetAsk) => {});
+  answer.current = (ask) => {
+    if (isOpen) setIsOpen(ask === 'show');
     else if (!dialogOpen()) setIsOpen(true);
   };
-  useEffect(() => onToggleShortcuts(() => toggle.current()), []);
+  useEffect(() => onShortcuts((ask) => answer.current(ask)), []);
   const place = scrollKey(route);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another page under it is the trigger
   useEffect(() => setIsOpen(false), [place]);

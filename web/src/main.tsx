@@ -40,7 +40,7 @@ import { nothingFocused } from './questionfocus';
 import { neighbours, openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
-import { toggleShortcuts } from './shortcuts';
+import { askShortcuts } from './shortcuts';
 import { getCollapsed, setCollapsed, useCollapsible } from './sidebar';
 import { stopOf } from './stop';
 import { Conversations, isWorking } from './store';
@@ -49,7 +49,7 @@ import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { browserStorage, startTheme } from './theme';
 import { forgetUnsentOnSignOut } from './unsent';
 import { trackViewport } from './viewport';
-import { ActionSearch } from './views/ActionSearch';
+import { ActionSearch, dialogHolds } from './views/ActionSearch';
 import { Announcements } from './views/Announcements';
 import { ApprovePage } from './views/Approve';
 import { AppSignInPage } from './views/AppSignIn';
@@ -420,7 +420,8 @@ const WINDOW_DEEDS: Record<WindowDeed, () => void> = {
   back: () => tabHistory().back(),
   forward: () => tabHistory().forward(),
   toggleSidebar: () => setCollapsed('hidden', !getCollapsed('hidden')),
-  shortcuts: toggleShortcuts,
+  shortcuts: () => askShortcuts('toggle'),
+  showShortcuts: () => askShortcuts('show'),
 };
 
 /** The commands that go to the conversation beside this one. */
@@ -538,7 +539,7 @@ function useDesktopWindow({
 function commandView(view: CommandView): CommandView {
   const { sessionId } = view;
   const stop = sessionId ? stopOf(sessionId, conversations.get(sessionId)) : undefined;
-  return { ...view, allowHeld: allowHeld(), stop };
+  return { ...view, allowHeld: allowHeld(), dialogHolds: dialogHolds(), stop };
 }
 
 /** A conversation's page, with why the page does not hear from it when it does not, and what it cannot say arrived. */

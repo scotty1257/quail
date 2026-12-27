@@ -840,14 +840,24 @@ describe('The View and Help menus', () => {
   it('list the keys in the window in front, or in a new one when none is open', async () => {
     const home = await launchApp();
     fromPage(home, IPC.state, quiet);
+    fake.state.focused = home;
     item('Help', 'Keyboard Shortcuts').click();
     expect(commandsTo(home)).toEqual([{ kind: 'shortcuts' }]);
+    fake.state.focused = undefined;
     home.close();
     item('Help', 'Keyboard Shortcuts').click();
     const opened = fake.windows.at(-1);
     expect(opened).not.toBe(home);
     fromPage(opened, IPC.state, quiet);
-    expect(commandsTo(opened)).toEqual([{ kind: 'shortcuts' }]);
+    expect(commandsTo(opened)).toEqual([{ kind: 'shortcuts', show: true }]);
+  });
+
+  it('show the keys from a document’s window, where a list already open in the window behind stays', async () => {
+    const home = await launchApp();
+    fromPage(home, IPC.state, quiet);
+    fake.state.focused = editedDocument('notes.md');
+    item('Help', 'Keyboard Shortcuts').click();
+    expect(commandsTo(home)).toEqual([{ kind: 'shortcuts', show: true }]);
   });
 });
 

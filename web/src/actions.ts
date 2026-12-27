@@ -142,7 +142,12 @@ const PAGE_ACTIONS: readonly PageAction[] = [
   { name: 'Projects', about: 'Open a project to work in.', does: { go: { page: 'projects' } } },
   { name: 'Extensions', about: 'Skills, plugins and MCP servers.', does: { go: { page: 'extensions' } } },
   ...GEAR_MENU.map(({ page, label }) => ({ name: label, does: { go: { page } }, ...GEAR_ROWS[page] })),
-  { name: 'Keyboard shortcuts', about: 'Every key, in one list.', shortcut: '⌘/', does: { command: 'shortcuts' } },
+  {
+    name: 'Keyboard shortcuts',
+    about: 'What the keys do, from the message box to an open image.',
+    shortcut: '⌘/',
+    does: { command: 'shortcuts' },
+  },
 ];
 
 function pageRow({ name, about, shortcut, also = '', does }: PageAction, app: boolean): PaletteAction {

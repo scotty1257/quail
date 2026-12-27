@@ -8,6 +8,7 @@ import { approvalKey } from '../web/src/approval';
 import { composerKey } from '../web/src/composer';
 import { focusesSearch, previewKey } from '../web/src/sessions';
 import { terminalKeyAction } from '../web/src/terminal/pane';
+import { stageKey } from '../web/src/views/ImageTools';
 import { STYLES } from './page-view';
 import { inPage } from './terminal-harness';
 
@@ -29,16 +30,84 @@ const same = (keys: string): string =>
 const flat = (list: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
   list.flatMap((i) => [i, ...(Array.isArray(i.submenu) ? flat(i.submenu) : [])]);
 
+/**
+ * The keys Electron gives an item by its role, which its template does not say: none, or what macOS has for each. The
+ * Window menu is all Electron's own.
+ */
+const ROLE_KEYS: Record<string, string | undefined> = {
+  about: undefined,
+  services: undefined,
+  hide: 'mod+h',
+  hideothers: 'alt+mod+h',
+  unhide: undefined,
+  quit: 'mod+q',
+  close: 'mod+w',
+  undo: 'mod+z',
+  redo: 'shift+mod+z',
+  cut: 'mod+x',
+  copy: 'mod+c',
+  paste: 'mod+v',
+  pasteandmatchstyle: 'alt+shift+mod+v',
+  delete: undefined,
+  selectall: 'mod+a',
+  showsubstitutions: undefined,
+  togglesmartquotes: undefined,
+  togglesmartdashes: undefined,
+  toggletextreplacement: undefined,
+  startspeaking: undefined,
+  stopspeaking: undefined,
+  resetzoom: 'mod+0',
+  zoomin: 'mod+plus',
+  zoomout: 'mod+-',
+  togglefullscreen: 'ctrl+mod+f',
+  windowmenu: 'mod+m',
+  help: undefined,
+};
+
+/** The keys of an item of the menu: its own, or its role's. */
+function keysOf({ accelerator, role }: MenuItemConstructorOptions): string[] {
+  if (accelerator) return [same(String(accelerator))];
+  if (!role) return [];
+  const name = role.toLowerCase();
+  if (!(name in ROLE_KEYS)) throw new Error(`Say in ROLE_KEYS which keys the role ${role} has.`);
+  const keys = ROLE_KEYS[name];
+  return keys ? [same(keys)] : [];
+}
+
 const rows = SHORTCUT_GROUPS.flatMap((g) => g.rows);
-const menuKeys = flat(menuTemplate({ recent: [] }, 'darwin', () => {})).flatMap((i) =>
-  i.accelerator ? [same(String(i.accelerator))] : [],
-);
+const menuKeys = flat(menuTemplate({ recent: [] }, 'darwin', () => {})).flatMap(keysOf);
 
 describe('the table of keys', () => {
-  it('has every shortcut of the app’s menu, and both that work anywhere on the Mac', () => {
+  it('has every shortcut of the app’s menu, its roles’ too, and both that work anywhere on the Mac', () => {
     const listed = rows.map((r) => same(r.keys));
     for (const keys of [...menuKeys, ...GLOBAL_SHORTCUTS.map((s) => same(s.accelerator))])
       expect(listed, keys).toContain(keys);
+  });
+
+  it('has every key of an open image', () => {
+    const ARROWS = ['up', 'down', 'left', 'right'];
+    const names: Record<string, string> = { plus: '+', enter: 'Enter' };
+    /* What a key does to the image, with its tool for text in hand, which has the most of them. */
+    const does = (key: string, held: { metaKey?: boolean; shiftKey?: boolean } = {}) =>
+      stageKey({ key, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, ...held }, 'text').type;
+    const printable = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
+    const all = [...printable, 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].flatMap((key) => [
+      does(key),
+      does(key, { metaKey: true }),
+      does(key, { metaKey: true, shiftKey: true }),
+    ]);
+    const image = SHORTCUT_GROUPS.find((g) => g.name === 'An open image')?.rows ?? [];
+    const listed = image.flatMap(({ keys }) => {
+      const parts = keys.split('+');
+      const held = { metaKey: parts.includes('mod'), shiftKey: parts.includes('shift') };
+      return parts
+        .filter((part) => part !== 'mod' && part !== 'shift' && part !== 'escape')
+        .map((part) =>
+          does(ARROWS.includes(part) ? `Arrow${part[0].toUpperCase()}${part.slice(1)}` : (names[part] ?? part), held),
+        );
+    });
+    expect(new Set(listed)).toEqual(new Set(all.filter((type) => type !== 'none')));
+    expect(listed).not.toContain('none');
   });
 
   it('gives the app no key that does nothing there', () => {
@@ -123,12 +192,12 @@ const SHEET = {
       import { createRoot } from 'react-dom/client';
       import { allowHeld } from './web/src/approval';
       import { keepHeldEnter } from './web/src/focus';
-      import { toggleShortcuts } from './web/src/shortcuts';
+      import { askShortcuts } from './web/src/shortcuts';
       import { Conversations } from './web/src/store';
       import { ActionSearch } from './web/src/views/ActionSearch';
       import { Conversation } from './web/src/views/Conversation';
       import { ShortcutsSheet } from './web/src/views/Shortcuts';
-      export { allowHeld, toggleShortcuts };
+      export { allowHeld, askShortcuts };
       export async function start(app) {
         const listeners = new Set();
         const requests = [];
@@ -161,7 +230,7 @@ const SHEET = {
             route.page === 'conversation' ? h(Conversation, { connection, conversations, sessionId: route.id }) : h('p', null, 'Another page'),
             h(ActionSearch, {
               route, connection, conversations, go: setRoute, fail: () => {},
-              menu: (c) => c.kind === 'shortcuts' && toggleShortcuts(),
+              menu: (c) => c.kind === 'shortcuts' && askShortcuts('toggle'),
             }),
             h(ShortcutsSheet, { app, route }),
           );
@@ -193,7 +262,7 @@ const HELPERS = `
     (document.activeElement ?? document.body).dispatchEvent(e);
     return e;
   };
-  const toggle = async () => { T.toggleShortcuts(); await wait(); };
+  const toggle = async () => { T.askShortcuts('toggle'); await wait(); };
   const later = () => new Promise((r) => setTimeout(r, 500));
 `;
 
@@ -354,7 +423,7 @@ const APP = {
       export const states = [];
       export const paths = [];
       const commands = new Set();
-      export const menu = (kind) => { for (const fn of [...commands]) fn({ kind }); };
+      export const menu = (kind, o) => { for (const fn of [...commands]) fn({ kind, ...o }); };
       const now = Date.now();
       const sessions = ['a', 'b', 'c'].map((id, i) => ({ id, title: 'Title ' + id, cwd: '/w', mode: 'code', model: 'm', turns: 1, created: now - i, updated: now - i * 1000 }));
       const answer = ({ method, params }) => {
@@ -444,5 +513,79 @@ describe.runIf(process.platform === 'darwin')('the app’s window', () => {
     // The message box had the keyboard before, so the next one's has it: the owner types on.
     expect([got.typing, got.onRow]).toEqual([true, true]);
     expect(got.sheet).toBe(true);
+  }, 60_000);
+
+  /* Runs the app in a window `width` wide, and returns the addresses it went to in each step of `script`. */
+  const moved = (width: number, script: string) =>
+    inPage({
+      entry: APP,
+      body: '<div id="root"></div>',
+      css: STYLES,
+      size: { width, height: 700 },
+      focused: true,
+      script: `
+        T.start();
+        const settle = () => new Promise((r) => setTimeout(r, 700));
+        await settle();
+        const after = async (...kinds) => {
+          const from = T.paths.length;
+          for (const kind of kinds) { T.menu(kind); await settle(); }
+          return T.paths.slice(from);
+        };
+        ${script}`,
+    });
+
+  it('stays on its page while a dialog is open, whose marks or words would go with it unasked', async () => {
+    const got = await moved(
+      1100,
+      `
+      await after('nextConversation');
+      const over = document.createElement('dialog');
+      document.body.append(over);
+      over.showModal();
+      const held = await after('nextConversation', 'previousConversation', 'newConversation', 'forward', 'back');
+      const stayed = T.states.at(-1).sessionId;
+      over.remove();
+      // The list of keys and the search hold nothing, and close as the page changes.
+      T.menu('shortcuts'); await settle();
+      const sheet = !!document.querySelector('dialog[open]:has(.shortcut-list)');
+      const underSheet = await after('nextConversation');
+      T.menu('findAction'); await settle();
+      const search = !!document.querySelector('dialog.action-search[open]');
+      const underSearch = await after('nextConversation');
+      return { held, stayed, sheet, underSheet, search, underSearch, open: !!document.querySelector('dialog[open]') };`,
+    );
+    expect(got).toEqual({
+      held: [],
+      stayed: 'a',
+      sheet: true,
+      underSheet: ['/c/b'],
+      search: true,
+      underSearch: ['/c/c'],
+      open: false,
+    });
+  }, 60_000);
+
+  it('moves with the sidebar open over it in a narrow window', async () => {
+    const got = await moved(
+      480,
+      `
+      document.querySelector('[aria-label="Open navigation"], .astryx-mobile-nav-toggle, header button').click();
+      await settle();
+      const drawer = !!document.querySelector('dialog[open] .astryx-mobile-nav-drawer');
+      return { drawer, went: await after('nextConversation') };`,
+    );
+    expect(got).toEqual({ drawer: true, went: ['/c/a'] });
+  }, 60_000);
+
+  it('shows its keys when another window asks, and leaves them there when it already does', async () => {
+    const got = await moved(
+      1100,
+      `
+      const shown = () => !!document.querySelector('dialog[open]:has(.shortcut-list)');
+      const ask = async (o) => { T.menu('shortcuts', o); await settle(); return shown(); };
+      return [await ask({ show: true }), await ask({ show: true }), await ask(), await ask()];`,
+    );
+    expect(got).toEqual([true, true, false, true]);
   }, 60_000);
 });

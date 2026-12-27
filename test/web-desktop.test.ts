@@ -249,6 +249,19 @@ describe('the commands that move about', () => {
     expect(commandAction({ kind: 'nextConversation' }, { sessionId: 'b', previous: 'a' })).toBeUndefined();
   });
 
+  it('leave a dialog what is in it, marks on an image say, as a new conversation does', () => {
+    const view = { sessionId: 'b', previous: 'a', next: 'c', dialogHolds: true };
+    for (const kind of ['back', 'forward', 'previousConversation', 'nextConversation', 'newConversation'] as const)
+      expect(commandAction({ kind }, view), kind).toBeUndefined();
+    // The page stays where it is for these.
+    for (const kind of ['toggleSidebar', 'shortcuts'] as const)
+      expect(commandAction({ kind }, view), kind).toEqual({ deed: kind });
+  });
+
+  it('show the list of keys, and do not close it, when another window asks for it', () => {
+    expect(commandAction({ kind: 'shortcuts', show: true }, {})).toEqual({ deed: 'showShortcuts' });
+  });
+
   it('never answer an approval or a question, whichever waits', () => {
     const pending = { decisionId: 'd1', choices: ['yes', 'no'] };
     for (const kind of MOVES)

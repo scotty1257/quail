@@ -1,7 +1,8 @@
 /**
  * The page's and the app's keys, in one table: the shortcuts sheet (web/src/views/Shortcuts.tsx) draws it, and the
- * engine's /help prints the page's part of it. The terminal has keys of its own (slash/general.ts). A shortcut of the
- * app's menu has its row here too, which test/web-shortcuts.test.ts holds the menu to.
+ * engine's /help prints the page's part of it. The terminal has keys of its own (slash/general.ts), and a map or a
+ * chart says its own when it gets the keyboard. A shortcut of the app's menu has its row here too, Electron's own items
+ * included, and so has all that a key does to an open image: test/web-shortcuts.test.ts holds them to it.
  */
 
 /** A shortcut and what it does. */
@@ -20,7 +21,10 @@ export interface ShortcutGroup {
   rows: readonly Shortcut[];
 }
 
-/** Every shortcut of the page and the app, in the order the sheet lists them. */
+/** The four arrow keys, where any of them will do. */
+const ARROWS = 'up+down+left+right';
+
+/** The shortcuts of the page and the app, in the order the sheet lists them. */
 export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     name: 'Message box',
@@ -81,12 +85,52 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     ],
   },
   {
+    name: 'The window and the app',
+    rows: [
+      { keys: 'mod+plus', does: 'Make everything larger', app: true },
+      { keys: 'mod+-', does: 'Make everything smaller', app: true },
+      { keys: 'mod+0', does: 'Go back to actual size', app: true },
+      { keys: 'ctrl+mod+f', does: 'Enter or leave full screen', app: true },
+      { keys: 'mod+m', does: 'Minimize the window', app: true },
+      { keys: 'mod+w', does: 'Close the window', app: true },
+      { keys: 'mod+h', does: 'Hide Quail', app: true },
+      { keys: 'alt+mod+h', does: 'Hide the other apps', app: true },
+      { keys: 'mod+q', does: 'Quit Quail', app: true },
+    ],
+  },
+  {
+    name: 'Text',
+    rows: [
+      { keys: 'mod+z', does: 'Undo the last edit', app: true },
+      { keys: 'shift+mod+z', does: 'Redo what you undid', app: true },
+      { keys: 'mod+x', does: 'Cut the selected text', app: true },
+      { keys: 'mod+c', does: 'Copy the selected text', app: true },
+      { keys: 'mod+v', does: 'Paste what you copied', app: true },
+      { keys: 'alt+shift+mod+v', does: 'Paste it without its formatting', app: true },
+      { keys: 'mod+a', does: 'Select all the text', app: true },
+    ],
+  },
+  {
     name: 'Changes and terminal',
     rows: [
       { keys: 'ctrl+shift+g', does: 'Show or hide the changes', app: true },
       { keys: 'ctrl+`', does: 'Show or hide the terminal', app: true },
       { keys: 'mod+k', does: 'Clear the terminal', app: true },
       { keys: 'shift+mod+a', does: 'Attach what the terminal shows to your message', app: true },
+    ],
+  },
+  {
+    name: 'An open image',
+    rows: [
+      { keys: 'plus', does: 'Zoom in' },
+      { keys: '-', does: 'Zoom out' },
+      { keys: '0', does: 'Switch between fitting the window and actual size' },
+      { keys: ARROWS, does: 'Move a zoomed image, or the area you are placing' },
+      { keys: `shift+${ARROWS}`, does: 'Move a zoomed image further, or resize the area' },
+      { keys: 'enter', does: 'Place text, a crop or a blacked-out area, then keep it' },
+      { keys: 'mod+z', does: 'Take back a mark' },
+      { keys: 'shift+mod+z', does: 'Put a mark back' },
+      { keys: 'escape', does: 'Drop what you are placing, or close the image' },
     ],
   },
   {
@@ -107,10 +151,11 @@ export function shortcutGroups(app: boolean): readonly ShortcutGroup[] {
 }
 
 /** How /help writes a key that is not written as its name; an @ is typed with the path after it. */
-const WRITTEN: Record<string, string> = { mod: 'cmd', escape: 'esc', up: '↑', down: '↓', '@': '@path' };
+const WRITTEN: Record<string, string> = { mod: 'cmd', escape: 'esc', up: '↑', down: '↓', plus: '+', '@': '@path' };
 
 const written = (keys: string): string =>
   keys
+    .replace(ARROWS, 'arrows')
     .split('+')
     .map((key) => WRITTEN[key] ?? key)
     .join('+');
