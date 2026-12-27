@@ -9695,6 +9695,7 @@ button.row-title:disabled {
 }
 
 .tune-about {
+  align-self: stretch;
   column-gap: var(--spacing-1);
   min-block-size: var(--size-element-sm);
 }

@@ -497,6 +497,19 @@ describe.runIf(process.platform === 'darwin')('the /tune dialog', () => {
     expect(['nothing', 'elsewhere']).not.toContain(got.focus);
   }, 60_000);
 
+  it('shows the whole word Reset under its field when nothing stands before it', async () => {
+    const got = await page(`
+      await open(set(VIEW, 'ctxSize', 65536));
+      const reset = button('Reset Context window');
+      const cut = [reset, ...reset.querySelectorAll('*')].filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth);
+      const word = document.createRange();
+      word.selectNodeContents(document.createTreeWalker(reset, NodeFilter.SHOW_TEXT).nextNode());
+      const indent = word.getBoundingClientRect().left - field('Context window').closest('.tune-row').getBoundingClientRect().left;
+      return { about: about('Context window'), cut: cut.length, indent: Math.round(indent) };
+    `);
+    expect(got).toEqual({ about: 'Reset', cut: 0, indent: 0 });
+  }, 60_000);
+
   it('fits a phone: nothing is wider than the dialog, and the last row can be scrolled to', async () => {
     const got = await page(
       `
