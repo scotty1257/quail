@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { lengthStop } from '../src/agent/salvage';
+import { lengthStop, stopRemedy } from '../src/agent/salvage';
 import { type AgentEvent, decodeCap } from '../src/agent/session';
 import { repeatsExactly, Watchdog } from '../src/agent/watchdog';
 import { type Config, DEFAULTS } from '../src/config';
@@ -303,6 +303,14 @@ describe('a reply stopped for length', () => {
     expect(notice).toContain("The model's reply hit the 32768-token limit in the middle of writing big.txt");
     expect(notice).toContain('Raise watchdog.maxTokens');
     expect(sent()).toContain('Your reply hit the 32768-token limit. Lines 1–30 of big.txt were written.');
+  });
+
+  it('names /tune for a model whose window it sets', () => {
+    const filled = { promptTokens: 30_000, decodeTokens: 2_700 };
+    expect(stopRemedy(lengthStop(filled, 0, 32_768, true)!)).toBe(
+      "Raise the model's context window with /tune if this keeps happening.",
+    );
+    expect(stopRemedy(lengthStop(filled, 0, 32_768)!)).toContain('Raise [context]');
   });
 
   it('says the window filled when a call that cannot be salvaged was cut off', async () => {

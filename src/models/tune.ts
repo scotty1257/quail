@@ -1,4 +1,4 @@
-import type { Config, LocalServer, Mode, SamplingKey } from '../config';
+import { type Config, followTune, type LocalServer, type Mode, type SamplingKey } from '../config';
 import { removeConfigValue, saveConfigValue } from '../config/edit';
 import { fits, type Limits, limitsOf, wantedNumber } from '../config/ranges';
 import { shortModel } from '../custom/agents';
@@ -273,6 +273,12 @@ function limitsFor(config: Config, model: string, key: TuneKey): Limits {
   return limitsOf(isLoadKey(key) ? `local.${key}` : `tune.${key}`);
 }
 
+/**
+ * Whether /tune sets the context window of `model`, so advice to change it names /tune. For any other model it is a
+ * `[context]` entry, which tells quail the window its server has.
+ */
+export const tunesWindow = (config: Config, model: string): boolean => !loadLocked(config, model, 'ctxSize');
+
 /** The arguments of the model's server, as the router lists them. */
 const argsOf = (entry: ModelListEntry): string[] =>
   Array.isArray(entry.status?.args) ? entry.status.args.filter((a) => typeof a === 'string') : [];
@@ -316,10 +322,15 @@ function loadingRow(config: Config, local: LocalServer, model: string, key: Load
 }
 
 /**
- * The values of `model` as every surface shows them. Asks quail's llama-server what it runs the model with, for a second
- * at most; a model on any other server has the answering rows only.
+ * The values of `model` as every surface shows them, with those another quail saved meanwhile (followTune). Asks quail's
+ * llama-server what it runs the model with, for a second at most; a model on any other server has the answering rows only.
  */
 export async function tuneView(config: Config, model: string, mode: Mode): Promise<TuneView> {
+  try {
+    followTune(config);
+  } catch {
+    // The values quail runs with are still the ones to show; saving says what is wrong with the file.
+  }
   const view = { model, name: shortModel(model), rows: answeringRows(config, model, mode), reload: false };
   const local = managedLocal(config, model);
   if (!local) return view;
@@ -361,6 +372,13 @@ export function saveTune(path: string, config: Config, model: string, key: TuneK
 /** How long the router may take to read its preset again: it first stops the model whose values changed. */
 const RELOAD_TIMEOUT_MS = 30_000;
 
+let reloads = 0;
+/**
+ * How many times this quail had the server take new load values. A window a server named before the last of them may be
+ * gone, so a conversation that remembers one (Session.windowOf) asks again.
+ */
+export const reloadCount = (): number => reloads;
+
 /**
  * Give quail's llama-server the saved load values, and load `model` again when it was loaded. Resolves to the sentence
  * to show, and throws with one when the values didn't get there. A reply that is streaming from the model would be cut
@@ -376,6 +394,7 @@ export async function reloadTuned(config: Config, model: string): Promise<string
   if (!before && (await llamaHealth(port)) === 'down')
     return "llama-server isn't running. It has the new values when quail next starts it.";
   if (before && 'single' in before) throw new Error(singleModelMessage(port, before.single));
+  followTune(config);
   writeModelsPreset(local);
   const after = await readModelList(port, RELOAD_TIMEOUT_MS, { reload: true });
   if (!after) throw new Error(`llama-server on port ${port} didn't answer. Try again in a moment.`);
@@ -384,6 +403,7 @@ export async function reloadTuned(config: Config, model: string): Promise<string
     throw new Error(
       `llama-server on port ${port} isn't the one quail started, so it can't take the new values. Stop it, and quail starts its own.`,
     );
+  reloads++;
   const name = shortModel(model);
   // Only a model that was in memory: loading any other would put out the one that is.
   const asked =

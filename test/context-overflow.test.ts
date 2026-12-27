@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,10 +6,12 @@ import { asSent } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { contextOverflow } from '../src/llm/backend';
-import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import { reloadTuned } from '../src/models/tune';
 import { loadSessionById } from '../src/store/db';
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
+import { gguf } from './gguf-builder';
 
 /**
  * A conversation that outgrows the model's window (#346): llama-server refuses the request with a 400, and so did
@@ -21,6 +23,7 @@ beforeAll(() => server.start());
 afterAll(() => server.close());
 beforeEach(() => {
   server.reset();
+  server.routerModels = undefined;
   server.responder = (body) => (isSummary(body) ? { content: SUMMARY } : undefined);
   setProviders({ ...DEFAULT_PROVIDERS, fake: { baseUrl: `${server.base}/v1`, apiKey: 'k' } });
 });
@@ -35,7 +38,11 @@ const SUMMARY = JSON.stringify({ task: 'the trip', constraints: [], decisions: [
 /** Prose of about `tokens` tokens as the fake server counts them, opening and closing with words to look for. */
 const prose = (tokens: number) => `OPENING ${'lorem ipsum '.repeat(Math.floor(tokens / 3))}CLOSING`;
 
-async function session(patch: Partial<Config> = {}, mode: 'chat' | 'code' = 'chat'): Promise<Session> {
+async function session(
+  patch: Partial<Config> = {},
+  mode: 'chat' | 'code' = 'chat',
+  model = 'fake/m',
+): Promise<Session> {
   const { createSession } = await import('../src/modes');
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -44,10 +51,10 @@ async function session(patch: Partial<Config> = {}, mode: 'chat' | 'code' = 'cha
     context: { default: 32768 },
     local: { ...DEFAULTS.local, start: false },
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
-    models: { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: '', fast: 'fake/m' },
+    models: { ...DEFAULTS.models, code: model, chat: model, heavy: '', fast: model },
     ...patch,
   };
-  return createSession({ config, mode, cwd: mkdtempSync(join(tmpdir(), 'quail-overflow-')), model: 'fake/m' });
+  return createSession({ config, mode, cwd: mkdtempSync(join(tmpdir(), 'quail-overflow-')), model });
 }
 
 async function run(s: Session, input: string, signal = new AbortController().signal) {
@@ -106,6 +113,29 @@ describe('a conversation that outgrows the window', () => {
     expect(answer(s)).toMatchObject({ role: 'assistant', content: 'done' });
     expect(evs.filter((e) => e.type === 'tool_start')).toHaveLength(11);
     expect(notices(evs)).toContain('Context nearly full — compacted older tool output');
+  });
+
+  it("points to /tune for a model on quail's own server, and counts on its window again once it has loaded", async () => {
+    const models = mkdtempSync(join(tmpdir(), 'quail-overflow-models-'));
+    mkdirSync(join(models, 'a'));
+    writeFileSync(join(models, 'a', 'model.gguf'), gguf([['general.architecture', { str: 'llama' }]]));
+    const port = Number(new URL(server.base).port);
+    const providers = { ...DEFAULT_PROVIDERS, local: localProvider(port) };
+    setProviders(providers);
+    const local = { ...DEFAULTS.local, start: false, slotCache: false, port, models, ctxSize: { a: 32768 } };
+    const s = await session({ local, providers }, 'chat', 'local/a');
+    server.window = 16384;
+    server.routerModels = [{ id: 'a', status: 'loaded', flags: ['--ctx-size', '16384'] }];
+    server.presetFile = join(process.env.QUAIL_DATA_DIR ?? '', 'llama-models.ini');
+    await run(s, `question one ${prose(5000)}`);
+    await run(s, `question two ${prose(4500)}`);
+    const evs = await run(s, `question three ${prose(3500)}`);
+    expect(notices(evs)[0]).toBe(
+      "local/a's server has a context window of 16,384 tokens, but quail counts on 32,768. Open /tune to load the model again with its new window, or to set the window to 16384.",
+    );
+    expect(s.numCtx).toBe(16384);
+    await reloadTuned(s.config, 'local/a');
+    expect(s.numCtx).toBe(32768);
   });
 
   it('makes room and asks again when the server has a smaller window than the config says', async () => {

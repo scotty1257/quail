@@ -563,6 +563,20 @@ export function followServers(config: Config): void {
   config.mcp = mcp;
 }
 
+/**
+ * Take in what /tune saved to config.toml since this quail read it. Every quail shares one llama-server and one models
+ * preset, so a quail that wrote the preset from memory would take back what another one set. The tables are changed in
+ * place: copies of the config share them. Throws what readConfig does when the file can't be parsed.
+ */
+export function followTune(config: Pick<Config, 'local'> & Partial<Pick<Config, 'tune'>>): void {
+  const path = configPath();
+  if (!existsSync(path)) return;
+  const { local, tune } = readConfig(path);
+  config.local.ctxSize = local.ctxSize;
+  config.local.batchSize = local.batchSize;
+  if (config.tune) Object.assign(config.tune, tune);
+}
+
 /** The config the file at `path` gives, read without changing what this quail runs with. */
 export function readConfig(path: string): Config {
   let config: Config;

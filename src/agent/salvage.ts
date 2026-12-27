@@ -36,7 +36,12 @@ export interface Salvaged {
  * larger than the room compaction keeps free for a reply (see Session.replyRoom), so a long reply late in a
  * conversation can run into the window first, and then raising the cap would not help.
  */
-export type LengthStop = { by: 'cap' | 'window'; tokens: number };
+export interface LengthStop {
+  by: 'cap' | 'window';
+  tokens: number;
+  /** Set for a window /tune can raise (tunesWindow). */
+  tunes?: boolean;
+}
 
 /**
  * Which limit a reply that stopped for length ran into, from the server's counts. It is the cap when the reply
@@ -47,9 +52,11 @@ export function lengthStop(
   m: { promptTokens: number; decodeTokens: number },
   cap: number,
   window: number,
+  tunes = false,
 ): LengthStop | undefined {
   if (cap > 0 && m.decodeTokens >= cap) return { by: 'cap', tokens: cap };
-  if (m.promptTokens + m.decodeTokens >= window * 0.95) return { by: 'window', tokens: window };
+  if (m.promptTokens + m.decodeTokens >= window * 0.95)
+    return { by: 'window', tokens: window, ...(tunes && { tunes }) };
   return cap > 0 ? { by: 'cap', tokens: cap } : undefined;
 }
 
@@ -63,8 +70,9 @@ export function stoppedAt(s: LengthStop): string {
  * running, and quail makes room by itself before its next step.
  */
 export function stopRemedy(s: LengthStop): string {
-  return s.by === 'cap'
-    ? 'Raise watchdog.maxTokens if this keeps happening.'
+  if (s.by === 'cap') return 'Raise watchdog.maxTokens if this keeps happening.';
+  return s.tunes
+    ? "Raise the model's context window with /tune if this keeps happening."
     : 'Raise [context] for this model in config.toml if this keeps happening.';
 }
 

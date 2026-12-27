@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } fr
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { advice } from '../advice';
-import type { Config, LocalServer } from '../config';
+import { type Config, followTune, type LocalServer } from '../config';
 import { isRouterList, llamaLogPath } from '../llm/llamalog';
 import { localBaseUrl } from '../llm/providers';
 import { configPath, dataDir, slotsDir } from '../paths';
@@ -378,6 +378,11 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const run: Run = { logFrom: existsSync(logPath) ? statSync(logPath).size : 0 };
   // Created private here, not by the server: its files hold the text of conversations.
   if (ownsSlotFolder(local)) ensurePrivateDir(slotsDir());
+  try {
+    followTune({ local });
+  } catch {
+    // A config.toml that doesn't parse right now must not keep the server from starting: it gets what quail last read.
+  }
   const argv = llamaServerArgv(local, writeModelsPreset(local));
   const fd = openSync(logPath, 'a', 0o600);
   writeSync(fd, `\n--- quail started llama-server ${new Date().toISOString()}: ${bin} ${argv.join(' ')}\n`);

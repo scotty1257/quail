@@ -635,6 +635,12 @@ describe('tuneView', () => {
     expect(v.rows.every((r) => r.group === 'Answering' && !r.maker)).toBe(true);
   });
 
+  it('takes no window above the limit of config.toml, whatever the model was trained for', async () => {
+    suggesting('a', 10_485_760);
+    const row = (await tuneView(config(), 'local/a', 'code')).rows.find((r) => r.key === 'ctxSize')!;
+    expect(row.max).toBe(1_048_576);
+  });
+
   it('locks the load rows of a model quail can not name in the preset, or trained for too little', async () => {
     model('a=b', ['general.architecture', { str: 'llama' }]);
     model('tiny', ['general.architecture', { str: 'llama' }], ['llama.context_length', { u32: 2048 }]);
@@ -792,6 +798,61 @@ describe('reloadTuned', () => {
     expect(await reloadTuned(c, 'local/a')).toBe(
       "llama-server isn't running. It has the new values when quail next starts it.",
     );
+  });
+});
+
+describe('two quails on one config.toml', () => {
+  const presetFile = () => join(dir, 'data', 'llama-models.ini');
+  const usual = ['--flash-attn', 'on', '--ctx-size', '131072'];
+  /** The terminal and the app, say: each read config.toml as it started. */
+  const both = (): [Config, Config] => {
+    suggesting('a');
+    suggesting('b');
+    writeFileSync(configFile, `[local]\nport = ${port}\nmodels = "${models}"\n`);
+    llama.routerModels = ['a', 'b'].map((id) => ({ id, status: id === 'a' ? 'loaded' : 'unloaded', flags: usual }));
+    llama.presetFile = presetFile();
+    return [readConfig(configFile), readConfig(configFile)];
+  };
+
+  it("keeps the other's load values when one has the server read its own", async () => {
+    const [app, terminal] = both();
+    saveTune(configFile, app, 'local/a', 'ctxSize', 262_144);
+    await reloadTuned(app, 'local/a');
+    await vi.waitFor(() => expect(llama.routerModels?.[0].status).toBe('loaded'));
+    saveTune(configFile, terminal, 'local/b', 'batchSize', 1024);
+    await reloadTuned(terminal, 'local/b');
+    expect(readFileSync(presetFile(), 'utf8')).toMatch(/\[a\]\nctx-size = 262144\n[\s\S]*\[b\]\nubatch-size = 1024\n/);
+    expect(llama.routerModels?.[0].status).toBe('loaded');
+    expect(numCtx(terminal, 'local/a')).toBe(262_144);
+  });
+
+  it('shows what the other saved, and offers no reload that would take it back', async () => {
+    const [app, terminal] = both();
+    saveTune(configFile, app, 'local/a', 'ctxSize', 262_144);
+    saveTune(configFile, app, 'local/a', 'topK', 20);
+    await reloadTuned(app, 'local/a');
+    const view = await tuneView(terminal, 'local/a', 'code');
+    expect(view.rows.filter((r) => r.value !== undefined).map((r) => [r.key, r.now])).toEqual([
+      ['topK', '20'],
+      ['ctxSize', '262144'],
+    ]);
+    expect(view.reload).toBe(false);
+    expect(requestSampling(terminal, 'local/a', 'code', false)).toMatchObject({ topK: 20 });
+  });
+
+  it("starts a stopped server with the other's values, or with its own when config.toml can't be read", async () => {
+    const [app, terminal] = both();
+    saveTune(configFile, app, 'local/a', 'ctxSize', 262_144);
+    terminal.local.port = 1;
+    const spawn = () => {
+      throw new Error('not started');
+    };
+    const start = () => ensureLlamaServer(terminal.local, { findBin: () => '/x/llama-server', spawn });
+    await expect(start()).rejects.toThrow('not started');
+    expect(readFileSync(presetFile(), 'utf8')).toContain('[a]\nctx-size = 262144\n');
+    writeFileSync(configFile, 'half a line = ');
+    await expect(start()).rejects.toThrow('not started');
+    expect(readFileSync(presetFile(), 'utf8')).toContain('[a]\nctx-size = 262144\n');
   });
 });
 

@@ -222,10 +222,10 @@ function trainedLength(local: LocalServer, id: string): number | undefined {
   return path ? cachedContextLength(path) : undefined;
 }
 
-/** The windows /tune takes for a model: up to what it was trained for, where its GGUF says. */
+/** The windows /tune takes for a model: up to what it was trained for, where its GGUF says and config.toml allows it. */
 export function ctxSizeLimits(local: LocalServer, id: string): Limits {
   const limits = limitsOf('local.ctxSize');
-  return { ...limits, max: trainedLength(local, id) ?? limits.max };
+  return { ...limits, max: Math.min(trainedLength(local, id) ?? limits.max, limits.max) };
 }
 
 /**

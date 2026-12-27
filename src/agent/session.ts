@@ -64,7 +64,7 @@ import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import { noteServerSeen } from '../models/seen';
-import { requestSampling } from '../models/tune';
+import { reloadCount, requestSampling, tunesWindow } from '../models/tune';
 import { canSandbox } from '../sandbox';
 import {
   fileGone,
@@ -437,9 +437,10 @@ export class Session {
   private countedBy = new Map<string, { tokens: number; messages: readonly StoredMessage[]; estimated: boolean }>();
   /**
    * The context window a model's server named when it refused a request as too long, for one smaller than `[context]`
-   * says: without it, compaction would aim at a size the server still refuses.
+   * says: without it, compaction would aim at a size the server still refuses. Good until /tune has a server load a model
+   * with new values: `reloads` is their count when the window was named.
    */
-  private serverWindow = new Map<string, number>();
+  private serverWindow = new Map<string, { tokens: number; reloads: number }>();
   /**
    * The window quail guessed for a model whose server refused a request without naming one: at most what it was sent.
    * Good for making room in that step, and for nothing after it.
@@ -739,7 +740,13 @@ export class Session {
   /** The context window `model` has: the configured one, or a smaller one its server named, or quail guessed. */
   private windowOf(model: string): number {
     const guessed = this.guessedWindow?.model === model ? this.guessedWindow.tokens : Number.POSITIVE_INFINITY;
-    return Math.min(numCtx(this.config, model), this.serverWindow.get(model) ?? Number.POSITIVE_INFINITY, guessed);
+    return Math.min(numCtx(this.config, model), this.namedWindow(model) ?? Number.POSITIVE_INFINITY, guessed);
+  }
+
+  /** The smaller window `model`'s server named, while it may still have it. */
+  private namedWindow(model: string): number | undefined {
+    const named = this.serverWindow.get(model);
+    return named?.reloads === reloadCount() ? named.tokens : undefined;
   }
 
   /**
@@ -1373,8 +1380,10 @@ export class Session {
       this.guessedWindow = { model: this.model, tokens: window };
       return undefined;
     }
-    this.serverWindow.set(this.model, window);
+    this.serverWindow.set(this.model, { tokens: window, reloads: reloadCount() });
     const n = (x: number) => x.toLocaleString('en-US');
+    if (tunesWindow(this.config, this.model))
+      return `${this.model}'s server has a context window of ${n(window)} tokens, but quail counts on ${n(known)}. Open /tune to load the model again with its new window, or to set the window to ${window}.`;
     return `${this.model}'s server has a context window of ${n(window)} tokens, but [context] in config.toml says ${n(known)}. Set it to ${window} for this model, so quail makes room in time.`;
   }
 
@@ -1386,9 +1395,14 @@ export class Session {
     return `Context full — dropped the ${turns}${kept}. /compact summarizes instead.`;
   }
 
+  /** Where the user gives `model` a larger context window, as the start of a sentence. */
+  private raiseWindow(model: string): string {
+    return tunesWindow(this.config, model) ? 'Raise its context window with /tune' : `Raise [context] for ${model}`;
+  }
+
   /** What to tell the user when the latest turn fills the context by itself: /compact would find nothing to do. */
   private fullContextNotice(): string {
-    return `The conversation nearly fills ${this.model}'s context (num_ctx ${this.numCtx}) and there is no old tool output left to drop. Raise [context] for ${this.model} to give it more room.`;
+    return `The conversation nearly fills ${this.model}'s context (num_ctx ${this.numCtx}) and there is no old tool output left to drop. ${this.raiseWindow(this.model)} to give it more room.`;
   }
 
   /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
@@ -2384,7 +2398,9 @@ export class Session {
           hitLimit = ev.stats.metrics.doneReason === 'length';
           stoppedBy = providerStop(ev.stats.metrics.doneReason);
           // What the reply ran into: the decode cap, or the context window when the conversation filled it first.
-          stop = hitLimit ? lengthStop(ev.stats.metrics, cap, this.numCtx) : undefined;
+          stop = hitLimit
+            ? lengthStop(ev.stats.metrics, cap, this.numCtx, tunesWindow(this.config, this.model))
+            : undefined;
           // A reply stopped while writing tool calls: only its last call can be cut off (see ToolRunner.cutOff).
           // Calls recovered from text were recovered only because their JSON was complete, so none is cut off.
           cutOffAt = stop && m.tool_calls?.length && !ev.stats.recoveredCalls ? stop : undefined;
@@ -2708,7 +2724,7 @@ export class Session {
     this.underestimate = 1;
     // The server took more than the window it once named: it was started again with a larger one, or a router sent the
     // request to another provider.
-    const named = this.serverWindow.get(this.model);
+    const named = this.namedWindow(this.model);
     if (named && !stats.metrics.promptEstimated && stats.promptTokens > named) this.serverWindow.delete(this.model);
     yield { type: 'assistant', message: m, stats };
   }
@@ -2919,9 +2935,12 @@ export class Session {
    */
   private cutOffAnswerNotice(stop: LengthStop | undefined): string {
     if (stop?.by === 'window') {
+      const raise = stop.tunes
+        ? "raise the model's context window with /tune"
+        : 'raise [context] for this model in config.toml';
       const next = this.compactionPlan()
-        ? 'Run /compact, then say "continue" to get the rest; or raise [context] for this model in config.toml.'
-        : 'Say "continue" to get the rest, written from a summary of this answer. To keep all of it, raise [context] for this model in config.toml first.';
+        ? `Run /compact, then say "continue" to get the rest; or ${raise}.`
+        : `Say "continue" to get the rest, written from a summary of this answer. To keep all of it, ${raise} first.`;
       return `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off. ${next}`;
     }
     const cap = this.config.watchdog.maxTokens;
@@ -3218,7 +3237,7 @@ export class Session {
     if (this.fitsModel(model)) return true;
     yield {
       type: 'notice',
-      text: `Didn't hand this turn to ${model}: the conversation is bigger than its context (num_ctx ${numCtx(this.config, model)}). Raise [context] for it or /compact.`,
+      text: `Didn't hand this turn to ${model}: the conversation is bigger than its context (num_ctx ${numCtx(this.config, model)}). ${tunesWindow(this.config, model) ? 'Raise its context window with /tune' : 'Raise [context] for it'} or /compact.`,
     };
     return false;
   }
