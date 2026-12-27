@@ -20,7 +20,9 @@ never shows there.
   refused, as for a reminder. The event goes in the first calendar that can be written to, and the answer names it.
 - Repeating events are worked out from their rule (RRULE), less the excluded dates, by a pure function. A rule it can't
   read is never guessed at: the answer names the event and says its dates couldn't be worked out. An occurrence that was
-  moved or changed is a separate event and must not also show at its old time.
+  moved or changed is a separate event, and AppleScript doesn't say which date it replaced. quail leaves the old time out
+  only when it is sure (the series' own uid, or the same title at the same start). Otherwise it lists both and says that
+  one may have been moved: hiding a real event is worse than showing one twice.
 - All-day events and events that began earlier and run into the range show. Each line gives day, start, end, title and
   place, and the answer says so when it is cut short.
 - `quail today` uses the same reader, so it gains repeating events.
