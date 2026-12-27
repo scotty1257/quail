@@ -7,7 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import { savedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { WAITS_FOR_GATE } from './shell-gate';
 
 /*
@@ -206,12 +206,14 @@ describe('a command that takes a moment to write its message', () => {
 
   it('keeps its place in the queue too, also when the turn before it ends first', async () => {
     const page = await openPage();
-    fake.script = [{ content: 'one two three', delayMs: 15 }, { content: 'Slow.' }, { content: 'After.' }];
+    const reply = held();
+    fake.script = [{ content: 'one two three', until: reply.until }, { content: 'Slow.' }, { content: 'After.' }];
     await page.say('first');
     const command = page.ask('command.invoke', { line: '/slow' });
     await vi.waitFor(() => expect(page.queue()).toEqual(['/slow']), WAIT);
     await page.say('after');
     expect(page.queue()).toEqual(['/slow', 'after']);
+    reply.release();
     await page.ended(1);
     await new Promise((r) => setTimeout(r, 20));
     expect(page.turns()).toEqual(['first']);
@@ -264,11 +266,14 @@ describe('a command that takes a moment to write its message', () => {
 
     it('goes back also when it had waited in the queue', async () => {
       const page = await openPage();
-      fake.script = [{ content: 'one two three', delayMs: 15 }];
+      const reply = held();
+      fake.script = [{ content: 'one two three', until: reply.until }];
       await page.say('first');
       void page.ask('command.invoke', { line: '/slow one' }).catch(() => {});
       await slowStarted();
+      expect(page.queue()).toEqual(['/slow one']);
       await page.reload();
+      reply.release();
       await vi.waitFor(() => expect(page.preparing()?.command).toBe('/slow one'), WAIT);
       expect(await page.ask('turn.interrupt')).toMatchObject({
         result: { interrupted: true, unsent: { text: '/slow one', message } },
@@ -306,13 +311,15 @@ describe('a command that takes a moment to write its message', () => {
 
   it('comes back from the queue as it was typed, with its images, and then never runs', async () => {
     const page = await openPage();
-    fake.script = [{ content: 'one two three', delayMs: 15 }];
+    const reply = held();
+    fake.script = [{ content: 'one two three', until: reply.until }];
     await page.say('first');
     const command = page.ask('command.invoke', { line: '/slow', images: ['aGVsbG8='] });
     await slowStarted();
     expect(await page.ask('queue.recall')).toMatchObject({ result: { text: '/slow', images: ['aGVsbG8='] } });
     expect(await command).toMatchObject({ ok: true, result: { ran: true, turn: true } });
     openGate();
+    reply.release();
     await page.ended(1);
     await new Promise((r) => setTimeout(r, 20));
     expect(page.turns()).toEqual(['first']);
@@ -339,7 +346,7 @@ describe('a command that takes a moment to write its message', () => {
 
   it('does not keep the conversation from closing, and waits in it unwritten', async () => {
     const page = await openPage();
-    fake.script = [{ content: 'Hello.' }, { content: 'one two three', delayMs: 15 }];
+    fake.script = [{ content: 'Hello.' }, { hang: true }];
     await page.say('first');
     await page.ended(1);
     await page.say('second');
