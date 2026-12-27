@@ -194,6 +194,12 @@ export const KILL_GRACE_MS = 2000;
  */
 const GRACE = `/bin/sleep ${KILL_GRACE_MS / 1000}`;
 
+/**
+ * How long until quail looks again at a group that the system could not tell about (lookForGroup). The guard stays for
+ * that long.
+ */
+export const LOOK_AGAIN_MS = 1000;
+
 /** Send a signal to a process, or with a negative number to a whole process group; false when it is already gone. */
 function sendSignal(pid: number, signal: NodeJS.Signals): boolean {
   try {
@@ -363,7 +369,7 @@ export class CommandGroup {
     this.nextLook ??= setTimeout(() => {
       this.nextLook = undefined;
       this.alive();
-    }, 1000).unref();
+    }, LOOK_AGAIN_MS).unref();
   }
 
   /**

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFile, readFileSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canSandbox, KILL_GRACE_MS } from '../src/sandbox';
+import { canSandbox, KILL_GRACE_MS, LOOK_AGAIN_MS } from '../src/sandbox';
 import { runHooks, runShell } from '../src/settings';
 import { jobsTool, killAllJobs, killJob, runCommandTool, runningJobs, startJob } from '../src/tools/shell';
 import { realTempDir, tempDir, toolCtx } from './helpers';
@@ -166,7 +166,8 @@ describe('the guard of a command', () => {
     const pgid = job.pid!;
     expect(await until(() => guardsOf(pgid).length === 1, 5000)).toBe(true);
     expect(await list(cwd)).toMatch(/^#\d+ running /);
-    expect(await until(() => job.exitCode !== undefined, 5000)).toBe(true);
+    // Not by its exit code: macOS may need a moment more to say that its processes are gone.
+    expect(await until(() => !runningJobs().includes(job), 5000)).toBe(true);
     expect(await list(cwd)).toMatch(/^#\d+ exited 3 /);
     expect(job.out).toBe('out\nerr\n');
     expect(await until(() => guardsOf(pgid).length === 0, 1000)).toBe(true);
@@ -174,11 +175,17 @@ describe('the guard of a command', () => {
 
   it('goes with a command quail waited for', async () => {
     const cwd = tempDir('guard-waited');
+    const kill = vi.spyOn(process, 'kill');
     const { output } = (await runCommandTool.run({ command: 'echo $$; exit 4' } as never, toolCtx(cwd) as never)) as {
       output: string;
     };
     expect(output).toMatch(/^\d+\n\[exit 4\]$/);
-    expect(await until(() => guardsOf(Number.parseInt(output, 10)).length === 0, 1000)).toBe(true);
+    const pgid = Number.parseInt(output, 10);
+    // Now and then macOS can't say yet that the command is gone, and its guard stays until quail looks again.
+    const isUnsure = kill.mock.results.some(
+      ({ type, value }, n) => kill.mock.calls[n]?.[0] === -pgid && type === 'throw' && value.code === 'EPERM',
+    );
+    expect(await until(() => guardsOf(pgid).length === 0, isUnsure ? LOOK_AGAIN_MS + 1000 : 1000)).toBe(true);
   }, 20_000);
 
   it('is not what a command names that has no shell to run it', async () => {
