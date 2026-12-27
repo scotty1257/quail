@@ -615,7 +615,7 @@ export function Composer({
   const say = (arg: string) => sayHere(arg, { voice, hush: stopSpeaking });
   const composer = useComposerController({ connection, onError, onDraftChange, say }, controller);
   composer.setContext({ sessionId, held, queue, queueIds, history, onSend });
-  const { text, attached, menu, rows, sections, selected, sends, waiting, suggestion, note, browsing } =
+  const { text, attached, menu, rows, sections, selected, sends, sending, waiting, suggestion, note, browsing } =
     useComposerSnapshot(composer);
   /**
    * The attachment open in the viewer, as it was when it opened: one made smaller meanwhile, for a picture attached
@@ -924,8 +924,10 @@ export function Composer({
         tabLeaves: leaves,
         complete: changesNothing(rows[selected], text, box.selectionStart),
         queued: queue.length > 0,
+        sending,
         history: history !== undefined && history.length > 0,
-        browsing: browsing !== undefined,
+        // The key can come before the page hears that the caret has moved (onSelect).
+        browsing: browsing !== undefined && box.selectionStart === box.value.length,
       },
     );
     // An Enter that answered a question or ran a command is still down as the box gets the focus, or is pressed twice:
@@ -1068,6 +1070,7 @@ export function Composer({
               placeholder={placeholder}
               onChange={(e) => composer.type(e.target.value, e.target.selectionStart ?? e.target.value.length)}
               onKeyDown={onKeyDown}
+              onSelect={(e) => composer.caretAt(e.currentTarget)}
               aria-describedby={hints.length > 0 ? hintsId : undefined}
               // The box drives the menu: it says it may offer a list, and which row the arrows are on.
               aria-autocomplete="list"

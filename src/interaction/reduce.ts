@@ -135,7 +135,7 @@ function applyController(
 function startTurn(
   state: TranscriptState,
   frame: { seq: number; at?: number },
-  line: { turnId: string; input: string; line?: string; images?: string[]; imagesGone?: number },
+  line: Extract<ControllerLine, { kind: 'turn.started' }>,
 ): TranscriptState {
   const text = stripContext(line.input);
   const user: Block = {
@@ -147,6 +147,7 @@ function startTurn(
     ...saidAt(frame),
     ...(line.images?.length ? { images: line.images } : {}),
     ...(line.imagesGone ? { imagesGone: line.imagesGone } : {}),
+    ...(line.untyped ? { untyped: line.untyped } : {}),
   };
   return {
     ...state,

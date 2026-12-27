@@ -1,8 +1,10 @@
 import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
+import type { StoredMessage } from '../src/agent/request';
 import { titleFrom } from '../src/agent/revise';
 import { declinedResult } from '../src/agent/toolcall';
 import type { Block, Frame } from '../src/interaction/blocks';
+import { inputBlock, untypedBlock } from '../src/interaction/pipedtext';
 import { NO_ANSWER, questionResult, readQuestion } from '../src/interaction/question';
 import { reduce, replay } from '../src/interaction/reduce';
 import { type ReplayBody, replayFrames } from '../src/interaction/replay';
@@ -71,6 +73,36 @@ describe('replayFrames', () => {
       text: "Today's briefing",
     });
     expect(titleFrom(saved)).toBe("Today's briefing");
+  });
+
+  describe('says of a message that nobody typed it', () => {
+    const PROMPT = 'Give me my briefing…\n<today>data</today>';
+    /** Whether the message is marked in the reopened transcript. */
+    const mark = (message: Partial<StoredMessage>) => {
+      const saved = [
+        { role: 'user', kind: 'owner', content: PROMPT, ...message },
+        { role: 'assistant', content: 'Hi.' },
+      ];
+      const [user] = replay(framesOf(replayFrames(saved as Message[], []))).blocks;
+      return user.kind === 'user' && user.untyped;
+    };
+
+    it.each<[string, Partial<StoredMessage>]>([
+      ['quail today in the terminal', { typedLine: '' }],
+      ["the page's briefing", { typedLine: '', label: "Today's briefing" }],
+      ['a scheduled briefing', { typedLine: '', label: 'today' }],
+      ['a briefing saved before quail kept what was typed', { label: "Today's briefing" }],
+      ['text piped in alone', { content: 'a letter', ownWords: untypedBlock('a letter') }],
+    ])('%s', (_, message) => expect(mark(message)).toBe(true));
+
+    it.each<[string, Partial<StoredMessage>]>([
+      ['typed words', { content: 'hello', ownWords: 'hello' }],
+      ['words with text piped in after them', { ownWords: `sum it up${inputBlock('a letter')}` }],
+      ['a command', { typedLine: '/review the diff' }],
+      ['a briefing the owner edited', { ownWords: `${PROMPT}\nKeep it short`, typedLine: '\nKeep it short' }],
+      // Such a message can be the owner's own, and an old conversation would have nothing to go back to.
+      ['a message saved before quail kept whose words it held', {}],
+    ])('but not of %s', (_, message) => expect(mark(message)).toBeUndefined());
   });
 
   it('gives no items for an empty conversation', () => {

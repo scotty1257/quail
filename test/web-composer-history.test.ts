@@ -59,8 +59,11 @@ const answer = (n: number) => ({
 });
 const TWO = [message(1, 'first'), answer(1), message(2, 'second,\non two lines'), answer(2)];
 
+/** How the engine answers a request, by its method; anything else gets an empty reply. */
+type Answers = Record<string, () => unknown>;
+
 /** The conversation page with these blocks and the keyboard in its message box. */
-async function open(blocks: object[], more: Partial<ConversationState> = {}) {
+async function open(blocks: object[], more: Partial<ConversationState> = {}, answers: Answers = {}) {
   let state: ConversationState = { ...emptyConversation(), caughtUp: true, ...more };
   const listeners = new Set<() => void>();
   const calls: [string, Record<string, unknown>][] = [];
@@ -71,7 +74,7 @@ async function open(blocks: object[], more: Partial<ConversationState> = {}) {
     capabilities: [],
     request: async (method: string, params: Record<string, unknown>) => {
       calls.push([method, params]);
-      return {};
+      return answers[method]?.() ?? {};
     },
   };
   const conversations = {
@@ -127,6 +130,12 @@ async function open(blocks: object[], more: Partial<ConversationState> = {}) {
       return event.defaultPrevented;
     },
     type: (text: string) => act(async () => put(text)),
+    /** Moves the caret, or selects; the page hears of it unless a key comes first. */
+    caret: (start: number, end = start, o: { heard?: boolean } = {}) =>
+      act(async () => {
+        Object.assign(box, { selectionStart: start, selectionEnd: end });
+        if (o.heard !== false) page.win.document.dispatchEvent(new FakeEvent('selectionchange'));
+      }),
     undo: () => act(async () => void execCommand('undo')),
     /** The line under the box, and what a screen reader hears of it. */
     line: () => page.win.document.querySelector('.sent-place')?.childNodes.map((n) => n.textContent),
@@ -207,6 +216,81 @@ describe('Up and Down in the message box', () => {
     await p.become(TWO, { queue: [] });
     await p.key('ArrowUp');
     expect(p.sent('queue.recall')).toHaveLength(1);
+    expect(p.box.value).toBe('second,\non two lines');
+  });
+
+  describe('right after Enter, before the page shows what was sent', () => {
+    /** A reply the test gives when it says so. */
+    const held = () => {
+      let give = (_: unknown) => {};
+      const reply = new Promise((resolve) => (give = resolve));
+      return { reply, give: (value: unknown) => act(async () => give(value)) };
+    };
+    const working = () => ({ status: { ...emptyConversation().status, busy: true } });
+
+    it.each([
+      ['its reply has not come', false],
+      ['the reply came and the queue does not show it yet', true],
+    ])('take the message back while Quail works: %s', async (_, replied) => {
+      const submit = held();
+      const p = await open(TWO, working(), {
+        'turn.submit': () => submit.reply,
+        'queue.recall': () => ({ text: 'a tpyo' }),
+      });
+      await p.type('a tpyo');
+      await p.key('Enter');
+      if (replied) await submit.give({ queued: true });
+      expect(await p.key('ArrowUp')).toBe(true);
+      expect(p.sent('queue.recall')).toEqual([{ sessionId: 's' }]);
+      expect([p.box.value, p.line()]).toEqual(['a tpyo', undefined]);
+    });
+
+    it('do nothing when Quail was idle, until the message shows, and then bring it back', async () => {
+      const submit = held();
+      const p = await open(TWO, {}, { 'turn.submit': () => submit.reply });
+      await p.type('third');
+      await p.key('Enter');
+      expect(await p.key('ArrowUp')).toBe(false);
+      await submit.give({ turnId: 't3' });
+      expect(await p.key('ArrowUp')).toBe(false);
+      expect(p.box.value).toBe('');
+      await p.become([...TWO, message(3, 'third')], working());
+      await p.key('ArrowUp');
+      expect(p.box.value).toBe('third');
+      expect(p.sent('queue.recall')).toEqual([]);
+    });
+  });
+
+  it('wait until the whole conversation is there: half of one has another last message', async () => {
+    const p = await open(TWO.slice(0, 2), { caughtUp: false });
+    expect(await p.key('ArrowUp')).toBe(false);
+    expect(p.box.value).toBe('');
+    await p.become(TWO, { caughtUp: true });
+    await p.key('ArrowUp');
+    expect(p.line()).toEqual(['1 of 2', '↑ older']);
+  });
+
+  it('are the browser’s once the caret has moved, also back at the end, until the box is empty again', async () => {
+    const p = await open(TWO);
+    await p.key('ArrowUp');
+    await p.caret(20);
+    expect(p.line()).toEqual(['1 of 2', '↑ older']);
+    await p.caret(3);
+    expect([p.line(), p.said()]).toEqual([undefined, '']);
+    for (const k of ['ArrowUp', 'ArrowDown']) expect(await p.key(k)).toBe(false);
+    await p.caret(20);
+    for (const k of ['ArrowUp', 'ArrowDown']) expect(await p.key(k)).toBe(false);
+    expect(p.box.value).toBe('second,\non two lines');
+    await p.type('');
+    await p.key('ArrowUp');
+    expect(p.line()).toEqual(['1 of 2', '↑ older']);
+  });
+
+  it('go by the caret as the key is pressed, before the page has heard that it moved', async () => {
+    const p = await open(TWO);
+    await p.key('ArrowUp');
+    await p.caret(0, 20, { heard: false });
+    expect(await p.key('ArrowUp')).toBe(false);
     expect(p.box.value).toBe('second,\non two lines');
   });
 

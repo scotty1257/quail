@@ -95,6 +95,16 @@ export function typedWords({ ownWords, typedLine }: { ownWords?: unknown; typedL
   return typeof ownWords === 'string' ? splitInput(ownWords).owned : '';
 }
 
+/**
+ * Whether the owner typed no words of a saved message: a prompt quail wrote, text piped in alone, or pictures alone. A
+ * message that says nothing of whose words it has is not taken for one: it was saved before quail kept that, and it can
+ * be the owner's. One with a label is quail's all the same (StoredMessage.label).
+ */
+export function isUntyped(m: { ownWords?: unknown; typedLine?: unknown; label?: unknown }): boolean {
+  const says = [m.ownWords, m.typedLine, m.label].some((words) => typeof words === 'string');
+  return says && !typedWords(m).trim();
+}
+
 /** Whether a message with these stored words puts piped text in front of the model in an <input> block. */
 export const hasInputBlock = (ownWords: string | undefined): boolean =>
   typeof ownWords === 'string' && pipedAlone(ownWords) === undefined && splitInput(ownWords).input !== '';

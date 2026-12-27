@@ -14,7 +14,7 @@ import {
 } from '../agent/session';
 import type { Steering } from '../agent/steer';
 import { namedAsRan } from '../agent/storedcall';
-import { pipedAlone } from '../attachments';
+import { pipedAlone, typedWords } from '../attachments';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type Expansion, expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
@@ -1915,6 +1915,9 @@ export class SessionHost {
     // A command's message says what was typed for it, however long it waited; one sent again brings that with it.
     const typedLine = input.typedLine ?? line;
     const instead = shownInstead({ ...input, typedLine });
+    // What the turn stores as the owner's (readied), known before its message is ready.
+    const ownWords = input.mentions ? text : input.ownWords;
+    const untyped = typedWords({ ownWords, typedLine }).trim() ? undefined : true;
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
@@ -1930,7 +1933,7 @@ export class SessionHost {
       kind: 'turn.started',
       turnId,
       input: instead ?? pipedAlone(text) ?? text,
-      ...optional({ line, imagesGone: input.imagesGone }),
+      ...optional({ line, imagesGone: input.imagesGone, untyped }),
       ...(input.images?.length ? { images: imageIds(input.images) } : {}),
     });
     if (kept && !turn.controller.signal.aborted) this.emitEvent(live, turnId, { type: 'notice', text: kept });

@@ -2,7 +2,7 @@ import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import type { Block, Frame } from '../src/interaction/blocks';
-import { inputBlock } from '../src/interaction/pipedtext';
+import { inputBlock, untypedBlock } from '../src/interaction/pipedtext';
 import { replay } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
 import { type Browsing, browse, browsingLine, sentMessages } from '../web/src/senthistory';
@@ -63,10 +63,22 @@ describe('the messages Up goes back through', () => {
     expect(sentMessages(blocks)).toEqual(['look at @src/main.ts', '// TODO: what is this?', '/usr/bin/env is missing']);
   });
 
-  it('leave out the briefing, whose name is shown for a prompt quail wrote, but not the same words typed later', () => {
+  it('leave out what nobody typed, wherever it stands, but not the same words when the owner typed them', () => {
     const name = "Today's briefing";
-    expect(sentMessages([said(name), said('thanks')])).toEqual(['thanks']);
-    expect(sentMessages([said('hello'), said(name)])).toEqual([name, 'hello']);
+    expect(sentMessages([said(name, { untyped: true }), said('thanks')])).toEqual(['thanks']);
+    expect(sentMessages([said('go on'), said('a letter', { untyped: true }), said('go on')])).toEqual(['go on']);
+    expect(sentMessages([said(name), said('hello')])).toEqual(['hello', name]);
+  });
+
+  it('hold no prompt that quail wrote and no text piped in alone, once the conversation is opened again', () => {
+    const PROMPT = 'Give me my briefing…\n<today>data</today>';
+    const wrote: Partial<StoredMessage>[] = [
+      { content: PROMPT, typedLine: '' },
+      { content: PROMPT, typedLine: '', label: 'today' },
+      { content: 'a letter', ownWords: untypedBlock('a letter') },
+      { content: 'thanks', ownWords: 'thanks' },
+    ];
+    expect(sentMessages(reopened(wrote.map((m) => ({ role: 'user', kind: 'owner', ...m }))))).toEqual(['thanks']);
   });
 
   it('have the line breaks a message box has, or the box would never hold what was filled in', () => {

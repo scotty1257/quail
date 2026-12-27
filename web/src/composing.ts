@@ -168,9 +168,14 @@ export interface ComposerSnapshot {
   selected: number;
   /** How many lines this composer has sent: the send button dips on each. */
   sends: number;
+  /** A message is on its way: it was sent, and neither the queue nor the conversation shows it yet. */
+  sending: boolean;
   /** Enter was pressed, and the message goes once its pictures are ready (stopSending). */
   waiting: boolean;
-  /** The box holds a message that was sent before, just as Up or Down filled it in; gone with any change to it. */
+  /**
+   * The box holds a message that was sent before, just as Up or Down filled it in; gone with any change to it, and once
+   * the caret has moved (caretAt).
+   */
   browsing?: Browsing;
   /** The suggestion that last filled the box, whose … the view selects; a new object each time one fills it. */
   suggestion?: { text: string; append?: boolean };
@@ -214,6 +219,12 @@ export interface ComposerController {
    * field says of it (`type`) is no edit of the owner's. The pictures in the box stay.
    */
   browse: (step: BrowseStep, put?: (text: string) => void) => void;
+  /**
+   * The caret or the selection in the field changed. Moved from the end of a message that Up or Down filled in, it is
+   * the owner's, and the arrows are the browser's until the box is empty or filled again. A field that does not show
+   * the box's words yet says nothing.
+   */
+  caretAt: (field: Pick<HTMLTextAreaElement, 'value' | 'selectionStart' | 'selectionEnd'>) => void;
   /** The queued message at `index` comes back after what the box holds, or (`drop`) goes away with its images. */
   takeQueued: (index: number, o?: { drop?: boolean }) => Promise<void>;
   /** The queued message at `index`, left waiting by a turn that was stopped, goes now. */
@@ -287,6 +298,7 @@ const EMPTY: ComposerSnapshot = {
   rows: [],
   selected: 0,
   sends: 0,
+  sending: false,
   waiting: false,
 };
 
@@ -434,6 +446,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let connected = false;
   /** Words from the history are going into the field, which says so as if they were typed. */
   let filling = false;
+  /**
+   * The messages on their way (ComposerSnapshot.sending). The reply to one comes just ahead of the frame that puts it
+   * in the queue or in the conversation, so after the reply `isShown` looks for that.
+   */
+  const onTheirWay = new Set<{ isShown: (page: ComposerContext) => boolean }>();
   /** How many times Up has asked for a queued message and has not heard. */
   let recalls = 0;
   /** The last Send of a queued message that is unanswered, with its id or place: pressed again, it is on its way. */
@@ -564,6 +581,33 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     if (text !== was && !filling) void lookup(text, caret);
   }
 
+  /**
+   * Counts a line as on its way, and returns what to call with its reply, or with nothing when it failed. The page
+   * shows it once the queue, or for one that started a turn the conversation, is another than it was at the send: after
+   * a lost connection that can be before the reply. One of quail's own commands is no message, and may reply minutes
+   * later.
+   */
+  function goesOut(line: string): (reply?: Record<string, unknown>) => void {
+    if (takesNoImages(line)) return () => {};
+    const { queue, history } = ctx;
+    const message = { isShown: (_: ComposerContext) => false };
+    onTheirWay.add(message);
+    change({ sending: true });
+    return (reply) => {
+      const started = typeof reply?.turnId === 'string';
+      message.isShown = (page) => (reply?.queued ? page.queue !== queue : !started || page.history !== history);
+      if (arrived()) notify();
+    };
+  }
+
+  /** Drops what the page shows by now from the messages on their way. Whether that was the last of them. */
+  function arrived(): boolean {
+    for (const message of onTheirWay) if (message.isShown(ctx)) onTheirWay.delete(message);
+    if (onTheirWay.size > 0 || !snap.sending) return false;
+    change({ sending: false });
+    return true;
+  }
+
   /** What the box holds is the owner's own from here on: Up and Down move the caret in it. */
   function stopBrowsing() {
     if (snap.browsing) set({ browsing: undefined });
@@ -665,6 +709,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const editing = diverted !== undefined;
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
+    const answered = goesOut(line);
     const remembered = sessionId && !to && images.length > 0 ? sent.remember(sessionId, line, images) : undefined;
     let reply: Record<string, unknown> | undefined;
     try {
@@ -672,6 +717,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (editing && !diverted) draftBack = Date.now();
       reply = await going;
     } catch (e) {
+      answered();
       remembered?.failed();
       const back = { text: line, attached: made(images, 0) };
       // Edit puts its words back itself, and once its page has gone they are no draft: sent from the box, they would be
@@ -680,6 +726,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       complain(e, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
       return;
     }
+    answered(reply);
     if (reply) remembered?.answered(reply);
     taken?.();
   }
@@ -997,6 +1044,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       set({ text: next.text, browsing: next.browsing, menu: 'none' });
     },
 
+    caretAt({ value, selectionStart }) {
+      if (snap.browsing && value === snap.text && selectionStart < value.length) stopBrowsing();
+    },
+
     async takeQueued(index, o = {}) {
       const { sessionId } = ctx;
       const params = sessionId ? queuedRecall(sessionId, ctx.queue, index, ctx.queueIds) : undefined;
@@ -1132,6 +1183,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       const gone = next.sessionId !== ctx.sessionId || next.history?.length === 0;
       if (gone && snap.browsing) change({ browsing: undefined });
       ctx = next;
+      arrived();
       if (restored) return;
       restored = true;
       restoredAs = deps.unsent?.get(next.sessionId);
@@ -1181,7 +1233,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         shown.focus();
         const keepsImages = takesNoImages(draft.text);
         if (keepsImages) join({ text: '', attached: made(draft.images, snap.attached.length), after: true });
-        defer(() => void deliver(draft.text, keepsImages ? [] : draft.images));
+        defer(() => {
+          void deliver(draft.text, keepsImages ? [] : draft.images);
+          notify();
+        });
       };
       take();
       const stop = drafts.subscribe(take);

@@ -622,8 +622,8 @@ function ConversationView({
                   queueIds={state.queueIds}
                   queueForOwner={state.queueForOwner}
                   queueNext={state.queueNext}
-                  // An empty transcript that has not caught up is being drawn again; one that has was cleared.
-                  history={state.caughtUp || history.length > 0 ? history : undefined}
+                  // Until the transcript has caught up, its last message may be any of them.
+                  history={state.caughtUp ? history : undefined}
                   onError={setError}
                   voice={voice}
                   keepRecording={() => goneNow.current}

@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":1,"turnId":"t1","at":1798394400000,"controller":{"kind":"turn.started","turnId":"t1","input":"Today's briefing","untyped":true}}

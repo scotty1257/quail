@@ -732,3 +732,12 @@ Stop hook) the message waits for the next such step or the end of the turn.
 `queue.send` is still refused as `busy`, with a sentence to show: while the turn is stopping, while a command holds the
 conversation and no turn runs (`/compact`), and for a command that came back unwritten with a saved conversation. One
 whose message is still being written is taken, and goes in once that is done.
+
+## Protocol 1.30
+
+1.30 adds one optional field and changes no earlier shape. `turn.started` says `untyped: true` when the owner typed no
+words of its message, live and when a saved conversation is replayed: a prompt that quail wrote (a briefing, on the
+page, from `quail today` or from a schedule), text piped in with nothing typed, or pictures alone. A client that gives
+the owner their own messages back leaves such a message out. A command has none, as its line was typed. A replayed
+message has none either when it was saved before quail kept whose words it held, unless a label shows in place of its
+text.

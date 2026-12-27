@@ -1011,8 +1011,8 @@ describe('session host', () => {
     await host.handle(open);
     expect(replyFor(open.requestId)).toMatchObject({ ok: true, result: { mode: 'chat' } });
     // The page shows the briefing's name, not the prompt quail wrote: that read as a message already sent.
-    const started = (await waitForController('turn.started')) as { input: string };
-    expect(started.input).toBe("Today's briefing");
+    const started = await waitForController('turn.started');
+    expect(started).toMatchObject({ input: "Today's briefing", untyped: true });
     await waitForController('turn.ended');
     // The model still gets the whole prompt.
     const sent = fake.requests[0] as { messages: { role: string; content: string }[] };
@@ -1039,8 +1039,7 @@ describe('session host', () => {
     frames.length = 0;
     host = new SessionHost({ config: testConfig(), send: (f) => frames.push(f) });
     await openSession(cwd, { resume: sessionId });
-    const replayed = (await waitForController('turn.started')) as { input: string };
-    expect(replayed.input).toBe("Today's briefing");
+    expect(await waitForController('turn.started')).toMatchObject({ input: "Today's briefing", untyped: true });
   });
 
   it("tells the app the config's notify settings when it opens", async () => {

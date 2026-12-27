@@ -135,6 +135,18 @@ const savedTexts = (sessionId: string) =>
     .filter((m) => m.role === 'user')
     .map((m) => m.content.split('\n').at(-1));
 
+describe('a message the owner typed', () => {
+  it('is never said to be untyped, as it is sent or after an edit', async () => {
+    const { a, sessionId } = await threeTurns();
+    fake.script = [{ content: 'four' }];
+    await a.result('session.revise', { sessionId, action: 'edit', turn: 3, text: 'third, again' });
+    await waitFor(() => a.texts().includes('four'), 'the answer to the edited message');
+    const started = a.events().flatMap((f) => (f.controller?.kind === 'turn.started' ? [f.controller] : []));
+    expect(started.map((c) => c.input)).toContain('third, again');
+    expect(started.filter((c) => 'untyped' in c)).toEqual([]);
+  });
+});
+
 describe('turn numbers on the wire', () => {
   it('each turn says, when it ends, the number of the message it stored', async () => {
     const { a } = await threeTurns();
@@ -312,6 +324,7 @@ describe('session.revise', () => {
     await waitFor(() => a.texts().includes('one, again') && a.ended() > 0, 'the retried answer');
 
     expect(a.userBlocks()).toEqual([[1, letter]]);
+    expect(a.blocks().find((b) => b.kind === 'user')).toMatchObject({ text: letter, untyped: true });
     const sent = fake.requests.at(-1)?.messages.at(-1)?.content ?? '';
     expect(sent.endsWith(`\n\n${letter}`)).toBe(true);
     expect(sent).not.toContain('<input>');
@@ -343,6 +356,7 @@ describe('session.revise', () => {
     await waitFor(() => a.texts().includes('two') && a.ended() > 0, 'the answer to the edited message');
 
     expect(a.userBlocks()).toEqual([[1, fixed]]);
+    expect(a.blocks().find((b) => b.kind === 'user')).toMatchObject({ text: fixed, untyped: true });
     const saved = store.loadSession('piped-edited');
     const message = saved?.messages.find((m) => m.role === 'user') as StoredMessage | undefined;
     expect(message?.content.endsWith(`\n\n${fixed}`)).toBe(true);

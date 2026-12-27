@@ -7,12 +7,6 @@ import { INPUT_END, splitInput } from '../../src/interaction/pipedtext';
  * Down forward again. Pure: composing.ts keeps where the box is among them, and views/SentPlace.tsx says it.
  */
 
-/**
- * What a conversation shows in place of the prompt quail writes for the briefing (host.ts startBriefing), always its
- * first message. Its block says nothing else about whose words it has.
- */
-const BRIEFING = "Today's briefing";
-
 /** The owner's words in a message the page shows: without text piped in after them, and as a message box has them. */
 function typedIn(shown: string): string {
   const typed = shown.endsWith(INPUT_END) ? splitInput(shown).owned : shown;
@@ -23,14 +17,12 @@ function typedIn(shown: string): string {
 /**
  * The messages the owner sent in the conversation `blocks` shows, newest first, in the words they typed, and none twice
  * in a row. Only what the box would send as a message again: a command is left out, by its line or by the words it
- * shows, as are a `!` run and a message that was only pictures. What quail sends in the owner's role is no message on
- * the page.
+ * shows, as are a `!` run and a message whose words nobody typed (a briefing, text piped in alone). What quail sends in
+ * the owner's role is no message on the page.
  */
 export function sentMessages(blocks: readonly Block[]): string[] {
   const words = blocks
-    .filter((b) => b.kind === 'user')
-    .filter((b, i) => b.line === undefined && !(i === 0 && b.text === BRIEFING))
-    .map((b) => typedIn(b.text))
+    .flatMap((b) => (b.kind === 'user' && b.line === undefined && !b.untyped ? [typedIn(b.text)] : []))
     .filter((text) => routeInput(text).kind === 'message');
   return words.filter((text, i) => text !== words[i - 1]).reverse();
 }

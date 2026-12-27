@@ -647,6 +647,11 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     images: z.array(sentImageId).optional(),
     /** 1.25: how many of its images the save could not give back, also when the message is sent again. */
     imagesGone: z.number().int().positive().optional(),
+    /**
+     * 1.30: the owner typed no words of the message: a prompt quail wrote (a briefing), text piped in alone, or
+     * pictures alone. Live and in a replay. A client that gives the owner their own messages back leaves it out.
+     */
+    untyped: z.literal(true).optional(),
   }),
   z.strictObject({
     kind: z.literal('turn.ended'),

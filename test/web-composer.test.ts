@@ -147,6 +147,17 @@ describe('composerKey', () => {
     expect(composerKey(key('ArrowUp'), state({ busy: true, queued: true }))).toEqual({ type: 'none' });
   });
 
+  it('while a message is on its way, up takes it back when quail is busy, and does nothing when it is idle', () => {
+    const sent = state({ text: '', history: true, sending: true });
+    // The page hears that it waits in the queue only after the engine has it.
+    expect(composerKey(key('ArrowUp'), { ...sent, busy: true })).toEqual({ type: 'recall' });
+    // The last message of the history would be the one before it.
+    expect(composerKey(key('ArrowUp'), sent)).toEqual({ type: 'none' });
+    expect(composerKey(key('ArrowUp'), { ...sent, queued: true })).toEqual({ type: 'none' });
+    // Up and Down go on from an old message that is in the box already.
+    expect(composerKey(key('ArrowUp'), { ...sent, text: 'old', browsing: true })).toEqual({ type: 'older' });
+  });
+
   describe('Up and Down through the messages sent', () => {
     const empty = state({ text: '', history: true });
     const filled = state({ text: 'sent before', history: true, browsing: true });

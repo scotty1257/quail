@@ -21,6 +21,7 @@ import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
 import { keptCard } from './card';
+import { isUntyped } from './pipedtext';
 import { answerSummary } from './question';
 import { replyShown } from './strip';
 
@@ -282,7 +283,7 @@ const NOTICE_MAX = 160;
  * it, it was interrupted or quail refused it (see replayedResults). Tool-role messages are not replayed on their own:
  * the calls stand for them. The owner's message and quail's text carry the time their message was saved with; a message
  * saved without one gets none, never a guess. The owner's message also names the images it was sent with, and says how
- * many are gone.
+ * many are gone; and one they typed no words of says so.
  *
  * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn says it
  * too), counted on from `turnsBefore`, the messages compaction already summarised away (the conversation's
@@ -306,7 +307,14 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
       turns += 1;
       turnId = replayedTurnId(turns);
       if (isOwnerMessage(m)) number = ++typed;
-      const started: ControllerLine = { kind: 'turn.started', turnId, input: shownText(m), ...sentImages(m) };
+      const untyped = isUntyped(m as StoredMessage) ? { untyped: true as const } : {};
+      const started: ControllerLine = {
+        kind: 'turn.started',
+        turnId,
+        input: shownText(m),
+        ...sentImages(m),
+        ...untyped,
+      };
       out.push({ turnId, ...timeOf(m), body: { controller: started } });
     } else if (m.role === 'assistant') {
       const { text, stopped } = replyShown(m.content);

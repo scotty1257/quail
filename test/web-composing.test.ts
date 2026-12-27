@@ -1419,6 +1419,106 @@ describe('going back through the messages sent', () => {
     }
   });
 
+  it.each([
+    ['moved', 2, 2],
+    ['with words selected', 1, 5],
+    ['at the start', 0, 0],
+  ])('ends once the caret is %s, also when it goes back to the end', (_, start, end) => {
+    const p = browser();
+    p.c.browse('older');
+    p.c.caretAt({ value: 'third', selectionStart: 5, selectionEnd: 5 });
+    expect(p.snap().browsing).toBeDefined();
+    p.c.caretAt({ value: 'third', selectionStart: start, selectionEnd: end });
+    p.c.caretAt({ value: 'third', selectionStart: 5, selectionEnd: 5 });
+    expect([p.snap().text, p.snap().browsing]).toEqual(['third', undefined]);
+    p.c.type('');
+    p.c.browse('older');
+    expect(p.snap()).toMatchObject({ text: 'third', browsing: { at: 0 } });
+  });
+
+  it('does not end for the caret of words that are still to be replaced in the field', () => {
+    const p = browser();
+    p.c.browse('older');
+    p.c.browse('older', () => p.c.caretAt({ value: 'third', selectionStart: 0, selectionEnd: 5 }));
+    p.c.caretAt({ value: 'third', selectionStart: 0, selectionEnd: 5 });
+    expect(p.snap()).toMatchObject({ text: 'second', browsing: { at: 1 } });
+  });
+
+  describe('while a message is on its way', () => {
+    const at = { sessionId: 's1', held: false };
+    const busyWith = (engine: ReturnType<typeof later>, o: Partial<ComposerContext> = {}) => {
+      const p = browser({ answer: engine.answer, ctx: o });
+      p.c.type('a tpyo');
+      return p;
+    };
+
+    it('says so from the Enter until the queue shows it, which is after the reply', async () => {
+      const engine = later();
+      const queue: string[] = [];
+      const p = busyWith(engine, { queue });
+      const sending = p.c.submit();
+      expect(p.snap()).toMatchObject({ text: '', sending: true });
+      engine.waiting[0].resolve({ queued: true });
+      await sending;
+      // An answer streams on meanwhile, which changes the messages on the page and not the queue.
+      p.c.setContext({ ...at, queue, history: [...HISTORY] });
+      expect(p.snap().sending).toBe(true);
+      p.c.setContext({ ...at, queue: ['a tpyo'], history: HISTORY });
+      expect(p.snap().sending).toBe(false);
+    });
+
+    it('says so until the conversation shows it, when it started a turn', async () => {
+      const engine = later();
+      const p = busyWith(engine);
+      const sending = p.c.submit();
+      engine.waiting[0].resolve({ turnId: 't4' });
+      await sending;
+      p.c.setContext({ ...at, queue: [], history: HISTORY });
+      expect(p.snap().sending).toBe(true);
+      p.c.setContext({ ...at, queue: [], history: ['a tpyo', ...HISTORY] });
+      expect(p.snap().sending).toBe(false);
+    });
+
+    it('says so no longer once the reply comes to a page that shows it already, after a lost connection', async () => {
+      const engine = later();
+      const p = busyWith(engine);
+      const sending = p.c.submit();
+      p.c.setContext({ ...at, queue: [], history: ['a tpyo', ...HISTORY] });
+      expect(p.snap().sending).toBe(true);
+      engine.waiting[0].resolve({ turnId: 't4' });
+      await sending;
+      expect(p.snap().sending).toBe(false);
+    });
+
+    it('waits for every one of them, and for none that failed', async () => {
+      const engine = later();
+      const p = busyWith(engine);
+      const first = p.c.submit();
+      p.c.type('and this');
+      const second = p.c.submit();
+      engine.waiting[0].reject(new Error('No.'));
+      await first;
+      expect(p.snap().sending).toBe(true);
+      engine.waiting[1].reject(new Error('No.'));
+      await second;
+      expect(p.snap().sending).toBe(false);
+    });
+
+    it('does not wait for a command of quail’s own, which can hold its reply for minutes, but for others', async () => {
+      const engine = later();
+      const p = browser({ answer: engine.answer });
+      p.c.fill({ text: '/compact', images: [] });
+      const own = p.c.submit();
+      expect(p.snap()).toMatchObject({ text: '', sending: false });
+      p.c.fill({ text: '/review', images: [] });
+      const custom = p.c.submit();
+      expect(p.snap().sending).toBe(true);
+      for (const { resolve } of engine.waiting) resolve({ ran: true, turn: true });
+      await Promise.all([own, custom]);
+      expect(p.snap().sending).toBe(false);
+    });
+  });
+
   describe('while a queued message is being taken back', () => {
     it('waits for it: a second Up puts no old message beside it', async () => {
       const engine = later();

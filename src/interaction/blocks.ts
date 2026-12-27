@@ -38,6 +38,8 @@ export type Block =
       images?: string[];
       /** How many of its images the save could not give back. */
       imagesGone?: number;
+      /** The owner typed no words of it: a prompt quail wrote, or text piped in alone (isUntyped). */
+      untyped?: true;
     }
   | {
       id: string;
@@ -172,7 +174,15 @@ export const isReplayedTurn = (turnId: string) => turnId.startsWith('saved-');
 
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
-  | { kind: 'turn.started'; turnId: string; input: string; line?: string; images?: string[]; imagesGone?: number }
+  | {
+      kind: 'turn.started';
+      turnId: string;
+      input: string;
+      line?: string;
+      images?: string[];
+      imagesGone?: number;
+      untyped?: true;
+    }
   | {
       kind: 'turn.ended';
       turnId: string;

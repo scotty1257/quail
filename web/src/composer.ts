@@ -28,9 +28,11 @@ export interface ComposerState {
   complete?: boolean;
   /** Messages wait in the queue: while a turn runs, Up in an empty box takes the last one back. */
   queued?: boolean;
+  /** A message is on its way, and nothing on the page shows it yet (ComposerSnapshot.sending). */
+  sending?: boolean;
   /** Messages were sent in this conversation, which Up in an empty box goes back through (senthistory.ts). */
   history?: boolean;
-  /** The box holds one of them just as it was filled in: Up and Down go on from it. */
+  /** The box holds one of them just as it was filled in, the caret after it: Up and Down go on from it. */
   browsing?: boolean;
 }
 
@@ -101,12 +103,16 @@ export function composerKey(
  * What Up and Down do, with no menu open and no other key held. In an empty box Up takes back the last queued message
  * while a turn runs, or fills in the last one sent. In a message as it was filled in, both are for the ones sent, and
  * Up at the oldest does nothing rather than move the caret. In any other text they are the browser's.
+ *
+ * Right after Enter the page does not know yet whether the message waits. While a turn runs Up asks for it back all the
+ * same, as the engine reads the two in their order; while none does, Up waits for it, or it would fill in the message
+ * before it.
  */
 function arrowKey(key: 'ArrowUp' | 'ArrowDown', state: ComposerState): ComposerAction {
   if (state.browsing) return { type: key === 'ArrowUp' ? 'older' : 'newer' };
   if (key === 'ArrowDown' || state.text !== '') return { type: 'none' };
-  if (state.busy && state.queued) return { type: 'recall' };
-  return { type: state.history ? 'older' : 'none' };
+  if (state.busy && (state.queued || state.sending)) return { type: 'recall' };
+  return { type: state.history && !state.sending ? 'older' : 'none' };
 }
 
 /** Keys that only modify another: pressing Shift for Shift+Tab must not undo an Escape that freed Tab. */

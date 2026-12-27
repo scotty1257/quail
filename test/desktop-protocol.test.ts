@@ -83,6 +83,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-turn-ended.json',
       'event-turn-started-at.json',
       'event-turn-started-images.json',
+      'event-turn-started-untyped.json',
       'event-viewer-scene-none.json',
       'event-viewer-scene.json',
       'event-viewer-snapshot-requested.json',
@@ -405,8 +406,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.29 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 29 });
+  it('is 1.30 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 30 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

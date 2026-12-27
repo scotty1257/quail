@@ -105,7 +105,11 @@ let agentEventFields: [String: [Field]] = [
 
 /// The fields of each controller change, keyed by `kind`. The approval answer uses the same answer shape as a request.
 let controllerFields: [String: [Field]] = [
-    "turn.started": [req("kind", .literal("turn.started")), req("turnId", .string), req("input", .string)],
+    "turn.started": [
+        req("kind", .literal("turn.started")), req("turnId", .string), req("input", .string),
+        // 1.30: the owner typed no words of the message: a briefing, or text piped in alone.
+        opt("untyped", .trueValue),
+    ],
     // `turn` (1.3) is the number of the message the turn stored, among the ones the owner typed, 1 first: what
     // session.revise names. Absent when the turn stored none (a blocked message, a `!` shell run).
     "turn.ended": [
