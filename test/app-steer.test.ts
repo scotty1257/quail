@@ -54,7 +54,8 @@ const has = (r: FakeRequest | undefined, text: string) => !!r?.messages.some((m)
 
 /**
  * The app in a turn that began with "go": its model calls `step`, once `answer` is released, and then goes on.
- * `after`: what it answers once it has read `step`'s result.
+ * A test that ends sooner leaves the answer held: stop() doesn't end the turn, and once let go it would send its next
+ * request into the test after it.
  */
 async function working(
   step: Reply = call('list_files', {}),
@@ -101,7 +102,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       expect(screen.search(/● List .*0 entries[\s\S]*┃ use tabs[\s\S]*Tabs it is/)).toBeGreaterThan(0);
       expect(a.has('⧗')).toBe(false);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -121,7 +121,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       expect(turns()[2].messages.at(-1)?.content).toContain('and run the tests');
       expect(turns()[2].messages.at(-1)?.content).not.toContain(STEER_CONTEXT);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -139,7 +138,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       expect(turns()).toHaveLength(2);
       expect(bells()).toBe(1);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -164,7 +162,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       a.release();
       await until(() => a.has('Tabs it is.'), 'the answer');
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -181,7 +178,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       expect(a.has('Went on.')).toBe(true);
       expect(has(turns().at(-1), STEER_CONTEXT)).toBe(false);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -201,7 +197,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       a.release();
       await until(() => a.has('Tabs it is.'), 'the answer');
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -225,7 +220,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       await wait(300);
       expect(bells()).toBe(1);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -247,7 +241,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       expect(turns()).toHaveLength(1);
     } finally {
       platform.mockRestore();
-      a.release();
       a.stop();
     }
   });
@@ -265,7 +258,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       expect(turns()).toHaveLength(2);
       expect(has(turns()[1], 'use tabs')).toBe(false);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -282,7 +274,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       expect(has(turns()[1], 'use tabs')).toBe(true);
       expect(has(turns()[1], STEER_CONTEXT)).toBe(false);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -298,7 +289,6 @@ describe('Enter on the empty box, with a message waiting while a turn runs', { t
       await until(() => a.has("A shell command sends nothing to the model, so it can't go in now"), 'the reason');
       expect(a.has('queued: ! echo hello')).toBe(true);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -321,7 +311,6 @@ describe('Enter while a message waits and quail asks something', { timeout: 30_0
       expect(a.has(ANSWERS)).toBe(true);
       expect(a.has(HOW)).toBe(false);
     } finally {
-      a.release();
       a.stop();
     }
   });
@@ -344,7 +333,6 @@ describe('Enter while a message waits and quail asks something', { timeout: 30_0
       await until(() => turns().length === 2 && a.has('Tabs it is.'), 'the turn of the message');
       expect(has(turns()[1], STEER_CONTEXT)).toBe(goesIn);
     } finally {
-      a.release();
       a.stop();
     }
   });
