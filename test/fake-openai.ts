@@ -41,6 +41,8 @@ export class FakeOpenAI {
   presetFile?: string;
   /** Router: how many model lists asked for that. */
   reloads = 0;
+  /** Router: a list that asks for it is answered, and the preset read, only once this settles. */
+  holdReload?: Promise<void>;
   /** Router: the ids /props was asked about (`?model=`); on the real router each loads that model. */
   propsAsked: string[] = [];
   /** Not a router: what /props says in `modalities.vision` (left out when unset, as an older build does). */
@@ -148,6 +150,7 @@ export class FakeOpenAI {
             object: 'list',
             data: [{ id: this.singleModel, object: 'model', owned_by: 'llamacpp', meta: { n_ctx_train: 262144 } }],
           });
+        if (url.searchParams.get('reload') === '1') await this.holdReload;
         if (this.routerModels) {
           const routed = this.routerAnswer(url, body, json);
           if (routed !== undefined) return routed;
@@ -439,6 +442,7 @@ export class FakeOpenAI {
     this.propsAsked = [];
     this.presetFile = undefined;
     this.reloads = 0;
+    this.holdReload = undefined;
   }
 
   close() {

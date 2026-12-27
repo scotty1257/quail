@@ -4,6 +4,7 @@ import { fits, type Limits, limitsOf, wantedNumber } from '../config/ranges';
 import { shortModel } from '../custom/agents';
 import type { Sampling } from '../llm/backend';
 import { isHosted, remoteModel } from '../llm/providers';
+import { reloadAlone } from '../llm/reloadgate';
 import { configPath } from '../paths';
 import { tildify } from '../util/format';
 import { codeSpan } from '../util/mdtext';
@@ -381,10 +382,14 @@ export const reloadCount = (): number => reloads;
 
 /**
  * Give quail's llama-server the saved load values, and load `model` again when it was loaded. Resolves to the sentence
- * to show, and throws with one when the values didn't get there. A reply that is streaming from the model would be cut
- * off, so the caller asks this only while quail is idle.
+ * to show, and throws with one when the values didn't get there, or while a request to a local model is out: its reply
+ * would be cut off. Requests made meanwhile wait (reloadgate.ts). The caller asks only while quail is idle, since a turn
+ * that runs a tool has no request out.
  */
-export async function reloadTuned(config: Config, model: string): Promise<string> {
+export const reloadTuned = (config: Config, model: string): Promise<string> =>
+  reloadAlone(() => reloadNow(config, model));
+
+async function reloadNow(config: Config, model: string): Promise<string> {
   const refused = untunable(config, model);
   if (refused) throw new Error(refused);
   const local = managedLocal(config, model);

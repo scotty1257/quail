@@ -7,6 +7,7 @@ import type { Session } from '../src/agent/session';
 import { CONFIG_TEMPLATE, type Config, DEFAULTS, numCtx, readConfig, type SamplingKey } from '../src/config';
 import { removeTomlKey } from '../src/config/edit';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
+import { chatStream } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { ggufContextLength, ggufSampling } from '../src/models/gguf';
 import { ensureLlamaServer, writeModelsPreset } from '../src/models/llamastart';
@@ -780,6 +781,65 @@ describe('reloadTuned', () => {
     );
     expect(llama.loads).toEqual([]);
     expect(llama.routerModels[0].status).toBe('loaded');
+  });
+
+  describe('beside other requests', () => {
+    /** Has the reload wait until `release()`, and the model loaded with its old window. */
+    const held = () => {
+      let release = () => {};
+      llama.routerModels = [{ id: 'a', status: 'loaded', flags: ['--flash-attn', 'on', '--ctx-size', '131072'] }];
+      llama.presetFile = presetFile();
+      llama.holdReload = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return release;
+    };
+    const ask = async (c: Config, id: string, signal?: AbortSignal) => {
+      const request = { model: id, messages: [{ role: 'user', content: 'hi' }], temperature: 0, signal };
+      for await (const ev of chatStream(c.host, request)) if (ev.type === 'done') return ev.message.content;
+    };
+
+    it('has a message sent meanwhile wait for the model, and one to another model go out', async () => {
+      const c = tuned();
+      const release = held();
+      const reload = reloadTuned(c, 'local/a');
+      const answer = ask(c, 'local/a');
+      await ask(c, 'muse/a');
+      expect(llama.requests).toHaveLength(1);
+      release();
+      expect(await reload).toBe('a is loading with the new values.');
+      expect(await answer).toBe('done');
+      expect(llama.requests).toHaveLength(2);
+    });
+
+    it('lets Stop end that wait, with nothing sent', async () => {
+      const c = tuned();
+      const release = held();
+      const reload = reloadTuned(c, 'local/a');
+      const stop = new AbortController();
+      const answer = ask(c, 'local/a', stop.signal);
+      setTimeout(() => stop.abort(), 30);
+      await expect(answer).rejects.toThrow('Interrupted');
+      release();
+      await reload;
+      expect(llama.requests).toHaveLength(0);
+    });
+
+    it('is refused while a reply streams, whoever asked for it, and while another reload runs', async () => {
+      const c = tuned();
+      llama.script = [{ content: 'slow', delayMs: 100 }];
+      const release = held();
+      const answer = ask(c, 'local/a');
+      await vi.waitFor(() => expect(llama.requests).toHaveLength(1));
+      await expect(reloadTuned(c, 'local/a')).rejects.toThrow(/still answering/);
+      expect(llama.reloads).toBe(0);
+      expect(await answer).toBe('slow');
+      const reload = reloadTuned(c, 'local/a');
+      await expect(reloadTuned(c, 'local/a')).rejects.toThrow(/already loading/);
+      release();
+      await reload;
+      expect(llama.reloads).toBe(1);
+    });
   });
 
   it('says what else is in the way', async () => {

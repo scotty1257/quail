@@ -17,6 +17,7 @@ import { noteModelUse } from './modeluse';
 import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
+import { pastReload } from './reloadgate';
 import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from './toolparse';
@@ -135,7 +136,12 @@ export function forgetThinkMarks(): void {
 }
 const noTools = new Set<string>();
 
-export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
+/** One request to `o.model`, as its reply arrives. While /tune reloads a local model, a request to one waits for it. */
+export function chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
+  return pastReload(o.model, o.signal, () => streamed(host, o));
+}
+
+async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
   const { backend, id, remote } = backendFor(host, o.model);
   if (!remote) noteModelUse(host, o.model);
   // Off is not sent to a model that can't be turned off: it would be refused.
@@ -222,11 +228,11 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         // Off refused: the model reasons whatever is asked. A level refused: it takes no thinking field at all.
         if (useThink === false) alwaysThinksSet.add(o.model);
         else noThink.add(o.model);
-        return yield* chatStream(host, o);
+        return yield* streamed(host, o);
       }
       if (e.kind === 'no_tools' && useTools) {
         noTools.add(o.model);
-        return yield* chatStream(host, o);
+        return yield* streamed(host, o);
       }
     }
     throw e;
