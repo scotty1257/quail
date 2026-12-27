@@ -1,6 +1,6 @@
 import type { MenuItemConstructorOptions } from 'electron';
-import { nameInOneLine } from '../src/util/text';
 import type { DesktopCommand, RecentFolder, WindowState } from '../web/src/desktop';
+import { asLabel } from './contextmenu';
 
 /**
  * The app's menu bar, as a template built from what the focused window says it shows and the recent folders. Rebuilt
@@ -288,7 +288,7 @@ function openRecent(
 ): MenuItemConstructorOptions[] {
   if (recent.length === 0) return [{ label: 'No recent folders', enabled: false }];
   return recent.map((f) => ({
-    label: nameInOneLine(withTilde(f.path, home)),
+    label: asLabel(withTilde(f.path, home)),
     click: () => send({ kind: 'openFolder', path: f.path, mode: f.mode }),
   }));
 }

@@ -1229,6 +1229,14 @@ describe('menuTemplate', () => {
     ]);
   });
 
+  it('shows a recent folder’s & as itself, which Electron takes out of a label on its own', () => {
+    const m = menu({ recent: [{ path: '/w/R&D', mode: 'code', openedAt: 1 }] });
+    const [folder] = m.find('Open Recent').submenu as MenuItemConstructorOptions[];
+    expect(folder.label).toBe('/w/R&&D');
+    (folder.click as () => void)();
+    expect(m.sent).toEqual([{ kind: 'openFolder', path: '/w/R&D', mode: 'code' }]);
+  });
+
   it('finds in the page from Edit, which keeps every item the standard menu has', () => {
     const m = menu();
     const edit = m.template.find((i) => i.label === 'Edit')?.submenu as MenuItemConstructorOptions[];

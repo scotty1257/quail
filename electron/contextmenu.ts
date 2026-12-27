@@ -149,4 +149,4 @@ function selectionSections(params: ContextParams, o: ContextMenuOptions): Items[
  * Text from outside as a menu item's label: on one line, with what can't be seen written out. Electron takes a lone `&`
  * out of a label, as the mark of the letter that chooses it on Windows and Linux; two of them are drawn as one.
  */
-const asLabel = (text: string): string => nameInOneLine(text).replaceAll('&', '&&');
+export const asLabel = (text: string): string => nameInOneLine(text).replaceAll('&', '&&');
