@@ -31,7 +31,8 @@ Everything works from the keyboard, has a name a screen reader can say, and hold
 - llama-server reports its reading when a request has `return_progress` (tried on 1.2.0, 2026-12-27: one
   `prompt_progress` with `total`, `cache`, `processed` and `time_ms` per batch, before the first token, on chunks whose
   delta is empty). quail asks only a llama-server for it.
-- Once a read has taken two seconds, the busy line says "Reading the conversation", a bar, and "11.3k of 18.4k tokens".
+- Once a read has taken two seconds, and has at least another to go by its pace, the busy line says "Reading the
+  conversation", a bar, and "11.3k of 18.4k tokens".
   Both numbers count what came from the cache, so a bar that starts near the end is a hit and one that starts empty is a
   miss.
 - It goes with the first token, a Stop or an error. It is live only: never saved, never replayed into an old turn. A

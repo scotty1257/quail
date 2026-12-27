@@ -72,10 +72,6 @@ function headers(r: RemoteModel): Record<string, string> {
 /** The provider and its address, for messages about a server that never answered. */
 const serverAt = (r: RemoteModel) => `${r.provider} at ${shownAddress(r.baseUrl)}`;
 
-/** The error for a server that didn't answer: its connection failed with `e` before anything of a reply. */
-const unreachable = (r: RemoteModel, e: unknown) =>
-  new BackendError(`Can't reach ${serverAt(r)}.`, 'unavailable', undefined, connectCode(e));
-
 /** Where a provider's address is set, for messages about a server that never answered. */
 const addressSetting = (r: RemoteModel) => `baseUrl under [providers.${r.provider}] in config.toml`;
 
@@ -649,7 +645,9 @@ export class OpenAIBackend implements Backend {
       if (isAbort(e, req.signal)) throw abortError();
       if (e instanceof BackendError) throw e;
       const timeout = timeoutPhase(e);
-      const failed = timeout ? timeoutError(serverAt(r), timeout, addressSetting(r)) : unreachable(r, e);
+      const failed = timeout
+        ? timeoutError(serverAt(r), timeout, addressSetting(r))
+        : new BackendError(`Can't reach ${serverAt(r)}.`, 'unavailable', undefined, connectCode(e));
       if (mayHaveArrived(e)) failed.cost = requestCost(r, {});
       throw failed;
     }
@@ -668,7 +666,6 @@ export class OpenAIBackend implements Backend {
     let finish: string | undefined;
     let sawDone = false;
     let sawDelta = false;
-    let isReading = false;
     /** What the provider said went wrong, when it said so with the end of a reply that had begun. */
     let failure: BackendError | undefined;
     // The server splits reasoning out itself (llama-server --jinja, OpenRouter), so tags in content are the answer's own text.
@@ -684,7 +681,6 @@ export class OpenAIBackend implements Backend {
 
     const handle = function* (j: Chunk): Generator<BackendEvent> {
       if (r.kind === 'llama-server' && j.prompt_progress !== undefined && !hasReply()) {
-        isReading = true;
         const read = promptRead(j.prompt_progress);
         if (read) yield { type: 'reading', ...read };
       }
@@ -802,8 +798,6 @@ export class OpenAIBackend implements Backend {
         throw charged(new BackendError(`${r.provider} sent a reply quail couldn't read: ${e.message}`, 'server'));
       const timeout = timeoutPhase(e);
       if (timeout) throw charged(timeoutError(serverAt(r), timeout, addressSetting(r)));
-      // Without its progress a server that dies while it reads has sent nothing yet, and that is what it is here too.
-      if (isReading && !hasReply()) throw unreachable(r, e);
       throw charged(truncatedError(r.provider, (e as Error)?.message)); // the connection dropped mid-reply ("terminated")
     } finally {
       req.signal?.removeEventListener('abort', onAbort);

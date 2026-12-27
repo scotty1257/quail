@@ -39,16 +39,19 @@ afterEach(() => {
 const report = (processed: number, total = 6000) => ({ total, cache: 0, processed, time_ms: 1 });
 const reading = (processed: number, total = 6000) => ({ type: 'reading' as const, processed, total });
 
-const providers = () =>
+const providers = (body?: Record<string, unknown>) =>
   ({
     ...DEFAULTS.providers,
-    fake: { kind: 'llama-server', baseUrl: `${llama.base}/v1` },
+    fake: { kind: 'llama-server', baseUrl: `${llama.base}/v1`, ...(body ? { body } : {}) },
     hosted: { kind: 'openai', baseUrl: `${hosted.base}/v1` },
   }) as Config['providers'];
 
 /** One request to `model`, to its end: what the backend said, and the error when it failed. */
-async function ask(model = 'fake/m'): Promise<{ events: BackendEvent[]; error?: BackendError }> {
-  setProviders(providers());
+async function ask(
+  model = 'fake/m',
+  body?: Record<string, unknown>,
+): Promise<{ events: BackendEvent[]; error?: BackendError }> {
+  setProviders(providers(body));
   const { backend, id } = backendFor('', model);
   const events: BackendEvent[] = [];
   try {
@@ -65,6 +68,14 @@ describe('what a server says of its reading', () => {
     await ask('hosted/m');
     expect(llama.requests[0]).toMatchObject({ return_progress: true });
     expect(hosted.requests[0]).not.toHaveProperty('return_progress');
+  });
+
+  it('is left to what the owner set for the provider: off, the field is not sent at all', async () => {
+    llama.script = [{ reading: { reports: [report(0)] }, content: 'hi' }];
+    const { events } = await ask('fake/m', { return_progress: false, top_k: 7 });
+    expect(llama.requests[0]).toMatchObject({ top_k: 7 });
+    expect(llama.requests[0]).not.toHaveProperty('return_progress');
+    expect(events.map((e) => e.type)).toEqual(['text', 'done']);
   });
 
   it('comes before the reply, and is not its first token', async () => {
@@ -106,13 +117,14 @@ describe('what a server says of its reading', () => {
     expect(events.at(-1)).toMatchObject({ type: 'done', content: 'hi' });
   });
 
-  it('leaves a lost connection what it was: a server that never answered', async () => {
-    llama.script = [{ dropConnection: true }, { reading: { reports: [report(0), report(2049)], ends: 'drop' } }];
-    const before = (await ask()).error;
+  it('leaves a lost connection what it was: a reply cut off, which is asked for again', async () => {
+    const reports = [report(0), report(2049)];
+    llama.script = [{ reading: { reports: [], ends: 'drop' } }, { reading: { reports, ends: 'drop' } }];
+    const silent = (await ask()).error;
     const { events, error } = await ask();
-    expect(events).toHaveLength(2);
-    expect({ kind: error?.kind, message: error?.message }).toEqual({ kind: before?.kind, message: before?.message });
-    expect(error?.kind).toBe('unavailable');
+    expect(events).toEqual([reading(0), reading(2049)]);
+    expect({ kind: error?.kind, message: error?.message }).toEqual({ kind: silent?.kind, message: silent?.message });
+    expect(error?.kind).toBe('truncated');
   });
 
   it('leaves an error in its place the answer to the request', async () => {
@@ -168,11 +180,11 @@ describe('when a read is shown', () => {
   it('is measured from when the read began, not from when the request went out', async () => {
     const sent: [number, StreamEvent][] = [
       [9000, reading(0)],
-      [10_500, reading(4000)],
+      [10_500, reading(2000)],
       [12_000, word],
     ];
     expect(await shown(sent)).toEqual([
-      [11_000, reading(4000)],
+      [11_000, reading(2000)],
       [12_000, word],
     ]);
   });
@@ -185,6 +197,75 @@ describe('when a read is shown', () => {
       [9000, word],
     ];
     expect(await shown(quick)).toEqual([[9000, word]]);
+  });
+
+  it('is not for one that is about to end by its pace: a bar that flashes by helps nobody', async () => {
+    const steps = [0, 500, 1000, 1500, 2000].map((at): [number, StreamEvent] => [
+      at,
+      reading((at / 2050) * 6150, 6150),
+    ]);
+    expect(await shown([...steps, [2050, reading(6150, 6150)], [2060, word]])).toEqual([[2060, word]]);
+    // One batch before the two seconds, and the rest of it soon after.
+    const batch: [number, StreamEvent][] = [
+      [0, reading(0)],
+      [1930, reading(4096)],
+      [2830, reading(6000)],
+      [2840, word],
+    ];
+    expect(await shown(batch)).toEqual([[2840, word]]);
+  });
+
+  it('is when at least a second is left by its pace, and stays up to the end', async () => {
+    const steps = [0, 1000, 2000, 3000, 3300].map((at): [number, StreamEvent] => [
+      at,
+      reading((at / 3300) * 6600, 6600),
+    ]);
+    expect(await shown([...steps, [3310, word]])).toEqual([...steps.slice(2), [3310, word]]);
+  });
+
+  it('is when a read slows down, at the report that says so, or once it is a second late', async () => {
+    const slower: [number, StreamEvent][] = [
+      [0, reading(0)],
+      [1800, reading(5000)],
+      [6000, reading(5200)],
+      [9000, word],
+    ];
+    // By its pace it ends at 2160 ms.
+    expect(await shown(slower)).toEqual([
+      [3160, reading(5000)],
+      [6000, reading(5200)],
+      [9000, word],
+    ]);
+    const told: [number, StreamEvent][] = [
+      [0, reading(0)],
+      [1800, reading(4000)],
+      [3500, reading(4300)],
+      [9000, word],
+    ];
+    // At first it ends at 2700 ms, and then not before 4884.
+    expect(await shown(told)).toEqual([
+      [3500, reading(4300)],
+      [9000, word],
+    ]);
+  });
+
+  it('is waited for in no negative time, of which Node warns in the middle of the terminal', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const clock = vi.spyOn(performance, 'now');
+    // The clock passes the two seconds between one look at it and the next, wherever that is.
+    for (const looks of [1, 2, 3]) {
+      let looked = 0;
+      clock.mockImplementation(() => (looked++ < looks ? 0 : 5000));
+      async function* stream(): AsyncGenerator<StreamEvent> {
+        yield reading(0);
+        await new Promise((ok) => setImmediate(ok));
+        yield word;
+      }
+      for await (const _ of shownReading(stream()));
+    }
+    const waits = timers.mock.calls.map(([, ms]) => ms ?? 0);
+    expect(waits.length).toBeGreaterThan(0);
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(0);
   });
 
   it('never goes back, says nothing twice, and does not flood who draws it', async () => {
@@ -341,6 +422,20 @@ describe('a turn whose model reads for long', () => {
     ];
     const { events } = await run(await session());
     expect(course(events)).toEqual(['request', 5000, 6000, 'notice', 'request', 2000, 6000, 'text']);
+  });
+
+  it('asks again when the connection is lost in the middle of it, once', async () => {
+    hurry();
+    llama.script = [{ reading: long(0, 'drop') }, { content: 'Done.' }];
+    const s = await session();
+    const { events, error } = await run(s);
+    expect(error).toBeUndefined();
+    expect(course(events)).toEqual(['request', 2000, 6000, 'notice', 'request', 'text']);
+    expect(events.find((e) => e.type === 'notice')).toMatchObject({
+      text: 'The reply was cut off — trying again',
+      discard: true,
+    });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Done.' });
   });
 
   it('shows nothing of what a subagent reads', async () => {

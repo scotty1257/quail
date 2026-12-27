@@ -97,7 +97,7 @@ describe('the terminal app while its model reads', () => {
     llama.close();
     await ollama.close();
   });
-  const reports = [0, 1500, 3000, 4500, 6000].map((processed) => ({ total: 6000, cache: 0, processed, time_ms: 1 }));
+  const reports = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ total: 7000, cache: 0, processed: k * 1000, time_ms: 1 }));
   async function app() {
     const dir = tempDir('reading-app');
     vi.stubEnv('QUAIL_CONFIG_DIR', dir);
@@ -110,19 +110,19 @@ describe('the terminal app while its model reads', () => {
 
   it('shows it after two seconds, moves it on, and takes it away with the first word', async () => {
     const a = await app();
-    llama.script = [{ reading: { reports, everyMs: 700 }, content: 'A covey is a small flock.' }];
+    llama.script = [{ reading: { reports, everyMs: 500 }, content: 'A covey is a small flock.' }];
     await a.run('go');
     await until(() => line(a) !== undefined, 'the bar');
-    expect(line(a)).toMatch(/ [━─]+ (1\.5|3)k of 6k tokens \(2s · esc to interrupt\)/);
-    await until(() => line(a)?.includes('4.5k of 6k tokens') === true, 'the next step');
+    expect(line(a)).toMatch(/ [━─]+ [34]k of 7k tokens \(2s · esc to interrupt\)/);
+    await until(() => line(a)?.includes('6k of 7k tokens') === true, 'the next step');
     await until(() => a.has('A covey is a small flock.'), 'the answer');
     expect(line(a)).toBeUndefined();
     a.stop();
-  });
+  }, 15_000);
 
   it('takes it away with a Stop', async () => {
     const a = await app();
-    llama.script = [{ reading: { reports: reports.slice(0, 4), everyMs: 700, ends: 'hang' } }];
+    llama.script = [{ reading: { reports: reports.slice(0, 4), everyMs: 500, ends: 'hang' } }];
     await a.run('go');
     await until(() => line(a) !== undefined, 'the bar');
     await a.press('\x1b');

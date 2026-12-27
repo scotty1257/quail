@@ -196,6 +196,7 @@ export class FakeOpenAI {
           await new Promise((ok) => setTimeout(ok, r.keepAlive?.everyMs));
         }
         if (r.reading) {
+          res.flushHeaders();
           for (const report of body.return_progress ? r.reading.reports : []) {
             if (res.destroyed) return;
             const nothing = { finish_reason: null, index: 0, delta: { role: 'assistant', content: null } };
