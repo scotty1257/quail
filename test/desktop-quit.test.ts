@@ -1066,6 +1066,24 @@ describe('A right-click', () => {
       expect(await choose(behind, typing, 'Paste and Match Style')).toEqual([['pasteAndMatchStyle', at]]);
   });
 
+  it('has the page that was clicked quote its selection, where that page said it can', async () => {
+    const home = await launchApp();
+    const said = { sessionId: 'c1', canStop: false, approvalWaiting: false };
+    const offered = () => {
+      home.webContents.emit('context-menu', {}, clicked({ selectionText: 'kestrel' }));
+      return fake.state.popped.at(-1)?.some((item: any) => item.label === 'Quote in Message');
+    };
+    fromPage(home, IPC.state, said);
+    expect(offered()).toBe(false);
+    fromPage(home, IPC.state, { ...said, canQuote: true });
+    expect(offered()).toBe(true);
+    // The words are the page's own selection: none go through the main process.
+    await choose(home, { selectionText: 'kestrel' }, 'Quote in Message');
+    expect(commandsTo(home)).toEqual([{ kind: 'quote' }]);
+    fromPage(home, IPC.state, said);
+    expect(offered()).toBe(false);
+  });
+
   it.runIf(process.platform === 'darwin')('speaks in the window in front alone, whose words macOS reads', async () => {
     const home = await launchApp();
     fake.state.focused = home;

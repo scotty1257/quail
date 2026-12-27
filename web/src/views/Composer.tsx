@@ -817,6 +817,19 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: drafts are looked for on mount, on a new conversation and when the hold ends.
   useEffect(() => composer.connect({ focus: () => area.current?.focus() }), [composer, sessionId, held]);
 
+  /** Quotes words of an answer in the box, with the caret under them. Whether the box took them. */
+  const addQuote = (words: string): boolean => {
+    const box = area.current;
+    if (!box) return false;
+    const taken = composer.quote(words, (text) => {
+      // An edit that Command+Z takes back is made only in the field that has the focus.
+      box.focus();
+      editBox(box, { value: text, start: text.length, end: text.length }, () => {});
+    });
+    if (taken) requestAnimationFrame(() => showCaret(box, mirror.current));
+    return taken;
+  };
+
   // The desktop app's global shortcuts (composerask.ts): the box takes the keyboard, and Control+Option+D works the
   // mic as its button does. Listening again when voice arrives takes a dictation ask that waited for it.
   const onAsk = useRef<(ask: ComposerAsk) => boolean>(() => false);
@@ -827,6 +840,7 @@ export function Composer({
       return true;
     }
     if (typeof step === 'object') {
+      if ('quote' in step) return addQuote(step.quote);
       void composer.run(step.run);
       return true;
     }

@@ -30,7 +30,8 @@ export function onOpenFind(open: () => void): () => void {
 }
 
 /** Text the page holds and never shows as words to read: form fields, drawings, and what only a screen reader gets. */
-const UNSEEN = 'script, style, noscript, template, textarea, select, svg, canvas, .sr-only, [aria-hidden="true"]';
+export const UNSEEN =
+  'script, style, noscript, template, textarea, select, svg, canvas, .sr-only, [aria-hidden="true"]';
 
 /**
  * Where `query` is in the text `root` shows, in reading order: any case, with a run of spaces matching any other. A

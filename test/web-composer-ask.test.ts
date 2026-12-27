@@ -28,6 +28,14 @@ describe('composerAskStep', () => {
       expect(composerAskStep({ run: '/compact' }, o)).toEqual({ run: '/compact' });
   });
 
+  it('hands over a quote as it is, for the box to say whether it takes one', () => {
+    for (const o of [
+      { voice: true, held: false },
+      { voice: false, held: true },
+    ])
+      expect(composerAskStep({ quote: 'this' }, o)).toEqual({ quote: 'this' });
+  });
+
   it('waits for voice when the engine has not offered it yet, as in a window whose engine is still starting', () => {
     expect(composerAskStep('dictate', { voice: false, held: false })).toBe('wait');
   });
@@ -73,6 +81,14 @@ describe('ComposerAsks', () => {
     const seen: ComposerAsk[] = [];
     asks.listen(taking(seen));
     expect(seen).toEqual(['focus']);
+  });
+
+  it('never keeps a quote, which was for the conversation it was made in', () => {
+    const asks = new ComposerAsks(clock().now);
+    expect(asks.ask({ quote: 'this' })).toBe(false);
+    const seen: ComposerAsk[] = [];
+    asks.listen(taking(seen));
+    expect(seen).toEqual([]);
   });
 
   it('never keeps a command, which would run later in another conversation, and says that no box took it', () => {

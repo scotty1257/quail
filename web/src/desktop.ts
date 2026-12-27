@@ -57,6 +57,8 @@ export type DesktopCommand =
    * window, it only opens.
    */
   | { kind: 'shortcuts'; show?: true }
+  /** A right-click's Quote in Message: the page quotes what is selected in it (quote.ts), so no words are sent here. */
+  | { kind: 'quote' }
   /** Control+Option+Space, from anywhere on the Mac: put the keyboard in the message box (composerask.ts). */
   | { kind: 'focusComposer' }
   /** Control+Option+D, from anywhere on the Mac: start or stop dictation in the message box, as the mic button does. */
@@ -85,6 +87,33 @@ export interface WindowState {
   canGoForward?: boolean;
   hasPrevious?: boolean;
   hasNext?: boolean;
+  /**
+   * What is selected where the owner right-clicked can be quoted, so the menu has Quote in Message. Said only as the
+   * page hears a right-click, which is before Chromium reports it to the app (StateTeller.canQuote).
+   */
+  canQuote?: boolean;
+}
+
+/** Tells the app what the window shows, and what a right-click there finds. */
+export interface StateTeller {
+  say(state: WindowState): void;
+  /** Whether what is selected can be quoted, as a right-click is heard. Told only when the app has another answer. */
+  canQuote(now: boolean): void;
+}
+
+/** A StateTeller that tells the app through `tell` (DesktopBridge.state). */
+export function stateTeller(tell: (state: WindowState) => void): StateTeller {
+  let said: WindowState | undefined;
+  const say = (state: WindowState) => {
+    said = state;
+    tell(state);
+  };
+  return {
+    say,
+    canQuote(now) {
+      if (said && now !== (said.canQuote === true)) say({ ...said, canQuote: now });
+    },
+  };
 }
 
 /** A waiting decision as the menu commands read it. A `question`, whatever it holds, makes it a question. */
@@ -331,7 +360,7 @@ export interface CommandView {
 
 /** What a command does to the window itself, which takes neither the engine nor another page. */
 export type WindowDeed =
-  | Extract<DesktopCommand['kind'], 'back' | 'forward' | 'toggleSidebar' | 'shortcuts'>
+  | Extract<DesktopCommand['kind'], 'back' | 'forward' | 'toggleSidebar' | 'shortcuts' | 'quote'>
   | 'showShortcuts';
 
 /** The commands with a key that leave the page, which wait while a dialog holds something (CommandView.dialogHolds). */
@@ -421,6 +450,7 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
     case 'back':
     case 'forward':
     case 'toggleSidebar':
+    case 'quote':
       return { deed: c.kind };
     case 'shortcuts':
       return { deed: c.show ? 'showShortcuts' : 'shortcuts' };

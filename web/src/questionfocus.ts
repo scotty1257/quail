@@ -9,10 +9,13 @@ import { coarsePointer } from './viewport';
  * back.
  */
 
-/** When an action was last picked in the action search, on the page's clock, and whether nothing was pressed since. */
+/** When notePick was last called, on the page's clock, and whether nothing was pressed since. */
 const picked = { at: Number.NEGATIVE_INFINITY, latest: false };
 
-/** Notes that the owner picks an action in the action search, here and now. */
+/**
+ * Notes that the owner picks an action in the action search, or quotes an answer with its button, here and now: what was
+ * pressed goes, and the message box may have the keyboard before the press is over (dropSecondPress).
+ */
 export function notePick(): void {
   picked.at = performance.now();
   picked.latest = true;
@@ -88,11 +91,11 @@ export function noteAnswer(): void {
 export const justAnswered = (at: number): boolean => at - answeredAt < DOUBLE_PRESS_MS;
 
 /**
- * Keeps the second press of a double press that picked an action (notePick), or that the action search took for itself
- * (noteTaken), from the page under the search, which has the keyboard and the pointer again by then: an Enter would send
- * what the message box holds or press the button that had the focus, an Escape would decline an approval or stop the
- * answer, and a click would land on whatever is there, an approval's Allow included. A press is dropped or let through
- * whole, by when it began. A click with no press behind it (`detail` 0) is the page's own, as when a command
+ * Keeps the second press of a double press that picked an action or quoted an answer (notePick), or that the action
+ * search took for itself (noteTaken), from the page, which has the keyboard and the pointer again by then: an Enter
+ * would send what the message box holds or press the button that had the focus, an Escape would decline an approval or
+ * stop the answer, and a click would land on whatever is there, an approval's Allow included. A press is dropped or let
+ * through whole, by when it began. A click with no press behind it (`detail` 0) is the page's own, as when a command
  * saves a file. Returns the stop.
  */
 export function dropSecondPress(page: Pick<Window, 'addEventListener' | 'removeEventListener'>): () => void {

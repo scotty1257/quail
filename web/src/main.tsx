@@ -21,6 +21,7 @@ import {
   offlineText,
   recordsFolder,
   runCommand,
+  stateTeller,
   type WindowDeed,
   windowCwd,
   windowView,
@@ -37,6 +38,7 @@ import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
 import { nothingFocused } from './questionfocus';
+import { canQuoteAt, quoteInMessage } from './quote';
 import { neighbours, openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
@@ -442,7 +444,11 @@ const WINDOW_DEEDS: Record<WindowDeed, () => void> = {
   toggleSidebar: () => setCollapsed('hidden', !getCollapsed('hidden')),
   shortcuts: () => askShortcuts('toggle'),
   showShortcuts: () => askShortcuts('show'),
+  quote: () => quoteInMessage(),
 };
+
+/** What tells the app of this window; none in a browser. */
+const teller = bridge && stateTeller((state) => bridge.state(state));
 
 /** The commands that go to the conversation beside this one. */
 const BESIDE = new Set<DesktopCommand['kind']>(['previousConversation', 'nextConversation']);
@@ -496,9 +502,9 @@ function useDesktopWindow({
   const { previous, next } = beside();
   const [hasPrevious, hasNext] = [previous !== undefined, next !== undefined];
   useEffect(() => {
-    if (!bridge) return;
+    if (!teller) return;
     const moves = { sidebarHidden, canGoBack, canGoForward, hasPrevious, hasNext };
-    bridge.state({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held, questionWaiting, ...moves });
+    teller.say({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held, questionWaiting, ...moves });
     if (reported !== undefined) noteReported(reported);
   }, [
     sessionId,
@@ -515,6 +521,12 @@ function useDesktopWindow({
   ]);
 
   useEffect(() => (bridge ? keepHeldAllowFromMenu(window) : undefined), []);
+  useEffect(() => {
+    if (!teller) return undefined;
+    const onRightClick = (e: PointerEvent) => teller.canQuote(canQuoteAt(e));
+    window.addEventListener('contextmenu', onRightClick, true);
+    return () => window.removeEventListener('contextmenu', onRightClick, true);
+  }, []);
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});

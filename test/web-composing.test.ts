@@ -1265,6 +1265,61 @@ describe('a queued message', () => {
   });
 });
 
+describe('quoting part of an answer', () => {
+  it('adds the words after what the box holds, pictures and all, and opens no menu for them', async () => {
+    const p = composer({ answer: () => ({ paths: ['src/a.ts'] }) });
+    p.c.focused(0);
+    p.c.fill({ text: 'About', images: ['MINE'] });
+    expect(p.c.quote('see @src/a')).toBe(true);
+    await tick();
+    expect(p.snap()).toMatchObject({ text: 'About\n\n> see @src/a\n', images: ['MINE'], menu: 'none' });
+    expect(p.sent('files.complete')).toEqual([]);
+  });
+
+  it('goes in through the field, for its undo', () => {
+    const p = composer();
+    p.c.type('About');
+    const put: string[] = [];
+    p.c.quote('this', (text) => {
+      put.push(text);
+      for (const now of ['', text]) p.c.type(now);
+    });
+    expect(put).toEqual(['About\n\n> this\n']);
+    expect(p.snap().text).toBe(put[0]);
+  });
+
+  it('ends the way through the messages sent, so Up and Down move in the words', () => {
+    const p = composer({ ctx: { history: ['second', 'first'] } });
+    p.c.browse('older');
+    p.c.quote('this');
+    expect(p.snap()).toMatchObject({ text: 'second\n\n> this\n', browsing: undefined });
+  });
+
+  it('stops an Enter that waits for pictures: the message is another one now', async () => {
+    let read = (_: string) => {};
+    const p = composer({ deps: { readFile: () => new Promise((resolve) => (read = resolve)) } });
+    p.c.type('with this');
+    const attaching = p.c.attach([file('late.png')]);
+    const sending = p.c.submit();
+    p.c.quote('this');
+    read(pngNamed('late.png'));
+    await Promise.all([attaching, sending]);
+    expect(p.snap()).toMatchObject({ text: 'with this\n\n> this\n', waiting: false });
+    expect(p.sent('turn.submit')).toEqual([]);
+  });
+
+  it('puts nothing in a box that home holds, or in an earlier message that is being edited', () => {
+    const put: string[] = [];
+    const held = composer({ ctx: { held: true } });
+    const editing = composer();
+    editing.c.type('an earlier message');
+    editing.c.divert(async () => {});
+    for (const p of [held, editing]) expect(p.c.quote('this', (text) => put.push(text))).toBe(false);
+    expect(put).toEqual([]);
+    expect(editing.snap().text).toBe('an earlier message');
+  });
+});
+
 describe('going back through the messages sent', () => {
   const HISTORY = ['third', 'second', 'first'];
   /** A composer in a conversation where these were sent, newest first, with the keyboard in its box. */

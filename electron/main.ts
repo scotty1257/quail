@@ -745,6 +745,7 @@ function offerContextMenu(contents: WebContents): void {
     const template = contextMenuTemplate(params, {
       platform: process.platform,
       focused: win.isFocused(),
+      canQuote: windowStates.get(contents.id)?.canQuote === true,
       act: (deed) => {
         // The menu stays up when the window under it closes.
         if (!contents.isDestroyed()) runContextDeed(contents, deed);
@@ -764,6 +765,7 @@ function runContextDeed(contents: WebContents, deed: ContextDeed): void {
   else if (deed.kind === 'lookUp') contents.showDefinitionForSelection();
   else if (deed.kind === 'openLink') openOutside(deed.url);
   else if (deed.kind === 'copyLink') void clipboard.writeText(deed.url);
+  else if (deed.kind === 'quote') inbox.send(contents.id, { kind: 'quote' });
   else contents.copyImageAt(deed.x, deed.y);
 }
 

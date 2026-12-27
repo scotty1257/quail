@@ -173,6 +173,13 @@ describe('the actions of the window', () => {
     expect(names(paletteActions(busy))[0]).toBe('New conversation');
   });
 
+  it('offer Quote in message only while words of an answer are selected', () => {
+    expect(names(paletteActions(view()))).not.toContain('Quote in message');
+    const selected = paletteActions(view({ canQuote: true }));
+    expect(named(selected, 'Quote in message').does).toEqual({ command: 'quote' });
+    expect(names(selected)[0]).toBe('New conversation');
+  });
+
   it('offer the terminal, Find, folders and Finder in the app alone, each where it works', () => {
     const only = ['Terminal', 'Find in this page', 'Open folder…', 'Reveal in Finder'];
     const offered = (v: ActionView) => only.filter((name) => names(paletteActions(v)).includes(name));

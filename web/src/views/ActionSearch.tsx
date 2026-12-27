@@ -41,6 +41,7 @@ import { messageBox } from '../focus';
 import { Search } from '../icons';
 import { isMode } from '../pickers';
 import { dropSecondPress, nextAnswer, notePick, noteTaken } from '../questionfocus';
+import { quotableWords, quoteInMessage } from '../quote';
 import type { Route } from '../router';
 import type { SavedStore } from '../saved';
 import { findDefaultFolders } from '../sessions';
@@ -70,6 +71,7 @@ export interface ActionSearchProps {
 
 const LABEL = 'Find an action or a conversation';
 const NO_BOX = 'The command did not run, because this conversation is not open.';
+const NOT_QUOTED = 'Nothing was quoted, because this conversation is not open.';
 
 /**
  * How long the words typed, and an Enter pressed on them, wait for the engine before the first action is first without
@@ -111,6 +113,8 @@ export function ActionSearch(props: ActionSearchProps): ReactNode {
   const [openAt, setOpenAt] = useState<string>();
   const open = offered && openAt === place;
   const nothingFocused = useRef(false);
+  /** The words of an answer that were selected as it opened: its own box takes the selection from them. */
+  const selected = useRef<string>(undefined);
   /** Whether the engine left the search waiting, the last time it was asked (useTitles). */
   const isSlow = useRef(false);
 
@@ -124,6 +128,7 @@ export function ActionSearch(props: ActionSearchProps): ReactNode {
     if (open) return close();
     if (!offered || dialogOpen()) return;
     nothingFocused.current = !document.activeElement || document.activeElement === document.body;
+    selected.current = quotableWords();
     setOpenAt(place);
   };
 
@@ -158,7 +163,7 @@ export function ActionSearch(props: ActionSearchProps): ReactNode {
     close();
     const { does } = action;
     goingTo.current = 'go' in does && does.go.page === 'conversation' ? placeOf(does.go) : undefined;
-    carryOut(action, words, props);
+    carryOut(action, words, { ...props, selected: selected.current });
   };
   return (
     <Dialog
@@ -171,13 +176,24 @@ export function ActionSearch(props: ActionSearchProps): ReactNode {
       width={600}
       padding={0}
     >
-      {open && <SearchBox {...props} isSlow={isSlow} onPick={pick} onEscape={() => closeBy('Escape')} />}
+      {open && (
+        <SearchBox
+          {...props}
+          selected={selected.current}
+          isSlow={isSlow}
+          onPick={pick}
+          onEscape={() => closeBy('Escape')}
+        />
+      )}
     </Dialog>
   );
 }
 
+/** The page as the open search has it: with the words that were selected there. */
+type SearchedPage = ActionSearchProps & { selected?: string };
+
 /** Does what was picked: `words` are what the action asked for. */
-function carryOut({ does }: PaletteAction, words: string | undefined, page: ActionSearchProps): void {
+function carryOut({ does }: PaletteAction, words: string | undefined, page: SearchedPage): void {
   if ('go' in does) goTo(does.go, page);
   else if ('command' in does) windowCommand(does.command, page);
   else if (!composerAsks.ask({ run: words ? `${does.line} ${words}` : does.line })) page.fail(NO_BOX);
@@ -188,7 +204,7 @@ function goTo(to: Route, { route, go }: ActionSearchProps): void {
   if (to.page !== 'conversation' || placeOf(to) !== placeOf(route)) go(to);
 }
 
-function windowCommand(command: WindowCommand, { route, desktop, menu, fail }: ActionSearchProps): void {
+function windowCommand(command: WindowCommand, { route, desktop, menu, fail, selected }: SearchedPage): void {
   const sessionId = route.page === 'conversation' ? route.id : undefined;
   switch (command) {
     case 'stop':
@@ -205,6 +221,9 @@ function windowCommand(command: WindowCommand, { route, desktop, menu, fail }: A
     case 'find':
       openFind();
       break;
+    case 'quote':
+      if (!quoteInMessage(selected)) fail(NOT_QUOTED);
+      break;
     case 'chooseFolder':
       if (desktop) void openFolder(desktop, menu).catch((e: Error) => fail(e.message));
   }
@@ -220,7 +239,7 @@ async function openFolder(
 }
 
 /** What the search lists here, which follows the conversation: its mode, its folder and whether it can be stopped. */
-function useActionView({ route, connection, conversations, desktop }: ActionSearchProps): ActionView {
+function useActionView({ route, connection, conversations, desktop, selected }: SearchedPage): ActionView {
   const sessionId = route.page === 'conversation' ? route.id : undefined;
   const subscribe = useCallback((fn: () => void) => conversations.subscribe(fn), [conversations]);
   // Primitives, so a streamed frame that changes none of them draws nothing again.
@@ -247,6 +266,7 @@ function useActionView({ route, connection, conversations, desktop }: ActionSear
     conversation,
     hasBox: route.page === 'home' || conversation !== undefined,
     app: desktop !== undefined,
+    canQuote: selected !== undefined,
     commands,
   };
 }
@@ -341,7 +361,7 @@ function SearchBox({
   onPick,
   onEscape,
   ...page
-}: ActionSearchProps & {
+}: SearchedPage & {
   isSlow: EngineView['isSlow'];
   onPick: (action: PaletteAction, words?: string) => void;
   onEscape: () => void;

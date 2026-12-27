@@ -8,14 +8,15 @@
  * waits for its pictures. That ask is never kept, since a box that isn't there has no such message.
  *
  * And the action search (⌘P) asks for the command that was picked, because the message box's controller is what sends
- * one. That is never kept either: the next box may be another conversation's, and the command must not run there.
+ * one. That is never kept either: the next box may be another conversation's, and the command must not run there. Nor
+ * are the words of an answer to quote (quote.ts), which were for this conversation's message.
  */
 
 /** What a shortcut or the menu asks of the message box. */
 export type MenuAsk = 'focus' | 'dictate' | 'stopSending';
 
-/** Anything the message box is asked: also the command picked in the action search, which it sends. */
-export type ComposerAsk = MenuAsk | { run: string };
+/** Anything the message box is asked: also the command picked in the action search, which it sends, and a quote. */
+export type ComposerAsk = MenuAsk | { run: string } | { quote: string };
 
 /** The asks that wait for a box when there is none. */
 const KEPT = new Set<ComposerAsk>(['focus', 'dictate']);
@@ -30,12 +31,12 @@ export const ASK_KEPT_MS = 10_000;
  * What the box does for an ask: focus itself, focus and toggle dictation, or focus and wait for voice. Dictation
  * waits while the engine hasn't said it offers voice (its ready frame comes after the page listens); while home holds
  * the box to open a conversation the mic is off, so the ask only focuses. Stop and a command to run leave the keyboard
- * where it is.
+ * where it is, and a quote takes it only once the box has taken the words.
  */
 export function composerAskStep(
   ask: ComposerAsk,
   o: { voice: boolean; held: boolean },
-): 'focus' | 'dictate' | 'wait' | 'stopSending' | { run: string } {
+): 'focus' | 'dictate' | 'wait' | 'stopSending' | { run: string } | { quote: string } {
   if (ask === 'stopSending' || typeof ask === 'object') return ask;
   if (ask === 'focus' || o.held) return 'focus';
   return o.voice ? 'dictate' : 'wait';

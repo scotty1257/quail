@@ -74,6 +74,7 @@ import { SessionModelPicker } from './ModelPicker';
 import { PageNav } from './PageNav';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading, StoppedLine, UnsureLine } from './page';
+import { QuoteButton } from './QuoteButton';
 import { useRevisions } from './Revise';
 import { SentPlace } from './SentPlace';
 import { copyText, downloadFile, ShareMenu } from './ShareMenu';
@@ -708,6 +709,9 @@ function ConversationView({
                 turnModels={state.turnModels}
                 tail={tail}
               />
+              {!gone && !editing && comparing === undefined && (
+                <QuoteButton waiting={approvalWaiting || question !== undefined} />
+              )}
               {showOutput && (
                 <Card className="command-output" role="region" aria-label="Last tool output">
                   <LastOutput output={state.lastOutput} />

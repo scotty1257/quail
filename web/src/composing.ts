@@ -15,6 +15,7 @@ import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from 
 import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from './fitpictures';
 import { shrinkPicture } from './picturecanvas';
 import { DOUBLE_PRESS_MS } from './questionfocus';
+import { quotedAfter } from './quote';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { type BrowseStep, type Browsing, browse } from './senthistory';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
@@ -219,6 +220,11 @@ export interface ComposerController {
    * field says of it (`type`) is no edit of the owner's. The pictures in the box stay.
    */
   browse: (step: BrowseStep, put?: (text: string) => void) => void;
+  /**
+   * Words of an answer go in as a quote, after what the box holds, through `put` as in `browse`. Not into a box that
+   * home holds, or that shows an earlier message being edited: the quote was for the next one. Returns whether they did.
+   */
+  quote: (words: string, put?: (text: string) => void) => boolean;
   /**
    * The caret or the selection in the field changed. Moved from the end of a message that Up or Down filled in, it is
    * the owner's, and the arrows are the browser's until the box is empty or filled again. A field that does not show
@@ -598,6 +604,24 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       message.isShown = (page) => (reply?.queued ? page.queue !== queue : !started || page.history !== history);
       if (arrived()) notify();
     };
+  }
+
+  /**
+   * Puts `text` in the box as the view's own edit of the field (`put`), which Command+Z takes back. What the field says
+   * of it (`type`) is no edit of the owner's, so it looks for no menu, and one still being looked up was for what stood
+   * here before.
+   */
+  function fillIn(text: string, put: (text: string) => void, browsing?: Browsing) {
+    draftBack = Number.NEGATIVE_INFINITY;
+    stopSending();
+    filling = true;
+    try {
+      put(text);
+    } finally {
+      filling = false;
+    }
+    looks += 1;
+    set({ text, browsing, menu: 'none' });
   }
 
   /** Drops what the page shows by now from the messages on their way. Whether that was the last of them. */
@@ -1030,18 +1054,13 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       // The queued message on its way back would land beside an old one, and both would go with the next Enter.
       if (ctx.held || diverted || recalls > 0) return;
       const next = browse(snap.browsing, step, ctx.history ?? []);
-      if (!next) return;
-      draftBack = Number.NEGATIVE_INFINITY;
-      stopSending();
-      filling = true;
-      try {
-        put(next.text);
-      } finally {
-        filling = false;
-      }
-      // A menu that is still being looked up was for what stood here before.
-      looks += 1;
-      set({ text: next.text, browsing: next.browsing, menu: 'none' });
+      if (next) fillIn(next.text, put, next.browsing);
+    },
+
+    quote(words, put = () => {}) {
+      if (ctx.held || diverted) return false;
+      fillIn(quotedAfter(snap.text, words), put);
+      return true;
     },
 
     caretAt({ value, selectionStart }) {

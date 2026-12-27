@@ -40,12 +40,16 @@ export type ContextDeed =
   | { kind: 'lookUp' }
   | { kind: 'openLink'; url: string }
   | { kind: 'copyLink'; url: string }
-  | { kind: 'copyImage'; x: number; y: number };
+  | { kind: 'copyImage'; x: number; y: number }
+  /** The page quotes its own selection: nothing it holds goes by way of the app. */
+  | { kind: 'quote' };
 
 export interface ContextMenuOptions {
   platform: NodeJS.Platform;
   /** Whether the clicked window is the one in front, the only one whose selection macOS reads aloud. */
   focused: boolean;
+  /** Whether the clicked page says that what is selected in it can be quoted in its message box. */
+  canQuote: boolean;
   act: (deed: ContextDeed) => void;
 }
 
@@ -130,17 +134,20 @@ function imageItems({ mediaType, hasImageContents, x, y }: ContextParams, o: Con
 }
 
 /**
- * Look Up, Copy and Start Speaking, as macOS sets them out; the dictionary and the voice are macOS's. Speaking is a role
- * of Electron's alone, so it is offered only where that role finds these words.
+ * Look Up, Copy and Start Speaking, as macOS sets them out; the dictionary and the voice are macOS's. Quote in Message
+ * is quail's own, and stands by Copy. Speaking is a role of Electron's alone, so it is offered only where that role
+ * finds these words.
  */
 function selectionSections(params: ContextParams, o: ContextMenuOptions): Items[] {
   const text = params.selectionText.replace(/\s+/g, ' ').trim();
   if (!text) return [];
-  if (o.platform !== 'darwin') return [copyItems(params, o)];
+  const quote: Items = o.canQuote ? [{ label: 'Quote in Message', click: () => o.act({ kind: 'quote' }) }] : [];
+  const taking = [...copyItems(params, o), ...quote];
+  if (o.platform !== 'darwin') return [taking];
   const lookUp = `Look Up “${asLabel(clipToWords(text, LOOK_UP_CHARS))}”`;
   return [
     [{ label: lookUp, click: () => o.act({ kind: 'lookUp' }) }],
-    copyItems(params, o),
+    taking,
     o.focused ? [{ role: 'startSpeaking' }] : [],
   ];
 }

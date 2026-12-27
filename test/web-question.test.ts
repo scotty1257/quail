@@ -309,6 +309,8 @@ describe('the window’s state', () => {
     const state = { canStop: true, approvalWaiting: true, questionWaiting: true };
     expect(asWindowState(state)).toEqual(state);
     expect(asWindowState({ canStop: true, approvalWaiting: true })).toEqual({ canStop: true, approvalWaiting: true });
+    expect(asWindowState({ ...state, canQuote: true })).toEqual({ ...state, canQuote: true });
+    expect(asWindowState({ ...state, canQuote: 'yes' })).toBeUndefined();
     expect(asWindowState({ ...state, questionWaiting: 'yes' })).toBeUndefined();
     expect(asWindowState({ ...state, questionWaiting: 1 })).toBeUndefined();
   });

@@ -29,7 +29,10 @@ import { commandGroups, commandHint, commandTitle, type MenuPlace, offeredComman
 
 /** What an action of the window does, by the name the app's menu sends it under, or File ▸ Open Folder…'s dialog. */
 export type WindowCommand =
-  | Extract<DesktopCommand['kind'], 'stop' | 'reveal' | 'toggleTerminal' | 'toggleDiff' | 'find' | 'shortcuts'>
+  | Extract<
+      DesktopCommand['kind'],
+      'stop' | 'reveal' | 'toggleTerminal' | 'toggleDiff' | 'find' | 'shortcuts' | 'quote'
+    >
   | 'chooseFolder';
 
 /** What picking an action does: goes to a page, runs a command (after asking for words, if it `asks`), or the window's. */
@@ -59,6 +62,8 @@ export interface ActionView {
   hasBox: boolean;
   /** The page runs in the desktop app, which has shortcuts, a terminal and Finder. */
   app: boolean;
+  /** Words of an answer were selected as the search opened, and the message box takes them (quote.ts). */
+  canQuote?: boolean;
   /** The commands the engine lists here, or the built-ins until it has. */
   commands: readonly CommandEntry[];
 }
@@ -102,6 +107,12 @@ const PAGE_ACTIONS: readonly PageAction[] = [
     shortcut: '⌘.',
     does: { command: 'stop' },
     when: (v) => v.conversation?.canStop === true,
+  },
+  {
+    name: 'Quote in message',
+    about: 'Add the words you selected to the message box.',
+    does: { command: 'quote' },
+    when: (v) => v.canQuote === true,
   },
   {
     name: 'Changes',

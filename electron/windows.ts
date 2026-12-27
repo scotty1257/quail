@@ -173,6 +173,7 @@ const OPTIONAL_FLAGS = [
   'canGoForward',
   'hasPrevious',
   'hasNext',
+  'canQuote',
 ] as const satisfies readonly (keyof WindowState)[];
 
 /** What a page said about its window (DesktopBridge.state), or undefined when it isn't that shape. */

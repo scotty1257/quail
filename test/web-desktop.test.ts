@@ -10,6 +10,8 @@ import {
   PORT_MESSAGE,
   recordsFolder,
   runCommand,
+  stateTeller,
+  type WindowState,
   windowView,
 } from '../web/src/desktop';
 import { portSocket } from '../web/src/portsocket';
@@ -269,6 +271,12 @@ describe('the commands that move about', () => {
     expect(commandAction({ kind: 'shortcuts', show: true }, {})).toEqual({ deed: 'showShortcuts' });
   });
 
+  it('quote what is selected in this page, whatever waits, and send nothing', () => {
+    const pending = { decisionId: 'd1', choices: ['yes', 'no'] };
+    for (const view of [{}, { sessionId: 'b', pending }, { sessionId: 'b', dialogHolds: true }])
+      expect(commandAction({ kind: 'quote' }, view)).toEqual({ deed: 'quote' });
+  });
+
   it('never answer an approval or a question, whichever waits', () => {
     const pending = { decisionId: 'd1', choices: ['yes', 'no'] };
     for (const kind of MOVES)
@@ -276,6 +284,40 @@ describe('the commands that move about', () => {
         const view = { sessionId: 'b', previous: 'a', next: 'c', pending, ...over };
         expect(commandAction({ kind }, view)?.request, kind).toBeUndefined();
       }
+  });
+});
+
+describe('what the page tells the app of its window', () => {
+  const state = { sessionId: 's1', canStop: false, approvalWaiting: false };
+  const teller = () => {
+    const told: WindowState[] = [];
+    return { told, t: stateTeller((s) => told.push(s)) };
+  };
+
+  it('has whether a selection can be quoted, said again only when that is another answer', () => {
+    const { told, t } = teller();
+    t.canQuote(true);
+    expect(told).toEqual([]);
+    t.say(state);
+    t.canQuote(false);
+    expect(told).toEqual([state]);
+    t.canQuote(true);
+    t.canQuote(true);
+    expect(told.slice(1)).toEqual([{ ...state, canQuote: true }]);
+    t.canQuote(false);
+    expect(told.slice(2)).toEqual([{ ...state, canQuote: false }]);
+  });
+
+  it('asks about the selection again once the window shows something else', () => {
+    const { told, t } = teller();
+    t.say(state);
+    t.canQuote(true);
+    t.say({ ...state, canStop: true });
+    t.canQuote(true);
+    expect(told.slice(2)).toEqual([
+      { ...state, canStop: true },
+      { ...state, canStop: true, canQuote: true },
+    ]);
   });
 });
 

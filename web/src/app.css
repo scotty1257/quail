@@ -11559,6 +11559,35 @@ button.talk-speaking:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* == Quote == */
+
+/*
+ * Quote, beside words selected in an answer (views/QuoteButton.tsx, which places it): a small raised button in the
+ * transcript, so it moves with the words, over what stands there and under the dock. Its scroll margins say how much of
+ * the transcript the fade under the top bar and the dock (the rule for every item in it, above) cover.
+ */
+.chat-messages {
+  position: relative;
+}
+
+.chat-messages > .quote-button {
+  position: absolute;
+  z-index: 1;
+  scroll-margin-block-start: var(--spacing-12);
+  /* It stands among the words that are selected, and is none of them. */
+  user-select: none;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-background-popover);
+  box-shadow: var(--quail-popover-shadow);
+  animation: quail-pop var(--quail-enter) var(--quail-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-messages > .quote-button {
+    animation: none;
+  }
+}
+
 /* == Find == */
 
 /*

@@ -33,11 +33,12 @@ const words = (selectionText: string, o: Partial<ContextParams> = {}) =>
 const box = (o: Partial<ContextParams> = {}) =>
   click({ isEditable: true, editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true }, ...o });
 
-function open(params: ContextParams, o: { platform?: NodeJS.Platform; focused?: boolean } = {}) {
+function open(params: ContextParams, o: { platform?: NodeJS.Platform; focused?: boolean; canQuote?: boolean } = {}) {
   const done: ContextDeed[] = [];
   const items = contextMenuTemplate(params, {
     platform: o.platform ?? 'darwin',
     focused: o.focused ?? true,
+    canQuote: o.canQuote ?? false,
     act: (deed) => done.push(deed),
   });
   const choose = (label: string) => {
@@ -99,6 +100,19 @@ describe('a right-click on what the page shows', () => {
     choose('Look Up “kestrel”');
     choose('Copy');
     expect(done).toEqual([{ kind: 'lookUp' }, { kind: 'edit', command: 'copy' }]);
+  });
+
+  it('quotes selected words of an answer, under Copy, and hands over no text for it', () => {
+    const { names, choose, done } = open(words('kestrel'), { canQuote: true });
+    expect(names).toEqual(['Look Up “kestrel”', '-', 'Copy', 'Quote in Message', '-', 'startSpeaking']);
+    choose('Quote in Message');
+    expect(done).toEqual([{ kind: 'quote' }]);
+    expect(open(words('kestrel'), { canQuote: true, platform: 'linux' }).names).toEqual(['Copy', 'Quote in Message']);
+  });
+
+  it('quotes nothing typed in a box, in a mockup’s frame, or with nothing selected', () => {
+    for (const params of [box({ selectionText: 'typed' }), words('Buy now', { frame: FRAME }), click(), words(' ')])
+      expect(open(params, { canQuote: true }).names).not.toContain('Quote in Message');
   });
 
   it('speaks only in the window in front, the one whose selection macOS would read', () => {

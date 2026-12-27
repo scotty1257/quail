@@ -86,10 +86,12 @@ export function PromptDialog({
     () =>
       watchDismiss({
         target: window,
-        // A press in a dialog over the page (the action search) is for that dialog, and leaves the question.
+        // A press in a dialog over the page (the action search) is for that dialog, and leaves the question. So does one
+        // on Quote, which only adds to the message box.
         inside: (node) =>
           node instanceof Node &&
-          (card.current?.contains(node) === true || (node as Partial<Element>).closest?.('dialog') != null),
+          (card.current?.contains(node) === true ||
+            (node as Partial<Element>).closest?.('dialog, .quote-button') != null),
         presses,
         onDismiss: () => answer.current(null),
       }),
