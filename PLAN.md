@@ -545,6 +545,18 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
+- [x] **Calendar, steering, scheduled runs, forks and cost** (2026-12-27, owner request, outside the 1.0 list below).
+  Five features the owner picked from a list of missing ones. Design, with what the reviews changed:
+  docs/superpowers/specs/2026-12-26-five-features-design.md.
+  1. [x] Calendar in chat: `events` and `add_event` on the `reminders` tool, repeating events included (src/calendar.ts).
+  2. [x] `/fork [n]` and a Fork button (src/agent/fork.ts).
+  3. [x] What an answer cost on OpenRouter (protocol 1.28; src/agent/spending.ts, src/util/cost.ts).
+  4. [x] A waiting message sent into the running turn (protocol 1.29; src/agent/steer.ts).
+  5. [x] `quail schedule`: launchd runs that only look things up (src/schedule/, src/models/inuse.ts).
+  6. [ ] Tried for real, which only tests have done so far: the Calendar app and its permission question, a paid
+     OpenRouter request, steering on Ornith-35B, Fork and Send now in a browser and in Quail.app, and a schedule that
+     launchd starts, also after the Mac slept and with another model loaded.
+
 - [x] **Tune each local model** (2026-12-26, owner request, outside the 1.0 list below). `/tune` in the terminal, quail
   web and Quail.app sets a local model's sampling, context window and prompt batch size, beside what its GGUF suggests
   (protocol 1.27). What the surfaces share is in src/models/tune.ts; a load value reaches a running llama-server by

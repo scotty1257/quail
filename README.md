@@ -44,6 +44,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail work [prompt]` | Documents and research in the current folder: notes, drafts, reports. quail reads, edits and creates files, runs commands (pandoc, git, a script) and reads the web. Edits and commands ask first, as in code mode; shift+tab turns auto mode on. It has no repo map, test checks or plan mode. `quail work -c` continues the newest work conversation here |
 | `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` (up to 10 million characters). Piped text is never taken for your own words: it isn't remembered, searched for or read for `@` mentions |
 | `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather. It takes no words of its own |
+| `quail schedule [add\|run\|rm]` | Have quail ask itself something at set times, such as `today` every weekday at 8 (see [Ask something at set times](#ask-something-at-set-times-quail-schedule)) |
 | `quail cmd "…"` | Suggest a shell command. It uses the first 8,000 characters of piped text. Better: the `??` widget (below) |
 | `quail code --auto -p "…"` | Headless run for scripts, cron or git hooks. The answer goes to stdout, tool activity to stderr. Add `--output-format json` or `stream-json` for machine-readable output (`"estimated": true` in its usage marks token counts the provider didn't report). The prompt needs no quotes and may start with a dash, and piped text goes with it. In a `while read` loop or a git hook, add `< /dev/null`, or quail reads the loop's input |
 | `quail code --worktree[=name]` | Work in an isolated git worktree on branch `quail/<name>` |
@@ -52,7 +53,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail eval` | Benchmark your models on quail's own tasks; `--suggest` recommends a model per mode from past runs |
 | `quail bench …` | Measure cache reuse, prefill and task success (see [Fast on local hardware](#fast-on-local-hardware)) |
 | `quail profile …` | Pin a model's build, template and server settings; refuse to run when they drift |
-| `quail stats` | Cache reuse, prefill, reloads, which tools fail and why, and which call shapes quail repaired, per model, from local telemetry |
+| `quail stats` | Cache reuse, prefill, reloads, which tools fail and why, and which call shapes quail repaired, and what hosted requests cost, per model, from local telemetry |
 | `quail serve [--port <n>]` | Local HTTP API over the agent (server-sent events) |
 | `quail -c` | Continue the newest conversation in this directory, in the mode it was last in (`quail code -c` / `quail chat -c` look in one mode only). `quail -r <id>` resumes a saved one by its id, or the start of it |
 | `quail models` | List models and which role each one plays |
@@ -62,7 +63,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions (prune keeps pinned ones); the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A small ring beside the message box's Send button fills as the model's context does, green through amber to red, and its tip gives the tokens the last request used out of the window (`[context]` for the conversation's model); a tick marks where quail starts summarising, and it appears after a conversation's first reply.
 
@@ -74,14 +75,33 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
 - `/retry` undoes the last turn (files included) and sends your message again. A file that `/export` wrote stays while you haven't changed it, here and with `/rewind`.
 - `/edit [n]` puts a message you sent back in the prompt to change and send again; `/delete [n]` deletes a message, its answer and everything after it, once you say yes. With no number they take your last message; a number that names none lists the latest ones. Neither touches files: they say which files the dropped turns changed, and `/rewind` puts those back if you want. In quail web and the desktop app, the buttons under each of your messages do the same: Edit puts it back in the message box (Send replaces it and what follows, Cancel leaves it), Delete asks first and says how many messages go with it, and Retry runs the last one again.
+- `/fork [n]` goes on in a copy of the conversation, up to message n and its answer, or all of it with no number. The
+  numbers are those of `/edit` and `/delete`, and in quail web and the desktop app every answer has a Fork button. The
+  original is untouched and `/resume` goes back to it, but both share one folder, so a file changed in one is changed for
+  the other. `/retry` on a copied message starts from the files as they are: the checkpoints stay with the original.
 - `/diff` shows what changed this session (in quail web and the Quail app it opens the Changes pane), `/diff turn` since the last turn began, `/diff git` against `HEAD`.
 - `/context` opens a panel showing where the context goes: a grid of the usable budget, then the tokens and share of the system prompt, tool schemas, messages and added context, the free space and the compaction buffer, and the point where quail starts summarizing. Press enter on a row for its parts, largest first, and esc to go back. In quail web and the desktop app, the ring by Send opens the same view.
 - `/tune` shows and changes the current local model's own values: temperature, top-p, top-k, min-p, penalties, context window and prompt batch size, beside what its maker suggests. Press enter to change one, m to use the maker's, r to reset it, l to load the model again with a new window or batch size, and esc to close. See "Each model's own values" under Local server.
+
+**What an answer cost.** On OpenRouter, the line under an answer ends with what the whole turn cost, e.g. `$0.0042`:
+its replies, also those that were dropped, its subagents, the heavy model's advice, pictures, and the summaries that made
+room. "At least" means a provider didn't report part of it. Ctrl+O shows each request's cost, `/perf` the session's, and
+`quail stats` each model's. Models on this Mac show nothing. Not counted: embeddings on a hosted model, what quail does
+by itself after a turn (memories, the conversation's summary, your profile), `quail cmd`, `quail bench`, and what a web
+search service charges.
 
 **In the input box:**
 - `@path` attaches a file, or a folder's listing, to your message. Tab completes paths using fuzzy matching.
 - `!cmd` runs a shell command yourself and adds its output to the conversation, so you can say "fix that" next.
 - A long paste shows as `[pasted #1 · 120 lines]`; the full text is what gets sent.
+
+**Correct quail while it works.** A message you send during a turn waits above the box and runs when quail is done. To
+have it read sooner, press Enter again on the empty box, or **Send now** beside it in quail web and the desktop app. It
+goes in once the current tool calls have finished, and quail carries on with the work in the light of it, on the same
+model. If the row says "pause, then enter to send it now", wait a moment first: quail can't tell a quick second press from
+a held key. The oldest waiting message goes first, ↑ takes the newest back to edit, and Esc still stops quail. Answer an
+open approval first. A `!cmd` can't go in; it runs when quail is done. If the conversation or your message holds a secret
+and the work is on a model at another provider, the conversation's own model carries on instead, and quail says why.
 
 **Voice input.** Press `ctrl+t` in the prompt and speak; press `ctrl+t` or `enter` to stop. quail transcribes the recording on your machine with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and types the text in at the cursor, so you can fix it before sending; `esc` cancels. Nothing leaves your computer. To set it up on macOS:
 
@@ -256,7 +276,12 @@ Set `statusLine = "some command"` to show your own text on the right. The comman
 
 Each entry of `tool_calls`, and each `tool_end` event below, has `is_error`, and `warning: true` when the call did its job but a check after it failed (an edit that left compiler errors). A `notice` event has `tone: "info"` when it only reports a routine step quail took on its own; without it, a notice is a warning.
 
-`--output-format stream-json` prints one JSON event per line as things happen (`start`, `thinking`, `text`, `assistant`, `tool_start`, `tool_progress`, `tool_end`, `plan`, `mode`, `escalated`, `compacted`, `notice`), then a final `result` line.
+`--output-format stream-json` prints one JSON event per line as things happen (`start`, `thinking`, `text`, `assistant`, `tool_start`, `tool_progress`, `tool_end`, `plan`, `mode`, `escalated`, `compacted`, `spent`, `notice`), then a final `result` line.
+
+`usage.cost_usd` is what the run cost in US$, left out when no provider reported a cost. `usage.cost_incomplete: true` means
+a hosted request's cost is unknown, so the real cost may be higher. In `stream-json`, a `spent` event gives the cost of
+what belongs to no reply, in the same two fields; its `on` is `subagents`, `advice`, `search_decision`, `pictures`,
+`memory`, `summaries` or `dropped`.
 
 `--allow` and `--deny` add permission rules for a single run:
 
@@ -274,9 +299,16 @@ quail also reads `QUAIL.md`, `AGENTS.md`, `CLAUDE.md` and `.quail/instructions.m
 
 ### Assistant mode
 
-Assistant mode has memory, notes, todos and **Apple Reminders**. "Remind me at 5pm to call mom" creates a real reminder that syncs to your phone.
+Assistant mode has memory, notes, todos, **Apple Reminders** and **Calendar**. "Remind me at 5pm to call mom" creates a real reminder that syncs to your phone.
 
 On the Mac, "make a note that the boiler code is 4412" adds a note to Apple's **Notes app**, in your default folder. quail shows you the note and asks first. It keeps its own copy so it can find the note later without reading the rest of your notes: a change you make in the Notes app doesn't reach that copy, and deleting a note through quail removes only the copy. The first time, macOS asks whether quail may control Notes; you can change the answer in System Settings → Privacy & Security → Automation.
+
+On the Mac, quail also reads and adds events in the **Calendar app**. Ask "what's on Thursday?" or "what's on for the next
+two weeks?" (up to 31 days at once), or say "add lunch with Sam on Friday at 12:30 for 90 minutes". Without a length an
+event lasts an hour, and with a date alone it is all day. quail shows you the event and asks before adding it, to the
+first calendar that can be changed, and never in the past. Calendar doesn't say which date of a repeating event you moved,
+so quail may list both times and say that one may have been moved. The first time, macOS asks for permission; if you said
+no, turn it on in System Settings → Privacy & Security, under Automation and Calendars. quail web has no Calendar.
 
 quail remembers lasting things you tell it about yourself (who you are, a standing preference such as "I prefer metric units", a relationship, a routine, a goal, a long-running project) and anything you ask it to remember ("remember that the bins go out on Thursdays"), and brings them into every new chat. It does not remember questions you ask, facts it looks up, the task at hand, or anything it said itself. In code, work and ask mode it saves only what you ask it to remember. It saves as you talk, without asking, and says so in one line ("Remembered 1 thing about you", or "Updated…" when a fact replaced an older one); `/memory undo` takes the last change back, and `/memory undo #12` the last change to memory 12 (in a shell, `quail memory undo 12`). Set `memory.capture = "ask"` under `[memory]` to review them when a chat ends instead, or `"off"`. quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto"). Memory recalls by keyword; with `models.embed` set it also searches by meaning.
 
@@ -617,6 +649,37 @@ when started with `quail serve --auto`.
 Limits: request bodies must be JSON objects under 5 MB, a session can run one turn at a time (a second gets 409),
 a server holds at most 32 sessions (then 429: `DELETE /sessions/:id` ones you're done with), and a session idle for
 30 minutes is dropped. `mode` must be `ask`, `chat`, `code` or `work` (default `code`).
+
+### Ask something at set times: `quail schedule`
+
+```sh
+quail schedule add "weekdays 8:00" today                      # the morning briefing
+quail schedule add "mon,thu 18:00" "What is due this week?"   # or any question
+quail schedule                                                # the list, with each one's next and last run
+quail schedule run 1                                          # start one now
+quail schedule rm 1                                           # remove it
+```
+
+The time is `hourly`, `daily 8:00`, `weekdays 8:00`, `weekends 9:30` or days such as `mon,thu 18:00`, on the 24-hour
+clock. `/schedule` does the same in the terminal and the desktop app; quail web has none. Each answer is a new chat
+conversation, with a notification when it is there or why it failed. Nothing has to stay open, and a run the Mac slept
+through happens when it wakes. Run a new schedule once while you are at the Mac, because macOS may ask whether node may
+use Calendar, Reminders or a folder.
+
+A run only looks things up: it can't change files, run commands or save anything, whatever you have allowed. `@file`,
+`/command` and `!command` in the prompt do nothing. Hooks in your own config.toml still run; a folder's don't.
+
+So that nothing private leaves the Mac, a run opens only web addresses that are in your prompt or in its own search
+results, and no links on a page. It makes at most ten searches and opens at most ten pages. Once it has read a file, it
+stays off the network. Put an address in the prompt if you want that page read.
+
+The Mac holds one large model at a time. A different model counts as in use while another quail runs a turn, a command or
+a model load on it, and for 15 minutes after the last one ended; after that a run takes its place, and that conversation
+loads its model again with your next message. While it is in use, the run waits up to ten minutes, then fails and tells
+you which model it was.
+
+A run doesn't see keys that only your shell has: save them with `quail setup`. A schedule runs the quail it was made with,
+so rebuilding a linked checkout changes what the next run executes. `quail doctor` says why one doesn't run.
 
 ### MCP servers
 
@@ -1079,7 +1142,7 @@ The status bar shows how much of the session came from the cache (`↻ 96% cache
 quail web and the desktop app, a stats line gives tokens, tok/s, time to first token, prefill time, cached share and the
 request count (in the page it sits beside the answer's time and shows when you point at the turn); ctrl+o in the terminal, or pressing the line in the page, breaks it down per request (time to first token,
 prefill and decode speed, model load, speculative drafts accepted). `/perf` sums it for the session. Everything is also logged locally, one JSON line per request
-(`~/.local/share/quail/telemetry/`, `telemetry = false` to turn off); `quail stats` summarizes it per model. The log holds counts, timings and hashes, not your prompts; each request's
+(`~/.local/share/quail/telemetry/`, `telemetry = false` to turn off); `quail stats` summarizes it per model. The log holds counts, timings, costs and hashes, not your prompts; each request's
 hash is an HMAC under a random key kept in `~/.local/share/quail/telemetry.key` (readable only by you), so a shared
 telemetry file can't be checked against a guessed prompt.
 
@@ -1141,7 +1204,7 @@ code = "llama/ornith"
 
 Quail.app runs quail's engine on this Mac and shows quail web's pages in native windows, so a conversation there has
 what the terminal has here: the local model on llama-server, the MCP servers in config.toml, any folder in your home
-folder, screen control, Reminders and the sandbox. It uses your usual config.toml, keys, sessions and memory. There is
+folder, screen control, Reminders, Calendar and the sandbox. It uses your usual config.toml, keys, sessions and memory. There is
 no sign-in and nothing listens on a network port. It is a personal build for this Mac, never notarised or distributed.
 
 ```sh

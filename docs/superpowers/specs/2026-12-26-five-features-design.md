@@ -55,8 +55,10 @@ choose from.
 
 - OpenRouter reports a request's cost in US$ in its usage. quail keeps it with the request's metrics (`costUsd`). Only a
   reported cost is shown; quail never works one out from a price list. Local models show nothing.
-- The line under an answer gains `$0.0042`, summed over the turn's requests; the breakdown gives each request's. When
-  only some requests reported a cost, it says `at least`.
+- The line under an answer gains `$0.0042`, for everything the turn paid for: its replies, also those that were dropped,
+  its subagents, advice, pictures and the summaries that made room. The breakdown gives each request's, and a last row the
+  rest. When only some requests reported a cost, it says `at least`.
+- What quail does by itself after a turn (memories, summaries, the profile) isn't counted, nor are hosted embeddings.
 - `/perf` gives the session's total, `quail stats` each model's over its period, and `-p --output-format json` has
   `cost_usd` in `usage`.
 - Two significant digits below a cent, two decimals from a cent up; `under $0.0001` for less. A reported 0 (a free
@@ -75,11 +77,17 @@ choose from.
 - Its `<context>` says it was sent while quail was working on the request before it, and to carry on with that work in
   the light of it unless it says otherwise.
 - What the cut-short turn still owed carries over: files it edited count as edited by the next turn, so the automatic
-  check and the finish gate still run. An unfinished plan stays.
+  check and the finish gate still run. An unfinished plan stays. They are owed until a turn in code mode has checked
+  them, also when the message is refused or its turn is stopped, and they are saved with the conversation.
+- The work stays on the model that had it, the heavy one or one that a command names, and goes back at the end. Not when
+  that model is at another provider and the conversation has read a secret by then, the message and its attachments
+  counted: then the conversation's own model goes on, and quail says so.
+- A Stop that names the turn before counts for the first five seconds of the one that carries on.
 - A reply being written and a running tool are never cut off. An open approval is answered first. Stop still stops.
 - The oldest waiting message goes in the terminal; in the page, the one pressed. A waiting `!cmd` or slash command that
   sends nothing to the model can't be sent in; it waits as today, and quail says so.
-- A held Enter key must not count as the second press.
+- A held Enter key must not count as the second press. Where the keyboard's repeat rate is known, a gap that no repeat
+  leaves counts as one; elsewhere the row says to pause first. Approvals keep the stricter rule.
 
 *Other way:* put the message into the running loop. The model sees the same, but numbering, checkpoints, hooks and the
 queue's claims between windows would all need a second path.
@@ -98,11 +106,20 @@ queue's claims between windows would all need a second path.
   the prompt stays in quail's database.
 - **A run is in chat mode and changes nothing outside its own conversation.** Nobody is there to ask, so any call that
   writes, runs a command, drives an app, or saves a memory, note, todo, reminder or event is refused, whatever the allow
-  rules or `trust` say. It is never in auto mode, and memory isn't captured from it.
+  rules or `trust` say. It is never in auto mode, and memory isn't captured from it. Hooks in the owner's own config.toml
+  still run; a folder's don't.
+- **What it reads can't be sent out.** It opens only addresses from the owner's prompt and its own search results. None
+  from a page, not even its links: a page could list one for each word and have the model spell out a note. Ten searches
+  and ten pages are the most, and once it has read a file it stays off the network. Notes, memories and the calendar
+  don't take the network away, so a search can still carry a few of their words to the search provider.
+- **It leaves a model in use alone.** The Mac holds one large model. Each quail notes what it uses
+  (`src/models/inuse.ts`); a run waits up to ten minutes for a different model that is in use or was in the last 15, then
+  fails and names it. After that it takes its place, and the idle conversation loads its model again by itself.
 - The answer is saved as a conversation titled with the prompt and the date, and a notification says it is there. A run
   that fails says so in a notification with the reason. A second run of the same schedule doesn't start while one runs.
 - Only the owner can make one. The model has no tool for it, and `quail schedule` in a command it runs always asks, in
-  auto mode too.
+  auto mode too, also when another program starts it. Words hidden in shell variables get past that check; the sandbox is
+  what keeps such a command from quail's database and LaunchAgents.
 - `quail doctor` lists schedules whose agent is missing, whose program has moved, or whose last run failed.
 - quail web has none: its container has no launchd. The browser contract says so.
 - Code and work mode are out for now.
