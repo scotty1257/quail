@@ -1,11 +1,11 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchesRerunPrefix, rerunPrefix, rerunQuestion } from '../src/agent/rerun';
 import { DEFAULTS } from '../src/config';
 import { canSandbox, pathRunsFromWritable, sandboxBlocksWrite } from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
-import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
+import { leftOutNote, sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir } from './helpers';
 
@@ -160,6 +160,95 @@ describe('sandboxDenial', () => {
 
   it('ignores output with no denial', () => {
     expect(sandboxDenial('added 3 packages in 2s', blocks)).toBeUndefined();
+  });
+});
+
+describe('what a yes would also let the command do', () => {
+  let home: string;
+  let project: string;
+  beforeEach(() => {
+    home = realTempDir('denial-guarded');
+    project = join(home, 'dotfiles');
+    for (const folder of ['dotfiles', 'Library/Messages', 'Library/Mail', '.config/quail'])
+      mkdirSync(join(home, folder), { recursive: true });
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('QUAIL_CONFIG_DIR', join(home, '.config', 'quail'));
+    writeFileSync(join(project, 'quail.toml'), '');
+    symlinkSync('../../dotfiles/quail.toml', join(home, '.config', 'quail', 'config.toml'));
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const refused = (path: string, program = 'cat') => `${program}: ${path}: Operation not permitted`;
+  const write = refused('/System/x', 'mkdir');
+  const denial = (lines: string[], o = {}) =>
+    sandboxDenial(lines.join('\n'), (p) => sandboxBlocksWrite(project, p), { from: project, ...o });
+  const messages = () => join(home, 'Library', 'Messages');
+  const settings = () => join(project, 'quail.toml');
+
+  it('takes the place of a block that names less, wherever its line stands', () => {
+    const read = refused('../Library/Messages/a b/x.db');
+    for (const lines of [
+      [read, write],
+      [write, read],
+      [read, 'zsh:1: operation not permitted: ps'],
+      [read, 'curl: (7) Failed to connect: Operation not permitted'],
+      [read, 'The operation was rejected by your operating system.'],
+    ])
+      expect(denial(lines, { offline: true, programs: ['ps'] }), lines.join('\n')).toEqual({ path: messages() });
+    const password = join(home, '.config', 'quail', 'mail-password');
+    for (const said of [
+      'x: cannot open ../.config/quail/mail-password (Operation not permitted)',
+      'pax: Unable to access ../.config/quail/mail-password <Operation not permitted>',
+      'jq: error: Could not open file ../.config/quail/mail-password: Operation not permitted',
+    ])
+      expect(denial([said, write]), said).toEqual({ path: password });
+    // A refused read alone is still no reason to offer another run.
+    expect(denial([read])).toBeUndefined();
+    expect(denial([refused('../notes.txt'), write])).toEqual({ path: '/System/x' });
+    // The settings can be read, so a program that couldn't open them was not kept from it by the sandbox.
+    expect(denial(["ls: cannot access 'quail.toml': No such file", write])).toEqual({ path: '/System/x' });
+  });
+
+  it('is all named in the question and in the hint, what is private before the settings', () => {
+    const lines = [refused('quail.toml', 'cp'), refused('../Library/Messages/x'), refused('../Library/Mail/x', 'head')];
+    const block = denial([...lines, write]) ?? {};
+    expect(block).toEqual({ path: messages(), also: [join(home, 'Library', 'Mail'), settings()] });
+    const opened = `${messages()}, which holds your messages, and also your mail`;
+    const changed = `${settings()}, which says what quail may do without you`;
+    expect(rerunQuestion(block)).toBe(
+      `This command was blocked by the sandbox: it tried to open ${opened}, and to change ${changed}. Run it again without the sandbox?`,
+    );
+    expect(sandboxHint(block)).toContain(`stopped this command from opening ${opened}, and from changing ${changed}.`);
+  });
+
+  it('is found in a very long line, by what stands around the words about the refusal', () => {
+    const filler = (from: number) => Array.from({ length: 5000 }, (_, i) => `{"file":"src/a${from + i}.ts"}`).join(',');
+    const said = `{"message":"EPERM: operation not permitted, open '../Library/Messages/x.db'"}`;
+    expect(denial([`[${filler(0)},${said},${filler(5000)}]`, write])).toEqual({ path: messages() });
+    const long = 'x '.repeat(3000);
+    expect(denial([`mkdir: /System/x: Operation not permitted ${long}`])).toEqual({ path: '/System/x' });
+    expect(denial([`${long}mkdir: /System/x: Operation not permitted`])).toEqual({ path: '/System/x' });
+    // The path that the cut goes through isn't reported by the half that is left.
+    const allowed = (path: string) => path.startsWith('/a/project/');
+    expect(sandboxDenial(`EPERM ${'/a/project/file '.repeat(5000)}`, (path) => !allowed(path))).toBeUndefined();
+  });
+
+  it('is looked for without holding quail up, however much a command prints', () => {
+    const many = (n: number, text: (i: number) => string, between: string) =>
+      Array.from({ length: n }, (_, i) => text(i)).join(between);
+    const outputs = {
+      'a bundle in one line': `x="operation not permitted";${many(60_000, (i) => `a("s${i}","t${i} u")`, ';')}`,
+      'a log in one line': `["Operation not permitted",${many(40_000, (i) => `{"file":"src/a${i}.ts"}`, ',')}]`,
+      'refusals in one line': many(20_000, (i) => refused(`${project}/x${i}`), ' '),
+      'a line for each refusal': many(20_000, (i) => refused(`${project}/x${i}`, 'cp'), '\n'),
+      'long words': many(1000, () => `${'x'.repeat(980)} EPERM ${'y'.repeat(980)}`, ' '),
+    };
+    for (const [name, output] of Object.entries(outputs)) {
+      const began = performance.now();
+      denial([output]);
+      leftOutNote(output, project, []);
+      expect(performance.now() - began, name).toBeLessThan(3000);
+    }
   });
 });
 

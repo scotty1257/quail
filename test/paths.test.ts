@@ -1,9 +1,11 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureConfigFile, loadConfig, readPersona } from '../src/config';
 import * as paths from '../src/paths';
+import { realTempDir } from './helpers';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -54,6 +56,53 @@ describe('paths', () => {
     expect(paths.voiceDir()).toBe('/d/voice');
     vi.stubEnv('QUAIL_VOICE_DIR', '/app/voice');
     expect(paths.voiceDir()).toBe('/app/voice');
+  });
+
+  it('keeps locks in QUAIL_STATE_DIR, else in the XDG state folder, else under HOME', () => {
+    vi.stubEnv('HOME', '/h');
+    vi.stubEnv('XDG_STATE_HOME', '/x/state');
+    vi.stubEnv('QUAIL_STATE_DIR', '/s');
+    expect(paths.stateDir()).toBe('/s');
+    vi.stubEnv('QUAIL_STATE_DIR', '');
+    expect(paths.stateDir()).toBe('/x/state/quail');
+    vi.stubEnv('XDG_STATE_HOME', '');
+    expect(paths.stateDir()).toBe('/h/.local/state/quail');
+  });
+
+  it("puts the assistant's own files in the config and data folders", () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', '/c');
+    vi.stubEnv('QUAIL_DATA_DIR', '/d');
+    vi.stubEnv('QUAIL_DB', undefined);
+    expect(paths.epochPath()).toBe(`/c/assistant-${paths.dbName()}.json`);
+    expect(paths.mailPasswordPath()).toBe('/c/mail-password');
+    expect(paths.recallDir()).toBe('/d/recall');
+    expect(paths.demosDir()).toBe('/d/demos');
+    expect(paths.keptDir()).toBe('/d/kept');
+    vi.stubEnv('QUAIL_CONFIG_DIR', '/c2');
+    vi.stubEnv('QUAIL_DATA_DIR', '/d2');
+    expect(paths.mailPasswordPath()).toBe('/c2/mail-password');
+    expect(paths.keptDir()).toBe('/d2/kept');
+  });
+
+  it('names a database by the real path of its folder: the same through a link, and before the folder is made', () => {
+    const base = realTempDir('db-name');
+    symlinkSync(join(base, 'data'), join(base, 'link'));
+    vi.stubEnv('QUAIL_DB', join(base, 'data', 'quail.db'));
+    const name = paths.dbName();
+    expect(name).toMatch(/^[0-9a-f]{8}$/);
+    mkdirSync(join(base, 'data'));
+    expect(paths.dbName()).toBe(name);
+    vi.stubEnv('QUAIL_DB', join(base, 'link', 'quail.db'));
+    expect(paths.dbName()).toBe(name);
+    vi.stubEnv('QUAIL_DB', join(base, 'other', 'quail.db'));
+    const other = paths.dbName();
+    expect(other).not.toBe(name);
+    symlinkSync(base, join(base, 'top'));
+    vi.stubEnv('QUAIL_DB', join(base, 'top', 'other', 'quail.db'));
+    expect(paths.dbName()).toBe(other);
+    // The name is in the names of files that stay, so how it is made can't change.
+    vi.stubEnv('QUAIL_DB', '/nowhere/quail/quail.db');
+    expect(paths.dbName()).toBe(createHash('sha256').update('/nowhere/quail').digest('hex').slice(0, 8));
   });
 
   it('loads config.toml and persona.md from the config directory set after import', () => {

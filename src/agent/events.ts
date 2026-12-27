@@ -18,9 +18,17 @@ export interface ApprovalRequest {
   agent?: string;
   /**
    * The sandbox blocked this auto-run command and quail asks to run it again outside it. `path` is where it tried to
-   * write, `prefix` what "don't ask again" would remember (none after a taint), `network` the egress guard's reason.
+   * write or what private place it tried to open, `also` more of those, `prefix` what "don't ask again" would remember
+   * (none after a taint), `network` the egress guard's reason.
    */
-  sandboxBlocked?: { path?: string; launch?: string; offline?: boolean; prefix?: string; network?: string };
+  sandboxBlocked?: {
+    path?: string;
+    also?: string[];
+    launch?: string;
+    offline?: boolean;
+    prefix?: string;
+    network?: string;
+  };
   /**
    * Set when the request is a question from ask_user, not a call to allow: the surface lists these options in place
    * of yes and no, and the answer is a pick (`picks` when several may be ticked), the user's own words (`feedback`)

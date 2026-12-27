@@ -1,17 +1,19 @@
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, spawn, spawnSync } from 'node:child_process';
 import type { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import { realTarget, within } from './pathutil';
+import { configPath, ownPrivatePaths, type PrivatePath } from './paths';
+import { inOneLook, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
+import { PRIVATE_LIBRARY } from './privatepaths';
 import { childEnv } from './util/childenv';
 import { startProblem } from './util/program';
 
 /**
- * The macOS sandbox that auto mode runs shell commands in, and the one way quail spawns a shell command: run_command,
- * background jobs, hooks and checks all go through spawnSandboxed, so they share the process-group stop and the
- * Seatbelt profile. MCP servers share the stop alone (spawnGuarded). It lives outside src/tools so settings.ts (hooks
- * and checks) doesn't depend on a tool.
+ * The macOS sandbox that auto mode runs shell commands in (and every mode those that only read, see readingProfile),
+ * and the one way quail spawns a shell command: run_command, background jobs, hooks and checks all go through
+ * spawnSandboxed, so they share the process-group stop and the Seatbelt profile. MCP servers share the stop alone
+ * (spawnGuarded). It lives outside src/tools so settings.ts (hooks and checks) doesn't depend on a tool.
  */
 
 // ── the sandbox profile ─────────────────────────────────────────────────────
@@ -97,8 +99,56 @@ function offlineRules(localPorts: number[]): string {
 (deny appleevent-send)`;
 }
 
-/** The folders the profile lets a command write, and the PATH folders (and the folders above them) it still denies. */
-function writeAreas(cwd: string): { writable: string[]; pathDirs: string[]; ancestors: string[] } {
+/** What a rule of the profile is about. */
+type Area = Pick<PrivatePath, 'path' | 'isStart'>;
+
+/** The folders of PRIVATE_LIBRARY. */
+const privateLibrary = (): Area[] => PRIVATE_LIBRARY.map(({ path }) => ({ path: join(homedir(), 'Library', path) }));
+
+/** The areas by real path, which is the one that macOS goes by. */
+const reallyAt = (areas: Area[]): Area[] => areas.map(({ path, isStart }) => ({ path: realish(path), isStart }));
+
+/** What no command changes without a question: what is private, and the settings that say what quail may do by itself. */
+const guardedAreas = (): Area[] =>
+  [...privateLibrary(), ...ownPrivatePaths(), { path: configPath() }].map((area) => ({
+    ...area,
+    path: resolve(area.path),
+  }));
+
+/** Each of these areas where it is and, for a link, also where it leads. */
+const closedToChanges = (areas: Area[]): Area[] =>
+  areas.flatMap(({ path, isStart }) =>
+    [...new Set([placeOf(path), realish(path)])].map((place) => ({ path: place, isStart })),
+  );
+
+/** What decides where they lead (onTheWay): a new link in the place of one would exchange an area for another. */
+const waysTo = (areas: Area[]): string[] => [
+  ...new Set(areas.flatMap(({ path }) => Object.values(onTheWay(path)).flat())),
+];
+
+/** Whether `p` is in an area, ignoring case as the macOS disk does. */
+const isInArea = ({ path, isStart }: Area, p: string) =>
+  isStart ? p.toLowerCase().startsWith(path.toLowerCase()) : inside(path, p);
+
+/** Where a command in the sandbox may write, and what it may not change in there. */
+interface WriteAreas {
+  writable: string[];
+  denied: Area[];
+  /** The folders above that, and the links on the way: files can still be made in there, but none of them exchanged. */
+  fixed: string[];
+}
+
+/** The areas for the project at `cwd`, worked out once in a look: a log may name thousands of paths to compare. */
+const writeAreas = (cwd: string): WriteAreas =>
+  oncePerLook(`write areas ${cwd}`, () => inOneLook(() => findWriteAreas(cwd)));
+
+/**
+ * What the profile lets a command write, and what it still denies in there: the PATH folders, what is private or
+ * quail's settings where the project is a folder that holds it (~/.local, ~/Library, a dotfiles folder that config.toml
+ * leads to), the links on the way there, and the folders above all of these. A folder that could be renamed would be
+ * readable under its new name (privateRules).
+ */
+function findWriteAreas(cwd: string): WriteAreas {
   const project = realish(cwd);
   const writable = [
     project,
@@ -107,8 +157,42 @@ function writeAreas(cwd: string): { writable: string[]; pathDirs: string[]; ance
     '/private/var/folders',
     ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
   ];
-  const pathDirs = protectedPathDirs(writable, project);
-  return { writable, pathDirs, ancestors: writableAncestors(pathDirs, writable) };
+  const isWritable = (path: string) => writable.some((area) => inside(area, path));
+  const guarded = guardedAreas();
+  const closed = closedToChanges(guarded).filter(({ path }) => isWritable(path));
+  const denied = [...protectedPathDirs(writable, project).map((path) => ({ path })), ...closed];
+  const ways = waysTo(guarded).filter(isWritable);
+  const above = writableAncestors([...denied.map(({ path }) => path), ...ways], writable);
+  return { writable, denied, fixed: [...new Set([...ways, ...above])] };
+}
+
+/** A path as the profile writes it. */
+const quoted = (path: string) => JSON.stringify(path);
+
+/** The filter for what is at a path: the folder or file, or every name that starts like it (PrivatePath.isStart). */
+const filterFor = ({ path, isStart }: Area) => `(${isStart ? 'prefix' : 'subpath'} ${quoted(path)})`;
+
+/**
+ * The rules that close the owner's messages, mail and browsing, and quail's records, to every command. A command that
+ * names one of them asks before it runs (src/tools/sensitive.ts); this is for the script that names none. Of quail's
+ * own only the content is closed: the test guard (test/home-guard.ts) has to see their size and time. ~/.ssh and the
+ * other secrets stay readable, since `git push` and package managers need them.
+ */
+function privateRules(): string {
+  const [library, own] = [privateLibrary(), ownPrivatePaths()].map((areas) =>
+    reallyAt(areas).map(filterFor).join('\n  '),
+  );
+  return `\n(deny file-read*\n  ${library})\n(deny file-read-data\n  ${own})`;
+}
+
+/**
+ * The profile for a command that only reads and so runs without a question, in every mode: its words can name what is
+ * private in a way that quail doesn't see. It is closed by content alone, since `ls -l ~/Library` fails when the size
+ * and time of a folder in there are closed too. All else is as without a sandbox.
+ */
+export function readingProfile(): string {
+  const areas = reallyAt([...privateLibrary(), ...ownPrivatePaths()]);
+  return `(version 1)\n(allow default)\n(deny file-read-data\n  ${areas.map(filterFor).join('\n  ')})`;
 }
 
 /**
@@ -132,37 +216,37 @@ const DEVICE_WRITES = /^\/dev\/(?:null|zero|dtracehelper)$|^\/dev\/tty|^\/dev\/f
 
 /**
  * Whether sandboxProfile(cwd) refuses a write to `path` (absolute, as a command printed it): it lies outside every
- * writable area, or in a protected PATH folder. The denial check in src/tools/sandboxdenial.ts uses it to tell a
- * sandbox block from an ordinary permission error inside the project.
+ * writable area, or in a place that is closed in there (writeAreas). The denial check in src/tools/sandboxdenial.ts
+ * uses it to tell a sandbox block from an ordinary permission error inside the project.
  */
 export function sandboxBlocksWrite(cwd: string, path: string): boolean {
   // The devices the profile allows (its literal and regex rules), checked by name: realpath would turn /dev/fd/1 into
   // whatever the descriptor is.
   if (DEVICE_WRITES.test(resolve(path))) return false;
-  const { writable, pathDirs, ancestors } = writeAreas(cwd);
+  const { writable, denied, fixed } = writeAreas(cwd);
   const p = realish(path);
-  if (pathDirs.some((d) => inside(d, p)) || ancestors.some((a) => a.toLowerCase() === p.toLowerCase())) return true;
+  if (denied.some((d) => isInArea(d, p)) || fixed.some((f) => f.toLowerCase() === p.toLowerCase())) return true;
   return !writable.some((area) => inside(area, p));
 }
 
 /**
  * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
- * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
- * need it) unless `offline` (offlineRules), which the egress guard asks for once a conversation has read a secret.
- * Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
+ * package-manager caches, writes to PATH folders and to quail's settings and records inside those (writeAreas), and
+ * reads of what is private (privateRules). Network stays on (installs need it) unless `offline` (offlineRules), which
+ * the egress guard asks for once a conversation has read a secret. Seatbelt applies the last rule that matches, so what
+ * is denied in the writable folders comes after the allow list, and what is private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
-  const { writable, pathDirs, ancestors } = writeAreas(cwd);
-  const q = (p: string) => JSON.stringify(p);
-  const denied = [...pathDirs.map((p) => `(subpath ${q(p)})`), ...ancestors.map((p) => `(literal ${q(p)})`)];
-  const denyPath = denied.length ? `\n(deny file-write*\n  ${denied.join('\n  ')})` : '';
+  const { writable, denied, fixed } = writeAreas(cwd);
+  const closed = [...denied.map(filterFor), ...fixed.map((p) => `(literal ${quoted(p)})`)];
+  const denyWrite = closed.length ? `\n(deny file-write*\n  ${closed.join('\n  ')})` : '';
   return `(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write*
-  ${writable.map((p) => `(subpath ${q(p)})`).join('\n  ')}
+  ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}${offline ? offlineRules(offline.localPorts) : ''}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyWrite}${offline ? offlineRules(offline.localPorts) : ''}${privateRules()}`;
 }
 
 /**
@@ -548,6 +632,32 @@ function leaveOpen(output: Readable) {
   (output as Socket).unref();
 }
 
+// ── a quail in quail's sandbox ──────────────────────────────────────────────
+
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+
+/** Set for every command that quail starts in a sandbox, so that a quail it starts knows whose sandbox it is in. */
+const IN_SANDBOX = 'QUAIL_IN_SANDBOX';
+
+/** Whether macOS refused this process a profile of its own; asked once, since no process leaves its sandbox. */
+let isRefusedProfile: boolean | undefined;
+
+/**
+ * Whether this quail runs in the sandbox of another (`quail -p` or quail's own tests, started by a command in auto
+ * mode). macOS applies no second profile in there but the very same one. A command that only reads then runs as it is:
+ * the sandbox it is in keeps it from what is private already, as it does the command that started this quail.
+ *
+ * The variable alone proves nothing, since an app that a command opened has it and no sandbox. In a sandbox that isn't
+ * quail's nothing is known to be closed, so there the command fails.
+ */
+function isInQuailsSandbox(): boolean {
+  if (!process.env[IN_SANDBOX]) return false;
+  isRefusedProfile ??= /sandbox_apply: Operation not permitted/.test(
+    spawnSync(SANDBOX_EXEC, ['-p', readingProfile(), '/usr/bin/true'], { encoding: 'utf8' }).stderr,
+  );
+  return isRefusedProfile;
+}
+
 // ── spawning ────────────────────────────────────────────────────────────────
 
 /** The longest delay a Node timer takes (about 24 days). Asked for more, setTimeout fires after 1 ms instead. */
@@ -558,8 +668,11 @@ export interface SandboxedOptions {
   cwd: string;
   /** What the shell gets after the command: `$0`, then the positional parameters `$1`… */
   args?: string[];
-  /** Run inside sandboxProfile(cwd); ignored where canSandbox is false. */
-  sandbox?: boolean;
+  /**
+   * Run inside sandboxProfile(cwd), or with `'reads'` in readingProfile() (see isInQuailsSandbox too); ignored where
+   * canSandbox is false.
+   */
+  sandbox?: boolean | 'reads';
   /** With sandbox: the network off as well (see offlineRules). */
   offline?: Pick<Offline, 'localPorts'>;
   /** Variables set over quail's own environment. */
@@ -580,6 +693,13 @@ export interface SandboxedRun extends GuardedProcess {
   readonly stoppedFor: 'timeout' | 'abort' | undefined;
 }
 
+/** The words that go before a command to put it in the sandbox it was given; none where it has no sandbox. */
+function sandboxWords({ cwd, sandbox, offline }: SandboxedOptions): string[] {
+  if (!sandbox || !canSandbox) return [];
+  if (sandbox === 'reads') return isInQuailsSandbox() ? [] : [SANDBOX_EXEC, '-p', readingProfile()];
+  return [SANDBOX_EXEC, '-p', sandboxProfile(cwd, offline)];
+}
+
 /**
  * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) with a process group and a guard of its own
  * (spawnGuarded). A timeout or abort stops the group with SIGTERM, then SIGKILL after the grace period; the timer and
@@ -588,9 +708,10 @@ export interface SandboxedRun extends GuardedProcess {
  */
 export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
   const shell = process.env.SHELL || '/bin/bash';
-  const sandboxed = o.sandbox && canSandbox ? ['/usr/bin/sandbox-exec', '-p', sandboxProfile(o.cwd, o.offline)] : [];
+  const sandboxed = sandboxWords(o);
   const [program, ...args] = [...sandboxed, shell, '-c', command, ...(o.args ?? [])];
-  const { child, group, onEnded } = spawnGuarded(program!, args, { cwd: o.cwd, env: childEnv(o.env), stdin: o.stdin });
+  const env = childEnv(sandboxed.length ? { ...o.env, [IN_SANDBOX]: '1' } : o.env);
+  const { child, group, onEnded } = spawnGuarded(program!, args, { cwd: o.cwd, env, stdin: o.stdin });
   // One decoder per pipe: 'data' then delivers text, and a multi-byte character that a chunk boundary splits comes
   // through whole. Decoding each chunk on its own turned both halves into U+FFFD (é, ✓ and emoji in long output).
   child.stdout.setEncoding('utf8');

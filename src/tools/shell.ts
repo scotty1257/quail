@@ -10,11 +10,11 @@ import {
 } from '../sandbox';
 import { countOf } from '../util/count';
 import { lastLine, shownOutput, tailText } from '../util/text';
-import { AMPERSAND_HINT, classifyCommand } from './classify';
+import { AMPERSAND_HINT, classifyCommand, foldersAddedUp, startFolder } from './classify';
 import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
-import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
+import { guardedUses, leftOutNote, type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
 import { summarizeTestOutput } from './testoutput';
@@ -47,7 +47,17 @@ const sandboxBlockIn = (out: string, cwd: string, offline: boolean, command: str
   sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p), {
     offline,
     programs: parseShellLine(command).commands.map((c) => c.argv[0] ?? ''),
+    from: startFolder(command, cwd),
   });
+
+/**
+ * What the model is told of the private places that a sandboxed command went past (leftOutNote), unless the hint about
+ * its block names them already.
+ */
+function leftOutOf(command: string, out: string, cwd: string, block?: SandboxBlock): string {
+  if (block && guardedUses(block).some(({ act }) => act === 'open')) return '';
+  return leftOutNote(out, startFolder(command, cwd), foldersAddedUp(command, cwd));
+}
 
 /**
  * What a sandboxed command's output gets after a block: the hint, or for a run cut off from the network the offline
@@ -79,6 +89,8 @@ export interface Job {
   /** The model has been told that the job ended. */
   reported: boolean;
   sandboxed: boolean;
+  /** In either sandbox, also the one for commands that only read. */
+  isConfined: boolean;
   /** Ran with the network off after a taint: the note a failed job's output gets. */
   offline?: string;
   /** What shows that it printed an environment file it found as it started; dropped once its last output is read. */
@@ -110,12 +122,13 @@ export const runningJobs = (cwd?: string) => listJobs(cwd).filter(isRunning);
 export function startJob(
   command: string,
   cwd: string,
-  sandboxed: boolean,
+  sandbox: boolean | 'reads',
   offline?: Offline,
   envAtStart?: EnvValues,
 ): Job {
+  const sandboxed = sandbox === true;
   const cutOff = sandboxed ? offline : undefined;
-  const run = spawnSandboxed(command, { cwd, sandbox: sandboxed, offline: cutOff, env: COMMAND_ENV });
+  const run = spawnSandboxed(command, { cwd, sandbox, offline: cutOff, env: COMMAND_ENV });
   const { child, group } = run;
   const job: Job = {
     id: nextJobId++,
@@ -128,6 +141,7 @@ export function startJob(
     started: Date.now(),
     reported: false,
     sandboxed,
+    isConfined: !!sandbox,
     offline: cutOff?.note,
     envAtStart,
   };
@@ -263,6 +277,7 @@ export const jobsTool = defineTool({
     const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd, !!j.offline, j.command) : undefined;
     const failed = !running && j.exitCode !== 0;
     if (blocked) body += blockNote(blocked, j.offline, failed);
+    if (j.isConfined && fresh.trim()) body += leftOutOf(j.command, fresh, j.cwd, blocked);
     body += hintsFor(fresh);
     if (j.offline && failed) body += j.offline;
     return {
@@ -312,12 +327,15 @@ export const runCommandTool = defineTool({
   },
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec, background }, ctx) {
-    const sandboxed = !!ctx.sandbox && canSandbox;
+    const sandbox = canSandbox && (ctx.sandbox ?? false);
+    // Not for `'reads'`: such a command has no write to be stopped from, and what it prints of a refusal can be the text
+    // of a file.
+    const sandboxed = sandbox === true;
     // Fails closed: approvalFor already asks in such a folder, so this only catches a caller that skipped it.
     const rootProblem = sandboxed ? sandboxRootProblem(ctx.cwd) : undefined;
     if (rootProblem) return { output: rootProblem, isError: true, summary: 'not run: not a project folder' };
     if (background) {
-      const job = startJob(command, ctx.cwd, sandboxed, ctx.offline, ctx.envAtStart);
+      const job = startJob(command, ctx.cwd, sandbox, ctx.offline, ctx.envAtStart);
       // Give it a moment so the model sees startup errors or the "listening on" line.
       const until = Date.now() + 3000;
       while (
@@ -335,8 +353,9 @@ export const runCommandTool = defineTool({
         job.reported = true;
         job.envAtStart = undefined;
       }
+      const leftOut = first && sandbox ? leftOutOf(command, first, ctx.cwd) : '';
       return {
-        output: `Started background job #${job.id} (${state}).${first ? `\nOutput so far:\n${truncate(first, 4000)}` : ''}\nRead more with jobs action=output id=${job.id}; stop it with action=kill.`,
+        output: `Started background job #${job.id} (${state}).${first ? `\nOutput so far:\n${truncate(first, 4000)}` : ''}${leftOut}\nRead more with jobs action=output id=${job.id}; stop it with action=kill.`,
         isError: !running && job.exitCode !== 0,
         summary: `job #${job.id} · ${state}${sandboxed ? ' · sandboxed' : ''}`,
         display: first ? first.split('\n').slice(-6).join('\n') : undefined,
@@ -346,7 +365,7 @@ export const runCommandTool = defineTool({
     return new Promise((resolve) => {
       const run = spawnSandboxed(command, {
         cwd: ctx.cwd,
-        sandbox: sandboxed,
+        sandbox,
         offline: sandboxed ? ctx.offline : undefined,
         env: COMMAND_ENV,
         signal: ctx.signal,
@@ -398,6 +417,7 @@ export const runCommandTool = defineTool({
         const offlineNote = sandboxed ? ctx.offline?.note : undefined;
         const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote, command) : undefined;
         if (blocked) notes += blockNote(blocked, offlineNote, code !== 0);
+        if (sandbox) notes += leftOutOf(command, out, ctx.cwd, blocked);
         notes += hintsFor(out);
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;
         if (server) notes += `\n[hint: ${server}]`;

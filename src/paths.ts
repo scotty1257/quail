@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 /**
  * Where quail keeps its files. Every location is a function that reads the environment when called, never a constant
@@ -15,6 +17,12 @@ export const configDir = () => process.env.QUAIL_CONFIG_DIR || join(xdg('XDG_CON
 
 /** The database, history, telemetry, checkpoints and caches: QUAIL_DATA_DIR, else $XDG_DATA_HOME/quail. */
 export const dataDir = () => process.env.QUAIL_DATA_DIR || join(xdg('XDG_DATA_HOME', '.local/share'), 'quail');
+
+/**
+ * Locks and other marks of what runs now: QUAIL_STATE_DIR, else $XDG_STATE_HOME/quail. Not in the data folder, whose
+ * time SQLite changes, nor in ~/Library/Caches, which macOS may clear: two processes would then hold two files.
+ */
+export const stateDir = () => process.env.QUAIL_STATE_DIR || join(xdg('XDG_STATE_HOME', '.local/state'), 'quail');
 
 /** The user's config file. */
 export const configPath = () => join(configDir(), 'config.toml');
@@ -50,6 +58,80 @@ export const profilesDir = () => process.env.QUAIL_PROFILES_DIR || join(configDi
 
 /** The SQLite database: QUAIL_DB when set (`:memory:` works), else quail.db in the data directory. */
 export const dbPath = () => process.env.QUAIL_DB ?? join(dataDir(), 'quail.db');
+
+/** The real path of a file or folder, also of one that isn't there yet: making it must not change the answer. */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    const above = dirname(path);
+    return above === path ? path : join(realPath(above), basename(path));
+  }
+}
+
+/**
+ * One name for one database, for the files beside it that belong to it alone (its lock, its epoch file): the first 8
+ * characters of the sha256 of the real path of its folder, so a link to the folder gives the same name.
+ */
+export const dbName = (): string =>
+  createHash('sha256')
+    .update(realPath(resolve(dirname(dbPath()))))
+    .digest('hex')
+    .slice(0, 8);
+
+/**
+ * What tells quail that its database was replaced or set back: the same mark is in the database (src/autonomy/epoch.ts).
+ * In the config folder, since what loses the one shouldn't lose the other.
+ */
+export const epochPath = () => join(configDir(), `assistant-${dbName()}.json`);
+
+/** The password quail signs in to the owner's mail with. In a file of its own, so no config or log ever shows it. */
+export const mailPasswordPath = () => join(configDir(), 'mail-password');
+
+/** The record of what the owner saw and wrote on this Mac, and its index. */
+export const recallDir = () => join(dataDir(), 'recall');
+
+/** What the owner showed quail once, one folder for each time, until it is a skill or thrown away. */
+export const demosDir = () => join(dataDir(), 'demos');
+
+/** The copies of files quail needs to undo what it did to them. */
+export const keptDir = () => join(dataDir(), 'kept');
+
+/** A file or folder that is private, and what it holds. */
+export interface PrivatePath {
+  path: string;
+  holds: string;
+  /** `path` is only how the names of such files start. */
+  isStart?: true;
+}
+
+/** The database's files, and what is left of a damaged one that was set aside (src/store/db.ts). */
+function databaseFiles(): PrivatePath[] {
+  const holds = 'your conversations and what you allowed quail to do by itself';
+  const path = dbPath();
+  if (!path || path === ':memory:') return [];
+  // Where quail.db is a link, SQLite keeps the others beside the file it leads to.
+  const databases = new Set([resolve(path), realPath(resolve(path))]);
+  const files = [...databases].flatMap((db) =>
+    ['', '-wal', '-shm', '-journal'].map((end) => ({ path: db + end, holds })),
+  );
+  return [...files, { path: resolve(`${path}.corrupt-`), holds, isStart: true }];
+}
+
+/**
+ * quail's own files that are as private as the owner's mail, and what they hold. What asks before it reads
+ * (src/tools/sensitive.ts) and what the sandbox closes (src/sandbox.ts) both go by this list and PRIVATE_LIBRARY.
+ */
+export function ownPrivatePaths(): PrivatePath[] {
+  return [
+    ...databaseFiles(),
+    { path: epochPath(), holds: 'what you allowed quail to do by itself' },
+    { path: mailPasswordPath(), holds: 'the password of your mail' },
+    { path: recallDir(), holds: 'what you saw and wrote on this Mac' },
+    { path: demosDir(), holds: 'what you showed quail' },
+    { path: keptDir(), holds: 'the files quail kept so that it can undo what it did' },
+  ];
+}
 
 /** Caches quail can rebuild, kept apart from the user's data so they can be deleted whole. */
 export const cacheDir = () => join(dataDir(), 'cache');

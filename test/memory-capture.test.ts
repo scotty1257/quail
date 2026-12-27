@@ -525,6 +525,15 @@ describe('looksSecret', () => {
     for (const s of ['Likes jazz.', 'Has a beagle named Pepper.', 'Works on password managers.'])
       expect(capture.looksSecret(s), s).toBe(false);
   });
+
+  it('passes a fact that says where something private is, since that is no secret', () => {
+    for (const s of [
+      'My mail archive is in ~/Library/Mail/V10.',
+      'The app stores its data in ~/Library/Application Support/Arc.',
+      'Quail keeps its database in ~/.local/share/quail/quail.db.',
+    ])
+      expect(capture.looksSecret(s), s).toBe(false);
+  });
 });
 
 describe('the notice and the exit review', () => {

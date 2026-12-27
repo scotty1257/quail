@@ -23,6 +23,7 @@ import {
   type ToolResult,
   traitsOf,
 } from '../tools/registry';
+import { guardedAttempt, guardedUses } from '../tools/sandboxdenial';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
@@ -404,8 +405,8 @@ export class ToolRunner {
       started = Date.now();
       const ctx: ToolContext = {
         ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),
-        // Commands that ran without a human looking at them are sandboxed.
-        sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
+        // Commands that ran without a human looking at them are sandboxed, those that only read for what is private.
+        sandbox: !need.ask && this.host.config.sandbox && !outside && (risk === 'exec' || (risk === 'safe' && 'reads')),
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),
         envAtStart: before?.values[0],
@@ -430,7 +431,7 @@ export class ToolRunner {
           answer.id,
           opts.signal,
         ));
-      if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
+      if (result.sandboxBlocked && ctx.sandbox === true && !opts.signal.aborted) {
         const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
         result = r.result;
         stopAfter = r.stop;
@@ -668,15 +669,19 @@ export class ToolRunner {
     if (!o.opts.interactive) return { result: first, stop: false };
     const command = String(args.command ?? '');
     const network = o.taint ? egressReason(o.taint) : undefined;
-    // No "don't ask again" after a taint, or while a bare program name could resolve to a file the model wrote.
-    const prefix = network || pathRunsFromWritable(this.host.cwd) ? undefined : rerunPrefix(command);
+    const guarded = guardedAttempt(first.sandboxBlocked ?? {});
+    const opened = guardedUses(first.sandboxBlocked ?? {}).find(({ act }) => act === 'open');
+    const why = [guarded && `it tried to ${guarded}`, network].filter(Boolean).join('; ');
+    // No "don't ask again" after a taint, for what is private or quail's settings (a yes there is about this one time),
+    // or while a bare program name could resolve to a file the model wrote.
+    const prefix = network || guarded || pathRunsFromWritable(this.host.cwd) ? undefined : rerunPrefix(command);
     const answer = await o.opts.approve({
       tool,
       label: tool.label?.(args as never) ?? command,
       args,
       risk,
       // A reason makes any approver that can't show this dialog say no.
-      reason: network ?? 'it would run outside the sandbox',
+      reason: why || 'it would run outside the sandbox',
       sandboxBlocked: { ...first.sandboxBlocked, prefix: prefix?.join(' '), network },
     });
     if (answer === 'always' && prefix) this.host.unsandboxed.push(prefix);
@@ -691,6 +696,7 @@ export class ToolRunner {
       o.answerId,
       o.opts.signal,
     );
+    if (opened) this.host.egress.note(`ran a command that opened ${opened.what}`);
     const summary = `${again.summary ?? 'done'} · outside the sandbox`;
     return { result: { ...again, output: `${RERUN_NOTE}\n${again.output}`, summary }, stop: false };
   }

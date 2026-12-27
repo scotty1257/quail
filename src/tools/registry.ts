@@ -48,8 +48,11 @@ export interface ToolContext {
   model?: string;
   /** The conversation the call belongs to (a subagent's is its parent's): whose /undo can revert what it writes. */
   conversation?: string;
-  /** Run shell commands inside the OS sandbox (set for auto-approved commands). */
-  sandbox?: boolean;
+  /**
+   * Run shell commands inside the OS sandbox: set for those that run without a question. `'reads'` is for one that only
+   * reads: it can do all it could without the sandbox but open what is private (sandbox.ts readingProfile).
+   */
+  sandbox?: boolean | 'reads';
   /**
    * Set once the conversation is tainted (src/agent/egress.ts): a sandboxed command runs with the network off, and a
    * failed one gets the note saying why and how to let it out.
@@ -178,7 +181,7 @@ export interface ToolResult {
    * run_command: quail's sandbox blocked a write (and where, when the output said). The session offers to run the
    * command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
-  sandboxBlocked?: { path?: string; launch?: string };
+  sandboxBlocked?: { path?: string; also?: string[]; launch?: string };
   /**
    * run_command: the whole result when `output` holds a summary of it (a long failing test run). The session saves it
    * to the scratch file the result then names, and drops it; the model sees only `output`.

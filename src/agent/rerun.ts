@@ -1,4 +1,5 @@
 import { commandRunsCode, isReadOnlyCommand } from '../tools/classify';
+import { guardedAttempt, type SandboxBlock } from '../tools/sandboxdenial';
 import { parseShellLine, type ShellLine } from '../tools/shellwords';
 
 /**
@@ -130,14 +131,22 @@ export function matchesRerunPrefix(command: string, prefix: string[]): boolean {
   return [first, ...rest].some(prefixed) && [first, ...rest].every((argv) => prefixed(argv) || isReadOnlyCommand(argv));
 }
 
+/** What the sandbox kept a command from. What is private is named, since a yes lets the command read it. */
+function whatWasBlocked(block: SandboxBlock): string {
+  const { path, offline, launch } = block;
+  if (offline) return 'it was cut off from the network';
+  if (launch) return `the sandbox can't start ${launch}, a setuid program`;
+  const guarded = guardedAttempt(block);
+  if (guarded) return `it tried to ${guarded}`;
+  // Without a path it may be a folder of the project that the sandbox closes (writeAreas in src/sandbox.ts).
+  return path
+    ? `it tried to write outside the project (${path})`
+    : "it tried to write where the sandbox doesn't let it";
+}
+
 /** What the rerun dialog says: where the command tried to write, or that it was cut off from the network. */
-export function rerunQuestion(block: { path?: string; offline?: boolean; launch?: string }): string {
-  const what = block.offline
-    ? 'it was cut off from the network'
-    : block.launch
-      ? `the sandbox can't start ${block.launch}, a setuid program`
-      : `it tried to write outside the project${block.path ? ` (${block.path})` : ''}`;
-  return `This command was blocked by the sandbox: ${what}. Run it again without the sandbox?`;
+export function rerunQuestion(block: SandboxBlock): string {
+  return `This command was blocked by the sandbox: ${whatWasBlocked(block)}. Run it again without the sandbox?`;
 }
 
 /** The first line of the one tool result the model gets after the rerun. */

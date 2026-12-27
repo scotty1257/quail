@@ -229,7 +229,7 @@ export function changesJobs([program, ...args]: string[]): string | undefined {
   }
   if (program === 'brew' && args[0] === 'services' && /^(?:start|stop|restart|run|kill|cleanup)$/.test(args[1] ?? ''))
     return 'starts or stops a background service (brew services)';
-  return changesSchedules([program, ...args]);
+  return changesSchedules([program, ...args]) ?? changesGrants([program, ...args]);
 }
 
 /** quail by the names it is started by: its command, the files of its build, and its source. */
@@ -241,13 +241,25 @@ const ADDS_WORDS = /^(?:xargs|parallel)$/;
 /** The subcommand, and a word that a shell can make into it: a variable, a command's output, a glob, braces. */
 const SCHEDULE = /^schedule$|[$`]|^\S*[{*?[]\S*$/;
 
+/** The subcommands that change what quail may do by itself, or what it may read for that. */
+const GRANTING = /^(?:assistant|keep|mail|recall|config)$/i;
+
 /** What quail is told by a command that starts it, or undefined for one that doesn't. */
 function quailArgs([program = '', ...args]: string[]): string[] | undefined {
   if (QUAIL.test(program)) return args;
   const name = program.replace(/[\d.]+$/, '');
   if (!STARTS_ANOTHER.test(name) && !ADDS_WORDS.test(name)) return;
-  // `node $Q schedule rm 1`: a file named by a variable may be quail's when what follows is its subcommand.
-  const at = args.findIndex((arg, i) => QUAIL.test(arg) || (/[$`]/.test(arg) && args[i + 1] === 'schedule'));
+  // `node $Q schedule rm 1`: a file named by a variable may be quail's when what follows is its subcommand. So may the
+  // program in this folder (`node . keep`) or a script's (`npm run dev -- keep`), but tests get names to look for.
+  const mayStart = (arg: string, i: number) =>
+    /[$`]/.test(arg) ||
+    (STARTS_ANOTHER.test(name) &&
+      (/^\.\/?$/.test(arg) || (arg === '--' && !args.slice(0, i).some((before) => /test/i.test(before)))));
+  const at = args.findIndex((arg, i) => {
+    const next = args[i + 1] ?? '';
+    if (QUAIL.test(arg)) return true;
+    return next === 'schedule' ? /[$`]/.test(arg) : GRANTING.test(next) && mayStart(arg, i);
+  });
   return at === -1 ? undefined : args.slice(at + 1);
 }
 
@@ -287,12 +299,16 @@ function isRefused(text: string, action: string, end: number): boolean {
   return refused.test(text);
 }
 
+/** Whether the words from `start` to `end` are all of one quoted string. */
+const isQuoted = (text: string, start: number, end: number) =>
+  /^(['"])[^'"]*\1$/.test(text.slice(Math.max(0, start - 1), end + 1));
+
 /**
  * Whether the words from `start` to `end` are all of one quoted string, as a test's name or what to search for. Not when
  * a number, a time or another string comes next, since `zsh -c "q $*" _ "schedule rm" 1` makes one command of them.
  */
 function isWholeString(text: string, action: string, start: number, end: number): boolean {
-  if (!/^(['"])[^'"]*\1$/.test(text.slice(Math.max(0, start - 1), end + 1))) return false;
+  if (!isQuoted(text, start, end)) return false;
   ADDS_NOTHING.lastIndex = end + 1;
   return ADDS_NOTHING.test(text) || isRefused(text, action, end + 1);
 }
@@ -328,11 +344,14 @@ function hasScheduleChange(text: string): boolean {
 }
 
 /**
- * Why a command's text has to ask, when it has a change to quail's schedules in it: the backstop for changesSchedules,
- * which knows only some of the programs that start another (`screen`, `tmux`, `mise exec`, a script in `python -c`).
+ * Why a command's text has to ask, when it has a change to quail's schedules in it, or to what quail may do by itself:
+ * the backstop for changesSchedules and changesGrants, which know only some of the programs that start another
+ * (`screen`, `tmux`, `mise exec`, a script in `python -c`).
  */
-export const schedulesText = (text: string): string | undefined =>
-  hasScheduleChange(text) ? CHANGES_SCHEDULES : undefined;
+export function schedulesText(text: string): string | undefined {
+  if (hasScheduleChange(text)) return CHANGES_SCHEDULES;
+  return hasGrantChange(text) ? CHANGES_GRANTS : undefined;
+}
 
 /**
  * Why a command that changes quail's own schedules has to ask, or undefined. They run without anyone there, so only
@@ -345,5 +364,120 @@ function changesSchedules(argv: string[]): string | undefined {
   const lists = args.slice(at + 1).every((word) => /^(?:list|-h|--help)$/.test(word));
   if (args[at] === 'schedule' && !lists) return CHANGES_SCHEDULES;
   if (ADDS_WORDS.test(argv[0]) || (at !== -1 && args[at] !== 'schedule'))
-    return "starts quail with words that aren't on the line, which can change your scheduled runs (quail schedule)";
+    return "starts quail with words that aren't on the line, which can change your scheduled runs (quail schedule) and what quail may do without you";
+}
+
+// ── what quail may do by itself ─────────────────────────────────────────────
+
+const CHANGES_GRANTS = 'changes what quail may do without you';
+
+/** The settings that decide what quail may do by itself, and what it reads and sends for that. */
+const GRANT_KEY = /^(?:(?:assistant|sources|share|mail|live|recall)\.|models\.assistant$)/i;
+/** A word that a shell makes into another: a variable, a command's output, a glob, braces. */
+const UNREAD = /[$`*?[{]/;
+
+/** Whether `quail config` with these words after it changes one of those settings, or may do so. */
+function setsGrant(after: string[]): boolean {
+  if (/^(?:get|list)$/.test(after[0] ?? '')) return false;
+  const at = after.indexOf('set');
+  if (at === -1) return after.some((word) => UNREAD.test(word));
+  const words = after.slice(at + 1);
+  // Any of them: an option's value can stand before the key.
+  return words.some((word) => GRANT_KEY.test(word)) || UNREAD.test(words.find((word) => !word.startsWith('-')) ?? '');
+}
+
+/** Whether one of quail's GRANTING subcommands changes anything, with these words after it. */
+function isGrant(subcommand: string, after: string[]): boolean {
+  const words = after.join(' ');
+  switch (subcommand.toLowerCase()) {
+    case 'config':
+      return setsGrant(after);
+    case 'assistant':
+      return !/^(?:|status|did(?: #?\d+)?|-h|--help)$/.test(words);
+    case 'recall':
+      return !/^(?:|-h|--help)$/.test(words);
+    default:
+      return true; // `keep` works by itself from then on, `mail` is where it sends from
+  }
+}
+
+/**
+ * Why a command that changes what quail may do by itself has to ask, or undefined. Only the owner decides that, so a yes
+ * given to the model for commands doesn't cover it. Looking (`quail assistant status`, `quail recall`) changes nothing.
+ */
+function changesGrants(argv: string[]): string | undefined {
+  const args = quailArgs(argv) ?? [];
+  const grants = args.some((word, i) => {
+    if (!GRANTING.test(word) || !isGrant(word, args.slice(i + 1))) return false;
+    // Behind options alone, any of which may have taken the next word: `quail --model config assistant on`.
+    return args.slice(0, i).every((before, j) => before.startsWith('-') || args[j - 1]?.startsWith('-'));
+  });
+  return grants ? CHANGES_GRANTS : undefined;
+}
+
+/** What changes something after a subcommand of any program: any name can stand for quail. `keep` is too plain a word. */
+const GRANT_ACTIONS = new Map([
+  [
+    'assistant',
+    /^(?:setup|on|off|phone|pause|resume|yes|no|edit|reply|back|now|settle|again|wrong|may|mission|teach|taught|watch|quiet|loud)$/i,
+  ],
+  ['recall', /^(?:on|off|find|day|forget|never|pause|resume|private)$/i],
+  ['mail', /^(?:setup|remove)$/i],
+]);
+/** A word before a subcommand's name that makes it part of a sentence: "the assistant on the page". */
+const ARTICLE = /^(?:the|an?|your|my|its|this|that|our)$/i;
+/** After quail's own name: a word that changes nothing, a redirection, or one of a sed script. */
+const ONLY_LOOKS = /^(?:status|did|-h|--help|>.*|[a-z]+\/.*)$/i;
+
+/** A subcommand in a text, while only options and their values have come after it. */
+interface OpenSubcommand {
+  /** One of GRANTING, or `set` once that has come after `config`. */
+  name: string;
+  at: number;
+  /** It comes after quail's own name, or is typed in a conversation (`/assistant on`). */
+  isQuails: boolean;
+}
+
+/** The subcommand that `word` is, or undefined. "the assistant" is only one after quail's name. */
+function subcommandIn(word: string, o: { at: number; before: string; isQuail: boolean }): OpenSubcommand | undefined {
+  const isTyped = /^\/(?:assistant|recall)$/i.test(word);
+  if (!isTyped && !GRANTING.test(word)) return;
+  if (!o.isQuail && ARTICLE.test(o.before)) return;
+  return { name: word.replace('/', '').toLowerCase(), at: o.at, isQuails: o.isQuail || isTyped };
+}
+
+/** Whether `word` changes something after the subcommand that is open. */
+function changesAfter({ name, isQuails }: OpenSubcommand, word: string): boolean {
+  if (name === 'set') return GRANT_KEY.test(word) || (isQuails && UNREAD.test(word));
+  if (name === 'config') return false;
+  return isQuails ? !ONLY_LOOKS.test(word) : !!GRANT_ACTIONS.get(name)?.test(word);
+}
+
+/**
+ * Whether a command in the text gives a program the words that change what quail may do by itself, as hasScheduleChange
+ * does for the schedules. After quail's own name any word counts that doesn't only look.
+ */
+function hasGrantChange(text: string): boolean {
+  const fillsIn = FILLS_IN.test(text);
+  /** Whether only options and their values have come after quail's name. */
+  let isQuail = false;
+  let open: OpenSubcommand | undefined;
+  let before = '';
+  for (const { 0: word, index: at, groups } of text.matchAll(PIECES)) {
+    const isSkipped = word.startsWith('-') || before.startsWith('-');
+    if (groups?.end) [isQuail, open] = [false, undefined];
+    else {
+      if (isQuail && /^(?:keep|mail)$/i.test(word)) return true;
+      if (open && changesAfter(open, word)) {
+        // Alone in quotes it is a test's name or what to search for.
+        const isMentioned = !open.isQuails && isQuoted(text, open.at, at + word.length);
+        if (fillsIn || !isMentioned) return true;
+      }
+      if (open?.name === 'config' && /^set$/i.test(word)) open = { ...open, name: 'set' };
+      else if (!open || !isSkipped) open = subcommandIn(word, { at, before, isQuail });
+      isQuail = NAMED.test(word) || (isQuail && isSkipped);
+    }
+    before = word;
+  }
+  return false;
 }
