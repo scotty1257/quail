@@ -204,6 +204,7 @@ const SHEET = {
         const connection = {
           onSaved: () => () => {},
           onEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+          isReady: () => true,
           onState: () => () => {},
           onUnsure: () => () => {},
           follow: () => {},
@@ -229,7 +230,7 @@ const SHEET = {
           return h(Fragment, null,
             route.page === 'conversation' ? h(Conversation, { connection, conversations, sessionId: route.id }) : h('p', null, 'Another page'),
             h(ActionSearch, {
-              route, connection, conversations, go: setRoute, fail: () => {},
+              route, connection, conversations, saved: { titles: async () => [] }, go: setRoute, fail: () => {},
               menu: (c) => c.kind === 'shortcuts' && askShortcuts('toggle'),
             }),
             h(ShortcutsSheet, { app, route }),
