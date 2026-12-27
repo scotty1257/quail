@@ -11,7 +11,7 @@ import { type TuneRow, type TuneView, tuneView } from '../src/models/tune';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { displayWidth } from '../src/ui/graphemes';
-import { setKeyPace } from '../src/ui/keyinput';
+import { KEYS_PAUSE_MS, setKeyPace } from '../src/ui/keyinput';
 import type { PageKey } from '../src/ui/settingspage';
 import { TunePanel } from '../src/ui/tunepanel';
 import {
@@ -57,6 +57,8 @@ vi.mock('../src/models/tune', async (original) => {
 
 const RELOAD_TO_APPLY =
   'Saved. Press l to load the model again with it. That empties its prompt cache, and stops a reply in another quail window.';
+const RELOAD_TO_RESET =
+  'Reset. Press l to load the model again without it. That empties its prompt cache, and stops a reply in another quail window.';
 const BUSY = "quail is working. Reload when it's done.";
 
 const row = (over: Partial<TuneRow> & Pick<TuneRow, 'key' | 'label' | 'now'>): TuneRow => ({
@@ -192,17 +194,17 @@ describe('what /tune says after a change', () => {
   const reset = (key: Tune.TuneKey) => ({ kind: 'reset' as const, key });
 
   it('says when a saved value applies', () => {
-    expect(appliedMessage(set('topK'), sample())).toBe('Saved. It applies from the next message.');
+    expect(appliedMessage(set('topK'), sample())).toBe('Saved. It applies from the next request.');
     expect(appliedMessage(set('ctxSize'), sample())).toBe('Saved. It applies when the model next loads.');
     expect(appliedMessage(set('ctxSize'), sample({ reload: true }))).toBe(RELOAD_TO_APPLY);
     // Another row's reload is no matter of an answering value.
-    expect(appliedMessage(set('topK'), sample({ reload: true }))).toBe('Saved. It applies from the next message.');
+    expect(appliedMessage(set('topK'), sample({ reload: true }))).toBe('Saved. It applies from the next request.');
   });
 
   it('says what applies after a reset', () => {
     expect(appliedMessage(reset('temperature'), sample())).toBe('Reset. What applies now: 0.2 in code mode.');
     expect(appliedMessage(reset('ctxSize'), sample())).toBe('Reset. What applies now: 65536.');
-    expect(appliedMessage(reset('ctxSize'), sample({ reload: true }))).toBe(RELOAD_TO_APPLY);
+    expect(appliedMessage(reset('ctxSize'), sample({ reload: true }))).toBe(RELOAD_TO_RESET);
   });
 });
 
@@ -464,18 +466,19 @@ async function mounted(o: { c?: Config; isWorking?: () => boolean; width?: numbe
     t.options,
   );
   await t.shows('Tune  a');
-  await wait(APPROVAL_GRACE_MS + 50);
+  await wait(KEYS_PAUSE_MS + 50);
   return { ...t, c, onClose, say, stop: () => ink.unmount() };
 }
 
 const to = (row: number) => DOWN.repeat(row);
+const FOOTER = "enter change · m use maker's";
 
 describe('the /tune panel', { timeout: 30_000 }, () => {
   it('saves what is typed, takes the maker’s value, and resets, each from the next message on', async () => {
     const p = await mounted();
     await p.press(ENTER, /❯ Temperature +█/);
     await p.press('0.8', '0.8█');
-    await p.press(ENTER, 'Saved. It applies from the next message.');
+    await p.press(ENTER, 'Saved. It applies from the next request.');
     expect(p.screen().join('\n')).toMatch(/❯ Temperature +0\.8 ● +1\n/);
     expect(saved()).toContain('"local/a" = 0.8');
     expect(p.c.tune.temperature['local/a']).toBe(0.8);
@@ -588,6 +591,77 @@ describe('the /tune panel', { timeout: 30_000 }, () => {
     await vi.waitFor(() => expect(p.say).toHaveBeenCalledWith('a is loading with the new values.', 'ok'));
   });
 
+  it('says it too when it was closed while the values were read after the reload', async () => {
+    llama.presetFile = presetFile();
+    const c = config();
+    c.local.ctxSize = { a: 65_536 };
+    const p = await mounted({ c });
+    const server = held();
+    slow.view = server.until;
+    await p.press('l', 'Reloading a…');
+    await vi.waitFor(() => expect(llama.loads).toEqual(['a']));
+    await p.press(ESC);
+    p.stop();
+    server.release();
+    await vi.waitFor(() => expect(p.say).toHaveBeenCalledWith('a is loading with the new values.', 'ok'));
+    expect(p.say).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an error that came after a save, whose own word comes later', async () => {
+    const c = config();
+    c.local.ctxSize = { a: 65_536 };
+    const p = await mounted({ c, isWorking: () => true });
+    const first = held();
+    slow.view = first.until;
+    await p.press('m', /❯ Temperature +1 ●/);
+    await p.press(`${DOWN}${ENTER}9${ENTER}`, 'Use a number from 0 to 1.');
+    first.release();
+    await wait(100);
+    expect(p.words()).toContain('Use a number from 0 to 1.');
+    expect(p.words()).not.toContain('Saved.');
+    expect(p.screen().join('\n')).toMatch(/❯ Top-p +9█/);
+    const second = held();
+    slow.view = second.until;
+    await p.press(ESC);
+    await p.press('m', /❯ Top-p +0\.95 ●/);
+    writeFileSync(configFile, 'tune = "mine"\n');
+    await p.press(`${DOWN}m`, /config\.toml/);
+    second.release();
+    await wait(100);
+    expect(p.words()).toMatch(/config\.toml/);
+    expect(p.words()).not.toContain('Saved.');
+    p.stop();
+  });
+
+  it('keeps the refusal of a reload that was asked for right after a save', async () => {
+    const c = config();
+    c.local.ctxSize = { a: 65_536 };
+    const p = await mounted({ c, isWorking: () => true });
+    const server = held();
+    slow.view = server.until;
+    await p.press('m', /❯ Temperature +1 ●/);
+    await p.press('l', BUSY);
+    server.release();
+    await wait(100);
+    expect(p.words()).toContain(BUSY);
+    p.stop();
+  });
+
+  // The kitty keyboard protocol tells of them: 9 is a key with Cmd (super), 17 one with Hyper.
+  it('leaves the chords with cmd and hyper alone', async () => {
+    const c = config();
+    c.local.ctxSize = { a: 65_536 };
+    c.tune.temperature = { 'local/a': 0.5 };
+    const p = await mounted({ c });
+    for (const chord of [9, 17])
+      for (const key of ['m', 'r', 'l', '\r']) await p.press(`\x1b[${key.charCodeAt(0)};${chord}u`);
+    expect(p.screen().join('\n')).toMatch(/❯ Temperature +0\.5 ●/);
+    expect(p.screen().join('\n')).toContain(FOOTER);
+    expect(saved()).toBe('');
+    expect(llama.reloads).toBe(0);
+    p.stop();
+  });
+
   it('can close while the values are read again after a save', async () => {
     const p = await mounted();
     const server = held();
@@ -603,8 +677,6 @@ describe('the /tune panel', { timeout: 30_000 }, () => {
 });
 
 // ── the app ──────────────────────────────────────────────────────────────────
-
-const FOOTER = "enter change · m use maker's";
 
 /** The app in fullscreen on `model`, with its prompt up. */
 async function app(o: { model?: string; columns?: number; rows?: number } = {}) {
@@ -692,7 +764,7 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
       expect(a.session.numCtx).toBe(131_072);
       await a.run('/tune');
       await a.shows('Tune  a');
-      await wait(APPROVAL_GRACE_MS);
+      await wait(KEYS_PAUSE_MS + 50);
       await a.press(`${UP}${UP}${ENTER}`, /❯ Context window +█/);
       await a.press(`65536${ENTER}`, 'l reload');
       expect(a.words()).toContain(RELOAD_TO_APPLY);
@@ -712,7 +784,7 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
       await a.shows('Type to queue');
       await a.run('/tune');
       await a.shows('l reload');
-      await wait(APPROVAL_GRACE_MS);
+      await wait(KEYS_PAUSE_MS + 50);
       await a.press('l', BUSY);
       expect(llama.reloads).toBe(0);
       expect(llama.aborted).toBe(0);
@@ -738,6 +810,7 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
       await a.shows('Type to queue');
       await a.run('/tune');
       await a.shows('Tune  small');
+      await wait(KEYS_PAUSE_MS + 50);
       await a.press(`${DOWN}${ENTER}`, /❯ Top-p +█/);
       await a.press('0.4', '0.4█');
       callNow();
@@ -746,8 +819,8 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
       await a.press('y', 'All done.');
       await a.shows(/❯ Top-p +0\.4█/);
       expect(saved()).toBe('');
-      await wait(APPROVAL_GRACE_MS);
-      await a.press(ENTER, 'Saved. It applies from the next message.');
+      await wait(KEYS_PAUSE_MS + 50);
+      await a.press(ENTER, 'Saved. It applies from the next request.');
       expect(saved()).toContain('[tune.topP]\nsmall = 0.4');
     } finally {
       a.stop();
@@ -764,7 +837,7 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
       expect(a.has('Tune  ')).toBe(false);
       server.release();
       await a.shows('Tune  a');
-      await wait(APPROVAL_GRACE_MS);
+      await wait(KEYS_PAUSE_MS + 50);
       await a.press('m', 'Saved.');
       expect(saved()).toContain('"local/a" = 1');
       expect(saved()).not.toContain('small');
@@ -786,23 +859,57 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
       expect(a.has('Tune  a')).toBe(false);
       await a.press(ESC, 'Tune  a');
       expect(a.has('Settings   ')).toBe(false);
+      // The esc that closed the box over it, held, doesn't close it too.
+      a.options.stdin.push(ESC);
+      await wait(60);
+      expect(a.has('Tune  a')).toBe(true);
     } finally {
       a.stop();
     }
   });
 
-  it('saves nothing for a letter typed before it could be seen', async () => {
+  /** Types on, a key every 110 ms, while the values come after the fifth. */
+  async function typeThrough(a: Awaited<ReturnType<typeof app>>, text: string, comes: () => void) {
+    for (const [i, letter] of [...text].entries()) {
+      if (i === 5) comes();
+      a.options.stdin.push(letter);
+      await wait(110);
+    }
+  }
+
+  it.each([
+    ['the prompt', async () => {}],
+    ['the search of ctrl+p', (a: Awaited<ReturnType<typeof app>>) => a.press('\x10', 'Find an action')],
+  ])('changes nothing for what is typed on in %s as it opens, until the keys have paused', async (_where, goOn) => {
+    const own = '[tune.temperature]\n"local/a" = 0.55\n';
+    writeFileSync(configFile, own);
     const server = held();
+    const a = await app();
     slow.view = server.until;
+    try {
+      await a.run('/tune');
+      await goOn(a);
+      await typeThrough(a, 'now write me a small\rparser', server.release);
+      expect(a.has('❯ Temperature        0.55 ●')).toBe(true);
+      expect(a.has(FOOTER)).toBe(true);
+      expect(saved()).toBe(own);
+      await wait(KEYS_PAUSE_MS + 50);
+      await a.press('m', 'Saved.');
+      expect(saved()).toContain('"local/a" = 1');
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('takes the arrows and esc the moment it shows', async () => {
     const a = await app();
     try {
       await a.run('/tune');
-      server.release();
       await until(() => a.has('Tune  a'), 'the panel');
-      a.options.stdin.push('m');
-      await wait(100);
-      expect(saved()).toBe('');
-      expect(a.has('❯ Temperature        0.2 in code mode')).toBe(true);
+      a.options.stdin.push(DOWN);
+      await until(() => a.has('❯ Top-p'), 'the second row');
+      a.options.stdin.push(ESC);
+      await a.closed();
     } finally {
       a.stop();
     }

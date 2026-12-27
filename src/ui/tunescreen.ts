@@ -51,6 +51,13 @@ export function tuneKey(state: TuneState, key: PageKey): TuneResult {
   return state.draft === undefined ? browseKey(state, key) : draftKey(state, state.draft, key);
 }
 
+/**
+ * Whether a key may act the moment the panel shows: the arrows, esc, and what is typed in an open draft. Any other may
+ * be one of what is still being typed in the prompt, and an `r` of that must not take a value back.
+ */
+export const actsAtOnce = (state: TuneState, key: PageKey): boolean =>
+  state.draft === undefined ? !!key.escape || cursorStep(key) !== undefined : !key.enter;
+
 function browseKey(state: TuneState, key: PageKey): TuneResult {
   const { view, cursor } = state;
   if (key.escape) return { state, effect: { kind: 'close' } };
@@ -106,10 +113,13 @@ function change({ view, cursor }: TuneState, effect: TuneChange): TuneResult {
 export function appliedMessage(effect: TuneChange, view: TuneView): string {
   const row = view.rows.find((r) => r.key === effect.key);
   const isLoading = row?.group === 'Loading';
-  if (isLoading && view.reload)
-    return 'Saved. Press l to load the model again with it. That empties its prompt cache, and stops a reply in another quail window.';
+  if (isLoading && view.reload) {
+    const [done, how] = effect.kind === 'set' ? ['Saved', 'with'] : ['Reset', 'without'];
+    return `${done}. Press l to load the model again ${how} it. That empties its prompt cache, and stops a reply in another quail window.`;
+  }
+  // Every step of a turn is a request of its own, so a turn that is running has the value from its next step on.
   if (effect.kind === 'set')
-    return isLoading ? 'Saved. It applies when the model next loads.' : 'Saved. It applies from the next message.';
+    return isLoading ? 'Saved. It applies when the model next loads.' : 'Saved. It applies from the next request.';
   if (effect.makers) return `With nothing set, quail already uses the maker's values: ${effect.makers.text}.`;
   return `Reset. What applies now: ${row?.now}.`;
 }

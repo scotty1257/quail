@@ -174,6 +174,30 @@ describe('the settings panel', () => {
     app.unmount();
   });
 
+  // The kitty keyboard protocol tells of them: 9 is a key with Cmd (super), 17 one with Hyper.
+  it('leaves the chords with cmd and hyper alone, in the list and in a field', async () => {
+    const path = tempConfig('');
+    const { stdin, text, app } = await mount(path);
+    const chords = async (...keys: string[]) => {
+      for (const chord of [9, 17])
+        for (const key of keys) {
+          stdin.write(`\x1b[${key.charCodeAt(0)};${chord}u`);
+          await wait(20);
+        }
+    };
+    await chords(ENTER, ' ');
+    expect(text()).not.toContain('enter save');
+    stdin.write(ENTER);
+    await vi.waitFor(() => expect(text()).toContain('enter save'), 4000);
+    stdin.write('\x15');
+    await chords('m', ENTER);
+    stdin.write('x');
+    await vi.waitFor(() => expect(text()).toMatch(/ {2}x█/), 4000);
+    expect(text()).not.toMatch(/m█/);
+    expect(readFileSync(path, 'utf8')).toBe('');
+    app.unmount();
+  });
+
   it('calls onClose on escape', async () => {
     const { stdin, app, onClose } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
     stdin.write(ESC);

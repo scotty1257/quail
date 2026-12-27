@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { Config, Mode } from '../config';
 import { reloadTuned, saveTune, type TuneView, tuneView } from '../models/tune';
 import { Panel } from './components';
-import { eachKey, pastedLine, useHeldSinceBefore, useKeyInput, useKeyState, useShownFor } from './keyinput';
+import { eachKey, pastedLine, useHeldSinceBefore, useKeyInput, useKeyState, useKeysPaused } from './keyinput';
 import { toPageKey } from './settings';
 import { theme } from './theme';
 import {
+  actsAtOnce,
   appliedMessage,
   openTune,
   pastedOnTune,
@@ -18,7 +19,6 @@ import {
   tuneKey,
   tuneScreen,
 } from './tunescreen';
-import { APPROVAL_GRACE_MS } from './typeahead';
 
 /** A message's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
 function messageColour(tone: TuneMessage['tone'] = 'info'): string {
@@ -65,11 +65,18 @@ export function TunePanel({
   // Counts the readings of the values: one that ends after a later one has begun says nothing any more.
   const readings = useRef(0);
 
-  /** Reads the values as they are after a change or a reload, and says `message` with them. */
+  /**
+   * Reads the values as they are after a change or a reload, and says `message` with them, unless the panel has said
+   * something else meanwhile: an error is newer than the save before it.
+   */
   const readAgain = async (message: (view: TuneView) => TuneMessage) => {
     const reading = ++readings.current;
+    const before = stateNow().message;
     const next = await tuneView(config, model, mode);
-    if (reading === readings.current) setState({ ...stateNow(), view: next, reloading: false, message: message(next) });
+    if (reading !== readings.current) return;
+    const now = stateNow();
+    const isNewer = now.message !== undefined && now.message !== before;
+    setState({ ...now, view: next, reloading: false, message: isNewer ? now.message : message(next) });
   };
 
   /** Saves a change; `after` is the state with it. A save that fails leaves the draft open, to be corrected there. */
@@ -94,22 +101,22 @@ export function TunePanel({
       (done) => [done, 'ok'] as const,
       (e: Error) => [e.message, 'error'] as const,
     );
-    if (closed.signal.aborted) return say(text, tone);
-    await readAgain(() => ({ text, tone }));
+    if (!closed.signal.aborted) await readAgain(() => ({ text, tone }));
+    if (closed.signal.aborted) say(text, tone);
   };
 
-  // The Enter that opened the panel, held, must not open a draft or save one.
+  // The key that opened the panel or closed the box over it, held, is not for the panel.
   const heldSinceBefore = useHeldSinceBefore(!aside && model);
-  const shownFor = useShownFor(aside);
+  const keysPaused = useKeysPaused(aside);
   useKeyInput(
     eachKey((input, key) => {
-      if (heldSinceBefore()) return;
-      const { state: next, effect } = tuneKey(stateNow(), toPageKey(input, key));
+      const pressed = toPageKey(input, key);
+      // The values are read before the panel opens, which can take a second, and the prompt takes keys until then.
+      const isTypedOn = !actsAtOnce(stateNow(), pressed) && !keysPaused();
+      if (isTypedOn || heldSinceBefore()) return;
+      const { state: next, effect } = tuneKey(stateNow(), pressed);
       if (!effect) return setState(next);
       if (effect.kind === 'close') return onClose();
-      // The values are read before the panel opens, which can take a second: an `r` of what was being typed in the
-      // prompt meanwhile must not take one back.
-      if (shownFor() < APPROVAL_GRACE_MS) return;
       if (effect.kind === 'reload') return void reload();
       save(effect, next);
     }),

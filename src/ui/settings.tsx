@@ -137,8 +137,12 @@ export function saveSetting(
   return { text: savedMessage(field, value, note), tone: 'ok' };
 }
 
-/** Ink's key flags in the shape pageKey reads, and the /tune panel's tuneKey. */
+/**
+ * Ink's key flags in the shape pageKey reads, and the /tune panel's tuneKey. A chord with Cmd or Hyper, which a terminal
+ * with the kitty protocol tells of, is a key that does nothing: Cmd+M must not act as an `m`, nor Cmd+Enter as Enter.
+ */
 export function toPageKey(input: string, key: Key): PageKey {
+  if (key.super || key.hyper) return { input: '', meta: true };
   return {
     input,
     up: key.upArrow,

@@ -157,6 +157,28 @@ export function useShownFor(what: unknown): () => number {
   return () => presses.down - Math.max(shown.current.at, screenSince);
 }
 
+/** How long the keys rest before a letter is meant for a panel that came up by itself: typing on, nobody waits so long. */
+export const KEYS_PAUSE_MS = 400;
+
+/**
+ * For a panel whose letters do things, and which comes up a moment after it was asked for, over a prompt that may be
+ * typed in by then. Ask it for each key that must not be one of that text: whether the keys have paused since `what`
+ * was on screen. A key that comes too soon starts the pause again, and so does each repeat of one that is held down.
+ */
+export function useKeysPaused(what: unknown): () => boolean {
+  const shownFor = useShownFor(what);
+  const typing = useRef({ what, isOver: false, heard: Number.NEGATIVE_INFINITY });
+  useLayoutEffect(() => {
+    typing.current = { what, isOver: false, heard: Number.NEGATIVE_INFINITY };
+  }, [what]);
+  return () => {
+    const now = typing.current;
+    now.isOver ||= Math.min(shownFor(), presses.down - now.heard) >= KEYS_PAUSE_MS;
+    now.heard = clock();
+    return now.isOver;
+  };
+}
+
 /**
  * For a box that a key can answer: has a terminal that can mark the repeats of a held key do so while the box is open.
  * `typing`: text is typed in it now.
