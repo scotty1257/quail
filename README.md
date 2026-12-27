@@ -63,7 +63,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions (prune keeps pinned ones); the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A small ring beside the message box's Send button fills as the model's context does, green through amber to red, and its tip gives the tokens the last request used out of the window (`[context]` for the conversation's model); a tick marks where quail starts summarising, and it appears after a conversation's first reply.
 
@@ -80,8 +80,26 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
   original is untouched and `/resume` goes back to it, but both share one folder, so a file changed in one is changed for
   the other. `/retry` on a copied message starts from the files as they are: the checkpoints stay with the original.
 - `/diff` shows what changed this session (in quail web and the Quail app it opens the Changes pane), `/diff turn` since the last turn began, `/diff git` against `HEAD`.
-- `/context` opens a panel showing where the context goes: a grid of the usable budget, then the tokens and share of the system prompt, tool schemas, messages and added context, the free space and the compaction buffer, and the point where quail starts summarizing. Press enter on a row for its parts, largest first, and esc to go back. In quail web and the desktop app, the ring by Send opens the same view.
+- `/context` opens a panel showing where the context goes: a grid of the usable budget, then the tokens and share of the system prompt, tool schemas, messages and added context, the free space and the compaction buffer, and the point where quail starts summarizing. Press enter on a row for its parts, largest first, and esc to go back. Press `s` to summarize the conversation now, as `/compact` does. In quail web and the desktop app, the ring by Send opens the same view, with a **Summarize now** button that says what it costs or why it has to wait.
 - `/tune` shows and changes the current local model's own values: temperature, top-p, top-k, min-p, penalties, context window and prompt batch size, beside what its maker suggests. Press enter to change one, m to use the maker's, r to reset it, l to load the model again with a new window or batch size, and esc to close. See "Each model's own values" under Local server.
+- `/unload` frees the memory of the model on this Mac, when another program needs it; your next message loads it again. See "Unload" under Local server.
+
+**While the model reads.** A local model reads a long conversation before it answers. When that has taken two seconds and
+has at least another to go, quail shows "Reading the conversation" with a bar and "11.3k of 18.4k tokens". Only
+llama-server reports this. If a proxy in front of yours refuses the field it takes, set `return_progress = false` under
+`[providers.<name>.body]`.
+
+**A reply you haven't seen.** In quail web and the desktop app, a conversation with a new reply is bold with a dot, in the
+sidebar and on the Conversations page, on every device, until you open it there or in the terminal. The answer to a
+scheduled question gets one too.
+
+**Quote part of an answer.** In quail web and the desktop app, select words in an answer and press **Quote** (or Tab, then
+Enter). They go into the message box as `> ` lines after what is there. ⌘P and the app's right-click menu have it too. On
+a touch screen there is no button.
+
+**Long lines and tables.** In quail web and the desktop app, a code block has **Wrap** beside Copy when a line runs past
+its edge, and a table has **Copy table**, which copies it as cells for Numbers or Excel. A cell that a spreadsheet would
+run as a formula is copied as text, with a `'` in front.
 
 **What an answer cost.** On OpenRouter, the line under an answer ends with what the whole turn cost, e.g. `$0.0042`:
 its replies, also those that were dropped, its subagents, the heavy model's advice, pictures, and the summaries that made
@@ -91,7 +109,7 @@ by itself after a turn (memories, the conversation's summary, your profile), `qu
 search service charges.
 
 **In the input box:**
-- `@path` attaches a file, or a folder's listing, to your message. Tab completes paths using fuzzy matching.
+- `@path` attaches a file, or a folder's listing, to your message, except on a quoted line (`> `), whose words aren't yours. Tab completes paths using fuzzy matching.
 - `!cmd` runs a shell command yourself and adds its output to the conversation, so you can say "fix that" next.
 - A long paste shows as `[pasted #1 · 120 lines]`; the full text is what gets sent.
 
@@ -129,14 +147,14 @@ Until the voice is there, quail reads with macOS `say`. Settings, under `[voice]
 - `enter` sends.
 - `shift+enter`, `alt+enter`, `ctrl+j` or a trailing `\` adds a new line.
 - `esc` interrupts a reply. When quail is idle, `esc esc` clears the input (`↑` brings it back).
-- `ctrl+p` finds any action: type a few letters of what it does and press `enter`. What you were writing stays in the prompt, and an action that needs words, such as renaming the conversation, asks for them. It doesn't open over an approval.
+- `ctrl+p` finds any action: type a few letters of what it does and press `enter`. Words from a conversation's title find that conversation, however old. What you were writing stays in the prompt, and an action that needs words, such as renaming the conversation, asks for them. It doesn't open over an approval.
 - `ctrl+l` redraws the screen.
 - `ctrl+g` opens the message in your editor (`$VISUAL` or `$EDITOR`) for long prompts; save and quit to bring it back.
 - `ctrl+z` suspends quail to the shell like any terminal program; `fg` brings it back as it was.
 - Long code blocks, thinking and tool output (diffs, written files) are folded in the transcript. `ctrl+o` expands or folds them all; `/output` shows the last tool's whole output. In code mode the fold is tighter: a finished tool call is one row with its summary (`● Edit src/math.js · +3 -1`), thoughts leave no row, and only a failed call keeps its detail, until you press `ctrl+o`.
 - `shift+tab` cycles through ask first → auto → plan mode (code mode).
 - `tab` completes slash commands and `@paths`. `↑`/`↓` choose from the list.
-- `↑`/`↓` scroll through history, and `ctrl+r` searches it (`ctrl+r` again for older matches, `enter` to use, `esc` to cancel). History is kept across sessions.
+- `↑`/`↓` scroll through history (in quail web and the desktop app, `↑` in an empty message box brings back the messages you sent in this conversation), and `ctrl+r` searches it (`ctrl+r` again for older matches, `enter` to use, `esc` to cancel). History is kept across sessions.
 - Scroll the transcript from the keyboard: `option+↑`/`option+↓` or `shift+↑`/`shift+↓` (3 lines), `PgUp`/`PgDn` (a page; `fn+↑`/`fn+↓` on a Mac). `shift+PgUp`/`ctrl+Home` jump to the top, and `shift+PgDn`, `ctrl+End` or `enter` back to the bottom. The mouse selects text as usual; set `mouse = true` under `[ui]` to scroll with the wheel too (then hold `Option` or `Shift` while dragging to select).
 - `ctrl+c` twice quits.
 
@@ -661,7 +679,8 @@ quail schedule rm 1                                           # remove it
 ```
 
 The time is `hourly`, `daily 8:00`, `weekdays 8:00`, `weekends 9:30` or days such as `mon,thu 18:00`, on the 24-hour
-clock. `/schedule` does the same in the terminal and the desktop app; quail web has none. Each answer is a new chat
+clock. `/schedule` does the same in the terminal and the desktop app, and the app's Settings ▸ Scheduled questions lists,
+adds, runs and removes them and opens the last answer; quail web has none. Each answer is a new chat
 conversation, with a notification when it is there or why it failed. Nothing has to stay open, and a run the Mac slept
 through happens when it wakes. Run a new schedule once while you are at the Mac, because macOS may ask whether node may
 use Calendar, Reminders or a folder.
@@ -920,6 +939,11 @@ thinking-mode sampling the server's default. It also reads prompts in bigger bat
 agent sends then carries the sampling for how it answers, in place of `[temperature]`: temperature 1.0, top-p 0.95,
 top-k 20 and min-p 0 when it thinks; temperature 0.7, top-p 0.8, top-k 20, min-p 0 and a presence penalty of 1.5 when
 it doesn't. Restart a running server (`pkill llama-server`) to pick up the load settings.
+
+**Unload.** Press Unload beside the loaded model in the desktop app's model list (Unload all when there are several), or
+type `/unload` there or in the terminal. It frees every model on quail's llama-server, stops the servers quail started for
+providers, and unloads the models quail uses in Ollama; a server you started for a provider yourself is left alone. Quail
+refuses while it can see something using the model. Your next message loads it again, and its prompt cache starts cold.
 
 When the server isn't running, quail starts it in the background, waits up to 180 s for it, and starts it again if it
 stops during a turn. It keeps running after quail exits, so the next session starts with a warm cache. Its output goes
@@ -1218,7 +1242,9 @@ Make the "Quail Local Signing" certificate once in Keychain Access ([docs/deskto
 steps) and every build is signed the same way, so macOS keeps Quail's Screen Recording, Accessibility and Reminders
 permissions across rebuilds. Without it the build signs ad hoc, warns, and macOS asks again after each rebuild.
 
-Open a folder with ⌘O, Open Recent, Home's folder picker or Projects, or drop it on the Dock icon or a window.
+Open a folder with ⌘O, Open Recent, Home's folder picker or Projects, or drop it on the Dock icon or a window. Files
+dropped on a conversation are mentioned in the message box (`@notes.md`), up to 20 at a time, and pictures are
+attached; quail reads the files when you send.
 Closing a window never stops its conversation: an approval waits for you, the Dock badge counts the approvals
 waiting in every conversation, and a notification (following `ui.notify` and `ui.notifyAfter`) names the folder,
 never a file, a command or the model's words. ⌘Q asks first while a turn runs. Settings can change the machine
@@ -1240,7 +1266,8 @@ desktop:default-markdown` once; it stays the default across rebuilds.
 
 **Mac integration.** While a turn runs in any conversation the app keeps the Mac from idling to sleep (the display
 may still sleep), and a logout or shut down quits without asking, saving everything. A menu-bar icon shows idle, busy,
-waiting for you (with the count) or a reply ready while you were away. Control-Option-Space brings Quail forward to its
+waiting for you (with the count) or a reply ready while you were away, and its menu lists those conversations: click one
+to go there. The Dock icon's menu has New Conversation and your five latest folders. Control-Option-Space brings Quail forward to its
 message box from any app; Control-Option-D does the same and starts or stops dictation. Settings' theme sets the
 app's title bars, menus and glass too. Settings ▸ Keys stores API keys (`OPENROUTER_API_KEY`, `FIRECRAWL_API_KEY` and
 the other keys quail reads) encrypted with your login Keychain in `~/Library/Application Support/Quail/keys.json`; a
@@ -1268,8 +1295,13 @@ large to send whole shows its first files and says the rest were left out; `/dif
 web has the pane too, and there the chips under a turn's steps open it at the file they name.
 
 **Find any action.** Press ⌘P (View ▸ Find Action…) to find a page, a command or something the window does by its name;
-Enter does it, and each row shows its shortcut or `/command`. What you were writing stays in the message box, and an
-approval that waits stays unanswered. quail web has it too, on ⌘P or Ctrl+P.
+Enter does it, and each row shows its shortcut or `/command`. Words from a title find that conversation, however old. What
+you were writing stays in the message box, and an approval that waits stays unanswered. quail web has it too, on ⌘P or
+Ctrl+P.
+
+**Right-click and keys.** Right-click text for spellings, Look Up and Copy, a link or a picture to copy it, and a
+conversation for its menu (in the browser too). ⌃⌘S hides or shows the sidebar, ⌘[ and ⌘] go back and forward, and ⌥⌘↑ and
+⌥⌘↓ go to the conversation above and below. Help ▸ Keyboard Shortcuts (⌘/) lists them all.
 
 **Find.** Edit ▸ Find… (⌘F) searches the conversation or document in the window, marks every match and counts them;
 ⌘G and ⇧⌘G step through and Esc closes it. Text in a folded step is not searched until you open the step.

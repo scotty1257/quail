@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Security
+- **A path in a quote attaches nothing.** Quail attaches the files you name with `@`, but it also did so for names on a quoted line (`> `), which somebody else wrote: quoting an answer that named `@~/.ssh/id_rsa` sent that file with your message.
 - **MCP prompts that bring files count as read.** After one, quail asks before anything is sent out, as it does after reading a file outside the project.
 - A stuck turn's conversation is no longer sent to a hosted heavy model at another provider after it read a secret, unless `[permissions] askNetworkAfterSecrets = false`. Before, handing the turn to the heavy model sent the whole history without asking; now quail says why it didn't and the turn carries on.
 - `write_file` and commands now ask before writing to launch agents (`Library/LaunchAgents`, `Library/LaunchDaemons`), `~/.gitconfig` or `~/.config/git`, which run code later. A name spelled with a long s (`.huſky`), which macOS opens as `.husky`, no longer gets past the checks for protected and secret files.
@@ -21,6 +22,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - **Summarize now.** The panel at the ring by Send has a button that summarizes the conversation, and says what that costs or why it has to wait. In the terminal, press `s` in `/context`. Asking from two windows at once no longer summarizes twice.
 - **A dot for a reply you haven't seen.** A conversation with a new reply is bold with a dot, in the sidebar and on the Conversations page, on every device, until you open it. The answer to a scheduled question gets one too.
 - **Menu-bar and Dock menus that take you there.** The menu-bar icon's menu lists the conversations that wait for you, run or have a new reply; click one to go to it. The Dock icon's menu has New Conversation and your five latest folders.
+- **Quote part of an answer.** In quail web and the Quail app, select words in an answer and press Quote to put them in your message as a quote, with the cursor under them. It is also in ⌘P, and in the app's right-click menu. On a touch screen there is no button.
+- **Drop any file on the window.** In the Quail app, a file dropped anywhere on a conversation is mentioned in your message, and a picture is attached. The message box says which before you let go. Quail reads the file when you send.
 - **Unload the model.** When another program needs the memory, press Unload beside the loaded model in the app's model list (Unload all when there are several), or type `/unload` in the app or the terminal. Your next message loads it again. Quail refuses while it can see something using the model.
 - **Right-click works in the app.** Right-click text for spellings, Look Up and Copy, and a link or a picture to copy it. Right-click a conversation for its menu, in the browser too; in the app it can also open a new window or show the folder in Finder.
 - **More keys, and a Help menu.** In the Quail app: ⌃⌘S shows or hides the sidebar, ⌘[ and ⌘] go back and forward, and ⌥⌘↑ and ⌥⌘↓ go to the previous and next conversation. Help ▸ Keyboard Shortcuts (⌘/) lists the app's keys; in a browser, find the list with ⌘P.
@@ -241,6 +244,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
+- **A folder dropped on the Quail app's window opens a conversation there again.** It did nothing. Several folders at once, or a package such as an `.app`, open nothing, and quail says why.
+- With thousands of lines of code on the page, pasting long text in the message box no longer freezes it for seconds.
 - **Open Recent shows the & in a folder's name.** In the Quail app, a folder such as "R&D" was listed without it.
 - In the Quail app, ⌘N and ⌘, no longer close an open image and throw away what you had drawn on it.
 - Chatting with a local model no longer reloads it around every message. Deciding whether to search the web, and saving and summarising memories, now use the conversation's own model when `models.fast` is another model on the same llama-server. Loading that one and then yours again added about 14 seconds to a message, and more in a long conversation.

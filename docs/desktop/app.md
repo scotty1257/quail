@@ -215,6 +215,18 @@ puts the keyboard back where it was. It searches what the page shows, in any cas
 Changes pane or a document, but not the sidebar, the terminal pane, text boxes or anything folded away. The bar is the
 page's own (`web/src/views/Find.tsx`), not Electron's `findInPage`, which would match the bar's text and the sidebar's.
 
+**Moving about.** The View menu has Hide Sidebar (⌃⌘S), Back (⌘[), Forward (⌘]), and Previous Conversation (⌥⌘↑) and
+Next Conversation (⌥⌘↓), which go through the conversations as the sidebar lists them and stop at its ends. A document
+window has none of these. Help has Keyboard Shortcuts (⌘/), a list of the app's keys that a second ⌘/ closes, then Quail
+Guide and What's New. A key that leaves the page waits while an image is open, so what you drew on it is not lost.
+
+**Right-click.** The menu holds what the thing under the pointer can do. Text you type in has up to five spellings for a
+misspelled word and Add to Dictionary, then Cut, Copy, Paste, Paste and Match Style and Select All. Paste is there also
+when nothing was copied: macOS asks you before an app looks. Selected text has Look Up, Copy and Start Speaking, and words
+in an answer have Quote in Message. A link has Open Link and Copy Link, a picture Copy Image. In a mockup, which the model
+wrote, there is Copy alone. A conversation in the sidebar or on the Conversations page opens its own ⋯ menu, with Open in
+new window and Reveal in Finder. The terminal pane has no menu.
+
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and
 stops what the engine started: background commands, MCP servers and language servers. Quit within seconds of an answer
 and the engine first remembers what you said (`memory.capture = "auto"`), for ten seconds at most. One that hangs exits

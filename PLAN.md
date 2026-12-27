@@ -545,6 +545,14 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
+- [x] **Small improvements** (2026-12-27, owner request, outside the 1.0 list below). Thirteen small things for quail web,
+  Quail.app and the terminal, picked from a proposal: menus, keys, a reading bar, a dot for new replies, Quote, Unload
+  (protocol 1.30). Design and plan: docs/superpowers/specs/2026-12-27-small-improvements-design.md,
+  docs/superpowers/plans/2026-12-27-small-improvements.md.
+  1. [x] Built, reviewed and tried in a separate copy of the app and the terminal.
+  2. [ ] Tried for real, which that copy could not: the menus on screen with the mouse, VoiceOver, a phone, a table pasted
+     into Numbers and Excel, and a scheduled question that launchd starts from Settings.
+
 - [x] **Calendar, steering, scheduled runs, forks and cost** (2026-12-27, owner request, outside the 1.0 list below).
   Five features the owner picked from a list of missing ones. Design, with what the reviews changed:
   docs/superpowers/specs/2026-12-26-five-features-design.md.
