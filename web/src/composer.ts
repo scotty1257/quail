@@ -2,6 +2,7 @@ import { descriptorFor } from '../../src/interaction/commands';
 import { routeInput } from '../../src/interaction/input';
 import type { Connection } from './connection';
 import { changesDefaults, forgetModels } from './modelpicker';
+import type { BrowseStep } from './senthistory';
 
 /** What the composer knows when a key goes down. */
 export interface ComposerState {
@@ -25,6 +26,12 @@ export interface ComposerState {
   tabLeaves?: boolean;
   /** What the menu's highlighted row stands for is typed already, so picking it would change nothing (changesNothing). */
   complete?: boolean;
+  /** Messages wait in the queue: while a turn runs, Up in an empty box takes the last one back. */
+  queued?: boolean;
+  /** Messages were sent in this conversation, which Up in an empty box goes back through (senthistory.ts). */
+  history?: boolean;
+  /** The box holds one of them just as it was filled in: Up and Down go on from it. */
+  browsing?: boolean;
 }
 
 export type ComposerAction =
@@ -36,6 +43,8 @@ export type ComposerAction =
   | { type: 'queue' }
   | { type: 'newline' }
   | { type: 'recall' }
+  /** The box shows an older message that was sent, or a newer one. */
+  | { type: BrowseStep }
   | { type: 'openCommands' }
   | { type: 'pick' }
   | { type: 'closeMenu' }
@@ -46,16 +55,16 @@ export type ComposerAction =
 
 /**
  * What a key does in the composer, as the terminal does it: Enter sends (or queues while a turn runs) and does nothing
- * in a blank box (the second Enter of a double press would leave a blank line there), Shift+Enter is a new line, Enter while an input method is composing belongs to the input method, `/` on an empty line opens the
- * command list, Shift+Tab (with no menu open) moves to the next approval mode, and Up on an empty line while a turn
- * runs brings back the last queued message. Inside an open ``` block Enter adds a line (busy or not) and Tab and
- * Shift+Tab indent and outdent, as an editor's would, until Escape lets Tab leave the box; an open menu and an input
- * method still come first. Command+Enter (Control+Enter) sends from anywhere, so a block left open can still be sent
- * from the keyboard. Enter on a menu picks its highlighted row, or sends when that is typed in full. Pure, so the tests
- * call it without a browser.
+ * in a blank box (the second Enter of a double press would leave a blank line there), Shift+Enter is a new line, Enter
+ * while an input method is composing belongs to the input method, `/` on an empty line opens the command list,
+ * Shift+Tab (with no menu open) moves to the next approval mode, and Up in an empty box brings back a message
+ * (arrowKey). Inside an open ``` block Enter adds a line (busy or not) and Tab and Shift+Tab indent and outdent, as an
+ * editor's would, until Escape lets Tab leave the box; an open menu and an input method still come first. Command+Enter
+ * (Control+Enter) sends from anywhere, so a block left open can still be sent from the keyboard. Enter on a menu picks
+ * its highlighted row, or sends when that is typed in full. Pure, so the tests call it without a browser.
  */
 export function composerKey(
-  e: { key: string; shiftKey: boolean; composing: boolean; metaKey?: boolean; ctrlKey?: boolean },
+  e: { key: string; shiftKey: boolean; composing: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean },
   state: ComposerState,
 ): ComposerAction {
   if (e.composing || state.held) return { type: 'none' };
@@ -83,8 +92,21 @@ export function composerKey(
     return { type: state.busy ? 'queue' : 'send' };
   }
   if (e.key === '/' && state.text === '') return { type: 'openCommands' };
-  if (e.key === 'ArrowUp' && state.text === '' && state.busy) return { type: 'recall' };
+  const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && plain && state.menu === 'none') return arrowKey(e.key, state);
   return { type: 'none' };
+}
+
+/**
+ * What Up and Down do, with no menu open and no other key held. In an empty box Up takes back the last queued message
+ * while a turn runs, or fills in the last one sent. In a message as it was filled in, both are for the ones sent, and
+ * Up at the oldest does nothing rather than move the caret. In any other text they are the browser's.
+ */
+function arrowKey(key: 'ArrowUp' | 'ArrowDown', state: ComposerState): ComposerAction {
+  if (state.browsing) return { type: key === 'ArrowUp' ? 'older' : 'newer' };
+  if (key === 'ArrowDown' || state.text !== '') return { type: 'none' };
+  if (state.busy && state.queued) return { type: 'recall' };
+  return { type: state.history ? 'older' : 'none' };
 }
 
 /** Keys that only modify another: pressing Shift for Shift+Tab must not undo an Escape that freed Tab. */

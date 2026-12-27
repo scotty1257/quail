@@ -16,6 +16,7 @@ import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from
 import { shrinkPicture } from './picturecanvas';
 import { DOUBLE_PRESS_MS } from './questionfocus';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
+import { type BrowseStep, type Browsing, browse } from './senthistory';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
 import {
   droppedLine,
@@ -144,6 +145,11 @@ export interface ComposerContext {
   queue: readonly string[];
   /** Their ids, in the same order, when the engine gives them. */
   queueIds?: readonly string[];
+  /**
+   * The messages the owner sent here, newest first (sentMessages), which Up goes back through; none on home, or while
+   * the transcript is drawn again.
+   */
+  history?: readonly string[];
   /** The page's own send in place of a conversation's: home's. */
   onSend?: SendTo;
 }
@@ -164,6 +170,8 @@ export interface ComposerSnapshot {
   sends: number;
   /** Enter was pressed, and the message goes once its pictures are ready (stopSending). */
   waiting: boolean;
+  /** The box holds a message that was sent before, just as Up or Down filled it in; gone with any change to it. */
+  browsing?: Browsing;
   /** The suggestion that last filled the box, whose … the view selects; a new object each time one fills it. */
   suggestion?: { text: string; append?: boolean };
   /** The failed sends that came back to the head of the box (Unsent.returned). */
@@ -200,6 +208,12 @@ export interface ComposerController {
   stopSending: () => void;
   /** Up on an empty box while a turn runs: the newest queued message comes back. */
   recall: () => Promise<void>;
+  /**
+   * Up and Down through the messages sent here: the box shows the one before or after it, or is empty again past the
+   * newest. The words go in through `put`, the view's own edit of the field, so that Command+Z undoes them; what the
+   * field says of it (`type`) is no edit of the owner's. The pictures in the box stay.
+   */
+  browse: (step: BrowseStep, put?: (text: string) => void) => void;
   /** The queued message at `index` comes back after what the box holds, or (`drop`) goes away with its images. */
   takeQueued: (index: number, o?: { drop?: boolean }) => Promise<void>;
   /** The queued message at `index`, left waiting by a turn that was stopped, goes now. */
@@ -418,6 +432,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let restored = false;
   let restoredAs: Unsent | undefined;
   let connected = false;
+  /** Words from the history are going into the field, which says so as if they were typed. */
+  let filling = false;
+  /** How many times Up has asked for a queued message and has not heard. */
+  let recalls = 0;
   /** The last Send of a queued message that is unanswered, with its id or place: pressed again, it is on its way. */
   let sendingQueued: { message: string | number } | undefined;
   /**
@@ -514,6 +532,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     snap = {
       ...snap,
       ...returnedAfter(next),
+      ...(next.text === undefined || next.text === snap.text ? {} : { browsing: undefined }),
       ...next,
       images: attached === snap.attached ? snap.images : attached.map((a) => a.data),
       rows: sections === snap.sections ? snap.rows : sections.flatMap((s) => s.rows),
@@ -542,7 +561,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const was = snap.text;
     if (text !== was) stopSending();
     set({ ...more, text });
-    if (text !== was) void lookup(text, caret);
+    if (text !== was && !filling) void lookup(text, caret);
+  }
+
+  /** What the box holds is the owner's own from here on: Up and Down move the caret in it. */
+  function stopBrowsing() {
+    if (snap.browsing) set({ browsing: undefined });
   }
 
   async function lookup(value: string, caret: number) {
@@ -912,6 +936,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   ) {
     if (ctx.held) return;
     stopSending();
+    stopBrowsing();
     const draft = { text: held.text, append: o.append };
     const first = o.replace ? 0 : snap.attached.length;
     const attached = filledImages(snap.attached, { replace: o.replace, images: made(held.images, first) });
@@ -947,9 +972,29 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async recall() {
       const { sessionId } = ctx;
       if (!sessionId || ctx.held) return;
+      recalls += 1;
       const back = await recalled({ sessionId }, ctx.queue.at(-1));
+      recalls -= 1;
       if (!back) return;
       join({ text: back.text, attached: made(back.images, 0) });
+    },
+
+    browse(step, put = () => {}) {
+      // The queued message on its way back would land beside an old one, and both would go with the next Enter.
+      if (ctx.held || diverted || recalls > 0) return;
+      const next = browse(snap.browsing, step, ctx.history ?? []);
+      if (!next) return;
+      draftBack = Number.NEGATIVE_INFINITY;
+      stopSending();
+      filling = true;
+      try {
+        put(next.text);
+      } finally {
+        filling = false;
+      }
+      // A menu that is still being looked up was for what stood here before.
+      looks += 1;
+      set({ text: next.text, browsing: next.browsing, menu: 'none' });
     },
 
     async takeQueued(index, o = {}) {
@@ -1037,6 +1082,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     divert(send, holds) {
       // Edit names its send again after each change it hears of: only opening or ending an edit is news.
       if (send !== diverted) stopSending();
+      if (send && !diverted) stopBrowsing();
       if (send && !diverted) {
         edits += 1;
         setAside = unsentNow();
@@ -1070,7 +1116,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
     focused(caret) {
       focusedNow = true;
-      void lookup(snap.text, caret);
+      // A path or a mention in a message that was sent is nothing the owner is typing.
+      if (!snap.browsing) void lookup(snap.text, caret);
     },
 
     blurred(keepMenu = false) {
@@ -1081,6 +1128,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     setContext(next) {
       // It was said where it was typed.
       if (next.sessionId !== ctx.sessionId && snap.note) change({ note: undefined });
+      // After /clear the messages are another conversation's too.
+      const gone = next.sessionId !== ctx.sessionId || next.history?.length === 0;
+      if (gone && snap.browsing) change({ browsing: undefined });
       ctx = next;
       if (restored) return;
       restored = true;

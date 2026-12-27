@@ -9227,6 +9227,25 @@ button.row-title:disabled {
 }
 
 /*
+ * Where the box is among the messages sent, while Up and Down go through them ("1 of 4", "↑ older": SentPlace.tsx), in
+ * the muted words of the key caps. It is one item of the line above: beside the switches where there is room, on a row
+ * of its own on a phone. With the mic and Talk beside Send, that row can be narrower than its words, which wrap then.
+ */
+.sent-place {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--spacing-2);
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.sent-place-part {
+  white-space: nowrap;
+}
+
+/*
  * Where the line wraps (a phone), the plus stays level with its first row and Send with its last, at the box's
  * corners, rather than both floating in the middle of the rows. Astryx's footer and its two groups have no class: the
  * footer is the box's part that holds Send, and the plus's group is the one that holds the line.

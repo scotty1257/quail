@@ -37,6 +37,7 @@ export function StatusBar({
   onTogglePlan,
   modelButton,
   onPickThink,
+  children,
 }: {
   status: StatusLine;
   /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
@@ -51,6 +52,8 @@ export function StatusBar({
   modelButton: RefObject<HTMLButtonElement | null>;
   /** Sets the thinking level; without it, or when the model offers no levels, there is no Thinking menu. */
   onPickThink?: (level: ThinkLevel) => void;
+  /** What passes there, after the switches: where the box is among the messages sent (SentPlace). */
+  children?: ReactNode;
 }): ReactNode {
   // The short name, from the catalogue the page last read when it holds this model, names the button. Its tooltip,
   // which describes it to a screen reader too, says the rest: the id it is routed on and what a press does.
@@ -97,6 +100,7 @@ export function StatusBar({
       ) : (
         status.planMode && <Badge variant="neutral" label="plan" />
       )}
+      {children}
     </div>
   );
 }

@@ -39,6 +39,7 @@ import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAw
 import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
 import type { Route } from '../router';
 import { imagesShown } from '../sent';
+import { sentMessages } from '../senthistory';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import { stopOf } from '../stop';
 import { type ConversationState, type Conversations, type Stopped, shownBlocks, steadyState } from '../store';
@@ -74,6 +75,7 @@ import { PageNav } from './PageNav';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading, StoppedLine, UnsureLine } from './page';
 import { useRevisions } from './Revise';
+import { SentPlace } from './SentPlace';
 import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
 import { StatusBar } from './StatusBar';
@@ -192,6 +194,7 @@ function ConversationView({
   /** What the transcript draws: also a command that is still being prepared. */
   const onPage = state ? shownBlocks(state) : [];
   const dock = useApprovalDock(blocks);
+  const history = useMemo(() => sentMessages(blocks), [blocks]);
   // Opened from home with its first message on the way: the welcome card would show for a moment and be replaced, so
   // the conversation waits quietly for that message instead, unless the send fails.
   const [firstOnItsWay, setFirstOnItsWay] = useState(() => sendWaitingFor(sessionId));
@@ -619,6 +622,8 @@ function ConversationView({
                   queueIds={state.queueIds}
                   queueForOwner={state.queueForOwner}
                   queueNext={state.queueNext}
+                  // An empty transcript that has not caught up is being drawn again; one that has was cleared.
+                  history={state.caughtUp || history.length > 0 ? history : undefined}
                   onError={setError}
                   voice={voice}
                   keepRecording={() => goneNow.current}
@@ -645,7 +650,9 @@ function ConversationView({
                       }
                       onToggleAuto={() => takeStep({ kind: 'auto', on: !state.status.auto })}
                       onTogglePlan={() => takeStep({ kind: 'plan', on: !state.status.planMode })}
-                    />
+                    >
+                      <SentPlace composer={composer} />
+                    </StatusBar>
                   }
                 />
                 {/* After the composer, whose ring it opens at: the menu looks for its button as it is drawn, so before

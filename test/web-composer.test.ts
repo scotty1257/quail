@@ -18,12 +18,14 @@ import {
 } from '../web/src/composer';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
-const key = (k: string, o: { shiftKey?: boolean; composing?: boolean; metaKey?: boolean; ctrlKey?: boolean } = {}) => ({
+type Held = { shiftKey?: boolean; composing?: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean };
+const key = (k: string, o: Held = {}) => ({
   key: k,
   shiftKey: o.shiftKey ?? false,
   composing: o.composing ?? false,
   metaKey: o.metaKey ?? false,
   ctrlKey: o.ctrlKey ?? false,
+  altKey: o.altKey ?? false,
 });
 
 describe('composerKey', () => {
@@ -141,8 +143,57 @@ describe('composerKey', () => {
 
   it('sending while busy queues, and up brings the last queued message back', () => {
     expect(composerKey(key('Enter'), state({ busy: true }))).toEqual({ type: 'queue' });
-    expect(composerKey(key('ArrowUp'), state({ busy: true, text: '' }))).toEqual({ type: 'recall' });
-    expect(composerKey(key('ArrowUp'), state({ busy: true }))).toEqual({ type: 'none' });
+    expect(composerKey(key('ArrowUp'), state({ busy: true, text: '', queued: true }))).toEqual({ type: 'recall' });
+    expect(composerKey(key('ArrowUp'), state({ busy: true, queued: true }))).toEqual({ type: 'none' });
+  });
+
+  describe('Up and Down through the messages sent', () => {
+    const empty = state({ text: '', history: true });
+    const filled = state({ text: 'sent before', history: true, browsing: true });
+
+    it('go back from an empty box, and on from a message as it was filled in', () => {
+      expect(composerKey(key('ArrowUp'), empty)).toEqual({ type: 'older' });
+      expect(composerKey(key('ArrowUp'), filled)).toEqual({ type: 'older' });
+      expect(composerKey(key('ArrowDown'), filled)).toEqual({ type: 'newer' });
+      // Also where the message leaves a code block open.
+      expect(composerKey(key('ArrowUp'), { ...filled, inFence: true })).toEqual({ type: 'older' });
+    });
+
+    it("are the browser's in any other text, in an empty box on the way down, and with nothing sent (home)", () => {
+      for (const k of ['ArrowUp', 'ArrowDown'])
+        expect(composerKey(key(k), state({ text: 'my words', history: true }))).toEqual({ type: 'none' });
+      expect(composerKey(key('ArrowDown'), empty)).toEqual({ type: 'none' });
+      expect(composerKey(key('ArrowUp'), state({ text: '' }))).toEqual({ type: 'none' });
+    });
+
+    it('take a queued message back first while Quail works, and only then go through the history', () => {
+      expect(composerKey(key('ArrowUp'), { ...empty, busy: true, queued: true })).toEqual({ type: 'recall' });
+      expect(composerKey(key('ArrowUp'), { ...empty, busy: true })).toEqual({ type: 'older' });
+      // A message from the history stays the way on, though one waits in the queue.
+      expect(composerKey(key('ArrowUp'), { ...filled, busy: true, queued: true })).toEqual({ type: 'older' });
+      // What Stop left in the queue is on the page, with buttons of its own.
+      expect(composerKey(key('ArrowUp'), { ...empty, queued: true })).toEqual({ type: 'older' });
+    });
+
+    it("are the browser's with Shift, Option, Command or Control, in an open menu and while composing", () => {
+      for (const held of [
+        { shiftKey: true },
+        { altKey: true },
+        { metaKey: true },
+        { ctrlKey: true },
+        { composing: true },
+      ])
+        for (const box of [empty, filled, { ...empty, busy: true, queued: true }])
+          for (const k of ['ArrowUp', 'ArrowDown']) expect(composerKey(key(k, held), box)).toEqual({ type: 'none' });
+      for (const k of ['ArrowUp', 'ArrowDown'])
+        expect(composerKey(key(k), { ...filled, menu: 'files' })).toEqual({ type: 'none' });
+      expect(composerKey(key('ArrowUp'), { ...empty, held: true })).toEqual({ type: 'none' });
+    });
+
+    it('leave Enter as it is: the message is sent again, or waits its turn', () => {
+      expect(composerKey(key('Enter'), filled)).toEqual({ type: 'send' });
+      expect(composerKey(key('Enter'), { ...filled, busy: true })).toEqual({ type: 'queue' });
+    });
   });
 });
 

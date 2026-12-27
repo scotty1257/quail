@@ -2324,6 +2324,15 @@ describe('the surfaces and the one column', () => {
       expect(declared(`${footer} > :where(div):has(> .status)`, 'align-items')).toBe('flex-start');
     });
 
+    it('says where Up and Down are in the muted words of the caps, which wrap rather than leave the line', () => {
+      // At 375px with the mic and Talk beside Send, the line has about 135px: "12 of 120" with both ways needs more.
+      for (const property of ['color', 'font-size'])
+        expect(declared('.sent-place', property)).toBe(declared('.composer-keys', property));
+      expect(declared('.sent-place', 'flex-wrap')).toBe('wrap');
+      expect(declared('.sent-place', 'min-width')).toBe('0');
+      expect(declared('.sent-place-part', 'white-space')).toBe('nowrap');
+    });
+
     it("draws the key caps as the placeholder's muted words, which a press goes through to the field", () => {
       // The caps finish the placeholder, so they are its colour, which the test above holds at 4.5:1 on the glass.
       expect(declared('.composer-keys', 'color')).toBe(declared('.composer-text::placeholder', 'color'));

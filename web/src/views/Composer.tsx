@@ -530,10 +530,11 @@ function offsetUnder(e: { currentTarget: HTMLTextAreaElement; clientX: number; c
 
 /**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
- * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
- * images come in by paste, drop or the plus at the left of the box, which opens the picker (in the app, a menu that
- * also offers Screenshot…). An attached image opens in the viewer, where it can be marked up before it is sent
- * (ImageViewer). Stop, or Escape when nothing else has a use for it (watchEscape), interrupts the turn.
+ * queue. Up in an empty box brings the last waiting message back, or goes through the ones sent before
+ * (senthistory.ts). `/` lists the commands, `@` completes paths in the conversation's folder, and images come in by
+ * paste, drop or the plus at the left of the box, which opens the picker (in the app, a menu that also offers
+ * Screenshot…). An attached image opens in the viewer, where it can be marked up before it is sent (ImageViewer). Stop,
+ * or Escape when nothing else has a use for it (watchEscape), interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
  * conversation's folder) and no commands that need a conversation (offeredCommands), and `onSend` takes each line in
@@ -551,6 +552,7 @@ export function Composer({
   queueIds,
   queueForOwner,
   queueNext,
+  history,
   onError,
   footer,
   onSend,
@@ -582,6 +584,8 @@ export function Composer({
   queueForOwner?: readonly number[];
   /** The place in `queue` of the one that goes into the running turn (ConversationState.queueNext). */
   queueNext?: number;
+  /** The messages the owner sent here, for Up (ComposerContext.history). */
+  history?: readonly string[];
   /** Says why a send failed; the text is already back in the box. */
   onError: (message: string) => void;
   /** The footer row: the status line in a conversation, the Mode and Project pickers on home. */
@@ -610,8 +614,8 @@ export function Composer({
 }): ReactNode {
   const say = (arg: string) => sayHere(arg, { voice, hush: stopSpeaking });
   const composer = useComposerController({ connection, onError, onDraftChange, say }, controller);
-  composer.setContext({ sessionId, held, queue, queueIds, onSend });
-  const { text, attached, menu, rows, sections, selected, sends, waiting, suggestion, note } =
+  composer.setContext({ sessionId, held, queue, queueIds, history, onSend });
+  const { text, attached, menu, rows, sections, selected, sends, waiting, suggestion, note, browsing } =
     useComposerSnapshot(composer);
   /**
    * The attachment open in the viewer, as it was when it opened: one made smaller meanwhile, for a picture attached
@@ -908,7 +912,7 @@ export function Composer({
     const composing = isImeKeyEvent(e.nativeEvent);
     tabLeaves.current = tabLeavesAfter(e.key, { inFence, menuOpen: menu !== 'none', composing }, leaves);
     const action = composerKey(
-      { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey },
+      { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey },
       {
         text,
         busy,
@@ -919,6 +923,9 @@ export function Composer({
         inFence,
         tabLeaves: leaves,
         complete: changesNothing(rows[selected], text, box.selectionStart),
+        queued: queue.length > 0,
+        history: history !== undefined && history.length > 0,
+        browsing: browsing !== undefined,
       },
     );
     // An Enter that answered a question or ran a command is still down as the box gets the focus, or is pressed twice:
@@ -943,6 +950,14 @@ export function Composer({
       case 'recall':
         e.preventDefault();
         return void composer.recall();
+      case 'older':
+      case 'newer':
+        e.preventDefault();
+        // Where the field refuses the edit, the composer puts the words in it by itself.
+        composer.browse(action.type, (words) =>
+          editBox(box, { value: words, start: words.length, end: words.length }, () => {}),
+        );
+        return void requestAnimationFrame(() => showCaret(box, mirror.current));
       case 'pick': {
         e.preventDefault();
         const choice = rows[selected];

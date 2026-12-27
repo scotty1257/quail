@@ -1265,6 +1265,194 @@ describe('a queued message', () => {
   });
 });
 
+describe('going back through the messages sent', () => {
+  const HISTORY = ['third', 'second', 'first'];
+  /** A composer in a conversation where these were sent, newest first, with the keyboard in its box. */
+  function browser(o: Parameters<typeof composer>[0] = {}) {
+    const p = composer({ ...o, ctx: { history: HISTORY, ...o.ctx } });
+    p.c.focused(0);
+    return p;
+  }
+
+  it('fills in the last one, older ones after it, and forward again to the empty box', () => {
+    const p = browser();
+    const seen = (['older', 'older', 'older', 'older', 'newer', 'newer', 'newer', 'newer'] as const).map((step) => {
+      p.c.browse(step);
+      return p.snap().text;
+    });
+    expect(seen).toEqual(['third', 'second', 'first', 'first', 'second', 'third', '', '']);
+    expect(p.snap().browsing).toBeUndefined();
+    p.c.browse('older');
+    expect(p.snap()).toMatchObject({ text: 'third', browsing: { at: 0, messages: HISTORY } });
+  });
+
+  it('keeps the pictures already in the box, and stops an Enter that waits for more', async () => {
+    let read = (_: string) => {};
+    const p = browser({ deps: { readFile: () => new Promise((resolve) => (read = resolve)) } });
+    p.c.fill({ text: 'with this', images: ['MINE'] });
+    const attaching = p.c.attach([file('late.png')]);
+    const sending = p.c.submit();
+    expect(p.snap().waiting).toBe(true);
+    p.c.type('');
+    p.c.browse('older');
+    expect(p.snap()).toMatchObject({ text: 'third', images: ['MINE'], waiting: false });
+    read(pngNamed('late.png'));
+    await Promise.all([attaching, sending]);
+    // A picture that arrives changes no word: Up goes on from here.
+    expect(p.snap()).toMatchObject({ text: 'third', images: ['MINE', pngNamed('late.png')], browsing: { at: 0 } });
+    expect(p.sent('turn.submit')).toEqual([]);
+  });
+
+  it('goes in through the field, for its undo, and is no edit of the owner’s however the field gets there', () => {
+    const p = browser({ ctx: { history: ['see @src/main.ts\nand this', 'first'] } });
+    const put: string[] = [];
+    p.c.browse('older', (text) => {
+      put.push(text);
+      // What the field says as it is changed: a first try taken back, then the words.
+      for (const now of ['see @src/main.ts and', '', text]) p.c.type(now);
+    });
+    expect(put).toEqual(['see @src/main.ts\nand this']);
+    expect(p.snap()).toMatchObject({ text: put[0], browsing: { at: 0 } });
+    expect(p.sent('files.complete')).toEqual([]);
+    // A step that leads nowhere touches nothing.
+    p.c.browse('older', () => {});
+    p.c.browse('older', (text) => put.push(text));
+    expect(put).toHaveLength(1);
+  });
+
+  it('opens no menu by itself for a path or a mention, also when the box takes the focus again', async () => {
+    const answer: Answer = (method) =>
+      method === 'files.complete' ? { paths: ['src/main.ts'] } : { commands: COMMANDS };
+    for (const text of ['/usr/bin/env', '//', 'look at @src/ma']) {
+      const p = browser({ answer, ctx: { history: [text] } });
+      p.c.browse('older');
+      p.c.blurred();
+      p.c.focused(text.length);
+      await tick();
+      expect(p.snap()).toMatchObject({ text, menu: 'none' });
+      expect(p.calls).toEqual([]);
+    }
+    const p = browser({ answer, ctx: { history: ['look at @src/ma'] } });
+    p.c.browse('older');
+    p.c.type('look at @src/mai');
+    await tick();
+    expect(p.snap().menu).toBe('files');
+  });
+
+  it('drops the menu that was still being looked up for what stood in the box', async () => {
+    const engine = later();
+    const p = browser({ answer: engine.answer });
+    p.c.type('/');
+    p.c.type('');
+    p.c.browse('older');
+    engine.waiting[0]?.resolve({ commands: COMMANDS });
+    await tick();
+    expect(p.snap()).toMatchObject({ text: 'third', menu: 'none', browsing: { at: 0 } });
+  });
+
+  it('is sent as the message it was, never as a command', async () => {
+    const sent = ['/usr/bin/env is missing', '// TODO: what is this?', 'read @notes.md'];
+    for (const text of sent) {
+      const p = browser({ ctx: { history: [text] } });
+      p.c.browse('older');
+      await p.c.submit();
+      expect(p.calls).toEqual([['turn.submit', { sessionId: 's1', text, queue: true }]]);
+      expect(p.snap()).toMatchObject({ text: '', browsing: undefined });
+    }
+  });
+
+  it.each<[string, (p: ReturnType<typeof browser>) => unknown, string]>([
+    ['an edit', (p) => p.c.type('third!'), 'third!'],
+    ['the box emptied', (p) => p.c.type(''), ''],
+    ['a send', (p) => p.c.submit(), ''],
+    ['a suggestion with the same words', (p) => p.c.fill({ text: 'third', images: [] }), 'third'],
+    ['a message opened to be edited, with the same words', (p) => p.c.divert(async () => {}), 'third'],
+    ['another conversation', (p) => p.c.setContext({ sessionId: 's2', held: false, queue: [], history: [] }), 'third'],
+    ['/clear', (p) => p.c.setContext({ sessionId: 's1', held: false, queue: [], history: [] }), 'third'],
+  ])('ends with %s, and keeps what is in the box', async (_, end, left) => {
+    const p = browser();
+    p.c.browse('older');
+    await end(p);
+    expect(p.snap().browsing).toBeUndefined();
+    expect(p.snap().text).toBe(left);
+  });
+
+  it('does not end while the transcript is drawn again, when nobody can say what is in it', () => {
+    const p = browser();
+    p.c.browse('older');
+    p.c.setContext({ sessionId: 's1', held: false, queue: [] });
+    p.c.browse('older');
+    expect(p.snap().text).toBe('second');
+  });
+
+  it('is not moved by a message sent meanwhile, from another device or the queue', () => {
+    const p = browser();
+    p.c.browse('older');
+    p.c.setContext({ sessionId: 's1', held: false, queue: [], history: ['fourth', ...HISTORY] });
+    p.c.browse('older');
+    expect(p.snap()).toMatchObject({ text: 'second', browsing: { at: 1, messages: HISTORY } });
+    p.c.browse('newer');
+    p.c.browse('newer');
+    p.c.browse('older');
+    expect(p.snap().text).toBe('fourth');
+  });
+
+  it('loses nothing that comes back to the box meanwhile', async () => {
+    const engine = later();
+    const p = browser({ answer: engine.answer });
+    p.c.type('on its way');
+    const sending = p.c.submit();
+    p.c.browse('older');
+    engine.waiting[0].reject(new Error('The connection dropped.'));
+    await sending;
+    expect(p.snap()).toMatchObject({ text: 'on its way\n\nthird', browsing: undefined });
+  });
+
+  it('is not there on home, nor while home holds the box or a message is edited', () => {
+    const home = browser({ ctx: { sessionId: undefined, history: undefined } });
+    const held = browser({ ctx: { held: true } });
+    const editing = browser();
+    editing.c.divert(async () => {});
+    for (const p of [home, held, editing]) {
+      p.c.browse('older');
+      expect([p.snap().text, p.snap().browsing]).toEqual(['', undefined]);
+    }
+  });
+
+  describe('while a queued message is being taken back', () => {
+    it('waits for it: a second Up puts no old message beside it', async () => {
+      const engine = later();
+      const p = browser({ answer: engine.answer, ctx: { queue: ['queued'] } });
+      const taking = p.c.recall();
+      // The engine says that the queue is empty before it answers.
+      p.c.setContext({ sessionId: 's1', held: false, queue: [], history: HISTORY });
+      p.c.browse('older');
+      expect(p.snap().text).toBe('');
+      engine.waiting[0].resolve({ text: 'queued', images: [] });
+      await taking;
+      expect(p.snap()).toMatchObject({ text: 'queued', browsing: undefined });
+    });
+
+    it('sends and fills in nothing when it had just gone to quail, and the next Up has it', async () => {
+      const p = browser({ answer: queueEngine([]), ctx: { queue: ['queued'] } });
+      await p.c.recall();
+      expect([p.snap().text, p.snap().browsing]).toEqual(['', undefined]);
+      p.c.setContext({ sessionId: 's1', held: false, queue: [], history: ['queued', ...HISTORY] });
+      p.c.browse('older');
+      expect(p.snap().text).toBe('queued');
+      expect(p.calls.map(([method]) => method)).toEqual(['queue.recall']);
+      expect(p.errors).toEqual([]);
+    });
+
+    it('goes through the history again once taking it back has failed', async () => {
+      const p = browser({ answer: () => Promise.reject(new Error('No.')), ctx: { queue: ['queued'] } });
+      await p.c.recall();
+      p.c.browse('older');
+      expect(p.snap().text).toBe('third');
+    });
+  });
+});
+
 describe('images attached to the message', () => {
   it('come from image files only, read in, after those already there', async () => {
     const p = composer();
