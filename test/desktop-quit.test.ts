@@ -54,6 +54,10 @@ const fake = await vi.hoisted(async () => {
     stole: 0,
     /* The menu bar as it was last set. */
     menu: [] as any[],
+    /* The right-click menus opened, in order, and what their items asked of a window or the Mac. */
+    popped: [] as any[][],
+    done: [] as unknown[][],
+    clipboard: ['text/plain'] as string[],
   };
   const nativeTheme = { themeSource: 'system', shouldUseDarkColors: false };
   const powerMonitor = new EventEmitter();
@@ -77,6 +81,14 @@ const fake = await vi.hoisted(async () => {
     reload() {
       this.reloads++;
     }
+    gone = false;
+    isDestroyed = () => this.gone;
+    replaceMisspelling = (word: string) => state.done.push(['replaceMisspelling', word]);
+    showDefinitionForSelection = () => state.done.push(['showDefinitionForSelection']);
+    copyImageAt = (x: number, y: number) => state.done.push(['copyImageAt', x, y]);
+    session = {
+      addWordToSpellCheckerDictionary: (word: string) => state.done.push(['addWordToSpellCheckerDictionary', word]),
+    };
   }
   class BrowserWindow extends EventEmitter {
     webContents = new Contents();
@@ -185,7 +197,14 @@ const fake = await vi.hoisted(async () => {
       on: (c: string, fn: any) => listeners.set(c, fn),
       handle: (c: string, fn: any) => listeners.set(c, fn),
     },
-    Menu: { setApplicationMenu: (menu: any[]) => (state.menu = menu), buildFromTemplate: (t: any[]) => t },
+    Menu: {
+      setApplicationMenu: (menu: any[]) => (state.menu = menu),
+      buildFromTemplate: (t: any[]) => Object.assign([...t], { popup: () => state.popped.push(t) }),
+    },
+    clipboard: {
+      read: async () => [{ types: state.clipboard }],
+      writeText: async (text: string) => state.done.push(['writeText', text]),
+    },
     MessageChannelMain: class {
       port1 = { close() {} };
       port2 = { close() {} };
@@ -233,7 +252,7 @@ const fake = await vi.hoisted(async () => {
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1512, height: 944 } }] },
     session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
-    shell: {},
+    shell: { openExternal: async (url: string) => state.done.push(['openExternal', url]) },
     systemPreferences: {},
     utilityProcess: { fork: forkChild },
   };
@@ -297,6 +316,9 @@ beforeEach(() => {
     heldElsewhere: [],
     unregisteredAll: false,
     stole: 0,
+    popped: [],
+    done: [],
+    clipboard: ['text/plain'],
   });
   Object.assign(fake.nativeTheme, { themeSource: 'system', shouldUseDarkColors: false });
   for (const file of ['windows.json', 'theme.json', 'engine.log'])
@@ -811,6 +833,126 @@ describe('Where windows open', () => {
     const open = fake.windows.length;
     fake.app.emit('open-file', { preventDefault() {} }, join(dir, 'link.md'));
     expect(fake.windows).toHaveLength(open);
+  });
+});
+
+describe('A right-click', () => {
+  const PAGE_FRAME = { parent: null };
+  const clicked = (o: object) => ({
+    x: 12,
+    y: 34,
+    frame: PAGE_FRAME,
+    linkURL: '',
+    selectionText: '',
+    misspelledWord: '',
+    dictionarySuggestions: [],
+    isEditable: false,
+    mediaType: 'none',
+    hasImageContents: false,
+    ...o,
+    editFlags: { canCut: false, canCopy: true, canPaste: true, canSelectAll: false },
+  });
+  /* Right-clicks in a window, chooses the item, and returns what that did. */
+  const choose = async (win: any, params: object, label: string) => {
+    win.webContents.emit('context-menu', {}, clicked(params));
+    await settle();
+    fake.state.popped
+      .at(-1)
+      ?.find((item: any) => item.label === label)
+      .click();
+    return fake.state.done.splice(0);
+  };
+
+  it('opens the menu for what was clicked, in an app window and in a document’s, and carries it out', async () => {
+    const home = await launchApp();
+    const misspelled = { isEditable: true, misspelledWord: 'wrld', dictionarySuggestions: ['world'] };
+    for (const win of [home, editedDocument('notes.md')]) {
+      expect(await choose(win, misspelled, 'world')).toEqual([['replaceMisspelling', 'world']]);
+      expect(await choose(win, misspelled, 'Add to Dictionary')).toEqual([['addWordToSpellCheckerDictionary', 'wrld']]);
+      const link = { linkURL: 'https://example.com/a' };
+      expect(await choose(win, link, 'Open Link')).toEqual([['openExternal', 'https://example.com/a']]);
+      expect(await choose(win, link, 'Copy Link')).toEqual([['writeText', 'https://example.com/a']]);
+      const picture = { mediaType: 'image', hasImageContents: true };
+      expect(await choose(win, picture, 'Copy Image')).toEqual([['copyImageAt', 12, 34]]);
+    }
+  });
+
+  it('opens none with nothing to offer', async () => {
+    const home = await launchApp();
+    home.webContents.emit('context-menu', {}, clicked({}));
+    home.webContents.emit(
+      'context-menu',
+      {},
+      clicked({ frame: { parent: PAGE_FRAME }, linkURL: 'https://evil.example/' }),
+    );
+    await settle();
+    expect(fake.state.popped).toEqual([]);
+  });
+
+  it('offers Paste for what the clipboard holds', async () => {
+    const home = await launchApp();
+    const pastes = async (types: string[]) => {
+      fake.state.clipboard = types;
+      home.webContents.emit('context-menu', {}, clicked({ isEditable: true }));
+      await settle();
+      return fake.state.popped.at(-1)?.flatMap((item: any) => (item.role?.startsWith('paste') ? [item.role] : []));
+    };
+    expect(await pastes(['text/plain'])).toEqual(
+      process.platform === 'darwin' ? ['paste', 'pasteAndMatchStyle'] : ['paste'],
+    );
+    expect(await pastes(['image/png'])).toEqual(['paste']);
+    expect(await pastes(['electron application/findtext'])).toEqual([]);
+  });
+
+  it('does nothing for a window that closed while its menu was open', async () => {
+    const home = await launchApp();
+    home.webContents.emit('context-menu', {}, clicked({ isEditable: true, misspelledWord: 'wrld' }));
+    await settle();
+    home.webContents.gone = true;
+    const learn = fake.state.popped[0].find((item: any) => item.label === 'Add to Dictionary');
+    expect(() => learn.click()).not.toThrow();
+    expect(fake.state.done).toEqual([]);
+  });
+});
+
+describe('Open in new window', () => {
+  it('opens the conversation in a window of its own, though another window shows it', async () => {
+    const home = await launchApp();
+    fromPage(home, IPC.state, { sessionId: 'c1', canStop: false, approvalWaiting: false });
+    fromPage(home, IPC.openConversation, 'c1');
+    expect(fake.windows).toHaveLength(2);
+    expect(fake.windows[1].webContents.url).toBe(`${APP_ORIGIN}/c/c1`);
+  });
+
+  it('opens nothing for what is no conversation of the app', async () => {
+    const home = await launchApp();
+    for (const id of [
+      '',
+      '../settings',
+      'a/b',
+      'c1?x=1',
+      'c1#x',
+      '//evil.example',
+      'https://evil.example/',
+      undefined,
+      7,
+      {},
+      ['c1'],
+    ])
+      fromPage(home, IPC.openConversation, id);
+    expect(fake.windows).toEqual([home]);
+  });
+
+  it('is asked only by a page of the app, never by a frame in one or another site', async () => {
+    const home = await launchApp();
+    const ask = (senderFrame: unknown) =>
+      fake.listeners.get(IPC.openConversation)?.({ sender: home.webContents, senderFrame }, 'c1');
+    ask({ parent: { parent: null }, url: `${APP_ORIGIN}/mockup-frame` });
+    ask({ parent: null, url: 'https://evil.example/' });
+    ask(null);
+    expect(fake.windows).toEqual([home]);
+    ask({ parent: null, url: `${APP_ORIGIN}/` });
+    expect(fake.windows).toHaveLength(2);
   });
 });
 

@@ -23,8 +23,22 @@ import {
   useRef,
   useState,
 } from 'react';
+import { type DesktopBridge, desktopBridge } from '../desktop';
 import type { Next } from '../focus';
-import { ChatBubble, ChatPlusIn, EditPencil, Eye, MoreHoriz, Pin, PinSlash, Search, Trash, Xmark } from '../icons';
+import {
+  AppWindow,
+  ChatBubble,
+  ChatPlusIn,
+  EditPencil,
+  Eye,
+  Folder,
+  MoreHoriz,
+  Pin,
+  PinSlash,
+  Search,
+  Trash,
+  Xmark,
+} from '../icons';
 import { type SavedStore, savedRows, useSaved } from '../saved';
 import {
   allModes,
@@ -92,6 +106,7 @@ import {
   useLoad,
   usePending,
 } from './page';
+import { useRowMenu } from './RowMenu';
 import { type RenameKeeper, renameLostText, useKeptRename, useRenameKeeper } from './renames';
 
 export interface SessionActions {
@@ -313,10 +328,12 @@ export function SelectionBar({
 /**
  * A row's ⋯ menu: Rename, Pin to top (Unpin on a pinned one), Continue conversation, Preview, then Delete, last,
  * after a rule and in the error colour, away from the rows pressed every day. Delete asks the page, which asks the
- * owner first; it waits while a delete runs, so its question is never one whose Delete does nothing. A new row action
- * goes in this list. The sidebar's Recent rows open the same menu, so it takes any row that has an id.
+ * owner first; it waits while a delete runs, so its question is never one whose Delete does nothing. The Quail app
+ * adds Open in new window, and Reveal in Finder for a conversation whose folder is known. A new row action
+ * goes in this list. The sidebar's Recent rows open the same menu, so it takes any row that has an id; a right-click
+ * on a row opens it too, where the pointer is (useRowMenu).
  */
-export function rowMenu<S extends { id: string }>(
+export function rowMenu<S extends { id: string; cwd?: string }>(
   session: S,
   o: {
     /** The conversation is pinned: the menu offers Unpin. */
@@ -327,9 +344,12 @@ export function rowMenu<S extends { id: string }>(
     onDelete: (session: S) => void;
     /** Pin (true) or unpin (false) the conversation. */
     onPin: (session: S, pinned: boolean) => void;
+    /** The Quail app, when the page runs in it. */
+    desktop?: Pick<DesktopBridge, 'openConversation' | 'reveal'>;
   },
 ): DropdownMenuOption[] {
-  const { pinned } = o;
+  const { pinned, desktop } = o;
+  const { id, cwd } = session;
   return [
     { id: 'rename', label: 'Rename', icon: EditPencil, onClick: o.onRename },
     {
@@ -338,8 +358,14 @@ export function rowMenu<S extends { id: string }>(
       icon: pinned ? PinSlash : Pin,
       onClick: () => o.onPin(session, !pinned),
     },
-    { id: 'continue', label: 'Continue conversation', icon: ChatBubble, href: `/c/${session.id}` },
+    { id: 'continue', label: 'Continue conversation', icon: ChatBubble, href: `/c/${id}` },
+    ...(desktop
+      ? [{ id: 'window', label: 'Open in new window', icon: AppWindow, onClick: () => desktop.openConversation(id) }]
+      : []),
     { id: 'inspect', label: 'Preview', icon: Eye, onClick: () => o.onInspect(session) },
+    ...(desktop && cwd
+      ? [{ id: 'reveal', label: 'Reveal in Finder', icon: Folder, onClick: () => desktop.reveal(cwd) }]
+      : []),
     { type: 'divider' },
     {
       id: 'delete',
@@ -461,12 +487,28 @@ export const SessionItem = memo(function SessionItem({
       () => setRenaming(false),
     ).catch((e: Error) => setRefused(e.message));
   };
+  const items = () =>
+    rowMenu(session, {
+      pinned: session.pinnedAt !== undefined,
+      deleting,
+      onRename: () => {
+        setTitle(session.title ?? '');
+        setRenaming(true);
+      },
+      onInspect,
+      onDelete,
+      onPin,
+      desktop: desktopBridge(),
+    });
+  const moreName = `More for ${name}`;
+  const { row, menu } = useRowMenu(moreName, items);
   return (
     <li
       className="session-row"
       data-session={session.id}
       data-selected={selected || undefined}
       data-previewing={previewing || undefined}
+      {...row}
     >
       <div
         className="session-lead"
@@ -557,30 +599,21 @@ export const SessionItem = memo(function SessionItem({
         <DropdownMenu
           placement="below"
           alignment="end"
-          items={rowMenu(session, {
-            pinned: session.pinnedAt !== undefined,
-            deleting,
-            onRename: () => {
-              setTitle(session.title ?? '');
-              setRenaming(true);
-            },
-            onInspect,
-            onDelete,
-            onPin,
-          })}
+          items={items()}
           renderTrigger={(trigger) => (
             <IconButton
               // Shown while the row is pointed at or has the keyboard (app.css).
               className="session-more"
               variant="ghost"
               size="sm"
-              label={`More for ${name}`}
+              label={moreName}
               icon={<Icon icon={MoreHoriz} />}
               {...trigger}
             />
           )}
         />
       </div>
+      {menu}
     </li>
   );
 });

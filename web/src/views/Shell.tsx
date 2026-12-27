@@ -1,5 +1,5 @@
 import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell';
-import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
+import { DropdownMenu, DropdownMenuItem, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { type UsePopoverReturn, usePopover } from '@astryxdesign/core/Popover';
@@ -16,6 +16,7 @@ import {
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { desktopBridge } from '../desktop';
 import { type AvatarMark, accountFor, type Client, GEAR_LABEL, type GEAR_MENU, gearHolds, gearItems } from '../foot';
 import {
   Activity,
@@ -38,6 +39,7 @@ import { modeLabel, renameBlurCancels } from '../sessions';
 import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
 import { onEscape, RisingBanner, saveAndClose, usePending } from './page';
+import { useRowMenu } from './RowMenu';
 import { type RenameKeeper, useKeptRename } from './renames';
 import { rowMenu } from './Sessions';
 
@@ -314,22 +316,64 @@ function RecentRow({
         }}
       />
     );
-  const saved = item.updated !== undefined;
   return (
-    <SideNavItem
-      label={item.title}
-      aria-label={item.mode && rowName(item, item.mode)}
-      icon={<span className="shell-recent-dot" data-mode={item.mode} aria-hidden="true" />}
-      href={routePath({ page: 'conversation', id: item.id })}
-      isSelected={item.id === currentId}
-      onClick={onPick}
-      className="shell-recent-title"
-      data-recent={item.id}
-      endContent={item.activity && <ActivityMark activity={item.activity} />}
-      actions={
-        menu && saved ? <RecentRowMenu item={item} menu={menu} onRename={() => openRename(item.title)} /> : undefined
-      }
+    <RecentRowItem
+      item={item}
+      isOpen={item.id === currentId}
+      // Nothing can be done to a conversation until it is saved.
+      menu={item.updated === undefined ? undefined : menu}
+      onRename={() => openRename(item.title)}
+      onPick={onPick}
     />
+  );
+}
+
+/**
+ * A Recent row as it stands when it is not being renamed. A right-click anywhere on it opens its ⋯ menu, so the row is
+ * wrapped in an element that hears it and has no box of its own (app.css): Astryx's row takes handlers for its link
+ * alone.
+ */
+function RecentRowItem({
+  item,
+  isOpen,
+  menu,
+  onRename,
+  onPick,
+}: {
+  item: RecentItem;
+  isOpen: boolean;
+  menu?: RecentMenu;
+  onRename: () => void;
+  onPick?: () => void;
+}): ReactNode {
+  const items = (of: RecentMenu) =>
+    rowMenu(item, {
+      pinned: item.pinned === true,
+      deleting: of.deleting,
+      onRename,
+      onInspect: of.preview,
+      onDelete: of.remove,
+      onPin: (c, pinned) => of.pin(c.id, pinned),
+      desktop: desktopBridge(),
+    });
+  const moreName = `More for ${item.title}`;
+  const rightClick = useRowMenu(moreName, () => (menu ? items(menu) : []));
+  return (
+    <div className="shell-recent-row" {...(menu ? rightClick.row : {})}>
+      <SideNavItem
+        label={item.title}
+        aria-label={item.mode && rowName(item, item.mode)}
+        icon={<span className="shell-recent-dot" data-mode={item.mode} aria-hidden="true" />}
+        href={routePath({ page: 'conversation', id: item.id })}
+        isSelected={isOpen}
+        onClick={onPick}
+        className="shell-recent-title"
+        data-recent={item.id}
+        endContent={item.activity && <ActivityMark activity={item.activity} />}
+        actions={menu && <RecentRowMenu label={moreName} items={items(menu)} />}
+      />
+      {menu && rightClick.menu}
+    </div>
   );
 }
 
@@ -356,33 +400,18 @@ function ActivityMark({ activity }: { activity: ChatActivity }): ReactNode {
  * A Recent row's ⋯: a quiet icon button, shown while the row is pointed at or has the keyboard (app.css), opening the
  * row menu the Conversations page has.
  */
-function RecentRowMenu({
-  item,
-  menu,
-  onRename,
-}: {
-  item: RecentItem;
-  menu: RecentMenu;
-  onRename: () => void;
-}): ReactNode {
+function RecentRowMenu({ label, items }: { label: string; items: DropdownMenuOption[] }): ReactNode {
   return (
     <DropdownMenu
       placement="below"
       alignment="end"
-      items={rowMenu(item, {
-        pinned: item.pinned === true,
-        deleting: menu.deleting,
-        onRename,
-        onInspect: menu.preview,
-        onDelete: menu.remove,
-        onPin: (c, pinned) => menu.pin(c.id, pinned),
-      })}
+      items={items}
       renderTrigger={(trigger) => (
         <IconButton
           className="shell-recent-more"
           variant="ghost"
           size="sm"
-          label={`More for ${item.title}`}
+          label={label}
           icon={<Icon icon={MoreHoriz} />}
           {...trigger}
         />

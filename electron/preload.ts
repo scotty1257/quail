@@ -35,6 +35,7 @@ const bridge: DesktopBridge = {
   opened: (folder) => ipcRenderer.send(IPC.opened, folder),
   state: (s) => ipcRenderer.send(IPC.state, s),
   reveal: (path) => ipcRenderer.send(IPC.reveal, path),
+  openConversation: (sessionId) => ipcRenderer.send(IPC.openConversation, sessionId),
   openSettingsFile: () => ipcRenderer.send(IPC.openSettingsFile),
   engineInfo: () => ipcRenderer.invoke(IPC.engineInfo) as ReturnType<DesktopBridge['engineInfo']>,
   readDocument: (path) => ipcRenderer.invoke(IPC.readDocument, path) as Promise<DocumentRead>,

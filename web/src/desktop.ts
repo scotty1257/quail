@@ -117,6 +117,8 @@ export interface DesktopBridge {
   state(s: WindowState): void;
   /** Reveal in Finder (Show in Folder elsewhere). */
   reveal(path: string): void;
+  /** Opens a conversation in a new window, though another window shows it. */
+  openConversation(sessionId: string): void;
   /** Opens config.toml in a text editor. */
   openSettingsFile(): void;
   /** The app's version, config.toml's path, the engine's recent output, and why it stopped, if it did. */

@@ -67,6 +67,7 @@ import {
   windowShowing,
 } from './attention';
 import { readClipboardImages, ScreenCapture } from './capture';
+import { type ContextDeed, contextMenuTemplate } from './contextmenu';
 import { asSaveRequest, DocumentGrants, documentPagePath, isMarkdownFile } from './documents';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { glassPanel, loadGlass } from './glass';
@@ -542,6 +543,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   // a mockup's script can't reach a STUN or TURN server to carry data out. Nothing in the app uses WebRTC.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   guardNavigation(contents);
+  offerContextMenu(contents);
   ignoreHeldAllow(contents);
   if (route.page === 'document') showsDocument(win, route.path);
   win.once('ready-to-show', () => win.show());
@@ -707,6 +709,43 @@ function openOutside(url: string): void {
   if (linkAction(url) === 'external') void shell.openExternal(url);
 }
 
+/** Opens the menu for a right-click in a window (electron/contextmenu.ts), at the pointer; none when it has no items. */
+function offerContextMenu(contents: WebContents): void {
+  contents.on('context-menu', async (_event, params) => {
+    // Only text being typed has a Paste to know about.
+    const held = params.isEditable ? await clipboardTypes() : [];
+    const template = contextMenuTemplate(params, {
+      platform: process.platform,
+      clipboard: held,
+      act: (deed) => {
+        // The menu stays up when the window under it closes.
+        if (!contents.isDestroyed()) runContextDeed(contents, deed);
+      },
+    });
+    const win = contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents);
+    if (win && template.length > 0) Menu.buildFromTemplate(template).popup({ window: win });
+  });
+}
+
+/** The types of data on the clipboard, none of it read; nothing when it can't be asked. */
+async function clipboardTypes(): Promise<string[]> {
+  try {
+    return (await clipboard.read()).flatMap((item) => item.types);
+  } catch {
+    return [];
+  }
+}
+
+/** Carries out a right-click menu's item, for those that are no role of Electron's. */
+function runContextDeed(contents: WebContents, deed: ContextDeed): void {
+  if (deed.kind === 'replace') contents.replaceMisspelling(deed.word);
+  else if (deed.kind === 'learn') contents.session.addWordToSpellCheckerDictionary(deed.word);
+  else if (deed.kind === 'lookUp') contents.showDefinitionForSelection();
+  else if (deed.kind === 'openLink') openOutside(deed.url);
+  else if (deed.kind === 'copyLink') void clipboard.writeText(deed.url);
+  else contents.copyImageAt(deed.x, deed.y);
+}
+
 function scheduleSaveWindows(): void {
   if (quitting) return;
   clearTimeout(saveTimer);
@@ -750,6 +789,10 @@ function listenToPages(): void {
   });
   listen(IPC.reveal, (_event, path) => {
     if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(path);
+  });
+  listen(IPC.openConversation, (_event, id) => {
+    const path = typeof id === 'string' ? conversationPath(id) : undefined;
+    if (path) createWindow(path);
   });
   listen(IPC.openSettingsFile, () => openSettingsFile());
   listen(IPC.documentEdited, (event, edited) => {

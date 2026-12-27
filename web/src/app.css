@@ -728,6 +728,19 @@ textarea[dir="ltr"] {
   background-color: var(--quail-mode, transparent);
 }
 
+/* What hears a right-click anywhere on a Recent row; the row's own element inside it is laid out as if it weren't there. */
+.shell-recent-row {
+  display: contents;
+}
+
+/* Where a row's menu hangs from when a right-click opened it: the place in the window that was clicked. */
+.row-menu-point {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
 /*
  * A row's ⋯ (the Conversations page's row menu) shows only while the row is pointed at or has the keyboard, or while its
  * menu is open, as a row's ⋯ does on that page; a touch screen has no hover to find it with, so there it always shows.

@@ -8,6 +8,7 @@ import { type Mode, shownMode } from './pickers';
  * group; the open conversation before its first save has none. `pinned` puts it under Pinned, before the days. `mode`
  * colours its dot, and is left out for a mode the page does not know. `activity` marks one the engine is working in,
  * or that waits for its owner. `waiting` is how many messages wait in it unsent, for the question before a delete.
+ * `cwd` is a saved conversation's folder, which the app's row menu reveals.
  */
 export interface RecentItem {
   id: string;
@@ -17,6 +18,7 @@ export interface RecentItem {
   mode?: Mode;
   activity?: ChatActivity;
   waiting?: number;
+  cwd?: string;
 }
 
 /** Recent's rows with the mark each has now; one at rest has none. */
@@ -29,7 +31,7 @@ export function withActivity(items: RecentItem[], activities: Activities): Recen
 
 /** A saved conversation as sessions.list sends it, as much of it as Recent needs. */
 export type SavedConversation = Pick<SessionRow, 'id' | 'title' | 'updated' | 'pinnedAt' | 'waiting'> &
-  Partial<Pick<SessionRow, 'mode'>>;
+  Partial<Pick<SessionRow, 'mode' | 'cwd'>>;
 
 /** The open conversation, as much of its live state as Recent needs; its title and mode are absent until it reports. */
 interface OpenConversation {
@@ -88,6 +90,7 @@ export function recentItems(saved: SavedConversation[], current?: OpenConversati
     ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
     ...modeOf(current?.id === s.id ? (current.mode ?? s.mode) : s.mode),
     ...waitingOf(current?.id === s.id ? (current.waiting ?? s.waiting) : s.waiting),
+    ...(s.cwd ? { cwd: s.cwd } : {}),
   }));
   const open = current?.gone ? undefined : current;
   const pinned = rows.filter((r) => r.pinned);

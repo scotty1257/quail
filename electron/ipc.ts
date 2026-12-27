@@ -12,6 +12,7 @@ export const IPC = {
   opened: 'quail:opened',
   state: 'quail:state',
   reveal: 'quail:reveal',
+  openConversation: 'quail:open-conversation',
   openSettingsFile: 'quail:open-settings-file',
   engineInfo: 'quail:engine-info',
   command: 'quail:command',
