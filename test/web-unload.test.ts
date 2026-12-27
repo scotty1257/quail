@@ -16,6 +16,8 @@ const local = (id: string, detail?: string) => ({
 /** The model list with Ornith loaded, and as it is after the unload. */
 const LOADED = [local(QWEN), local('local/Gemma-4-26B-Q4_K_M'), local(ORNITH, 'loaded · vision')];
 const FREED = [local(QWEN), local('local/Gemma-4-26B-Q4_K_M'), local(ORNITH, 'vision')];
+/** With two loaded, as a server quail started for a provider and its own can each have one. */
+const TWO_LOADED = [local(QWEN), local('local/Gemma-4-26B-Q4_K_M', 'loaded'), local(ORNITH, 'loaded · vision')];
 
 /**
  * `start({ inApp, current, session })` opens a model list, as home has it or a conversation's. `asked` is each request
@@ -74,6 +76,7 @@ const HELPERS = `
   document.documentElement.setAttribute('data-astryx-theme', 'neutral');
   const LOADED = ${JSON.stringify(LOADED)};
   const FREED = ${JSON.stringify(FREED)};
+  const TWO_LOADED = ${JSON.stringify(TWO_LOADED)};
   const menu = () => document.querySelector('.model-picker');
   const box = () => menu().querySelector('input');
   const nameOf = (el) => el.getAttribute('aria-label') ?? el.textContent;
@@ -109,7 +112,7 @@ const HELPERS = `
 `;
 
 const page = (
-  o: { inApp?: boolean; current?: string; session?: boolean },
+  o: { inApp?: boolean; current?: string; session?: boolean; areTwoLoaded?: boolean },
   script: string,
   size?: { width: number; height: number },
   // biome-ignore lint/suspicious/noExplicitAny: a page script returns any JSON value, as in test/terminal-harness.ts
@@ -121,7 +124,7 @@ const page = (
     size,
     focused: true,
     script: `${HELPERS}
-      const p = await T.start({ ...${JSON.stringify({ inApp: true, current: QWEN, ...o })}, models: LOADED });
+      const p = await T.start({ ...${JSON.stringify({ inApp: true, current: QWEN, ...o })}, models: ${o.areTwoLoaded ? 'TWO_LOADED' : 'LOADED'} });
       ${script}`,
   });
 
@@ -237,6 +240,50 @@ describe.runIf(process.platform === 'darwin')('Unload in the model list', () => 
     expect(got.line).toBe(`/model ${ORNITH}`);
   }, 60_000);
 
+  it('is one button for all of them when more than one is loaded, and says so', async () => {
+    const got = await page(
+      { areTwoLoaded: true },
+      `
+      const out = {};
+      const names = () => unloads().map((b) => [b.innerText, nameOf(b)]);
+      out.before = [names(), !!unloads()[0].closest('li')];
+      await press('ArrowDown');
+      out.hint = spoken();
+      out.reached = [await press('ArrowRight'), focused(), highlighted()];
+      out.down = [await press('ArrowDown'), focused(), highlighted()];
+      // A filter that hides one of the two, or both, does not change what an unload frees.
+      await type('gemma');
+      out.filtered = [rows(), names()];
+      await type('qwen3');
+      out.hidden = [rows(), names()];
+      await click(unloads()[0]);
+      out.asked = p.asked.slice(1).map((a) => [a.method, a.params]);
+      out.running = [names(), unloads()[0].getAttribute('aria-disabled')];
+      await p.asked[1].ok({ note: 'Gemma 4 26B and Ornith 1.5 35B-A3B are unloaded. Your next message loads the model it needs.' });
+      out.after = [unloads().length, focused(), said()];
+      await p.asked[2].ok({ models: LOADED, defaults: {} });
+      await type('');
+      out.one = names();
+      return { ...out, picked: p.picked };
+    `,
+    );
+    expect(got.before).toEqual([[['Unload all', 'Unload all']], false]);
+    expect(got.hint).toMatch(/\(loaded\) is highlighted\. Right Arrow goes to Unload all\.$/);
+    expect(got.reached).toEqual([true, 'Unload all', 'Gemma 4 26B']);
+    expect(got.down).toEqual([true, 'filter', 'Ornith 1.5 35B-A3B']);
+    expect(got.filtered).toEqual([['Gemma 4 26B Loaded'], [['Unload all', 'Unload all']]]);
+    expect(got.hidden).toEqual([['Qwen 3 8B In use'], [['Unload all', 'Unload all']]]);
+    expect(got.asked).toEqual([['models.unload', {}]]);
+    expect(got.running).toEqual([[['Unloading…', 'Unloading…']], 'true']);
+    expect(got.after).toEqual([
+      0,
+      'filter',
+      'Gemma 4 26B and Ornith 1.5 35B-A3B are unloaded. Your next message loads the model it needs.',
+    ]);
+    expect(got.one).toEqual([['Unload', 'Unload: Ornith 1.5 35B-A3B']]);
+    expect(got.picked).toEqual([]);
+  }, 60_000);
+
   it('is not offered in a browser', async () => {
     const got = await page(
       { inApp: false, current: ORNITH },
@@ -270,5 +317,19 @@ describe.runIf(process.platform === 'darwin')('Unload in the model list', () => 
     );
     expect(got.still).toEqual([true, got.oneLine]);
     expect(got.running).toEqual([true, got.oneLine]);
+  }, 60_000);
+
+  it('fits a window 375 pixels wide as one button for all, too', async () => {
+    const got = await page(
+      { areTwoLoaded: true },
+      `
+      const at = unloads()[0].getBoundingClientRect();
+      const filters = menu().querySelector('.model-filters');
+      return { isInside: at.left >= 0 && at.right <= innerWidth, height: at.height, spills: filters.scrollWidth > filters.clientWidth };
+    `,
+      { width: 375, height: 700 },
+    );
+    expect([got.isInside, got.spills]).toEqual([true, false]);
+    expect(got.height).toBeLessThan(40); // one line of words
   }, 60_000);
 });

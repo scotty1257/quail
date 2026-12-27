@@ -9736,6 +9736,11 @@ button.row-title:disabled {
   flex: none;
 }
 
+/* Unload all is no filter, so it stands apart from them, at the end of their row. */
+.model-filters > .model-unload {
+  margin-inline-start: auto;
+}
+
 /* The whole id and the facts under a row's name wrap rather than cut, as the id is what tells two quantisations of
    a model apart, and its end is where they differ. */
 .model-row-id {

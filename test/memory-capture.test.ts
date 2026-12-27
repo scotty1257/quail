@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { held } from './fake-ollama';
 import { typedMessage } from './helpers';
 
 const client = vi.hoisted(() => ({
@@ -20,6 +21,7 @@ const capture = await import('../src/memory/capture');
 const { exitSteps } = await import('../src/interaction/lifecycle');
 const { localProvider } = await import('../src/llm/providers');
 const unloading = await import('../src/models/unloading');
+const { recentEpisodes } = await import('../src/memory/episodes');
 
 type Capture = 'auto' | 'ask' | 'off';
 const config = (mode: Capture = 'auto', embed = '') => {
@@ -239,6 +241,77 @@ describe('scheduleCapture once the owner unloaded the model', () => {
     capture.scheduleCapture(c, chat('hosted-reads', 'I live in Leeds.'), saved);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(saved).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a conversation deleted by another quail, as `quail sessions rm` in a terminal is', () => {
+  const saved = (id: string, ...more: string[]) => {
+    const s = chat(id, 'I live in Leeds.', ...more);
+    store.saveSession({ id, mode: 'chat', model: 'm', cwd: s.cwd, title: 'T' }, s.messages);
+    return s;
+  };
+
+  it('is not read by the capture that waits', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Lives in Leeds.'] });
+    const [gone, kept] = [saved('deleted-waiting'), saved('kept-waiting')];
+    for (const s of [gone, kept]) capture.scheduleCapture(config(), s, vi.fn());
+    store.deleteSessions([gone.id]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(askedToExtract()).toBe(1);
+    expect(journal.activeRecords().map((r) => r.sessionId)).toEqual([kept.id]);
+    expect(capture.captureScheduled(gone.id)).toBe(false);
+  });
+
+  it('is forgotten while the owner has the model unloaded', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-capture-')));
+    unloading.beginUnload()(true);
+    const s = saved('deleted-unloaded');
+    capture.scheduleCapture(config(), s, vi.fn());
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(capture.captureScheduled(s.id)).toBe(true);
+    store.deleteSessions([s.id]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(capture.captureScheduled(s.id)).toBe(false);
+    unloading.noteLoadedAgain();
+    await capture.flushAllCaptures();
+    expect(client.complete).not.toHaveBeenCalled();
+  });
+
+  it('gets no summary when it is deleted while that is written', async () => {
+    const s = saved('deleted-summing', 'It is raining.', 'What is a wren?');
+    const summary = JSON.stringify({ title: 'Leeds', summary: 'About Leeds.', topics: ['leeds'] });
+    client.complete.mockImplementation(async (_host: string, req: { messages: Message[] }) => {
+      if (!/Summarise this conversation/.test(String(req.messages[0].content))) return '{"facts":[]}';
+      store.deleteSessions([s.id]);
+      return summary;
+    });
+    capture.scheduleCapture(config(), s, vi.fn());
+    await capture.flushAllCaptures();
+    expect(client.complete).toHaveBeenCalledTimes(2);
+    expect(recentEpisodes(5)).toEqual([]);
+  });
+
+  it('leaves nothing behind when it is deleted while the model reads it', async () => {
+    vi.useFakeTimers();
+    const s = saved('deleted-reading');
+    const { until, release } = held();
+    client.complete.mockImplementation(async () => {
+      await until;
+      return JSON.stringify({ facts: ['Lives in Leeds.'] });
+    });
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config(), s, onSaved);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(client.complete).toHaveBeenCalledOnce();
+    store.deleteSessions([s.id]);
+    release();
+    await capture.flushAllCaptures();
+    expect(client.complete).toHaveBeenCalledOnce();
+    expect(journal.activeRecords()).toEqual([]);
+    expect(journal.capturedUpto(s.id)).toBe(0);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });
 

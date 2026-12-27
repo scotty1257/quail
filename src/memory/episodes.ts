@@ -37,6 +37,8 @@ interface EpisodeSource {
   messages: readonly Message[];
   /** The session's model now (SessionJob.inUse). */
   model?: string;
+  /** Whether the owner deleted the conversation since (CaptureSource). */
+  isDeleted?(): boolean;
 }
 
 /**
@@ -56,7 +58,8 @@ const userTurns = (messages: readonly Message[]) =>
 
 /**
  * Summarise a conversation with the fast model and store it as the session's episode. Undefined (and nothing stored)
- * for a session under three user turns, a reply that isn't an episode, or a summary that looks like it holds a secret.
+ * for a session under three user turns, a reply that isn't an episode, a summary that looks like it holds a secret, or
+ * a conversation that was deleted while the model wrote.
  */
 export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Episode | undefined> {
   if (userTurns(s.messages) < MIN_USER_TURNS) return;
@@ -91,7 +94,7 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
   }
   const parsed = parseEpisode(raw);
   if (!parsed) return;
-  if (looksSecret(`${parsed.title}\n${parsed.summary}`)) return;
+  if (looksSecret(`${parsed.title}\n${parsed.summary}`) || s.isDeleted?.()) return;
   const episode: Episode = {
     sessionId: s.id,
     mode: s.mode,

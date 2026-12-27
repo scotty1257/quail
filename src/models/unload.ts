@@ -7,7 +7,7 @@ import { isLocalHost } from '../util/http';
 import { nameFromId } from '../util/modelname';
 import { nameInOneLine } from '../util/text';
 import { modelsHeldElsewhere, type UseNow, usedElsewhere, usesNow } from './inuse';
-import { askToUnload, inMemory, llamaHealth, managedLocal, readModelList } from './llamastart';
+import { askToUnload, inMemory, isWorking, llamaHealth, managedLocal, readModelList } from './llamastart';
 import { endStartedServers, runningStartedServers, startableProvider } from './providerstart';
 import { beginUnload, unloadUnderWay } from './unloading';
 
@@ -27,12 +27,22 @@ export interface UnloadOptions {
   /** How long a model or a server gets to go. Shorter than an unload may hold up requests (unloading.ts). */
   goneMs?: number;
   pollMs?: number;
+  /** How long the router gets to say whether a model works on something. */
+  slotsMs?: number;
+  /** Called once it is known that something is loaded, before the wait for it to go. */
+  onBegin?: () => void;
 }
 
-/** What one part of an unload did. `left` and `failed` are sentences for the owner. */
+/** What one part of an unload did. `failed` is sentences for the owner. */
 interface Freed {
   models?: string[];
   servers?: string[];
+  failed: string[];
+}
+
+/** What a server has in memory that an unload frees, and sentences on what it leaves there and what went wrong. */
+interface InMemory {
+  models: string[];
   left?: string[];
   failed?: string[];
 }
@@ -47,16 +57,28 @@ export async function unloadModels(config: Config, o: UnloadOptions = {}): Promi
   const end = beginUnload();
   let isFreed = false;
   try {
-    const why = whyInUse(config); // only now: see unloading.ts
+    // What is looked at here is what is stopped below, also when these settings no longer start it.
+    const running = runningStartedServers();
+    const why = whyInUse(config, running); // only now: see unloading.ts
     if (why) throw new ModelInUse(why);
-    const parts = await Promise.all([freeRouter(config, o), stopServers(o), freeOllama(config, o)]);
-    const [models, servers, left, failed] = (['models', 'servers', 'left', 'failed'] as const).map((key) =>
-      parts.flatMap((part) => part[key] ?? []),
-    );
+    const port = managedLocal(config, 'local/x')?.port;
+    const [router, ollama] = await Promise.all([inRouter(port), inOllama(config)]);
+    if (router.models.length + running.length + ollama.models.length) o.onBegin?.();
+    const busy = await workingInRouter(router.models, port, o);
+    if (busy) throw new ModelInUse(`Something is using ${named(busy)}. Unload it when that is done.`);
+
+    const parts = await Promise.all([
+      freeRouter(router.models, port, o),
+      stopServers(running, o),
+      freeOllama(config, ollama.models, o),
+    ]);
+    const models = parts.flatMap((part) => part.models ?? []);
+    const servers = parts.flatMap((part) => part.servers ?? []);
+    const failed = [...(router.failed ?? []), ...parts.flatMap((part) => part.failed)];
     isFreed = models.length + servers.length > 0;
     if (failed.length && !isFreed) throw new Error(failed.join(' '));
-    const own = await leftAlone(config, servers, o.model);
-    return [whatWasFreed(config, models, servers, left.length + own.length > 0), ...failed, ...left, ...own].join(' ');
+    const left = [...(router.left ?? []), ...(ollama.left ?? []), ...(await leftAlone(config, servers, o.model))];
+    return [whatWasFreed(config, models, servers, left.length > 0), ...failed, ...left].join(' ');
   } finally {
     end(isFreed);
   }
@@ -73,25 +95,28 @@ const inShort = (name: string): string => {
   return line.length > NAME_MAX ? `${line.slice(0, NAME_MAX - 1)}…` : line;
 };
 
-/** Why the model can't be unloaded now, naming what uses it, or undefined when nothing does. */
-function whyInUse(config: Config): string | undefined {
-  const here = usesNow().find((use) => isFreedByUnload(config, use.model));
+/** Why the model can't be unloaded now, naming what uses it, or undefined when no quail does. */
+function whyInUse(config: Config, running: string[]): string | undefined {
+  const isFreed = (model: string) => running.includes(model.split('/')[0]) || isFreedByUnload(config, model);
+  const here = usesNow().find((use) => isFreed(use.model));
   if (here) return usedHere(here);
-  const held = modelsHeldElsewhere().find(({ model, used }) => used !== 'lately' && isFreedByUnload(config, model));
+  const held = modelsHeldElsewhere().find(({ model, used }) => used !== 'lately' && isFreed(model));
   return held && `${usedElsewhere({ ...held, model: named(held.model) })}. Unload it when that is done.`;
 }
 
 function usedHere({ model, by }: UseNow): string {
   const name = named(model);
   if (by === 'load') return `${name} is still loading. Unload it once it has loaded.`;
-  if (by === 'request')
-    return `A background job, such as a title or a memory, is using ${name}. Try again in a moment.`;
+  if (by === 'request') return `A background job, such as saving a memory, is using ${name}. Try again in a moment.`;
   const { title } = by.conversation;
   const who = title ? `“${inShort(title)}”` : 'A conversation';
   return `${who} is using ${name}. Unload it when that is done, or stop it first.`;
 }
 
-/** Whether an unload takes `model` out of memory: one on the owner's own server, or on another computer, stays. */
+/**
+ * Whether an unload takes `model` out of memory, going by the settings: one on the owner's own server, or on another
+ * computer, stays.
+ */
 const isFreedByUnload = (config: Config, model: string): boolean =>
   !!managedLocal(config, model) || !!startable(config, model) || (ollamaLoads(model) && isLocalHost(config.host));
 
@@ -104,27 +129,43 @@ function startable(config: Config, model: string) {
   }
 }
 
-async function freeRouter(config: Config, o: UnloadOptions): Promise<Freed> {
-  const port = managedLocal(config, 'local/x')?.port;
-  if (port === undefined) return {};
+/** What quail's router on `port` has in memory, whoever had it load that. */
+async function inRouter(port: number | undefined): Promise<InMemory> {
+  if (port === undefined) return { models: [] };
   const list = await readModelList(port);
   if (!list) {
-    if ((await llamaHealth(port)) === 'down') return {};
-    return { failed: [`llama-server on port ${port} didn't say what it has loaded. Try again in a moment.`] };
+    if ((await llamaHealth(port)) === 'down') return { models: [] };
+    return {
+      models: [],
+      failed: [`llama-server on port ${port} didn't say what it has loaded. Try again in a moment.`],
+    };
   }
   if ('single' in list)
-    return { left: [`The llama-server on port ${port} was started with one model, so it is left alone.`] };
-  const asked = inMemory(list.router).map((m) => m.id);
-  await Promise.all(asked.map((id) => askToUnload(port, id)));
-  const { gone, failed } = await whenGone(asked, () => inRouter(port), o);
-  return { models: gone.map((id) => `local/${id}`), failed };
+    return {
+      models: [],
+      left: [`The llama-server on port ${port} was started with one model, so it is left alone.`],
+    };
+  return { models: inMemory(list.router).map((m) => m.id) };
 }
 
-/** What the router on `port` has in memory: nothing when it is gone, undefined when it doesn't say. */
-async function inRouter(port: number): Promise<string[] | undefined> {
-  const list = await readModelList(port);
-  if (list && 'router' in list) return inMemory(list.router).map((m) => m.id);
-  return (await llamaHealth(port)) === 'down' ? [] : undefined;
+/**
+ * The model of the router's that works on something, when one does. No quail uses it by now, but a program that quail
+ * knows nothing of may be answering on it: the owner can run the router themself, and others can ask quail's.
+ */
+async function workingInRouter(models: string[], port = 0, { slotsMs }: UnloadOptions): Promise<string | undefined> {
+  const working = await Promise.all(models.map((id) => isWorking(port, id, slotsMs)));
+  return models.find((_, i) => working[i]);
+}
+
+async function freeRouter(asked: string[], port = 0, o: UnloadOptions): Promise<Freed> {
+  await Promise.all(asked.map((id) => askToUnload(port, id)));
+  // Nothing is there once the router is gone. One that doesn't say may have it still.
+  const there = async () => {
+    const { models, failed } = await inRouter(port);
+    return failed ? undefined : models;
+  };
+  const { gone, failed } = await whenGone(asked, there, o);
+  return { models: gone.map((id) => `local/${id}`), failed };
 }
 
 /**
@@ -150,30 +191,44 @@ async function whenGone(
   };
 }
 
-async function stopServers({ goneMs, pollMs }: UnloadOptions): Promise<Freed> {
-  const { ended, left } = await endStartedServers({ timeoutMs: goneMs, pollMs });
-  return { servers: ended, failed: left.map((name) => `The server for ${name} was told to stop, and still runs.`) };
+async function stopServers(running: string[], { goneMs, pollMs }: UnloadOptions): Promise<Freed> {
+  const { ended, left } = await endStartedServers(running, { timeoutMs: goneMs, pollMs });
+  const failed = left.map((name) => `The server for ${name} was told to stop, and still runs. Try again in a moment.`);
+  return { servers: ended, failed };
 }
 
 /** Ollama lists an untagged model under ":latest". */
 const tagged = (model: string) => (model.includes(':') ? model : `${model}:latest`);
 
-/** Has the Ollama on this Mac unload the models quail uses, as it does before it loads a big one (makeRoomFor). */
-async function freeOllama(config: Config, o: UnloadOptions): Promise<Freed> {
-  if (!isLocalHost(config.host)) return {};
-  const loaded = () => loadedModelsWithin(config.host, 2000);
-  const there = (await loaded()) ?? []; // none when it isn't running
-  const used = new Set(quailsModels(config).filter(ollamaLoads).map(tagged));
-  const own = there.filter((model) => used.has(tagged(model)));
-  const others = there.filter((model) => !own.includes(model));
-  await Promise.all(own.map((model) => unload(config.host, model)));
-  const { gone, failed } = await whenGone(own, loaded, o);
-  const names = others.map(named).join(', ');
+/** The models of the Ollama on this Mac that quail uses. The others may be another program's. */
+async function inOllama(config: Config): Promise<InMemory> {
+  if (!isLocalHost(config.host)) return { models: [] };
+  const there = (await loadedInOllama(config)) ?? []; // none when it isn't running
+  const quails = [...quailsModels(config), ...modelsHeldElsewhere().map(({ model }) => model)];
+  const used = new Set(quails.filter(ollamaLoads).map(tagged));
+  const models = there.filter((model) => used.has(tagged(model)));
+  const others = there.filter((model) => !models.includes(model)).map(named);
+  if (!others.length) return { models };
+  const stay = others.length === 1 ? 'it is' : 'they are';
   return {
-    models: gone,
-    failed,
-    left: names ? [`Ollama also has ${names}, which quail hasn't used, so it is left there.`] : [],
+    models,
+    left: [`Ollama also has ${listed(others)}, which quail isn't set to use, so ${stay} left there.`],
   };
+}
+
+const loadedInOllama = (config: Config) => loadedModelsWithin(config.host, 2000);
+
+/** How long Ollama gets to unload a model, as when a turn makes room (makeRoomFor): it may never answer. */
+const OLLAMA_LIMIT_MS = 10_000;
+
+/** Has Ollama unload the models `asked`, as it does before it loads a big one (makeRoomFor). */
+async function freeOllama(config: Config, asked: string[], o: UnloadOptions): Promise<Freed> {
+  const goneMs = o.goneMs ?? OLLAMA_LIMIT_MS;
+  const answered = Promise.all(asked.map((model) => unload(config.host, model, goneMs)));
+  const { gone, failed } = await whenGone(asked, () => loadedInOllama(config), { ...o, goneMs });
+  // A request that is still out could unload the model that the next message loads.
+  await answered;
+  return { models: gone, failed };
 }
 
 /** The models quail is set to use, and those it has used since it started. */
@@ -184,11 +239,12 @@ const quailsModels = (config: Config): string[] => [
 
 /** That the conversation's model stays, when it is on a server quail didn't start. */
 async function leftAlone(config: Config, stopped: string[], model?: string): Promise<string[]> {
-  const provider = model !== undefined && !isHosted(model) && !managedLocal(config, model) && remoteModel(model);
-  if (!provider || stopped.includes(provider.provider)) return [];
+  if (model === undefined || isHosted(model) || managedLocal(config, model)) return [];
+  const provider = remoteModel(model)?.provider;
+  if (!provider || stopped.includes(provider) || runningStartedServers().includes(provider)) return [];
   const own = startable(config, model);
-  if (own && (runningStartedServers().includes(own.name) || (await llamaHealth(own.port)) === 'down')) return [];
-  return [`Quail didn't start the server for ${provider.provider}, so it is left alone.`];
+  if (own && (await llamaHealth(own.port)) === 'down') return [];
+  return [`Quail didn't start the server for ${provider}, so it is left alone.`];
 }
 
 /** What is out of memory now, and what the next message does about it. */

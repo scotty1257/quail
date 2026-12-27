@@ -141,6 +141,16 @@ export function withoutLoaded(list: ModelList): ModelList {
   return { ...list, models: list.models.map((m) => (isLoaded(m) ? unmarked(m) : m)) };
 }
 
+/**
+ * Where the button that unloads goes: on the row of the one model that is loaded, or in one place for all of them, since
+ * an unload frees them all. Whatever the filters hide counts too.
+ */
+export function unloadPlace({ models }: Pick<ModelList, 'models'>): 'row' | 'all' | undefined {
+  const loaded = models.filter(isLoaded).length;
+  if (loaded === 0) return undefined;
+  return loaded === 1 ? 'row' : 'all';
+}
+
 /** Where a model sorts in the picker: the one in use, then a loaded one, then the rest. */
 const placeOf = (m: ModelChoice, current: string | undefined): number => (m.id === current ? 0 : isLoaded(m) ? 1 : 2);
 
@@ -430,8 +440,8 @@ export function spokenRow(row: PickerRow, shown: PickerRow[]): string {
 }
 
 /**
- * Whether Right Arrow in the filter box goes to the highlighted row's button: only from the end of the text, where the
- * caret has nowhere to go, and without a modifier, which selects or moves by a word.
+ * Whether Right Arrow in the filter box goes to the button that unloads: only from the end of the text, where the caret
+ * has nowhere to go, and without a modifier, which selects or moves by a word.
  */
 export function leavesText(
   key: { key: string; shiftKey?: boolean; altKey?: boolean; metaKey?: boolean; ctrlKey?: boolean },
@@ -443,12 +453,17 @@ export function leavesText(
 
 /**
  * What a screen reader hears as the list changes: how many models match, and the row the arrows are on. Every match
- * is in reach (the arrows and scrolling draw the rest), so the count is all of them. `canUnload` when that row has an
- * Unload button, which nothing else says how to reach from the filter box.
+ * is in reach (the arrows and scrolling draw the rest), so the count is all of them. `rightArrow` is the button that
+ * key goes to, where there is one: nothing else says how to reach it from the filter box.
  */
-export function liveLine(shown: number, hidden: number, highlighted: string | undefined, canUnload = false): string {
+export function liveLine(
+  shown: number,
+  hidden: number,
+  highlighted: string | undefined,
+  rightArrow?: string | false,
+): string {
   if (shown === 0 || !highlighted) return EMPTY_TEXT;
   const total = shown + hidden;
   const count = total === 1 ? '1 model matches' : `${total} models match`;
-  return `${count}. ${highlighted} is highlighted.${canUnload ? ' Right Arrow goes to its Unload button.' : ''}`;
+  return `${count}. ${highlighted} is highlighted.${rightArrow ? ` Right Arrow goes to ${rightArrow}.` : ''}`;
 }

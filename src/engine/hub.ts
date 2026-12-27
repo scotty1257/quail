@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Session } from '../agent/session';
 import type { Config } from '../config';
 import type { McpHost } from '../mcp/host';
-import { flushAllCaptures } from '../memory/capture';
+import { cancelCapture, flushAllCaptures } from '../memory/capture';
 import { realTarget } from '../pathutil';
 import type { Parts } from '../schedule/manage';
 import * as store from '../store/db';
@@ -559,7 +559,7 @@ export class SessionHub {
       isLive: (sessionId) => this.conversations.has(sessionId),
       renameLive: (sessionId, title) => this.conversations.get(sessionId)?.host.rename(sessionId, title) ?? false,
       working: () => this.hosts().some((host) => !host.idle()),
-      closeIdle: (sessionId) => this.closeIdle(sessionId, held),
+      closeIdle: (sessionId) => this.closeIdle(sessionId, held, { isDeleting: true }),
       closeIdleIn: (folder) => this.closeIdleIn(folder, held),
       liveCwds: () => this.live().map((c) => c.cwd),
       searching: () => {
@@ -960,7 +960,7 @@ export class SessionHub {
    * while the save is written (it would be refused as no open conversation), and `deleting` keeps an attach from
    * reopening it before the caller is done with it.
    */
-  private async closeIdle(sessionId: string, held: string[]): Promise<boolean> {
+  private async closeIdle(sessionId: string, held: string[], o: { isDeleting?: boolean } = {}): Promise<boolean> {
     // One the idle timer is already closing saves itself; wait, or its save would bring back a deleted row.
     await this.closing.get(sessionId);
     const conversation = this.conversations.get(sessionId);
@@ -970,6 +970,8 @@ export class SessionHub {
     held.push(sessionId);
     clearTimeout(conversation.idleTimer);
     this.unregister(sessionId, conversation);
+    // Closing reads what no capture has read yet (flushCapture), and the owner is throwing these words away.
+    if (o.isDeleting) cancelCapture(sessionId);
     const closed = conversation.host.closeIfIdle().then(() => undefined);
     this.closing.set(
       sessionId,

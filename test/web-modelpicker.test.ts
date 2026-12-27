@@ -464,8 +464,8 @@ describe("the picker's line for a screen reader", () => {
     expect(liveLine(0, 0, undefined)).toBe(EMPTY_TEXT);
   });
 
-  it('says how to reach the Unload button of the highlighted row', () => {
-    expect(liveLine(3, 0, 'local/a', true)).toBe(
+  it('says where Right Arrow goes from a loaded row', () => {
+    expect(liveLine(3, 0, 'local/a', 'its Unload button')).toBe(
       '3 models match. local/a is highlighted. Right Arrow goes to its Unload button.',
     );
   });

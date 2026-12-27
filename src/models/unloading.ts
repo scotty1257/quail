@@ -30,17 +30,9 @@ interface Note {
 
 const notePath = () => join(dataDir(), 'models-in-use', 'unload.json');
 
-function readText(): string | undefined {
-  try {
-    return readFileSync(notePath(), 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
 function readNote(): Note | undefined {
   try {
-    const note = JSON.parse(readText() ?? 'null') as Partial<Note> | null;
+    const note = JSON.parse(readFileSync(notePath(), 'utf8')) as Partial<Note> | null;
     const isNote = typeof note?.at === 'number' && Number.isInteger(note.pid) && typeof note.state === 'string';
     return isNote ? (note as Note) : undefined;
   } catch {
@@ -53,12 +45,17 @@ const write = (state: Note['state'], at: number) =>
 
 /** Says that this process begins to unload. Returns what ends that: whether it unloaded something. */
 export function beginUnload(): (unloaded: boolean) => void {
-  const before = readText();
-  write('going', Date.now());
+  const before = readNote();
+  const at = Date.now();
+  write('going', at);
   return (unloaded) => {
-    if (unloaded) write('out', Date.now());
-    else if (before === undefined) rmSync(notePath(), { force: true });
-    else writePrivateFile(notePath(), before);
+    if (unloaded) return write('out', Date.now());
+    const now = readNote();
+    // Another quail that began in the same instant has written since, and what it says of its own unload stands.
+    if (now && (now.state !== 'going' || now.pid !== process.pid || now.at !== at)) return;
+    // Its word that it began is not put back: when it is done already, nobody would take that away again.
+    if (before && before.state !== 'going') writePrivateFile(notePath(), JSON.stringify(before));
+    else rmSync(notePath(), { force: true });
   };
 }
 

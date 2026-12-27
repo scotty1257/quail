@@ -47,6 +47,7 @@ import {
   startCursor,
   switchLine,
   toggleLocation,
+  unloadPlace,
   withoutLoaded,
   writePickedModel,
 } from '../modelpicker';
@@ -135,9 +136,19 @@ function RowName({ row }: { row: PickerRow }): ReactNode {
   );
 }
 
+/** What an Unload button does, wherever it is. */
+interface UnloadProps {
+  isRunning: boolean;
+  onPress: () => void;
+  /** Any key that goes back to the filter box. */
+  onLeave: (e: KeyboardEvent) => void;
+  /** Takes the focus when the button goes, as the Loaded marks do. */
+  next: () => HTMLElement | null;
+}
+
 /**
- * Unload on a loaded model's row, a button of its own beside the one that picks the model. The filter box's Right Arrow
- * comes here; `onLeave` is any key that goes back. It leaves with the row's Loaded mark, and `next` takes the focus.
+ * Unload on the one loaded model's row (`name`), a button of its own beside the one that picks the model, or else
+ * Unload all, for every loaded model. The filter box's Right Arrow comes here.
  */
 function UnloadButton({
   name,
@@ -146,17 +157,11 @@ function UnloadButton({
   onFocus,
   onLeave,
   next,
-}: {
-  name: string;
-  isRunning: boolean;
-  onPress: () => void;
-  onFocus: () => void;
-  onLeave: (e: KeyboardEvent) => void;
-  next: () => HTMLElement | null;
-}): ReactNode {
+}: UnloadProps & { name?: string; onFocus?: () => void }): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
   useFocusAfter(button, next);
-  const label = isRunning ? 'Unloading…' : 'Unload';
+  const idle = name === undefined ? UNLOAD_ALL : 'Unload';
+  const label = isRunning ? 'Unloading…' : idle;
   return (
     <Button
       ref={button}
@@ -164,7 +169,7 @@ function UnloadButton({
       variant="secondary"
       size="sm"
       label={label}
-      aria-label={rowAction(label, name)}
+      aria-label={name === undefined ? label : rowAction(label, name)}
       isDisabled={isRunning}
       onClick={onPress}
       onFocus={onFocus}
@@ -172,6 +177,8 @@ function UnloadButton({
     />
   );
 }
+
+const UNLOAD_ALL = 'Unload all';
 
 const LOCATIONS: { value: ModelLocation; label: string }[] = [
   { value: 'local', label: 'Local' },
@@ -181,8 +188,9 @@ const LOCATIONS: { value: ModelLocation; label: string }[] = [
 /**
  * The picker's contents: the filter box, the chips (Local and Remote when the list has both, Lab and cost), then a
  * row per model: its readable name, with its whole id and its facts under it. Typing filters, the arrows move the
- * highlight, Enter picks it. In the app a loaded model's row has Unload, which Right Arrow reaches. While the list
- * loads it says so, and a list that could not be read offers a retry.
+ * highlight, Enter picks it. In the app a loaded model's row has Unload, or with more than one loaded there is one
+ * Unload all above the rows; Right Arrow reaches either. While the list loads it says so, and a list that could not be
+ * read offers a retry.
  */
 export function ModelPickerPanel({
   loaded,
@@ -222,6 +230,7 @@ function ModelRows({
   const [unloaded, setUnloaded] = useState<{ text: string; nth: number; list?: ModelList }>();
   // The list on screen is from before the unload until the next one is read.
   const list = useMemo(() => (unloaded?.list === read ? withoutLoaded(read) : read), [unloaded, read]);
+  const unloadsAt = onUnload && unloadPlace(list);
   const [filter, setFilter] = useState(EMPTY_FILTER);
   // Until a key or a filter moves it, the highlight is on the current model.
   const [moved, setMoved] = useState<number>();
@@ -295,7 +304,9 @@ function ModelRows({
       return;
     }
     if (e.key === 'ArrowRight' && leavesText(e, e.target as HTMLInputElement) && !isImeKeyEvent(e.nativeEvent)) {
-      const button = listRef.current?.querySelector<HTMLElement>('.model-cursor .model-unload');
+      const button = panelRef.current?.querySelector<HTMLElement>(
+        unloadsAt === 'all' ? '.model-unload' : '.model-cursor .model-unload',
+      );
       if (button) e.preventDefault();
       button?.focus();
       return;
@@ -314,6 +325,12 @@ function ModelRows({
     filterBox()?.focus();
     if (e.key === 'ArrowLeft') e.preventDefault();
     else onKeyDown(e);
+  };
+  const unloading: UnloadProps | undefined = onUnload && {
+    isRunning: isUnloading,
+    onPress: () => void unload(onUnload),
+    onLeave: leaveUnload,
+    next: filterBox,
   };
 
   return (
@@ -365,6 +382,7 @@ function ModelRows({
             options={COST_OPTIONS.map(({ value, label }) => ({ value, label }))}
           />
         </div>
+        {unloading && unloadsAt === 'all' && <UnloadButton {...unloading} />}
       </div>
       {list.incomplete && <Text type="supporting">{INCOMPLETE_TEXT}</Text>}
       {onUnload && <ResultLine text={unloaded?.text} nth={unloaded?.nth} />}
@@ -383,17 +401,9 @@ function ModelRows({
                 </Text>
               }
               endContent={
-                onUnload &&
-                row.loaded && (
-                  <UnloadButton
-                    name={row.name}
-                    isRunning={isUnloading}
-                    onPress={() => void unload(onUnload)}
-                    onFocus={() => setMoved(i)}
-                    onLeave={leaveUnload}
-                    next={filterBox}
-                  />
-                )
+                unloading &&
+                unloadsAt === 'row' &&
+                row.loaded && <UnloadButton {...unloading} name={row.name} onFocus={() => setMoved(i)} />
               }
               className={i === cursor ? 'model-cursor' : undefined}
               aria-current={i === cursor ? 'true' : undefined}
@@ -413,7 +423,7 @@ function ModelRows({
               rows.length,
               hidden,
               rows[cursor] && spokenRow(rows[cursor], rows),
-              onUnload && rows[cursor]?.loaded,
+              onUnload && rows[cursor]?.loaded && (unloadsAt === 'all' ? UNLOAD_ALL : 'its Unload button'),
             )}
       </p>
     </div>

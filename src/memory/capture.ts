@@ -3,6 +3,7 @@ import type { Config } from '../config';
 import { isHosted } from '../llm/providers';
 import { fastModel } from '../models/providerstart';
 import { isUnloaded } from '../models/unloading';
+import { hasSession } from '../store/db';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
 import { within } from '../util/within';
 import { summariseEpisode } from './episodes';
@@ -34,6 +35,8 @@ export interface CaptureSource {
   messages: readonly Message[];
   /** The session's model, which reads the conversation when the fast one would unload it (SessionJob.inUse). */
   model?: string;
+  /** Whether the owner deleted the conversation since: nothing more is read of it, or saved. */
+  isDeleted?(): boolean;
 }
 
 /**
@@ -103,7 +106,7 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<C
   } finally {
     // After the facts, for which alone there may be time when quail is stopping. Replaced as the conversation grows
     // (src/memory/episodes.ts); a failure costs only the episode.
-    await summariseEpisode(c, s).catch(() => undefined);
+    if (!s.isDeleted?.()) await summariseEpisode(c, s).catch(() => undefined);
   }
 }
 
@@ -123,7 +126,7 @@ async function readFresh(c: Config, s: CaptureSource, fresh: readonly Message[],
     // At once, not after the summary: a process that ends in between would leave the messages to be read again, and
     // a fact the owner forgets meanwhile would come back. A cut made meanwhile (trimCapture) lowered `upto`: what
     // comes after the cut is new and still to be read.
-    setCapturedUpto(reading.id, reading.upto);
+    if (!s.isDeleted?.()) setCapturedUpto(reading.id, reading.upto);
     return saved;
   } finally {
     inFlight.delete(reading.id);
@@ -144,6 +147,7 @@ async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message
   const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS, inUse: s.model });
   const saved: Captured[] = [];
   for (const fact of facts) {
+    if (s.isDeleted?.()) break;
     if (looksSecret(fact)) continue;
     const from = { source: 'auto', sessionId: s.id, inUse: s.model } as const;
     const { record, outcome, replaced } = await rememberFact(c, fact, from);
@@ -169,6 +173,7 @@ function pinned(s: CaptureSource): PinnedSource {
   const session = sessionOf(s);
   let cleared = false;
   let { id, messages } = s;
+  let wasSaved = false;
   const look = () => {
     if (!cleared && sessionOf(s) === session) ({ id, messages } = s);
   };
@@ -196,12 +201,25 @@ function pinned(s: CaptureSource): PinnedSource {
       cleared = true;
       if (id === session) id = to;
     },
+    // Looked up each time, as `quail sessions rm` in a terminal deletes it from another process. One that was never
+    // saved is not deleted. When it can't be looked up nothing is read: the cursor stays, so a later capture can.
+    isDeleted() {
+      look();
+      try {
+        const isSaved = hasSession(id);
+        wasSaved ||= isSaved;
+        return wasSaved && !isSaved;
+      } catch {
+        return true;
+      }
+    },
   };
 }
 
 /** A CaptureSource tied to the conversation it had (see pinned), which can be handed another id (reassignCapture). */
 interface PinnedSource extends CaptureSource {
   rekey(to: string): void;
+  isDeleted(): boolean;
 }
 
 interface Pending {
@@ -222,12 +240,14 @@ const running = new Set<Promise<void>>();
  *
  * After the owner unloaded the model it waits until something has loaded one again: they want the memory for something
  * else. When quail stops before that, the messages are read when their conversation goes on, as the cursor hasn't moved.
+ * One whose conversation is deleted in the wait reads nothing, whoever deleted it.
  */
 export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Captured[]) => void): void {
   const key = sessionOf(s);
   cancelCapture(key);
   if (c.memory.capture !== 'auto') return;
   const source = pinned(s);
+  source.isDeleted(); // it is saved by now, which a deletion in the wait is told by
   const captured = async () => {
     try {
       const saved = await captureFromSession(c, source);
@@ -237,6 +257,10 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Ca
   };
   const wouldLoad = () => isUnloaded() && !isHosted(fastModel(c, source.model));
   const run = async () => {
+    if (source.isDeleted()) {
+      pending.delete(waiting.key);
+      return;
+    }
     if (wouldLoad()) {
       waiting.timer = later();
       return;
@@ -306,7 +330,7 @@ export function reassignCapture(sessionId: string, archivedId: string): void {
   pending.set(archivedId, waiting);
 }
 
-/** Cancel a session's scheduled capture: a new turn started. */
+/** Cancel a session's scheduled capture: a new turn started, or the conversation is being deleted. */
 export function cancelCapture(sessionId: string): void {
   const p = pending.get(sessionId);
   if (!p) return;

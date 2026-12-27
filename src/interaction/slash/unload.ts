@@ -9,7 +9,8 @@ export async function cmdUnload({ host }: CommandContext) {
   if (surface() === 'web' || !host.atThisMachine) return host.notice(ON_THE_MAC, 'warn');
   const { config, model } = host.session();
   try {
-    host.notice(await unloadModels(config, { model }), 'ok');
+    // It takes a while: a model or a server gets time to go.
+    host.notice(await unloadModels(config, { model, onBegin: () => host.notice('Unloading…') }), 'ok');
   } catch (e) {
     host.notice(e instanceof Error ? e.message : String(e), 'warn');
   }

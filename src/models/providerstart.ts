@@ -18,7 +18,7 @@ import {
   managedLocal,
   readModelList,
 } from './llamastart';
-import { pastUnload } from './unloading';
+import { pastUnload, unloadUnderWay } from './unloading';
 
 /**
  * Servers quail starts for a provider of the user's own (`[providers.<name>] start`), such as a patched llama.cpp
@@ -172,20 +172,39 @@ export function stopStartedServers(keep?: string, o: ProviderStartOptions = {}):
 }
 
 /**
- * Stops the servers quail started, as stopStartedServers does, and waits until they have ended, for `timeoutMs` at
- * most. Names those that did, and those that still run.
+ * Tells those of the servers quail started that are `named` (runningStartedServers) to stop, and waits until they have
+ * ended, for `timeoutMs` at most. Returns those that did, and those that still run. Such a one is remembered until it
+ * has ended: forgotten, it could not be stopped by a second try, and would pass for one that quail didn't start.
  */
-export async function endStartedServers(o: ProviderStartOptions = {}): Promise<{ ended: string[]; left: string[] }> {
+export async function endStartedServers(
+  named: string[],
+  o: ProviderStartOptions = {},
+): Promise<{ ended: string[]; left: string[] }> {
   const started = readStarted();
-  const runs = (name: string) => (o.command ?? processCommand)(started[name].pid) === started[name].bin;
-  const stopped = stopStartedServers(undefined, o);
+  const runs = ({ pid, bin }: Started[string]) => (o.command ?? processCommand)(pid) === bin;
+  const told = named.filter((name) => started[name] && runs(started[name]));
+  for (const name of told) {
+    try {
+      (o.kill ?? ((pid) => process.kill(pid, 'SIGTERM')))(started[name].pid);
+    } catch {}
+  }
   const until = Date.now() + (o.timeoutMs ?? 15_000);
-  let left = stopped.filter(runs);
+  // Its number, and not its name: one that is ending has lost that already, and has the memory still.
+  const isThere = (name: string) => alive(started[name].pid);
+  let left = told.filter(isThere);
   while (left.length && Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, o.pollMs ?? 200));
-    left = left.filter(runs);
+    left = left.filter(isThere);
   }
-  return { ended: stopped.filter((name) => !left.includes(name)), left };
+  const ended = told.filter((name) => !left.includes(name));
+  forgetStarted(ended.map((name) => started[name].pid));
+  return { ended, left };
+}
+
+/** Forgets the servers with these process ids, which have ended. One started since under the same name has another. */
+function forgetStarted(pids: number[]): void {
+  if (!pids.length) return;
+  writeStarted(Object.fromEntries(Object.entries(readStarted()).filter(([, { pid }]) => !pids.includes(pid))));
 }
 
 /** Unload whatever quail's `[local]` router has in memory, when it is running. Never throws. */
@@ -344,7 +363,8 @@ export async function* prepareModelServer(
 export function fastModel(config: Config, inUse?: string): string {
   const fast = config.models.fast;
   if (!managedLocal(config, fast)) return fast;
+  // One that the owner is unloading is gone by the time a job gets to ask it (pastUnload).
   for (const [name, { pid }] of Object.entries(readStarted()))
-    if (config.providers[name]?.start && alive(pid)) return `${name}/${name}`;
+    if (config.providers[name]?.start && alive(pid) && !unloadUnderWay()) return `${name}/${name}`;
   return inUse && managedLocal(config, inUse) ? inUse : fast;
 }

@@ -58,6 +58,13 @@ export class FakeOpenAI {
    * llama-server 1.2.0 lists it, and a request to it is refused as one that was being answered is (503).
    */
   unloadDelayMs = 0;
+  /**
+   * Router: what GET /slots?model= says. 'on': one slot, which is processing while a chat of that model is unanswered.
+   * 'off': the 501 of a server started with --no-slots. 'other': JSON that is no list of slots. 'mute': nothing, ever.
+   */
+  slots: 'on' | 'off' | 'other' | 'mute' = 'on';
+  /** Router: the chats being answered, by model. */
+  private answering = new Map<string, number>();
   /** Router: the models on their way out. */
   private leaving = new Set<string>();
   /**
@@ -185,6 +192,8 @@ export class FakeOpenAI {
         if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not found' } });
         this.requests.push(body);
         this.headers.push(req.headers);
+        this.answers(String(body.model), 1);
+        res.on('close', () => this.answers(String(body.model), -1));
         const size = Math.ceil(FakeOpenAI.render(body).length / this.charsPerToken);
         if (this.window && size >= this.window) {
           this.refused++;
@@ -388,6 +397,7 @@ export class FakeOpenAI {
       this.unloadSoon(String(body.model));
       return json(200, { success: true });
     }
+    if (url.pathname === '/slots') return this.slotsAnswer(url, error, json);
     const slot = /^\/slots\/(\d+)$/.exec(url.pathname);
     if (slot) return this.slotAnswer(slot[1], url, body, error, json);
     if (url.pathname === '/props' && !url.searchParams.get('model'))
@@ -458,6 +468,25 @@ export class FakeOpenAI {
     }
   }
 
+  private answers(id: string, change: 1 | -1) {
+    this.answering.set(id, (this.answering.get(id) ?? 0) + change);
+  }
+
+  /** GET /slots through the router. Without autoload=false it loads the model first, as llama.cpp 1.2.0 does. */
+  private slotsAnswer(url: URL, error: (status: number, m: string) => void, json: (s: number, j: unknown) => void) {
+    const id = url.searchParams.get('model');
+    const m = this.routerModels?.find((x) => x.id === id);
+    if (!m) return error(400, 'model name is missing from the request');
+    if (m.status !== 'loaded') {
+      if (url.searchParams.get('autoload') === 'false') return error(400, 'model is not loaded');
+      m.status = 'loaded';
+    }
+    if (this.slots === 'mute') return null;
+    if (this.slots === 'off') return error(501, 'This server does not support slots endpoint. Start it with `--slots`');
+    if (this.slots === 'other') return json(200, { is_processing: true });
+    return json(200, [{ id: 0, n_ctx: 8192, is_processing: (this.answering.get(m.id) ?? 0) > 0 }]);
+  }
+
   /** A slot action through the router: it needs the model named in the body, as llama.cpp 1.2.0's does. */
   private slotAnswer(
     slot: string,
@@ -512,6 +541,8 @@ export class FakeOpenAI {
     this.unloads = [];
     this.unloadDelayMs = 0;
     this.leaving.clear();
+    this.slots = 'on';
+    this.answering.clear();
   }
 
   close() {

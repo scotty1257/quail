@@ -806,3 +806,8 @@ conversation has no place of its own, and one without a title is never found. `l
 A row has the conversation's `id`, `mode`, `model`, `title`, `cwd`, `created` and `updated`, and none of the optional
 fields: its messages are not read, so a client may ask on each key. Such a search ends no other search of the client's,
 and none ends it. Without a `query`, `titles` changes nothing.
+
+`models.unload` takes nothing and takes quail's local models out of memory, as `/unload` does. It replies with
+`{ note }`, the sentence to show, once they are gone, which can take some seconds. While something uses one of them it is
+refused as `busy`, with a sentence that says what does. It is for the desktop app alone, like the schedules: the hub
+answers any other client with `untrusted`, and the stdio helper doesn't serve it.

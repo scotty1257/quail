@@ -94,6 +94,23 @@ export async function askToUnload(port: number, id: string): Promise<void> {
 }
 
 /**
+ * Whether a model of the router on `port` works on something now, whoever asked for it. False when it doesn't say
+ * within `timeoutMs`: a server may run with `--no-slots`, or answer something else. One that reads a long prompt
+ * answers between two batches of it, which can take seconds. A model that isn't loaded is not loaded for this
+ * (`autoload=false`, llama-server 1.2.0).
+ */
+export async function isWorking(port: number, id: string, timeoutMs = 10_000): Promise<boolean> {
+  try {
+    const url = `http://127.0.0.1:${port}/slots?model=${encodeURIComponent(id)}&autoload=false`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const slots: unknown = res.ok ? await res.json() : undefined;
+    return Array.isArray(slots) && slots.some((slot) => slot?.is_processing === true);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Why a `-m` llama-server on the port can't stand in for quail's: it answers every `local/<name>` with its one model,
  * whatever the name says, so a switch to another model would silently not happen.
  */

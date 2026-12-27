@@ -431,11 +431,12 @@ export function visionAtOnce(host: string, model: string): Promise<boolean | und
   return within(moment, asked);
 }
 
-/** Ask Ollama to unload a model now (frees memory before loading a big one). */
-export async function unload(host: string, model: string): Promise<void> {
+/** Ask Ollama to unload a model now (frees memory before loading a big one). The request ends after `limitMs`. */
+export async function unload(host: string, model: string, limitMs?: number): Promise<void> {
   if (remoteModel(model)) return;
+  const client = limitMs === undefined ? ollamaClient(host) : briefOllamaClient(host, limitMs);
   try {
-    await ollamaClient(host).generate({ model, prompt: '', keep_alive: 0 });
+    await client.generate({ model, prompt: '', keep_alive: 0 });
   } catch {}
 }
 

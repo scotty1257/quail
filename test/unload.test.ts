@@ -9,12 +9,12 @@ import { chatStream } from '../src/llm/client';
 import { resetModelUse } from '../src/llm/modeluse';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { beginUse, forgetUses, holdModel, processStart, restModel, whileUsing } from '../src/models/inuse';
-import { prepareModelServer } from '../src/models/providerstart';
+import { fastModel, prepareModelServer } from '../src/models/providerstart';
 import { unloadModels } from '../src/models/unload';
-import { isUnloaded, unloadedAt } from '../src/models/unloading';
+import { beginUnload, isUnloaded, unloadedAt, unloadUnderWay } from '../src/models/unloading';
 import { dataDir } from '../src/paths';
 import { completeFast } from '../src/util/llm';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 import { realTempDir, stubHome } from './helpers';
 
@@ -93,12 +93,11 @@ async function ask(c: Config, model = ORNITH): Promise<string> {
 function startedServer(): ChildProcess {
   const child = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
   children.push(child);
-  writeFileSync(
-    join(dataDir(), 'provider-servers.json'),
-    JSON.stringify({ quokka: { pid: child.pid, bin: '/bin/sleep' } }),
-  );
+  noteStarted(child, '/bin/sleep');
   return child;
 }
+const noteStarted = ({ pid }: ChildProcess, bin: string) =>
+  writeFileSync(join(dataDir(), 'provider-servers.json'), JSON.stringify({ quokka: { pid, bin } }));
 const isRunning = (child: ChildProcess) => child.exitCode === null && child.signalCode === null;
 
 /** Another quail, the process this test was started by, that notes `noted` of `model`. */
@@ -166,9 +165,31 @@ describe('unloading the model', () => {
     c.models = { ...c.models, chat: 'finch:8b' };
     ollama.ps = ['finch:8b', 'heron:latest'];
     expect(await unload(c)).toBe(
-      "Finch 8B is unloaded. Your next message loads it again. Ollama also has Heron, which quail hasn't used, so it is left there.",
+      "Finch 8B is unloaded. Your next message loads it again. Ollama also has Heron, which quail isn't set to use, so it is left there.",
     );
     expect(ollama.unloaded).toEqual(['finch:8b']);
+  });
+
+  it('unloads the model of Ollama’s that another quail used a moment ago', async () => {
+    router.routerModels![0].status = 'unloaded';
+    ollama.ps = ['heron:latest'];
+    another('heron', { ended: Date.now() - 5000 });
+    expect(await unload()).toBe('Heron is unloaded. Your next message loads the model it needs.');
+    expect(ollama.unloaded).toEqual(['heron:latest']);
+  });
+
+  it('gives up on an Ollama that never answers, says what is still loaded, and takes its request back', async () => {
+    router.routerModels![0].status = 'unloaded';
+    const c = config();
+    c.models = { ...c.models, chat: 'finch:8b' };
+    ollama.ps = ['finch:8b'];
+    ollama.stuck = ['/api/generate'];
+    const began = Date.now();
+    await expect(unloadModels(c, { pollMs: 10, goneMs: 100 })).rejects.toThrow(
+      "Finch 8B didn't unload. Try again in a moment.",
+    );
+    expect(Date.now() - began).toBeLessThan(2000);
+    expect(unloadUnderWay()).toBe(false);
   });
 
   it('shows a name the server gives in one line', async () => {
@@ -216,6 +237,49 @@ describe.runIf(process.platform === 'darwin')('the servers quail started', () =>
     await unloading;
     expect(router.requests).toHaveLength(1);
   });
+
+  it('remembers one that outlives the wait until it has ended, so a second try stops it too', async () => {
+    router.routerModels![0].status = 'unloaded';
+    const server = spawn(process.execPath, [
+      '-e',
+      "process.on('SIGTERM', () => console.log('told')); console.log('ready'); setInterval(() => {}, 1000)",
+    ]);
+    children.push(server);
+    const said = { text: '' };
+    server.stdout.on('data', (d) => (said.text += d));
+    await vi.waitFor(() => expect(said.text).toContain('ready'), 5000);
+    noteStarted(server, process.execPath);
+    const c = config({ quokkaPort: 9 });
+    for (const times of [1, 2]) {
+      await expect(unloadModels(c, { pollMs: 10, goneMs: 60, model: 'quokka/quokka' })).rejects.toThrow(
+        /^The server for quokka was told to stop, and still runs\. Try again in a moment\.$/,
+      );
+      await vi.waitFor(() => expect(said.text.match(/told/g)).toHaveLength(times));
+      // It has the memory still, so a background job goes to it rather than load a second model.
+      expect(fastModel(c)).toBe('quokka/quokka');
+    }
+    server.kill('SIGKILL');
+    await vi.waitFor(() => expect(isRunning(server)).toBe(false));
+    expect(await unload(c, 'quokka/quokka')).toBe('No model is loaded.');
+  });
+
+  it('are not stopped while a model of theirs is in use, also when these settings don’t start them', async () => {
+    const server = startedServer();
+    const c = config({ start: null });
+    const talk = { title: 'Trip' };
+    holdModel(talk, 'quokka/quokka');
+    const refused = async (why: string) => {
+      await expect(unload(c)).rejects.toThrow(why);
+      expect(isRunning(server)).toBe(true);
+      expect(router.unloads).toEqual([]);
+    };
+    await refused('“Trip” is using Quokka. Unload it when that is done, or stop it first.');
+    restModel(talk);
+    another('quokka/quokka', { running: true });
+    await refused('Another quail is using Quokka. Unload it when that is done.');
+    another('quokka/quokka', { ended: Date.now() - 60_000 });
+    expect(await unload(c)).toMatch(/The server for quokka is stopped/);
+  });
 });
 
 describe('a server quail did not start', () => {
@@ -255,7 +319,7 @@ describe('an unload while something uses the model', () => {
 
   it('is refused for a background job and for a load, which it tells apart', async () => {
     const end = beginUse(ORNITH);
-    await refused('A background job, such as a title or a memory, is using Ornith 1.5 35B-A3B. Try again in a moment.');
+    await refused('A background job, such as saving a memory, is using Ornith 1.5 35B-A3B. Try again in a moment.');
     end();
     const load = whileUsing(ORNITH, () => new Promise((ok) => setTimeout(ok, 30)), 'loading');
     await refused('Ornith 1.5 35B-A3B is still loading. Unload it once it has loaded.');
@@ -283,6 +347,50 @@ describe('an unload while something uses the model', () => {
     router.script = [{ content: 'still here' }];
     expect(await ask(config())).toBe('still here');
     expect(unloadedAt()).toBe(before);
+  });
+});
+
+describe('an unload while another program uses the router', () => {
+  /** A request that quail knows nothing of, as a script of the owner's makes, until `release`. */
+  async function script() {
+    const { until, release } = held();
+    router.script = [{ content: 'for the script', until }];
+    const answer = fetch(`${router.base}/v1/chat/completions`, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'Ornith-1.5-35B-A3B', messages: [{ role: 'user', content: 'count' }] }),
+    }).then((r) => r.text());
+    await vi.waitFor(() => expect(router.requests).toHaveLength(1));
+    return { answer, release };
+  }
+
+  it('is refused while the model works on something, and frees nothing', async () => {
+    ollama.ps = ['finch:8b'];
+    const c = config();
+    c.models = { ...c.models, chat: 'finch:8b' };
+    const { answer, release } = await script();
+    await expect(unload(c)).rejects.toThrow('Something is using Ornith 1.5 35B-A3B. Unload it when that is done.');
+    expect([router.unloads, ollama.unloaded]).toEqual([[], []]);
+    expect(unloadUnderWay()).toBe(false);
+    release();
+    expect(await answer).toContain('script');
+    expect(await unload(c)).toMatch(/is unloaded|are unloaded/);
+  });
+
+  it('goes on when the router doesn’t say whether it works', async () => {
+    for (const slots of ['off', 'other', 'mute'] as const) {
+      router.routerModels![0].status = 'loaded';
+      Object.assign(router, { slots, requests: [] });
+      const { answer, release } = await script();
+      expect(await unloadModels(config(), { ...QUICK, slotsMs: 50 })).toMatch(/is unloaded/);
+      release();
+      await answer;
+    }
+  });
+
+  it('never has the router load a model just to ask', async () => {
+    router.routerModels = [{ id: 'magpie-7b', status: 'loading' }];
+    await unload();
+    expect(loaded()).toEqual([]);
   });
 });
 
@@ -327,6 +435,27 @@ describe('a request that starts during an unload', () => {
     const first = unload();
     await expect(unload()).rejects.toThrow('The model is already being unloaded.');
     expect(await first).toMatch(/is unloaded/);
+  });
+});
+
+describe('two quails that unload in the same instant', () => {
+  it('never leave each other’s note of an unload under way behind', async () => {
+    unloadBy(process.ppid);
+    const end = beginUnload();
+    expect(unloadUnderWay()).toBe(true);
+    end(false);
+    expect(unloadUnderWay()).toBe(false);
+    router.script = [{ content: 'at once' }];
+    expect(await ask(config())).toBe('at once');
+  });
+
+  it('leave what the other wrote when it was done', () => {
+    unloadBy(process.ppid);
+    const end = beginUnload();
+    const out = { pid: process.ppid, at: Date.now() - 5, state: 'out' };
+    writeFileSync(join(dataDir(), 'models-in-use', 'unload.json'), JSON.stringify(out));
+    end(false);
+    expect([isUnloaded(), unloadedAt()]).toEqual([true, out.at]);
   });
 });
 

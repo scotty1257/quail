@@ -8,8 +8,11 @@ import { SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import { captureScheduled, flushAllCaptures } from '../src/memory/capture';
 import { forgetUses } from '../src/models/inuse';
+import { noteLoadedAgain } from '../src/models/unloading';
 import * as store from '../src/store/db';
+import { activeRecords } from '../src/store/memory';
 import { FakeOllama, held } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 
@@ -154,7 +157,7 @@ describe('through the hub', () => {
     expect(await app.commands()).toContain('/unload');
     const sessionId = await app.open();
     expect(await app.call('command.invoke', { sessionId, line: '/unload' })).toMatchObject({ ok: true });
-    await vi.waitFor(() => expect(app.notices()).toEqual([DONE]));
+    await vi.waitFor(() => expect(app.notices()).toEqual(['Unloading…', DONE]));
   });
 
   it('does not offer /unload to a browser, and refuses it when it is typed all the same', async () => {
@@ -173,6 +176,47 @@ describe('through the hub', () => {
   });
 });
 
+describe('a conversation that is deleted before its memories are read', () => {
+  let hub: SessionHub;
+  beforeEach(() => {
+    config.memory = { capture: 'auto', remote: '' };
+    hub = new SessionHub({ config, roots: [root] });
+  });
+  afterEach(() => hub.closeAll());
+
+  /** Says something about the owner in a new conversation, and resolves once it is answered. */
+  async function told() {
+    const frames: Frame[] = [];
+    const conn = hub.attach({ send: (f) => frames.push(f) }, { operator: true });
+    const call = async (method: string, params: Record<string, unknown>) => {
+      const requestId = `d${++requests}`;
+      await conn.handle({ kind: 'request', requestId, method, params } as RequestFrame);
+      return frames.find((f) => f.kind === 'reply' && f.requestId === requestId);
+    };
+    const opened = await call('session.open', { cwd: root, mode: 'chat' });
+    const { sessionId } = (opened as unknown as { result: { sessionId: string } }).result;
+    llama.script = [{ content: 'Noted.' }];
+    await call('turn.submit', { sessionId, text: 'I am a nurse and I live in Leeds.' });
+    await vi.waitFor(() => expect(captureScheduled(sessionId)).toBe(true));
+    return { sessionId, call };
+  }
+
+  it('is never read, whether the model is loaded or was unloaded', async () => {
+    for (const isUnloadedFirst of [false, true]) {
+      llama.requests = [];
+      llama.routerModels = [{ id: 'ornith-35b-gguf', status: 'loaded' }];
+      const { sessionId, call } = await told();
+      if (isUnloadedFirst) expect(await call('models.unload', {})).toMatchObject({ ok: true });
+      expect(await call('sessions.delete', { sessionIds: [sessionId] })).toMatchObject({ ok: true });
+      expect(captureScheduled(sessionId)).toBe(false);
+      noteLoadedAgain();
+      await flushAllCaptures();
+      expect(llama.requests).toHaveLength(1);
+      expect(activeRecords()).toEqual([]);
+    }
+  });
+});
+
 describe('/unload in the terminal', () => {
   it('unloads, and says so when there is nothing to unload', async () => {
     const said: [string, string | undefined][] = [];
@@ -184,7 +228,9 @@ describe('/unload in the terminal', () => {
     } as unknown as CommandHost;
     await runCommand(host, '/unload');
     await runCommand(host, '/unload');
+    // It takes a while, so it says at once that it has begun, and only when there is something to unload.
     expect(said).toEqual([
+      ['Unloading…', undefined],
       [DONE, 'ok'],
       ['No model is loaded.', 'ok'],
     ]);

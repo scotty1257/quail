@@ -82,6 +82,7 @@ enum Methods {
         "schedules.add": [req("when", .text(min: 0, max: 100)), req("question", .text(min: 0, max: 4000))],
         "schedules.run": [req("id", .sequence)],
         "schedules.remove": [req("id", .sequence)],
+        "models.unload": [],
         "doctor.run": [],
         "stats.get": [opt("days", .count)],
         "models.list": [],
