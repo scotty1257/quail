@@ -1,7 +1,17 @@
 import type { MenuItemConstructorOptions } from 'electron';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { onlyChanges } from '../electron/changes';
 import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from '../electron/glyphs';
-import { doneStep, suspendNote, type TrayCommand, trayMenu, trayState, wakeLockStep } from '../electron/presence';
+import { NO_CONVERSATIONS } from '../electron/messages';
+import {
+  doneStep,
+  isListed,
+  suspendNote,
+  type TrayCommand,
+  trayMenu,
+  trayState,
+  wakeLockStep,
+} from '../electron/presence';
 import { notificationFor } from '../src/interaction/attention';
 
 describe('wakeLockStep', () => {
@@ -67,10 +77,83 @@ describe('trayState', () => {
   });
 });
 
+const chat = (sessionId: string, title: string | null = sessionId, cwd = '/Users/me') => ({ sessionId, title, cwd });
+
 describe('trayMenu', () => {
+  const send = vi.fn<(c: TrayCommand) => void>();
+  beforeEach(() => send.mockReset());
+  const quiet = trayState({ waiting: 0, running: 0 }, false).status;
+  const menuOf = (lists: Partial<typeof NO_CONVERSATIONS>, status = quiet) =>
+    trayMenu({ status, conversations: { ...NO_CONVERSATIONS, ...lists } }, '/Users/me', send);
+  const drawn = (menu: MenuItemConstructorOptions[]) =>
+    menu.map((m) => (m.type === 'header' ? `# ${m.label}` : (m.label ?? '-')));
+  const labelOf = (title: string | null, cwd?: string) => menuOf({ unseen: [chat('a', title, cwd)] })[3].label;
+
+  it('lists the conversations that wait, run and have a new reply, under the status line', () => {
+    const menu = menuOf(
+      {
+        waiting: [chat('w', 'Fix the login', '/Users/me/src/quail')],
+        running: [chat('r', 'Plan the trip')],
+        unseen: [chat('u1', 'Read this'), chat('u2', 'And this')],
+      },
+      '2 running · 1 waiting',
+    );
+    expect(drawn(menu)).toEqual([
+      '2 running · 1 waiting',
+      '-',
+      '# Waiting for you',
+      'Fix the login · quail',
+      '-',
+      '# Running',
+      'Plan the trip',
+      '-',
+      '# New reply',
+      'Read this',
+      'And this',
+      '-',
+      'Show Quail',
+      'New Conversation',
+      '-',
+      'Quit Quail',
+    ]);
+    for (const at of [3, 6, 10]) (menu[at].click as () => void)();
+    expect(send.mock.calls.map((c) => c[0])).toEqual(
+      ['w', 'r', 'u2'].map((sessionId) => ({ kind: 'openConversation', sessionId })),
+    );
+  });
+
+  it('lists five and says how many more there are, which shows Quail', () => {
+    const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => chat(id));
+    const menu = menuOf({ unseen: seven });
+    expect(drawn(menu).slice(2, 9)).toEqual(['# New reply', 'a', 'b', 'c', 'd', 'e', '2 more…']);
+    (menu[8].click as () => void)();
+    expect(send.mock.calls).toEqual([['show']]);
+    expect(drawn(menuOf({ unseen: seven.slice(0, 5) }))).not.toContain('0 more…');
+  });
+
+  it('names one by its title and its folder, which home is not', () => {
+    expect(labelOf('Fix it', '/Users/me/src/quail')).toBe('Fix it · quail');
+    for (const cwd of ['/Users/me', '/Users/me/', '/', '']) expect(labelOf('Fix it', cwd), cwd).toBe('Fix it');
+    for (const title of [null, '', ' \n ']) expect(labelOf(title)).toBe('Untitled conversation');
+  });
+
+  it('keeps a name on one line, as text, and short enough for a menu', () => {
+    expect(labelOf('Salt & pepper', '/w/R&D')).toBe('Salt && pepper · R&&D');
+    expect(labelOf('First\nSecond\tthird')).toBe('First Second third');
+    expect(labelOf('exe.\u202Egpj', '/w/a\nb')).toBe('exe.\\u202egpj · a\\nb');
+    const long = labelOf('A question that goes on '.repeat(5), `/w/${'folder'.repeat(10)}`) ?? '';
+    expect(long).toMatch(/^A question that goes on [\w ]+… · folder\w+…$/);
+    expect(long.length).toBeLessThan(75);
+  });
+
+  it('does not say that nothing runs above a conversation that does (a /compact is no turn)', () => {
+    expect(drawn(menuOf({ running: [chat('r')] }))[0]).toBe('-');
+    expect(drawn(menuOf({ waiting: [chat('w')] }))).not.toContain('Nothing running');
+    expect(drawn(menuOf({ unseen: [chat('u')] }))[0]).toBe('Nothing running');
+  });
+
   it('shows the status line, then Show Quail, New Conversation and Quit Quail, each sending its command', () => {
-    const send = vi.fn<(c: TrayCommand) => void>();
-    const menu = trayMenu(trayState({ waiting: 1, running: 2 }, false), send);
+    const menu = menuOf({}, trayState({ waiting: 1, running: 2 }, false).status);
     expect(menu[0]).toMatchObject({ label: '2 running · 1 waiting', enabled: false });
     const items = menu.filter((m): m is MenuItemConstructorOptions & { label: string } => typeof m.label === 'string');
     expect(items.map((m) => m.label)).toEqual([
@@ -81,6 +164,26 @@ describe('trayMenu', () => {
     ]);
     for (const item of items.slice(1)) (item.click as () => void)();
     expect(send.mock.calls.map((c) => c[0])).toEqual(['show', 'newConversation', 'quit']);
+  });
+});
+
+describe('isListed', () => {
+  it('finds a conversation in any of the lists', () => {
+    const lists = { waiting: [chat('w')], running: [chat('r')], unseen: [chat('u')] };
+    for (const id of ['w', 'r', 'u']) expect(isListed(lists, id)).toBe(true);
+    expect(isListed(lists, 'gone')).toBe(false);
+  });
+});
+
+describe('onlyChanges', () => {
+  it('passes a value on only when it differs from the last, so an open menu is not replaced by its twin', () => {
+    const applied: unknown[] = [];
+    const show = onlyChanges((value: { a: number[] }) => applied.push(value));
+    show({ a: [1] });
+    show({ a: [1] });
+    show({ a: [1, 2] });
+    show({ a: [1] });
+    expect(applied).toEqual([{ a: [1] }, { a: [1, 2] }, { a: [1] }]);
   });
 });
 

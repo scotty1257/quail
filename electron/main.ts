@@ -67,6 +67,7 @@ import {
   windowShowing,
 } from './attention';
 import { readClipboardImages, ScreenCapture } from './capture';
+import { onlyChanges } from './changes';
 import { type ContextDeed, contextMenuTemplate } from './contextmenu';
 import { asSaveRequest, DocumentGrants, documentPagePath, isMarkdownFile } from './documents';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
@@ -76,10 +77,20 @@ import { ignoreHeldAllow } from './heldallow';
 import { IPC } from './ipc';
 import { engineEnvWith, type KeyChange, keySaved, StoredKeys } from './keys';
 import { droppedFolder, linkAction } from './links';
-import { isForDocuments, type MenuCommand, menuTemplate } from './menu';
-import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
+import { type DockCommand, dockFolders, dockMenu, isForDocuments, type MenuCommand, menuTemplate } from './menu';
+import { DEFAULT_NOTIFY, type EngineToMain, NO_CONVERSATIONS } from './messages';
 import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
-import { type DoneEvent, doneStep, suspendNote, type TrayCommand, trayMenu, trayState, wakeLockStep } from './presence';
+import {
+  type DoneEvent,
+  doneStep,
+  isListed,
+  suspendNote,
+  type TrayCommand,
+  type TrayMenuState,
+  trayMenu,
+  trayState,
+  wakeLockStep,
+} from './presence';
 import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
 import {
   APP_ORIGIN,
@@ -196,6 +207,19 @@ const trayImages = new Map<TrayGlyph, NativeImage>();
 
 /** Whether a reply was ready while Quail was in the background, until the app is focused (doneStep). */
 let replyReady = false;
+
+/** The conversations that wait, run or have a new reply, as the engine last said, for the menu-bar icon's menu. */
+let conversations: TrayMenuState['conversations'] = NO_CONVERSATIONS;
+
+/** Gives the menu-bar icon its menu when what it says changed: an open menu closes when another takes its place. */
+const showTrayMenu = onlyChanges((state: TrayMenuState) =>
+  tray?.setContextMenu(Menu.buildFromTemplate(trayMenu(state, homedir(), runTrayCommand))),
+);
+
+/** Gives the Dock icon its menu, on macOS alone, when its folders changed. */
+const showDockMenu = onlyChanges((folders: ReturnType<typeof dockFolders>) =>
+  app.dock?.setMenu(Menu.buildFromTemplate(dockMenu(folders, homedir(), runDockCommand))),
+);
 
 /**
  * What needs the owner in every conversation, fed by the engine's attention messages whether or not a window shows
@@ -957,15 +981,23 @@ function tellWindowsPortsClosed(): void {
 function engineSaid(msg: EngineToMain): void {
   if (msg.type === 'ready') notifySettings = msg.notify;
   if (msg.type === 'attention') attention.onFrame({ sessionId: msg.sessionId, controller: msg.controller }, msg.cwd);
+  if (msg.type === 'conversations') listConversations(msg);
+}
+
+/** Lists the conversations in the menu-bar icon's menu. */
+function listConversations({ waiting, running, unseen }: TrayMenuState['conversations']): void {
+  conversations = { waiting, running, unseen };
+  updateTray();
 }
 
 /**
  * The engine exited unexpectedly: no approval it held can be answered and no turn it ran will end, so the counts
- * clear, every window is told its port closed, and a notification says so (clicked, it opens Settings, which shows
- * why).
+ * and the menu's lists clear, every window is told its port closed, and a notification says so (clicked, it opens
+ * Settings, which shows why). The next engine says again which replies nobody has seen.
  */
 function engineStopped(stopped: EngineStopped): void {
   attention.reset();
+  listConversations(NO_CONVERSATIONS);
   tellWindowsPortsClosed();
   engineNotice?.close();
   engineNotice = present(engineStoppedNotice(stopped), showSettings);
@@ -1013,14 +1045,14 @@ function createTray(): void {
   updateTray();
 }
 
-/** Sets the menu-bar icon's glyph, count, tooltip and menu from the counts and whether a reply is ready. */
+/** Sets the menu-bar icon's glyph, count, tooltip and menu from the counts, a reply being ready and the lists. */
 function updateTray(): void {
   if (!tray) return;
   const state = trayState(dockCounts, replyReady);
   tray.setImage(trayImage(state.glyph));
   tray.setTitle(state.title);
   tray.setToolTip(state.tooltip);
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(state, runTrayCommand)));
+  showTrayMenu({ status: state.status, conversations });
 }
 
 /**
@@ -1052,7 +1084,8 @@ function markReply(event: DoneEvent): void {
 
 /**
  * Carries out a menu-bar menu item. The app is in the background when its menu is used, so it is brought to the
- * front first; New Conversation goes to the front app window, or opens one.
+ * front first; New Conversation goes to the front app window, or opens one. So does a conversation that is gone by the
+ * time it is clicked, in a menu that was open since: its page would have nothing to show.
  */
 function runTrayCommand(command: TrayCommand): void {
   if (command === 'quit') {
@@ -1060,13 +1093,17 @@ function runTrayCommand(command: TrayCommand): void {
     return;
   }
   app.focus({ steal: true });
+  if (typeof command === 'object' && canShow(command.sessionId)) {
+    showConversation(command.sessionId);
+    return;
+  }
   const front = frontWindow();
   if (!front) {
     createWindow('/');
     return;
   }
   bringToFront(front);
-  if (command === 'newConversation') inbox.send(front.webContents.id, { kind: 'newConversation' });
+  if (command !== 'show') inbox.send(front.webContents.id, { kind: 'newConversation' });
 }
 
 /**
@@ -1140,6 +1177,20 @@ function showConversation(sessionId: string): void {
   if (path) createWindow(path);
 }
 
+/** Whether a conversation the menu named is still there: a list has it, or the window that has just shown its reply. */
+const canShow = (sessionId: string): boolean =>
+  isListed(conversations, sessionId) || windowShowing(sessionId, windowStates) !== undefined;
+
+/** Carries out an item of the Dock icon's menu, which is used with the app in the background, as the menu bar's is. */
+function runDockCommand(command: DockCommand): void {
+  if (command === 'newConversation') {
+    runTrayCommand(command);
+    return;
+  }
+  app.focus({ steal: true });
+  openInFrontWindow(command);
+}
+
 /** Quit's question in a dialog: true for Quit, false for Cancel. */
 function askToQuit(question: string): Promise<boolean> {
   const win = BrowserWindow.getFocusedWindow();
@@ -1204,11 +1255,13 @@ function shutDownAndQuit(): void {
   );
 }
 
-/** Rebuilds the menu bar from the focused window's state and the recent folders. */
+/** Rebuilds the menu bar from the focused window's state and the recent folders, which the Dock's menu has too. */
 function updateMenu(): void {
+  const recent = recentFolders().filter((f) => existsSync(f.path));
+  showDockMenu(dockFolders(recent));
   const template = menuTemplate(
     {
-      recent: recentFolders().filter((f) => existsSync(f.path)),
+      recent,
       focused: focusedState(),
       home: homedir(),
       development: !app.isPackaged,

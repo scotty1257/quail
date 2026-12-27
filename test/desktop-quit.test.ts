@@ -58,6 +58,8 @@ const fake = await vi.hoisted(async () => {
     popped: [] as any[][],
     poppedAt: [] as any[],
     done: [] as unknown[][],
+    /* Every menu the Dock icon was given, the last one last. */
+    dockMenus: [] as any[][],
   };
   const nativeTheme = { themeSource: 'system', shouldUseDarkColors: false };
   const powerMonitor = new EventEmitter();
@@ -152,7 +154,7 @@ const fake = await vi.hoisted(async () => {
       if (o?.steal) state.stole++;
     },
     exit: (code: number) => state.killed.push(code),
-    dock: { bounce() {}, hide() {} },
+    dock: { bounce() {}, hide() {}, setMenu: (menu: any[]) => state.dockMenus.push(menu) },
     /* Electron's order: before-quit, then every window is asked to close, and one that refuses ends the Quit. */
     quit() {
       if (state.inNativeQuit) {
@@ -248,6 +250,7 @@ const fake = await vi.hoisted(async () => {
     Tray: class {
       title = '';
       menu: any[] = [];
+      menusSet = 0;
       constructor() {
         state.tray = this;
       }
@@ -258,6 +261,7 @@ const fake = await vi.hoisted(async () => {
       setToolTip() {}
       setContextMenu(menu: any[]) {
         this.menu = menu;
+        this.menusSet++;
       }
       destroy() {}
     },
@@ -331,9 +335,10 @@ beforeEach(() => {
     popped: [],
     poppedAt: [],
     done: [],
+    dockMenus: [],
   });
   Object.assign(fake.nativeTheme, { themeSource: 'system', shouldUseDarkColors: false });
-  for (const file of ['windows.json', 'theme.json', 'engine.log'])
+  for (const file of ['windows.json', 'theme.json', 'engine.log', 'recent.json'])
     rmSync(join(process.env.HOME as string, file), { force: true });
 });
 
@@ -766,6 +771,90 @@ describe('Sleep, wake and the menu-bar icon', () => {
 /* The commands a window has been sent by the menus or a shortcut. */
 const commandsTo = (win: any) =>
   win.webContents.sent.filter((s: unknown[]) => s[0] === IPC.command).map((s: any) => s[1]);
+
+describe('The menu-bar icon’s menu', () => {
+  const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const lists = (o: { waiting?: unknown[]; running?: unknown[]; unseen?: unknown[] }) =>
+    fake.state.engine.emit('message', { type: 'conversations', waiting: [], running: [], unseen: [], ...o });
+  const row = { sessionId: ID, title: 'Fix the login', cwd: '/w/quail' };
+  const item = (label: string) => fake.state.tray.menu.find((i: any) => i.label === label);
+
+  it('opens a listed conversation in front: the window that shows it, or a new one on it', async () => {
+    await launchApp();
+    lists({ unseen: [row] });
+    item('Fix the login · quail').click();
+    expect(fake.state.stole).toBe(1);
+    expect(fake.windows).toHaveLength(2);
+    expect(fake.windows[1].webContents.url).toBe(`${APP_ORIGIN}/c/${ID}`);
+    fromPage(fake.windows[1], IPC.state, { sessionId: ID, canStop: false, approvalWaiting: false });
+    item('Fix the login · quail').click();
+    expect(fake.windows).toHaveLength(2);
+  });
+
+  it('opens New for one that is gone by the time it is clicked', async () => {
+    const home = await launchApp();
+    lists({ waiting: [row] });
+    const clicked = item('Fix the login · quail');
+    lists({});
+    clicked.click();
+    expect(fake.windows).toEqual([home]);
+    expect(commandsTo(home)).toEqual([{ kind: 'newConversation' }]);
+  });
+
+  it('is replaced only when something in it changed, however often the engine speaks', async () => {
+    await launchApp();
+    startTurn();
+    lists({ running: [row] });
+    const { tray } = fake.state;
+    const set = tray.menusSet;
+    startTurn();
+    lists({ running: [row] });
+    startTurn();
+    expect(tray.menusSet).toBe(set);
+    lists({ running: [{ ...row, title: 'Fix the sign-in' }] });
+    expect(tray.menusSet).toBe(set + 1);
+    expect(item('Fix the sign-in · quail')).toBeDefined();
+  });
+
+  it('lists nothing once the engine stopped: no turn runs there, and nothing can be answered', async () => {
+    await launchApp();
+    lists({ running: [row], unseen: [{ ...row, sessionId: 'b' }] });
+    fake.state.engine.emit('exit', 1);
+    expect(fake.state.tray.menu.map((i: any) => i.label ?? '-')).toEqual([
+      ...['Nothing running', '-', 'Show Quail', 'New Conversation', '-', 'Quit Quail'],
+    ]);
+  });
+});
+
+describe('The Dock icon’s menu', () => {
+  const labels = () => fake.state.dockMenus.at(-1)?.map((i: any) => i.label ?? '-');
+
+  it('starts a conversation, or opens one in a folder opened lately, with Quail brought to the front', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'q-'));
+    const home = await launchApp();
+    expect(labels()).toEqual(['New Conversation']);
+    fromPage(home, IPC.opened, { path: folder, mode: 'work' });
+    expect(labels()).toEqual(['New Conversation', '-', folder]);
+    const [fresh, , recent] = fake.state.dockMenus.at(-1) ?? [];
+    fresh.click();
+    recent.click();
+    expect(fake.state.stole).toBe(2);
+    expect(commandsTo(home)).toEqual([{ kind: 'newConversation' }, { kind: 'openFolder', path: folder, mode: 'work' }]);
+  });
+
+  it('is replaced only when its folders changed, though the menu bar follows every page', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'q-'));
+    const home = await launchApp();
+    fromPage(home, IPC.opened, { path: folder, mode: 'code' });
+    const set = fake.state.dockMenus.length;
+    fromPage(home, IPC.opened, { path: folder, mode: 'code' });
+    fake.app.emit('browser-window-blur');
+    fake.app.emit('browser-window-focus', {}, home);
+    expect(fake.state.dockMenus).toHaveLength(set);
+    fromPage(home, IPC.opened, { path: folder, mode: 'chat' });
+    expect(fake.state.dockMenus).toHaveLength(set + 1);
+  });
+});
 
 describe('The global shortcuts', () => {
   it('registers both at launch and lets them go when the app quits', async () => {

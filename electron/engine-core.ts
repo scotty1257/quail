@@ -1,10 +1,17 @@
 import type { Config } from '../src/config';
 import { type FramePort, serveChannel } from '../src/engine/channel';
-import { SessionHub } from '../src/engine/hub';
+import { type ConversationLists, SessionHub } from '../src/engine/hub';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { closeDb as closeStore } from '../src/store/db';
 import { QUAIL_VERSION } from '../src/version';
-import { ENGINE_SHUTDOWN_GUARD_MS, type EngineToMain, isAttentionKind, type MainToEngine } from './messages';
+import { onlyChanges } from './changes';
+import {
+  ENGINE_SHUTDOWN_GUARD_MS,
+  type EngineToMain,
+  isAttentionKind,
+  type MainToEngine,
+  NO_CONVERSATIONS,
+} from './messages';
 
 /**
  * The engine's side of the desktop app: one SessionHub for every window, each window served over its own port as the
@@ -44,7 +51,9 @@ export interface Engine {
  * Starts the engine and posts `ready`. Each `connect` serves its port as the operator: only the main process hands
  * out ports, and only to the app's own windows, so that client may change machine settings. Every conversation's
  * attention frames go to the main process whether or not a window shows it, so closing a window never hides an
- * approval. A port that arrives once shutdown has begun is closed: a conversation it opened would never be saved.
+ * approval. So do the lists of conversations the menu-bar menu names, each time one of them or a title changed, and
+ * after `ready` when an earlier engine left some. A port that arrives once shutdown has begun is closed: a conversation
+ * it opened would never be saved.
  */
 export function startEngine(o: EngineOptions): Engine {
   // Started with the engine, so they are coming up while the first window loads; the hub waits for them before it
@@ -57,10 +66,17 @@ export function startEngine(o: EngineOptions): Engine {
     if (isAttentionKind(controller?.kind)) o.parent.post({ type: 'attention', sessionId, cwd, controller });
   });
 
+  const postLists = onlyChanges<ConversationLists>(
+    (lists) => o.parent.post({ type: 'conversations', ...lists }),
+    NO_CONVERSATIONS,
+  );
+  const stopWatching = hub.watchLists(() => postLists(hub.lists()));
+
   let stopping: Promise<void> | undefined;
   const shutdown = () => {
     stopping ??= closeEverything(hub, mcp, o.closeDb ?? closeStore, () => {
       stopObserving();
+      stopWatching();
       o.parent.post({ type: 'closed' });
     });
     return stopping;
@@ -90,6 +106,7 @@ export function startEngine(o: EngineOptions): Engine {
     version: QUAIL_VERSION,
     notify: { on: o.config.ui.notify, afterSeconds: o.config.ui.notifyAfter },
   });
+  postLists(hub.lists());
   return { hub, shutdown };
 }
 

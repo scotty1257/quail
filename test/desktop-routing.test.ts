@@ -74,7 +74,7 @@ const fake = await vi.hoisted(async () => {
     setBadgeCount() {},
     focus() {},
     exit() {},
-    dock: { bounce() {}, hide() {} },
+    dock: { bounce() {}, hide() {}, setMenu() {} },
     /* Electron's order: before-quit, then every window is asked to close, and one that refuses ends the Quit. */
     quit() {
       let prevented = false;

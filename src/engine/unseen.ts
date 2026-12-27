@@ -9,10 +9,10 @@ export const SEEN_WAIT_MS = 1500;
 
 /**
  * Which conversations hold a reply their owner has not seen. The marks are kept with the saved conversations, so every
- * page and device reads the same ones, and a restart, a closed window or a lost connection loses none. The hub says when
- * a turn ended and when a page showed the conversation; `changed` is called with the conversations whose mark came or
- * went. The terminal and a schedule's run are other processes on the same file, so a mark that one of them set or took
- * is noticed the next time this reads.
+ * page and device reads the same ones, and a restart, a closed window or a lost connection loses none. The hub says
+ * when a turn ended and when a page showed the conversation; `changed` is called with the conversations whose mark came
+ * or went, and with none when only their order or a title is another. The terminal and a schedule's run are other
+ * processes on the same file, so a mark that one of them set or took is noticed the next time this reads.
  */
 export class UnseenReplies {
   /** The marked conversations as the clients know them, newest reply first; undefined until they were first read. */
@@ -28,6 +28,11 @@ export class UnseenReplies {
     return this.known?.some((s) => s.id === sessionId) ?? false;
   }
 
+  /** The marked conversations as they were last read, newest reply first. */
+  list(): readonly store.UnseenSession[] {
+    return this.known ?? this.read();
+  }
+
   /**
    * The marked conversations now, newest reply first. The first read is no news to anyone: a client asks for the marks
    * when it connects (session.live). A database that can't be read leaves them as they were.
@@ -39,10 +44,8 @@ export class UnseenReplies {
     } catch {
       return before ?? [];
     }
-    if (before) {
-      const changed = [...idsNotIn(before, this.known), ...idsNotIn(this.known, before)];
-      if (changed.length > 0) this.o.changed(changed);
-    }
+    if (before && JSON.stringify(before) !== JSON.stringify(this.known))
+      this.o.changed([...idsNotIn(before, this.known), ...idsNotIn(this.known, before)]);
     return this.known;
   }
 
@@ -88,7 +91,7 @@ export class UnseenReplies {
     this.read();
   }
 
-  /** Marks the saved conversation. The turn went as it did either way, so a database that can't be written is let be. */
+  /** Marks the saved conversation. The turn went as it did either way, so a database it can't write is let be. */
   private keep(uid: string): void {
     try {
       store.markUnseen(uid);

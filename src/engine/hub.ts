@@ -143,7 +143,23 @@ interface Conversation {
   keptFrom: number;
   /** Names this engine: a conversation reopened after a close or restart numbers its frames from 1 under a new one. */
   generation: string;
+  /** The title its last status gave: a first message names it before the session has the title. */
+  title?: string;
   idleTimer?: NodeJS.Timeout;
+}
+
+/** A conversation as a menu names it. The title is null while it has none. */
+export interface ListedConversation {
+  sessionId: string;
+  title: string | null;
+  cwd: string;
+}
+
+/** The conversations with something to come back for (SessionHub.lists), each in the first list that it belongs in. */
+export interface ConversationLists {
+  waiting: ListedConversation[];
+  running: ListedConversation[];
+  unseen: ListedConversation[];
 }
 
 /** Whether a conversation is running, and whether an approval or a question waits for its owner. */
@@ -220,6 +236,8 @@ export class SessionHub {
   private readonly resuming = new Map<string, Promise<void>>();
   /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
   private readonly observers = new Set<(e: ObservedEvent) => void>();
+  /** Who is told that `lists` may answer something else now. */
+  private readonly listWatchers = new Set<() => void>();
 
   /** The voice option as given; resolved into `voiceState` the first time voice is asked about. */
   private readonly voiceOption?: VoiceEngine | false;
@@ -248,6 +266,7 @@ export class SessionHub {
       waitMs: o.seenWaitMs ?? SEEN_WAIT_MS,
       changed: (sessionIds) => {
         for (const id of sessionIds) this.tellLive(id);
+        this.tellListWatchers();
       },
     });
   }
@@ -286,6 +305,37 @@ export class SessionHub {
     this.observers.add(observer);
     return () => {
       this.observers.delete(observer);
+    };
+  }
+
+  /**
+   * The conversations that wait for their owner, run, or hold a reply they have not seen, as every page marks them:
+   * the open ones in the order they were opened, then the marked ones, newest reply first.
+   */
+  lists(): ConversationLists {
+    const lists: ConversationLists = { waiting: [], running: [], unseen: [] };
+    const listed = new Set<string>();
+    for (const { host, title } of this.conversations.values()) {
+      const info = host.info();
+      if (!info || !(info.waiting || info.busy)) continue;
+      const { sessionId, cwd } = info;
+      listed.add(sessionId);
+      lists[info.waiting ? 'waiting' : 'running'].push({ sessionId, title: info.title ?? (title || null), cwd });
+    }
+    for (const { id, title, cwd } of this.unseen.list())
+      if (!listed.has(id)) lists.unseen.push({ sessionId: id, title, cwd });
+    return lists;
+  }
+
+  /**
+   * Calls `fn` whenever what `lists` answers may have changed, until the returned function is called. Like an observer
+   * it only reads, runs inside a conversation's own send, and must be quick.
+   */
+  watchLists(fn: () => void): () => void {
+    const watcher = () => fn();
+    this.listWatchers.add(watcher);
+    return () => {
+      this.listWatchers.delete(watcher);
     };
   }
 
@@ -333,6 +383,7 @@ export class SessionHub {
     for (const c of all) clearTimeout(c.idleTimer);
     await Promise.all(all.map((c) => c.host.closeAll()));
     this.unseen.close();
+    this.tellListWatchers();
     // Here and not in the host's closeAll: only a process that is ending has to run these early. After an idle close
     // they keep their own time.
     await flushAllCaptures();
@@ -907,6 +958,10 @@ export class SessionHub {
     for (const client of conversation.clients) send(client, frame);
     if (!replayed) this.tellObservers(conversation, frame);
     this.tellActivity(conversation);
+    if (frame.controller?.kind === 'status.changed') {
+      conversation.title = frame.controller.title ?? conversation.title;
+      this.tellListWatchers();
+    }
     if (!replayed) this.noteEnded(conversation, frame);
   }
 
@@ -936,6 +991,7 @@ export class SessionHub {
     if (now.running || now.waiting) this.active.set(id, now);
     else this.active.delete(id);
     this.tellLive(id);
+    this.tellListWatchers();
   }
 
   /**
@@ -946,6 +1002,16 @@ export class SessionHub {
     const activity = this.active.get(sessionId) ?? AT_REST;
     const unseen = this.unseen.has(sessionId) ? { unseen: true as const } : {};
     for (const client of this.attached) send(client, { kind: 'live', sessionId, ...activity, ...unseen });
+  }
+
+  private tellListWatchers(): void {
+    for (const watcher of this.listWatchers) {
+      try {
+        watcher();
+      } catch {
+        // As for an observer: one that fails misses this, and nothing else does.
+      }
+    }
   }
 
   /** Tells every attached client that the saved conversations changed, and which are gone, so each list reads again. */

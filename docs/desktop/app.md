@@ -152,9 +152,19 @@ new one. A new window opens a step down and right of the one in front, never exa
 
 **The menu-bar icon.** Quail keeps a ring in the menu bar that says the same at a glance: empty when nothing runs,
 half filled while a turn runs, filled with the count beside it while something waits for you, and with a dot in the
-middle when a reply was ready while Quail was in the background (bringing Quail to the front clears the dot). Its menu
-has a status line ("2 running · 1 waiting"), Show Quail, New Conversation and Quit Quail. macOS tints it for a light or
-dark menu bar.
+middle when a reply was ready while Quail was in the background (bringing Quail to the front clears the dot). macOS
+tints it for a light or dark menu bar.
+
+Its menu has a status line ("2 running · 1 waiting"), then your conversations under Waiting for you, Running and New
+reply, as the sidebar marks them, whether or not a window shows them. A click brings Quail forward on that
+conversation, or on New if it was deleted in the meantime. Each list names five and then says "2 more…", which shows
+Quail, as Show Quail does; New Conversation and Quit Quail come last. A conversation is named by its title and its
+folder ("Fix the login · quail"), which a notification never does: this menu opens only when you click it. The engine
+tells the app what the lists hold each time one of them or a title changes (`conversations` in `electron/messages.ts`),
+and a menu is replaced only then, so one you have open stays open while a reply streams.
+
+**The Dock icon's menu** has New Conversation and the five folders you opened last, under the names Open Recent gives
+them. A click opens a conversation there in the mode the folder was last opened in.
 
 **Keeping the Mac awake.** While a turn runs in any conversation, Quail keeps the Mac from going to sleep on its own,
 so a long reply from the local model finishes with nobody at the keyboard. The display still sleeps, and closing the

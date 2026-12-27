@@ -45,6 +45,8 @@ beforeEach(() => {
 afterEach(async () => {
   await engine?.shutdown();
   engine = undefined;
+  // The tests of this file share one database, and an engine posts the replies it holds that nobody has seen.
+  for (const { id } of store.unseenSessions()) store.markSeen(id);
 });
 
 function testConfig(): Config {
@@ -180,6 +182,9 @@ type Attention = Extract<EngineToMain, { type: 'attention' }>;
 const attentionOf = (posted: EngineToMain[]) => posted.filter((m): m is Attention => m.type === 'attention');
 const kindOf = (m: Attention) => (m.controller as { kind?: string }).kind;
 
+type Lists = Extract<EngineToMain, { type: 'conversations' }>;
+const listsOf = (posted: EngineToMain[]) => posted.filter((m): m is Lists => m.type === 'conversations');
+
 describe('the engine process', () => {
   it('posts ready with the version and the notify settings', () => {
     const config = testConfig();
@@ -248,7 +253,7 @@ describe('the engine process', () => {
     expect(controllerKinds).toContain(undefined);
     expect(controllerKinds).toContain('command.output');
     expect(ATTENTION_KINDS).not.toContain('command.output');
-    expect(posted.map((m) => m.type)).toEqual(['ready', 'attention', 'attention']);
+    expect(new Set(posted.map((m) => m.type))).toEqual(new Set(['ready', 'attention', 'conversations']));
     expect(attentionOf(posted).map(kindOf)).toEqual(['turn.started', 'turn.ended']);
   });
 
@@ -352,6 +357,114 @@ describe('the engine process', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/^--- \d{4}-\d\d-\d\dT[\d:.]+Z The Mac woke from sleep\.\n$/);
     expect(posted.map((m) => m.type)).toEqual(['ready']);
+  });
+});
+
+describe('the lists of conversations the engine tells the main process', () => {
+  /** A chat in a folder of its own with one message sent, and the folder. */
+  async function chat(window: ReturnType<typeof connect>, text: string) {
+    const cwd = projectDir();
+    const sessionId = (await window.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+    await window.result('turn.submit', { sessionId, text });
+    return { sessionId, cwd };
+  }
+  const latest = (posted: EngineToMain[]) => listsOf(posted).at(-1);
+  const unseenTitles = (posted: EngineToMain[]) => latest(posted)?.unseen.map((c) => c.title);
+
+  it('names each that runs, waits or holds a reply nobody has seen, once and with no window open', async () => {
+    const { send, posted } = start();
+    const window = connect(send);
+    const cwd = projectDir();
+    scriptApprovalTurn(cwd);
+    const sessionId = (await window.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await window.result('turn.submit', { sessionId, text: 'edit a.txt' });
+    window.hangUp();
+
+    const row = { sessionId, title: 'edit a.txt', cwd };
+    const waits = await waitFor(() => listsOf(posted).find((m) => m.waiting.length > 0), 'it to wait');
+    expect(waits).toEqual({ type: 'conversations', waiting: [row], running: [], unseen: [] });
+    // It ran before it waited, and the title of its first message was known by then.
+    expect(listsOf(posted)).toContainEqual({ type: 'conversations', waiting: [], running: [row], unseen: [] });
+
+    const back = connect(send);
+    await back.result('session.attach', { sessionId, afterSeq: 0 });
+    const asked = await waitFor(
+      () => attentionOf(posted).find((m) => kindOf(m) === 'approval.requested')?.controller,
+      'the approval',
+    );
+    const { decisionId } = asked as { decisionId: string };
+    await back.result('decision.answer', { sessionId, decisionId, answer: 'yes' });
+    back.hangUp();
+    const unseen = await waitFor(() => listsOf(posted).find((m) => m.unseen.length > 0), 'the mark');
+    expect(unseen).toEqual({ type: 'conversations', waiting: [], running: [], unseen: [row] });
+  });
+
+  it('posts them only when one of them or a title changed, however much a turn streams', async () => {
+    const { send, posted } = start();
+    fake.script = [{ content: 'One two three four five six seven eight nine ten.' }];
+    const window = connect(send);
+    const { sessionId, cwd } = await chat(window, 'count');
+    window.hangUp();
+    await waitFor(() => (latest(posted)?.unseen.length ? true : undefined), 'the mark');
+    const lists = listsOf(posted).map((m) => JSON.stringify(m));
+    expect(lists.filter((m, i) => m === lists[i - 1])).toEqual([]);
+    expect(latest(posted)?.unseen).toEqual([{ sessionId, title: 'count', cwd }]);
+    expect(lists.length).toBeLessThanOrEqual(4);
+  });
+
+  it('follows a rename and a delete of one that is only saved', async () => {
+    const { send, posted } = start();
+    fake.script = [{ content: 'Hello.' }];
+    const { sessionId } = await chat(connect(send), 'hello there');
+    await waitFor(() => (unseenTitles(posted)?.length ? true : undefined), 'the mark');
+
+    const window = connect(send);
+    await window.result('session.close', { sessionId }).catch(() => {});
+    await window.result('sessions.rename', { sessionId, title: 'Greetings' });
+    await waitFor(() => (unseenTitles(posted)?.[0] === 'Greetings' ? true : undefined), 'the new title');
+    await window.result('sessions.delete', { sessionIds: [sessionId] });
+    expect(latest(posted)).toEqual({ type: 'conversations', waiting: [], running: [], unseen: [] });
+  });
+
+  it('puts the newest reply first, also when its conversation was marked already', async () => {
+    const { send, posted } = start();
+    fake.script = [{ content: 'One.' }, { content: 'Two.' }, { content: 'Three.' }];
+    const window = connect(send);
+    const first = await chat(window, 'first');
+    await waitFor(() => (unseenTitles(posted)?.length === 1 ? true : undefined), 'the first mark');
+    await chat(window, 'second');
+    await waitFor(() => (unseenTitles(posted)?.join() === 'second,first' ? true : undefined), 'the second mark');
+    await window.result('turn.submit', { sessionId: first.sessionId, text: 'again' });
+    window.hangUp();
+    await waitFor(() => (unseenTitles(posted)?.join() === 'first,second' ? true : undefined), 'the new order');
+  }, 15_000);
+
+  it('drops one from New reply when a page says it was seen', async () => {
+    const { send, posted } = start();
+    fake.script = [{ content: 'Hello.' }];
+    const window = connect(send);
+    const { sessionId } = await chat(window, 'hi');
+    await waitFor(() => (unseenTitles(posted)?.length ? true : undefined), 'the mark');
+    await window.result('sessions.seen', { sessionId });
+    expect(latest(posted)?.unseen).toEqual([]);
+  });
+
+  it('posts what an earlier engine left unseen, after ready', async () => {
+    const first = start();
+    fake.script = [{ content: 'Hello.' }];
+    const { sessionId, cwd } = await chat(connect(first.send), 'before the restart');
+    await waitFor(() => attentionOf(first.posted).find((m) => kindOf(m) === 'turn.ended'), 'the turn to end');
+    await engine?.shutdown();
+
+    const { posted } = start();
+    expect(posted.slice(1)).toEqual([
+      {
+        type: 'conversations',
+        waiting: [],
+        running: [],
+        unseen: [{ sessionId, title: 'before the restart', cwd }],
+      },
+    ]);
   });
 });
 

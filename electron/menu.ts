@@ -287,10 +287,43 @@ function openRecent(
   send: (c: MenuCommand) => void,
 ): MenuItemConstructorOptions[] {
   if (recent.length === 0) return [{ label: 'No recent folders', enabled: false }];
-  return recent.map((f) => ({
-    label: asLabel(withTilde(f.path, home)),
-    click: () => send({ kind: 'openFolder', path: f.path, mode: f.mode }),
+  return folderItems(recent, home, send);
+}
+
+function folderItems(
+  folders: DockFolder[],
+  home: string | undefined,
+  send: (c: Extract<DesktopCommand, { kind: 'openFolder' }>) => void,
+): MenuItemConstructorOptions[] {
+  return folders.map(({ path, mode }) => ({
+    label: asLabel(withTilde(path, home)),
+    click: () => send({ kind: 'openFolder', path, mode }),
   }));
+}
+
+/** What an item in the Dock icon's menu asks for. */
+export type DockCommand = 'newConversation' | Extract<DesktopCommand, { kind: 'openFolder' }>;
+
+/** A recent folder without when it was opened, which the Dock's menu does not show. */
+type DockFolder = Pick<RecentFolder, 'path' | 'mode'>;
+
+/** How many recent folders the Dock icon's menu has: macOS puts the open windows and its own items in it too. */
+const DOCK_FOLDERS = 5;
+
+/** The folders the Dock icon's menu shows, and so all that a new menu is built for. */
+export const dockFolders = (recent: RecentFolder[]): DockFolder[] =>
+  recent.slice(0, DOCK_FOLDERS).map(({ path, mode }) => ({ path, mode }));
+
+/** The Dock icon's menu: New Conversation, then the newest folders under the names Open Recent gives them. */
+export function dockMenu(
+  folders: DockFolder[],
+  home: string | undefined,
+  send: (c: DockCommand) => void,
+): MenuItemConstructorOptions[] {
+  return [
+    { label: 'New Conversation', click: () => send('newConversation') },
+    ...(folders.length > 0 ? [separator, ...folderItems(folders, home, send)] : []),
+  ];
 }
 
 /** A path with the home folder written `~`, as a Mac shows it, so folders with the same name tell apart. */

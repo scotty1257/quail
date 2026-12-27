@@ -1,3 +1,4 @@
+import type { ConversationLists, ListedConversation } from '../src/engine/hub';
 import { DEFAULT_PROVIDERS } from '../src/llm/providers';
 
 /**
@@ -37,8 +38,17 @@ export type EngineToMain =
   | { type: 'ready'; version: string; notify: { on: boolean; afterSeconds: number } }
   /** An attention frame from any conversation, with the folder it runs in (all a notification may name). */
   | { type: 'attention'; sessionId: string; cwd: string; controller: unknown }
+  /**
+   * The conversations that wait, run or hold a reply nobody has seen, whole each time one of them or a title changed:
+   * what the menu-bar menu lists. Their titles are for that menu alone, which opens only on a click; a notification
+   * shows on a locked screen and never has one.
+   */
+  | ({ type: 'conversations' } & ConversationLists)
   /** Shutdown finished: every conversation is saved and the database is closed, so the process may exit. */
   | { type: 'closed' };
+
+/** No conversation in any list: what the main process holds until the engine says, and once the engine stopped. */
+export const NO_CONVERSATIONS: Readonly<ConversationLists> = { waiting: [], running: [], unseen: [] };
 
 /**
  * ui.notify and ui.notifyAfter as config.ts defaults them: what the main process uses until the engine's `ready` says,
@@ -118,7 +128,8 @@ function envVarsFrom(value: unknown): Record<string, string | null> | undefined 
  * engine, so every field is read by shape and only the message's own fields are kept: a malformed field must never
  * throw in the main process, which has no handler to catch it. A `ready` is still the engine being ready, so a
  * malformed version or notify setting takes a safe default rather than dropping it; an `attention` without a string
- * session and folder is dropped. `controller` stays unknown, as Attention reads it.
+ * session and folder is dropped, and so is an entry of a list of conversations without them (it may have no title).
+ * `controller` stays unknown, as Attention reads it.
  */
 export function asEngineToMain(data: unknown): EngineToMain | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
@@ -133,11 +144,29 @@ export function asEngineToMain(data: unknown): EngineToMain | undefined {
     case 'attention':
       if (typeof msg.sessionId !== 'string' || typeof msg.cwd !== 'string') return undefined;
       return { type: 'attention', sessionId: msg.sessionId, cwd: msg.cwd, controller: msg.controller };
+    case 'conversations':
+      return {
+        type: 'conversations',
+        waiting: listedFrom(msg.waiting),
+        running: listedFrom(msg.running),
+        unseen: listedFrom(msg.unseen),
+      };
     case 'closed':
       return { type: 'closed' };
     default:
       return undefined;
   }
+}
+
+/** One list of a `conversations` message, with only the entries that name a session and a folder. */
+function listedFrom(value: unknown): ListedConversation[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    const { sessionId, title, cwd } = entry as Record<string, unknown>;
+    if (typeof sessionId !== 'string' || typeof cwd !== 'string') return [];
+    return [{ sessionId, title: typeof title === 'string' ? title : null, cwd }];
+  });
 }
 
 /** The notify settings a `ready` carries, each one that isn't well formed replaced by its default. */

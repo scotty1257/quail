@@ -26,7 +26,15 @@ import {
   SHUTDOWN_WAIT_MS,
 } from '../electron/engineproc';
 import { droppedFolder, linkAction } from '../electron/links';
-import { isForDocuments, type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
+import {
+  type DockCommand,
+  dockFolders,
+  dockMenu,
+  isForDocuments,
+  type MenuCommand,
+  type MenuState,
+  menuTemplate,
+} from '../electron/menu';
 import {
   asEngineToMain,
   DEFAULT_NOTIFY,
@@ -528,6 +536,36 @@ describe('asEngineToMain', () => {
       type: 'ready',
       version: 'unknown',
       notify: DEFAULT_NOTIFY,
+    });
+  });
+
+  it('reads the lists of conversations entry by entry, leaving out what is not one', () => {
+    const row = { sessionId: 's', title: 'Fix it', cwd: '/w' };
+    expect(
+      asEngineToMain({
+        type: 'conversations',
+        waiting: [{ ...row, extra: 1 }, null, 'x', { ...row, sessionId: 1 }, { ...row, cwd: undefined }],
+        running: 'none',
+        unseen: [
+          { ...row, title: null },
+          { ...row, title: 7 },
+        ],
+        extra: 1,
+      }),
+    ).toEqual({
+      type: 'conversations',
+      waiting: [row],
+      running: [],
+      unseen: [
+        { ...row, title: null },
+        { ...row, title: null },
+      ],
+    });
+    expect(asEngineToMain({ type: 'conversations' })).toEqual({
+      type: 'conversations',
+      waiting: [],
+      running: [],
+      unseen: [],
     });
   });
 
@@ -1235,6 +1273,41 @@ describe('menuTemplate', () => {
     expect(folder.label).toBe('/w/R&&D');
     (folder.click as () => void)();
     expect(m.sent).toEqual([{ kind: 'openFolder', path: '/w/R&D', mode: 'code' }]);
+  });
+
+  it('gives the Dock New Conversation and the five newest folders, under the names Open Recent has', () => {
+    const recent = ['/Users/me/a', '/w/R&D', '/w/c', '/w/d', '/w/e', '/w/f'].map((path, i) => ({
+      path,
+      mode: i === 1 ? ('work' as const) : ('code' as const),
+      openedAt: 10 - i,
+    }));
+    const sent: DockCommand[] = [];
+    const dock = dockMenu(dockFolders(recent), '/Users/me', (c) => sent.push(c));
+    expect(dock.map((i) => i.label ?? i.type)).toEqual([
+      'New Conversation',
+      'separator',
+      '~/a',
+      '/w/R&&D',
+      '/w/c',
+      '/w/d',
+      '/w/e',
+    ]);
+    const names = (menu({ recent, home: '/Users/me' }).find('Open Recent').submenu as MenuItemConstructorOptions[]).map(
+      (i) => i.label,
+    );
+    expect(dock.slice(2).map((i) => i.label)).toEqual(names.slice(0, 5));
+    (dock[0].click as () => void)();
+    (dock[3].click as () => void)();
+    expect(sent).toEqual(['newConversation', { kind: 'openFolder', path: '/w/R&D', mode: 'work' }]);
+  });
+
+  it('gives the Dock New Conversation alone when no folder was opened yet', () => {
+    expect(dockMenu([], '/Users/me', () => {}).map((i) => i.label ?? i.type)).toEqual(['New Conversation']);
+  });
+
+  it('does not see a folder opened again, in the same place and mode, as a change to the Dock’s menu', () => {
+    const folder = { path: '/w', mode: 'code' as const };
+    expect(dockFolders([{ ...folder, openedAt: 1 }])).toEqual(dockFolders([{ ...folder, openedAt: 2 }]));
   });
 
   it('finds in the page from Edit, which keeps every item the standard menu has', () => {

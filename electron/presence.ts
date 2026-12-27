@@ -1,5 +1,11 @@
+import { basename } from 'node:path';
 import type { MenuItemConstructorOptions } from 'electron';
+import type { ConversationLists, ListedConversation } from '../src/engine/hub';
 import { type AttentionCounts, notificationFor } from '../src/interaction/attention';
+import { clipToWords } from '../src/interaction/describe';
+import { nameInOneLine } from '../src/util/text';
+import type { DesktopCommand } from '../web/src/desktop';
+import { asLabel } from './contextmenu';
 import type { TrayGlyph } from './glyphs';
 
 /**
@@ -47,18 +53,82 @@ export function trayState(counts: AttentionCounts, done: boolean): TrayState {
 }
 
 /** What an item in the menu-bar icon's menu asks for. */
-export type TrayCommand = 'show' | 'newConversation' | 'quit';
+export type TrayCommand = 'show' | 'newConversation' | 'quit' | Extract<DesktopCommand, { kind: 'openConversation' }>;
 
-/** The menu-bar icon's menu: the status line, then Show Quail, New Conversation and Quit Quail. */
-export function trayMenu(state: TrayState, send: (c: TrayCommand) => void): MenuItemConstructorOptions[] {
+/** What the menu-bar icon's menu shows, and so all that a new menu is built for. */
+export interface TrayMenuState {
+  status: TrayState['status'];
+  conversations: Readonly<ConversationLists>;
+}
+
+/** How many conversations each list in the menu names before "2 more…". */
+const LISTED = 5;
+
+/** How much of a title and of a folder's name an item has: enough to know it by, in a menu of a usual width. */
+const TITLE_CHARS = 40;
+const FOLDER_CHARS = 24;
+
+/** The status line for the counts when no turn runs, nothing waits and no reply is ready (trayState). */
+const NOTHING_RUNS = 'Nothing running';
+
+/**
+ * The menu-bar icon's menu: the status line, the conversations that wait for you, that run and that have a new reply,
+ * then Show Quail, New Conversation and Quit Quail. The line counts turns, and the lists also have a conversation that
+ * something else holds (/compact): above one, the line does not say that nothing runs.
+ */
+export function trayMenu(
+  { status, conversations }: TrayMenuState,
+  home: string,
+  send: (c: TrayCommand) => void,
+): MenuItemConstructorOptions[] {
+  const { waiting, running, unseen } = conversations;
+  const isWrong = status === NOTHING_RUNS && waiting.length + running.length > 0;
   return [
-    { label: state.status, enabled: false },
+    ...(isWrong ? [] : [{ label: status, enabled: false }]),
+    ...listItems('Waiting for you', waiting, home, send),
+    ...listItems('Running', running, home, send),
+    ...listItems('New reply', unseen, home, send),
     { type: 'separator' },
     { label: 'Show Quail', click: () => send('show') },
     { label: 'New Conversation', click: () => send('newConversation') },
     { type: 'separator' },
     { label: 'Quit Quail', click: () => send('quit') },
   ];
+}
+
+/** One list under its heading, each item opening its conversation; none is no heading either. */
+function listItems(
+  heading: string,
+  list: ListedConversation[],
+  home: string,
+  send: (c: TrayCommand) => void,
+): MenuItemConstructorOptions[] {
+  if (list.length === 0) return [];
+  const more = list.length - LISTED;
+  return [
+    { type: 'separator' },
+    { label: heading, type: 'header' },
+    ...list.slice(0, LISTED).map((c) => ({
+      label: conversationLabel(c, home),
+      click: () => send({ kind: 'openConversation', sessionId: c.sessionId }),
+    })),
+    ...(more > 0 ? [{ label: `${more} more…`, click: () => send('show') }] : []),
+  ];
+}
+
+/** A conversation's title and its folder's name, which the home folder has none of worth naming: "Fix it · quail". */
+function conversationLabel({ title, cwd }: ListedConversation, home: string): string {
+  // On one line first, so that what is cut is what would show.
+  const words = nameInOneLine((title ?? '').replace(/\s+/g, ' ').trim()) || 'Untitled conversation';
+  const folder = cwd.replace(/\/+$/, '') === home ? '' : nameInOneLine(basename(cwd));
+  return [clipToWords(words, TITLE_CHARS), ...(folder ? [clipToWords(folder, FOLDER_CHARS)] : [])]
+    .map(asLabel)
+    .join(' · ');
+}
+
+/** Whether a conversation still waits, runs or has a new reply. */
+export function isListed({ waiting, running, unseen }: Readonly<ConversationLists>, sessionId: string): boolean {
+  return [waiting, running, unseen].some((list) => list.some((c) => c.sessionId === sessionId));
 }
 
 /** The title of the notification for a reply that is ready, which is what marks the menu-bar icon done. */
