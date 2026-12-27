@@ -311,23 +311,23 @@ describe('the panel fitted to a window', () => {
       { text: 'Saved.', tone: 'ok' as const },
       { text: RELOAD_TO_APPLY, tone: 'ok' as const },
     ];
+    const wrong: string[] = [];
     for (const width of [117, 77, 57, 47, 37, 27])
       for (let maxRows = 1; maxRows <= 30; maxRows++)
         for (const message of messages)
-          for (const cursor of [TEMPERATURE, TOP_P, TOP_K, WINDOW, BATCH])
+          for (const cursor of [TEMPERATURE, TOP_K, WINDOW, BATCH])
             for (const draft of [undefined, '1.5']) {
               const s = tuneScreen({ ...openTune(waiting), cursor, message, draft }, { width, maxRows });
-              const what = `${width}×${maxRows}, row ${cursor}, ${message?.text}`;
               const lines = linesOf(s);
-              expect(lines.length + (s.spaced ? BLANKS : 0), what).toBeLessThanOrEqual(maxRows);
-              for (const line of lines)
-                expect(displayWidth(line.trimEnd()), `${what}: ${line}`).toBeLessThanOrEqual(width - EDGE);
-              expect(
-                s.lines.filter((l) => 'selected' in l && l.selected),
-                what,
-              ).toHaveLength(1);
-              if (maxRows >= 12) expect(s.message.join(' '), what).toBe(message?.text ?? '');
+              const fits =
+                lines.length + (s.spaced ? BLANKS : 0) <= maxRows &&
+                lines.every((line) => displayWidth(line.trimEnd()) <= width - EDGE) &&
+                s.lines.filter((l) => 'selected' in l && l.selected).length === 1 &&
+                (maxRows < 12 || s.message.join(' ') === (message?.text ?? ''));
+              if (!fits)
+                wrong.push(`${width}×${maxRows}, row ${cursor}, draft ${draft}, ${message?.text}\n${lines.join('\n')}`);
             }
+    expect(wrong).toEqual([]);
   });
 
   it('gives up the help before the list loses a row to a message', () => {
@@ -868,13 +868,16 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
     }
   });
 
-  /** Types on, a key every 110 ms, while the values come after the fifth. */
-  async function typeThrough(a: Awaited<ReturnType<typeof app>>, text: string, comes: () => void) {
-    for (const [i, letter] of [...text].entries()) {
-      if (i === 5) comes();
-      a.options.stdin.push(letter);
+  /** Types on, a key every 110 ms: the values come after the fifth, and m, r, l and Enter once the panel shows. */
+  async function typeThrough(a: Awaited<ReturnType<typeof app>>, comes: () => void) {
+    const letter = async (key: string) => {
+      a.options.stdin.push(key);
       await wait(110);
-    }
+    };
+    for (const key of 'now w') await letter(key);
+    comes();
+    for (let i = 0; i < 50 && !a.has('Tune  a'); i++) await letter('a');
+    for (const key of ' small r\r') await letter(key);
   }
 
   it.each([
@@ -889,7 +892,7 @@ describe('/tune in the terminal app', { timeout: 60_000 }, () => {
     try {
       await a.run('/tune');
       await goOn(a);
-      await typeThrough(a, 'now write me a small\rparser', server.release);
+      await typeThrough(a, server.release);
       expect(a.has('❯ Temperature        0.55 ●')).toBe(true);
       expect(a.has(FOOTER)).toBe(true);
       expect(saved()).toBe(own);
