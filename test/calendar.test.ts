@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { agendaOf, type CalendarEvent, eventLine, movedLine, repeatDates } from '../src/calendar';
+import { agendaOf, allDayEnd, type CalendarEvent, eventLine, movedLine, repeatDates } from '../src/calendar';
 
 const inNewYork = () => vi.stubEnv('TZ', 'America/New_York');
 // Also at once: the tables of it.each make their dates while the file loads, before any beforeEach.
@@ -355,6 +355,42 @@ describe('the events of some days', () => {
       'Thu, Dec 31, all day: B',
     ]);
     expect(lines([lastSecond, sameMoment], '2027-01-01', '2027-01-02')).toEqual([]);
+  });
+
+  // Calendar gives the end of an event either way, so times are compared by this one.
+  it('have one end for an all-day event, whichever way Calendar gives it', () => {
+    const trip = event({ allDay: true, start: '2026-12-31', end: '2027-01-02' });
+    const lastSecond = new Date(at('2027-01-02').getTime() - 1000);
+    expect(allDayEnd(trip)).toEqual(at('2027-01-02'));
+    expect(allDayEnd({ ...trip, end: lastSecond })).toEqual(at('2027-01-02'));
+    expect(allDayEnd({ ...trip, end: trip.start })).toEqual(at('2027-01-01'));
+  });
+
+  it('say which event each is, and which date of a series', () => {
+    const events = [
+      event({ uid: 'D', start: '2026-12-31 14:00', end: '2026-12-31 15:30' }),
+      event({ uid: 'S', start: '2026-09-03 09:00', end: '2026-09-03 09:15', rule: 'FREQ=WEEKLY' }),
+    ];
+    const agenda = agendaOf(events, { from: at('2026-12-31'), to: at('2027-01-01') });
+    expect(agenda.events).toEqual([
+      {
+        uid: 'S',
+        date: '2026-12-31',
+        title: 'Standup',
+        place: '',
+        allDay: false,
+        start: at('2026-12-31 09:00'),
+        end: at('2026-12-31 09:15'),
+      },
+      {
+        uid: 'D',
+        title: 'Standup',
+        place: '',
+        allDay: false,
+        start: at('2026-12-31 14:00'),
+        end: at('2026-12-31 15:30'),
+      },
+    ]);
   });
 
   it('name an event without a title, and cut a very long one', () => {

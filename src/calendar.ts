@@ -35,7 +35,54 @@ export interface Range {
 }
 
 /** One time an event takes place. An all-day one ends at the midnight after its last day. */
-export type Occurrence = Pick<CalendarEvent, 'title' | 'place' | 'allDay' | 'start' | 'end'>;
+export interface Occurrence extends Pick<CalendarEvent, 'title' | 'place' | 'allDay' | 'start' | 'end'> {
+  /** The event it is of: the series' own uid for a date that is sure to have been changed, whatever uid it got then. */
+  uid: string;
+  /**
+   * Which date of the series it is, as "2027-01-11": the one the rule gives, wherever the date stands now. Absent for an
+   * event that doesn't repeat.
+   */
+  date?: string;
+  /**
+   * The uid Calendar keeps a changed date under, when that isn't `uid`. Whoever looks the event up there needs this one:
+   * under the other it finds the series, with the guests and the times of that.
+   */
+  ownUid?: string;
+}
+
+/** A uid that ends as the names below do: with a date or a number. */
+const READS_LIKE_A_NAME = /(\/\d+-\d\d-\d\d|#\d+)$/;
+
+/**
+ * The name of an event that shares its uid with no other. The sender of an invitation picks its uid, so one that reads
+ * like a name quail gives is marked: it could take the name of a date otherwise.
+ */
+function nameOf({ uid, date }: Occurrence): string {
+  if (date) return `${uid}/${date}`;
+  return READS_LIKE_A_NAME.test(uid) ? `${uid}#1` : uid;
+}
+
+/**
+ * One name for each event of a list, so that a change to an event can be told from another event: "S/2027-01-11" for a
+ * date of a series, else the uid. No two are the same. An event keeps its name from one look at the calendar to the
+ * next, but for these:
+ * - Two that would have one name, such as an invitation that is in two calendars, are "X" and "X#2" by the list's order,
+ *   and nothing here says which calendar each is in. When the first is over, or comes behind the second, the second is
+ *   "X", though nothing about it changed. So where a name has such a number in one of two looks, the events of that
+ *   uid have to be compared by what they are before one is said to have changed or to be gone.
+ * - A changed date with a uid of its own has the name of the date only while it is sure to be it (changeOf). Moved to
+ *   another hour it goes by its own uid, and the date the rule gives is listed again.
+ * - A day is by this Mac's clock, so after a trip to another time zone an evening series can have other names.
+ */
+export function namesOf(events: readonly Occurrence[]): string[] {
+  const given = new Map<string, number>();
+  return events.map((event) => {
+    const name = nameOf(event);
+    const nth = (given.get(name) ?? 0) + 1;
+    given.set(name, nth);
+    return nth === 1 ? name : `${name}#${nth}`;
+  });
+}
 
 /** A date of a series, and the single event it may have become. */
 export interface Moved {
@@ -84,6 +131,10 @@ function dateOfDay(day: number): { year: number; month: number; date: number } {
   const d = new Date(day * DAY_MS);
   return { year: d.getUTCFullYear(), month: d.getUTCMonth(), date: d.getUTCDate() };
 }
+
+/** The day of `d` as "2027-01-11", in no language. */
+const dayName = (d: Date): string =>
+  [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 
 /** 0 for Sunday. 1 January 1970 was a Thursday. */
 const weekdayOf = (day: number): number => (((day + 4) % 7) + 7) % 7;
@@ -336,12 +387,13 @@ export function repeatDates(text: string, start: Date, allDay: boolean, range: R
 }
 
 /** The midnight after an all-day event's last day. Calendar gives that, or the last second of the day. */
-function allDayEnd({ start, end }: CalendarEvent): Date {
+export function allDayEnd({ start, end }: CalendarEvent): Date {
   const lastDay = Math.max(dayOf(start), dayOf(new Date(end.getTime() - 1)));
   return fromWallClock((lastDay + 1) * DAY_MS);
 }
 
 const firstOccurrence = (event: CalendarEvent): Occurrence => ({
+  uid: event.uid,
   title: event.title,
   place: event.place,
   allDay: event.allDay,
@@ -351,7 +403,7 @@ const firstOccurrence = (event: CalendarEvent): Occurrence => ({
 
 /** The occurrence of a series that starts at `start`: as long as the first, on the clock. */
 function occurrenceAt(first: Occurrence, start: Date): Occurrence {
-  return { ...first, start, end: fromWallClock(wallClock(start) + lengthOf(first)) };
+  return { ...first, start, end: fromWallClock(wallClock(start) + lengthOf(first)), date: dayName(start) };
 }
 
 const lengthOf = ({ start, end }: Occurrence): number => wallClock(end) - wallClock(start);
@@ -435,6 +487,14 @@ function changeOf(single: CalendarEvent, all: Series[]): Change | undefined {
   return { ...found, single, isSure: sure !== undefined };
 }
 
+/** The single event as it is listed: one that is sure to be a date of the series goes by the name of that date. */
+function changedOccurrence({ series, date, single, isSure }: Change): Occurrence {
+  const event = firstOccurrence(single);
+  if (!isSure) return event;
+  const { uid } = series.event;
+  return { ...event, uid, date: dayName(date), ...(event.uid !== uid && { ownUid: event.uid }) };
+}
+
 /** What a series comes to in the range, less the dates that were deleted and those that are sure to have changed. */
 function seriesIn(series: Series, changes: Change[], range: Range): Pick<Agenda, 'events' | 'moved'> {
   const { event, first, dates } = series;
@@ -447,10 +507,10 @@ function seriesIn(series: Series, changes: Change[], range: Range): Pick<Agenda,
       .filter(({ date, isSure }) => isHere(date) && (isSure || !isChanged(date)))
       // One whose length or place alone changed is listed as it is now, and there is nothing to say about it.
       .filter(({ date, single }) => date.getTime() !== single.start.getTime())
-      .map(({ date, single, isSure }) => ({
-        from: occurrenceAt(first, date),
-        to: firstOccurrence(single),
-        isSure,
+      .map((change) => ({
+        from: occurrenceAt(first, change.date),
+        to: changedOccurrence(change),
+        isSure: change.isSure,
       })),
   };
 }
@@ -471,7 +531,10 @@ export function agendaOf(events: CalendarEvent[], range: Range): Agenda {
   const series = events.filter((event) => event.rule).map((event) => seriesOf(event, range));
   const changes = singles.flatMap((single) => changeOf(single, series) ?? []);
   const repeated = series.map((each) => seriesIn(each, changes, range));
-  const once = singles.map(firstOccurrence).filter((event) => isIn(range, event));
+  const changed = new Map(changes.map((change) => [change.single, changedOccurrence(change)]));
+  const once = singles
+    .map((single) => changed.get(single) ?? firstOccurrence(single))
+    .filter((event) => isIn(range, event));
   const unreadable = series.filter(({ isReadable, event }) => !isReadable && event.start < range.to);
   return {
     events: [...once, ...repeated.flatMap((found) => found.events)].sort(inOrder),
@@ -492,7 +555,10 @@ const momentText = (d: Date, withYear: boolean): string =>
 export const fullDay = (d: Date): string => dayText(d, true);
 
 /** When it takes place: "Thu, Dec 31, 9:00 AM to 10:00 AM", or "Thu, Dec 31 to Sat, Jan 2, all day". */
-export function timesText({ allDay, start, end }: Occurrence, withYear = false): string {
+export function timesText(
+  { allDay, start, end }: Pick<Occurrence, 'allDay' | 'start' | 'end'>,
+  withYear = false,
+): string {
   if (allDay) {
     const lastDay = fromWallClock((dayOf(end) - 1) * DAY_MS);
     const until = dayOf(lastDay) > dayOf(start) ? ` to ${dayText(lastDay, withYear)}` : '';

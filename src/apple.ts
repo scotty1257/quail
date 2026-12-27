@@ -29,7 +29,7 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
  * Runs an AppleScript and gives what it returns. `args` reach its `on run argv`. The first must not start with a dash,
  * or osascript takes it for an option of its own.
  */
-async function osascript(
+export async function osascript(
   script: string,
   { timeout = 15000, args = [], signal }: { timeout?: number; args?: string[]; signal?: AbortSignal } = {},
 ): Promise<string> {
@@ -342,10 +342,10 @@ function savedEvent(printed: string): CalendarEvent | undefined {
 const midnight = (d: Date, later = 0): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate() + later);
 
 /** The agenda of some days, and how many events Calendar gave in a form quail can't read. */
-type ReadAgenda = Agenda & { lost: number };
+export type ReadAgenda = Agenda & { lost: number };
 
 /** What the Calendar app has in `range`. It can take many seconds on a big calendar, so it has a time limit. */
-async function readAgenda(range: Range, limit: { timeout: number; signal?: AbortSignal }): Promise<ReadAgenda> {
+export async function readAgenda(range: Range, limit: { timeout: number; signal?: AbortSignal }): Promise<ReadAgenda> {
   const { from, to } = withMargin(range);
   const printed = await osascript(READ_EVENTS_SCRIPT, { args: [momentArg(from), momentArg(to)], ...limit });
   const saved = printed ? printed.split(EVENT_END).map(savedEvent) : [];
@@ -425,8 +425,11 @@ interface RemindersArgs {
   minutes?: number;
 }
 
+/** An event Calendar doesn't have yet: it gives the uid when it adds one. */
+type NewEvent = Omit<Occurrence, 'uid' | 'date' | 'ownUid'>;
+
 /** The event an add_event call asks for, or why it can't be added. */
-function eventAsked({ title, when, minutes = EVENT_MINUTES }: RemindersArgs): Occurrence | { problem: string } {
+function eventAsked({ title, when, minutes = EVENT_MINUTES }: RemindersArgs): NewEvent | { problem: string } {
   if (title === undefined || isBlank(title)) return { problem: 'title is required: a blank event is not saved.' };
   if (when === undefined || isBlank(when))
     return { problem: 'when is required: YYYY-MM-DD HH:MM, or YYYY-MM-DD for an all-day event.' };
