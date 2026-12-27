@@ -573,6 +573,19 @@ defaults and docs that described features that didn't exist. Fixed and landed on
      OpenRouter request, steering on Ornith-35B, Fork and Send now in a browser and in Quail.app, and a schedule that
      launchd starts, also after the Mac slept and with another model loaded.
 
+- [ ] **An assistant that acts** (2026-12-27, owner request, outside the 1.0 list below). quail notices things and
+  speaks first, earns the right to act by itself one kind of action at a time, works on missions over days, remembers
+  what was on the screen, learns a task from being shown it once, and talks live. One kernel decides (`src/autonomy/`),
+  one keeper watches, and every act is a row before it happens. Built on the branch `jarvis`, everything off until it
+  is switched on. The contract and the six specs are in docs/superpowers/specs/2026-12-27-assistant/, the items and
+  their waves in docs/superpowers/plans/2026-12-27-assistant.md.
+  1. [ ] The kernel, the keeper, mail, Undo, the Assistant page, summaries, the phone (waves 1 to 16).
+  2. [ ] Missions (waves 17 to 25).
+  3. [ ] Recall (waves 26 to 33).
+  4. [ ] Watch me once (waves 34 to 39).
+  5. [ ] Live voice (waves 40 to 46).
+  6. [ ] What only the owner can try: section 5 of the plan.
+
 - [x] **Tune each local model** (2026-12-26, owner request, outside the 1.0 list below). `/tune` in the terminal, quail
   web and Quail.app sets a local model's sampling, context window and prompt batch size, beside what its GGUF suggests
   (protocol 1.27). What the surfaces share is in src/models/tune.ts; a load value reaches a running llama-server by
