@@ -545,6 +545,12 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
+- [x] **Tune each local model** (2026-12-26, owner request, outside the 1.0 list below). `/tune` in the terminal, quail
+  web and Quail.app sets a local model's sampling, context window and prompt batch size, beside what its GGUF suggests
+  (protocol 1.27). What the surfaces share is in src/models/tune.ts; a load value reaches a running llama-server by
+  reading its preset again, not by a restart. Spec and plan: docs/superpowers/specs/2026-12-26-tune-design.md,
+  docs/superpowers/plans/2026-12-26-tune.md.
+
 - [x] **Find any action** (2026-12-25, owner request, outside the 1.0 list below). ⌘P in quail web and Quail.app and
   `ctrl+p` in the terminal search every command, skill, page and pane by name and run the one picked. One ranking
   (src/interaction/actionsearch.ts) and one set of names (src/interaction/commands.ts) serve all three. Spec and plan:

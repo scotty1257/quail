@@ -62,7 +62,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions (prune keeps pinned ones); the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A small ring beside the message box's Send button fills as the model's context does, green through amber to red, and its tip gives the tokens the last request used out of the window (`[context]` for the conversation's model); a tick marks where quail starts summarising, and it appears after a conversation's first reply.
 
@@ -76,6 +76,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 - `/edit [n]` puts a message you sent back in the prompt to change and send again; `/delete [n]` deletes a message, its answer and everything after it, once you say yes. With no number they take your last message; a number that names none lists the latest ones. Neither touches files: they say which files the dropped turns changed, and `/rewind` puts those back if you want. In quail web and the desktop app, the buttons under each of your messages do the same: Edit puts it back in the message box (Send replaces it and what follows, Cancel leaves it), Delete asks first and says how many messages go with it, and Retry runs the last one again.
 - `/diff` shows what changed this session (in quail web and the Quail app it opens the Changes pane), `/diff turn` since the last turn began, `/diff git` against `HEAD`.
 - `/context` opens a panel showing where the context goes: a grid of the usable budget, then the tokens and share of the system prompt, tool schemas, messages and added context, the free space and the compaction buffer, and the point where quail starts summarizing. Press enter on a row for its parts, largest first, and esc to go back. In quail web and the desktop app, the ring by Send opens the same view.
+- `/tune` shows and changes the current local model's own values: temperature, top-p, top-k, min-p, penalties, context window and prompt batch size, beside what its maker suggests. Press enter to change one, m to use the maker's, r to reset it, l to load the model again with a new window or batch size, and esc to close. See "Each model's own values" under Local server.
 
 **In the input box:**
 - `@path` attaches a file, or a folder's listing, to your message. Tab completes paths using fuzzy matching.
@@ -864,6 +865,26 @@ it (`pkill llama-server`) so quail starts one for the folder. Set `start = false
 your own config.toml can set `[local]`; a project's `.quail/settings.toml` can't. A `[providers.local]` of your own
 replaces the built-in provider, and quail won't start it. `quail doctor` and `quail models` list the folder's models
 and which one is loaded.
+
+**Each model's own values.** `/tune` shows the values of the model you are talking to, in the terminal, quail web and
+the Quail app: what applies now, and what the model's maker suggests in its GGUF. Nothing changes until you change it.
+The answering values (temperature, top-p, top-k, min-p, presence and repeat penalty) apply from the next request, in
+every mode, and keep the prompt cache. The context window and the prompt batch size apply once the model loads again,
+which quail offers to do. In a browser on quail web you can change only the answering values. Models on a server of
+their own and Ollama models have only those too, and hosted models have none. The values are saved for that model:
+
+```toml
+[tune.temperature]                  # also topP, topK, minP, presencePenalty, repeatPenalty
+"local/ornith-35b-gguf" = 0.6       # the model as /model names it; wins over [temperature] in every mode
+
+[local.ctxSize]                     # the window llama-server gives it, by its name in the models folder
+"ornith-35b-gguf" = 65536
+
+[local.batchSize]                   # how many prompt tokens it reads at a time (-ub)
+"ornith-35b-gguf" = 1024
+```
+
+A flag for the same thing in `[local] args` (`-c`, `-ub`) still wins, and `/tune` says so.
 
 **Models that need another llama-server.** A model Homebrew's llama.cpp can't load (a new architecture, a patched
 build) can run on a server of its own, which quail starts too. Give its provider a `start` command:
