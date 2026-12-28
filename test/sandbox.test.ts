@@ -26,10 +26,11 @@ import {
   recallDir,
 } from '../src/paths';
 import { PRIVATE_LIBRARY } from '../src/privatepaths';
-import { canSandbox, sandboxBlocksWrite, sandboxProfile, sandboxRootProblem } from '../src/sandbox';
+import { canSandbox, confinement, sandboxBlocksWrite, sandboxProfile, sandboxRootProblem } from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
+import { diskImage, mountOn, mountsIn, unmountAll } from './disk-image';
 import { realTempDir } from './helpers';
 import { git, stubGitConfig } from './planted-git';
 
@@ -716,6 +717,74 @@ describe("the project's own .git", () => {
     const result = await run(project, 'git init -q && rm -rf .git');
     expect(result).toMatchObject({ isThere: false, sandboxBlocked: undefined });
   });
+});
+
+// The rules go by paths, and what is mounted over a folder makes another one of its path.
+describe.runIf(canSandbox)('a mount', () => {
+  let place: string;
+  let project: string;
+  let closed: string;
+  beforeEach(() => {
+    place = mkdtempSync(join(__dirname, '.projects-'));
+    [project, closed] = [join(place, 'proj'), join(place, 'closed')];
+    for (const folder of [project, closed]) mkdirSync(folder);
+  });
+  afterEach(() => {
+    unmountAll(place);
+    rmSync(place, { recursive: true, force: true });
+  });
+
+  /** Runs a command in auto mode in the project, with the network off when it is `offline`. */
+  const run = async (command: string, offline = false) => {
+    const o = offline ? { offline: { note: '', localPorts: [] } } : {};
+    return (await runCommandTool.run({ command } as never, { ...ctx(project, true), ...o } as never)) as ToolResult;
+  };
+
+  it.each([false, true])(
+    'is not made by a command over a folder that is closed to it (offline: %s)',
+    async (offline) => {
+      const image = diskImage('over');
+      await run(`hdiutil attach -nobrowse -mountpoint '${closed}' '${image}'`, offline);
+      expect.soft(mountsIn(place)).toEqual([]);
+      unmountAll(place);
+      const { sandboxBlocked } = await run(`/sbin/mount_devfs devfs '${closed}'`, offline);
+      expect.soft(mountsIn(place)).toEqual([]);
+      expect(sandboxBlocked).toBeDefined();
+    },
+    60_000,
+  );
+
+  it('is not made over a folder in the project either, where some are closed', async () => {
+    mkdirSync(join(project, 'bin'));
+    await run(`/sbin/mount_devfs devfs '${join(project, 'bin')}'`);
+    expect(mountsIn(place)).toEqual([]);
+  }, 60_000);
+
+  // macOS does this for a program that asks, by no rule about mounts: an image could take the name of the owner's disk.
+  it('is not made as a disk of its own', async () => {
+    const name = `quail-test-${process.pid}`;
+    try {
+      await run(`hdiutil attach -nobrowse '${diskImage(name)}'`);
+      expect(mountsIn(`/Volumes/${name}`)).toEqual([]);
+    } finally {
+      unmountAll(`/Volumes/${name}`);
+    }
+  }, 60_000);
+
+  it('is not taken away by a command', async () => {
+    mountOn(closed, diskImage('owners'));
+    for (const command of [`umount '${closed}'`, `diskutil unmount force '${closed}'`]) {
+      await run(command);
+      expect.soft(mountsIn(place), command).toEqual([closed]);
+    }
+  }, 60_000);
+
+  it('is not made by a program that git starts for quail', () => {
+    const { words, env } = confinement(project, []);
+    const [program, ...args] = [...words, '/sbin/mount_devfs', 'devfs', closed];
+    spawnSync(program!, args, { env: { ...process.env, ...env } });
+    expect(mountsIn(place)).toEqual([]);
+  }, 60_000);
 });
 
 describe('the home folder as the project', () => {

@@ -591,6 +591,26 @@ describe("Homebrew's names for the GNU tools (#443)", () => {
   });
 });
 
+// In the sandbox it mounts nothing, and ends as if it had.
+describe('hdiutil', () => {
+  it.each([
+    'hdiutil attach app.dmg',
+    'hdiutil attach -nobrowse -mountpoint /Volumes/x app.dmg && ls /Volumes/x',
+    '/usr/bin/hdiutil mount app.dmg',
+    'sh -c "HDIUTIL attach app.dmg"',
+    'hdiutil "$verb" app.dmg',
+  ])('asks before it mounts an image: %s', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  it.each(['hdiutil info', 'hdiutil verify app.dmg', 'hdiutil makehybrid -o attached.iso folder'])(
+    'does not ask for the rest: %s',
+    (command) => {
+      expect(asks(command)).toBeUndefined();
+    },
+  );
+});
+
 describe('the wrappers of #316 leave ordinary lines alone', () => {
   it.each([
     'arch',

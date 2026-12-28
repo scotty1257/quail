@@ -219,6 +219,8 @@ const DANGEROUS: [RegExp, string][] = [
   ],
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, 'pipes a download into a shell'],
   [/\b(mkfs|dd\s+if=|shutdown|reboot|diskutil)\b/, 'system-level command'],
+  // The sandbox lets nothing be mounted (MOUNT_RULES), and hdiutil then ends as if it had: only a yes gets it done.
+  [/\bhdiutil\s+(?:attach|mount)\b/, 'system-level command'],
   [LAUNCHCTL_CHANGES, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],
@@ -451,8 +453,8 @@ function argvDanger(line: ShellLine, cwd: string | undefined): string | undefine
 
 /** The programs DANGEROUS is about: with a variable among their words, quail can't rule a pattern out. */
 const DANGER_PROGRAMS = new Set([
-  ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl', 'diskutil'],
-  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
+  ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl'],
+  ...['diskutil', 'hdiutil', 'chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
 ]);
 
 /**

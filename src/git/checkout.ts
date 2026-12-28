@@ -9,7 +9,8 @@ import { askGitSync } from './ask';
  * Which repository a folder belongs to, for what quail keeps by repository: saved rules and trust (src/settings.ts), and
  * what a worktree's filters may write in it (src/git/worktree.ts). The `.git` of a checkout can't say it alone. A command
  * in the sandbox can write that, and put a file, a link or a folder there that leads to any repository of the owner's.
- * So the repository has to say it as well, from its own folder, where a command in another project can't write.
+ * So the repository has to say it as well, from its own folder, where a command in another project can't write, nor mount
+ * anything (MOUNT_RULES in src/sandbox.ts).
  *
  * For that to hold, quail itself has git write there only for a checkout that the repository has already (createWorktree).
  * It says too much still where a command could write on both sides: one in a folder above both, or one in each of them.

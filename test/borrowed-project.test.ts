@@ -19,6 +19,7 @@ import { switchMode } from '../src/interaction/lifecycle';
 import { createSession } from '../src/modes';
 import { canSandbox, spawnSandboxed } from '../src/sandbox';
 import { decide, loadSettings, saveRule, trustProject } from '../src/settings';
+import { diskImage, unmountAll } from './disk-image';
 import { gitThrough, realTempDir, tempDir } from './helpers';
 import { git, repository, stubGitConfig } from './planted-git';
 
@@ -235,6 +236,34 @@ exec ${real} "$@"`,
     await exchange(dir, `echo 'gitdir: ${other}/.git/worktrees/fix' > .git`);
     expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
   }, 60_000);
+
+  // The sandbox goes by paths: a disk image over a folder of the other repository would speak for that repository.
+  it.runIf(canSandbox)(
+    'has no disk image say there that it is a worktree of it',
+    async () => {
+      const other = known('other');
+      git(other, 'worktree', 'add', '-q', join(place, 'wt'));
+      const dir = project('mine');
+      const forged = realTempDir('forged');
+      mkdirSync(join(forged, 'mine'));
+      for (const [name, text] of Object.entries({
+        gitdir: `${dir}/.git`,
+        commondir: `${other}/.git`,
+        HEAD: 'ref: refs/heads/main',
+      }))
+        writeFileSync(join(forged, 'mine', name), `${text}\n`);
+      const image = diskImage('forged', forged);
+      const mount = `hdiutil attach -nobrowse -mountpoint '${other}/.git/worktrees' '${image}' || :`;
+      try {
+        await exchange(dir, `${mount}\necho 'gitdir: ${other}/.git/worktrees/mine' > .git`);
+        expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
+        expect(allowed(join(place, 'wt'))).toEqual([PUBLISH, CHECK]);
+      } finally {
+        unmountAll(place);
+      }
+    },
+    60_000,
+  );
 
   // As an earlier quail did, which made one in any repository. A Mac's disk finds a folder by its name in other letters.
   it.each([

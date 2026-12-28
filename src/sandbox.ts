@@ -101,6 +101,21 @@ function offlineRules(withLocalhost: boolean): string {
 (deny appleevent-send)`;
 }
 
+/**
+ * A command changes nothing about what is mounted. All other rules go by paths, and a disk image that is put over a
+ * folder makes another one of its path: of a PATH folder, or of the place where another project's repository says which
+ * checkouts it has (src/git/checkout.ts).
+ *
+ * The first rule is for what a program mounts by itself or has mounted on a folder it names. diskarbitrationd doesn't
+ * look at it when it mounts a disk in /Volumes or takes one away, and an image could stand for the owner's disk of that
+ * name there: so a command can't ask it. Checked on macOS 27 with hdiutil, diskutil, mount_devfs, mount_apfs,
+ * mount_webdav and umount. Without diskarbitrationd `hdiutil attach` mounts nothing and says nothing of it, so
+ * run_command asks before it (src/tools/classify.ts).
+ */
+const MOUNT_RULES = `
+(deny file-mount file-unmount)
+(deny mach-lookup (global-name "com.apple.DiskArbitration.diskarbitrationd"))`;
+
 /** What a rule of the profile is about. */
 type Area = Pick<PrivatePath, 'path' | 'isStart'>;
 
@@ -313,10 +328,10 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
 /**
  * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
  * package-manager caches, writes to PATH folders and to quail's settings and records inside those, a link in the place
- * of one of these areas (writeAreas), and reads of what is private (privateRules). Network stays on (installs need it)
- * unless `offline` (offlineRules), which the egress guard asks for once a conversation has read a secret. Seatbelt
- * applies the last rule that matches, so what is denied in the writable folders comes after the allow list, and what is
- * private comes last of all.
+ * of one of these areas (writeAreas), any mount (MOUNT_RULES), and reads of what is private (privateRules). Network
+ * stays on (installs need it) unless `offline` (offlineRules), which the egress guard asks for once a conversation has
+ * read a secret. Seatbelt applies the last rule that matches, so what is denied in the writable folders comes after the
+ * allow list, and what is private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
   return writingProfile(writeAreas(cwd), offline ? offlineRules(!offline.localPorts.length) : '');
@@ -343,7 +358,7 @@ function writingProfile({ writable, denied, fixed, reopened, kept }: WriteAreas,
 (allow file-write*
   ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${network}${privateRules()}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${privateRules()}`;
 }
 
 /**
