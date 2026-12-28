@@ -898,6 +898,7 @@ Other settings worth knowing:
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
+| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built: nothing uses them yet. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
 
@@ -1271,9 +1272,9 @@ attached; quail reads the files when you send.
 Closing a window never stops its conversation: an approval waits for you, the Dock badge counts the approvals
 waiting in every conversation, and a notification (following `ui.notify` and `ui.notifyAfter`) names the folder,
 never a file, a command or the model's words. ⌘Q asks first while a turn runs. Settings can change the machine
-settings a browser can't (`local.*`, auto-approve, the sandbox, permissions), shows where config.toml is, and shows
-the engine's last output whenever it has stopped unexpectedly. `/say` reads answers aloud, and macOS Dictation types
-for you.
+settings a browser can't (`local.*`, auto-approve, the sandbox, permissions, and those of the assistant that is being
+built), shows where config.toml is, and shows the engine's last output whenever it has stopped unexpectedly. `/say`
+reads answers aloud, and macOS Dictation types for you.
 
 **Sidebar.** The sidebar has no logo: its top row holds the window's buttons and a round sidebar button that hides
 it (the same button after the window's buttons brings it back, and Quail remembers which). On macOS 26 and later it is
