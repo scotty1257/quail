@@ -679,7 +679,7 @@ const documentPath = bridge && startRoute.page === 'document' ? startRoute.path 
 if (documentPath === undefined) connection.connect();
 trackViewport();
 keepHeldEnter(window);
-catchDroppedFiles(window, { app: bridge !== undefined });
+catchDroppedFiles(window, { app: bridge !== undefined, holds: dialogHolds });
 startTheme();
 markTitleBar(document.documentElement, bridge);
 // The window draws Liquid Glass behind the sidebar: tell it where the sidebar is (glass.ts).

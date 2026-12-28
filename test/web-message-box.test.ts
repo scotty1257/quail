@@ -1235,7 +1235,8 @@ describe('the message box on the page', () => {
         box.setSelectionRange(5, 5);
         box.dispatchEvent(new FakeEvent('input'));
       });
-      const page = Object.assign(new EventTarget(), { document: { querySelector: () => null } });
+      const document = { querySelector: () => null, documentElement: { toggleAttribute: () => {} } };
+      const page = Object.assign(new EventTarget(), { document });
       catchDroppedFiles(page as unknown as Window, { app: true });
       const drag = async (type: 'dragover' | 'drop', files: (File | string)[], words = '') => {
         const list = files.map((f) => (typeof f === 'string' ? new File([], f) : f));
@@ -1243,7 +1244,7 @@ describe('the message box on the page', () => {
           kind: 'file',
           type: list[i].type,
           getAsFile: () => list[i],
-          webkitGetAsEntry: () => ({ isDirectory: typeof f === 'string' }),
+          webkitGetAsEntry: () => ({ isDirectory: typeof f === 'string', name: list[i].name }),
         }));
         const dataTransfer = { types: ['Files'], items, files: list, getData: () => words };
         const e = Object.assign(new Event(type, { cancelable: true }), { dataTransfer });
@@ -1372,18 +1373,79 @@ describe('the message box on the page', () => {
       forgetUnsent();
     });
 
+    describe('and one of them refused', () => {
+      const enter = (p: Awaited<ReturnType<typeof inApp>>) =>
+        act(async () => {
+          p.box.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' }));
+          await new Promise((r) => setTimeout(r, 5));
+        });
+      const sends = (p: { methods: string[] }) => p.methods.filter((m) => m === 'turn.submit').length;
+      const REFUSED = '“what now?” was not mentioned, because after an @';
+
+      it('holds an Enter pressed right after once, with the reason still on the page, as a refused picture does', async () => {
+        const p = await inApp();
+        await p.drag('drop', [text('what now?')]);
+        await p.paths(['what now?']);
+        expect(p.errors).toEqual([expect.stringContaining(REFUSED)]);
+        await enter(p);
+        expect(sends(p)).toBe(0);
+        expect(p.box.value).toBe('first last');
+        await enter(p);
+        expect(sends(p)).toBe(1);
+        expect(p.errors).toHaveLength(1);
+      });
+
+      it('holds an Enter that waits for its path, and the next one goes', async () => {
+        const p = await inApp();
+        await p.drag('drop', [text('what now?')]);
+        await enter(p);
+        await p.paths(['what now?']);
+        expect(sends(p)).toBe(0);
+        expect(p.errors).toEqual([expect.stringContaining(REFUSED)]);
+        await enter(p);
+        expect(sends(p)).toBe(1);
+      });
+
+      it('says why to an owner who has gone to another conversation, and again when they are back', async () => {
+        const p = await inApp();
+        await p.drag('drop', [text('what now?')]);
+        for (const { root } of mounted) await act(async () => root.render(null));
+        const there: string[] = [];
+        const b = composer('s2', { onError: (m) => there.push(m) });
+        await p.paths(['what now?']);
+        expect(there).toEqual([
+          expect.stringContaining(`A file for another conversation was not mentioned. ${REFUSED}`),
+        ]);
+        b.leave();
+        const back: string[] = [];
+        composer('s1', { onError: (m) => back.push(m) });
+        expect(back).toEqual([expect.stringMatching(/^“what now\?” was not mentioned/)]);
+        forgetUnsent();
+      });
+    });
+
+    it('opens none of several folders and says so, and says that a package is no folder to open', async () => {
+      const p = await inApp();
+      expect(await p.drag('drop', ['docs', 'src', 'test'])).toBe(true);
+      await act(async () => {});
+      expect(p.errors).toEqual(['3 folders were not mentioned. Drop one by itself to start a conversation there.']);
+      expect(await p.drag('drop', ['Letter.rtfd'])).toBe(true);
+      await act(async () => {});
+      expect(p.errors[1]).toMatch(/^“Letter\.rtfd” was not mentioned, because Finder shows it as a file/);
+      expect(p.asked).toEqual([]);
+      expect(p.box.value).toBe('first last');
+    });
+
     it('takes nothing while the box is held, and shows nothing', async () => {
       const p = await inApp({ held: true });
-      for (const type of ['dragover', 'drop'] as const) {
-        expect(await p.drag(type, [text('a.txt')])).toBe(false);
-        expect(await p.drag(type, [png()])).toBe(false);
-      }
+      for (const type of ['dragover', 'drop'] as const)
+        for (const file of [text('a.txt'), png()]) await p.drag(type, [file]);
       expect(p.node.querySelector('.composer-drop')).toBeNull();
       expect(p.asked).toEqual([]);
       expect(p.pictures()).toBe(0);
       await p.show({ held: false });
-      expect(await p.drag('dragover', [text('a.txt')])).toBe(true);
       await p.drag('drop', [png()]);
+      expect(p.pictures()).toBe(1);
     });
 
     it('says in the box what a drop will do, and leaves a drop on the box itself to the window', async () => {

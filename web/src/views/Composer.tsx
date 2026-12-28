@@ -533,7 +533,7 @@ function offsetUnder(box: HTMLTextAreaElement, e: { clientX: number; clientY: nu
  * queue. Up in an empty box brings the last waiting message back, or goes through the ones sent before
  * (senthistory.ts). `/` lists the commands, `@` completes paths in the conversation's folder, and images come in by
  * paste, drop or the plus at the left of the box, which opens the picker (in the app, a menu that also offers
- * Screenshot…). Any other file dropped in the app is mentioned by its path (mentionDropped). An attached image opens in
+ * Screenshot…). Any other file dropped in the app is mentioned by its path (takeInApp). An attached image opens in
  * the viewer, where it can be marked up before it is sent (ImageViewer). Stop, or Escape when nothing else has a use
  * for it (watchEscape), interrupts the turn.
  *
@@ -758,7 +758,7 @@ export function Composer({
 
   /**
    * Files dropped on the box, or beside it: the composer attaches the pictures and names the rest, which in the app it
-   * mentions (mentionDropped). The browser would have opened them, so the text that came with them is put in here, at
+   * mentions (takeInApp). The browser would have opened them, so the text that came with them is put in here, at
    * `place` (offsetUnder) or the caret; but not the address of a picture dragged from a page, nor in the app the names
    * of files it mentions.
    */
@@ -790,38 +790,24 @@ export function Composer({
   }, [takesFiles]);
   const dropWords = useSyncExternalStore(dropHint.subscribe, dropHint.get, () => undefined);
 
-  /** A drop in the app: the pictures are attached and the other files mentioned. A folder beside them is left out. */
+  /** A drop in the app: the pictures are attached, the other files mentioned, and what is left out named. */
   function takeInApp(drop: Dropped) {
     void composer.attach(drop.pictures);
-    if (drop.files.length > 0) return void mentionDropped(drop);
-    const { refusal } = mentionsOf(drop, []);
-    if (refusal) onError(refusal);
+    if (drop.files.length + drop.folders.length + drop.packages.length === 0) return;
+    void composer.mention(
+      pathsOf(drop.files).then((paths) => mentionsOf(drop, paths)),
+      putMentions,
+    );
   }
 
-  /**
-   * Mentions dropped files by the paths the main process has for them, and says which it left out. An Enter pressed
-   * meanwhile waits, as for a pasted picture, and the words going in stop it: the owner sees them before they go.
-   */
-  async function mentionDropped(drop: Dropped) {
-    const asked = Promise.resolve(bridge?.droppedPaths?.(drop.files.slice(0, MAX_MENTIONED_FILES), folder));
-    const found = asked.then(
-      (paths) => mentionsOf(drop, paths ?? []),
-      () => mentionsOf(drop, []),
-    );
-    let paths: string[] = [];
-    const coming = found.then((mentions) => {
-      paths = mentions.paths;
+  /** The paths the main process has for the files of a drop, as many as are mentioned; none when it can't say. */
+  async function pathsOf(files: File[]): Promise<(string | undefined)[]> {
+    if (files.length === 0) return [];
+    try {
+      return (await bridge?.droppedPaths?.(files.slice(0, MAX_MENTIONED_FILES), folder)) ?? [];
+    } catch {
       return [];
-    });
-    await composer.attachPasted(coming, () => {
-      if (paths.length > 0 && putMentions(paths)) paths = [];
-      return undefined;
-    });
-    // The box went or was held meanwhile: they follow the draft, wherever that is now.
-    if (paths.length > 0) composer.hear(withMentions('', 0, paths).value);
-    const { pathless, refusal } = await found;
-    void composer.attach(pathless);
-    if (refusal) onError(refusal);
+    }
   }
 
   /** Puts mentions in the box, at the caret or after the words when it isn't there; false once the box is gone. */

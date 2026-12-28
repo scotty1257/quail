@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { diffOpen, setDiffOpen } from '../web/src/diffpane';
+import { catchDroppedFiles } from '../web/src/filedrop';
 import { effectFloor } from '../web/src/surface';
 import { COPY_REFUSED } from '../web/src/views/MessageActions';
 import { FakeEvent, installFakeWindow } from './fake-dom';
@@ -183,6 +184,35 @@ describe('after switching conversations', () => {
     expect([diffOpen('short'), diffOpen('long')]).toEqual([true, false]);
     setDiffOpen('short', false);
     await act(async () => root.unmount());
+  });
+});
+
+describe('a file dropped on a conversation in the app', () => {
+  it('is named from the folder of that conversation', async () => {
+    const droppedPaths = vi.fn(async () => []);
+    vi.stubGlobal('quailDesktop', { droppedPaths, onCommand: () => () => {} });
+    const empty = emptyConversation();
+    const state = { ...empty, status: { ...empty.status, cwd: '/Users/me/work' } };
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as never;
+    const connection = {
+      onEvent: () => () => {},
+      onState: () => () => {},
+      offers: () => false,
+      capabilities: [],
+      request: async () => ({}),
+    } as never;
+    const root = createRoot(win.document.createElement('div') as unknown as Element);
+    await act(async () => root.render(createElement(Conversation, { connection, conversations, sessionId: 's' })));
+    const document = { querySelector: () => null, documentElement: { toggleAttribute: () => {} } };
+    const page = Object.assign(new EventTarget(), { document });
+    catchDroppedFiles(page as unknown as Window, { app: true });
+    const file = new File(['x'], 'notes.md', { type: 'text/markdown' });
+    const items = [{ kind: 'file', type: file.type, getAsFile: () => file, webkitGetAsEntry: () => null }];
+    const dataTransfer = { types: ['Files'], items, files: [file], getData: () => '' };
+    await act(async () => void page.dispatchEvent(Object.assign(new Event('drop'), { dataTransfer })));
+    expect(droppedPaths).toHaveBeenCalledWith([file], '/Users/me/work');
+    await act(async () => root.unmount());
+    vi.stubGlobal('quailDesktop', undefined);
   });
 });
 

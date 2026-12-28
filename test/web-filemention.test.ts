@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { expandMentions, namedPaths } from '../src/attachments';
 import { mentionText } from '../web/src/composer';
-import { MAX_MENTIONED_FILES } from '../web/src/desktop';
+import { isPackage, MAX_MENTIONED_FILES } from '../web/src/desktop';
 import { mentionsOf, namesOnly, sortDropped, withMentions } from '../web/src/filemention';
 import { realTempDir } from './helpers';
 
@@ -14,28 +14,29 @@ const items = (...dropped: (File | string)[]) =>
   dropped.map((d) => {
     if (typeof d === 'string' && !d.endsWith('/')) return { kind: 'string', getAsFile: () => null };
     const folder = typeof d === 'string';
-    const entry = { isDirectory: folder };
+    const entry = { isDirectory: folder, name: folder ? d.slice(0, -1) : d.name };
     return { kind: 'file', getAsFile: () => (folder ? file(d.slice(0, -1)) : d), webkitGetAsEntry: () => entry };
   }) as unknown as DataTransferItem[];
 
 describe('what is dropped', () => {
-  it('is pictures to attach, files to mention and folders to leave', () => {
+  it('is pictures to attach, files to mention, and folders and packages to leave', () => {
     const png = file('shot.png', 'image/png');
     const notes = file('notes.md', 'text/markdown');
     const go = file('main.go');
-    expect(sortDropped(items(png, notes, 'docs/', 'some text', go, 'photos.webp/'))).toEqual({
+    expect(sortDropped(items(png, notes, 'docs/', 'some text', go, 'photos.webp/', 'Letter.rtfd/'))).toEqual({
       pictures: [png],
       files: [notes, go],
       folders: ['docs', 'photos.webp'],
+      packages: ['Letter.rtfd'],
     });
   });
 });
 
 describe('the mentions of dropped files', () => {
   /** What becomes of files at `paths`, one file for each. */
-  const mentions = (paths: (string | undefined)[], folders: string[] = []) => {
+  const mentions = (paths: (string | undefined)[], folders: string[] = [], packages: string[] = []) => {
     const files = paths.map((p, i) => file(p?.split('/').at(-1) ?? `made${i}.txt`));
-    return { files, ...mentionsOf({ files, folders }, paths) };
+    return { files, ...mentionsOf({ files, folders, packages }, paths) };
   };
 
   it('are the paths the app gave, less the files that have none', () => {
@@ -109,7 +110,10 @@ describe('the mentions of dropped files', () => {
     for (const name of [...names, ...odd]) writeFileSync(join(cwd, name), `this is ${name}`);
     // Those that a careless mention of the odd ones would name.
     for (const name of ['what now', 'backslash.txt', 'wow', 'a']) writeFileSync(join(cwd, name), 'another');
-    const { paths } = mentionsOf({ files: [...names, ...odd].map((n) => file(n)), folders: [] }, [...names, ...odd]);
+    const { paths } = mentionsOf({ files: [...names, ...odd].map((n) => file(n)), folders: [], packages: [] }, [
+      ...names,
+      ...odd,
+    ]);
     expect(paths).toEqual([...names, 'a:2', '-rf', '#1', '$HOME', '`ls`.txt', '"q".txt']);
     const { value } = withMentions('Look at', 7, paths);
     const sent = expandMentions(value, cwd, { allow: [], deny: [], ask: [] });
@@ -120,7 +124,7 @@ describe('the mentions of dropped files', () => {
   it('stop at a number one message has a use for, and say what was left out', () => {
     const all = Array.from({ length: 1234 }, (_, i) => file(`f${i}.txt`));
     const asked = all.slice(0, MAX_MENTIONED_FILES).map((f) => f.name);
-    const { paths, refusal, pathless } = mentionsOf({ files: all, folders: [] }, asked);
+    const { paths, refusal, pathless } = mentionsOf({ files: all, folders: [], packages: [] }, asked);
     expect(paths).toEqual(asked);
     expect(pathless).toEqual([]);
     expect(refusal).toBe(
@@ -138,6 +142,27 @@ describe('the mentions of dropped files', () => {
     expect(mentions(['a\nb'], ['do\ncs']).refusal).toMatch(
       /“a\\nb”.*“do\\ncs” was not mentioned, because it is a folder/,
     );
+  });
+});
+
+describe('a package dropped on the app', () => {
+  it('is said to be one, since Finder shows it as a file, and is not offered as a folder to open', () => {
+    const said = (packages: string[], folders: string[] = []) =>
+      mentionsOf({ files: [], folders, packages }, []).refusal;
+    expect(said(['Letter.rtfd'])).toBe(
+      '“Letter.rtfd” was not mentioned, because Finder shows it as a file but it is a folder. Drop the folder it is in by itself to start a conversation there.',
+    );
+    expect(said(['a.app', 'b.app'])).toBe(
+      '2 packages were not mentioned, because Finder shows them as files but they are folders. Drop the folder they are in by itself to start a conversation there.',
+    );
+    expect(said(['a.app'], ['docs'])).toMatch(/^“docs” was not mentioned, because it is a folder\..* “a\.app” was not/);
+  });
+
+  it('is known by the usual endings, in any case, and by nothing else', () => {
+    for (const name of ['Notes.app', 'NOTES.APP', 'Letter.rtfd', 'Plan.pages', 'Q3.numbers', 'Talk.key', 'a.xcodeproj'])
+      expect(isPackage(name), name).toBe(true);
+    for (const name of ['app', '.app', 'quail', 'my.project', 'site.com', 'app.d', 'pages', 'v1.2'])
+      expect(isPackage(name), name).toBe(false);
   });
 });
 

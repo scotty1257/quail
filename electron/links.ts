@@ -1,5 +1,6 @@
-import { isAbsolute } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPackage } from '../web/src/desktop';
 
 /**
  * Where a link may go from one of the app's windows. The windows run a page with a port to an engine that has shell and
@@ -42,9 +43,9 @@ export function linkAction(url: string): 'internal' | 'external' | 'deny' {
 /**
  * The folder a window was about to show when a folder was dropped on it, or undefined. Chromium opens what the page
  * leaves of a drop at the dropped item's file: address, which linkAction denies; an absolute path to an existing
- * directory is instead opened in that window, as ⌘O would. Anything else (a file, a missing path, a file: address with
- * a host) stays denied. This widens nothing: the page can already open any folder, and the hub still refuses one
- * outside its roots. `isDirectory` is the filesystem check, a fake in the tests.
+ * directory is instead opened in that window, as ⌘O would. Anything else (a file, a package, which Finder shows as one,
+ * a missing path, a file: address with a host) stays denied. This widens nothing: the page can already open any folder,
+ * and the hub still refuses one outside its roots. `isDirectory` is the filesystem check, a fake in the tests.
  */
 export function droppedFolder(url: string, isDirectory: (path: string) => boolean): string | undefined {
   let path: string;
@@ -55,5 +56,5 @@ export function droppedFolder(url: string, isDirectory: (path: string) => boolea
     return undefined;
   }
   const folder = path.length > 1 ? path.replace(/\/+$/, '') : path;
-  return isAbsolute(folder) && isDirectory(folder) ? folder : undefined;
+  return isAbsolute(folder) && !isPackage(basename(folder)) && isDirectory(folder) ? folder : undefined;
 }

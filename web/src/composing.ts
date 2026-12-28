@@ -12,6 +12,7 @@ import {
 } from './composer';
 import { type Connection, mayHaveArrived, untilAnswered } from './connection';
 import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
+import { type Mentions, withMentions } from './filemention';
 import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from './fitpictures';
 import { shrinkPicture } from './picturecanvas';
 import { DOUBLE_PRESS_MS } from './questionfocus';
@@ -248,6 +249,11 @@ export interface ComposerController {
     coming: Promise<File[]>,
     without: (now: string) => { value: string; caret: number } | undefined,
   ) => Promise<void>;
+  /**
+   * Files dropped in the app, whose paths are being looked up (`coming`): `put` puts the mentions in the box, or false
+   * when it can't, and then they follow the draft. An Enter meanwhile waits, and is held when a file was left out.
+   */
+  mention: (coming: Promise<Mentions>, put: (paths: string[]) => boolean) => Promise<void>;
   detach: (id: string) => void;
   dismissNote: () => void;
   /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
@@ -359,6 +365,7 @@ const LEFT_WAITING = {
   home: 'Your message from New was not sent, because you left while its pictures were being read. It is in the message box there.',
 };
 const PICTURE_UNATTACHED = 'A picture for another conversation was not attached.';
+const FILE_UNMENTIONED = 'A file for another conversation was not mentioned.';
 /** What is said of an Enter in the draft that was held for a picture an edit left to it (editPictureUnseen). */
 const PICTURE_FROM_EDIT =
   'This message was not sent yet, because a picture you added while editing is now part of it. Press Enter to send both.';
@@ -694,9 +701,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     say(message, deps.unsent ? saidElsewhere(deps.unsent, ctx.sessionId, e, what) : message);
   }
 
-  /** Says that files were not attached. The box that says it, this one or the one drawn since, holds a hasty Enter. */
-  function complainRefused(refusal: string) {
-    if (disposed && deps.unsent) deps.unsent.fail(ctx.sessionId, refusal, `${PICTURE_UNATTACHED} ${refusal}`, true);
+  /**
+   * Says that files were left out; `what` says so first on another conversation's page. The box that says it, this one
+   * or the one drawn since, holds a hasty Enter.
+   */
+  function complainRefused(refusal: string, what = PICTURE_UNATTACHED) {
+    if (disposed && deps.unsent) deps.unsent.fail(ctx.sessionId, refusal, `${what} ${refusal}`, true);
     else sayRefused(refusal);
   }
 
@@ -864,6 +874,21 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     set({ text: words.value });
     void lookup(words.value, words.caret);
     return true;
+  }
+
+  /**
+   * mention's work: false when an Enter that waits is to be held, since a file was left out. Mentions for a box that
+   * has gone, or for an edit that has ended, go to the draft.
+   */
+  async function bringMentions(...[coming, put]: Parameters<ComposerController['mention']>): Promise<boolean> {
+    const edit = editNow();
+    const { paths, pathless, refusal } = await coming;
+    const isHere = !disposed && !ctx.held && (!edit || edit === editNow());
+    if (paths.length && !(isHere && put(paths)))
+      join({ text: withMentions('', 0, paths).value.trim(), attached: [], after: true });
+    if (refusal) complainRefused(refusal, FILE_UNMENTIONED);
+    const all = pathless.length === 0 || (await bringIn(pathless, edit));
+    return all && !refusal;
   }
 
   /** Gives the room of a picture that was removed to the ones made smaller beside it. An Enter waits for it. */
@@ -1109,6 +1134,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (ctx.held) return;
       stopSending();
       await awaited(bringPasted(coming, without));
+    },
+
+    async mention(coming, put) {
+      if (ctx.held) return;
+      stopSending();
+      await awaited(bringMentions(coming, put));
     },
 
     detach(id) {

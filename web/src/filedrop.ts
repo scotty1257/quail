@@ -5,8 +5,10 @@
  * text box takes it at the drop point, and nothing else reacts to it.
  *
  * In the desktop app a file can be mentioned by its path (filemention.ts), so the whole window takes files for the
- * message box, and the box says what a drop would do (dropHint). A folder opens a conversation there instead.
+ * message box, and the box says what a drop would do (dropHint). A folder by itself opens a conversation there instead.
  */
+
+import { isPackage } from './desktop';
 
 /** Whether a drag carries files. While it is over the page only its types can be read, not the files. */
 export function carriesFiles(data: Pick<DataTransfer, 'types'> | null): boolean {
@@ -17,13 +19,13 @@ export function carriesFiles(data: Pick<DataTransfer, 'types'> | null): boolean 
 const opensLink = ({ target }: DragEvent, data: DataTransfer): boolean =>
   data.types.includes('text/uri-list') && !(target as Partial<Element> | null)?.closest?.(':read-write');
 
-/** Whether a dropped item is a folder, known only once it is dropped. A package, such as Notes.app, is one too. */
+/** Whether a dropped item is a folder, known only once it is dropped. A package (isPackage) is one too. */
 export const isFolder = (item: DataTransferItem): boolean => item.webkitGetAsEntry()?.isDirectory ?? false;
 
-/** Whether a drop is of folders and nothing else. */
-function onlyFolders(data: DataTransfer): boolean {
+/** Whether a drop is one folder to open a conversation in: Chromium would open each of several, and a package is none. */
+function isFolderToOpen(data: DataTransfer): boolean {
   const files = [...data.items].filter((item) => item.kind === 'file');
-  return files.length > 0 && files.every(isFolder);
+  return files.length === 1 && isFolder(files[0]) && !isPackage(files[0].webkitGetAsEntry()?.name ?? '');
 }
 
 /**
@@ -38,10 +40,16 @@ function dropWords(data: DataTransfer): string {
 }
 
 /**
- * How long the box goes on saying it with no word of the drag, in ms. A browser says where a drag is several times a
+ * How long a drag counts as over the window with no word of it, in ms. A browser says where a drag is several times a
  * second, also while it is held still, but not always that it ended: its last element can have left the page.
  */
-const HINT_LASTS_MS = 1500;
+const DRAG_LASTS_MS = 1500;
+
+/**
+ * Marks the page while files are over the app's window: a mockup's frame then lets them through (app.css). The page
+ * hears nothing of a drag over a frame, so what fell on one would go past every rule here.
+ */
+const FILES_OVER = 'data-files-over';
 
 /** What the message box says while a drag is over the window; nothing at any other time, and nothing in a browser. */
 export const dropHint = {
@@ -53,12 +61,9 @@ export const dropHint = {
 };
 
 let hint: string | undefined;
-let hintTimer: ReturnType<typeof setTimeout> | undefined;
 const hintListeners = new Set<() => void>();
 
 function showHint(words: string | undefined): void {
-  clearTimeout(hintTimer);
-  if (words) hintTimer = setTimeout(() => showHint(undefined), HINT_LASTS_MS);
   if (words === hint) return;
   hint = words;
   for (const fn of [...hintListeners]) fn();
@@ -83,17 +88,27 @@ const TERMINAL = '.terminal-pane';
 
 /**
  * Catches files and links dropped anywhere the page does not take them itself. A link is refused. Files go to the
- * composer, or are refused where there is none, or a dialog (the image viewer) is over it. In the desktop app (`app`)
- * nothing has to be refused, since the main process never lets the window leave the page: what the composer doesn't
- * take is left to it, and it opens a dropped folder (electron/main.ts).
+ * composer, or are refused where there is none, or a dialog (the image viewer) is over it.
+ *
+ * In the desktop app (`app`) one folder is left to the main process, which opens a conversation in it
+ * (electron/main.ts), wherever it falls; but not over what `holds` something of the owner's, such as the marks on an
+ * open picture, which another page would close.
  */
 export function catchDroppedFiles(
   page: Pick<Window, 'addEventListener' | 'document'>,
-  o: { app?: boolean } = {},
+  o: { app?: boolean; holds?: () => boolean } = {},
 ): void {
   const taker = (e: DragEvent): Take | undefined => {
     if (page.document.querySelector('dialog[open]')) return undefined;
     return (e.target as Partial<Element> | null)?.closest?.(TERMINAL) ? undefined : composer;
+  };
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  /** Shows that files are over the app's window, with what the message box says of them, or that none are. */
+  const filesOver = (isOver: boolean, words?: string) => {
+    clearTimeout(quiet);
+    if (isOver) quiet = setTimeout(() => filesOver(false), DRAG_LASTS_MS);
+    page.document.documentElement.toggleAttribute(FILES_OVER, isOver);
+    showHint(words);
   };
   const onDrag = (e: DragEvent) => {
     const data = e.dataTransfer;
@@ -104,18 +119,21 @@ export function catchDroppedFiles(
       data.dropEffect = 'none';
       return;
     }
-    const take = taker(e);
-    const dropped = e.type === 'drop';
-    if (o.app) showHint(take && !dropped ? dropWords(data) : undefined);
-    if (o.app && (!take || (dropped && onlyFolders(data)))) return;
+    const isHeld = Boolean(o.app && o.holds?.());
+    const take = isHeld ? undefined : taker(e);
+    const isDropped = e.type === 'drop';
+    if (o.app) filesOver(!isDropped, take && !isDropped ? dropWords(data) : undefined);
+    if (o.app && !isHeld && isDropped && isFolderToOpen(data)) return;
     e.preventDefault();
-    data.dropEffect = take ? 'copy' : 'none';
-    if (dropped) take?.(data, e);
+    // In the app what is dragged may be a folder, which opens where nothing else is taken: 'none' would refuse it.
+    data.dropEffect = take || (o.app && !isHeld) ? 'copy' : 'none';
+    if (isDropped) take?.(data, e);
   };
   page.addEventListener('dragover', onDrag);
   page.addEventListener('drop', onDrag);
-  // Out of the window, or into a mockup's frame, whose drags the page hears nothing of.
+  if (!o.app) return;
+  // Out of the window, or into a frame that did not let the drag through yet.
   page.addEventListener('dragleave', ({ relatedTarget }) => {
-    if (!relatedTarget || (relatedTarget as Node).nodeName === 'IFRAME') showHint(undefined);
+    if (!relatedTarget || (relatedTarget as Node).nodeName === 'IFRAME') filesOver(false);
   });
 }

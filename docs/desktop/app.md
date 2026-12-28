@@ -65,15 +65,28 @@ engine. The sidebar's account row says "This Mac" and has no Sign out. Nothing l
 network port.
 
 **Any folder.** File ▸ Open Folder… (⌘O), File ▸ Open Recent, a folder dropped on the Dock icon and Quail in Finder's
-Open With all start a conversation in that folder. A folder dropped on a window (anywhere but the message box, which
-takes images) starts one there, in that window. Each of these, and Projects ▸ Open a folder (the egg in the nest), opens
-a folder in the mode it was last opened in, and a folder new to the app in code mode. To start a new folder in work
-mode, pick Work on Home and choose the folder there: Home's Mode picker offers Chat, Code, Work and Ask, and for Code
-and Work its folder picker lists recent folders and Choose folder…; a conversation with no folder starts in your home
-folder. Home opens in the mode and folder you last started a conversation with, across a relaunch (today's briefing
-doesn't count); a folder that is gone, or that you made Quail forget, goes back to No project. Projects lists the folders you opened, each with the mode it opens in, Open, Continue (its latest conversation,
-as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder only: a folder on another
-volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder quail may use.
+Open With all start a conversation in that folder. One folder dropped by itself on a window starts one there, in that
+window, wherever in the window it falls. Several at once open nothing, and neither does a package, such as a `.app` or
+an `.rtfd`, which Finder shows as a file: a line above the message box says so. While an open picture, or anything else
+that holds what you did in it, is over the page, nothing you drop is taken, so your marks stay. Each of these, and
+Projects ▸ Open a folder (the egg in the nest), opens a folder in the mode it was last opened in, and a folder new to
+the app in code mode. To start a new folder in work mode, pick Work on Home and choose the folder there: Home's Mode
+picker offers Chat, Code, Work and Ask, and for Code and Work its folder picker lists recent folders and Choose folder…;
+a conversation with no folder starts in your home folder. Home opens in the mode and folder you last started a
+conversation with, across a relaunch (today's briefing doesn't count); a folder that is gone, or that you made Quail
+forget, goes back to No project. Projects lists the folders you opened, each with the mode it opens in, Open, Continue
+(its latest conversation, as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder
+only: a folder on another volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder
+quail may use.
+
+**Dropped files.** Drop files anywhere on a conversation, or on Home, and the message box mentions them where the
+caret is, or after your words when the caret is elsewhere: `@docs/notes.md` in the conversation's folder,
+`@~/Documents/letter.txt` in your home folder, the whole path anywhere else. ⌘Z takes them out. Pictures are attached as
+before, and while you drag, the box says which it will be. A mention is only text until you send the message; quail then
+reads the file as if you had typed its path. One drop mentions 20 files at most. A file whose path has a character that
+can't be seen or that breaks the line is left out, and so is one that would be read as another path after an `@` (a
+backslash in it, or a mark such as `?` at its end); the page says which, and holds an Enter pressed in that moment once.
+The terminal pane takes no files.
 
 **The terminal pane.** Its shell keeps running while you look at another page. Closing the pane or the window ends it;
 those, Reload and ⌘Q ask first while a command is running.
@@ -243,7 +256,7 @@ certificate exists.
    answer comes, and its log is in quail's data folder (`~/.local/share/quail/llama-server.log`). An MCP server in
    config.toml that runs with `npx` lists its tools (`/mcp`).
 4. **The Dock and windows take folders.** Drop a folder on Quail's Dock icon, once with the app running and once with
-   it quit: a conversation starts in that folder each time. Drop one on an open window, away from the message box: a
-   conversation starts there in that window.
+   it quit: a conversation starts in that folder each time. Drop one on an open window, on the message box too: a
+   conversation starts there in that window. Drop a text file on the window: the message box mentions it.
 5. **TypeScript diagnostics.** In a folder with no `node_modules`, ask the app to write a `.ts` file with a type error.
    The edit's result lists the error, from quail's own TypeScript language server.

@@ -142,6 +142,13 @@ describe('droppedFolder', () => {
     expect(droppedFolder('file://localhost/Users/me/work/app/', isDirectory)).toBe('/Users/me/work/app');
   });
 
+  it('opens no package, which is a folder that Finder shows as a file', () => {
+    const always = () => true;
+    for (const name of ['Letter.rtfd', 'Notes.app/', 'My%20Plan.PAGES', 'quail.xcodeproj/'])
+      expect(droppedFolder(`file:///Users/me/${name}`, always)).toBeUndefined();
+    expect(droppedFolder('file:///Users/me/Notes.app/Contents', always)).toBe('/Users/me/Notes.app/Contents');
+  });
+
   it('opens nothing for a file, a missing folder, another host or another scheme, which stay denied', () => {
     expect(droppedFolder('file:///Users/me/work/app/notes.md', isDirectory)).toBeUndefined();
     expect(droppedFolder('file:///Users/me/gone/', isDirectory)).toBeUndefined();

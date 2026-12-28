@@ -254,6 +254,16 @@ export type KeySaved = { ok: true } | { ok: false; error: string };
 /** How many files one drop mentions. The engine attaches 60,000 characters in all, so more would mostly be left out. */
 export const MAX_MENTIONED_FILES = 20;
 
+/**
+ * The usual endings of a package: a folder that Finder shows as one file. The file system calls it a folder, so without
+ * this a letter dropped on the window would open a conversation inside it.
+ */
+const PACKAGE =
+  /.\.(?:app|band|bundle|fcpbundle|imovielibrary|key|logicx|mpkg|numbers|pages|photoslibrary|pkg|playground|plugin|prefpane|rtfd|saver|scptd|sparsebundle|workflow|xcodeproj|xcworkspace)$/i;
+
+/** Whether a folder by this name is a package. */
+export const isPackage = (name: string): boolean => PACKAGE.test(name);
+
 /** An image file from the main process: its name, MIME type and bytes (a Uint8Array crosses the bridge as itself). */
 export interface ImageFile {
   name: string;

@@ -2,7 +2,7 @@ import { isPlainLine } from '../../src/interaction/plainline';
 import { nameInOneLine } from '../../src/util/text';
 import { isPicture } from './attachment';
 import { mentionText } from './composer';
-import { MAX_MENTIONED_FILES } from './desktop';
+import { isPackage, MAX_MENTIONED_FILES } from './desktop';
 import { isFolder } from './filedrop';
 
 /*
@@ -11,20 +11,24 @@ import { isFolder } from './filedrop';
  * engine reads the file then, under the rules of one that was typed.
  */
 
-/** What a drop holds, each kind in the order it came. A folder is left as its name: nothing is done with it here. */
+/**
+ * What a drop holds, each kind in the order it came. Folders, and packages, which Finder shows as files, are left as
+ * their names: they are only said to be left out.
+ */
 export interface Dropped {
   pictures: File[];
   files: File[];
   folders: string[];
+  packages: string[];
 }
 
 /** Sorts what was dropped. The text that can come with files is not looked at. */
 export function sortDropped(items: Iterable<DataTransferItem>): Dropped {
-  const dropped: Dropped = { pictures: [], files: [], folders: [] };
+  const dropped: Dropped = { pictures: [], files: [], folders: [], packages: [] };
   for (const item of items) {
     const file = item.kind === 'file' ? item.getAsFile() : null;
     if (!file) continue;
-    if (isFolder(item)) dropped.folders.push(file.name);
+    if (isFolder(item)) (isPackage(file.name) ? dropped.packages : dropped.folders).push(file.name);
     else (isPicture(file) ? dropped.pictures : dropped.files).push(file);
   }
   return dropped;
@@ -58,7 +62,7 @@ export interface Mentions {
  * otherwise than it is, or that the engine would read as another file's, is refused and never put in the message.
  */
 export function mentionsOf(
-  { files, folders }: Pick<Dropped, 'files' | 'folders'>,
+  { files, folders, packages }: Omit<Dropped, 'pictures'>,
   given: readonly (string | undefined)[],
 ): Mentions {
   const paths: string[] = [];
@@ -76,13 +80,14 @@ export function mentionsOf(
     ...(unseen.length ? [NOT_MENTIONED.unseen(unseen)] : []),
     ...(misread.length ? [NOT_MENTIONED.misread(misread)] : []),
     ...(folders.length ? [NOT_MENTIONED.folder(folders)] : []),
+    ...(packages.length ? [NOT_MENTIONED.package(packages)] : []),
     ...(files.length > MAX_MENTIONED_FILES ? [tooMany(files.length)] : []),
   ];
   return { paths, pathless, ...(lines.length ? { refusal: lines.join(' ') } : {}) };
 }
 
 /** What is said of names that were left out, by why. */
-const NOT_MENTIONED: Record<'unseen' | 'misread' | 'folder', (names: string[]) => string> = {
+const NOT_MENTIONED: Record<'unseen' | 'misread' | 'folder' | 'package', (names: string[]) => string> = {
   unseen: (names) =>
     names.length === 1
       ? `“${nameInOneLine(names[0])}” was not mentioned, because its name or a folder’s has a character that can’t be seen or that breaks the line. Rename that, then drop it again.`
@@ -95,6 +100,10 @@ const NOT_MENTIONED: Record<'unseen' | 'misread' | 'folder', (names: string[]) =
     names.length === 1
       ? `“${nameInOneLine(names[0])}” was not mentioned, because it is a folder. Drop it by itself to start a conversation there.`
       : `${names.length} folders were not mentioned. Drop one by itself to start a conversation there.`,
+  package: (names) =>
+    names.length === 1
+      ? `“${nameInOneLine(names[0])}” was not mentioned, because Finder shows it as a file but it is a folder. Drop the folder it is in by itself to start a conversation there.`
+      : `${names.length} packages were not mentioned, because Finder shows them as files but they are folders. Drop the folder they are in by itself to start a conversation there.`,
 };
 
 const tooMany = (all: number): string =>

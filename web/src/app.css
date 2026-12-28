@@ -11004,6 +11004,11 @@ button.talk-speaking:focus-visible {
   transform-origin: 0 0;
 }
 
+/* Files dragged over the app's window go through the frame: the page hears nothing of a drag over one (filedrop.ts). */
+[data-files-over] .mockup-frame {
+  pointer-events: none;
+}
+
 /*
  * A frame the pane draws a picture of a version in, for the model (web/src/mockup/pictures.ts): laid out at its full
  * size and kept out of sight. Inside the viewport, not past its edge: Chromium stops drawing a cross-origin frame that
