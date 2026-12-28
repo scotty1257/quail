@@ -568,6 +568,17 @@ Script Editor, Automator or Shortcuts always ask, since there they amount to run
 sends input to the terminal it runs in, and refuses terminals altogether when it can't tell which one that is. The
 screen tool isn't available to `quail serve` clients.
 
+### Web pages, documents and a second opinion
+
+- **[Web pages in a browser](docs/guide/browser.md).** On the Mac, quail can open a page in a Chrome window of its own,
+  click, type and look at it. It asks once per site, and you fill in passwords yourself.
+- **[Documents and pictures](docs/guide/hosted-tools.md#documents-and-pictures-read_file).** `read_file` opens PDF, Word,
+  Excel, PowerPoint and picture files.
+- **[A second opinion](docs/guide/hosted-tools.md#a-second-opinion-ask_expert).** `ask_expert` sends one question, with
+  up to 5 files, to a hosted `models.heavy`.
+- **[Pictures for hosted models](docs/guide/hosted-tools.md#pictures-that-tools-take).** What quail's tools take a
+  picture of stays on this Mac until you turn on **Share tools’ pictures** in `/settings`.
+
 ### 3D parts: `view3d`
 
 In chat and code mode the model has a `view3d` tool for looking at a 3D part with you. Ask "open bracket.step and
@@ -896,6 +907,7 @@ Other settings worth knowing:
 | `prompts.style` | `"auto"` | Code mode's working rules: `"checklist"`, the numbered rules written for small local models, or `"prose"`, a few paragraphs for strong models; `"auto"` gives hosted models prose and local ones the checklist. Chosen once per conversation |
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
+| `share.toolPictures` | `false` | Let a hosted model see the pictures quail's own tools take: web pages, mockups, 3D views and picture files (see [Pictures that tools take](docs/guide/hosted-tools.md#pictures-that-tools-take)). Only your own config sets it |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
 
 ### Environment variables

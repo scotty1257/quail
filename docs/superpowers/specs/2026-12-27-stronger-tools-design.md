@@ -93,10 +93,14 @@ the pointer, and acts with all their sign-ins.
   localhost (also by a redirect), and every address that isn't http or https.
 - What a page says is a web page's words, marked as such. After the conversation read a secret, the egress guard asks
   about opening, typing and clicking too, whatever the site was allowed.
-- **A signed-in page is a private read** (added after the review). Signing in is only done by hand, so a site the author
-  has used by hand in that window counts as signed in, with every site that shares a cookie domain with it or that a
-  click or redirect led to from it. Once the model has read a page there, going to another site asks, as after a
-  secret; going on in the same site doesn't. Localhost is the author's own work and doesn't count.
+- **A signed-in page is a private read** (added after the review, narrowed after the second one). Signing in is only
+  done by hand. A site counts once the author typed something there, or clicked in a page that shows a field for a
+  password, a user name, a code or a passkey; so do the sites this leads to and hosts that share its cookies. Closing a
+  cookie banner, ticking a captcha or using a search box doesn't count. Once the model has read a page there, any
+  further site asks once, and that yes holds for the conversation; commands and other network tools ask as after a
+  secret. Going on in the same site asks nothing, and where the author goes themself is never refused. Localhost is the
+  author's own work and doesn't count. After a real secret, every call that can send still asks.
+- An app's own service worker doesn't run in this browser: what it fetches can't be held to these rules.
 - Its screenshots go to a model that sees. For a hosted model they count as tool pictures (item 5).
 
 ## 4. Reasoning comes back
