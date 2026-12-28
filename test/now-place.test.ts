@@ -222,7 +222,7 @@ describe('now for a place is as private as weather', () => {
     const states: Partial<ApprovalState>[] = [
       { autoApproveNetwork: true },
       { autoApproveNetwork: false },
-      { autoApproveNetwork: true, egress: 'read a secret' },
+      { autoApproveNetwork: true, egress: { read: 'read a secret' } },
       { autoApproveNetwork: true, recovered: true },
     ];
     const approval = (tool: ToolDef, args: Record<string, unknown>, of: Risk, over: Partial<ApprovalState>) =>

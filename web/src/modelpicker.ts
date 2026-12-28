@@ -11,6 +11,7 @@ import {
   type ModelLocation,
   modelLabs,
 } from '../../src/interaction/models';
+import { countOf } from '../../src/util/count';
 import { LAB_MARKS, type LabMarkDrawing } from './labmarks';
 import { choiceName, modelName } from './modelname';
 
@@ -52,6 +53,9 @@ export const EMPTY_FILTER: PickerFilter = { text: '', lab: '', cost: 'any' };
 
 /** The line under the filters when a catalogue could not be read. */
 export const INCOMPLETE_TEXT = "Some models may be missing: a provider's list could not be read.";
+
+/** What the empty filter box says: how many models it filters. */
+export const filterHint = (models: number): string => `${countOf(models, 'model')}: type to filter`;
 
 /** The line in place of the rows when the filters leave none. */
 export const EMPTY_TEXT = 'No models match. Clear a filter.';

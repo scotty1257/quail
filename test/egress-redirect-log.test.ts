@@ -18,7 +18,10 @@ beforeEach(() => {
   mkdirSync(project, { recursive: true });
   mkdirSync(join(home, '.ssh'));
   writeFileSync(join(home, '.ssh', 'id_rsa'), 'KEY\n');
-  out = realTempDir('redirect-log-out');
+  // In the home folder, since nothing in a system temp folder counts as outside the project (inTempFolder); the home
+  // folder is in one here, so the rules about temp files still see these files as temp files.
+  out = join(home, 'out');
+  mkdirSync(out);
   stubHome(home);
   // The log as the writing command left it, and another log for the cases that read a different file.
   writeFileSync(join(out, 'vite.log'), 'ready\n');

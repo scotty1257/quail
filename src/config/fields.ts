@@ -164,7 +164,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'permissions.askNetworkAfterSecrets',
     section: 'Approvals',
     label: 'Ask before network calls after secrets',
-    help: 'After a secret or an outside file is read, network calls ask first, even in auto mode.',
+    help: 'After a secret is read, network calls ask first, even in auto mode.',
     kind: 'bool',
     applies: 'restart',
   },

@@ -1,4 +1,5 @@
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { fromFolder } from '../src/interaction/mentiontext';
 import { realTarget, within } from '../src/pathutil';
 import { MAX_MENTIONED_FILES } from '../web/src/desktop';
 
@@ -40,6 +41,3 @@ export function pathsToMention(paths: readonly string[], o: { folder?: string; h
     return home !== undefined && within(home, parent) ? `~/${relative(home, file)}` : file;
   });
 }
-
-/** A path from the conversation's folder. One that begins with ~ would be read as from the home folder. */
-const fromFolder = (path: string): string => (path.startsWith('~') ? `./${path}` : path);

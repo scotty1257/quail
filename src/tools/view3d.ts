@@ -403,18 +403,23 @@ async function runView3d(a: Args, ctx: ToolContext): Promise<ToolResult> {
  * What a view3d call shows the model that must not leave the machine, for the egress guard. open reads its path, as
  * read_file does. Every other action answers about the part the viewer has open (its facts, a picture of it), so it
  * counts as reading that file. Without the viewer (a saved conversation scanned on resume) quail can't tell which
- * file that was, so it taints (fails closed).
+ * file that was, so it taints (fails closed). `secretsOnly` leaves out an ordinary file outside the project (readsOf).
  */
-export function view3dReadTaint(args: Record<string, unknown>, cwd: string, viewer?: Viewer3d): string | undefined {
+export function view3dReadTaint(
+  args: Record<string, unknown>,
+  cwd: string,
+  viewer?: Viewer3d,
+  secretsOnly?: boolean,
+): string | undefined {
   if (args.action === 'open') {
     if (typeof args.path !== 'string' || !args.path) return undefined;
-    const read = readTaintReason(resolvePath(cwd, args.path), cwd);
+    const read = readTaintReason(resolvePath(cwd, args.path), cwd, { secretsOnly });
     return read && `opened ${read} in view3d`;
   }
   if (!viewer) return "used view3d on a 3D part quail can't check now";
   const path = viewer.path;
   if (!path) return undefined;
-  const read = readTaintReason(path, cwd);
+  const read = readTaintReason(path, cwd, { secretsOnly });
   return read && `looked at ${read} in view3d`;
 }
 

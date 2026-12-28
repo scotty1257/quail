@@ -1,5 +1,6 @@
 import { descriptorFor } from '../../src/interaction/commands';
 import { routeInput } from '../../src/interaction/input';
+import { fromFolder, mentionText, unescaped } from '../../src/interaction/mentiontext';
 import { isQuoted } from '../../src/util/mdtext';
 import type { Connection } from './connection';
 import { changesDefaults, forgetModels } from './modelpicker';
@@ -164,17 +165,9 @@ export function commandMatches(list: CommandEntry[], typed: string): CommandEntr
  */
 export function mentionAt(text: string, caret: number): { start: number; prefix: string } | undefined {
   const before = text.slice(0, caret);
-  const match = /(^|[ \t\n\r\f\v])@((?:\\ |[^ \t\n\r\f\v@])*)$/.exec(before);
+  const match = /(^|[ \t\n\r\f\v])@((?:\\.|[^ \t\n\r\f\v@\\])*\\?)$/.exec(before);
   if (!match || isQuoted(text, caret)) return undefined;
-  return { start: before.length - match[2].length - 1, prefix: match[2].replace(/\\ /g, ' ') };
-}
-
-/**
- * A completed path as the message box gets it: spaces escaped, as the engine reads a mention (and as the terminal's
- * completer writes one), and a space after a file so typing goes on. A folder stays open for the next part.
- */
-export function mentionText(path: string): string {
-  return `@${path.replace(/ /g, '\\ ')}${path.endsWith('/') ? '' : ' '}`;
+  return { start: before.length - match[2].length - 1, prefix: unescaped(match[2]) };
 }
 
 /**
@@ -189,7 +182,7 @@ export function completeMention(
   path: string,
 ): { value: string; caret: number } {
   const tail = text.slice(caret);
-  const inserted = mentionText(path);
+  const inserted = mentionText(fromFolder(path));
   const joined = /^\s/.test(tail) && inserted.endsWith(' ') ? inserted.slice(0, -1) : inserted;
   const head = text.slice(0, mention.start) + joined;
   return { value: head + tail, caret: head.length + (joined === inserted ? 0 : 1) };

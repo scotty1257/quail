@@ -366,45 +366,51 @@ describe('turns added elsewhere', () => {
     expect(rows()).toHaveLength(1);
   });
 
-  it('with a secret in them wait on a page whose model runs elsewhere, until the owner chooses the model', async () => {
-    fake.cloud = ['faraway'];
-    const id = await chat();
-    const page = client(newHub(undefined, { models: { ...models, embed: '', heavy: 'faraway' } }));
-    await page.result('session.open', { cwd: root, resume: id });
-    await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
-    const there = terminal(id);
-    there.egress.note('read .env');
-    await say(there, 'from the terminal');
-    const { length } = fake.requests;
+  it.each([
+    ['a secret', 'read .env'],
+    ['an ordinary file from outside the project', { outside: 'read ~/notes.txt (a file outside the project)' }],
+  ])(
+    'with %s in them wait on a page whose model runs elsewhere, until the owner chooses the model',
+    async (_what, read) => {
+      fake.cloud = ['faraway'];
+      const id = await chat();
+      const page = client(newHub(undefined, { models: { ...models, embed: '', heavy: 'faraway' } }));
+      await page.result('session.open', { cwd: root, resume: id });
+      await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
+      const there = terminal(id);
+      there.egress.note(read);
+      await say(there, 'from the terminal');
+      const { length } = fake.requests;
 
-    await page.turn(id, 'third');
-    // Long enough for a queue that went on by itself.
-    await new Promise((r) => setTimeout(r, 50));
-    expect(fake.requests).toHaveLength(length);
-    expect(page.notices().filter((text) => /^Nothing was sent: .* faraway runs in/.test(text))).toHaveLength(1);
-    expect(page.events('queue.updated').at(-1)).toMatchObject({ items: ['third'] });
+      await page.turn(id, 'third');
+      // Long enough for a queue that went on by itself.
+      await new Promise((r) => setTimeout(r, 50));
+      expect(fake.requests).toHaveLength(length);
+      expect(page.notices().filter((text) => /^Nothing was sent: .* faraway runs in/.test(text))).toHaveLength(1);
+      expect(page.events('queue.updated').at(-1)).toMatchObject({ items: ['third'] });
 
-    // Send is no choice of a model: it waits again, once and in its place, also with another one behind it.
-    const send = async () => {
+      // Send is no choice of a model: it waits again, once and in its place, also with another one behind it.
+      const send = async () => {
+        const { turnId } = await page.result('queue.send', { sessionId: id, index: 0, text: 'third' });
+        await page.ended(turnId);
+      };
+      const release = held();
+      fake.listing = release.until;
       const { turnId } = await page.result('queue.send', { sessionId: id, index: 0, text: 'third' });
+      await page.result('turn.submit', { sessionId: id, text: 'fourth', queue: true });
+      release.release();
       await page.ended(turnId);
-    };
-    const release = held();
-    fake.listing = release.until;
-    const { turnId } = await page.result('queue.send', { sessionId: id, index: 0, text: 'third' });
-    await page.result('turn.submit', { sessionId: id, text: 'fourth', queue: true });
-    release.release();
-    await page.ended(turnId);
-    await send();
-    expect(page.events('queue.updated').at(-1)).toMatchObject({ items: ['third', 'fourth'] });
-    expect(fake.requests).toHaveLength(length);
+      await send();
+      expect(page.events('queue.updated').at(-1)).toMatchObject({ items: ['third', 'fourth'] });
+      expect(fake.requests).toHaveLength(length);
 
-    await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
-    await send();
-    await waitFor(() => (saved(id).length === 4 ? true : undefined), 'the message behind it');
-    expect(fake.requests.at(-1)?.model).toBe('faraway');
-    expect(saved(id)).toEqual(['first', 'from the terminal', 'third', 'fourth']);
-  });
+      await page.result('command.invoke', { sessionId: id, line: '/model faraway' });
+      await send();
+      await waitFor(() => (saved(id).length === 4 ? true : undefined), 'the message behind it');
+      expect(fake.requests.at(-1)?.model).toBe('faraway');
+      expect(saved(id)).toEqual(['first', 'from the terminal', 'third', 'fourth']);
+    },
+  );
 
   it.each([{ action: 'delete', turn: 1 }, { action: 'edit', turn: 1, text: 'new' }, { action: 'retry' }])(
     'are not cut by a change asked of a page that has not shown them ($action)',

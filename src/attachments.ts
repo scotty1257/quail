@@ -4,6 +4,7 @@ import type { Message } from 'ollama';
 import type { StoredMessage } from './agent/request';
 import { MAX_DOCUMENT_BYTES, whyNotAttached } from './documents';
 import { MAX_PICTURE_BYTES, pictureForModel } from './documents/picture';
+import { withoutPunctuation, writtenPath } from './interaction/mentiontext';
 import { hasInputBlock, inputBlock, pipedAlone, splitInput, typedWords, untypedBlock } from './interaction/pipedtext';
 import { shareDocument } from './interaction/share';
 import { LEADING_SUMMARY, stripContext } from './interaction/strip';
@@ -15,27 +16,9 @@ import { withoutQuotes } from './util/mdtext';
 import { mentionsIn, PATH_SPACE, pathsIn } from './util/pathwords';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
-/** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
-const PUNCTUATION = ',.;:!?)';
 /** Why a mention or a typed image path a deny rule covers is left out. */
 const DENIED = 'a deny rule in your permissions covers it';
 
-/**
- * A path as written, without the sentence punctuation after it. An escaped character is part of the name, and so is a
- * `)` that closes a `(` in it: `@Notes\ (old).` names `Notes (old)`, `(see @notes.md)` names notes.md.
- */
-function withoutPunctuation(raw: string): string {
-  let unopened = raw.split(')').length - raw.split('(').length;
-  let end = raw.length;
-  while (end > 0 && PUNCTUATION.includes(raw[end - 1]) && raw[end - 2] !== '\\') {
-    if (raw[end - 1] === ')' && unopened-- <= 0) break;
-    end--;
-  }
-  return raw.slice(0, end);
-}
-
-/** The path that text written like this names: its backslash escapes undone, without the punctuation after it. */
-const writtenPath = (raw: string) => withoutPunctuation(raw).replace(/\\(.)/g, '$1');
 /** A candidate as the path it names, with or without an `@`. */
 const pathToken = (raw: string) => writtenPath(raw.replace(/^@/, ''));
 /** No mention or path to leave unread. */
@@ -208,7 +191,7 @@ export function namedPaths(text: string): Set<string> {
  * something to work on with the tools, not to look at. An attached one becomes `[image: <path as written>]`, so the
  * model can still name it to its tools, and userTaint can tell what was read. Read rules apply as for @file mentions
  * (expandMentions): a deny rule or `refuses` skips the image with a note in `skipped`; a secret or a file outside the
- * project is attached, since the owner named it, and taints the conversation for the egress guard. One that isn't
+ * project is attached, since the owner named it, and the egress guard notes which it was. One that isn't
  * there has its note from expandMentions, as every such mention does.
  */
 export function readImageMentions(

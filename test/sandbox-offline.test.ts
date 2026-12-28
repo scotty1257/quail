@@ -159,7 +159,7 @@ describe('approvalFor without the offline sandbox', () => {
       ctx: toolCtx(realTempDir('offline')),
       auto: true,
       allowed: new Set(),
-      egress: 'read ~/.zshrc (a secret file)',
+      egress: { read: 'read ~/.zshrc (a secret file)' },
       egressOffline,
     });
 

@@ -9,6 +9,7 @@ import { type SandboxedRun, spawnSandboxed } from '../sandbox';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { commandReadTaint } from '../tools/classify';
 import { envValueIn, envValues } from '../tools/envvalues';
+import { type Reads, readsOf } from '../tools/sensitive';
 import { tildify } from '../util/format';
 import { readSmallFile } from '../util/smallfile';
 import { headText, inOneLine, nameSlug } from '../util/text';
@@ -144,8 +145,11 @@ export interface Expansion {
   text: string;
   pins?: TurnPins;
   notice?: string;
-  /** What its shell parts read that the egress guard counts, as a command run with `!` does (EgressGuard.note). */
-  read?: string;
+  /**
+   * What it read that the egress guard counts, as a command run with `!` does (EgressGuard.note): a secret as a plain
+   * phrase, or an ordinary file outside the project.
+   */
+  read?: string | Reads;
 }
 
 /** Whether a command's message takes a moment to write: it has a shell part to run. */
@@ -167,9 +171,11 @@ export async function expandCommand(
   const trusted = (!shell.length && !c.model) || commandTrusted(c, cwd);
   const words = args.split(/\s+/).filter(Boolean);
   // Judged before they run and after: a part may delete the file it read, or make it.
-  const reads = () => shell.map((part) => shellPartRead(part, args, words, cwd)).find(Boolean);
-  const before = trusted && shell.length ? reads() : undefined;
-  const envBefore = trusted && shell.length && !before ? (await envValues(cwd)).values : undefined;
+  const reads = () =>
+    readsOf((secretsOnly) => shell.map((part) => shellPartRead(part, args, words, { cwd, secretsOnly })).find(Boolean));
+  const runs = trusted && shell.length > 0;
+  const before = runs ? reads() : {};
+  const envBefore = runs && !before.secret ? (await envValues(cwd)).values : undefined;
   let output = ''; // what the shell parts printed
   let text = '';
   let at = 0;
@@ -181,11 +187,13 @@ export async function expandCommand(
     if (m[1] !== undefined) output += value;
   }
   text += c.body.slice(at);
-  const read =
-    before ??
-    (envBefore
-      ? (reads() ?? envValueIn(output, envBefore) ?? envValueIn(output, (await envValues(cwd)).values))
-      : undefined);
+  const after = envBefore ? reads() : {};
+  const secret =
+    before.secret ??
+    after.secret ??
+    (envBefore && (envValueIn(output, envBefore) ?? envValueIn(output, (await envValues(cwd)).values)));
+  const outside = before.outside ?? after.outside;
+  const read = secret ?? (outside ? { outside } : undefined);
   // A template with no place for its arguments gets them at its end.
   if (args && !takesWords(c)) text += `\n\n${args}`;
   const pins = pinsOf(c, trusted);
@@ -193,7 +201,12 @@ export async function expandCommand(
     ...(c.badThink === undefined ? [] : [ignoredThink(c.badThink, c.file ? tildify(c.file) : `${c.name}'s file`)]),
     ...(trusted ? [] : [leftOutNotice(c, shell, cwd)]),
   ];
-  return { text, pins, ...(notices.length ? { notice: notices.join(' ') } : {}), ...(read ? { read } : {}) };
+  return {
+    text,
+    pins,
+    ...(notices.length ? { notice: notices.join(' ') } : {}),
+    ...(read ? { read } : {}),
+  };
 }
 
 /** What a command's file asks its turn to run on. */
@@ -278,7 +291,12 @@ const RUNS_TEXT = /\b(?:eval|source)\b|\|\s*(?:ba|z|da|k)?sh\b|\b(?:ba|z|da|k)?s
  * quotes in it), every argument counts as a file the part reads, and for `eval` or `sh -c` as a command too. A name
  * the shell puts together (`.$f`, `${1%x}`) can't be judged here: envValueIn looks at what came out.
  */
-function shellPartRead(part: string, args: string, words: string[], cwd: string): string | undefined {
+function shellPartRead(
+  part: string,
+  args: string,
+  words: string[],
+  o: { cwd: string; secretsOnly: boolean },
+): string | undefined {
   const value = (digit?: string) => (digit ? (words[Number(digit) - 1] ?? '') : args).replace(SYNTAX, ' ');
   const filled = part.replace(SHELL_ARG, (_, digit?: string, braced?: string) =>
     value(digit ?? (braced === 'ARGUMENTS' ? undefined : braced)),
@@ -288,7 +306,7 @@ function shellPartRead(part: string, args: string, words: string[], cwd: string)
   const unclear = /\$(?!\()|\b(?:shift|set|eval|ARGUMENTS)\b/.test(rest) || args.search(SYNTAX) >= 0;
   if (unclear) lines.push(`cat ${[...words, args].map(quoted).join(' ')}`);
   if (RUNS_TEXT.test(part)) lines.push(args);
-  return lines.map((line) => commandReadTaint(line, cwd)).find(Boolean);
+  return lines.map((line) => commandReadTaint(line, o.cwd, o)).find(Boolean);
 }
 
 /** A shell part with every default in the place of its argument: `${1:-a.txt}` as `a.txt`, one in another included. */
