@@ -392,6 +392,8 @@ describe('the assistant that acts', () => {
   /** The same for one function of a module: the module, the function, who may load it. */
   const FUNCTION_ONLY_FROM: readonly (readonly [module: string, name: string, importers: readonly string[]])[] = [
     ['src/autonomy/actions', 'createActions', ['src/modes']],
+    // It wipes out what tells that the records were replaced: only the owner's Resume may.
+    ['src/autonomy/epoch', 'startEpoch', ['src/autonomy/desk']],
     ['src/mail/account', 'readMailPassword', ['src/mail/imap', 'src/mail/send', 'src/mail/setup']],
     // Standing authority: a yes for all the times to come, and that quail runs at all. A pause may end by itself, and
     // only the keeper sees to that.
@@ -495,7 +497,7 @@ describe('the assistant that acts', () => {
       ],
     },
     {
-      says: 'who makes the actions of a session, reads the mail password, adds a standing yes or says that quail runs',
+      says: 'who makes the actions of a session, reads the mail password, adds a standing yes, or says that quail runs or that its records are whole',
       broken: (l) =>
         FUNCTION_ONLY_FROM.some(
           ([module, name, from]) =>
@@ -515,6 +517,7 @@ describe('the assistant that acts', () => {
         ['src/keeper/keeper.ts', "import { addGrant } from '../store/assistant';"],
         ['src/tools/assistant/assistant.ts', "import { addGrant as add, readGrants } from '../../store/assistant';"],
         ['src/keeper/keeper.ts', "import { endPause, startRunning } from '../store/assistant';"],
+        ['src/keeper/keeper.ts', "import { checkEpoch, startEpoch } from '../autonomy/epoch';"],
         ['src/autonomy/state.ts', "import { startRunning } from '../store/assistant';"],
         ['src/web/routes.ts', "import { endPause } from '../store/assistant';"],
         ['src/engine/assistant.ts', "import * as store from '../store/assistant';"],
@@ -524,6 +527,8 @@ describe('the assistant that acts', () => {
         ['src/doctor/index.ts', "import { readAccount } from '../mail/account';"],
         ['src/mail/imap.ts', "import { readMailPassword } from './account';"],
         ['src/autonomy/desk.ts', "import { addGrant, startRunning } from '../store/assistant';"],
+        ['src/autonomy/desk.ts', "import { startEpoch } from './epoch';"],
+        ['src/keeper/keeper.ts', "import { checkEpoch } from '../autonomy/epoch';"],
         ['src/keeper/keeper.ts', "import { endPause, NEXT_JOB, stopRunning } from '../store/assistant';"],
         ['src/autonomy/actions.ts', "import { readGrants, stopRunning, worldNow } from '../store/assistant';"],
       ],
