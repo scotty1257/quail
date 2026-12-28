@@ -82,7 +82,7 @@ the pointer, and acts with all their sign-ins.
   `type`, `key`, `scroll`, `back`, `console`, `screenshot`, `close`. Offered where `screen` is: chat, and code behind
   tool_search. Not to subagents or unattended runs, and not in `quail web`.
 - A visible window with a profile of its own, so none of the author's sign-ins are in it but those they make there. It
-  keeps them for the next time, and no tool of quail's may read its folder.
+  keeps them for the next time, and quail's other tools treat its folder as a secret location: they ask, in every mode.
 - **What asks.** Opening and reading a public page counts as `network`, as fetch_url does. The first click, typing or
   key on a site asks, in auto mode too; the yes holds for that site until the conversation is closed. A site is one
   exact host and port (`www.` apart): a yes for `example.com` says nothing about `pay.example.com`. What is judged is
@@ -93,6 +93,10 @@ the pointer, and acts with all their sign-ins.
   localhost (also by a redirect), and every address that isn't http or https.
 - What a page says is a web page's words, marked as such. After the conversation read a secret, the egress guard asks
   about opening, typing and clicking too, whatever the site was allowed.
+- **A signed-in page is a private read** (added after the review). Signing in is only done by hand, so a site the author
+  has used by hand in that window counts as signed in, with every site that shares a cookie domain with it or that a
+  click or redirect led to from it. Once the model has read a page there, going to another site asks, as after a
+  secret; going on in the same site doesn't. Localhost is the author's own work and doesn't count.
 - Its screenshots go to a model that sees. For a hosted model they count as tool pictures (item 5).
 
 ## 4. Reasoning comes back
