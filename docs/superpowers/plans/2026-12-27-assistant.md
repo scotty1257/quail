@@ -13,6 +13,9 @@ declare a name, the later spec wins, unless section 7 says otherwise.
 - **Read**: file, section, and the lines of the section in the files as they are now. All paths of specs are under
   `docs/superpowers/specs/2026-12-27-assistant/`. Every implementer also reads 01-core.md sections 1, 2 and
   21, and `00-house-decisions.md`.
+- **Section 9b of this file** is for every implementer too: what the code that is on `jarvis` already asks of whoever
+  comes after it. A list **Found while building the items before it** at the end of an item's section is newer than the
+  text above it: where the two differ, the list holds.
 - **Creates**, **Changes**: every file the item may touch. One that turns out to be needed and isn't there: stop and ask
   the lead, since another item of the wave may own it.
 - **Writes again**: generated files. `npm run parity` writes `docs/parity/inventory.{json,md}`; `WRITE_TOOL_FIXTURES=1 npx
@@ -128,6 +131,7 @@ One owner per wave. An item starts from `main` as the items before it left it. F
 | `macos/QuailProtocol/Sources/QuailProtocol/Methods.swift` | C10a (7) · A5 (8) · IK1 (15) · M9 (20) · R4b (31) · L1 (40) · L5a (41) |
 | `src/agent/session.ts` | C2b (1) · C3b (3) · C5 (4) · C6b (5) · C7a (6) · R4a (30) · L5a (41) |
 | `src/autonomy/perform/index.ts` | C4 (3) · A2 (5) · C11 (6) · A9 (8) · A9d (14) · A8a (17) · T3b (37) |
+| `src/config/fields.ts` | C6a (2) · A2 (5) · C12b (18) · M6 (20) · R3 (28) · T5 (39) · L5b (42) |
 | `src/engine/protocol/intents.ts` | C10a (7) · A5 (8) · IK1 (15) · M9 (20) · R4b (31) · L1 (40) · L5a (41) |
 | `src/engine/protocol/version.ts` | C10a (7) · A5 (8) · IK1 (15) · M9 (20) · R4b (31) · L1 (40) · L5a (41) |
 | `src/keeper/keeper.ts` | C8 (4) · C10b (8) · IF1 (9) · C13b (12) · C12a (17) · T3b (37) · T4 (38) |
@@ -136,7 +140,6 @@ One owner per wave. An item starts from `main` as the items before it left it. F
 | `scripts/sense-build.mjs` | C2a (2) · C12a (17) · C12b (18) · R5b (28) · T2 (35) · T4 (38) |
 | `src/agent/toolrunner.ts` | C3b (3) · C5 (4) · C6b (5) · A4b (8) · R2b (29) · L5a (41) |
 | `src/autonomy/desk.ts` | A3 (5) · C13b (12) · A9c (14) · IK1 (15) · M9 (20) · T3b (37) |
-| `src/config/fields.ts` | C6a (2) · C12b (18) · M6 (20) · R3 (28) · T5 (39) · L5b (42) |
 | `src/config/index.ts` | C6a (2) · C12b (18) · M6 (20) · R3 (28) · T5 (39) · L5b (42) |
 | `src/config/ranges.ts` | C6a (2) · C12b (18) · M6 (20) · R3 (28) · T5 (39) · L5b (42) |
 | `src/engine/host.ts` | A4a (6) · A4b (8) · M10 (21) · R2b (29) · R4b (31) · L5a (41) |
@@ -145,7 +148,9 @@ One owner per wave. An item starts from `main` as the items before it left it. F
 | `src/initiative/nudges.ts` | IF1 (9) · IF2 (10) · IG (11) · IH2 (12) · IJ (13) · II (14) |
 | `src/interaction/slash/index.ts` | A4a (6) · II (14) · M10 (21) · R4b (31) · T5 (39) · L6b (44) |
 | `src/keeper/sources/index.ts` | C8 (4) · IE2 (5) · ID (6) · C12b (18) · M8 (20) · R6 (32) |
+| `src/mail/send.ts` | IC (3) · ID (6) · A9 (8) · A9a (12) · A9b (13) · A9d (14) |
 | `src/tools/assistant/assistant.ts` | C7b (7) · A9 (8) · A9b (13) · A9c (14) · IK1 (15) · T5 (39) |
+| `test/configfields.test.ts` | C6a (2) · C12b (18) · M6 (20) · R3 (28) · T5 (39) · L5b (42) |
 | `web/src/late.ts` | C10a (7) · A5 (8) · IK1 (15) · M9 (20) · R4b (31) · L1 (40) |
 | `scripts/desktop-package.mjs` | C2a (2) · C10b (8) · C12a (17) · R2a (28) · T2 (35) |
 | `src/cli/assistant.ts` | A4a (6) · C13b (12) · IK1 (15) · M10 (21) · T5 (39) |
@@ -153,7 +158,6 @@ One owner per wave. An item starts from `main` as the items before it left it. F
 | `src/interaction/commands.ts` | A4a (6) · II (14) · M10 (21) · R4b (31) · L6b (44) |
 | `src/interaction/slash/host.ts` | A4a (6) · II (14) · M10 (21) · R4b (31) · L6b (44) |
 | `src/keeper/runners.ts` | C8 (4) · IF1 (9) · IH1 (11) · M6 (20) · R3 (28) |
-| `src/mail/send.ts` | IC (3) · A9 (8) · A9a (12) · A9b (13) · A9d (14) |
 | `src/missions/runner.ts` | M6 (20) · M7a (21) · M7b (22) · M12a (23) · M13b (25) |
 | `src/modes/background.ts` | C7a (6) · C7b (7) · A9 (8) · IH2 (12) · M5 (19) |
 | `test/config-template.test.ts` | C6a (2) · M6 (20) · R3 (28) · T5 (39) · L5b (42) |
@@ -168,10 +172,12 @@ One owner per wave. An item starts from `main` as the items before it left it. F
 | `src/autonomy/perform/mail.ts` | A9 (8) · A9a (12) · A9b (13) · A9d (14) |
 | `src/engine/talk.ts` | L5b (42) · L7a (44) · L7b (45) · L8 (46) |
 | `src/llm/toolnames.ts` | C7b (7) · IH2 (12) · M5 (19) · R2a (28) |
+| `src/store/assistant.ts` | C3a (2) · A1 (3) · A3 (5) · M1b (18) |
 | `src/tools/assistant/effecttools.ts` | C5 (4) · A2 (5) · A9 (8) · T3b (37) |
 | `src/tools/assistant/mail.ts` | A9 (8) · A9a (12) · A9b (13) · A9c (14) |
 | `src/tools/registry.ts` | C3b (3) · C5 (4) · M5 (19) · R2b (29) |
 | `test/autonomy-background.test.ts` | C7a (6) · IH2 (12) · M5 (19) · M13a (20) |
+| `test/configcheck.test.ts` | C6a (2) · C12b (18) · M6 (20) · L5b (42) |
 | `test/sense-build.test.ts` | C12a (17) · R5b (28) · T2 (35) · T4 (38) |
 | `test/tool-names.test.ts` | C7b (7) · IH2 (12) · M5 (19) · R2a (28) |
 | `test/tool-treatment.test.ts` | C5 (4) · A2 (5) · C7b (7) · R2a (28) |
@@ -184,11 +190,13 @@ None of this is work for an implementer. Where a gate says when an item lands or
 
 | Wave | Item | Gate |
 |---|---|---|
-| 2 | C2a | Lead: start each MCP server the owner uses once in a build of the app and in the terminal (core 23, last question). |
-| 3 | IC | Owner: `quail mail setup` with a real app password (initiative 17.2). |
+| 1 | C1a | Owner, in daily use: whether quail asks too often because a command "may have tried to open something private", above all for scripts that move or copy files out of the project, and whether the words of that question are clear. |
+| 2 | C2a | Lead: start each MCP server the owner uses once in a build of the app and in the terminal, and call one tool of each (core 23, last question). Owner: answer what macOS asks in a server's own name; set `sandbox = false` for a server that starts a browser, such as Playwright or Chrome DevTools; decide whether MCP servers may install programs into folders on PATH, which as built they can't without `sandbox = false`. |
+| 3 | C3b | Owner: a to-do made from a mail is only counted in a chat's context and in the daily opening, and shown in full by the to-do list. Or shall it be named, so that every new chat then asks before anything leaves it? And their word to deploy `quail web` (`npm run deploy`): until then the labels of conversation summaries don't reach the server. |
+| 3 | IC | Owner: `quail mail setup` with a real app password (initiative 17.2), then `quail mail test --send` and a look in the Inbox. Once `quail mail remove`: `~/.config/quail/mail-password` and `[mail]` are gone afterwards. |
 | 5 | A2 | Owner: tries 1 to 4 of spec-autonomy 13, in their own apps, after the lead's build. Lead: the tool-call bench with the wide `reminders` on Ornith and its 6 sentences. |
 | 5 | IE2 | Owner: the Calendar permission the first time, and whether a look every 5 minutes is felt (17.3). |
-| 6 | C7a | Lead: the measure of 10.2 on Ornith with the bench of docs/performance.md (a chat of 20,000 tokens, a background run, the chat's next turn). Over 10 s, `NUMBERS.quietMs.person` becomes 5 minutes. Measuring hosted models costs about $5 and needs the owner's yes. |
+| 6 | C7a | Lead: the measure of 10.2 on Ornith with the bench of docs/performance.md (a chat of 20,000 tokens, a background run, the chat's next turn). Over 10 s, `NUMBERS.quietMs.person` becomes 5 minutes. Measuring hosted models costs about $5 and needs the owner's yes. Lead, with the first live run: whether Ornith goes on rightly after an answer that names several earlier acts of the same kind (C5). |
 | 6 | ID | Owner: whether the server says at once that a mail came, and which name proves senders (17.2). |
 | 7 | C7b | Lead: the 40 sentences on Ornith-1.5-35B-A3B, with and without the tool. It lands when the tool-call bench doesn't drop and 13 of the 15 call it with the right arguments. |
 | 8 | C10b | Owner: the notification and its buttons in the installed app (initiative 17.1). |
@@ -326,8 +334,9 @@ too. Everything else of recall goes on.
     wave 16 is there to be left out.
 11. **Hosted models cost money to measure**: about 5 dollars for core 10.2, a few cents for L5b, and what IL costs with the
     owner's model. Each needs the owner's yes first.
-12. **Line numbers** in **Read** and **Consumes** fit the specs as they are now. Whoever changes a spec runs the generator
-    again (`plan/render.py`), or the numbers lie.
+12. **Line numbers** in **Read** and **Consumes** fit the specs as they are now. Whoever changes a spec corrects the
+    numbers here by hand. The generator that wrote this plan first (`plan/render.py`) must not write over it again: the
+    plan has been changed by hand since, and all of that would be lost.
 
 ## 9. The check of this plan
 
@@ -353,6 +362,94 @@ Which item builds which row of the specs:
 | spec-recall 18 | 1a → R1a · 1b → R1b · 2a → R2a · 2b → R2b · 3 → R3 · 4a → R4a · 4b → R4b · 5b → R5b · 6 → R6 · 7 → R7 · 8c → R8c |
 | spec-watch 14 | 0 → T0 · 1a → T1a · 1b → T1b · 2 → T2 · 3a → T3a · 3b → T3b · 4 → T4 · 5 → T5 |
 | spec-live 20 | L1 → L1 · L2 → L2 · L3 → L3 · L4 → L4 · L5a → L5a · L5b → L5b · L6a → L6a · L6b → L6b · L7a → L7a · L7b → L7b · L8 → L8 |
+
+## 9b. What the items on jarvis ask of every later one
+
+Facts of the code on `jarvis` that an agent can break without noticing. The sections of landed items are the plan from
+before, with the names corrected that later items use: where such a section and the code still differ, the code holds.
+
+**The database**
+
+- Nothing that `src/store/db.ts` loads may load it back, except `src/store/memory.ts`, or the bundled quail hangs at its
+  start. So a new schema has a file of its own, as `src/store/assistant-schema.ts` is.
+- Read a row through its `parse…` function in `src/store/assistant.ts` or `src/store/nudges.ts`. `undefined` means that
+  it can't be read: skip it. For the columns of a new table there are readers in `src/store/columns.ts`.
+- Never delete a row of `effects`: it keeps an act from being begun again. When there are fewer than its epoch file
+  says, quail takes the database for an older copy, pauses and ends every standing yes. Nor delete a row of `grants`
+  that an effect of the last day names: the limit of the day is counted through it.
+- `proposeRow` throws when there is a row with this key, or a card just like it that waits. Ask `EARLIER` first, in the
+  same transaction.
+- An `inTransaction` within another one is part of it: whoever catches an error between the two undoes nothing.
+
+**Effects and performers**
+
+- `act()` ends when its signal aborts. If it goes on for 3 more seconds, the row is `unknown`, whatever `look()` says.
+- Throw `NotDone`, and let `look()` say `no`, only when the act certainly didn't happen: `failed` is final.
+- Don't give the tier `undo` to a kind that had another, and add a new state that a claimed row can have to `WENT_OUT`
+  in `src/autonomy/epoch.ts` and to its test. Otherwise the epoch file counts wrong.
+- A text the owner says yes to has no characters that nobody can see. `effect()` refuses it, and the performer again.
+- When an action doesn't use all arguments of its tool, `effect()` gives `args` in the draft: only those that count, as
+  the card shows them, without spaces around them.
+- A `{ problem }` may name what `effect()` looked up only if the tool's `brings` covers it. An answer of `refusal()`
+  that holds something else has a `brings` of its own.
+- Whoever calls `proposeCall` gives each thing a `cause` of its own. A second new reminder under the same cause is taken
+  for the first one in other words.
+- Clean a text that is kept for the owner, such as an error, with `inOrdinaryLine()` (a phrase) or `asSentence()` (a
+  sentence) of `src/autonomy/run.ts`. Only `src/autonomy/actions.ts`, the desk and `src/keeper/` may load that file.
+
+**Labels**
+
+- A tool that doesn't say what it brings is `UNLABELLED`, and a chat isn't held to that. So a tool that reads something
+  private sets `ToolDef.brings`, or `ToolResult.brings` when it knows only afterwards.
+- Pass a label through `savable()` before it is saved, and write the readers in `holds` in lower case: one entry that
+  can't be read back makes the whole label unreadable. A chat reads a saved label with `labelInChat`, not `parseLabel`.
+- A tool that writes something down gives it `ToolContext.hasRead` as its label, as `addTodo(text, due, label)` takes
+  it. Notes have no label yet. What a chat may be told of the to-dos is `todosForChat()`, not `TODOS_FOR_CHAT` alone.
+- What `beforeTurn` puts in front of a message has to be noted there, with `s.labels.note` or with `brings` on the
+  `tool_end` it yields. Nothing else notes it.
+
+**The sandbox, and starting a program**
+
+- A fix to how quail starts programs is about to land on `jarvis` from the branch `jarvis-G`. After it, quail asks git
+  about a project only through `src/git/ask.ts`, and finds or confines every program it starts through `trustedProgram`,
+  `installedProgram` or `confinement` in `src/sandbox.ts`. `test/git-starts.test.ts` fails for any other start.
+- So an item that starts a program uses these when they are there, and lists the start in that test. When they aren't,
+  it names the program by its full path and tells the lander which programs it starts.
+- A `SandboxBlock` with `unclear` or `changed` is shown without "don't ask again", the second with
+  `changeAttempt(block)`. A yes to `unclear` marks the conversation, as for a private place; one to `changed` doesn't.
+- A new private file of quail's goes into `ownPrivatePaths()` (`src/paths.ts`) with a fixed path, or a fixed start of
+  its name (`isStart`). That function runs at every listing of a project, so it lists no folder itself.
+- A new closed or kept place in `src/sandbox.ts` goes through `reallyAt()`. In a regex of a Seatbelt profile `{3}`
+  matches nothing, without an error: write repeats out, and test that the rule refuses something.
+
+**The keeper**
+
+- A feature, a source or a daily task is one line in `RUNNERS`, `SOURCES` or `DAILY`. A source opens only when its key
+  has a default in `DEFAULTS.sources` and is on.
+- A source's `open()` gets a new signal each time and ends with it. When it can't go on, it rejects: an error in
+  `look()` is only logged. The keeper runs for days, so a source reads its settings when it connects.
+- A runner ends within 3 seconds of its signal. Being cut off for the owner's chat is one of a job's five stops.
+- For 2 minutes after a start, a pause or a sleep nothing ends because its time is over, except a wait that is for a
+  time alone, and no act is done that can't be undone. The sources first bring what came meanwhile.
+
+**Settings and tests**
+
+- What decides a conversation's prompt or tools reads `config.assistant.on` once, when the conversation is made.
+- Run test files with `node scripts/run-tests.mjs <files>`, not with vitest itself: the script keeps the owner's real
+  folders shut. In zsh an unquoted `$LIST` is one word, and a wrong name can start the whole suite.
+- Lists to add to: the end of `test/autonomy-said.test.ts` and of `test/initiative-when.test.ts` for a new pure file;
+  `by` in `test/store-assistant.test.ts` for a new statement there; `CASES` in `test/effect-kinds.test.ts` for a new
+  act, with each argument that counts; `FUNCTION_ONLY_FROM` in `test/layering.test.ts` for a function that gives
+  standing authority.
+- `test/fakes/performers.ts` puts a stand-in in a performer's place. A `ToolContext` made by hand spreads
+  `HOLDS_NOTHING` of `test/helpers.ts`; a `ToolRunnerHost` has `NO_ACTIONS` of `src/agent/background.ts`.
+- A test with a `QUAIL_DB` of its own has its own config folder too: `assistant-<name>.json` is written there.
+
+**The shared folder**
+
+- All worktrees use one `node_modules`: install and write nothing in it. Look whether the link is there before you make
+  it: a second `ln -s` puts a link inside the shared folder, and `test/desktop-package.test.ts` fails for everybody.
+- The scratchpad is shared too. Make a folder of your own in it, named after the item, and remove only that.
 
 ## 10. The items
 
@@ -398,6 +495,8 @@ export const keptDir: () => string;   // <dataDir>/kept
 - test/sandbox.test.ts, under the real `sandbox-exec`: a command can't read a made-up `Library/Messages` in a temp home or a made-up `mail-password`; `~/.ssh` is still readable; none of quail's own paths is in a folder the sandbox may write to.
 
 **Accepted** In a chat in the home folder, `cat ~/Library/Safari/History.db` and "read my messages" ask first, and `quail config set assistant.on true` typed by the model asks even in auto mode. `git push`, `npm test` and everything else that worked in the sandbox yesterday still works.
+
+**Gate** Owner, in daily use: whether quail asks too often because a command "may have tried to open something private", above all for scripts that move or copy files out of the project, and whether the words of that question are clear.
 
 **The reviewer asks** Is there a way of writing the path (a link, `$HOME`, `..`, a space, another case) that reads it unasked?
 
@@ -866,7 +965,7 @@ McpServerConfig gains `permissions?: 'quail'` and `sandbox?: boolean`   // src/m
 
 **Accepted** The owner's MCP servers work as before. One that starts a browser says `${name} stopped as it started. If it starts a browser, set sandbox = false for it.`
 
-**Gate** Lead: start each MCP server the owner uses once in a build of the app and in the terminal (core 23, last question).
+**Gate** Lead: start each MCP server the owner uses once in a build of the app and in the terminal, and call one tool of each (core 23, last question). Owner: answer what macOS asks in a server's own name; set `sandbox = false` for a server that starts a browser, such as Playwright or Chrome DevTools; decide whether MCP servers may install programs into folders on PATH, which as built they can't without `sandbox = false`.
 
 **The reviewer asks** Is any server started without the launcher or the profile, on any path (reload, plugin servers, `quail mcp test`)?
 
@@ -936,10 +1035,17 @@ export function noteRecording(what: 'screen' | 'demonstration' | 'call' | 'live'
 export const ASSISTANT_SCHEMA: string;   // core 17.1, with offer_answers and seen of spec-autonomy 5.3
 export function wake(runner: RunnerName, ref: string, o: { due: number; who?: 'owner' | 'person'; inbox?: number }): void;
 export function withdraw(effect: number, why: string): boolean;
-export function worldNow(now: number): World;
+export function worldNow(now: number, model?: string): World;   // without the model nothing is trusted, so every hold is the long one
 export function readGrants(now: number): Grant[];
 export function ofLiveMission(inbox: number): boolean;   // false until M1b
-export function proposeRow(d: EffectDraft, o: { key: string; cause: string; control: Label; content: Label; model: string; origin: Origin; mission?: string; job?: number; run?: string; session?: string; state: 'waiting' | 'held'; why?: string; due?: number }): EffectRow;
+export function proposeRow(d: EffectDraft, o: NewEffect, now?: number): EffectRow;   // src/store/assistant.ts; NewEffect also has `tool` and `args`, and for a held row `due` and `by`
+export const readEffect = (id: number): EffectRow | undefined => …;
+export function addGrant(d: GrantDraft, o: { said: string; on: 'desktop' | 'terminal'; now: number }): number;   // throws while a live yes has the same kind, place and mission
+export function startRunning(now: number): void; export function stopRunning(now: number, until?: number): boolean;   // false when quail was never started
+export function endPause(now: number): boolean;   // for the keeper: a pause whose time is over
+export function noteEffect(id: number, now: number): void;   // the inbox row that says what became of an effect
+export function addToInbox(item: NewItem, got: number): boolean;
+export const parseEffect, parseGrant, parseInbox, parseWait, parseJob, parseSource, parseRun, parseQuestion, parseDraft;   // undefined: the row can't be read
 ```
 
 **What to do**
@@ -1075,6 +1181,10 @@ export type Fit = 'sure' | 'name' | 'no';   // spec-initiative 1228
 export function fitOf(who: string, s: Sender): Fit;   // spec-initiative 1237
 export type WishChannel = 'digest' | 'break' | 'now';   // spec-initiative 1250
 export function wishMay(channel: WishChannel, fit: Fit, s: Sender, o: { told: boolean; woken: number }): { most: WishChannel; pressing: boolean };   // spec-initiative 1256
+export function weigh(n: Row, f: Facts): WeighedRow;   // src/initiative/weigh.ts: comes before channelFor
+export const reasonOf = (w: WeighedRow, c: Choice): Reason => …;   // src/initiative/weigh.ts: what a nudge keeps as `because`
+export function toneFor(tones: readonly Tone[], kind: NudgeKind, person: Writer | undefined): Tone['say'] | undefined;   // src/initiative/weigh.ts
+export function whyWords(n: Explained, f: WhyFacts): string[];   // src/initiative/why.ts
 ```
 
 **What to do**
@@ -1148,6 +1258,8 @@ Session.labels: LabelGuard   // made and carried wherever Session.egress is
 
 **Accepted** With the assistant off every chat behaves as today: test/fixtures/tool-treatment.json doesn't change.
 
+**Gate** Owner: a to-do made from a mail is only counted in a chat's context and in the daily opening, and shown in full by the to-do list. Or shall it be named, so that every new chat then asks before anything leaves it? And their word to deploy `quail web` (`npm run deploy`): until then the labels of conversation summaries don't reach the server.
+
 **The reviewer asks** Which place that makes or copies a Session has `egress` and not `labels`?
 
 #### C4. One way to act: run, look, undo, and what happens after a crash
@@ -1178,7 +1290,7 @@ export const END: string;   // SQL or text, whole at 01-core 3086
 export const HOLD_AGAIN: string;   // SQL or text, whole at 01-core 3117
 export function readState(): AssistantState;   // 01-core 1750
 export function withdraw(effect: number, why: string): boolean;
-export function proposeRow(d: EffectDraft, o: { key: string; cause: string; control: Label; content: Label; model: string; origin: Origin; mission?: string; job?: number; run?: string; session?: string; state: 'waiting' | 'held'; why?: string; due?: number }): EffectRow;
+export function proposeRow(d: EffectDraft, o: NewEffect, now?: number): EffectRow;   // src/store/assistant.ts; NewEffect also has `tool` and `args`, and for a held row `due` and `by`
 export const END_GRANTS: string;   // SQL or text, whole at spec-autonomy 884
 ```
 
@@ -1392,12 +1504,19 @@ export function openNudges(state: 'new' | 'ready', now: number): Nudge[];   // s
 export function chooseChannel(id: number, channel: Channel, weighed: NudgeWeighed, now: number): boolean;   // spec-initiative 1555
 export function showNudge(id: number, o: { now: number; digest?: number; way: Way; counts: boolean }): boolean;   // spec-initiative 1557
 export function withdrawNudges(topic: string, o: { now: number; kinds?: readonly NudgeKind[]; keep?: readonly string[]; shown: boolean; acted: boolean; why: string }): number;   // spec-initiative 1559
-export function dropStale(now: number, agenda: ReadonlyMap<string, Meeting>): number;   // spec-initiative 1561
-export function react(id: number, reaction: Reacted, on: Surface, now: number): boolean;   // spec-initiative 1562
+export function dropStale(now: number, agenda: ReadonlyMap<string, { readonly rev: string }>): number;   // spec-initiative 1561
+export function react(id: number, reaction: Reacted, on: Surface, now: number, digestAt?: number): boolean;   // spec-initiative 1562
 export function toldSince(now: number): number[];   // spec-initiative 1563
 export function inPlay(now: number): { external: string; uid: number; validity: number }[];   // spec-initiative 1564
 export function neverRead(): string[];   // spec-initiative 1565
 export function answering(scope: string, cause: string, since: number): { id: number; state: EffectState; changed: number } | undefined;   // spec-initiative 1567
+export const readNudge, nudgesAbout, shownNudges, parseNudge;   // src/store/nudges.ts, as is all that follows
+export interface About; export const isStill;   // as in spec-initiative 325 and 332
+export function addNotice(name: string, notice: AssistantNotice, now: number): void; export const openNotices, lastNotice, endNotice, dropNotice, parseNotice;
+export function addWant(w: NewWant, now: number): number; export const openWants, endWant, parseWant;
+export function addTone(t: NewTone, now: number): number; export const liveTones, endTone;
+export function addDigest(d: { slot: string; since: number; body: Json }, now: number): number | undefined; export const digestBefore, markDigestRead;
+export function noteWritten(people: readonly { address: string; name?: string }[], at: number): void; export function correspondent(address: string): Correspondent | undefined;
 export const INITIATIVE_SCHEMA: string;   // nudges, notices, wants, tones: spec-initiative 1332-1423, one line in initSchema
 ```
 
@@ -1449,12 +1568,15 @@ export interface Outbox {   // 01-core 2278
   send(m: OutgoingMail, signal: AbortSignal): Promise<{ refused: readonly string[] }>;
   inSent(messageId: string): Promise<boolean>;
   append(folder: 'drafts' | 'sent', m: OutgoingMail): Promise<void>;
-  removeDraft(messageId: string): Promise<'removed' | 'changed'>;
-  file(messageIds: readonly string[], to: 'archive' | 'inbox' | 'read' | 'unread'): Promise<readonly string[]>;
-  label(messageIds: readonly string[], name: string, on: boolean): Promise<readonly string[]>;
+  removeDraft(messageId: string): Promise<'removed' | 'gone' | 'changed'>;
+  file(messageIds: readonly string[], to: 'archive' | 'inbox' | 'read' | 'unread'): Promise<Filed>;
+  label(messageIds: readonly string[], name: string, on: boolean): Promise<Filed>;
 }
+export interface Filed { done: readonly string[]; already: readonly string[]; }   // spec-autonomy 644
+export const passwordText = (account: MailAccount, password: string): string => …;   // src/mail/account.ts: what the password file holds
+export function connectionOptions(account): { imap; smtp };   // src/mail/account.ts: what imapflow and nodemailer are given
 export function mailAccount(config: Config): MailAccount | undefined;   // 01-core 2298
-export function readMailPassword(): string;   // 01-core 2299
+export function readMailPassword(account: MailAccount): string;   // src/mail/account.ts; throws when the password was saved for another account
 export function openOutbox(account: MailAccount): Promise<Outbox>;   // 01-core 2301
 export interface Provider {   // spec-initiative 968
   name: string; domains: readonly string[];
@@ -1463,6 +1585,7 @@ export interface Provider {   // spec-initiative 968
 }
 export async function startMailServer(): Promise<{ box: FakeMailbox; account: MailAccount; password: string; cut(): void; close(): Promise<void> }>;   // spec-initiative 1155
 export async function setUpMail(o: { address: string; password: string; user?: string; imap?: { host: string; port: number }; smtp?: { host: string; port: number }; said?(line: string): void; signal: AbortSignal }): Promise<{ ok: boolean; text: string }>;   // src/mail/setup.ts: behind the terminal's form and the page's
+export async function testMail(config, o): Promise<MailResult>; export function removeMail(config): MailResult;   // src/mail/setup.ts; MailResult is { ok, text }
 quail mail setup | test | remove
 ```
 
@@ -1478,7 +1601,7 @@ quail mail setup | test | remove
 
 **Accepted** `quail mail setup` finds Gmail, iCloud and Fastmail by the address, asks for an app password without showing it, checks both ways and says `Quail can read and send mail as …`. `quail mail remove` leaves nothing behind.
 
-**Gate** Owner: `quail mail setup` with a real app password (initiative 17.2).
+**Gate** Owner: `quail mail setup` with a real app password (initiative 17.2), then `quail mail test --send` and a look in the Inbox. Once `quail mail remove`: `~/.config/quail/mail-password` and `[mail]` are gone afterwards.
 
 **The reviewer asks** Where could the password be read: a child's environment, `ps`, a log line, a stack trace, the inventory of the settings page?
 
@@ -1513,7 +1636,7 @@ export const KINDS = …;   // with perDay: 20 for mail.file and mail.label, who
 export const specOf = (kind: string): KindSpec | undefined => …;   // 01-core 474
 export type Kind = keyof typeof KINDS;   // 01-core 471
 // from C3a
-export function worldNow(now: number): World;
+export function worldNow(now: number, model?: string): World;   // without the model nothing is trusted, so every hold is the long one
 export function readGrants(now: number): Grant[];
 export const EARLIER: string;   // SQL or text, whole at 01-core 3107
 // from A1
@@ -1699,6 +1822,11 @@ ChatOptions.carries: Carried | undefined   // required; embed() gets it as its f
 
 **The reviewer asks** Is there a third way a request reaches a hosted model?
 
+**Found while building the items before it**
+
+- `ToolContext.carries()` and `mayRead()` are there since C5, and `mayGet` and `gatedKinds` in `src/llm/share.ts`. Of
+  the second gate a tool's result is left: nothing calls `keptBack` for it yet.
+
 #### A2. Reminders, Calendar and Notes, with Undo
 
 Autonomy · wave 5 · **security-sensitive** · needs A1, C4, C5, IE1
@@ -1707,7 +1835,7 @@ Autonomy · wave 5 · **security-sensitive** · needs A1, C4, C5, IE1
 
 **Creates** `src/autonomy/perform/apple.ts` · `src/autonomy/perform/applescript.ts` · `src/tools/assistant/reminders.ts` · `test/fakes/osascript.mjs` · `test/perform-apple.test.ts` · `test/effect-tools.test.ts` · `test/toolrunner-asks.test.ts`
 
-**Changes** `src/apple.ts` · `src/calendar.ts` · `test/calendar-names.test.ts` · `src/tools/personal.ts` · `src/modes/index.ts` · `src/autonomy/perform/index.ts` · `src/tools/assistant/effecttools.ts` · `test/effect-kinds.test.ts` · `test/apple.test.ts` · `test/apple-calendar.test.ts` · `test/apple-notes.test.ts` · `test/tool-treatment.test.ts`
+**Changes** `src/apple.ts` · `src/calendar.ts` · `test/calendar-names.test.ts` · `src/tools/personal.ts` · `src/modes/index.ts` · `src/autonomy/perform/index.ts` · `src/tools/assistant/effecttools.ts` · `test/effect-kinds.test.ts` · `test/apple.test.ts` · `test/apple-calendar.test.ts` · `test/apple-notes.test.ts` · `test/tool-treatment.test.ts` · `src/config/fields.ts` · `src/autonomy/words.ts`
 
 **Writes again** `test/fixtures/tool-treatment.json` · `test/fixtures/tool-schemas.json`
 
@@ -1766,6 +1894,21 @@ export function appleDraft(args, ctx: ToolContext): EffectDraft | { problem: str
 
 **The reviewer asks** What is left behind when it dies here?
 
+**Found while building the items before it**
+
+- Read `config.assistant.on` once, when the conversation is made, to choose between the two `reminders`. The setting
+  applies at once, and the tools of a running conversation have to stay the same bytes. The comment above
+  `CONFIG_FIELDS` (`src/config/fields.ts`) wants `restart` for whatever changes the tool list: name this exception
+  there.
+- Put the wide `reminders` in the place of `remindersTool` in `src/tools/assistant/effecttools.ts`: a saved call, its
+  card and `proposeCall` go by the tool that `effectTool()` finds there.
+- Let `run()` throw for an action whose kind goes through a row in chats too: its performer acts, and nobody calls
+  `run()`.
+- Give `reminders` its `brings`, by the table of core 3.2: `src/apple.ts` has none, so nothing holds a chat to what it
+  read there.
+- Put the name of a list or a calendar in quotation marks in titles and receipts, unless it is Quail, as `doesSaid()`
+  does: somebody else may have named it. Export `quoted` from `src/autonomy/words.ts` for it.
+
 #### A3. The desk: everything the owner can do, behind one door
 
 Autonomy · wave 5 · **security-sensitive** · needs A1, C5, C8
@@ -1773,6 +1916,8 @@ Autonomy · wave 5 · **security-sensitive** · needs A1, C5, C8
 **Read** 01-core 7.1 (1203-1267), 7.2 (1268-1302), 7.3 (1303-1344), 16.1 (2460-2605) · spec-autonomy 5.1 (759-820), 5.2 (821-837), 6.1 (1241-1256), 6.2 (1257-1273), 6.3 (1274-1283), 7.1 (1292-1316), 7.2 (1317-1328), 7.3 (1329-1336), 7.5 (1351-1360) · spec-missions 14 (1921-1939)
 
 **Creates** `src/autonomy/desk.ts` · `src/interaction/assistant.ts` · `test/desk.test.ts` · `test/interaction-assistant.test.ts`
+
+**Changes** `src/autonomy/actions.ts` · `src/store/assistant.ts` · `src/store/nudges.ts` · `test/store-assistant.test.ts`
 
 **Consumes**
 
@@ -1889,6 +2034,41 @@ AssistantView.initiative?, .missions?: declared here as optional, filled by IK1 
 
 **The reviewer asks** One who looks only for a way to a grant from the web, a phone, a tool or a notification.
 
+**Found while building the items before it**
+
+- Resume: `checkEpoch()` first, then `startRunning()` and `startEpoch()` in one transaction. Without `startEpoch()` the
+  next start takes the database for a replaced one again.
+- Pause: `stopRunning()` gives false when quail was never started. Say that, and not that it is paused.
+- **Send now** sets the row's `due` to now before `runEffect`. `CLAIM`, and the count of two unknown in a row, go by
+  `due` alone, also for a mail at a set time.
+- A new standing yes, all in one transaction with one `now`: read the live one from `readGrants(now)` and give
+  `widened()` that one alone, since it can't see that a yes has ended. End the live one, then `addGrant`, which throws
+  while one is live for the same kind, place and mission. Then `HELD_TO_NEW`, and only when `widened()` was given the
+  old yes. Without it the rows that were held become cards.
+- Store and show the sentence of what `widened()` gives, never that of the draft it was given. `StarterView` and
+  `GrantView` as declared above have neither `from` nor `mayTell`, so the page can't make that sentence: add the two.
+  When the live yes has changed between showing and pressing, refuse and show the new sentence.
+- `offerFor()` says nothing of places: ask `placeProblem()` too before a yes is offered or added, also for a starter.
+  `OwnPlaces` holds real paths, and an empty `files` refuses every folder.
+- Leave out a starter whose performer is `notYet`, and refuse it by its name as well: `files` until A8a, `drafts` and
+  `answer` until A9. `files` is ticked and needs no address, so nothing else holds it back.
+- Nothing writes `offer_answers` yet, which `OFFERABLE` reads. Write **Not now** there, with a statement in
+  `src/store/assistant.ts`.
+- `worldNow().used(grant)` goes on with the day's count of the yeses that this one took the place of. Take `usedToday`
+  of the view from there.
+- `coverOf()` and `decide()` know nothing of `EffectDraft.asks`. Keep a row that had it out of what `coverOf()` counts,
+  or it looks as if a standing yes would let it through.
+- Undo: `performer.undo()` puts the thing back and answers `undone` or `changed`. The desk writes the state `undone` and
+  calls `noteEffect`. `undo()` throws when the receipt can't be read, and `memory.save` has none.
+- Edit: ask the tool with the context that `proposeCall` uses, or the digest differs. Export `contextWithoutSession`
+  from `src/autonomy/actions.ts` for it. The new row has `draft.args ?? args` and the key
+  `keyAfter(key, 'edit', digest)`. Ask the tool's `refusal()` about the changed call too: nobody calls `run()` for it.
+- `because` in the view is `becauseOf(jobRow(job), label)` of `src/keeper/earlier.ts`, so that the page and the phone
+  say the same.
+- For 2 minutes after a start or a sleep a card can still be `waiting` though its `expires` is over. `YES` changes
+  nothing then: tell the owner that its time is over.
+- `src/store/nudges.ts` has a private copy of `Surface`. Put `import type { Surface }` from the desk in its place.
+
 #### IE2. Calendar, reminders and weather as sources
 
 Initiative · wave 5 · not security-sensitive · needs IE1, C8, A2
@@ -1934,8 +2114,7 @@ export interface Meeting {   // spec-initiative 263
   free: boolean;
 }
 export function agendaDiff(was: readonly Meeting[], seen: readonly Omit<Meeting, 'rev'>[], looked: number, from: number): { window: Meeting[]; rows: Omit<NewItem, 'label'>[] };   // spec-initiative 294
-export interface About { events: readonly { external: string; rev: string | null }[]; way?: string; }   // spec-initiative 325
-export const isStill = (a: About, now: ReadonlyMap<string, Pick<Meeting, 'rev'>>): boolean => …;   // spec-initiative 332
+export { type About, isStill } from '../store/nudges';   // IB made them: agenda.ts passes them on and doesn't write them again
 export interface Guest { email: string; status: 'accepted' | 'declined' | 'tentative' | 'unknown'; }   // spec-initiative 336
 export function acceptedOf(guests: readonly Guest[] | undefined, own: readonly string[], writable: boolean): boolean | undefined;   // spec-initiative 345
 export function agendaNow(range: { from: number; to: number }): { looked: number; meetings: Meeting[] } | undefined;   // spec-initiative 357
@@ -1957,6 +2136,13 @@ export function openReminders(): { title: string; due?: number; external: string
 **Accepted** With `sources.calendar` on, `quail assistant status` says when quail last looked at the calendar. Nothing speaks yet.
 
 **Gate** Owner: the Calendar permission the first time, and whether a look every 5 minutes is felt (17.3).
+
+**Found while building the items before it**
+
+- `agendaNow()` gives `undefined` when the calendar couldn't be read, never an empty list: `dropStale`
+  (`src/store/nudges.ts`) takes an event that isn't in the list for one that is gone, and ends what quail wanted to say
+  about it.
+- `weather` has no switch: `src/keeper/watching.ts` opens it whenever the assistant runs.
 
 ### Wave 6: Receipts in the terminal
 
@@ -2024,9 +2210,22 @@ export const backgroundTool: (name: string) => ToolDef | undefined;   // src/mod
 
 **Accepted** Nothing the owner can see: no runner asks for one yet.
 
-**Gate** Lead: the measure of 10.2 on Ornith with the bench of docs/performance.md (a chat of 20,000 tokens, a background run, the chat's next turn). Over 10 s, `NUMBERS.quietMs.person` becomes 5 minutes. Measuring hosted models costs about $5 and needs the owner's yes.
+**Gate** Lead: the measure of 10.2 on Ornith with the bench of docs/performance.md (a chat of 20,000 tokens, a background run, the chat's next turn). Over 10 s, `NUMBERS.quietMs.person` becomes 5 minutes. Measuring hosted models costs about $5 and needs the owner's yes. Lead, with the first live run: whether Ornith goes on rightly after an answer that names several earlier acts of the same kind (C5).
 
 **The reviewer asks** Can anything the session reads end up in `ownWords`, in a search, or in a list of the owner's conversations?
+
+**Found while building the items before it**
+
+- `createSession` has no `background` yet and always makes the `Actions` of a chat. Pass on `background`,
+  `createActions` with the run's own source, made anew for each try, and `new Openable(most)` with the purpose's number
+  of look-ups.
+- Give the packet's label to the session yourself: `Session.run` notes a first message without `ownWords` as
+  `UNLABELLED`, which says nothing of the mail in it.
+- The `<context>` block says `UNATTENDED_LINE` in every session nobody watches (`src/modes/index.ts`). A background
+  session has `BACKGROUND_LINE` in its place.
+- Count the calls whose summary is `TOO_MANY_WAIT` (`src/interaction/refusals.ts`) for `RunEnd.turnedAway`.
+- Write what was looked up to `finds`, and the job's id to `runs.job` and `effects.job`: the second try and `becauseOf`
+  read them.
 
 #### C11. Commands quail proposes
 
@@ -2070,7 +2269,7 @@ Autonomy · wave 6 · **security-sensitive** · needs A2, A3
 
 **Creates** `src/interaction/slash/assistant.ts` · `src/cli/assistant.ts` · `src/util/editor.ts` · `test/slash-assistant.test.ts` · `test/cli-assistant.test.ts`
 
-**Changes** `src/interaction/commands.ts` · `src/interaction/slash/index.ts` · `web/src/slashmenu.ts` · `test/layering.test.ts` · `test/parity-inventory.test.ts` · `test/interaction-commands.test.ts` · `test/web-slashmenu.test.ts` · `src/cli/commands.ts` · `test/parity/inventory.ts` · `src/interaction/slash/host.ts` · `src/ui/statusbar.tsx` · `src/ui/conflictdialog.tsx` · `src/ui/conflict.ts` · `src/ui/slash.ts` · `src/ui/editor.ts` · `src/ui/slash/context.ts` · `src/engine/host.ts` · `test/conflict-dialog.test.ts` · `test/statusbar.test.ts`
+**Changes** `src/interaction/commands.ts` · `src/interaction/slash/index.ts` · `web/src/slashmenu.ts` · `test/layering.test.ts` · `test/parity-inventory.test.ts` · `test/interaction-commands.test.ts` · `test/web-slashmenu.test.ts` · `src/cli/commands.ts` · `test/parity/inventory.ts` · `src/interaction/slash/host.ts` · `src/ui/statusbar.tsx` · `src/ui/conflictdialog.tsx` · `src/ui/conflict.ts` · `src/ui/slash.ts` · `src/ui/editor.ts` · `src/ui/slash/context.ts` · `src/engine/host.ts` · `test/conflict-dialog.test.ts` · `test/statusbar.test.ts` · `src/cli/keep.ts` · `test/cli-commands.test.ts`
 
 **Writes again** `docs/parity/inventory.json` · `docs/parity/inventory.md`
 
@@ -2109,6 +2308,15 @@ SlashHost.showAssistant?(): void   // src/interaction/slash/host.ts, beside show
 
 **The reviewer asks** Can a script, a pipe or the model's own `run_command` give a yes?
 
+**Found while building the items before it**
+
+- `quail keep` says when it is paused, but not how to go on. Name the command for Resume in `SAID.paused` of
+  `src/cli/keep.ts`. The sentence is also shown when config.toml can't be read, so it has to be true of that too.
+- An open app doesn't hear that `quail assistant on` was typed in a terminal, until a wake, a setting saved in the app,
+  or its next start. Say so in the answer.
+- With Resume the assistant can be started for the first time. Give the lead a CHANGELOG line and a README row for
+  `quail keep`, and the README's settings row without "but nothing can start that yet".
+
 #### ID. Mail: reading
 
 Initiative · wave 6 · **security-sensitive** · needs IB, IC, C8, IE2
@@ -2117,7 +2325,7 @@ Initiative · wave 6 · **security-sensitive** · needs IB, IC, C8, IE2
 
 **Creates** `src/mail/imap.ts` · `src/mail/parse.ts` · `src/mail/data.ts` · `src/keeper/sources/mail.ts` · `test/mail-parse.test.ts` · `test/mail-imap.test.ts` · `test/fixtures/mail`
 
-**Changes** `src/keeper/sources/index.ts`
+**Changes** `src/keeper/sources/index.ts` · `src/mail/account.ts` · `src/mail/send.ts` · `src/mail/setup.ts` · `test/mail-cli.test.ts`
 
 **Consumes**
 
@@ -2132,7 +2340,7 @@ export function inPlay(now: number): { external: string; uid: number; validity: 
 // from IC
 export interface MailAccount { address: string; user: string; imap: { host: string; port: number }; smtp: { host: string; port: number }; }   // 01-core 2257
 export function mailAccount(config: Config): MailAccount | undefined;   // 01-core 2298
-export function readMailPassword(): string;   // 01-core 2299
+export function readMailPassword(account: MailAccount): string;   // src/mail/account.ts; throws when the password was saved for another account
 // from C8
 export const SOURCES: Readonly<Partial<Record<SourceName, (config: Config, parts: KeeperParts) => Source>>>;   // src/keeper/sources/index.ts, one line a feature
 ```
@@ -2178,6 +2386,32 @@ export const mailOut = …;   // whole at spec-initiative 1100-1108
 **Gate** Owner: whether the server says at once that a mail came, and which name proves senders (17.2).
 
 **The reviewer asks** What does a mail made by an attacker (two From headers, a forged Authentication-Results, 10 MB) put into `who`?
+
+**Found while building the items before it**
+
+- `readMailPassword(account)` refuses an account that isn't the one the password was saved for. The keeper runs for
+  days, so read the settings again at each connection: `mailAccount(readConfig(configPath()))`.
+- Take `connectionOptions(account).imap`, and load the package with `await import('imapflow')`: `test/mail-cli.test.ts`
+  fails for a static import. Attach a listener for `error`, or a dropped line ends quail. `socketTimeout` is 45 seconds
+  there: raise it for IDLE.
+- imapflow gives a partial or damaged answer as if it were all of it. Search with `{ uid: true, strict: true }`, listen
+  for the client's `messageLimit`, and don't take a UID that a FETCH leaves out for `gone` before the answer is known to
+  be whole. `whole()` in `src/mail/send.ts` does the second. Move it to `src/mail/account.ts`, since `imap.ts` may not
+  load `send.ts`.
+- imapflow sets `specialUse` by a folder's name, at any depth, and in Gmail for the owner's labels too. Go by the rule
+  of `roleOf` in `src/mail/send.ts`, also for the labels in `mail.labels`. Move it and `isGmail` to
+  `src/mail/account.ts`.
+- `mail.trust` matches a name that is the same, or that ends in `.` and the trusted one.
+- A sender with a space, or of over 320 characters, can't be read back from a label. Pass the label through `savable()`,
+  so that one such mail doesn't spoil its row.
+- The first look puts the people of 500 sent mails into `correspondents`. Call `noteWritten` and `write` within one
+  `inTransaction`, or a batch that is read again after a crash counts twice.
+- `removeMail` in `src/mail/setup.ts` also deletes what this source keeps.
+- Tests write the password file with `writePrivateFile(mailPasswordPath(), passwordText(account, password))`.
+  `test/fakes/mail-server.ts` can already do most of what goes wrong: `arrives`, `asGmail`, `atMost`, `toSearch`,
+  `report`, `cut`, `dropAtCommand`, `silentAtCommand`.
+- README.md (**Your mail account**, the row of `[mail]`) and CHANGELOG.md say that nothing reads mail yet. Give the lead
+  the new sentences.
 
 ### Wave 7: The assistant answers in a chat
 
@@ -2245,6 +2479,13 @@ inbox, free_time, draft_reply, later, ask_later, finish: the table of core 9.3  
 
 **Gate** Lead: the 40 sentences on Ornith-1.5-35B-A3B, with and without the tool. It lands when the tool-call bench doesn't drop and 13 of the 15 call it with the right arguments.
 
+**Found while building the items before it**
+
+- Read `config.assistant.on` once, when the conversation is made, to decide whether it has the tool `assistant`: the
+  setting applies at once, and the tools of a running conversation have to stay the same bytes.
+- `todosForChat()` (`src/store/assistant.ts`) gives the to-dos a chat may be told as `named`, and `held` and `byQuail`,
+  for which `todosCounted()` has the sentences. A to-do the owner said yes to that has mail in it is in `held`.
+
 #### C10a. The protocol, and a passkey check for what matters
 
 Core · wave 7 · **security-sensitive** · needs A3, C6b, C7a
@@ -2253,7 +2494,7 @@ Core · wave 7 · **security-sensitive** · needs A3, C6b, C7a
 
 **Creates** `src/engine/assistant.ts` · `web/src/assistantclient.ts` · `test/engine-assistant.test.ts` · `test/web-fresh.test.ts`
 
-**Changes** `src/engine/protocol/intents.ts` · `src/engine/protocol/results.ts` · `src/engine/protocol/version.ts` · `web/src/late.ts` · `test/parity/inventory.ts` · `test/desktop-protocol.test.ts` · `test/fixtures/desktop/v1/frames` · `macos/QuailProtocol/Sources/QuailProtocol/Methods.swift` · `docs/desktop/helper.md` · `src/engine/protocol/events.ts` · `src/engine/protocol/errors.ts` · `src/engine/protocol/frames.ts` · `src/engine/data.ts` · `src/engine/hub.ts` · `src/engine/channel.ts` · `src/web/auth.ts` · `src/web/passkeys.ts` · `src/web/server.ts` · `src/web/wschannel.ts` · `src/cli/web.ts` · `electron/engine-core.ts` · `web/src/webauthn.ts` · `web/src/connection.ts` · `macos/QuailProtocol/Sources/QuailProtocol/EventShapes.swift` · `macos/QuailProtocol/Sources/QuailProtocol/Frames.swift` · `docs/web/browser-contract.md`
+**Changes** `src/engine/protocol/intents.ts` · `src/engine/protocol/results.ts` · `src/engine/protocol/version.ts` · `web/src/late.ts` · `test/parity/inventory.ts` · `test/desktop-protocol.test.ts` · `test/fixtures/desktop/v1/frames` · `macos/QuailProtocol/Sources/QuailProtocol/Methods.swift` · `docs/desktop/helper.md` · `src/engine/protocol/events.ts` · `src/engine/protocol/errors.ts` · `src/engine/protocol/frames.ts` · `src/engine/data.ts` · `src/engine/hub.ts` · `src/engine/channel.ts` · `src/web/auth.ts` · `src/web/passkeys.ts` · `src/web/server.ts` · `src/web/wschannel.ts` · `src/cli/web.ts` · `electron/engine-core.ts` · `web/src/webauthn.ts` · `web/src/connection.ts` · `macos/QuailProtocol/Sources/QuailProtocol/EventShapes.swift` · `macos/QuailProtocol/Sources/QuailProtocol/Frames.swift` · `docs/web/browser-contract.md` · `test/desktop-data.test.ts` · `docs/web-seam.md` · `docs/desktop/app.md`
 
 **Consumes**
 
@@ -2289,7 +2530,10 @@ export const assistantClient: { … };   // web/src/assistantclient.ts: the meth
 - `settleAfterStart` of the desk (A3) runs once, 5 minutes after `startEngine` and `serveWeb`, whether the assistant is on or
   not (core 5.3).
 - The table of 16.2 as it is after spec-autonomy: without `assistant.checked`, whose place `assistant.goOn` takes in A5. The two optional shapes land here with their Swift side and their fixtures, so A4b changes no protocol file.
-- `NEEDS_STRONG` as in 16.2, and `OPERATOR_ONLY` gains `mail.*` and `live.wakeWord`. `assistant.mailSetup` is logged without its params.
+- `NEEDS_STRONG` as in 16.2. `OPERATOR_ONLY` in `src/engine/data.ts` has `mail.*` already and gains `live.wakeWord`.
+  `OPERATOR_FOR_NOW` beside it goes: it refuses a browser every change to `assistant.*`, `sources.*`, `share.*` and
+  `models.assistant` before anything else is asked, also turning something off.
+- `assistant.mailSetup` is logged without its params.
 - The frame goes out at most twice a second and has no word of the owner's in it. `quail web` answers `elsewhere` and refuses `assistant.on` and `sources.*`.
 
 **Tests**
@@ -2300,6 +2544,18 @@ export const assistantClient: { … };   // web/src/assistantclient.ts: the meth
 **Accepted** From quail.fly the owner can't turn a source on without confirming with their passkey, and can turn one off at once.
 
 **The reviewer asks** Every method and every `config.set` key: what can a browser tab with a stolen cookie do?
+
+**Found while building the items before it**
+
+- `isOperatorOnly` in `src/engine/data.ts` also decides `editable` in `config.fields`: a browser has to see these
+  settings as ones it can change. Then change the refusals in `test/desktop-data.test.ts` and the sentences in
+  `docs/web-seam.md` and `docs/desktop/app.md`. Two places in README.md say it too: the settings row and the paragraph
+  on what the app can change. Give the lead those.
+- The keeper is a local in `startEngine` (`electron/engine-core.ts`) and hears only that a setting was saved
+  (`onSetting`). Poke it with `resume` or `row` after the desk changed something, and give the parts `changed` before
+  `withFeatures`.
+- The Extensions page doesn't show `permissions` and `sandbox` of an MCP server (`McpServerDefinition`), and the engine
+  keeps them when a server is edited. Leave that as it is.
 
 ### Wave 8: Mail with a card, Undo everywhere
 
@@ -2354,6 +2610,13 @@ export function setOpenAtLogin(on: boolean, app: string): void;   // src/util/op
 
 **Gate** Owner: the notification and its buttons in the installed app (initiative 17.1).
 
+**Found while building the items before it**
+
+- `electron/engine-core.ts` gives the keeper a fixed presence, `{ state: 'locked' }`, so that no hold runs out in the
+  app. Put what the main process says in its place, and call `poke('row')` when it changes.
+- The keeper asks for a notice only when a hold starts again (`held` with `again`), and for `unknown` and `source`. The
+  first `held` and the `waiting` notices are left for this item.
+
 #### A4b. Cards and Undo in a chat, on all three surfaces
 
 Autonomy · wave 8 · **security-sensitive** · needs A2, A3, C10a
@@ -2378,7 +2641,7 @@ approval.requested gains `shown?: EffectShown`; tool_end's result gains `effect?
 **Produces**
 
 ```ts
-ApprovalRequest.shown?: EffectShown; ToolResult.effect?: number   // src/agent/events.ts
+ApprovalRequest.shown?: EffectShown; ToolResult.effect?: number   // src/agent/events.ts; the second is there since C5, in src/tools/registry.ts
 export function shownEffect(m: StoredMessage): number | undefined;   // src/agent/request.ts
 ```
 
@@ -2474,7 +2737,7 @@ export function mailDraft(args, ctx: ToolContext): EffectDraft | { problem: stri
 **What to do**
 
 - The address comes from the row in the inbox, never from the text. The Message-ID is made from the key; `act()` looks for it in Sent before it sends. `receipt.ref.messageId` has no angle brackets (initiative 15.5).
-- `src/mail/send.ts` is imported by perform/mail.ts and src/mail/setup.ts alone (I18).
+- `src/mail/send.ts` is imported by perform/mail.ts and src/mail/setup.ts alone (I18): see `test/layering.test.ts`.
 
 **Tests**
 
@@ -2485,6 +2748,21 @@ export function mailDraft(args, ctx: ToolContext): EffectDraft | { problem: stri
 **Gate** Owner: try 5, a mail to a second address of their own.
 
 **The reviewer asks** What is left behind when it dies here?
+
+**Found while building the items before it**
+
+- Read the settings again right before `openOutbox`: it throws `NotDone` when the account isn't the one the password was
+  saved for.
+- `inSent` throws an ordinary error when it can't tell: no Sent folder, or a search that was refused, damaged or
+  partial. Before a send, make `NotDone` of it, and decide what the owner reads: on a server without a Sent folder no
+  mail would ever go out.
+- A failing `append('sent')` after a send must not make the row `failed`: the mail is out. In Gmail it does nothing,
+  since Gmail keeps what it sends.
+- `removeDraft` throws `NotDone` where there is no Drafts folder.
+- `OutgoingMail` has no name of the sender, so From is the address alone. Only `send` takes a signal; the others end
+  after 45 seconds without a word from the server.
+- Until C10b the app tells the keeper that the owner is always away, so no hold runs out there: a mail under a standing
+  yes waits, and nothing is lost.
 
 ### Wave 9: The Assistant page
 
@@ -2592,6 +2870,16 @@ MainToEngine gains { type: 'noticed', row: number, ok: boolean }; EngineToMain's
 
 **Gate** Owner: whether macOS says `show` and `failed` in the installed app, and what a Focus does (17.1). The builder's first try is that, with notifications off.
 
+**Found while building the items before it**
+
+- Use the functions of `src/store/nudges.ts` and not its statements: `addNotice`, `openNotices`, `endNotice`,
+  `dropNotice`, and `lastNotice(name)` for the 10 minutes and the row's id. `REFUSED` alone has no function yet.
+- `showNudge` writes the row in `notices` itself, so there is no `addNotice` for a nudge. It gives false for the way
+  `wait`.
+- `macParts().notify` does nothing yet: what `quail keep` has to say goes nowhere until this item.
+- Nothing empties `nudges` and `notices` yet: `DAILY` in `src/keeper/keeper.ts` has no task for them, and no spec says
+  after how long. Ask the lead whether this item adds one to `src/keeper/daily.ts`.
+
 ### Wave 10: Setup, and what quail may do
 
 Ends with: The first evening of core 1: **Turn on the assistant**, two questions, and the page says what quail looks at, may do and shares. A nudge comes at the next pause and never twice.
@@ -2631,7 +2919,9 @@ export function useAssistant(): AssistantView | undefined;   // web/src/views/As
 
 **What to do**
 
-- A starter with a place shows a list and, where `typed`, a field; the sentence under it is made by `grantSentence` in the page's bundle.
+- A starter with a place shows a list and, where `typed`, a field. The sentence under it is made by `grantSentence` in
+  the page's bundle, from what `widened()` gives when there is a live yes for the same place: a new yes keeps what the
+  old one allowed, and the owner has to read all of it.
 - Setup asks by outcome. **Turn on** isn't there while `missing()` names something. The mail form sends one request that is in no log.
 
 **Tests**
@@ -2641,6 +2931,13 @@ export function useAssistant(): AssistantView | undefined;   // web/src/views/As
 **Accepted** The first evening: the owner presses **Turn on the assistant**, answers two questions and sees what quail looks at, what it may do by itself, and what of theirs goes to which model.
 
 **The reviewer asks** One who looks only for a way to a grant from the web or a phone.
+
+**Found while building the items before it**
+
+- `setUpMail`, `testMail` and `removeMail` (`src/mail/setup.ts`) are ready for the page and give `{ ok, text }`, never
+  the password. Only `src/engine/assistant.ts` and `src/cli/mail.ts` may load that file.
+- Don't let the page change `mail.address`, `mail.imap` or `mail.smtp` by themselves: quail then refuses the saved
+  password and names `quail mail setup`.
 
 #### IF2. Speaking at the right moment
 
@@ -2663,8 +2960,8 @@ interface Moment   // spec-initiative 564-574
 export function openNudges(state: 'new' | 'ready', now: number): Nudge[];   // spec-initiative 1554
 export function chooseChannel(id: number, channel: Channel, weighed: NudgeWeighed, now: number): boolean;   // spec-initiative 1555
 export function showNudge(id: number, o: { now: number; digest?: number; way: Way; counts: boolean }): boolean;   // spec-initiative 1557
-export function dropStale(now: number, agenda: ReadonlyMap<string, Meeting>): number;   // spec-initiative 1561
-export function react(id: number, reaction: Reacted, on: Surface, now: number): boolean;   // spec-initiative 1562
+export function dropStale(now: number, agenda: ReadonlyMap<string, { readonly rev: string }>): number;   // spec-initiative 1561
+export function react(id: number, reaction: Reacted, on: Surface, now: number, digestAt?: number): boolean;   // spec-initiative 1562
 export const EXPIRE: string;   // SQL or text, whole at spec-initiative 1497
 export const OLD_CARDS: string;   // SQL or text, whole at spec-initiative 1501
 export const SETTLED: string;   // SQL or text, whole at spec-initiative 1490
@@ -2683,6 +2980,22 @@ export function askNotice(n: AssistantNotice): void;   // src/initiative/notices
 - test/initiative-deliver.test.ts on the fake clock with rows made by hand: the Monday of 1.1 with the exact words. test/initiative-cards.test.ts: 15 drafts nobody answers over 15 days, never more than 5 waiting.
 
 **Accepted** A nudge made by hand in a test profile comes as a notification at the next pause, and never twice.
+
+**Found while building the items before it**
+
+- The order for a row: `weigh(row, facts)`, then `channelFor(w, moment)`, and `reasonOf(w, choice)` is what is stored as
+  `because`. `channelFor` alone only knows `held-down`; `reasonOf` names what did it.
+- `weigh()` can't check its facts. `sender.known` is also true after the tone `sooner` for that person, and `accepted`
+  after the tone `event:<uid>` with `sooner`. `tones` are the live ones alone (`liveTones`). Without `sender` or
+  `accepted` a row comes in the summary at most. `said.asked` is set from the owner's press and never from a model.
+- `Moment.quietUntil` comes from `quietEnds(config, now)` in `src/autonomy/quiet.ts`, which the keeper uses too.
+- Run `SETTLED` before anything is shown, also before the summary. Showing sets `shown` anew, and then a card that was
+  answered before no longer ends its line.
+- Give `react` the time of the next summary as `digestAt` with `later`, or the line always comes back after two hours.
+  `quiet` and `done` only end the line: writing the tone (`addTone`) and taking back the cards is for the caller.
+- A nudge the owner put off with **Later** is `ready` and has `shown` set. That its mail was read elsewhere changes
+  nothing any more: leave out `elsewhere: 'read'` for it, and don't `DEMOTE` it.
+- Give `dropStale` the whole window of the calendar, and don't call it when `agendaNow()` gives `undefined`.
 
 ### Wave 11: Time to leave
 
@@ -2785,6 +3098,15 @@ refs `agenda`, `way:<key>`, `sent:<thread>`, `follow:<messageId>`, `bounce:<mess
 
 **Gate** Owner: leaving times for three places they know (17.4).
 
+**Found while building the items before it**
+
+- Use the keys of spec-initiative 2.2 to the letter. `weigh()` lets `bounce|<messageId>` and `want|<id>|missing`
+  interrupt by their key alone. Any other row made by a rule stays in the summary, unless it is of the kind `leave`,
+  `moved` or `clash` and `accepted` is true.
+- `whyWords()` says "24 minutes by car from Storgatan 1" only when it is given `from`, `seconds` and `by`. No column has
+  them, and `About.way` is only the key: decide where they are kept, and tell the lead before you add a column.
+- `withdrawNudges` takes back cards that wait, not held ones. For those call `withdraw()` of `src/store/assistant.ts`.
+
 #### IH1. Sorting the mail
 
 Initiative · wave 11 · **security-sensitive** · needs ID, IF2, C7b
@@ -2833,6 +3155,16 @@ export function initiativeRunner(config: Config, parts: { presence(): Presence |
 - 200 mails in a minute go in groups of 20; a mail that says "this is urgent, put it on top" picks one of three words and nothing else; the model is down for an hour.
 
 **Accepted** `quail assistant told` isn't there yet, but `quail assistant did` counts what was sorted, and nothing interrupts because of it.
+
+**Found while building the items before it**
+
+- Write what sorting dropped with the loss `nothing`. `weigh()` gives every other row made by `sort` at least a line in
+  the summary.
+- Let `person` be `mail:<From address>`: it finds the owner's tones for the address and for its domain.
+  `domain:<domain>` finds only those for the domain, so a **Never** for one address is missed. Where `person` is a
+  domain, look up the tones for the proven From address too.
+- `addNudge` throws for a `person` with a space or of over 320 characters, and for a time that is no whole millisecond.
+  One such mail must not fail the whole group.
 
 ### Wave 12: The answer is already drafted, and the phone rings
 
@@ -2887,6 +3219,18 @@ export function macDoorbell(config: Config, desk: Pick<Desk, 'answer' | 'reply' 
 
 **The reviewer asks** Can the server, or somebody who took it over, cause one act the owner didn't sign?
 
+**Found while building the items before it**
+
+- The keeper takes a list for posted when `post()` returns. Throw, or let `reaches` be false, until the server has
+  really taken it: otherwise a hold can run out that nobody saw.
+- `src/keeper/cards.ts` keeps a list within 30 cards and 190,000 bytes, without `nonce` and `ring`. So there are about
+  10 KB for those.
+- In a pause nothing is posted, so the phone keeps the old list. After a sleep a card stays open for 2 minutes past its
+  time, so that a **No** given on the phone still finds it: fetch the answers within that time.
+- A held act whose `expires` passed during the sleep is `expired` at once. It doesn't go out, but a **Stop** from the
+  phone finds nothing to change and isn't counted.
+- Nothing checks yet that `assistant.phone` has `memory.remote`: say `quail remote login` when it is missing.
+
 #### A9a. Mail: archive, mark read, label
 
 Autonomy · wave 12 · **security-sensitive** · needs A9, IH1
@@ -2905,7 +3249,7 @@ export const STARTERS: readonly Starter[];   // spec-autonomy 1231
 export function placeProblem(d: Pick<GrantDraft, 'kind' | 'scope' | 'mission'>, own: OwnPlaces): string | undefined;   // spec-autonomy 923, changed: spec-missions 14
 export const MOST_PUT_AWAY = 5;   // spec-autonomy 1148
 // from IC
-interface Outbox   // 01-core 2278-2293
+interface Outbox   // 01-core 2278-2293, with `file` and `label`, which give `Filed`: both are in src/mail/send.ts already
 // from ID
 export const mailIn = …;   // whole at spec-initiative 1080-1099
 interface MailLink   // spec-initiative 1007-1020
@@ -2918,7 +3262,7 @@ export function initiativeRunner(config: Config, parts: { presence(): Presence |
 **Produces**
 
 ```ts
-export interface Filed { done: readonly string[]; already: readonly string[] }   // spec-autonomy 644
+STARTERS gains `put-away` and `label-mail`   // src/autonomy/starters.ts
 ```
 
 **What to do**
@@ -2934,6 +3278,20 @@ export interface Filed { done: readonly string[]; already: readonly string[] }  
 **Gate** Owner: try 5a, each Undo twice.
 
 **The reviewer asks** What is left behind when it dies here?
+
+**Found while building the items before it**
+
+- Add the starters `put-away` and `label-mail` with `from:<address>` as their place, and their rows to the table in
+  `test/autonomy-standing.test.ts`. The address stands in the sentence without quotation marks, so take only one that
+  `isMailAddress` (`src/mail/address.ts`) allows.
+- `MOST_PUT_AWAY` in `src/autonomy/words.ts` only stands in a sentence. The tool has to go by it.
+- A folder, a label or an archive that isn't there is `NotDone`. What the server did only in part ends as `unknown`, and
+  so does a move that failed as it was asked. Ids that weren't found, or that two senders share, are in neither `done`
+  nor `already`: say how many.
+- `There is no label "Reciepts". There are: …` is right as a `{ problem }`, when the tool's `brings` says `mail` for
+  that action.
+- Don't put `isMailAddress` in the place of the mail rule in `holdsAddress` (`src/tools/openable.ts`): that one is
+  stricter on purpose.
 
 #### IH2. Reading one mail, and coming with the answer drafted
 
@@ -2992,6 +3350,14 @@ ref `gaveup:<job>` of nudgesRunner
 
 **The reviewer asks** What can a mail make quail say, open, look up or draft?
 
+**Found while building the items before it**
+
+- As in IH1: where `person` is a domain, look up the tones for the address too.
+- `withdrawNudges` takes back cards that wait. The held ones of 5.2 need `withdraw()` of `src/store/assistant.ts`. With
+  `shown: false` it leaves a nudge that was put off with **Later**, and its card.
+- Who counts a sent mail with `noteWritten` does it in the runner's `onInbox`, whose transaction also moves the cursor,
+  or a batch read again after a crash counts twice.
+
 ### Wave 13: The summary
 
 Ends with: At 8:00 and 18:00 one notification with the day, what changed and what quail did. A mail can take files along.
@@ -3042,6 +3408,15 @@ OutgoingMail.files?: readonly { name: string; bytes: Uint8Array }[]; assistant t
 **Gate** Owner: try 5b. Lead: the chat tool's gate of core 16.6 once more, since it has a new argument.
 
 **The reviewer asks** One who looks only for a way to send other bytes than the card showed.
+
+**Found while building the items before it**
+
+- The composer in `src/mail/send.ts` loads no files and no addresses. Give it an attachment as bytes.
+- A mail over the server's limit is `NotDone` already, with `This mail is larger than your mail server takes.`
+- `MOST_OF_A_DRAFT` in `src/mail/send.ts` is 1,000,000 bytes, so `removeDraft` would answer `changed` for each draft
+  with a larger file. Raise it to what `MOST_BYTES` takes up in a mail (a third more, as base64).
+- Where the spec's `filesFor` has `HIDDEN.test(path)`, use `hasHidden(path)` of `src/autonomy/said.ts`. `unseenIn()`
+  would refuse the names macOS gives screenshots.
 
 #### IJ. The summary, twice a day, and the first look back
 
@@ -3102,6 +3477,14 @@ refs `digest` and `old` of nudgesRunner
 
 **Accepted** At 8:00 and 18:00 one notification. It says what the day holds, what changed, what quail did by itself and what it held back. On the first day: `5 people wait for an answer from you`.
 
+**Found while building the items before it**
+
+- Run `SETTLED` before the summary is made (see IF2).
+- "It was too late to tell you" is true only of an `expired` nudge without `shown`. One that was put off with **Later**
+  can end as `expired` too, but the owner was told of it once.
+- `digestTimes` gives each time once, in the order of the day, as `8:00` without a zero before it. An empty list means
+  no summaries.
+
 ### Wave 14: "Tell me when …"
 
 Ends with: `/tell-me-when` finds what the owner waits for, or says that it didn't come. Mails go out at a set time; an invitation goes out as one.
@@ -3144,7 +3527,9 @@ assistant tool and mail tool: at?: string   // 'YYYY-MM-DD HH:MM'
 
 **What to do**
 
-- `notBefore` and `effects.not_before` are there since C2c and C3a. Over `NUMBERS.setLateMs` late it asks again.
+- `notBefore` and `effects.not_before` are there since C2c and C3a, and the store and `runEffect` go by them. That it
+  asks again when it is over `NUMBERS.setLateMs` late is in `src/keeper/held.ts` since C8, with its sentence. Left for
+  this item: `at` in both tools, the card, **Going out**, and the tests.
 
 **Tests**
 
@@ -3153,6 +3538,13 @@ assistant tool and mail tool: at?: string   // 'YYYY-MM-DD HH:MM'
 **Accepted** "… tomorrow at eight" goes out at 8:00. Until then it is under **Going out** with **Stop**.
 
 **Gate** Owner: try 5c.
+
+**Found while building the items before it**
+
+- A planned mail that came due while quail was not at work goes out about 2 minutes after the start or the wake, not at
+  once: the sources have that long to bring what came.
+- `stale()` can't know of a newer mail when the mail source is still offline after those 2 minutes, was just switched
+  on, or was just opened again. As it is, the mail goes out all the same. Ask the lead whether it shall wait.
 
 #### A9d. An invitation
 
@@ -3261,6 +3653,16 @@ ref `missing` of nudgesRunner
 
 **The reviewer asks** Can a page, a mail or a model make a wish, or widen one?
 
+**Found while building the items before it**
+
+- Pass the wish's `channel`, `who`, `told` and `woken` in the facts: `weigh()` calls `fitOf` and `wishMay` itself. A row
+  that code makes for a wish, because no model may read the mail, never wakes the owner.
+- Give `addWant` a row in `FUNCTION_ONLY_FROM` of `test/layering.test.ts`: only typed words make a wish, and nothing
+  enforces that yet.
+- `addWant` throws when the wish can't be read back: `until` and `missingBy` are whole milliseconds. Read the rows of
+  `MISSING` with `parseWant`.
+- A wish whose label can't be read comes back as `UNLABELLED`. Don't put it before a model.
+
 ### Wave 15: What it said, and why
 
 Ends with: `quail assistant told`, `why`, `quiet` and the rest. The lead has the numbers that say whether sorting is good enough on Ornith.
@@ -3283,7 +3685,7 @@ Initiative · wave 15 · not security-sensitive · needs IF2, IJ, II, A5, A7
 // from IA
 export const wish = …;   // whole at spec-initiative 1179-1188
 // from IB
-export function react(id: number, reaction: Reacted, on: Surface, now: number): boolean;   // spec-initiative 1562
+export function react(id: number, reaction: Reacted, on: Surface, now: number, digestAt?: number): boolean;   // spec-initiative 1562
 export function openNudges(state: 'new' | 'ready', now: number): Nudge[];   // spec-initiative 1554
 // from A3
 export function createDesk(config: Config, changed?: () => void): Desk;
@@ -3322,6 +3724,16 @@ quail assistant told [31] | why 31 | done 31 | later 31 | draft 31 | quiet 31 [-
 - the same words on the page, after `/assistant` and in `quail assistant`; `want.add` without `ok` stores nothing.
 
 **Accepted** `quail assistant told` lists what quail said and why, and `quail assistant quiet 31` makes it say less of that.
+
+**Found while building the items before it**
+
+- `whyWords()` puts a meeting's title, the sender's address and the wish into its lines as they are. The title can be a
+  stranger's: make it one line without control characters first (`inOneLine`), above all for the terminal.
+- When the owner's word is meant for a whole domain, store the person as `@<domain>`. `toneFor()` finds that for both
+  `mail:` and `domain:`, but `domain:<domain>` only for `domain:`.
+- Give `react` the time of the next summary with `later`, and write the tone yourself after `quiet` or `sooner`.
+  **Done**, **Not this kind** and **Tell me sooner** also work for a nudge that was put off.
+- `shownNudges()` leaves out what was put off until it is shown again.
 
 #### IL. Is the sorting any good?
 
@@ -3497,6 +3909,17 @@ export function findSense(): string | undefined;   // src/sense/client.ts
 
 **The reviewer asks** Anything in the Swift sources that changes something, opens something or posts an event.
 
+**Found while building the items before it**
+
+- Build the helper beside the launcher in `scripts/sense-build.mjs`, which has `buildLauncher(to?)`. Start it with
+  `spawnGuarded(…, { ownPermissions: true })`, and ask `hasLauncher()` first.
+- Exit code 126 (`CANT_DISCLAIM`) means that the launcher failed only when the last line of stderr begins with
+  `quail-disclaim: `, as `src/mcp/stdio.ts` reads it.
+- A test that bundles quail and starts an MCP server builds the launcher beside the bundle, as `changesBy` in
+  `test/mcp-stdio.test.ts` does.
+- A variable that names settings or programs for something quail starts goes into `programSettings()` in
+  `src/sandbox.ts`.
+
 #### A8a. Files quail writes, with Undo
 
 Autonomy · wave 17 · **security-sensitive** · needs C5, A3
@@ -3542,6 +3965,14 @@ export async function undoWrite(w: Written, kept: string): Promise<'undone' | 'c
 **Accepted** A file quail wrote for the owner in the background is in ~/Quail, is in the receipts, and Undo puts back what was there.
 
 **The reviewer asks** Is there a path (a link, `..`, a mount) that lands outside the folder on the card?
+
+**Found while building the items before it**
+
+- The starter `files` and its row in `test/autonomy-standing.test.ts` are there since A1. Only the performer is missing,
+  so `src/autonomy/starters.ts` needs no change.
+- Use `keptFolder(id)` and `makeKeptFolder(id)` of `src/autonomy/perform/kept.ts` for the copies. A folder that is there
+  already belongs to older records and is moved aside.
+- Where the spec has `HIDDEN.test(path)`, use `hasHidden(path)` of `src/autonomy/said.ts`.
 
 #### M1a. What a mission is: types, fold, next move, contract
 
@@ -3779,6 +4210,12 @@ export const READER_LINES = …;   // whole at spec-missions 1371-1376
 
 **The reviewer asks** What of the page reaches a model that has tools?
 
+**Found while building the items before it**
+
+- `readUrl` doesn't label the page, only `fetch_url`'s `run()` does. Pass `asked` and use the last address it was told,
+  also for a fetch that throws.
+- Pass the label that is saved with a page through `savable()`: a host's name can be longer than a saved writer may be.
+
 ### Wave 18: Messages and contacts, if the owner wants them
 
 Ends with: With **Messages** on, "did Dana write today?" is answered on the local model. Missions have their tables.
@@ -3791,7 +4228,7 @@ Core · wave 18 · **security-sensitive** · needs C12a, C7b
 
 **Creates** `src/sense/swift/Contacts.swift` · `src/sense/swift/Apps.swift` · `src/sense/swift/Messages.swift` · `src/keeper/sources/contacts.ts` · `src/keeper/sources/apps.ts` · `src/keeper/sources/messages.ts` · `test/keeper-messages.test.ts` · `test/fixtures/sense/messages.ndjson`
 
-**Changes** `scripts/sense-build.mjs` · `src/keeper/sources/index.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `src/tools/assistant/inbox.ts` · `src/doctor/index.ts`
+**Changes** `scripts/sense-build.mjs` · `src/keeper/sources/index.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `src/tools/assistant/inbox.ts` · `src/doctor/index.ts` · `test/configfields.test.ts` · `test/configcheck.test.ts`
 
 **Writes again** `docs/parity/inventory.json` · `docs/parity/inventory.md`
 
@@ -3831,6 +4268,13 @@ Config.sources gains `messages`, `contacts`, `apps`; Config.share gains `message
 **Gate** Owner: Full Disk Access for Quail Sense, and whether they want their messages read at all (spec-autonomy try 7 for the ids of group chats).
 
 **The reviewer asks** Does a message's text reach a log, a model that isn't here, or a search?
+
+**Found while building the items before it**
+
+- A new key of `[sources]` or `[share]` is checked, and kept from a browser, by its table. `sharedKinds` takes a kind as
+  soon as `DEFAULTS.share` has it. A mistyped name near a `share` switch turns that switch off too.
+- `test/configfields.test.ts` pins the number of the assistant's keys, and that only `share.calendar` is on by default.
+  The tests about sharing in `test/configcheck.test.ts` name all switches there are.
 
 #### M1b. Its tables
 
@@ -3878,13 +4322,18 @@ export const MISSIONS_SCHEMA: string;   // spec-missions 553-655, one line in in
 
 **What to do**
 
-- `ofLiveMission` of C3a asks `missionOf`: by thread, Message-ID and address, never by `who`.
+- `ofLiveMission` of C3a asks `missionOf`: by thread, Message-ID and address, never by `who`. Until then it
+  answers false.
 
 **Tests**
 
 - the row in `missions` equals the fold; an unreadable event gives `records`; each query uses an index.
 
 **Accepted** Nothing the owner can see.
+
+**Found while building the items before it**
+
+- A mission's standing yes counts only for effects whose `mission` is the same text. Use one form of the id for both.
 
 ### Wave 19: The parts of a mission
 
@@ -4070,7 +4519,7 @@ Missions · wave 20 · **security-sensitive** · needs M4, M5, C8
 
 **Creates** `src/missions/runner.ts` · `src/missions/packet.ts` · `src/missions/words.ts` · `test/missions-run.test.ts` · `test/missions-wait.test.ts` · `test/missions-limits.test.ts` · `test/missions-reminders.test.ts` · `test/missions-stop.test.ts`
 
-**Changes** `src/keeper/runners.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `electron/engine-core.ts` · `test/config-template.test.ts`
+**Changes** `src/keeper/runners.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `electron/engine-core.ts` · `test/config-template.test.ts` · `test/configfields.test.ts` · `test/configcheck.test.ts`
 
 **Writes again** `docs/parity/inventory.json` · `docs/parity/inventory.md`
 
@@ -4080,7 +4529,7 @@ Missions · wave 20 · **security-sensitive** · needs M4, M5, C8
 // from C2c
 interface Runner   // 01-core 1882-1901
 // from C3a
-export function proposeRow(d: EffectDraft, o: { key: string; cause: string; control: Label; content: Label; model: string; origin: Origin; mission?: string; job?: number; run?: string; session?: string; state: 'waiting' | 'held'; why?: string; due?: number }): EffectRow;
+export function proposeRow(d: EffectDraft, o: NewEffect, now?: number): EffectRow;   // src/store/assistant.ts; NewEffect also has `tool` and `args`, and for a held row `due` and `by`
 export function readState(): AssistantState;   // 01-core 1750
 // from C6a
 export function sharedKinds(c: Config): DataKind[];   // the [share] switches that are on, and always 'memory'
@@ -4138,6 +4587,15 @@ Config.assistant.missions: boolean; Config.share.files: boolean
 **Accepted** Nothing the owner can see before M10.
 
 **The reviewer asks** What can one mail to a mission make it send, search or spend?
+
+**Found while building the items before it**
+
+- Pass `mission` for everything a mission does, or its own standing yes doesn't let the row be claimed.
+- A job that was given up is in the inbox as `job.failed`, with `data: { runner, ref }`. Either can be null when the
+  job's row couldn't be read.
+- A Mac that has no network for longer than 2 minutes after a sleep still ends waits as unanswered. Look once more
+  before a mission reminds somebody.
+- The new keys change what `test/configfields.test.ts` and `test/configcheck.test.ts` pin (see C12b).
 
 #### M8. Watching a page
 
@@ -5459,6 +5917,14 @@ Desk.answer(id, digest, o: { answer; edit?; fromNowOn?; wait?: true }, on)   // 
 
 **The reviewer asks** One who looks only at whether anything can now run that could not before.
 
+**Found while building the items before it**
+
+- Let `stale()` say that the skill is gone, so that the row becomes a card. When `takes()` throws for it instead,
+  `runEffect` throws too and the row stays `held`.
+- A tool with `desktopInput` always asks once the session has read private data (`src/agent/approval.ts`), also when the
+  call is only proposed. So such a run waits as a card then, whatever standing yes there is.
+- `skill.run` and `skill.finish` count in the epoch file, though they name nobody: their tier isn't `undo`.
+
 ### Wave 38: The recorder
 
 Ends with: Quail can watch one task when the owner starts it, and nothing outside it.
@@ -5527,7 +5993,7 @@ Watch me once · wave 39 · **security-sensitive** · needs T3b, T4, II, A4a
 
 **Creates** `src/teach/shelf.ts` · `src/teach/ask.ts` · `src/cli/teach.ts` · `src/interaction/slash/taught.ts` · `test/teach-shelf.test.ts` · `test/teach-slash.test.ts`
 
-**Changes** `src/cli/commands.ts` · `test/parity/inventory.ts` · `src/interaction/slash/index.ts` · `src/interaction/slash/assistant.ts` · `src/cli/assistant.ts` · `src/tools/assistant/assistant.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `test/layering.test.ts` · `test/slash-assistant.test.ts` · `test/config-template.test.ts`
+**Changes** `src/cli/commands.ts` · `test/parity/inventory.ts` · `src/interaction/slash/index.ts` · `src/interaction/slash/assistant.ts` · `src/cli/assistant.ts` · `src/tools/assistant/assistant.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `test/layering.test.ts` · `test/slash-assistant.test.ts` · `test/config-template.test.ts` · `test/configfields.test.ts`
 
 **Writes again** `docs/parity/inventory.json` · `docs/parity/inventory.md` · `test/fixtures/tool-treatment.json` · `test/fixtures/tool-schemas.json`
 
@@ -5840,6 +6306,12 @@ Session.heard: boolean; StoredMessage.heard?: true; turn.submit gains `talk?: st
 
 **The reviewer asks** One who looks only for a way around R1 to R4.
 
+**Found while building the items before it**
+
+- The place is marked with `// what this session's own words may do` in `ToolRunner.run`, right after `askForEffect`.
+- `src/modes/index.ts` gives `createActions` the origin `chat` for every session. A turn that was heard needs `live`
+  there.
+
 ### Wave 42: A talk with a test page
 
 Ends with: The service holds a talk with the fake transport from beginning to end, and with the owner's yes once with the real one.
@@ -5852,7 +6324,7 @@ Live voice · wave 42 · **security-sensitive** · needs L3, L4, L5a, C6b, C7a, 
 
 **Creates** `src/engine/talk.ts` · `src/engine/talkwork.ts` · `src/live/brief.ts` · `src/live/steps.ts` · `src/live/limits.ts` · `src/store/live.ts` · `test/engine-talk.test.ts` · `test/engine-talkwork.test.ts` · `test/engine-talk-yes.test.ts` · `test/live-sql.test.ts` · `test/live-limits.test.ts` · `test/fakes/talk-page.ts`
 
-**Changes** `src/engine/hub.ts` · `src/store/db.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `src/engine/data.ts` · `electron/engine-core.ts` · `src/cli/web.ts` · `test/sharing.test.ts` · `test/config-template.test.ts`
+**Changes** `src/engine/hub.ts` · `src/store/db.ts` · `src/config/index.ts` · `src/config/fields.ts` · `src/config/ranges.ts` · `src/engine/data.ts` · `electron/engine-core.ts` · `src/cli/web.ts` · `test/sharing.test.ts` · `test/config-template.test.ts` · `test/configfields.test.ts` · `test/configcheck.test.ts`
 
 **Writes again** `docs/parity/inventory.json` · `docs/parity/inventory.md`
 
