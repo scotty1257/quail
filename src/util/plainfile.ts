@@ -93,7 +93,7 @@ async function realPathOf(file: FileHandle, path: string): Promise<string | unde
   }
 }
 
-/** Undefined when quail can't tell: a link on the way there was changed since the file was opened, say. */
+/** Undefined when quail can't tell: the file was replaced since it was opened, say, or a link on the way there turned. */
 async function placeOf(file: FileHandle, path: string): Promise<FilePlace | undefined> {
   try {
     const { nlink: before } = await file.stat();
@@ -107,12 +107,26 @@ async function placeOf(file: FileHandle, path: string): Promise<FilePlace | unde
 
 /**
  * readPlainFile, with the place of the very file the bytes are from: a later look at `path` may find another one there.
+ * A save often puts a new file in the old one's place, and when that happens during the look, the old one is nowhere.
+ * So then the path is opened once more, which finds the new one.
  */
-export const readPlacedFile = (
-  path: string,
-  signal?: AbortSignal,
-): Promise<{ bytes: Buffer; place: FilePlace | undefined }> =>
-  inPlainFile(path, async (file) => ({ place: await placeOf(file, path), bytes: await file.readFile({ signal }) }));
+export async function readPlacedFile(path: string, signal?: AbortSignal): Promise<PlacedFile> {
+  const withBytes = async (file: FileHandle, place: FilePlace | undefined) => ({
+    bytes: await file.readFile({ signal }),
+    place,
+  });
+  const found = await inPlainFile(path, async (file) => {
+    const place = await placeOf(file, path);
+    return place?.links ? withBytes(file, place) : undefined;
+  });
+  return found ?? inPlainFile(path, async (file) => withBytes(file, await placeOf(file, path)));
+}
+
+/** A file's bytes, and where that file is; undefined when quail can't tell. */
+interface PlacedFile {
+  bytes: Buffer;
+  place: FilePlace | undefined;
+}
 
 /** Up to `length` bytes of the file at `path` from byte `from` on, for telling what it is without loading it. */
 export const plainFilePart = (path: string, from: number, length: number): Promise<Buffer> =>

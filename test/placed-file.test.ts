@@ -47,33 +47,56 @@ describe('where a file that was read really is', () => {
     expect((await read(join(project, 'second.png'))).place).toEqual({ real: join(project, 'second.png'), links: 2 });
   });
 
-  it('is never the place of another file that a link was turned to after the read began', async () => {
-    const link = join(project, 'link.png');
-    symlinkSync(join(outside, 'private.png'), link);
-    during.before = () => {
-      rmSync(link);
-      symlinkSync(join(project, 'own.png'), link);
+  /** `change` as it happens once, under the first look. */
+  const once = (change: () => void) => {
+    let isDone = false;
+    return () => {
+      if (!isDone) change();
+      isDone = true;
     };
-    const { text, place } = await read(link);
-    expect(text).toBe('private');
-    expect(place?.real).not.toBe(join(project, 'own.png'));
+  };
+  const turned = (link: string, to: string) => {
+    rmSync(link);
+    symlinkSync(to, link);
+  };
+
+  it('is that of the new file, read anew, when a save put it in the old one’s place just then', async () => {
+    const own = join(project, 'own.png');
+    during.before = once(() => {
+      writeFileSync(join(project, 'saving'), 'newer');
+      renameSync(join(project, 'saving'), own);
+    });
+    expect(await read(own)).toEqual({ text: 'newer', place: { real: own, links: 1 } });
+  });
+
+  it('is never the place of another file than the one that was read, when a link was turned to it', async () => {
+    const [own, secret, link] = [join(project, 'own.png'), join(outside, 'private.png'), join(project, 'link.png')];
+    symlinkSync(secret, link);
+    during.before = once(() => turned(link, own));
+    expect(await read(link)).toEqual({ text: 'own', place: { real: own, links: 1 } });
+    // Turned again under the second look: quail can't tell, and tries no more.
+    let leadsTo = own;
+    let looks = 0;
+    during.before = () => {
+      looks++;
+      leadsTo = leadsTo === own ? secret : own;
+      turned(link, leadsTo);
+    };
+    expect(await read(link)).toEqual({ text: 'private', place: undefined });
+    expect(looks).toBe(2);
   });
 
   it('nor one in a folder that became a link to the file’s own right after the look', async () => {
     const [folder, link] = [join(project, 'pictures'), join(project, 'link.png')];
+    const secret = join(outside, 'private.png');
     mkdirSync(folder);
     writeFileSync(join(folder, 'private.png'), 'own');
-    symlinkSync(join(outside, 'private.png'), link);
-    during.before = () => {
-      rmSync(link);
-      symlinkSync(join(folder, 'private.png'), link);
-    };
-    during.after = () => {
+    symlinkSync(secret, link);
+    during.before = once(() => turned(link, join(folder, 'private.png')));
+    during.after = once(() => {
       renameSync(folder, `${folder}-before`);
       symlinkSync(outside, folder);
-    };
-    const { text, place } = await read(link);
-    expect(text).toBe('private');
-    expect(place?.real).not.toBe(join(folder, 'private.png'));
+    });
+    expect(await read(link)).toEqual({ text: 'private', place: { real: secret, links: 1 } });
   });
 });
