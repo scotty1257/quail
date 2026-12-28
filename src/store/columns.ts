@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Json } from '../autonomy/digest';
 import { type Label, parseLabel, type Writer } from '../autonomy/label';
 import type { SourceName } from '../keeper/types';
 
@@ -24,6 +25,12 @@ export const jsonOf = <T extends z.ZodType>(shape: T) =>
 /** A column that may be NULL, which is undefined in quail's own types. */
 export const maybe = <T extends z.ZodType>(shape: T) => shape.nullable().transform((value) => value ?? undefined);
 
+/** A column that holds one of these names. All of the type have to be given, so a new one can't be forgotten here. */
+export const oneOf = <T extends string>(names: Record<T, true>) => z.enum(Object.keys(names) as [T, ...T[]]);
+
+/** Whatever JSON.parse gave, untouched: the digest of an effect is worked out from it again. */
+export const ANY_JSON = z.custom<Json>((value) => value !== undefined);
+
 /** A label that can't be read is UNLABELLED, so it doesn't make the row unreadable: it makes it one that asks. */
 export const LABEL = z.unknown().transform((text): Label => parseLabel(typeof text === 'string' ? text : undefined));
 
@@ -34,8 +41,7 @@ export const WRITER = z.custom<Writer>(
     parseLabel(JSON.stringify({ writers: [value], holds: {} })).writers.includes(value as Writer),
 );
 
-/** All of them have to be here for this to compile, so a new source can't be forgotten. */
-const SOURCES: Record<SourceName, true> = {
+export const SOURCE_NAME = oneOf<SourceName>({
   calendar: true,
   reminders: true,
   mail: true,
@@ -47,5 +53,4 @@ const SOURCES: Record<SourceName, true> = {
   pages: true,
   schedules: true,
   quail: true,
-};
-export const SOURCE_NAME = z.enum(Object.keys(SOURCES) as [SourceName, ...SourceName[]]);
+});

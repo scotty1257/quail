@@ -5,12 +5,13 @@ import type { World } from '../autonomy/decide';
 import { digestOf, type Json } from '../autonomy/digest';
 import type { EffectDraft, EffectRow, EffectShown, EffectState, Origin, Receipt } from '../autonomy/effect';
 import type { Grant } from '../autonomy/grant';
-import { DATA_KINDS, join, type Label, parseLabel, UNLABELLED, type Writer } from '../autonomy/label';
+import { DATA_KINDS, join, type Label, UNLABELLED } from '../autonomy/label';
 import { NUMBERS } from '../autonomy/numbers';
 import type { GrantDraft } from '../autonomy/offer';
 import { enough, RECORD, type Tally } from '../autonomy/record';
 import type { AssistantState } from '../autonomy/state';
-import type { InboxItem, Match, NewItem, NewWait, RunnerName, SourceName } from '../keeper/types';
+import type { InboxItem, Match, NewItem, NewWait, RunnerName } from '../keeper/types';
+import { ANY_JSON, jsonOf, LABEL, maybe, oneOf, SOURCE_NAME, WRITER } from './columns';
 import { getDb, inTransaction } from './db';
 
 /**
@@ -157,55 +158,9 @@ WHERE kind = :kind AND scope = :scope AND ended IS NULL`;
 /** What stands in a list for a row that can't be read. */
 export const UNREADABLE = "Quail can't read this entry.";
 
-/** A column of JSON. What isn't JSON, or not of this shape, makes the whole row unreadable. */
-const jsonOf = <T extends z.ZodType>(shape: T) =>
-  z
-    .string()
-    .transform((text, ctx): unknown => {
-      try {
-        return JSON.parse(text);
-      } catch {
-        ctx.addIssue('not JSON');
-        return z.NEVER;
-      }
-    })
-    .pipe(shape);
-
-/** A column that may be NULL, which is undefined in quail's own types. */
-const maybe = <T extends z.ZodType>(shape: T) => shape.nullable().transform((value) => value ?? undefined);
-
-/** A column that holds one of these names. All of the type have to be given, so a new one can't be forgotten here. */
-const oneOf = <T extends string>(names: Record<T, true>) => z.enum(Object.keys(names) as [T, ...T[]]);
-
-/** Whatever JSON.parse gave, untouched: the digest of an effect is worked out from it again. */
-const ANY_JSON = z.custom<Json>((value) => value !== undefined);
 const ARGS = z.custom<{ readonly [name: string]: Json }>(
   (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
 );
-
-/** A label that can't be read is UNLABELLED, so it doesn't make the row unreadable: it makes it one that asks. */
-const LABEL = z.unknown().transform((text): Label => parseLabel(typeof text === 'string' ? text : undefined));
-
-/** Read by the rule for the writers of a label. */
-const WRITER = z.custom<Writer>(
-  (value) =>
-    typeof value === 'string' &&
-    parseLabel(JSON.stringify({ writers: [value], holds: {} })).writers.includes(value as Writer),
-);
-
-const SOURCE_NAME = oneOf<SourceName>({
-  calendar: true,
-  reminders: true,
-  mail: true,
-  messages: true,
-  contacts: true,
-  apps: true,
-  screen: true,
-  weather: true,
-  pages: true,
-  schedules: true,
-  quail: true,
-});
 
 const RUNNER_NAME = oneOf<RunnerName>({
   initiative: true,

@@ -9,7 +9,7 @@ import { CHANNELS, type Channel } from '../initiative/when';
 import type { WishChannel } from '../initiative/whose';
 import type { AssistantNotice } from '../keeper/types';
 import { withdraw } from './assistant';
-import { jsonOf, LABEL, maybe, SOURCE_NAME, WRITER } from './columns';
+import { ANY_JSON, jsonOf, LABEL, maybe, oneOf, SOURCE_NAME, WRITER } from './columns';
 import { getDb, inTransaction } from './db';
 
 /**
@@ -254,8 +254,7 @@ const SAID = z.object({
   model: z.string().optional(),
 }) satisfies z.ZodType<NudgeSaid>;
 
-/** All of them have to be here for this to compile. */
-const REASONS: Record<Reason, true> = {
+const REASON = oneOf<Reason>({
   worth: true,
   'quiet-hours': true,
   'day-limit': true,
@@ -268,13 +267,13 @@ const REASONS: Record<Reason, true> = {
   old: true,
   read: true,
   'standing-yes': true,
-};
+});
 const CHANNEL = z.enum(CHANNELS);
 const WEIGHED = z.object({
   glad: z.number(),
   most: CHANNEL,
   least: CHANNEL,
-  because: z.enum(Object.keys(REASONS) as [Reason, ...Reason[]]),
+  because: REASON,
   worth: z.record(CHANNEL, z.number()),
   meetingUntil: z.int().optional(),
 }) satisfies z.ZodType<NudgeWeighed>;
@@ -723,7 +722,7 @@ const DIGEST = z.object({
   slot: z.string(),
   since: z.int(),
   /** Read with the shape of DigestBody by who shows it. null: it can't be read. */
-  body: jsonOf(z.custom<Json>((value) => value !== undefined)).catch(null),
+  body: jsonOf(ANY_JSON).catch(null),
   shown: z.int(),
   read: maybe(z.int()),
 });
