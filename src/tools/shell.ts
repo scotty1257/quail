@@ -14,7 +14,7 @@ import { AMPERSAND_HINT, classifyCommand, foldersAddedUp, startFolder } from './
 import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
-import { guardedUses, leftOutNote, type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
+import { leftOutNote, type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
 import { summarizeTestOutput } from './testoutput';
@@ -43,21 +43,24 @@ const COMMAND_ENV = {
 };
 
 /** Whether a sandboxed command's output shows quail's sandbox blocked a write (see sandboxDenial). */
-const sandboxBlockIn = (out: string, cwd: string, offline: boolean, command: string) =>
-  sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p), {
+function sandboxBlockIn(out: string, cwd: string, offline: boolean, command: string, isCut = false) {
+  const { commands, redirects } = parseShellLine(command);
+  const words = commands.map((c) => c.argv);
+  return sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p), {
     offline,
-    programs: parseShellLine(command).commands.map((c) => c.argv[0] ?? ''),
+    programs: words.map(([program]) => program ?? ''),
+    own: [...words, ...redirects.map((r) => ['sh', r.target])],
     from: startFolder(command, cwd),
+    isCut,
   });
+}
 
 /**
- * What the model is told of the private places that a sandboxed command went past (leftOutNote), unless the hint about
- * its block names them already.
+ * What the model is told of the private places that a sandboxed command went past (leftOutNote), besides those that the
+ * hint about its block names already.
  */
-function leftOutOf(command: string, out: string, cwd: string, block?: SandboxBlock): string {
-  if (block && guardedUses(block).some(({ act }) => act === 'open')) return '';
-  return leftOutNote(out, startFolder(command, cwd), foldersAddedUp(command, cwd));
-}
+const leftOutOf = (command: string, out: string, cwd: string, { path = '', also = [] }: SandboxBlock = {}): string =>
+  leftOutNote(out, startFolder(command, cwd), foldersAddedUp(command, cwd), [path, ...also]);
 
 /**
  * What a sandboxed command's output gets after a block: the hint, or for a run cut off from the network the offline
@@ -374,10 +377,14 @@ export const runCommandTool = defineTool({
       const { child, group } = run;
       const stopLabel = { timeout: `timed out after ${limit}s`, abort: 'interrupted' };
       let out = '';
+      let isCut = false;
       let lastProgress = 0;
       const onData = (d: string) => {
         out += d;
-        if (out.length > 2_000_000) out = tailText(out, 1_000_000);
+        if (out.length > 2_000_000) {
+          out = tailText(out, 1_000_000);
+          isCut = true;
+        }
         // Show the latest output line while it runs (at most a few times a second).
         const now = Date.now();
         if (ctx.progress && now - lastProgress > 200) {
@@ -415,7 +422,7 @@ export const runCommandTool = defineTool({
           notes += `\n[note: timeout_sec ${timeout_sec} is too long; the limit was ${limit} seconds]`;
         // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
         const offlineNote = sandboxed ? ctx.offline?.note : undefined;
-        const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote, command) : undefined;
+        const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote, command, isCut) : undefined;
         if (blocked) notes += blockNote(blocked, offlineNote, code !== 0);
         if (sandbox) notes += leftOutOf(command, out, ctx.cwd, blocked);
         notes += hintsFor(out);

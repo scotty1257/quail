@@ -1,5 +1,5 @@
 import { commandRunsCode, isReadOnlyCommand } from '../tools/classify';
-import { guardedAttempt, type SandboxBlock } from '../tools/sandboxdenial';
+import { changeAttempt, guardedAttempt, type SandboxBlock, unclearAttempt } from '../tools/sandboxdenial';
 import { parseShellLine, type ShellLine } from '../tools/shellwords';
 
 /**
@@ -138,15 +138,16 @@ function whatWasBlocked(block: SandboxBlock): string {
   if (launch) return `the sandbox can't start ${launch}, a setuid program`;
   const guarded = guardedAttempt(block);
   if (guarded) return `it tried to ${guarded}`;
-  // Without a path it may be a folder of the project that the sandbox closes (writeAreas in src/sandbox.ts).
-  return path
-    ? `it tried to write outside the project (${path})`
-    : "it tried to write where the sandbox doesn't let it";
+  if (path) return `it tried to write outside the project (${path})`;
+  // Without a path it may be a folder of the project that the sandbox closes (writeAreas in src/sandbox.ts). Where quail
+  // can't place what was refused, it need not have been a write.
+  return block.unclear ? '' : "it tried to write where the sandbox doesn't let it";
 }
 
 /** What the rerun dialog says: where the command tried to write, or that it was cut off from the network. */
 export function rerunQuestion(block: SandboxBlock): string {
-  return `This command was blocked by the sandbox: ${whatWasBlocked(block)}. Run it again without the sandbox?`;
+  const blocked = [whatWasBlocked(block), changeAttempt(block), unclearAttempt(block)].filter(Boolean).join(', and ');
+  return `This command was blocked by the sandbox: ${blocked}. Run it again without the sandbox?`;
 }
 
 /** The first line of the one tool result the model gets after the rerun. */

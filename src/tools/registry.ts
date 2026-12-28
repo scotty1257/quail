@@ -178,10 +178,10 @@ export interface ToolResult {
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**
-   * run_command: quail's sandbox blocked a write (and where, when the output said). The session offers to run the
-   * command again outside the sandbox; the model never sees this field, only the hint in `output`.
+   * run_command: quail's sandbox stopped a write or the opening of something private (SandboxBlock). The session offers
+   * to run the command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
-  sandboxBlocked?: { path?: string; also?: string[]; launch?: string };
+  sandboxBlocked?: { path?: string; also?: string[]; changed?: string; unclear?: string; launch?: string };
   /**
    * run_command: the whole result when `output` holds a summary of it (a long failing test run). The session saves it
    * to the scratch file the result then names, and drops it; the model sees only `output`.

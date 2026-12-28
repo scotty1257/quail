@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureConfigFile, loadConfig, readPersona } from '../src/config';
 import * as paths from '../src/paths';
+import { closeDb, getDb } from '../src/store/db';
 import { realTempDir } from './helpers';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -82,6 +83,29 @@ describe('paths', () => {
     vi.stubEnv('QUAIL_DATA_DIR', '/d2');
     expect(paths.mailPasswordPath()).toBe('/c2/mail-password');
     expect(paths.keptDir()).toBe('/d2/kept');
+  });
+
+  it('keeps a damaged database private where only a link to it was set aside', () => {
+    const base = realTempDir('set-aside');
+    mkdirSync(join(base, 'data'));
+    writeFileSync(join(base, 'real.db'), 'no database');
+    symlinkSync('../real.db', join(base, 'data', 'quail.db'));
+    vi.stubEnv('QUAIL_DB', join(base, 'data', 'quail.db'));
+    const isPrivate = (path: string) => paths.ownPrivatePaths().some((own) => own.path === path);
+    expect(isPrivate(join(base, 'real.db'))).toBe(true);
+    try {
+      getDb();
+      expect(readFileSync(join(base, 'real.db'), 'utf8')).toBe('no database');
+      expect(lstatSync(join(base, 'data', 'quail.db')).isSymbolicLink()).toBe(false);
+      for (const end of ['', '-wal', '-shm', '-journal'])
+        expect(isPrivate(join(base, `real.db${end}`)), end).toBe(true);
+      // Another link in that folder leads to nothing of quail's (`voice` can be one to a folder of models).
+      mkdirSync(join(base, 'models'));
+      symlinkSync('../models', join(base, 'data', 'voice'));
+      expect(isPrivate(join(base, 'models'))).toBe(false);
+    } finally {
+      closeDb();
+    }
   });
 
   it('names a database by the real path of its folder: the same through a link, and before the folder is made', () => {

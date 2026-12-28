@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
 import { configPath, ownPrivatePaths } from '../paths';
 import { oncePerLook, onTheWay, placeOf, realRoot, realTarget, within } from '../pathutil';
@@ -170,10 +170,6 @@ export function privateAt(path: string): SecretLocation | undefined {
   return secretLocations().find((l) => l.isPersonal && isAt(l, key));
 }
 
-/** The private folder with this name, whatever folder it is in: `ls -R` says no more of one that it may not list. */
-export const privateFolderCalled = (name: string): SecretLocation | undefined =>
-  secretLocations().find((l) => l.isPersonal && foldCase(basename(l.path)) === foldCase(name));
-
 /** The private folders in a folder, which the sandbox leaves out for a command that goes through it. */
 export function privateFoldersIn(folder: string): SecretLocation[] {
   const key = secretKey(realTarget(folder) ?? folder);
@@ -194,8 +190,14 @@ export function whatTheyHold([first, ...others]: SecretLocation[]): string {
 /** The home folder as a command or code writes it, besides its path: `~`, `~me`, and any variable, which may hold it. */
 const HOME_WORDS = [String.raw`~[\w.+-]*`, String.raw`\$\w+`, String.raw`\$\{\w[^{}\s]*\}`];
 
+/** A pattern that matches any of these, each a pattern itself, and says which by its group. */
+const oneOf = (patterns: string[]) => `(?:${patterns.map((pattern) => `(${pattern})`).join('|')})`;
+
 /** A pattern that matches any of `paths` in text, and says which by its group. */
-const eitherOf = (paths: string[]) => `(?:${paths.map((path) => `(${escapeRegex(path)})`).join('|')})`;
+const eitherOf = (paths: string[]) => oneOf(paths.map(escapeRegex));
+
+/** Which of `items` a match of a pattern with a group for each is. */
+const itemOf = <T>(match: RegExpExecArray, items: T[]): T => items[match.slice(1).findIndex((group) => group)];
 
 /**
  * The private locations as one pattern for text, and which of them each of its groups is. They aren't SECRET_MARKERS,
@@ -210,7 +212,21 @@ function privateText(): { pattern: RegExp; locations: Omit<SecretLocation, 'real
   const start = String.raw`(?:${homes})(?:\/\.\.)*(?:\/${escapeRegex(basename(home))})?\/`;
   const either = [start + eitherOf(inHome.map((l) => relative(home, l.path)))];
   if (elsewhere.length) either.push(eitherOf(elsewhere.map((l) => l.path)));
-  return { pattern: new RegExp(`(?:${either.join('|')})(?![a-z])`, 'iu'), locations: [...inHome, ...elsewhere] };
+  return { pattern: new RegExp(`(?:${either.join('|')})(?![a-z])`, 'giu'), locations: [...inHome, ...elsewhere] };
+}
+
+/**
+ * A text without the folders that its paths only pass through, as posix.normalize gives it, which takes seconds for a
+ * long run of `../`: every line that a stopped command printed is read this way.
+ */
+function withoutDetours(text: string): string {
+  const top = text.startsWith('/') ? '/' : '';
+  const names: string[] = [];
+  for (const name of text.split('/')) {
+    if (name === '..' && names.at(-1) !== '..' && (top || names.length)) names.pop();
+    else if (name && name !== '.') names.push(name);
+  }
+  return top + names.join('/');
 }
 
 /**
@@ -222,19 +238,79 @@ function readings(text: string): string[] {
   const meant = text
     .replace(/%([2-7][\da-f])/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
     .replace(/["'\\]/g, '');
-  return [meant, posix.normalize(meant)];
+  return [...new Set([meant, withoutDetours(meant)])];
 }
-
-/** The path of the private location a text names, or undefined. */
-export const privatePathIn = (text: string): string | undefined => privateLocationIn(text)?.path;
 
 /** The private location a text names, or undefined. */
 function privateLocationIn(text: string): Omit<SecretLocation, 'real'> | undefined {
   const { pattern, locations } = oncePerLook('private text', privateText);
-  for (const reading of readings(text)) {
-    const named = pattern.exec(reading)?.slice(1).findIndex(Boolean) ?? -1;
-    if (named !== -1) return locations[named];
-  }
+  for (const reading of readings(text)) for (const match of reading.matchAll(pattern)) return itemOf(match, locations);
+}
+
+/** A pattern that matches nothing. */
+const NEVER = '(?!)';
+
+/** Places by the end of their path. */
+interface PathEnds {
+  paths: string[];
+  /** Any of their names, wherever in a text: most lines have none, and this is told sooner than by the others. */
+  anyName: RegExp;
+  /** With at least the folder it is in: `Library/Mail`, `me/Library/Mail`. */
+  withFolder: RegExp;
+  /** By its name alone, as it is written: `messages/en.json` is in many a project. */
+  alone: RegExp;
+}
+
+/**
+ * The ends of these paths as patterns, for a path that starts from a folder quail doesn't know. The name alone matches
+ * only for those that `isMeant` says it can mean.
+ */
+function endsOf(paths: string[], isMeant = (_path: string) => true): PathEnds {
+  // Behind a space, an opening quote or bracket, or another sign that a program puts before a path. `../` can be from
+  // any folder, so it says nothing.
+  const start = String.raw`(?<![^\s“‘(<>[=:,])(?:\.{1,2}\/)*`;
+  const parts = paths.map((path) => path.split(sep).filter(Boolean).map(escapeRegex));
+  const names = parts.map((all) => all.at(-1) ?? '');
+  const alone = names.map((name, i) => (isMeant(paths[i]) ? name : NEVER));
+  const longer = parts.map((all) => {
+    const above = all.slice(0, -2).reduce((before, name) => String.raw`(?:${before}${name}\/)?`, '');
+    return above + all.slice(-2).join(String.raw`\/`);
+  });
+  return {
+    paths,
+    anyName: new RegExp(names.join('|'), 'iu'),
+    withFolder: new RegExp(`${start}${oneOf(longer)}(?![a-z])`, 'giu'),
+    alone: new RegExp(String.raw`${start}${oneOf(alone)}(?=[/:,)\]>”’]|$)`, 'gu'),
+  };
+}
+
+/** Which of these places a text (one of the `readings` of a line) names by the end of their path. */
+function endsIn(text: string, { paths, anyName, withFolder, alone }: PathEnds, byName: boolean): string[] {
+  if (!anyName.test(text)) return [];
+  const matches = [...text.matchAll(withFolder), ...(byName ? text.matchAll(alone) : [])];
+  return matches.map((match) => itemOf(match, paths));
+}
+
+/** The ends of the private locations. `demos` and `kept` are ordinary words: quail's own have to be there to be meant. */
+function privateEnds(): PathEnds {
+  const own = new Set(ownPrivatePaths().map(({ path }) => path));
+  const paths = privateLocations().map(({ path }) => path);
+  return endsOf(paths, (path) => !own.has(path) || existsSync(path));
+}
+
+/**
+ * The private locations that a line of what a program printed names, all of them. A program gives a path as it was
+ * given one, and it can work in any folder (`npm -w`, `make -C`, a `cd` in a script), so the end of a path is enough.
+ * `byName` takes the name alone too, for a line about a file that wasn't opened: `Mail` and `Cookies` are words like
+ * any other.
+ */
+export function privatePathsIn(line: string, byName = false): string[] {
+  const ends = oncePerLook('private ends', privateEnds);
+  const texts = readings(line).filter((text) => ends.anyName.test(text));
+  if (!texts.length) return [];
+  const { pattern, locations } = oncePerLook('private text', privateText);
+  const whole = texts.flatMap((text) => [...text.matchAll(pattern)].map((match) => itemOf(match, locations).path));
+  return [...new Set([...whole, ...texts.flatMap((text) => endsIn(text, ends, byName))])];
 }
 
 /**
@@ -422,11 +498,23 @@ export function isSettings(path: string): boolean {
   return real === settings;
 }
 
-/** Whether a path is quail's settings file or a link on the way to it, which leads to other settings once exchanged. */
-export function leadsToSettings(path: string): boolean {
-  if (isSettings(path)) return true;
-  const links = oncePerLook('links to settings', () => onTheWay(resolve(configPath())).links.map(secretKey));
-  return links.includes(secretKey(placeOf(path)));
+/** The links on the way to quail's settings file: another in the place of one leads to other settings. */
+const linksToSettings = () => oncePerLook('links to settings', () => onTheWay(resolve(configPath())).links);
+
+/** Whether a path is quail's settings file or a link on the way to it. */
+export const leadsToSettings = (path: string): boolean =>
+  isSettings(path) ||
+  linksToSettings()
+    .map(secretKey)
+    .includes(secretKey(placeOf(path)));
+
+/** The same for what a line about a refusal names by the end of its path, as privatePathsIn does. */
+export function settingsNamedIn(line: string): string | undefined {
+  const settings = resolve(configPath());
+  const ends = oncePerLook('settings ends', () =>
+    endsOf([...new Set([realTarget(settings) ?? settings, settings, ...linksToSettings()])]),
+  );
+  return readings(line).flatMap((text) => endsIn(text, ends, true))[0];
 }
 
 /** Why a write to `real` needs a human when that is quail's settings: they say what quail may do without its owner. */

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callTaint } from '../src/agent/egress';
@@ -183,6 +183,11 @@ describe.each(PRIVATE_LIBRARY)('~/Library/$path', ({ path, holds }) => {
     ])
       expectGuarded(command);
   });
+});
+
+it('knows a path in a text that goes further up than there are folders', () => {
+  for (const up of ['../..', 'src/../../..', '/../..'])
+    expect(privateTextReason(`${up}${home}/src/../Library/Mail/x`), up).toContain('your mail');
 });
 
 it('asks for the real path of a home folder that is reached through a link, in a text too', () => {
@@ -818,20 +823,188 @@ describe('in a conversation', () => {
   });
 
   it.runIf(canSandbox).each([
-    ['cat ../Library/Messages/chat.db; mkdir /System/quail-probe', 'sh both.sh'],
-    ['mkdir /System/quail-probe; grep -h NINE ../Library/Messages/chat.db', 'sh both.sh'],
-    ['head -1 "$HOME/Library/Messages/chat.db"; mkdir /System/quail-probe', 'sh both.sh | tail -5'],
+    ['cat ../Library/Messages/chat.db; mkdir /System/quail-probe', 'sh both.sh', true],
+    ['mkdir /System/quail-probe; grep -h NINE ../Library/Messages/chat.db', 'sh both.sh', true],
+    ['head -1 "$HOME/Library/Messages/chat.db"; mkdir /System/quail-probe', 'sh both.sh | tail -5', true],
     // The sandbox starts no setuid program, which is a question of its own.
-    ['cat ../Library/Messages/chat.db', 'sh both.sh; ps -p 1'],
-  ])('is marked too when the sandbox stopped more than the reading: %s', async (script, command) => {
+    ['cat ../Library/Messages/chat.db', 'sh both.sh; ps -p 1', false],
+  ])('is marked too when the sandbox stopped more than the reading: %s', async (script, command, isWrite) => {
     writeFileSync(join(project, 'both.sh'), `${script}\n`);
     const { asked, results, egress } = await turn([run(command)], { mode: 'code', cwd: project }, 'yes');
+    const wrote = isWrite ? ', and to write outside the project (/System/quail-probe)' : '';
     expect(asked.map((r) => r.reason)).toEqual([
-      `it tried to open ${home}/Library/Messages, which holds your messages`,
+      `it tried to open ${home}/Library/Messages, which holds your messages${wrote}`,
     ]);
     expect(results[0].output).toContain('SEE YOU AT NINE');
     expect(egress).toContain('which holds your messages');
   });
+
+  /** A script or a program that prints what it was refused, though not by the path that leads there from the project. */
+  const elsewhere: [what: string, command: string, files: Record<string, string>][] = [
+    ...['npm run -s read -w sub', 'npm --prefix sub run -s read', 'make -C sub read'].map(
+      (command): [string, string, Record<string, string>] => [
+        'a program in another folder',
+        command,
+        {
+          'package.json': '{"name":"p","version":"1.0.0","workspaces":["sub"]}',
+          'sub/package.json': '{"name":"sub","version":"1.0.0","scripts":{"read":"node read.js"}}',
+          'sub/Makefile': 'read:\n\tnode read.js\n',
+          'sub/read.js': "console.log(require('fs').readFileSync('../../Library/Messages/chat.db', 'utf8'))",
+        },
+      ],
+    ),
+    [
+      'a program that goes to another folder',
+      'python3 x.py',
+      { 'x.py': "import os\nos.chdir(os.path.expanduser('~/Library'))\nprint(open('Messages/chat.db').read())" },
+    ],
+    ['a script that does', 'sh x.sh', { 'x.sh': 'cd ../Library; cat Messages/chat.db; mkdir /System/quail-probe' }],
+    ['a wildcard', 'sh x.sh', { 'x.sh': 'cat ../Library/Messages/*; mkdir /System/quail-probe' }],
+    ['a wildcard for zsh', 'zsh x.sh', { 'x.sh': 'cat ../Library/Messages/*; mkdir /System/quail-probe' }],
+    [
+      'a program that gives no path',
+      'python3 x.py',
+      {
+        'x.py': [
+          'import os, sqlite3',
+          "try: sqlite3.connect(os.path.expanduser('~/Library/Messages/chat.db')).execute('select 1')",
+          'finally: os.mkdir("/System/quail-probe")',
+        ].join('\n'),
+      },
+    ],
+  ];
+  it.runIf(canSandbox).each(elsewhere)(
+    'is named and marked where %s was refused it: %s',
+    async (_what, command, files) => {
+      for (const [file, text] of Object.entries(files)) {
+        write(`proj/${file}`);
+        writeFileSync(join(project, file), `${text}\n`);
+      }
+      const { asked, egress } = await turn([run(command)], { mode: 'code', cwd: project }, 'yes');
+      expect(asked).toHaveLength(1);
+      expect(asked[0].reason).toContain(`it tried to open ${home}/Library/Messages, which holds your messages`);
+      expect(asked[0].sandboxBlocked?.prefix).toBeUndefined();
+      expect(egress).toContain('which holds your messages');
+    },
+    30_000,
+  );
+
+  it.runIf(canSandbox).each([
+    ['cd ../Library/Messages; cat chat.db; mkdir /System/quail-probe', 'zsh x.sh', 'cat: chat.db: Operation not'],
+    ['cd ../Library/Messages; cat *; mkdir /System/quail-probe', 'zsh x.sh', 'x.sh:1: no matches found: *'],
+    [
+      `python3 -c "import sqlite3; sqlite3.connect('../Library/' + 'Mess' + 'ages/chat.db').execute('select 1')" 2>&1 | tail -1; mkdir /System/quail-probe`,
+      'sh x.sh',
+      'sqlite3.OperationalError: unable to open database file',
+    ],
+    ['cd ../Library/Messages; cat "kill list.db"; mkdir /System/quail-probe', 'zsh x.sh', 'cat: kill list.db: Oper'],
+    [
+      `python3 -c "import os\nos.chdir('../Library/Messages')\ntry: open('chat.db')\nexcept OSError as e: print(type(e).__name__)"; mkdir /System/quail-probe`,
+      'sh x.sh',
+      'PermissionError"',
+    ],
+    // Only the end of what node says of it is left, or its code.
+    [
+      `node -e "process.chdir('../Library/Messages'); fs.readFileSync('chat.db')" 2>&1 | tail -8; mkdir /System/quail-probe`,
+      'sh x.sh',
+      "EPERM: operation not permitted, open 'chat.db'",
+    ],
+    [
+      `node -e "process.chdir('../Library/Messages'); fs.readFileSync('chat.db')" 2>&1 | tail -5; mkdir /System/quail-probe`,
+      'sh x.sh',
+      "path 'chat.db': could not be accessed (open)",
+    ],
+    [
+      `node -e "process.chdir('../Library/Messages'); for (const act of [() => fs.readFileSync('chat.db'), () => fs.mkdirSync('/System/quail-probe')]) try { act() } catch (e) { console.log('errno:', e.code); console.log('path:', e.path) }"`,
+      'sh x.sh',
+      "EPERM: operation not permitted 'chat.db'",
+    ],
+    [
+      `node -e "process.chdir('../Library/Messages'); try { fs.readFileSync('chat.db') } catch (e) { console.log('code:', e.code) }"; mkdir /System/quail-probe`,
+      'sh x.sh',
+      'code: EPERM',
+    ],
+  ])('is marked where quail can only tell that something was refused: %s', async (script, command, said) => {
+    write('Library/Messages/kill list.db');
+    writeFileSync(join(project, 'x.sh'), `${script}\n`);
+    const { asked, results, egress } = await turn([run(command)], { mode: 'code', cwd: project }, 'yes');
+    expect(asked).toHaveLength(1);
+    expect(asked[0].reason).toContain(`it may have tried to open something private (quail can't place "${said}`);
+    expect(asked[0].sandboxBlocked).toMatchObject({ path: '/System/quail-probe', prefix: undefined });
+    expect(results[0].output).toContain('outside the sandbox');
+    expect(egress).toBe('ran a command that opened what may be private');
+    // A no lets nothing out, so there is nothing to mark.
+    expect((await turn([run(command)], { mode: 'code', cwd: project })).egress).toBeUndefined();
+  });
+
+  it.runIf(canSandbox)('is named as a change where a script was refused one that quail can’t place', async () => {
+    vi.stubEnv('PATH', '/usr/bin:/bin');
+    writeFileSync(join(project, 'x.sh'), 'cd ../Library/Messages; rm chat.db; mkdir /System/quail-probe\n');
+    const { asked, egress } = await turn([run('zsh x.sh')], { mode: 'code', cwd: project }, 'yes');
+    const said = 'rm: chat.db: Operation not permitted';
+    expect(asked.map((r) => r.reason)).toEqual([`it tried to change something quail can't place ("${said}")`]);
+    expect(asked[0].sandboxBlocked).toMatchObject({ path: '/System/quail-probe', changed: said });
+    expect(egress).toBeUndefined();
+  });
+
+  /** A script in the project, or in a folder that the sandbox closes, that reads the messages, or what is in recall. */
+  const placedWrongly: [what: string, command: string, file: string, text: string][] = [
+    [
+      "a library's path",
+      'ruby x.rb',
+      'proj/x.rb',
+      `require 'csv'\nDir.chdir(File.expand_path('~/Library/Messages'))\nputs CSV.read('chat.db')`,
+    ],
+    [
+      'the path of the copy',
+      'node x.js',
+      'proj/x.js',
+      `const fs = require('fs'), copy = process.env.HOME + '/out/c';\nprocess.chdir(process.env.HOME + '/Library/Messages');\nfs.copyFileSync('chat.db', copy);\nconsole.log(fs.readFileSync(copy, 'utf8'));`,
+    ],
+    [
+      'the path of the new link',
+      'python3 x.py',
+      'proj/x.py',
+      "import os\nout = os.path.expanduser('~/out/c')\nos.chdir(os.path.expanduser('~/Library/Messages'))\nos.link('chat.db', out)\nprint(open(out).read())",
+    ],
+    [
+      "the script's own path",
+      'x.pl',
+      'out/x.pl',
+      `#!/usr/bin/perl\nchdir "$ENV{HOME}/Library/Messages";\nopen(F, 'chat.db') or die "Can't open chat.db: $!";\nprint <F>;`,
+    ],
+    [
+      "a zsh script's own path",
+      'backup',
+      'out/backup',
+      '#!/bin/zsh\ncd ~/Library/Messages\nread -r text < chat.db\necho $text',
+    ],
+    [
+      'a path by its number',
+      'sh x.sh',
+      'proj/x.sh',
+      'cat $(stat -f /.vol/%d/%i ../.local/share/quail/recall/x); mkdir /System/quail-probe',
+    ],
+    ['a wildcard of letters', 'sh x.sh', 'proj/x.sh', 'cat ../Library/Mess[a]ges/chat.db; mkdir /System/quail-probe'],
+  ];
+  it.runIf(canSandbox).each(placedWrongly)(
+    'is marked where the line about it names something else: %s',
+    async (_what, command, file, text) => {
+      write(file);
+      writeFileSync(join(home, file), `${text}\n`);
+      chmodSync(join(home, file), 0o755);
+      mkdirSync(join(home, 'out'), { recursive: true });
+      writeFileSync(join(recallDir(), 'x'), 'SEE YOU AT NINE');
+      // A PATH folder is closed in a temp folder too, where these tests are.
+      vi.stubEnv('PATH', `/usr/bin:/bin:${dirname(process.execPath)}:${join(home, 'out')}`);
+      const { asked, results, egress } = await turn([run(command)], { mode: 'code', cwd: project }, 'yes');
+      expect(asked.map((r) => r.reason).join('\n')).toContain('it may have tried to open something private (');
+      expect(asked[0].sandboxBlocked?.path ?? '').toMatch(/^$|\/out\/c$|^\/System\/quail-probe$/);
+      expect(results[0].output).toContain('SEE YOU AT NINE');
+      expect(egress).toBe('ran a command that opened what may be private');
+    },
+    30_000,
+  );
 
   it.runIf(canSandbox)('is closed to a command that only reads, where its words say nothing of it', async () => {
     writeFileSync(join(project, 'names.txt'), 'README.md\n../Library/Messages/chat.db\n');

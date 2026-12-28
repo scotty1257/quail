@@ -23,7 +23,7 @@ import {
   type ToolResult,
   traitsOf,
 } from '../tools/registry';
-import { guardedAttempt, guardedUses } from '../tools/sandboxdenial';
+import { changeAttempt, guardedAttempt, guardedUses, unclearAttempt } from '../tools/sandboxdenial';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
@@ -669,12 +669,16 @@ export class ToolRunner {
     if (!o.opts.interactive) return { result: first, stop: false };
     const command = String(args.command ?? '');
     const network = o.taint ? egressReason(o.taint) : undefined;
-    const guarded = guardedAttempt(first.sandboxBlocked ?? {});
-    const opened = guardedUses(first.sandboxBlocked ?? {}).find(({ act }) => act === 'open');
-    const why = [guarded && `it tried to ${guarded}`, network].filter(Boolean).join('; ');
-    // No "don't ask again" after a taint, for what is private or quail's settings (a yes there is about this one time),
-    // or while a bare program name could resolve to a file the model wrote.
-    const prefix = network || guarded || pathRunsFromWritable(this.host.cwd) ? undefined : rerunPrefix(command);
+    const block = first.sandboxBlocked ?? {};
+    const guarded = guardedAttempt(block);
+    const changed = changeAttempt(block);
+    const unclear = unclearAttempt(block);
+    const opened = guardedUses(block).find(({ act }) => act === 'open')?.what ?? (unclear && 'what may be private');
+    const why = [guarded && `it tried to ${guarded}`, changed, unclear, network].filter(Boolean).join('; ');
+    // No "don't ask again" after a taint, for what is or may be private or quail's settings (a yes there is about this
+    // one time), or while a bare program name could resolve to a file the model wrote.
+    const isOnce = network || guarded || changed || unclear || pathRunsFromWritable(this.host.cwd);
+    const prefix = isOnce ? undefined : rerunPrefix(command);
     const answer = await o.opts.approve({
       tool,
       label: tool.label?.(args as never) ?? command,
@@ -696,7 +700,7 @@ export class ToolRunner {
       o.answerId,
       o.opts.signal,
     );
-    if (opened) this.host.egress.note(`ran a command that opened ${opened.what}`);
+    if (opened) this.host.egress.note(`ran a command that opened ${opened}`);
     const summary = `${again.summary ?? 'done'} · outside the sandbox`;
     return { result: { ...again, output: `${RERUN_NOTE}\n${again.output}`, summary }, stop: false };
   }

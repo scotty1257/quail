@@ -294,8 +294,16 @@ describe('what is private', () => {
       const both = (await runCommandTool.run({ command } as never, ctx(project, true) as never)) as ToolResult;
       expect(both.sandboxBlocked).toEqual({ path: '/System/quail-probe' });
       expect(leftOut(both.output), both.output).toContain('your messages');
-      const status = await reading({ command: 'cd .. && git status --short -uall' }, project);
-      expect(leftOut(status.output), status.output).toContain('your messages');
+      // git names a folder from the top of the repository, whichever folder it runs in.
+      mkdirSync(join(project, 'sub'), { recursive: true });
+      for (const command of [
+        'cd .. && git status --short -uall',
+        'git status --short -uall',
+        'cd sub && git status -uall',
+      ]) {
+        const status = await reading({ command }, project);
+        expect(leftOut(status.output), `${command}\n${status.output}`).toContain('your messages');
+      }
       for (const command of [
         'du -sh proj',
         'du -sh Library/Caches 2>/dev/null',
@@ -307,6 +315,67 @@ describe('what is private', () => {
         'ls -l Library',
       ])
         expect(leftOut((await reading({ command }, home)).output), command).toBeUndefined();
+    },
+    60_000,
+  );
+
+  it.runIf(canSandbox)(
+    'is told to be missing beside a block too, but for what the hint about that names',
+    async () => {
+      const read = 'cat ../Library/Messages/x.db; mkdir /System/quail-probe';
+      writeFileSync(join(project, 'one.sh'), read);
+      writeFileSync(join(project, 'none.sh'), 'mkdir /System/quail-probe');
+      /** What the model is told of each command, run at once and as a job. */
+      const both = async (command: string) => {
+        const now = (await runCommandTool.run({ command } as never, ctx(project, true) as never)) as ToolResult;
+        const job = startJob(command, project, true);
+        await vi.waitFor(() => expect(jobState(job)).toMatch(/exited/), 20_000);
+        const later = (await jobsTool.run({ action: 'output', id: job.id }, ctx(project) as never)) as ToolResult;
+        return [now.output, later.output];
+      };
+      for (const output of await both('sh none.sh; du -sh ../Library 2>/dev/null')) {
+        expect(output).toContain('stopped this command from writing to /System/quail-probe');
+        expect(leftOut(output), output).toContain('your messages');
+      }
+      for (const output of await both('sh one.sh; du -sh ../Library 2>/dev/null')) {
+        expect(output).toContain(`stopped this command from opening ${join(home, 'Library', 'Messages')}, which holds`);
+        expect(leftOut(output), output).toContain('your calendars');
+        expect(leftOut(output), output).not.toContain('your messages');
+      }
+      for (const output of await both('sh one.sh')) expect(leftOut(output), output).toBeUndefined();
+    },
+    60_000,
+  );
+
+  it.runIf(canSandbox)(
+    'may be behind a refusal of a script, not of what the command itself writes to',
+    async () => {
+      const out = join(home, 'out');
+      mkdirSync(out);
+      // A PATH folder is closed in a temp folder too, where these tests are.
+      vi.stubEnv('PATH', `${process.env.PATH}:${out}`);
+      writeFileSync(join(project, 'a'), 'a');
+      writeFileSync(join(project, 'x.sh'), 'cp a ../out/a');
+      const block = async (command: string) =>
+        ((await runCommandTool.run({ command } as never, ctx(project, true) as never)) as ToolResult).sandboxBlocked;
+      mkdirSync(join(project, 'src', 'b'), { recursive: true });
+      const git = 'git -c user.name=a -c user.email=a@b.c';
+      await reading({ command: `git init -q . && ${git} commit -q --allow-empty -m x` }, project);
+      for (const command of [
+        'cp a ../out/a',
+        'echo hi > ../out/a',
+        'cd bin && cp ../a ../../out/a',
+        'git worktree add ../out/wt',
+        'rsync -a src/ ../out/',
+      ])
+        expect(await block(command), command).toEqual({});
+      const unclear = 'quail can\'t place "cp: ../out/a: Operation not permitted"';
+      expect(await block('sh x.sh')).toEqual({ unclear });
+      // What quail dropped of a long output can have said anything.
+      expect(await block('yes | head -c 2100000; mkdir /System/quail-probe')).toEqual({
+        path: '/System/quail-probe',
+        unclear: 'it printed more than quail reads',
+      });
     },
     60_000,
   );
@@ -479,6 +548,18 @@ describe("quail's settings", () => {
     expect(sandboxBlocked, output).toBeDefined();
   });
 
+  it.runIf(canSandbox).each([
+    ['sh set.sh', { 'set.sh': 'cd sub; echo new = 1 > ../quail.toml' }],
+    ['make -C sub set', { 'sub/Makefile': 'set:\n\techo new = 1 > ../quail.toml\n' }],
+  ])('are named where a program in another folder was to change them: %s', async (command, files) => {
+    mkdirSync(join(dotfiles, 'sub'));
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(dotfiles, file), text);
+    const { output, sandboxBlocked } = await run(command);
+    expect(settings()).toBe('old = 1\n');
+    expect(sandboxBlocked, output).toEqual({ path: join(dotfiles, 'quail.toml') });
+    expect(rerunQuestion(sandboxBlocked ?? {})).toContain('which says what quail may do without you');
+  });
+
   it.runIf(canSandbox)('leave the rest of their folder writable', async () => {
     const { output } = await run('cp new.toml other.toml && mkdir vim && mv new.toml vim/ && cat quail.toml');
     expect(output).toBe('old = 1\n[exit 0]');
@@ -574,6 +655,7 @@ describe("quail's settings", () => {
 
   it('are named in the question and in the hint, by the path the program gives', () => {
     const path = join(dotfiles, 'quail.toml');
+    const own = [['mv', 'new.toml', 'quail.toml', 'old.toml']];
     for (const output of [
       'cp: quail.toml: Operation not permitted',
       'mv: rename new.toml to quail.toml: Operation not permitted',
@@ -583,7 +665,7 @@ describe("quail's settings", () => {
       'zsh:1: operation not permitted: quail.toml',
     ])
       expect(
-        sandboxDenial(output, (p) => sandboxBlocksWrite(dotfiles, p), { from: dotfiles }),
+        sandboxDenial(output, (p) => sandboxBlocksWrite(dotfiles, p), { from: dotfiles, own }),
         output,
       ).toEqual({ path });
     expect(sandboxHint({ path })).toContain(`stopped this command from changing ${path}, which says what quail may do`);

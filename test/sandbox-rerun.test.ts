@@ -5,6 +5,7 @@ import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/sess
 import { type Config, DEFAULTS } from '../src/config';
 import { canSandbox } from '../src/sandbox';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
+import { sandboxDenial } from '../src/tools/sandboxdenial';
 import { runCommandTool } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
@@ -35,11 +36,17 @@ let runs: { command: string; sandboxed: boolean }[];
 let sandboxes: ToolContext['sandbox'][];
 /** What the sandbox stopped the command from writing or opening. */
 let blockedPath: string;
+/** What quail can't place of it. */
+let unclear: string | undefined;
+/** What it says of a change that quail can't place. */
+let changed: string | undefined;
 beforeEach(() => {
   fake.reset();
   runs = [];
   sandboxes = [];
   blockedPath = '/opt/homebrew/lib/node_modules/node-gyp';
+  unclear = undefined;
+  changed = undefined;
   home = realTempDir('rerun-home');
   project = join(home, 'proj');
   mkdirSync(project, { recursive: true });
@@ -54,7 +61,7 @@ const BLOCKED =
 const fakeRun = async ({ command }: { command: string }, ctx: ToolContext): Promise<ToolResult> => {
   runs.push({ command, sandboxed: !!ctx.sandbox });
   sandboxes.push(ctx.sandbox);
-  if (ctx.sandbox) return { output: `${BLOCKED}\n[exit 0]`, sandboxBlocked: { path: blockedPath } };
+  if (ctx.sandbox) return { output: `${BLOCKED}\n[exit 0]`, sandboxBlocked: { path: blockedPath, changed, unclear } };
   return { output: 'added 1 package\n[exit 0]', summary: 'exit 0' };
 };
 
@@ -181,6 +188,28 @@ describe('a command the sandbox blocked', () => {
     },
   );
 
+  it.runIf(canSandbox).each([
+    {
+      command: 'cargo install ripgrep',
+      prefix: 'cargo install',
+      output:
+        'error: failed to open: /opt/x/.crates.toml\n\nCaused by:\n  failed to create directory `/opt/x`\n\nCaused by:\n  Operation not permitted (os error 1)\n',
+    },
+    {
+      command: 'gem install rake',
+      prefix: 'gem install',
+      output: 'ERROR:  While executing gem ... (Errno::EPERM)\n    Operation not permitted @ dir_s_mkdir - /opt/x\n',
+    },
+  ])('offers "don\'t ask again" for one that gives the reason under the path: $command', async (install) => {
+    const block = sandboxDenial(install.output, (path) => path.startsWith('/opt/'));
+    blockedPath = block?.path ?? '';
+    unclear = block?.unclear;
+    const s = await session();
+    const asked = await turn(s, [call('run_command', { command: install.command })], 'always');
+    expect(asked.map((r) => r.sandboxBlocked)).toEqual([{ path: '/opt/x', prefix: install.prefix }]);
+    expect(s.unsandboxed).toEqual([install.prefix.split(' ')]);
+  });
+
   it.runIf(canSandbox)('asks every time about one that tried to open something private', async () => {
     blockedPath = join(home, 'Library', 'Messages');
     const s = await session();
@@ -190,6 +219,27 @@ describe('a command the sandbox blocked', () => {
     expect(asked[0].sandboxBlocked?.prefix).toBeUndefined();
     expect(s.unsandboxed).toEqual([]);
     expect(s.egress.taint).toBe(`ran a command that opened ${opened}`);
+  });
+
+  it.runIf(canSandbox)("asks every time about one that was refused what quail can't place", async () => {
+    unclear = 'quail can\'t place "cat: chat.db: Operation not permitted"';
+    const s = await session();
+    const asked = await turn(s, [install], 'always');
+    expect(asked.map((r) => r.reason)).toEqual([`it may have tried to open something private (${unclear})`]);
+    expect(asked[0].sandboxBlocked).toMatchObject({ path: blockedPath, unclear, prefix: undefined });
+    expect(s.unsandboxed).toEqual([]);
+    expect(s.egress.taint).toBe('ran a command that opened what may be private');
+  });
+
+  it.runIf(canSandbox)("asks every time about one that tried to change what quail can't place", async () => {
+    changed = 'rm: chat.db: Operation not permitted';
+    const s = await session();
+    const asked = await turn(s, [install], 'always');
+    expect(asked.map((r) => r.reason)).toEqual([`it tried to change something quail can't place ("${changed}")`]);
+    expect(asked[0].sandboxBlocked).toMatchObject({ path: blockedPath, changed, prefix: undefined });
+    expect(s.unsandboxed).toEqual([]);
+    // Nothing was read by it.
+    expect(s.egress.taint).toBeUndefined();
   });
 
   it.runIf(canSandbox)("asks every time about one that tried to change quail's settings", async () => {

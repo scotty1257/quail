@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { configPath, ownPrivatePaths, type PrivatePath } from './paths';
-import { inOneLook, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
+import { inOneLook, oncePerLook, onTheWay, realTarget, within } from './pathutil';
 import { PRIVATE_LIBRARY } from './privatepaths';
 import { childEnv } from './util/childenv';
 import { startProblem } from './util/program';
@@ -115,13 +115,7 @@ const guardedAreas = (): Area[] =>
     path: resolve(area.path),
   }));
 
-/** Each of these areas where it is and, for a link, also where it leads. */
-const closedToChanges = (areas: Area[]): Area[] =>
-  areas.flatMap(({ path, isStart }) =>
-    [...new Set([placeOf(path), realish(path)])].map((place) => ({ path: place, isStart })),
-  );
-
-/** What decides where they lead (onTheWay): a new link in the place of one would exchange an area for another. */
+/** What decides where these areas lead (onTheWay): a new link in the place of one would exchange an area for another. */
 const waysTo = (areas: Area[]): string[] => [
   ...new Set(areas.flatMap(({ path }) => Object.values(onTheWay(path)).flat())),
 ];
@@ -159,7 +153,7 @@ function findWriteAreas(cwd: string): WriteAreas {
   ];
   const isWritable = (path: string) => writable.some((area) => inside(area, path));
   const guarded = guardedAreas();
-  const closed = closedToChanges(guarded).filter(({ path }) => isWritable(path));
+  const closed = reallyAt(guarded).filter(({ path }) => isWritable(path));
   const denied = [...protectedPathDirs(writable, project).map((path) => ({ path })), ...closed];
   const ways = waysTo(guarded).filter(isWritable);
   const above = writableAncestors([...denied.map(({ path }) => path), ...ways], writable);
