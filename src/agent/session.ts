@@ -150,7 +150,7 @@ import { DraftedCalls } from './draftcall';
 import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
-import { EXPERT_ANSWER_TOKENS, EXPERT_TOKENS, expertRequest } from './expert';
+import { EXPERT_ANSWER_TOKENS, EXPERT_TOKENS, type ExpertRequest, expertRequest } from './expert';
 import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import {
@@ -2095,6 +2095,10 @@ export class Session {
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approvedAs(abs)),
       approvedFiles: files,
       askExpert: (question, named) => this.askExpert(question, named, signal),
+      expertSends: (question, named) => {
+        const expert = expertFor(this.config, this.model);
+        return 'problem' in expert ? [] : this.requestToExpert(expert.model, question, named).sent;
+      },
       expertQuestionsLeft: Math.max(0, EXPERT_QUESTIONS - this.expertQuestions),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
@@ -2152,6 +2156,12 @@ export class Session {
     this.recorder.paidFor(on, cost, model);
   }
 
+  /** The request that puts a question with these files to the heavy model `model`, cut to the room it has there. */
+  private requestToExpert(model: string, question: string, files: readonly ExpertFile[]): ExpertRequest {
+    const budget = Math.min(EXPERT_TOKENS, Math.floor(this.budgetFor(model) / 2));
+    return expertRequest(question, files, budget, (t) => estimateTokens(t, { model }));
+  }
+
   /**
    * Put the model's own question to the heavy model (ask_expert). A request that stands apart from the conversation, as
    * a consult is, and counted as one: what it cost goes to the turn as advice, also when it fails or is stopped.
@@ -2161,8 +2171,7 @@ export class Session {
     if ('problem' in expert) throw new Error(expert.problem);
     const { model } = expert;
     this.expertQuestions++;
-    const budget = Math.min(EXPERT_TOKENS, Math.floor(this.budgetFor(model) / 2));
-    const { messages, leftOut } = expertRequest(question, files, budget, (t) => estimateTokens(t, { model }));
+    const { messages, leftOut } = this.requestToExpert(model, question, files);
     const level = savedLevel(this.config, model);
     const prevStep = this.nextStep;
     this.nextStep = 'consult';

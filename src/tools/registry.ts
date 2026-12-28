@@ -85,6 +85,8 @@ export interface ToolContext {
    * it cost; it throws when the request fails. Unset where there is no session to ask through.
    */
   askExpert?: (question: string, files: readonly ExpertFile[]) => Promise<ExpertAnswer>;
+  /** What askExpert would send of each of these files with this question, for the owner to be told of it first. */
+  expertSends?: (question: string, files: readonly ExpertFile[]) => SentText[];
   /** How many more questions this turn may put to it. */
   expertQuestionsLeft?: number;
   /**
@@ -140,7 +142,7 @@ export interface ShownFile {
   file: string;
   /** Its real path; undefined when that can't be told. */
   real?: string;
-  /** What the question says of it after its name: its size, or why it can't be sent. */
+  /** What the question says of it after its name: its size and how much of it goes, or why it can't be sent. */
   says: string;
   /** Tells its content and size from any other; undefined when nothing of it could be sent. */
   mark?: string;
@@ -154,6 +156,13 @@ export interface ExpertFile {
   lines: string[];
   /** How many lines the file has; undefined when reading stopped before its end. */
   total?: number;
+}
+
+/** What the heavy model gets of an ExpertFile: how much text, and where it ends when that isn't all of it. */
+export interface SentText {
+  bytes: number;
+  /** The last line that goes, when more follow it; 0 when only a part of the first line does. */
+  cutAfter?: number;
 }
 
 /** What came back from the heavy model. */

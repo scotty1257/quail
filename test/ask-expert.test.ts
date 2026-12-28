@@ -1002,7 +1002,9 @@ describe('a document among the files of a question', () => {
   it('goes as its text, which says what it was taken from, and the owner is told', async () => {
     put('spec.docx', letter('The cap is 40 mm.', 'The base is 60 mm.'));
     const { asked, results, sent } = await askAbout(['spec.docx', 'a.ts'], 'yes');
-    expect(asked[0].preview).toMatch(/- spec\.docx, [\d.]+ (?:bytes|KB), sent as the text of a Word document\n/);
+    expect(asked[0].preview).toMatch(
+      /- spec\.docx, [\d.]+ (?:bytes|KB), sent as the text of a Word document: 36 bytes\n/,
+    );
     expect(asked[0].preview).toMatch(/- a\.ts, 40 bytes\n/);
     expect(sent).toContain(
       '<file name="spec.docx" text-of="a Word document" lines="1-2">\nThe cap is 40 mm.\nThe base is 60 mm.\n</file>',
@@ -1037,6 +1039,46 @@ describe('a document among the files of a question', () => {
       /\n\[long\.docx was cut after line \d+ of 20000: the expert did not see the rest\.\]/,
     );
     expect(sent).toContain('<file name="a.ts" lines="1-2">');
+  });
+
+  /** What the question said of `name`, and the text of it that went, by its first line and its last. */
+  function saidAndSent(name: string, { asked, sent }: Awaited<ReturnType<typeof askAbout>>) {
+    const said = asked[0].preview?.split('\n').find((line) => line.startsWith(`- ${name}, `));
+    const [, lines, text] =
+      sent?.match(new RegExp(`<file name="${name}"[^>]* lines="([^"]*)">\\n([^]*?)\\n</file>`)) ?? [];
+    return { said, lines, size: `${(Buffer.byteLength(text) / 1000).toFixed(1)} KB` };
+  }
+
+  it('is told of with how much text goes: a small file can hold more than the expert is sent', async () => {
+    put(
+      'long.docx',
+      letter(...Array.from({ length: 20_000 }, (_, i) => `Paragraph ${i + 1} of a long document, naïve`)),
+    );
+    const log = Array.from({ length: 8000 }, (_, i) => `${i} the café closed early again, says the log`).join('\n');
+    put('some.log', Buffer.from(log));
+    put('huge.log', Buffer.from(`${log}\n`.repeat(4)));
+    const done = await askAbout(['long.docx', 'some.log', 'huge.log', 'a.ts'], 'yes');
+    const document = saidAndSent('long.docx', done);
+    const last = (lines: string) => Number(lines.match(/^1-(\d+)/)?.[1]).toLocaleString('en-US');
+    expect(document.said).toMatch(/^- long\.docx, [\d.]+ KB, sent as the text of a Word document: only the first /);
+    expect(document.said).toContain(
+      `only the first ${document.size} of it, lines 1 to ${last(document.lines)} of 20,000`,
+    );
+    const some = saidAndSent('some.log', done);
+    expect(some.said).toMatch(/^- some\.log, [\d.]+ KB, only the first /);
+    expect(some.said).toContain(`only the first ${some.size} of it, lines 1 to ${last(some.lines)} of 8,000`);
+    // quail stops reading a file as long as this one, so it doesn't know how many lines there are.
+    const huge = saidAndSent('huge.log', done);
+    expect(huge.said).toMatch(/^- huge\.log, 1\.\d MB, only the first /);
+    expect(huge.said?.endsWith(`only the first ${huge.size} of it, lines 1 to ${last(huge.lines)}`)).toBe(true);
+    expect(done.asked[0].preview).toMatch(/- a\.ts, 40 bytes\n/);
+  });
+
+  it('or that it is a part of one line', async () => {
+    put('one.json', Buffer.from(`["${'x'.repeat(400_000)}"]`));
+    const done = await askAbout(['one.json'], 'yes');
+    const { said, size } = saidAndSent('one.json', done);
+    expect(said).toBe(`- one.json, 400.0 KB, only the first ${size} of it, a part of line 1`);
   });
 
   it('is not sent when its text changed while the question was open, its size and date the same', async () => {

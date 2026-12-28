@@ -20,6 +20,7 @@ import {
   defineTool,
   type ExpertAnswer,
   type ExpertFile,
+  type SentText,
   type ShownFile,
   type ToolContext,
   type ToolResult,
@@ -264,15 +265,22 @@ async function readForExpert(file: string, real: string, ctx: ToolContext): Prom
 }
 
 /** The files of a call as they are while the owner is asked: what the question shows, and what their yes is held to. */
-function filesShown(args: Record<string, unknown>, ctx: ToolContext): Promise<ShownFile[]> {
-  return Promise.all(
+async function filesShown(args: Record<string, unknown>, ctx: ToolContext): Promise<ShownFile[]> {
+  const looks = await Promise.all(
     filesToSend(args, ctx.cwd).map(async (file) => {
       const real = realTarget(resolvePath(ctx.cwd, file));
-      if (real === undefined) return { file, says: "can't be read" };
-      const read = await readForExpert(file, real, ctx);
-      return 'told' in read ? { file, real, says: read.shown } : { file, real, says: saysOf(read), mark: read.mark };
+      return { file, real, read: real === undefined ? undefined : await readForExpert(file, real, ctx) };
     }),
   );
+  // All together: they share the room there is.
+  const going = looks.flatMap(({ read }) => (read && 'mark' in read ? [read] : []));
+  const files = going.map(({ file }) => file);
+  const sent = ctx.expertSends?.(String(args.question ?? '').trim(), files) ?? [];
+  return looks.map(({ file, real, read }) => {
+    if (!read) return { file, says: "can't be read" };
+    if ('told' in read) return { file, real, says: read.shown };
+    return { file, real, says: saysOf(read, sent[going.indexOf(read)]), mark: read.mark };
+  });
 }
 
 /**
@@ -290,11 +298,28 @@ function sendable(file: string, ctx: ToolContext): string | undefined {
   });
 }
 
-/** What the question says of a file that can go: its size, and what goes in place of a document. */
-const saysOf = ({ size, file: { textOf } }: FileRead): string =>
-  textOf === undefined ? sizeText(size) : `${sizeText(size)}, sent as the text of ${textOf}`;
+/**
+ * What the question says of a file that can go: its size, what goes in place of a document, and how much of it. A small
+ * file can hold far more text than its size says, and more than the expert is sent.
+ */
+function saysOf({ size, file: { textOf, total } }: FileRead, sent: SentText | undefined): string {
+  const part = sent && sentPart(sent, total);
+  if (textOf === undefined) return part ? `${sizeText(size)}, ${part}` : sizeText(size);
+  const how = part ?? (sent && sizeText(sent.bytes));
+  return `${sizeText(size)}, sent as the text of ${textOf}${how ? `: ${how}` : ''}`;
+}
 
-/** A file's size as the question shows it. */
+/** The part of a file's text that goes, in words; undefined when all of it does. */
+function sentPart({ bytes, cutAfter }: SentText, total: number | undefined): string | undefined {
+  if (cutAfter === undefined) return undefined;
+  const n = (x: number) => x.toLocaleString('en-US');
+  const lines = cutAfter
+    ? `lines 1 to ${n(cutAfter)}${total === undefined ? '' : ` of ${n(total)}`}`
+    : 'a part of line 1';
+  return `only the first ${sizeText(bytes)} of it, ${lines}`;
+}
+
+/** A file's size, or that of its text, as the question shows it. */
 function sizeText(size: number): string {
   if (size < 1000) return `${size} bytes`;
   return size < 1e6 ? `${(size / 1000).toFixed(1)} KB` : bytes(size);
