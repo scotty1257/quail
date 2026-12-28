@@ -455,7 +455,7 @@ export const view3dTool = defineTool({
     numbers: z.enum(['faces', 'edges', 'vertices', 'none']).optional().describe('snapshot: piece numbers to draw'),
   }),
   risk: 'safe',
-  traits: traitsFor({ underReadRules: true }),
+  traits: traitsFor({ underReadRules: true, sharesPictures: true }),
   fixArgs: (a) => fixView3dArgs(a as Args),
   label: (a) => {
     const args = a as Args;

@@ -429,7 +429,8 @@ export async function modelCapabilities(host: string, model: string): Promise<st
  * modelCapabilities assumes yes: a llama-server that can't say (LlamaServerBackend.hasVision undefined) counts as no,
  * and so does every hosted provider, whose answer quail can't check and which would get a picture of the user's
  * screen. Only a llama-server with a projector and an Ollama model that lists `vision` get screenshots, and only when
- * they run on this machine: not Ollama's cloud models, nor a server at another address (#545).
+ * they run on this machine: not Ollama's cloud models, nor a server at another address (#545). What a hosted model may
+ * see of some other tools' pictures is the owner's to say (src/agent/sharedpicture.ts).
  */
 export async function modelSeesImages(host: string, model: string): Promise<boolean> {
   // In this order: asking whether it sees is also what tells where an Ollama model runs.

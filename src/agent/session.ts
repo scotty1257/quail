@@ -167,10 +167,13 @@ import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
+  type AfterRefusal,
   answeredBy,
   asSentence,
+  goOnWithout,
   leaveOutAfterRefusal,
   leaveOutUnseen,
+  type PictureReader,
   pictureFault,
   leftOutNotice as pictureNotice,
   refusedOutright,
@@ -204,6 +207,7 @@ import { titleFrom, titleFromText, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { type ReadRow, SavedCopy, type Snapshot } from './savedcopy';
 import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
+import { pictureSharing } from './sharedpicture';
 import { TurnSpending } from './spending';
 import { withSpokenContext } from './spoken';
 import { NOTHING_OWED, owedBy, owedIn, type Steering, withSteerContext, withWorkCutShort } from './steer';
@@ -2226,7 +2230,7 @@ export class Session {
       config: this.config,
       model: this.model,
       prefix: this.frozenPrefix,
-      history: o.history ?? this.conversation.view.messages,
+      history: this.withoutKeptPictures(o.history ?? this.conversation.view.messages),
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
     };
@@ -2668,20 +2672,46 @@ export class Session {
   private async *leaveOutUnseenPictures(
     signal: AbortSignal = new AbortController().signal,
   ): AsyncGenerator<AgentEvent> {
-    const { messages, generation } = this.conversation.view;
-    if (!messages.some((m) => m.images?.length)) return;
+    if (!this.conversation.view.messages.some((m) => m.images?.length)) return;
     const { model } = this;
-    const { host } = this.config;
     // Asked first: the answer also tells where an Ollama model runs.
-    const sees = await unlessStopped(signal, () => visionAtOnce(host, model));
+    const sees = await unlessStopped(signal, () => visionAtOnce(this.config.host, model));
     if (signal.aborted) return;
-    const to = { model, sees, here: runsHere(host, model), server: serverOf(host, model) };
+    const notice = this.leaveOutFor(this.pictureReader(model, sees));
+    if (notice) yield notice;
+  }
+
+  private pictureReader(model: string, sees?: boolean): PictureReader {
+    const { host } = this.config;
+    const sharing = pictureSharing(this.config, model);
+    return { model, sees, here: runsHere(host, model), server: serverOf(host, model), sharing };
+  }
+
+  /** Marks the pictures that must not go to that model, and gives the notice when some went before. */
+  private leaveOutFor(to: PictureReader): AgentEvent | undefined {
+    const { messages } = this.conversation.view;
     const seen = leaveOutUnseen(messages, to);
-    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
-    const text = applied.ok && pictureNotice(messages, seen, to);
-    if (!text) return;
-    this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(model));
-    yield { type: 'notice', text };
+    this.conversation.apply({ kind: 'rewrite', map: () => seen });
+    const text = pictureNotice(messages, seen, to);
+    if (!text) return undefined;
+    this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(to.model));
+    return { type: 'notice', text };
+  }
+
+  /**
+   * The rule on tools' pictures once more, right before a request that leaves this machine is built: a tool may have
+   * taken one in this turn, or the owner turned `[share] toolPictures` off since it began.
+   */
+  private keepToolPictures(): AgentEvent | undefined {
+    if (!this.conversation.view.messages.some((m) => m.role === 'tool' && m.images?.length)) return undefined;
+    const to = this.pictureReader(this.model);
+    return to.here ? undefined : this.leaveOutFor(to);
+  }
+
+  /** `history` as a side request may carry it, by the same rule. */
+  private withoutKeptPictures(history: readonly StoredMessage[]): readonly StoredMessage[] {
+    const to = this.pictureReader(this.model);
+    return to.here ? history : leaveOutUnseen(history, to);
   }
 
   /** The notice that images are gone from this conversation (StoredMessage.imagesGone), the first time it goes on. */
@@ -2729,9 +2759,11 @@ export class Session {
     | 'stop'
   > {
     const reasoning = reasoningReplay(this.config, this.model);
+    const kept = this.keepToolPictures();
     const { messages: history } = this.conversation.view;
     const req = buildRequest({ prefix: this.frozenPrefix, history, reasoning, model: this.model });
     const carried = this.carriedTo();
+    if (kept) yield kept;
     let own = carried?.details;
     // The owner's level as this request read it: they may change it while the reply streams.
     const chosenThink = this.think;
@@ -2772,6 +2804,7 @@ export class Session {
     let stoppedBy: ProviderStop | undefined;
     let failed: StepFailure | undefined;
     let failure: unknown;
+    let without: AfterRefusal | undefined;
     let heard = false;
     const sent = !opts.signal.aborted;
     try {
@@ -2899,11 +2932,22 @@ export class Session {
       const cost = costOfFailed(e, this.model, sent && opts.signal.aborted && !watch.tripped);
       this.recorder.brokenOff(step, stepThink, cost, Date.now() - started);
       const { messages } = this.conversation.view;
-      if (refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
-      if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
+      if (!opts.signal.aborted && !runsHere(this.config.host, this.model))
+        without = goOnWithout(e, messages, this.model);
+      if (!without && refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
+      if (!without && (!watch.tripped || opts.signal.aborted))
+        failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
       this.followRefusedOff();
+    }
+    if (without) {
+      const { messages, says } = without;
+      this.conversation.apply({ kind: 'rewrite', map: () => messages });
+      state.partial = '';
+      this.nextStep = 'retry';
+      yield { type: 'notice', text: `${says} — trying again`, discard: true };
+      return 'retry';
     }
     if (failed === 'cut_off') {
       state.cutOffRetried = true;

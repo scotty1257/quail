@@ -131,7 +131,10 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * message, so one with a larger window reads all of it, whatever was left out for another. It is stored so that every
  * later request to that model repeats the same bytes; the message itself keeps every word, for the transcript, a retry
  * and a summary. asSent reads it.
- * `takenFor` is the server (serverOf) of the model a tool result's pictures were made for: they may go there again.
+ * `takenFor` is the server (serverOf) of the model a tool result's pictures were made for: they may go there again, when
+ * it is on this machine. `takenBy` is the tool that made them, by the name of the one that ran, and `shareable` says that
+ * they may go to a hosted model while the owner's setting allows it (src/agent/sharedpicture.ts). quail sets both as the
+ * call ends; a result without them never goes to one.
  *
  * `imagesGone` is how many of the message's images its save could not give back (src/store/images.ts). The model is told
  * where they were, so it does not answer about a picture it never got.
@@ -167,6 +170,8 @@ export type StoredMessage = Message & {
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
   takenFor?: string;
+  takenBy?: string;
+  shareable?: true;
   ownReasoning?: OwnReasoning | 'gone';
   steers?: true;
   owes?: Owed;

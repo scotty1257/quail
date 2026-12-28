@@ -282,6 +282,14 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'share.toolPictures',
+    section: 'Sharing',
+    label: 'Share tools’ pictures',
+    help: 'Pictures of web pages, mockups, 3D views and picture files may go to a hosted model. Never those of your screen.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
     key: 'ui.fullscreen',
     section: 'Interface',
     label: 'Fullscreen',

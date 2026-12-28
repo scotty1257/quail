@@ -4,6 +4,7 @@ import { BackendError, contextOverflow } from '../llm/backend';
 import { isHosted } from '../llm/providers';
 import { nameInOneLine } from '../util/text';
 import type { StoredMessage } from './request';
+import { type PictureSharing, sharesWith, wasShareable } from './sharedpicture';
 
 /*
  * Pictures a model can't be sent. Every request carries the whole conversation, so one picture a server turns down
@@ -16,8 +17,8 @@ export type PictureFault = 'refused' | 'unexplained';
 
 /**
  * Why a message's pictures are left out of requests: the model named takes none, or refused them (`tried`, which holds
- * whatever its server says of what it can see). They go again to another model. `kept`: a tool took them for a model on
- * another server, and they stay out until the conversation is back there or on a model known to see (leaveOutUnseen).
+ * whatever its server says of what it can see). They go again to another model. `kept`: a tool took them, and they stay
+ * out until the conversation is on a model that may have them (leaveOutUnseen).
  */
 export type PicturesLeftOut = { unseenBy: string; tried?: PictureFault; kept?: true };
 
@@ -129,7 +130,7 @@ export function leftOutNote(m: StoredMessage): string | undefined {
       : why.tried === 'unexplained'
         ? 'the model server refused the message and gave no reason'
         : why.kept
-          ? 'this model is not sent the pictures that tools take'
+          ? `this model may not be sent ${them}`
           : `this model can't take ${them}`;
   return `[the ${pictures} with this message ${are} left out: ${reason}]`;
 }
@@ -188,6 +189,33 @@ function refusedSays(fault: PictureFault, count: number, inLast: boolean): strin
   return `${kept} To send ${them} again, ${inLast ? 'use /retry' : `attach ${them} to a new message`}.`;
 }
 
+/**
+ * What a hosted server's refusal leaves out so that the turn can go on at once: the pictures tools took that `model` has
+ * not answered yet, which are all that is new to it. Undefined when there are none, so a server that refuses the
+ * message without them as well is not asked again and again. The owner's own are theirs to send again
+ * (leaveOutAfterRefusal), and a trouble that may pass is waited for like any other.
+ */
+export function goOnWithout(e: unknown, messages: readonly StoredMessage[], model: string): AfterRefusal | undefined {
+  const fault = pictureFault(e);
+  if (!fault || mayPass(e as BackendError)) return undefined;
+  const answered = messages.findLastIndex((m) => isReply(m) && (m.by ?? model) === model);
+  const refused = messages.filter((m, i) => i > answered && m.role === 'tool' && goes(m));
+  if (!refused.length) return undefined;
+  const picturesLeftOut = { unseenBy: model, tried: fault };
+  const count = refused.reduce((n, m) => n + (m.images?.length ?? 0), 0);
+  const [pictures, they, are] = count === 1 ? ['picture', 'it', 'is'] : ['pictures', 'they', 'are'];
+  const name = nameInOneLine(model);
+  const says =
+    fault === 'refused'
+      ? `The server of ${name} refused the ${pictures} that a tool took, so ${they} ${are} left out of what it reads`
+      : `The server of ${name} refused the message and gave no reason. It may be the ${pictures} that a tool took, so ${they} ${are} left out of what it reads`;
+  return { messages: messages.map((m) => (refused.includes(m) ? { ...m, picturesLeftOut } : m)), says };
+}
+
+/** Whether an error from the server's side is of a trouble that may pass. Its 4xx never is: it is about the request. */
+const mayPass = (e: BackendError): boolean =>
+  e.status === undefined || e.status > 500 || (e.status === 500 && MAY_PASS.test(e.message));
+
 /** A server's message with a full stop where it has none, so that a sentence can follow it. */
 export const asSentence = (text: string) => text.trimEnd().replace(/(?<![.!?])$/, '.');
 
@@ -198,13 +226,14 @@ export function withPictureNews(e: BackendError, says: string): BackendError {
 
 /**
  * The model a request goes to: whether it sees (undefined when only trying can tell), whether it runs on this machine
- * (runsHere), and its server (serverOf).
+ * (runsHere), its server (serverOf), and whether it may have tools' pictures when it runs elsewhere (without that, no).
  */
 export interface PictureReader {
   model: string;
   sees: boolean | undefined;
   here: boolean;
   server: string | undefined;
+  sharing?: PictureSharing;
 }
 
 /**
@@ -212,9 +241,10 @@ export interface PictureReader {
  * false) gets no pictures, a tool's included, and one that can gets them back. They stay out for a model that has
  * refused them, and for one that couldn't see them when nothing says that it can now (undefined).
  *
- * The owner's pictures go to any other model, since they chose to send them. A tool's go only to a model that sees and
- * runs on this machine, or to the server they were taken for: a screenshot is taken only for a local model that can see
- * it (modelSeesImages), and must not leave later with the conversation.
+ * The owner's pictures go to any other model, since they chose to send them. A tool's go to a model on this machine that
+ * sees, or whose server they were taken for: a screenshot is taken only for a local model that can see it
+ * (modelSeesImages), and must not leave later with the conversation. Elsewhere only those go that the owner's setting
+ * lets out (sharedpicture.ts).
  */
 export function leaveOutUnseen(messages: readonly StoredMessage[], to: PictureReader): StoredMessage[] {
   return messages.map((m) => {
@@ -227,13 +257,19 @@ export function leaveOutUnseen(messages: readonly StoredMessage[], to: PictureRe
 }
 
 /** Why `m`'s pictures stay out of a request; undefined when they go. The mark it has already is kept where it holds. */
-function whyLeftOut(m: StoredMessage, { model, sees, here, server }: PictureReader): PicturesLeftOut | undefined {
+function whyLeftOut(m: StoredMessage, to: PictureReader): PicturesLeftOut | undefined {
+  const { model, sees } = to;
   const why = m.picturesLeftOut;
   if (sees === false) return why && !why.kept ? why : { unseenBy: model };
   if (why?.unseenBy === model && (why.tried || (sees === undefined && !why.kept))) return why;
-  const mayGo = (sees && here) || m.role !== 'tool' || (m.takenFor !== undefined && m.takenFor === server);
-  if (mayGo) return undefined;
+  if (m.role !== 'tool' || toolPicturesGo(m, to)) return undefined;
   return why?.kept ? why : { unseenBy: model, kept: true };
+}
+
+/** Whether the pictures a tool took go to a model that isn't known to be blind. */
+function toolPicturesGo(m: StoredMessage, { sees, here, server, sharing }: PictureReader): boolean {
+  if (!here) return sharesWith(sharing) && wasShareable(m);
+  return !!sees || (m.takenFor !== undefined && m.takenFor === server);
 }
 
 /** What the owner is told when pictures are left out for `model` that went before; undefined when none are. */
@@ -249,9 +285,23 @@ export function leftOutNotice(
 }
 
 /** Why a tool's pictures stay here: the model is hosted or may run elsewhere, or its server can't say if it sees. */
-function keptNotice({ model, here }: PictureReader): string {
+function keptNotice({ model, here, sharing }: PictureReader): string {
   const name = nameInOneLine(model);
+  if (isHosted(model)) return keptFromHosted(name, sharing);
   const unsure = here ? `whether ${name} can see images` : `that ${name} runs on this computer`;
-  const why = isHosted(model) ? `${name} is a hosted model` : `quail can't tell ${unsure}`;
-  return `${why}, so the pictures that tools took in this conversation, such as screenshots, are not sent to it. To show it one, attach the picture to a message.`;
+  return `quail can't tell ${unsure}, ${KEPT_HERE}`;
+}
+
+const KEPT_HERE =
+  'so the pictures that tools took in this conversation, such as screenshots, are not sent to it. To show it one, attach the picture to a message.';
+
+/** The same for a hosted model: with what the setting would change, but only where it would. */
+function keptFromHosted(name: string, sharing: PictureSharing | undefined): string {
+  const hosted = `${name} is a hosted model`;
+  if (sharesWith(sharing))
+    return `${hosted}, so some pictures that tools took in this conversation are not sent to it: those of the screen, from MCP servers, of secret files or files outside the project, and any taken while [share] toolPictures was off. To show it one, attach the picture to a message.`;
+  if (sharing?.on) return `${hosted}, and quail doesn't know that it takes pictures, ${KEPT_HERE}`;
+  if (sharing?.takes)
+    return `${hosted}, ${KEPT_HERE} To let it see the web pages, mockups, 3D views and picture files that tools show from now on, set [share] toolPictures = true in config.toml.`;
+  return `${hosted}, ${KEPT_HERE}`;
 }

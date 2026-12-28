@@ -38,6 +38,7 @@ import { firstIssue } from './refused';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { type LengthStop, type Salvaged, salvageNote, salvageNotice, stoppedAt, stopRemedy } from './salvage';
+import { isShareable, pictureSharing, sharesToolPictures, sharesWith } from './sharedpicture';
 import { projectPath, stuckNote } from './stuck';
 import {
   admitCall,
@@ -227,6 +228,8 @@ export class ToolRunner {
       if (images?.length) {
         message.images = images;
         message.takenFor = serverOf(this.host.config.host, this.host.model);
+        message.takenBy = admitted.name;
+        if (shown?.shareable) message.shareable = true;
       }
       // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
       if (shown?.map) message.map = shown.map;
@@ -404,6 +407,8 @@ export class ToolRunner {
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
+    /** Whether tools' pictures were shared as the call started. */
+    let sharedBefore = false;
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
@@ -417,11 +422,14 @@ export class ToolRunner {
         return 'stop';
       }
       started = Date.now();
+      sharedBefore = sharesToolPictures(this.host.config);
+      const common = this.host.ctx(opts.signal, {
+        path: approvedPathFor(name, args, this.host.cwd, need.ask, tool),
+        files: approvedFiles,
+      });
       const ctx: ToolContext = {
-        ...this.host.ctx(opts.signal, {
-          path: approvedPathFor(name, args, this.host.cwd, need.ask, tool),
-          files: approvedFiles,
-        }),
+        ...common,
+        canSeeImages: async () => !!(await common.canSeeImages?.()) || this.mayShowHosted(tool, args),
         // Commands that ran without a human looking at them are sandboxed.
         sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
@@ -582,6 +590,8 @@ export class ToolRunner {
       finance: result.finance,
       card: result.card,
       failed: !!traits.writesPath && !!result.isError,
+      // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
+      shareable: sharedBefore && sharesToolPictures(this.host.config) && this.isShareable(tool, args),
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
@@ -591,6 +601,16 @@ export class ToolRunner {
     if (stuck) this.host.strike(state, 'kept failing the same tests after edits', true);
     else if (result.isError)
       this.strike(state, name, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /** Whether a picture this call takes may ever go to a hosted model. */
+  private isShareable(tool: ToolDef, args: Record<string, unknown>): boolean {
+    return isShareable(tool.name, args, this.host.policy.taintContext(tool));
+  }
+
+  /** Whether the session's model is a hosted one that may have the picture this call is about to take. */
+  private mayShowHosted(tool: ToolDef, args: Record<string, unknown>): boolean {
+    return sharesWith(pictureSharing(this.host.config, this.host.model)) && this.isShareable(tool, args);
   }
 
   /** Counts a failed or refused call of the tool towards the heavy model, unless it asks that model itself. */

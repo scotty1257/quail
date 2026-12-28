@@ -93,6 +93,12 @@ export interface ToolTraits {
    * quail names itself.
    */
   opensAddress?: (args: Record<string, unknown>) => string;
+  /**
+   * The pictures its calls give the model may go to a hosted one when the owner has said so (`[share] toolPictures`):
+   * they show a page, a drawing or a picture file. Absent for the screen tool, whose pictures show whatever is on this
+   * Mac, for every MCP tool, and for one nobody thought about (fails closed).
+   */
+  sharesPictures?: true;
 }
 
 /**

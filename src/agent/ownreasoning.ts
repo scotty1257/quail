@@ -37,6 +37,7 @@ export interface CarriedReasoning {
  * is not asked through OpenRouter, whose requests stay as they are.
  *
  * What is hashed is what the server gets, tool-call ids included, and no tools for a model that turned out to take none.
+ * The pictures of a tool result are always in it, also for a model that gets them after it (picturesFollowResults).
  * Reasoning is left out of it: a model takes a request with the oldest of its reasoning gone, so its absence must not
  * count as a change.
  */

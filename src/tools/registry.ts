@@ -121,7 +121,10 @@ export interface ToolContext {
   fits?: (text: string, place: 'answer' | 'context') => boolean;
   /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
   readBlocked?: (tool: string, abs: string) => boolean;
-  /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */
+  /**
+   * Whether the session's current model can see images and may have those of this call (the screen tool's screenshot
+   * answers in words when not). A hosted model gets some tools' alone, once the owner says so (isShareable).
+   */
   canSeeImages?: () => Promise<boolean>;
   /** The conversation's 3D viewer (the part and scene view3d works on); kept across /code and /chat. */
   viewer3d?: Viewer3d;

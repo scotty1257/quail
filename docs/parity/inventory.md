@@ -122,6 +122,7 @@ Classifications:
 | config:permissions.askNetworkAfterSecrets | config | permissions.askNetworkAfterSecrets |  |
 | config:prompts.style | config | prompts.style |  |
 | config:sandbox | config | sandbox |  |
+| config:share.toolPictures | config | share.toolPictures |  |
 | config:startOllama | config | startOllama |  |
 | config:telemetry | config | telemetry |  |
 | config:telemetryDays | config | telemetryDays |  |
@@ -351,6 +352,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:models.work | config | Settings page, generated from config.fields |
 | config:permissions.askNetworkAfterSecrets | config | Settings page, generated from config.fields |
 | config:prompts.style | config | Settings page, generated from config.fields |
+| config:share.toolPictures | config | Settings page, generated from config.fields |
 | config:telemetry | config | Settings page, generated from config.fields |
 | config:telemetryDays | config | Settings page, generated from config.fields |
 | config:think.ask | config | Settings page, generated from config.fields |

@@ -106,7 +106,7 @@ export function browserTool(browser: Browser): ToolDef {
       dy: z.number().int().optional().describe('Pixels to scroll, positive is down; a page when left out'),
     }),
     risk: browserRisk,
-    traits: traitsFor({ planMode: 'hidden' }),
+    traits: traitsFor({ planMode: 'hidden', sharesPictures: true }),
     fixArgs: (a) => fixBrowserArgs(a as BrowserCall),
     alwaysAsk: (a) => siteQuestion(a as BrowserCall, browser),
     covered: (a) => {
