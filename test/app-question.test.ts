@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import { NO_ANSWER } from '../src/interaction/question';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
@@ -56,7 +57,7 @@ const WORST = {
 };
 
 /** What the model asks in this test. */
-let asking = { question: QUESTION, options: OPTIONS };
+let asking: { question: string; options: string[]; multiple?: boolean } = { question: QUESTION, options: OPTIONS };
 
 /**
  * The model's side of the turn, by what the request holds, since a request for the conversation's title may come in
@@ -146,6 +147,35 @@ describe('a question in the terminal', { timeout: 30_000 }, () => {
     expect(toolResults(session)).toEqual(['The user chose: Postgres: needs a server']);
     expect(last()).toContain(`● Ask ${QUESTION} → Postgres: needs a server`);
     expect(last()).not.toContain(HINT);
+    app.unmount();
+  });
+
+  it('sends several ticked options and typed words back together, and names them all on the transcript', async () => {
+    const ask = { question: 'Which features?', options: ['Search', 'Dark mode', 'Export to CSV'], multiple: true };
+    const { stdin, last, app, session } = await asked({ ask, hint: 'space or 1–4 to tick' });
+    /** Types keys and waits until the box shows what they did. */
+    const type = async (keys: string, shows: string) => {
+      stdin.write(keys);
+      await until(() => last().includes(shows), shows);
+      await wait(200);
+    };
+    await type('3', '3. [x] Export to CSV');
+    await type(' ', '❯ 1. [x] Search');
+    await type('4', 'then press enter to add it');
+    await type('bigger fonts', '› bigger fonts');
+    await type('\r', '❯ 4. [x] bigger fonts');
+    // Longer than a key held down stays quiet: this Enter is a new press after the one that kept the words.
+    await wait(LET_GO_MS);
+    await type('\r', 'Building it now.');
+    expect(toolResults(session)).toEqual([
+      [
+        'The user chose these options:',
+        '- Search',
+        '- Export to CSV',
+        'They also answered in their own words: bigger fonts',
+      ].join('\n'),
+    ]);
+    expect(last()).toContain('● Ask Which features? → Search; Export to CSV; bigger fonts');
     app.unmount();
   });
 

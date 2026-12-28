@@ -79,6 +79,15 @@ let quickPressCount = 0;
  */
 export const pressesSoFar = (): number => quickPressCount;
 
+/** The last key heard, and the one heard before it. */
+let heard = { last: '', before: '' };
+
+/**
+ * The key heard before the read that is being handled. A read of several keys ("  \r") is noted by its last one alone,
+ * so nothing else says that the first of them may be the repeats of a key that was down already.
+ */
+export const keyHeardBefore = (): string => heard.before;
+
 /** The key noted in this turn of the event loop. */
 let noted: string | undefined;
 
@@ -89,6 +98,7 @@ function noteKey(name: string, told?: Told): void {
   queueMicrotask(() => {
     noted = undefined;
   });
+  heard = { last: name, before: heard.last };
   if (presses.note(name, clock(), told)) pressCount++;
   if (presses.isPressed) quickPressCount++;
   watchStill();

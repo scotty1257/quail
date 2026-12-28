@@ -1,5 +1,7 @@
 import wrapAnsi from 'wrap-ansi';
+import type { ApprovalAnswer } from '../agent/events';
 import { type Question, SOMETHING_ELSE } from '../interaction/question';
+import { displayText } from '../util/text';
 import { truncateEnd } from './graphemes';
 
 /**
@@ -9,21 +11,80 @@ import { truncateEnd } from './graphemes';
  * anything here.
  */
 
-/** The rows the box lists: the options, then SOMETHING_ELSE, which opens a text box for the user's own answer. */
-export function questionRows(q: Question): string[] {
-  return [...q.options, SOMETHING_ELSE];
+/**
+ * What is ticked in a question that takes several options. One that takes a single option has NO_TICKS throughout, so
+ * whatever is asked about a row takes the ticks as an extra that such a question leaves out.
+ */
+export interface Ticks {
+  /** The ticked rows (0-based), in the order of the list. */
+  rows: readonly number[];
+  /** The user's own words, '' before there are any. They stay when their row is unticked, but only count while it is. */
+  words: string;
 }
 
-/** The line under the rows that names the keys. A question holds at most 6 options, so every row has a digit. */
-export function questionHint(q: Question): string {
-  return `↑↓ or 1–${questionRows(q).length} to pick · enter · esc to skip`;
+export const NO_TICKS: Ticks = { rows: [], words: '' };
+
+/** The row under the options, which SOMETHING_ELSE and then the user's own words stand in (0-based). */
+const ownRow = (q: Question): number => q.options.length;
+
+/** `ticks` with `row` ticked, or unticked if it was. */
+export function toggled(ticks: Ticks, row: number): Ticks {
+  const rows = ticks.rows.includes(row) ? ticks.rows.filter((r) => r !== row) : [...ticks.rows, row];
+  return { ...ticks, rows: rows.sort((a, b) => a - b) };
+}
+
+/** `ticks` with `words` as the user's own, and their row ticked. */
+export function withWords(ticks: Ticks, q: Question, words: string): Ticks {
+  const row = ownRow(q);
+  return { ...(ticks.rows.includes(row) ? ticks : toggled(ticks, row)), words };
+}
+
+/**
+ * The answer that sends `ticks`; undefined while nothing is ticked. Words with no option beside them go as `feedback`,
+ * as they do for a question that takes one option, so each answer has one form.
+ */
+export function ticksAnswer(q: Question, ticks: Ticks): ApprovalAnswer | undefined {
+  const options = ticks.rows.filter((row) => row < ownRow(q)).map((row) => row + 1);
+  const words = ticks.rows.includes(ownRow(q)) ? ticks.words : '';
+  if (options.length) return { picks: { options, ...(words ? { words } : {}) } };
+  return words ? { feedback: words } : undefined;
+}
+
+/** The mark before a row's words. BOX.markColumns is its width. */
+export const tickMark = (ticks: Ticks, row: number): string => (ticks.rows.includes(row) ? '[x] ' : '[ ] ');
+
+/**
+ * The rows the box lists: the options, then SOMETHING_ELSE, which opens a text box for the user's own answer. While
+ * that row is ticked it shows the words typed there, as one line.
+ */
+export function questionRows(q: Question, ticks: Ticks = NO_TICKS): string[] {
+  const words = ticks.rows.includes(ownRow(q)) ? displayText(ticks.words).replace(/\s+/g, ' ').trim() : '';
+  return [...q.options, words || SOMETHING_ELSE];
+}
+
+/**
+ * The line under the rows that names the keys. A question holds at most 6 options, so every row has a digit. Where
+ * several can be ticked, Enter is one of them only once it does something: `canSend`.
+ */
+export function questionHint(q: Question, canSend = false): string {
+  const digits = `1–${questionRows(q).length}`;
+  if (!q.multiple) return `↑↓ or ${digits} to pick · enter · esc to skip`;
+  const send = canSend ? 'enter to send · ' : '';
+  return `↑↓ to move · space or ${digits} to tick · ${send}esc to skip`;
 }
 
 /**
  * What a key does on the list: `move` selects that row (0-based), `pick` answers with that option (1-based, as the
- * answer counts them), `other` opens the text box and `skip` leaves the question unanswered.
+ * answer counts them), `other` opens the text box and `skip` leaves the question unanswered. Where several options can
+ * be ticked, `toggle` ticks or unticks that row (0-based) and `send` answers with what is ticked.
  */
-export type QuestionAction = { move: number } | { pick: number } | { other: true } | { skip: true };
+export type QuestionAction =
+  | { move: number }
+  | { pick: number }
+  | { toggle: number }
+  | { other: true }
+  | { send: true }
+  | { skip: true };
 
 /** The parts of an Ink key the list reads. */
 export interface ListKey {
@@ -33,28 +94,60 @@ export interface ListKey {
   escape?: boolean;
 }
 
-/** Choosing a row: an option answers, the last row opens the text box. */
-function choose(row: number, q: Question): QuestionAction {
-  return row < q.options.length ? { pick: row + 1 } : { other: true };
+/**
+ * Choosing a row: an option answers, or is ticked where several can be. The last row opens the text box; ticked, it is
+ * unticked first, like any other.
+ */
+function choose(row: number, q: Question, ticks: Ticks): QuestionAction {
+  if (row === ownRow(q) && !ticks.rows.includes(row)) return { other: true };
+  return q.multiple ? { toggle: row } : { pick: row + 1 };
 }
 
 /**
  * What a key does on the list; undefined when it does nothing. `sel` is the selected row (0-based). The arrows wrap
- * at both ends, Enter chooses the selected row, a digit chooses the row it numbers, and Esc skips. Whether a key
- * came too soon after the box appeared to count as an answer is the caller's to decide (canAnswerApproval).
+ * at both ends, Enter chooses the selected row, a digit chooses the row it numbers, and Esc skips. Where several
+ * options can be ticked, Space chooses the selected row and Enter sends, once there is something to send. Whether a
+ * key came too soon after the box appeared to count as an answer is the caller's to decide (canAnswerApproval).
  */
-export function questionAction(input: string, key: ListKey, sel: number, q: Question): QuestionAction | undefined {
+export function questionAction(
+  input: string,
+  key: ListKey,
+  sel: number,
+  q: Question,
+  ticks: Ticks = NO_TICKS,
+): QuestionAction | undefined {
   const rows = q.options.length + 1;
   if (key.upArrow) return { move: (sel - 1 + rows) % rows };
   if (key.downArrow) return { move: (sel + 1) % rows };
-  if (key.return) return choose(sel, q);
+  if (key.return && q.multiple) return ticks.rows.length ? { send: true } : undefined;
+  if (key.return || (q.multiple && input === ' ')) return choose(sel, q, ticks);
   if (key.escape) return { skip: true };
-  if (/^[1-9]$/.test(input) && Number(input) <= rows) return choose(Number(input) - 1, q);
+  if (/^[1-9]$/.test(input) && Number(input) <= rows) return choose(Number(input) - 1, q, ticks);
   return undefined;
 }
 
-/** The line over the text box that "Something else" opens. */
-export const TYPE_HINT = 'Type your answer, then press enter (esc to go back)';
+/** A read that holds only keys which act on a list with ticks. */
+const LIST_KEYS = /^[ 1-9\r]+$/;
+
+/**
+ * One read of the terminal as the keys of the list that are in it. Ink hands keys that arrive together on as one piece
+ * of text, so Space and Enter pressed quickly ticked nothing and sent nothing. The same key several times over is one
+ * press: that is how a key held down arrives in a busy moment.
+ *
+ * Text with anything else in it stays in one piece, which does nothing: it was meant for the prompt. A question that
+ * takes one option gets every read as it came: one key answers it, so two together were not meant for it.
+ */
+export function keysInRead<K extends ListKey>(input: string, key: K, q: Question): { input: string; key: K }[] {
+  if (!q.multiple || input.length < 2 || !LIST_KEYS.test(input)) return [{ input, key }];
+  return [...input]
+    .filter((char, k) => char !== input[k - 1])
+    .map((char) => ({ input: char, key: char === '\r' ? { ...key, return: true } : key }));
+}
+
+/** The line over the text box that "Something else" opens: what Enter does there, which is not to send several ticks. */
+export function typeHint(q: Question): string {
+  return `Type your answer, then press enter ${q.multiple ? 'to add it ' : ''}(esc to go back)`;
+}
 
 /** What the box draws around its words, which the fit must leave room for. */
 export const BOX = {
@@ -62,6 +155,8 @@ export const BOX = {
   edgeColumns: 3,
   /** Columns the cursor and the number take before an option: "❯ 1. ". */
   markerColumns: 5,
+  /** Columns the mark after them takes where several options can be ticked: "[x] ". */
+  markColumns: 4,
   /** The blank row above the question and the one under the last line, in a box that has the rows for them. */
   paddingRows: 2,
   /** The text box holding one line: its own padding above and below it. */
@@ -83,6 +178,22 @@ export function wrappedLines(text: string, width: number, max = Number.POSITIVE_
 export function wrappedKeys(keys: string[], width: number): string[] {
   const unbroken = keys.map((k) => k.replaceAll(' ', '\u00a0')).join('\u00a0· ');
   return wrappedLines(unbroken, width).map((line) => line.replaceAll('\u00a0', ' '));
+}
+
+/**
+ * Each row of the list in full, as its lines in a box `width` columns wide. The user's own words take one line however
+ * long they are: they know what they typed, and a page pasted there would leave the options no room.
+ */
+function fullRows(q: Question, width: number, ticks: Ticks): string[][] {
+  const areWords = (row: number) => row === ownRow(q) && ticks.rows.includes(row);
+  return questionRows(q, ticks).map((text, row) =>
+    wrappedLines(text, rowColumns(q, width), areWords(row) ? 1 : undefined),
+  );
+}
+
+/** The columns a row's words have in a box `width` columns wide. */
+function rowColumns(q: Question, width: number): number {
+  return Math.max(1, width - BOX.edgeColumns - BOX.markerColumns - (q.multiple ? BOX.markColumns : 0));
 }
 
 /** The box's words as the screen rows they are drawn on: the question, then each row of the list. */
@@ -109,19 +220,21 @@ export interface QuestionLayout {
  * goes. If the question and the selected row still need more rows than are left they share them, each cut with an
  * ellipsis and neither below one line. Under a text box the keys stay, and the options that are not being answered go.
  * Then the box is as short as it gets: a question with six options needs eight rows.
+ *
+ * The keys always get the rows they take once something is ticked, so that a tick never cuts a row being read.
  */
 export function questionLayout(
   q: Question,
-  o: { sel: number; typing?: boolean; width: number; maxRows: number },
+  o: { sel: number; ticks?: Ticks; typing?: boolean; width: number; maxRows: number },
 ): QuestionLayout {
   const titleWidth = Math.max(1, o.width - BOX.edgeColumns);
-  const rowWidth = Math.max(1, titleWidth - BOX.markerColumns);
-  const texts = questionRows(q);
+  const rowWidth = rowColumns(q, o.width);
+  const texts = questionRows(q, o.ticks);
   const title = wrappedLines(q.text, titleWidth);
-  const rows = texts.map((text) => wrappedLines(text, rowWidth));
+  const rows = fullRows(q, o.width, o.ticks ?? NO_TICKS);
   const footer = o.typing
-    ? wrappedLines(TYPE_HINT, titleWidth).length + BOX.textBoxRows
-    : wrappedLines(questionHint(q), titleWidth).length;
+    ? wrappedLines(typeHint(q), titleWidth).length + BOX.textBoxRows
+    : wrappedLines(questionHint(q, true), titleWidth).length;
   const room = o.maxRows - footer;
   const spare = room - title.length - rows.reduce((n, lines) => n + lines.length, 0);
   const spaced = spare >= BOX.paddingRows;
@@ -146,7 +259,12 @@ export function questionLayout(
 }
 
 /** Whether the row `row` is cut in the list as it is drawn in `fit`, so its number can't answer for it yet. */
-export function isRowCut(q: Question, row: number, fit: QuestionLayout, width: number): boolean {
-  const whole = wrappedLines(questionRows(q)[row], Math.max(1, width - BOX.edgeColumns - BOX.markerColumns));
-  return whole.length > fit.rows[row].length;
+export function isRowCut(
+  q: Question,
+  row: number,
+  fit: QuestionLayout,
+  width: number,
+  ticks: Ticks = NO_TICKS,
+): boolean {
+  return fullRows(q, width, ticks)[row].length > fit.rows[row].length;
 }

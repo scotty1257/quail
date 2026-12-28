@@ -325,6 +325,10 @@ describe('a paste into a box that acts on keys', () => {
     risk: 'safe',
     question: { text: 'Which one?', options: ['One', 'Two'] },
   };
+  const severalOptions: ApprovalRequest = {
+    ...question,
+    question: { text: 'Which ones?', options: ['One', 'Two'], multiple: true },
+  };
   const conflict = {
     title: 'Changed outside quail',
     preview: '-a\n+b',
@@ -341,6 +345,8 @@ describe('a paste into a box that acts on keys', () => {
     'a command to approve': (onAnswer) =>
       createElement(Approval, { req: command, onAnswer, autoAvailable: false, auto: false }),
     'a question': (onAnswer) => createElement(Question, { req: question, onAnswer, width: 80, maxRows: 30 }),
+    'a question that takes several options': (onAnswer) =>
+      createElement(Question, { req: severalOptions, onAnswer, width: 80, maxRows: 30 }),
     'an undo conflict': (onChoose) => createElement(ConflictDialog, { prompt: conflict, onChoose }),
     'trust in a project': (onChoose) =>
       createElement(TrustPicker, { needs: { needs: ['2 hooks'] } as TrustNeeds, onChoose }),
