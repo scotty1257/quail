@@ -10,13 +10,20 @@ import {
   answeredText,
   approvalButtons,
   approvalKey,
+  NOTHING_TICKED,
+  questionBoxes,
   questionButtons,
   questionWaits,
+  type Ticks,
+  ticksAnswer,
   waitingReason,
+  withOption,
 } from '../web/src/approval';
 import { composerHints, composerPlaceholder } from '../web/src/composer';
 import { commandAction, type WindowState, windowView } from '../web/src/desktop';
 import type { StatusLine } from '../web/src/store';
+import { declinedTurns } from '../web/src/turnfoot';
+import { AnsweredCard } from '../web/src/views/AnsweredCard';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
 import { StatusBar } from '../web/src/views/StatusBar';
 import { PHASE_ANNOUNCEMENT } from '../web/src/voice/talk';
@@ -26,7 +33,8 @@ import { CSS, cascaded, compareSpecificity, decls, type PathElement, rulesOf, sp
  * A question from ask_user in the web page and the desktop app: it rides the approval route, so the page draws it
  * where it draws an approval, with one button per option in place of yes and no. What is held here is the spec's
  * anti-goal: nothing meant for an approval (Cmd/Ctrl+Enter, Escape from the window, the app's Allow Once) may answer
- * a question. The card in a running page is in web-question-card.test.ts.
+ * a question. A question that takes several options has a box to tick for each instead. The card in a running page is
+ * in web-question-card.test.ts.
  */
 
 type Approval = Extract<Block, { kind: 'approval' }>;
@@ -50,6 +58,17 @@ const question = (over: Partial<Approval> = {}): Approval => ({
   choices: ['pick', 'feedback', 'no'],
   ...over,
 });
+
+const FEATURES = ['Search', 'Dark mode', 'Export to CSV'];
+
+/** A question that takes several options, with the answers the engine offers for one. */
+const several = (over: Partial<Approval> = {}): Approval =>
+  question({
+    label: 'Which features should the app have?',
+    question: { text: 'Which features should the app have?', options: FEATURES, multiple: true },
+    choices: ['picks', 'feedback', 'no'],
+    ...over,
+  });
 
 const approval = (over: Partial<Approval> = {}): Approval => ({
   id: 't:3',
@@ -106,6 +125,65 @@ describe('questionButtons', () => {
   });
 });
 
+describe('questionBoxes', () => {
+  it('gives a box for each option in the model’s order, Something else and Skip', () => {
+    expect(questionBoxes(several())).toEqual({ options: FEATURES, somethingElse: true, skip: true });
+  });
+
+  it('offers only the answers the frame offers: the engine would refuse any other', () => {
+    expect(questionBoxes(several({ choices: ['feedback', 'no'] }))).toEqual({
+      options: [],
+      somethingElse: true,
+      skip: true,
+    });
+    expect(questionBoxes(several({ choices: ['picks'] }))).toEqual({
+      options: FEATURES,
+      somethingElse: false,
+      skip: false,
+    });
+    // One pick is another answer: it offers no box.
+    expect(questionBoxes(several({ choices: ['pick', 'yes'] }))).toEqual({
+      options: [],
+      somethingElse: false,
+      skip: false,
+    });
+  });
+
+  it('has nothing for a question that takes one option, or for an approval', () => {
+    expect(questionBoxes(question())).toBeUndefined();
+    expect(questionBoxes(approval())).toBeUndefined();
+  });
+});
+
+describe('ticksAnswer', () => {
+  const ticks = (over: Partial<Ticks>): Ticks => ({ ...NOTHING_TICKED, ...over });
+
+  it('sends the ticked options by number, lowest first, whatever order they were ticked in', () => {
+    const ticked = withOption(withOption(NOTHING_TICKED, 3, true), 1, true);
+    expect(ticksAnswer(ticked)).toEqual({ picks: { options: [1, 3] } });
+    expect(ticksAnswer(withOption(ticked, 3, false))).toEqual({ picks: { options: [1] } });
+    // A box told twice that it is ticked still counts once: the engine refuses a repeat.
+    expect(ticksAnswer(withOption(ticked, 1, true))).toEqual({ picks: { options: [1, 3] } });
+  });
+
+  it('sends the owner’s words beside the ticks, trimmed, and leaves blank ones out', () => {
+    const words = ticks({ options: [2], somethingElse: true, words: '  bigger fonts\n' });
+    expect(ticksAnswer(words)).toEqual({ picks: { options: [2], words: 'bigger fonts' } });
+    expect(ticksAnswer({ ...words, words: ' \n ' })).toEqual({ picks: { options: [2] } });
+  });
+
+  it('sends words with no option ticked as the owner’s own answer', () => {
+    expect(ticksAnswer(ticks({ somethingElse: true, words: ' bigger fonts ' }))).toEqual({ feedback: 'bigger fonts' });
+  });
+
+  it('counts the words only while Something else is ticked, and is no answer until there is something to send', () => {
+    expect(ticksAnswer(ticks({ options: [2], words: 'bigger fonts' }))).toEqual({ picks: { options: [2] } });
+    expect(ticksAnswer(ticks({ words: 'bigger fonts' }))).toBeUndefined();
+    expect(ticksAnswer(ticks({ somethingElse: true, words: '  ' }))).toBeUndefined();
+    expect(ticksAnswer(NOTHING_TICKED)).toBeUndefined();
+  });
+});
+
 describe('the window’s keys', () => {
   const key = (k: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) => ({
     key: k,
@@ -119,6 +197,8 @@ describe('the window’s keys', () => {
     expect(approvalKey(key('Enter', { ctrlKey: true }), question())).toBeUndefined();
     expect(approvalKey(key('Escape'), question())).toBeUndefined();
     expect(approvalKey(key('Enter'), question())).toBeUndefined();
+    expect(approvalKey(key('Enter', { metaKey: true }), several())).toBeUndefined();
+    expect(approvalKey(key('Escape'), several())).toBeUndefined();
   });
 
   it('never answer a question whose frame offers yes: a question is told by what it carries, not by its choices', () => {
@@ -161,6 +241,38 @@ describe('an answered question', () => {
     for (const picked of [0, 4, 1.5, undefined]) {
       expect(line({ answer: 'pick', picked })).toEqual([undefined, 'Answered']);
     }
+  });
+
+  const ticked = (over: Partial<Approval>) => {
+    const block = several({ answer: 'picks', ...over });
+    return [answeredMark(block), answeredText(block)];
+  };
+
+  it('names every option that was ticked, in the question’s order', () => {
+    expect(ticked({ picks: [1, 3] })).toEqual(['✓', 'Chose: Search; Export to CSV']);
+    expect(ticked({ picks: [3, 1] })).toEqual(['✓', 'Chose: Search; Export to CSV']);
+    expect(ticked({ picks: [2] })).toEqual(['✓', 'Chose: Dark mode']);
+  });
+
+  it('claims no option for ticks of which any names none', () => {
+    for (const picks of [[], [0], [4], [1, 4], [1, 1], [1.5], undefined]) {
+      expect(ticked({ picks }), String(picks)).toEqual([undefined, 'Answered']);
+    }
+  });
+
+  it('is never read as a refusal: the turn it was asked in keeps its stats', () => {
+    expect(declinedTurns([several({ answer: 'picks', picks: [1, 3] })]).size).toBe(0);
+  });
+
+  it('shows the ticks in the transcript with the owner’s words under them, wherever it was answered', () => {
+    const html = renderToStaticMarkup(
+      createElement(AnsweredCard, { block: several({ answer: 'picks', picks: [1, 3], note: 'bigger fonts' }) }),
+    );
+    expect(html).toContain('<span aria-hidden="true">✓</span>');
+    expect(html).toContain('<span class="answered-answer"> · Chose: Search; Export to CSV</span>');
+    expect(html).toContain('<p class="answered-note">bigger fonts</p>');
+    const alone = createElement(AnsweredCard, { block: several({ answer: 'picks', picks: [2] }) });
+    expect(renderToStaticMarkup(alone)).not.toContain('answered-note');
   });
 
   it('leaves an approval’s answers reading as they did', () => {
@@ -233,6 +345,69 @@ describe('the question card', () => {
     const html = card(approval());
     expect(html).toMatch(/^<section class="approval risk-exec" aria-label="Approve run_command">/);
     expect(html).not.toContain('question-options');
+  });
+});
+
+describe('the card of a question that takes several options', () => {
+  /** Each tick box in `html` as its label and whether it is ticked, in order. */
+  const boxes = (html: string) =>
+    [...html.matchAll(/<input id="([^"]+)"([^>]*type="checkbox"[^>]*)>/g)].map(([, id, attrs]) => {
+      const label = new RegExp(`<label[^>]* for="${id}"[^>]*>(.*?)</label>`).exec(html)?.[1] ?? '';
+      return `${attrs.includes('checked=""') ? '[x]' : '[ ]'} ${label.replace(/<[^>]+>/g, '')}`;
+    });
+
+  it('draws a box for each option and for Something else, none ticked, then Send, off, and Skip', () => {
+    const html = card(several());
+    expect(boxes(html)).toEqual(['[ ] Search', '[ ] Dark mode', '[ ] Export to CSV', '[ ] Something else']);
+    expect(buttons(html)).toEqual(['primary: Send', 'ghost: Skip']);
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>).)*Send/);
+    expect(html).not.toContain('<textarea');
+    expect(html).not.toContain('question-option');
+  });
+
+  it('groups the boxes under the question’s own words, for a screen reader', () => {
+    const html = card(several());
+    const named = /<div role="group" aria-labelledby="([^"]+)"[^>]*>(.*?)<div class="approval-actions">/.exec(html);
+    expect(boxes(named?.[2] ?? '')).toHaveLength(4);
+    expect(html).toContain(`<p id="${named?.[1]}" class="approval-question">Which features should the app have?</p>`);
+  });
+
+  it('draws only what the frame offers', () => {
+    const only = (...choices: string[]) => card(several({ choices }));
+    expect(boxes(only('feedback', 'no'))).toEqual(['[ ] Something else']);
+    expect(boxes(only('picks', 'no'))).toEqual(['[ ] Search', '[ ] Dark mode', '[ ] Export to CSV']);
+    expect(buttons(only('picks', 'feedback'))).toEqual(['primary: Send']);
+    // With nothing to tick there is nothing to send.
+    expect(boxes(only('no'))).toEqual([]);
+    expect(buttons(only('no'))).toEqual(['ghost: Skip']);
+    expect(only('no')).not.toContain('role="group"');
+  });
+
+  it('names no key on any control, on the card that owns the window’s keys too', () => {
+    expect(card(several(), true)).not.toContain('approval-key');
+    expect(card(several(), true)).not.toContain('aria-keyshortcuts');
+  });
+
+  it('holds six long options without cutting one', () => {
+    const long = Array.from({ length: 6 }, (_, i) =>
+      `Option ${i + 1}: ${'a long reason to choose it '.repeat(7)}`.trim(),
+    );
+    const html = card(several({ question: { text: 'Which?', options: long, multiple: true } }));
+    expect(boxes(html)).toEqual([...long, 'Something else'].map((label) => `[ ] ${label}`));
+  });
+
+  it('shows the answer once the engine’s frame brings it, and nothing to press', () => {
+    const html = card(several({ answer: 'picks', picks: [3, 1] }));
+    expect(html).toContain('<span aria-hidden="true">✓ </span>Chose: Search; Export to CSV</p>');
+    expect(boxes(html)).toEqual([]);
+    expect(buttons(html)).toEqual([]);
+  });
+
+  it('leaves the card of a question that takes one option as it was', () => {
+    const html = card(question());
+    expect(boxes(html)).toEqual([]);
+    expect(html).not.toContain('role="group"');
+    expect(html).toContain('<p class="approval-question">Which backend should the app use?</p>');
   });
 });
 

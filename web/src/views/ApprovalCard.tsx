@@ -18,6 +18,7 @@ import { splitArgs } from '../../../src/interaction/approvalargs';
 import type { Block } from '../../../src/interaction/blocks';
 import { unseenNote } from '../../../src/interaction/calllabel';
 import { diffLineKind } from '../../../src/interaction/changepreview';
+import type { Picks } from '../../../src/interaction/question';
 import {
   type ApprovalAction,
   type ApprovalActions,
@@ -38,24 +39,31 @@ import {
   holdAllow,
   isAllowKey,
   keptWith,
+  NOTHING_TICKED,
   onceDrawn,
   pressedInSight,
   type QuestionButton,
+  questionBoxes,
   questionButtons,
   reasonSentence,
+  type Ticks,
   watchDrawn,
 } from '../approval';
 import { type Arrivals, nextArrivals } from '../arrive';
-import { messageBox, useFocusAfter } from '../focus';
+import { messageBox, useCaretAtEnd, useFocusAfter } from '../focus';
 import { NavArrowDown } from '../icons';
 import { InOrder, tooltipInOrder } from '../inorder';
 import { Markdown } from '../markdown';
 import { noteAnswer } from '../questionfocus';
 import { folderName } from './page';
+import { TickActions } from './TickActions';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
-/** An approval answer as decision.answer takes it; `pick` chooses a question's option by its number, 1 first. */
+/**
+ * An approval answer as decision.answer takes it; `pick` chooses a question's option by its number, 1 first, and
+ * `picks` every option ticked on one that takes several.
+ */
 export type Answer =
   | 'yes'
   | 'always'
@@ -63,7 +71,8 @@ export type Answer =
   | 'no'
   | { feedback: string }
   | { edit: Record<string, unknown> }
-  | { pick: number };
+  | { pick: number }
+  | { picks: Picks };
 
 /**
  * Sends an answer to the engine, and says whether it got there: false (or a rejection) when it didn't, and the
@@ -112,7 +121,7 @@ export type KeepCard = (decisionId: string, keep: boolean) => void;
  * A question from ask_user (a block that carries one) is the same card with other answers: the question as its
  * heading, a button for each option, "Something else" for the owner's own words and "Skip". Nothing meant for an
  * approval may answer it, so the window's keys do nothing for it and its buttons name none; it sends, folds and
- * settles exactly as an approval does.
+ * settles exactly as an approval does. One that takes several options has boxes to tick instead (TickActions).
  */
 export function ApprovalCard({
   block,
@@ -137,6 +146,8 @@ export function ApprovalCard({
 }): ReactNode {
   const [open, setOpen] = useState<'edit' | 'feedback'>();
   const [text, setText] = useState('');
+  /** What is ticked, and for which decision: a tick is only a number, another option's in another question. */
+  const [ticked, setTicked] = useState<{ decisionId: string; ticks: Ticks }>();
   const [given, setGiven] = useState<Given>();
   /**
    * The decision this card has sent an answer for. A ref, set before React draws anything, so a second press in the
@@ -146,6 +157,8 @@ export function ApprovalCard({
   const { decisionId, question } = block;
   const waiting = block.answer === undefined;
   const mine = given?.decisionId === decisionId ? given : undefined;
+  const boxes = questionBoxes(block);
+  const ticks = ticked?.decisionId === decisionId ? ticked.ticks : NOTHING_TICKED;
   const card = useRef<HTMLElement>(null);
   // Only for an answer given here: one given on another device must not send what is being typed to the message box.
   useFocusAfter(card, () => (sentFor.current === decisionId ? messageBox() : null), mine !== undefined);
@@ -206,9 +219,9 @@ export function ApprovalCard({
     return () => removeEventListener('keydown', onKey, true);
   }, [autoFocus, waiting, open, block, decisionId, send]);
 
-  // With a form open, Cmd/Ctrl+Enter is taken whether or not this card owns the window's keys, and until the engine
-  // answers: the app's menu would otherwise run the command as asked.
-  const holding = waiting && open !== undefined;
+  // With a form open, or the words of a question's "Something else", Cmd/Ctrl+Enter is taken whether or not this card
+  // owns the window's keys, and until the engine answers: the app's menu would otherwise run the command as asked.
+  const holding = waiting && (open !== undefined || ticks.somethingElse);
   useEffect(() => {
     if (!holding) return;
     const release = holdAllow();
@@ -255,6 +268,11 @@ export function ApprovalCard({
     send(answer);
   }
 
+  /** Changes what is ticked, until it is sent: what comes back after a lost send is what was sent. */
+  function tick(next: Ticks) {
+    if (sentFor.current !== decisionId) setTicked({ decisionId, ticks: next });
+  }
+
   function sendText() {
     if (!text.trim()) return;
     // A command goes as it stands in the box: a space at either end can be part of a file's name.
@@ -270,6 +288,7 @@ export function ApprovalCard({
   const below = useMoreBelow(foldBox, !settled && preview !== undefined && preview.kind !== 'plan');
   const form = formWords(open, question !== undefined);
   const unseenId = useId();
+  const headingId = useId();
   const unseen = open === 'edit' ? unseenNote(text, block.command) : undefined;
 
   // In the dock, a card answered here stays until its answered line is due, then goes to the transcript. Told before
@@ -289,7 +308,8 @@ export function ApprovalCard({
       data-answered={settled ? '' : undefined}
       aria-label={question ? 'Question from Quail' : `Approve ${block.tool}`}
     >
-      <p className="approval-question">
+      {/* It names the group of boxes, so only a card with boxes needs an id on it. */}
+      <p id={boxes && headingId} className="approval-question">
         {question ? question.text : <InOrder text={approvalQuestion(block, folder && folderName(folder))} />}
       </p>
       {block.agent && <p className="approval-agent">{askedBy(block)}</p>}
@@ -314,7 +334,9 @@ export function ApprovalCard({
           }}
         >
           <div className="approval-ask">
-            {open ? (
+            {boxes ? (
+              <TickActions boxes={boxes} ticks={ticks} labelledBy={headingId} onTick={tick} onAnswer={send} />
+            ) : open ? (
               <AnswerForm opener={() => card.current?.querySelector(`[data-opens="${open}"]`)} onSend={sendText}>
                 <TextArea
                   label={form.label}
@@ -442,14 +464,7 @@ function AnswerForm({
   useFocusAfter(form, opener);
   /** Whether a key has been pressed in the form, rather than held since before it opened. */
   const pressed = useRef(false);
-  // The browser opens a box at the start of its text. The owner goes on from the end of the command, as in the
-  // terminal, so a long one is scrolled there.
-  useLayoutEffect(() => {
-    const box = form.current?.querySelector('textarea');
-    if (!box) return;
-    box.setSelectionRange(box.value.length, box.value.length);
-    box.scrollTop = box.scrollHeight;
-  }, []);
+  useCaretAtEnd(form);
   return (
     <form
       ref={form}

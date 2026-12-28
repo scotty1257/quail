@@ -3,7 +3,7 @@ import { APPROVAL_GRACE_MS, approvalChoices } from '../../src/interaction/approv
 import type { Block } from '../../src/interaction/blocks';
 import { DIFF_TOOLS } from '../../src/interaction/changepreview';
 import { KeyPresses, LET_GO_MS } from '../../src/interaction/heldkey';
-import { pickedOption } from '../../src/interaction/question';
+import { type Picks, pickedOption, pickedOptions } from '../../src/interaction/question';
 import { inOneLine } from '../../src/util/text';
 import { toolRowVerb } from './activity';
 
@@ -88,6 +88,58 @@ export function questionButtons(block: Approval): QuestionButton[] {
     ...(offers('feedback') ? [{ label: 'Something else', answer: 'feedback' } as const] : []),
     ...(offers('no') ? [{ label: 'Skip', answer: 'no' } as const] : []),
   ];
+}
+
+/** What the card of a question that takes several options draws beside Send. */
+export interface QuestionBoxes {
+  /** A box to tick for each, in the model's order: its place, 1 first, is the number the engine knows it by. */
+  options: readonly string[];
+  /** Whether "Something else", a box with a text field under it, follows them. */
+  somethingElse: boolean;
+  skip: boolean;
+}
+
+/**
+ * The boxes of a question that takes several options, or undefined for one that takes one (questionButtons) and for
+ * an approval. As there, an answer the frame does not offer is never shown.
+ */
+export function questionBoxes(block: Approval): QuestionBoxes | undefined {
+  if (!block.question?.multiple) return undefined;
+  const offers = (answer: string) => block.choices.includes(answer);
+  return {
+    options: offers('picks') ? block.question.options : [],
+    somethingElse: offers('feedback'),
+    skip: offers('no'),
+  };
+}
+
+/** What the owner has ticked on a question's card, before it is sent. */
+export interface Ticks {
+  /** The numbers of the ticked options, 1 first. */
+  options: readonly number[];
+  somethingElse: boolean;
+  /** The words typed under "Something else". Unticking it keeps them, for when it is ticked again. */
+  words: string;
+}
+
+/** How a card starts: the model's recommendation comes first in the list, and is never ticked for the owner. */
+export const NOTHING_TICKED: Ticks = { options: [], somethingElse: false, words: '' };
+
+/** `ticks` with the option `number` ticked or not. */
+export function withOption(ticks: Ticks, number: number, on: boolean): Ticks {
+  const others = ticks.options.filter((n) => n !== number);
+  return { ...ticks, options: on ? [...others, number].sort((a, b) => a - b) : others };
+}
+
+/**
+ * The answer Send gives: the ticked options with the owner's words beside them, or the words alone as 'feedback', as
+ * "Something else" sends them for any question. Words count only while "Something else" is ticked. Undefined while
+ * there is nothing to send, when Send is off.
+ */
+export function ticksAnswer(ticks: Ticks): { picks: Picks } | { feedback: string } | undefined {
+  const words = ticks.somethingElse ? ticks.words.trim() : '';
+  if (ticks.options.length > 0) return { picks: { options: [...ticks.options], ...(words ? { words } : {}) } };
+  return words ? { feedback: words } : undefined;
 }
 
 /**
@@ -488,9 +540,9 @@ export function answeredAsk(block: Pick<Approval, 'tool' | 'label' | 'question'>
 
 /**
  * What an answered approval's line is read from: how it was answered, for which tool (a plan's answers agree to
- * something else) and, for a question, which option won.
+ * something else) and, for a question, which option won or which were ticked.
  */
-type Answered = Pick<Approval, 'answer' | 'question' | 'picked' | 'tool'>;
+type Answered = Pick<Approval, 'answer' | 'question' | 'picked' | 'picks' | 'tool'>;
 
 /** How each answer to an approval reads. */
 const APPROVAL_TEXT: Record<string, string> = {
@@ -516,9 +568,9 @@ const PLAN_TEXT: Record<string, string> = {
 };
 
 /**
- * How each answer to a question reads, a pick apart (it names its option). The same answer means something else
- * here: 'feedback' is the owner's own answer, whose words the card shows under its line, and 'no' a skip (or Stop while it
- * waited), after which the model chooses for itself.
+ * How each answer to a question reads, a pick and ticks apart (they name their options). The same answer means
+ * something else here: 'feedback' is the owner's own answer, whose words the card shows under its line, and 'no' a
+ * skip (or Stop while it waited), after which the model chooses for itself.
  */
 const QUESTION_TEXT: Record<string, string> = {
   feedback: 'Answered in your own words',
@@ -526,32 +578,38 @@ const QUESTION_TEXT: Record<string, string> = {
   expired: APPROVAL_TEXT.expired,
 };
 
-/** The option a question's pick chose, or undefined for any other answer and for a pick that names no option. */
-function chosenOption(block: Answered): string | undefined {
-  return block.question && block.answer === 'pick' ? pickedOption(block.question, block.picked) : undefined;
+/**
+ * The options an answer to a question chose, in the question's order: the one a pick names, or every one that was
+ * ticked. Undefined for any other answer, and when the numbers name no option.
+ */
+function chosenOptions(block: Answered): string[] | undefined {
+  if (!block.question) return undefined;
+  if (block.answer === 'picks') return pickedOptions(block.question, block.picks);
+  const option = block.answer === 'pick' ? pickedOption(block.question, block.picked) : undefined;
+  return option === undefined ? undefined : [option];
 }
 
 /**
  * How an answered approval or question reads once its buttons are gone. "Answered" for an answer the page does not
- * know, and for a pick that names no option: the line never claims a choice the block does not show.
+ * know, and for a pick or ticks that name no option: the line never claims a choice the block does not show.
  */
 export function answeredText(block: Answered): string {
-  const option = chosenOption(block);
-  if (option !== undefined) return `Chose: ${option}`;
+  const options = chosenOptions(block);
+  if (options) return `Chose: ${options.join('; ')}`;
   const text = block.question ? QUESTION_TEXT : block.tool === 'exit_plan' ? PLAN_TEXT : APPROVAL_TEXT;
   return text[block.answer ?? ''] ?? 'Answered';
 }
 
 /**
  * The mark before an answered approval's outcome: ✓ when the call went ahead (as asked or edited), ✗ when it didn't
- * (declined, with or without a note, or timed out). For a question, ✓ when the owner answered it (an option or their
+ * (declined, with or without a note, or timed out). For a question, ✓ when the owner answered it (options or their
  * own words) and ✗ when it timed out; a skip has none, since nothing was refused. None for an answer the page doesn't
  * know.
  */
 export function answeredMark(block: Answered): '✓' | '✗' | undefined {
   const answer = block.answer ?? '';
   if (block.question) {
-    if (chosenOption(block) !== undefined || answer === 'feedback') return '✓';
+    if (chosenOptions(block) || answer === 'feedback') return '✓';
     return answer === 'expired' ? '✗' : undefined;
   }
   if (['yes', 'always', 'project', 'edit'].includes(answer)) return '✓';
