@@ -2799,9 +2799,9 @@ const TAKES_PROGRAM = new Set(['awk', 'gawk', 'jq', 'sed', 'yq']);
 /** Their options that change nothing about that; `-e` and `-f`, also in `-nep`, give the program another way. */
 const PROGRAM_STILL_FIRST = /^-(?:[nrsEaScCMRjuz]+|F.*|v|-arg(?:json)?)$/;
 
-/** All the ways in which an awk, jq or yq program can read a file it isn't given, run another or read the environment. */
-const AWK_READS = /system|getline|ARG[CV]|ENVIRON|@|(?<!\|)\|(?!\|)|^-[a-zA-Z]*[fiE]|^--/;
-const JQ_READS = /\b(?:import|include|\w*load\w*|env)\b|\$ENV|^-(?:[a-zA-Z]*[fL]|-(?:from|slurpf|rawf))/;
+/** All the ways in which an awk, jq or yq program can use a file it isn't given, run another or read the environment. */
+const AWK_READS = /system|getline|ARG[CV]|ENVIRON|@|(?<!\|)\|(?!\|)|print[^;}\n]*>|^-[a-zA-Z]*[fiE]|^--/;
+const JQ_READS = /\b(?:import|include|\w*load\w*|\w*env\w*)\b|\$ENV|^-(?:[a-zA-Z]*[fL]|-(?:from|slurpf|rawf))/;
 
 /** One sed command that reads and writes no other file, and runs nothing: an address, then `p`, `d`, `s/a/b/g`, …. */
 const SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\\n]|\\.)*/I?)`;
@@ -2916,6 +2916,8 @@ const GIT_STILL_LIMITED = /^(?:-[pwbs]|-U\d+|--(?:patch|unified=\d+|cc|word-diff
 function showsOrdinaryFiles(argv: string[], folder: string, cwd: string): boolean {
   const git = gitSubcommand(argv);
   if (!git || !GIT_LIMITED.has(git.subcommand)) return false;
+  // The value of one of these can have a file's name: `git log -p --grep a.md`.
+  if (!git.args.includes('--') && git.args.some((a) => /^(?:-[SG]|--(?:grep|author|committer))$/.test(a))) return false;
   const isKnown = (a: string) => GIT_STILL_LIMITED.test(a) || GIT_LISTS_NAMES.test(a) || GIT_NAMES_STILL.test(a);
   if (git.args.some((a) => (a.startsWith('-') ? !isKnown(a) || a === '--follow' : /[$`]/.test(a)))) return false;
   const end = git.args.indexOf('--');
@@ -2955,11 +2957,18 @@ const RUNS_ON_FOUND = /^(?:-exec(?:dir)?|-ok(?:dir)?|--exec(?:-batch)?|-[xX])$/;
 /** Words that have a program say what it is and do nothing else. */
 const ASKS_VERSION = /^(?:--version|--help|-[vVh])$/;
 
+/** Whether `--files` is an option to ripgrep here, not another one's value or what it looks for (`-r --files`). */
+function listsFiles(args: string[]): boolean {
+  const at = args.indexOf('--files');
+  const isOption = (a: string) => !a.startsWith('-') || /^(?:-[uU0.]+|--(?:hidden|no-ignore|null))$/.test(a);
+  return at >= 0 && args.slice(0, at).every((a, i) => isOption(a) || (/^-[gtT]$/.test(a) && i < at - 1));
+}
+
 function showsOf([word = '', ...args]: string[]): Shows {
   const program = programName(word);
   const git = gitSubcommand([program, ...args]);
   if (git) return gitShows(git.subcommand, git.args);
-  if (program === 'rg' && args.includes('--files')) return 'names';
+  if (program === 'rg' && listsFiles(args)) return 'names';
   const runs = (program === 'find' || program === 'fd') && args.some((a) => RUNS_ON_FOUND.test(a));
   // What is linked to can be read by the link's name later on.
   if (runs || program === 'ln' || (UNPACKS.has(program) && args.some((a) => /^-[a-zA-Z]*r/.test(a))))
@@ -3030,7 +3039,7 @@ type Handed = 'shown' | 'read' | 'unknown';
 const MAX_FOLLOWED = 300;
 
 /** Text, but for what is in quotes, in which a command's output can get to one that isn't in its own pipe. */
-const PASSES_ON = /[()`]|<<|\{\s|(?:^|[;&|\n!]|\btime)\s*(?:for|while|until|if|case|function|select|coproc|exec)\b/;
+const PASSES_ON = /[()`]|<<|\{\s|(?:^|[;&|\n!]|\btime)[ \t]*(?:for|while|until|if|case|function|select|coproc|exec)\b/;
 const withoutQuoted = (text: string) => text.replace(/\\[()]|'[^']*'|"(?:[^"\\$`]|\\.|\$(?!\())*"/g, "''");
 
 /** xargs' options that hand the names on as they are. */
@@ -3047,10 +3056,20 @@ const KEEPS_LINES: Record<string, RegExp> = {
   tail: /^-(?:n|n?\d+)$/,
   uniq: /^-[ud]$/,
 };
-const keepsLines = ([word = '', ...args]: string[]): boolean => {
-  const kept = KEEPS_LINES[programName(word)];
-  return !!kept && args.every((a) => !a.startsWith('-') || kept.test(a));
-};
+function keepsLines([word = '', ...args]: string[]): boolean {
+  const program = programName(word);
+  const kept = KEEPS_LINES[program];
+  // The text grep looks for is its only word; another would be a file, whose lines come instead.
+  const words = args.filter((a) => !a.startsWith('-') && !/^\d+$/.test(a)).length;
+  const isOnlyInput = words <= (program.endsWith('grep') ? 1 : 0);
+  return !!kept && isOnlyInput && args.every((a) => !a.startsWith('-') || kept.test(a));
+}
+
+/** Programs that can write what they are given to a file, for another command to read: `sort -o list`, `uniq - list`. */
+const writesInput = ([word = '', ...args]: string[]): boolean =>
+  ['tee', 'pbcopy', 'cp'].includes(programName(word)) ||
+  (programName(word) === 'sort' && args.some((a) => /^(?:-[a-zA-Z]*o|--o)/.test(a))) ||
+  (programName(word) === 'uniq' && args.some((a) => !/^-\w/.test(a)));
 
 /** Whether a program is known to show no more than the files it is given by name. */
 const showsNamed = (argv: string[]): boolean => ['names', 'named files'].includes(showsOf(argv));
@@ -3069,7 +3088,7 @@ function passedTo(forms: Command[], line: ShellLine, { handed, isChanged }: Pass
   if (!outer || line.commands.some((c) => c.heldBy === outer.invocation)) return unknown;
   const program = programName(argv[0] ?? '');
   if (!forms.some(takesNames)) {
-    if (program === 'tee' || program === 'pbcopy' || !showsNamed(argv)) return unknown;
+    if (writesInput(argv) || !showsNamed(argv)) return unknown;
     return { handed, isChanged: isChanged || !keepsLines(argv) };
   }
   const options = outer.argv.slice(1, forms.length > 1 ? outer.argv.length - argv.length : undefined);
@@ -3079,25 +3098,45 @@ function passedTo(forms: Command[], line: ShellLine, { handed, isChanged }: Pass
   return isRead ? { handed: 'read', isChanged: true } : unknown;
 }
 
-/** What the line does with the names that a command prints. Only a straight line is followed: pipes, `;` and `&&`. */
-function handsOn(command: Command, line: ShellLine): Handed {
-  const { statements, connectors, commands } = line;
+/** What there is to know of a line before its commands are followed (handsOn). */
+interface Followed {
+  /** Nothing on it reads a file: `for d in a b; do ls ../$d; done`. */
+  isQuiet: boolean;
+  /** Only pipes, `;` and `&&` lead from one command to another. */
+  isStraight: boolean;
+}
+
+function howFollowed(line: ShellLine): Followed {
+  const { statements, commands, redirects, functions, tooDeep, secondReading } = line;
+  const [text] = line.texts;
   const programs = new Map(commands.map((c) => [c.invocation, c]));
-  const isWritten = line.redirects.some((r) => writesTo(r) && r.target !== '/dev/null');
-  if (line.tooDeep || isWritten || statements.length > MAX_FOLLOWED) return 'unknown';
-  // Nothing on it reads a file: `for d in a b; do ls ../$d; done`, whose first command comes as `d in a b`.
+  const isWritten = redirects.some((r) => writesTo(r) && r.target !== '/dev/null');
+  if (tooDeep || isWritten || statements.length > MAX_FOLLOWED) return { isQuiet: false, isStraight: false };
+  // The first command of `for d in a b; do …` comes as `d in a b`.
   const isLoop = ({ argv: [name, word] }: Command) =>
-    word === 'in' && /^\w+$/.test(name) && new RegExp(`\\bfor\\s+${name}\\s+in\\b`).test(line.texts[0]);
-  const isQuiet = [...programs.values()].every((c) => isLoop(c) || showsOf(c.argv) === 'names');
-  if (isQuiet && !commands.some(takesNames)) return 'shown';
-  const isStraight = !PASSES_ON.test(withoutQuoted(line.texts[0])) && !line.functions.length;
+    word === 'in' && /^\w+$/.test(name) && new RegExp(`\\bfor\\s+${name}\\s+in\\b`).test(text);
+  // What `sh -c 'ls ../x'` runs is on the list by itself.
+  const isShell = ({ argv: [name = ''], invocation }: Command) =>
+    /^(?:ba|z)?sh$/.test(programName(name)) && commands.some((c) => c.heldBy === invocation);
+  const isNames = (c: Command) => isLoop(c) || isShell(c) || showsOf(c.argv) === 'names';
+  return {
+    isQuiet: !commands.some(takesNames) && [...programs.values()].every(isNames),
+    // With two readings (an apostrophe in a comment), its statements may not be what runs.
+    isStraight: secondReading === undefined && !functions.length && !PASSES_ON.test(withoutQuoted(text)),
+  };
+}
+
+/** What the line does with the names that a command prints; only a straight line is followed. */
+function handsOn(command: Command, line: ShellLine, { isQuiet, isStraight }: Followed): Handed {
+  const { statements, connectors, commands } = line;
+  if (isQuiet) return 'shown';
   if (!isStraight || command.nested || command.heldBy !== undefined) return 'unknown';
 
   const formsOf = (raw: string) => {
     const outer = commands.find((c) => c.raw === raw && !c.nested && c.heldBy === undefined);
     return outer ? commands.filter((c) => c.invocation === outer.invocation) : [];
   };
-  const starts = statements.flatMap(({ raw }, i) => (raw.includes(command.raw) ? [i] : []));
+  const starts = statements.flatMap(({ raw }, i) => (raw === command.raw ? [i] : []));
   const ends = starts.map((start): Handed => {
     let passed: Passed = { handed: 'shown', isChanged: false };
     for (let i = start; PIPES.has(connectors[i]) && passed.handed !== 'unknown'; i++)
@@ -3298,8 +3337,10 @@ interface Reader {
 /** The script that an interpreter is given: `run.py` in `python3 -u run.py x.txt`, none with `-c` or `-m`. */
 function scriptOf([program = '', ...args]: string[]): string | undefined {
   const runner = CODE_RUNNERS.get(programName(program));
-  if (!runner || args.some((a) => runner.code.test(a))) return;
-  return args.find((a, i) => !a.startsWith('-') && !runner.takesValue?.includes(args[i - 1]));
+  if (!runner) return;
+  const at = args.findIndex((a, i) => !a.startsWith('-') && !runner.takesValue?.includes(args[i - 1]));
+  // What follows the script is the script's own: `python3 run.py -c x`.
+  return args.slice(0, Math.max(at, 0)).some((a) => runner.code.test(a)) ? undefined : args[at];
 }
 
 /** A compose file, whose program reads the `.env` beside it. */
@@ -3431,6 +3472,7 @@ function outsideFolderTaint(line: ShellLine, here: string, cwd: string): string 
     looked: new Map(),
   };
   const handed = new Map<string, Handed>();
+  const followed = howFollowed(line);
   const cantFollow = "ran a command that changes to a folder quail can't follow";
   // The last form of a command is the program that really runs: `cat` in `env -C ../x cat .env`.
   const commands = new Map(line.commands.map((c) => [c.invocation, c]));
@@ -3450,8 +3492,10 @@ function outsideFolderTaint(line: ShellLine, here: string, cwd: string): string 
     const { argv } = command;
     // xargs reads names that quail doesn't see, in the folder it runs in: `echo x | env -C ../y xargs cat`.
     const isGivenNames = line.commands.some((c) => c.invocation === command.invocation && takesNames(c));
-    const names = handed.get(command.raw) ?? handsOn(command, line);
-    handed.set(command.raw, names);
+    // The same text in a nested script is another command.
+    const key = JSON.stringify([command.raw, command.nested, command.heldBy]);
+    const names = handed.get(key) ?? handsOn(command, line, followed);
+    handed.set(key, names);
     const readers: Shows[] = [showsOnLine(command, elsewhere.text, names)];
     if (isGivenNames) readers.push('listed folders');
     // `git rev-list --all | xargs git grep KEY`

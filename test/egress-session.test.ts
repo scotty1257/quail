@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { lookBefore, printedTaint } from '../src/agent/egress';
+import { callReads, lookBefore, printedTaint } from '../src/agent/egress';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { startMcpServersFrom, stopMcp } from '../src/mcp';
@@ -387,6 +387,7 @@ describe('an environment file in a folder outside the project', () => {
     'f=../other/.env; mv "$f" ../other/x; cat ../other/x',
     'sh dump.sh ../other',
     'sh ../other/dump.sh',
+    'sh ../other/dump.sh -c x',
     'cp -R ../other copied; cat copied/*',
     'mkdir -p a b c d e; cat ../a/x ../b/x ../c/x ../d/x ../e/x; grep -rh KEY ../other',
     'grep -rh KEY ../o*',
@@ -438,6 +439,13 @@ describe('an environment file in a folder outside the project', () => {
     'gzip -cr ../other',
     'grep --recurs -h KEY ../other',
     'ls -d ../other > l && tar cf - -T l | strings',
+    "# let's see\nfind ../other -type f | xargs cat",
+    "ls sub # what's here\nls -d ../o*/ | xargs -I{} cat {}/.env",
+    "ls ../other # what's here\nls ../other | xargs -I{} cat ../other/{}",
+    `find ../other -type f | head; bash -c 'find ../other -type f | xargs cat'`,
+    'find ../other -type f | sort -o l; xargs cat < l',
+    'find ../other -name "*.md" | grep -v zzz list | xargs cat',
+    'rg -uu KEY ../other -r --files',
     'ls -A ../other > names; cd ../other && xargs cat < ../names',
   ])('makes later network calls ask: %j', async (command) => {
     writeFileSync(join(project, 'dump.sh'), 'cat "$1"/*/.env*');
@@ -485,6 +493,7 @@ describe('an environment file in a folder outside the project', () => {
     'git grep "/users"',
     'ls ../other; find . -name "*.ts" | xargs cat',
     'ls ../other | xargs ls -l',
+    'sh -c "ls ../other; echo done"',
     'ls ../other | xargs -n1 echo',
     'grep -rln --include="*.md" KEY ../other | xargs grep -n use',
     'find ../other -name "*.md" | sort | head -3 | xargs cat',
@@ -609,6 +618,12 @@ describe('an environment file in a folder outside the project', () => {
     const s = await session();
     const asked = await turn(s, [call('run_command', { command: 'grep -rh KEY ../other/docs' }), send], 'no');
     expect(netAsks(asked)[0].reason).toMatch(/other\/docs/);
+  });
+
+  it('takes no time over a line with thousands of blank lines', () => {
+    const cats = Array.from({ length: 100 }, (_, i) => `cat ${i}.txt`).join('\n');
+    const command = `${cats}${'\n'.repeat(17_000)}ls`;
+    expect(callReads('run_command', { command }, { cwd: project })).toEqual({ outside: undefined });
   });
 
   it('counts when a background command printed it', async () => {
