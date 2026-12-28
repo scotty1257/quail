@@ -358,7 +358,7 @@ export class ToolRunner {
     let editNote = '';
     let askedAbout: AskedAbout | undefined;
     let approvedFiles: readonly string[] | undefined;
-    let shownFiles: ToolContext['shownFiles'];
+    let shownSend: ToolContext['shownSend'];
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -376,7 +376,7 @@ export class ToolRunner {
         yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
-      ({ askedAbout, approvedFiles, shownFiles } = asked);
+      ({ askedAbout, approvedFiles, shownSend } = asked);
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
         // Esc while the hooks judged it.
@@ -450,7 +450,7 @@ export class ToolRunner {
         offline: this.host.policy.offline(egress),
         envAtStart: before?.values[0],
         askedAbout,
-        shownFiles,
+        shownSend,
         approvedFor: need.ask && need.covers !== undefined ? { what: need.covers, once: !!need.once } : undefined,
       };
       // A refused call is never run, not even to be refused again: nobody was asked about it.
@@ -780,7 +780,7 @@ export class ToolRunner {
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownFiles` what their yes is about.
+   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownSend` what their yes is about.
    */
   private async askToRun(
     tool: ToolDef,
@@ -791,7 +791,7 @@ export class ToolRunner {
     opts: CallOptions,
   ): Promise<
     | { declined: ApprovalAnswer }
-    | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownFiles'>)
+    | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownSend'>)
   > {
     const approvedFiles = traitsOf(tool)
       .readsFiles?.(args)
@@ -799,15 +799,15 @@ export class ToolRunner {
     const isDiff = tool.preview && traitsOf(tool).writesPath && typeof args.path === 'string';
     const askedAbout = isDiff ? await fileAskedAbout(this.host.cwd, String(args.path)) : undefined;
     const looking = this.host.ctx(opts.signal);
-    const shownFiles = await tool.filesShown?.(args as never, looking).catch(() => undefined);
-    const ctx = { ...looking, askedAbout, shownFiles };
+    const shownSend = await tool.sendShown?.(args as never, looking).catch(() => undefined);
+    const ctx = { ...looking, askedAbout, shownSend };
     const preview = await tool.preview?.(args as never, ctx).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.
-    const about = { askedAbout, approvedFiles, shownFiles };
+    const about = { askedAbout, approvedFiles, shownSend };
     if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, ...about };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
     return about;

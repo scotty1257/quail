@@ -84,9 +84,9 @@ export interface ToolContext {
    * Put a question and some files' text to the heavy model (ask_expert). The session makes the request and counts what
    * it cost; it throws when the request fails. Unset where there is no session to ask through.
    */
-  askExpert?: (question: string, files: readonly ExpertFile[]) => Promise<ExpertAnswer>;
-  /** What askExpert would send of each of these files with this question, for the owner to be told of it first. */
-  expertSends?: (question: string, files: readonly ExpertFile[]) => SentText[];
+  askExpert?: (model: string, question: string, files: readonly ExpertFile[]) => Promise<ExpertAnswer>;
+  /** What askExpert would send `model` of each of these files with this question, for the owner to be told of it first. */
+  expertSends?: (model: string, question: string, files: readonly ExpertFile[]) => SentText[];
   /** How many more questions this turn may put to it. */
   expertQuestionsLeft?: number;
   /**
@@ -95,8 +95,8 @@ export interface ToolContext {
    * asked.
    */
   approvedFiles?: readonly string[];
-  /** Those files as the question showed them (ToolDef.filesShown), for its preview and for the call once allowed. */
-  shownFiles?: readonly ShownFile[];
+  /** What the question showed of what the call sends (ToolDef.sendShown), for its preview and for the call once allowed. */
+  shownSend?: ShownSend;
   /**
    * What the owner has just said yes to, for a call whose question said what a yes covers (AlwaysAsk.covers). `once`:
    * their yes was to this one call, which the model wrote as text, and covers nothing after it.
@@ -136,7 +136,14 @@ export interface ToolContext {
   mockups?: Mockups;
 }
 
-/** A file of a call as the question to the owner showed it (ToolDef.filesShown). */
+/** What a call would send out, as the question to the owner showed it (ToolDef.sendShown). */
+export interface ShownSend {
+  /** The model it would go to; undefined when there was none. */
+  model?: string;
+  files: readonly ShownFile[];
+}
+
+/** A file of a call as the question to the owner showed it. */
 export interface ShownFile {
   /** The name the call has for it. */
   file: string;
@@ -354,10 +361,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    */
   refusal?: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | undefined>;
   /**
-   * The files a call would send, looked at as the owner is about to be asked. The preview shows them so, and run()
-   * sends none that is no longer the same: a yes covers what they saw, and a file can change while they decide.
+   * What a call would send and to which model, looked at as the owner is about to be asked. The preview shows it so, and
+   * run() sends nothing once any of it differs: a yes covers what they saw, and a file, how much of it fits and the
+   * model can all change while they decide.
    */
-  filesShown?: (args: z.infer<S>, ctx: ToolContext) => Promise<readonly ShownFile[]>;
+  sendShown?: (args: z.infer<S>, ctx: ToolContext) => Promise<ShownSend>;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | AlwaysAsk | undefined;
   /**

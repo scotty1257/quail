@@ -91,7 +91,7 @@ import {
 } from '../settings';
 import { type CompactedCount, type LoadedSession, sessionImages, type Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
-import { EXPERT_QUESTIONS, expertFor } from '../tools/expert';
+import { EXPERT_QUESTIONS } from '../tools/expert';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
 import { namedIn, Openable } from '../tools/openable';
@@ -2094,11 +2094,8 @@ export class Session {
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approvedAs(abs)),
       approvedFiles: files,
-      askExpert: (question, named) => this.askExpert(question, named, signal),
-      expertSends: (question, named) => {
-        const expert = expertFor(this.config, this.model);
-        return 'problem' in expert ? [] : this.requestToExpert(expert.model, question, named).sent;
-      },
+      askExpert: (model, question, named) => this.askExpert(model, question, named, signal),
+      expertSends: (model, question, named) => this.requestToExpert(model, question, named).sent,
       expertQuestionsLeft: Math.max(0, EXPERT_QUESTIONS - this.expertQuestions),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
@@ -2164,12 +2161,15 @@ export class Session {
 
   /**
    * Put the model's own question to the heavy model (ask_expert). A request that stands apart from the conversation, as
-   * a consult is, and counted as one: what it cost goes to the turn as advice, also when it fails or is stopped.
+   * a consult is, and counted as one: what it cost goes to the turn as advice, also when it fails or is stopped. The
+   * tool says which `model`, the one the owner was shown, since [models] heavy may be another by now.
    */
-  private async askExpert(question: string, files: readonly ExpertFile[], signal: AbortSignal): Promise<ExpertAnswer> {
-    const expert = expertFor(this.config, this.model);
-    if ('problem' in expert) throw new Error(expert.problem);
-    const { model } = expert;
+  private async askExpert(
+    model: string,
+    question: string,
+    files: readonly ExpertFile[],
+    signal: AbortSignal,
+  ): Promise<ExpertAnswer> {
     this.expertQuestions++;
     const { messages, leftOut } = this.requestToExpert(model, question, files);
     const level = savedLevel(this.config, model);

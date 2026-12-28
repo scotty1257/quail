@@ -22,6 +22,7 @@ import {
   type ExpertFile,
   type SentText,
   type ShownFile,
+  type ShownSend,
   type ToolContext,
   type ToolResult,
   traitsFor,
@@ -264,23 +265,35 @@ async function readForExpert(file: string, real: string, ctx: ToolContext): Prom
   };
 }
 
-/** The files of a call as they are while the owner is asked: what the question shows, and what their yes is held to. */
-async function filesShown(args: Record<string, unknown>, ctx: ToolContext): Promise<ShownFile[]> {
+/** What a call would send as the owner is asked: what the question shows, and what their yes is held to. */
+async function sendShown(args: Record<string, unknown>, ctx: ToolContext): Promise<ShownSend> {
+  const expert = expertFor(ctx.config, ctx.model ?? '');
+  const model = 'problem' in expert ? undefined : expert.model;
   const looks = await Promise.all(
     filesToSend(args, ctx.cwd).map(async (file) => {
       const real = realTarget(resolvePath(ctx.cwd, file));
       return { file, real, read: real === undefined ? undefined : await readForExpert(file, real, ctx) };
     }),
   );
-  // All together: they share the room there is.
   const going = looks.flatMap(({ read }) => (read && 'mark' in read ? [read] : []));
-  const files = going.map(({ file }) => file);
-  const sent = ctx.expertSends?.(String(args.question ?? '').trim(), files) ?? [];
-  return looks.map(({ file, real, read }) => {
+  const says = sayAll(going, { model, question: String(args.question ?? '').trim() }, ctx);
+  const files = looks.map(({ file, real, read }) => {
     if (!read) return { file, says: "can't be read" };
     if ('told' in read) return { file, real, says: read.shown };
-    return { file, real, says: saysOf(read, sent[going.indexOf(read)]), mark: read.mark };
+    return { file, real, says: says[going.indexOf(read)], mark: read.mark };
   });
+  return { model, files };
+}
+
+/** What the question says of each file that goes (saysOf). All together: they share the room `model` has for them. */
+function sayAll(
+  going: readonly FileRead[],
+  { model, question }: { model?: string; question: string },
+  ctx: ToolContext,
+): string[] {
+  const files = going.map(({ file }) => file);
+  const sent = model === undefined ? undefined : ctx.expertSends?.(model, question, files);
+  return going.map((read, i) => saysOf(read, sent?.[i]));
 }
 
 /**
@@ -395,13 +408,11 @@ export const askExpertTool = defineTool({
     return plain.length ? { ...rest, files: plain } : rest;
   },
   label: (a) => questionText(a.question),
-  filesShown,
+  sendShown,
   async preview(args, ctx) {
-    const expert = expertFor(ctx.config, ctx.model ?? '');
-    if ('problem' in expert) return undefined;
-    const shown = ctx.shownFiles ?? (await filesShown(args, ctx));
-    const files = shown.map((file) => fileLine(file, ctx.cwd));
-    return expertAsk({ model: expert.model, files, question: args.question });
+    const { model, files } = ctx.shownSend ?? (await sendShown(args, ctx));
+    if (model === undefined) return undefined;
+    return expertAsk({ model, files: files.map((file) => fileLine(file, ctx.cwd)), question: args.question });
   },
   alwaysAsk: (args, ctx) => {
     const files = filesToSend(args, ctx.cwd).flatMap((file) => guarded(file, ctx.cwd) ?? []);
@@ -422,7 +433,19 @@ export const askExpertTool = defineTool({
   async run(args, ctx) {
     const problem = unaskable(args, ctx);
     if (problem) return problem;
-    const files: ExpertFile[] = [];
+    // Settled here for the whole call: the owner can change the heavy model while the files are read.
+    const expert = expertFor(ctx.config, ctx.model ?? '');
+    if ('problem' in expert || !ctx.askExpert) return fail('Nothing was sent: there is no expert here.', 'no expert');
+    const { model } = expert;
+    const question = args.question.trim();
+    // The owner said yes to what they were shown. Without a look to compare with, nothing is sent.
+    const wasAsked = ctx.approvedFiles !== undefined;
+    if (wasAsked && ctx.shownSend?.model !== model)
+      return fail(
+        `Nothing was sent: the heavy model is ${model} now, which is not the one the user was asked about. Ask again, so they can see where the question goes.`,
+        'model changed',
+      );
+    const reads: { name: string; read: FileRead; shown?: ShownFile }[] = [];
     for (const file of filesToSend(args, ctx.cwd)) {
       const real = sendable(file, ctx);
       if (real === undefined)
@@ -432,22 +455,29 @@ export const askExpertTool = defineTool({
         );
       const read = await readForExpert(file, real, ctx);
       if ('told' in read) return read.told;
-      // The owner said yes to the file as they were shown it. Without a look to compare it with, it isn't sent.
-      if (ctx.approvedFiles && ctx.shownFiles?.find((shown) => shown.real === real)?.mark !== read.mark)
+      const shown = ctx.shownSend?.files.find((one) => one.real === real);
+      if (wasAsked && shown?.mark !== read.mark)
         return fail(
           `Nothing was sent: ${file} changed while the user was being asked. Ask again, so they can see it as it is now.`,
           'file changed',
         );
-      files.push(read.file);
+      reads.push({ name: file, read, shown });
     }
-    const expert = expertFor(ctx.config, ctx.model ?? '');
-    if ('problem' in expert || !ctx.askExpert) return fail('Nothing was sent: there is no expert here.', 'no expert');
+    const going = reads.map(({ read }) => read);
+    const says = sayAll(going, { model, question }, ctx);
+    const differs = wasAsked ? reads.find(({ shown }, i) => shown?.says !== says[i]) : undefined;
+    if (differs)
+      return fail(
+        `Nothing was sent: how much of ${differs.name} goes changed while the user was being asked. Ask again, so they can see how much it is now.`,
+        'amount changed',
+      );
     try {
-      return asAdvice(expert.model, await ctx.askExpert(args.question.trim(), files));
+      const files = going.map(({ file }) => file);
+      return asAdvice(model, await ctx.askExpert(model, question, files));
     } catch (e) {
       if (ctx.signal.aborted) throw e;
       const why = (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
-      return fail(`${expert.model} couldn't answer: ${why}. Go on without it.`, 'no answer');
+      return fail(`${model} couldn't answer: ${why}. Go on without it.`, 'no answer');
     }
   },
 });

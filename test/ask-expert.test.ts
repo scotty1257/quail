@@ -11,6 +11,7 @@ import { forkSession } from '../src/interaction/lifecycle';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, formatRequestRows } from '../src/interaction/turnstats';
 import { resetCalibrationCache } from '../src/llm/calibration';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { calibrateTokens } from '../src/llm/tokens';
 import { ASK_EXPERT_GUIDE, createSession, toolsFor } from '../src/modes';
 import { agentsDir } from '../src/paths';
 import type { Rules } from '../src/settings';
@@ -959,6 +960,88 @@ describe('a file that is not what the owner was shown', () => {
   });
 });
 
+describe('a question that would go another way than the owner was shown', () => {
+  const OTHER = 'openrouter/acme/other';
+  /** The same question twice, with `change` before the owner's yes to the first. */
+  async function changedMeanwhile(files: string[], change: (s: Session) => void) {
+    const s = newSession();
+    hosted.script = [{ content: 'ok' }, { content: 'ok' }];
+    const call = ask({ question: QUESTION, files });
+    let isFirst = true;
+    const done = await turn(s, [call, call], () => {
+      if (isFirst) change(s);
+      isFirst = false;
+      return 'yes';
+    });
+    s.close();
+    return { ...done, sentTo: hosted.requests.map((r) => r.model) };
+  }
+
+  it.each([[[]], [['a.ts']]])(
+    'is not sent when the heavy model was changed meanwhile, with the files %j',
+    async (files) => {
+      const { results, asked, sentTo } = await changedMeanwhile(files, (s) => {
+        s.config.models.heavy = OTHER;
+      });
+      expect(results[0]).toMatchObject({ isError: true, summary: 'model changed' });
+      expect(results[0].output).toBe(
+        `Nothing was sent: the heavy model is ${OTHER} now, which is not the one the user was asked about. Ask again, so they can see where the question goes.`,
+      );
+      // The next question names the new one, and goes to it.
+      expect(asked.map((r) => r.preview?.split('\n')[0])).toEqual([
+        `To ${HEAVY}, a hosted model`,
+        `To ${OTHER}, a hosted model`,
+      ]);
+      expect(results[1].isError).toBeFalsy();
+      expect(sentTo).toEqual(['acme/other']);
+    },
+  );
+
+  it('is not sent when more or less of a file would go, though the file is the same', async () => {
+    writeFileSync(join(cwd, 'huge.txt'), 'some words on a line\n'.repeat(20_000));
+    // Another conversation's reply teaches quail that this model counts more tokens for the same text.
+    const { results, asked, sentTo } = await changedMeanwhile(['a.ts', 'huge.txt'], () =>
+      calibrateTokens(HEAVY, 200_000, 100_000),
+    );
+    expect(results[0]).toMatchObject({ isError: true, summary: 'amount changed' });
+    expect(results[0].output).toBe(
+      'Nothing was sent: how much of huge.txt goes changed while the user was being asked. Ask again, so they can see how much it is now.',
+    );
+    const [before, now] = asked.map((r) => Number(r.preview?.match(/lines 1 to ([\d,]+)/)?.[1].replace(',', '')));
+    expect(now).toBeLessThan(before);
+    expect(results[1].isError).toBeFalsy();
+    expect(sentTo).toEqual(['acme/big']);
+    expect(sentToExpert()[1].content).toContain(`lines="1-${now} of 20000, the rest was left out"`);
+  });
+
+  it('goes to the model that was compared, also when the owner changes it while the files are read', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }];
+    s.tools = s.tools.map((t) =>
+      t.name === ASK_EXPERT
+        ? {
+            ...t,
+            run: (args, ctx) => {
+              const blocked = ctx.readBlocked;
+              return t.run(args, {
+                ...ctx,
+                readBlocked: (tool, abs) => {
+                  s.config.models.heavy = OTHER;
+                  return blocked?.(tool, abs) ?? false;
+                },
+              });
+            },
+          }
+        : t,
+    );
+    const { results } = await turn(s, [ask({ question: QUESTION, files: ['a.ts'] })]);
+    expect(results[0].output).toContain(`[Advice from ${HEAVY}.`);
+    expect(hosted.requests.map((r) => r.model)).toEqual(['acme/big']);
+    s.close();
+  });
+});
+
 // The superuser reads any file.
 describe.skipIf(process.getuid?.() === 0)('a file that cannot be read', () => {
   it('is said to be one before the owner is asked', async () => {
@@ -1129,7 +1212,7 @@ describe('a document among the files of a question', () => {
     const stopped = new AbortController();
     stopped.abort();
     const ctx = { ...toolCtx(cwd, testConfig()), signal: stopped.signal };
-    await expect(askExpertTool.filesShown?.({ question: QUESTION, files: ['spec.docx'] }, ctx)).rejects.toThrow(
+    await expect(askExpertTool.sendShown?.({ question: QUESTION, files: ['spec.docx'] }, ctx)).rejects.toThrow(
       /abort/i,
     );
   });
