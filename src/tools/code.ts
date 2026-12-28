@@ -420,7 +420,7 @@ const codeNav = defineTool({
       if (!a.path) return { output: 'diagnostics needs a path.', isError: true };
       const abs = resolvePath(ctx.cwd, a.path);
       try {
-        const client = await lspFor(ctx.cwd, abs, overrides);
+        const client = await lspFor(ctx.cwd, abs, overrides, { isOffline: !!ctx.offline });
         const d = await client.diagnostics(abs, 15000);
         if (!d) {
           return {
@@ -477,7 +477,7 @@ const codeNav = defineTool({
 
     let client: LspClient;
     try {
-      client = await lspFor(ctx.cwd, abs, overrides);
+      client = await lspFor(ctx.cwd, abs, overrides, { isOffline: !!ctx.offline });
     } catch (e) {
       // No language server: answer from the repo map / text search, and say so.
       const approximate = `[no language server: ${(e as Error).message}; showing approximate results]`;

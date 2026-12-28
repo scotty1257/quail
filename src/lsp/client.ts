@@ -1,6 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { realRoot } from '../pathutil';
+import { type Confinement, canSandbox, confinement, tooBroadFolder } from '../sandbox';
 import { languageServerEnv } from '../util/childenv';
 import { readPlainFileSync } from '../util/plainfile';
 import { type Diagnostic, frame, type IncomingMessage, normUri, takeFrames } from './protocol';
@@ -19,6 +21,25 @@ type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; time
 export const QUIET_MS = 1500;
 
 /**
+ * What puts a language server in the sandbox of a command of the project at `root`. A server does what files say that
+ * such a command can write: rust-analyzer builds the project (build.rs, macros, .cargo/config.toml) and is started by
+ * rustup, which takes a toolchain from the project; TypeScript's has npm install types in ~/Library/Caches, by the
+ * .npmrc there; others load the project's own compiler. It starts by itself at the first edit, so without this a
+ * program that a command planted would run with all that the owner may do.
+ *
+ * Throws where the sandbox would close nothing off, as in the home folder: there no server runs.
+ */
+function serverSandbox(root: string, isOffline: boolean): Confinement {
+  const folder = canSandbox ? tooBroadFolder(root) : undefined;
+  if (folder)
+    throw new Error(
+      `quail runs it in the sandbox, where it can write anywhere in the project folder, and that is ${folder}`,
+    );
+  // By the real path, as for a command of the project: the owner may have opened it through a link.
+  return confinement(realRoot(root), [], { isOffline, keepsProject: true });
+}
+
+/**
  * One running language server and the JSON-RPC session with it: requests with timeouts, the documents it has open,
  * and the diagnostics it has published. A dead server (crashed, exited) fails every pending and later request.
  */
@@ -35,16 +56,20 @@ export class LspClient {
   dead: string | undefined;
   stderr = '';
 
+  /** Starts it, `isOffline` without the network. Throws when it can't have a sandbox (serverSandbox). */
   constructor(
     readonly server: ResolvedServer,
     readonly root: string,
+    { isOffline = false } = {},
   ) {
-    this.proc = spawn(server.command[0], server.command.slice(1), {
+    const sandbox = serverSandbox(root, isOffline);
+    const [program = '', ...args] = [...sandbox.words, ...server.command];
+    this.proc = spawn(program, args, {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
       // A language server runs project code paths but needs no keys: the minimal environment plus where the
       // toolchains are (see languageServerEnv), and what its own command needs (ELECTRON_RUN_AS_NODE in the app).
-      env: { ...languageServerEnv(), ...server.env },
+      env: { ...languageServerEnv(), ...server.env, ...sandbox.env },
     });
     this.proc.stdout.on('data', (d: Buffer) => this.onData(d));
     this.proc.stderr.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));

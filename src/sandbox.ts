@@ -419,18 +419,24 @@ function writingProfile(
 }
 
 /**
- * Why a folder can't be the project for sandboxed auto mode: the sandbox lets commands write anywhere in the project,
- * so with home (or a folder holding it, `/`, or a top-level folder such as /Users) that is nearly everything. It
- * refuses the folders checkpoints refuse to snapshot, compared by real path too. Undefined for a project folder.
+ * What the folder at `cwd` is when it can't be the project of a sandbox: a sandbox opens all of the project, so with home
+ * (or a folder holding it, `/`, or a top-level folder such as /Users) it opens nearly everything. These are the folders
+ * that checkpoints refuse to snapshot, compared by real path too. Undefined for a project folder.
  */
-export function sandboxRootProblem(cwd: string): string | undefined {
+export function tooBroadFolder(cwd: string): string | undefined {
   const home = realish(homedir());
   const forms = [resolve(cwd), realish(cwd)];
   const tooBroad = (p: string) => p === '/' || p.split('/').length <= 2 || inside(p, home);
   if (!forms.some(tooBroad)) return;
-  const where = forms.some((p) => p.toLowerCase() === home.toLowerCase())
+  return forms.some((p) => p.toLowerCase() === home.toLowerCase())
     ? 'your home folder'
     : `${resolve(cwd)}, a folder above your projects`;
+}
+
+/** Why a folder can't be the project for sandboxed auto mode (tooBroadFolder), or undefined when it can. */
+export function sandboxRootProblem(cwd: string): string | undefined {
+  const where = tooBroadFolder(cwd);
+  if (!where) return;
   return `Auto mode won't run commands unasked in ${where}: the sandbox lets commands write anywhere in the project folder, so here they could change almost anything. Run quail in a project folder (cd into it first), or approve each command yourself.`;
 }
 

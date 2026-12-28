@@ -1,5 +1,5 @@
 import { LspClient } from './client';
-import { installHint, serverFor } from './servers';
+import { installHint, type ResolvedServer, serverFor } from './servers';
 
 /**
  * A small Language Server Protocol client. One server per language per project, started on first
@@ -50,31 +50,56 @@ export function stopLspIn(cwd: string) {
 }
 
 /**
- * A language server that was found but failed to start (or failed recently and is not retried yet). Kept apart from
- * "no server for this file" so code mode can tell the user its checks are off instead of failing silently.
+ * A language server that was found but failed to start (or failed recently and is not retried yet), or that quail does
+ * not start in this folder. Kept apart from "no server for this file" so code mode can tell the user its checks are off
+ * instead of failing silently.
  */
 export class LspStartError extends Error {
   constructor(
     /** The server's registry id (`typescript`), or the extension for an [lsp] override of an unknown language. */
     readonly server: string,
     reason: string,
+    /** What the owner can do about it. */
+    readonly fix = `Install or fix that server, or set [lsp] ${server} = "<command>" (or "off" to stop this notice).`,
   ) {
     super(reason);
   }
 }
 
-/** The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable. */
-export function lspFor(cwd: string, file: string, overrides: Record<string, string> = {}): Promise<LspClient> {
+/** A client for `server` in `cwd`, or the reason why quail starts none there: see serverSandbox in client.ts. */
+function newClient(server: ResolvedServer, cwd: string, isOffline: boolean): LspClient {
+  try {
+    return new LspClient(server, cwd, { isOffline });
+  } catch (e) {
+    throw new LspStartError(
+      server.id,
+      `${server.id} language server was not started: ${(e as Error).message}`,
+      `Run quail in a project folder, or set [lsp] ${server.id} = "off" to stop this notice.`,
+    );
+  }
+}
+
+/**
+ * The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable.
+ *
+ * `isOffline` starts it without the network, for a conversation that has read a secret. One that runs already keeps what
+ * it started with, as a background job does (src/agent/egress.ts).
+ */
+export async function lspFor(
+  cwd: string,
+  file: string,
+  overrides: Record<string, string> = {},
+  { isOffline = false } = {},
+): Promise<LspClient> {
   const server = serverFor(file, cwd, overrides);
-  if (!server) return Promise.reject(new Error(installHint(file, cwd)));
+  if (!server) throw new Error(installHint(file, cwd));
   const key = `${cwd}\0${server.id}`;
   const failed = failures.get(key);
-  if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS)
-    return Promise.reject(new LspStartError(server.id, failed.reason));
+  if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS) throw new LspStartError(server.id, failed.reason);
   failures.delete(key);
   let p = clients.get(key);
   if (!p) {
-    const client = new LspClient(server, cwd);
+    const client = newClient(server, cwd, isOffline);
     spawned.add(client);
     p = client.initialize().then(
       () => client,
@@ -88,11 +113,10 @@ export function lspFor(cwd: string, file: string, overrides: Record<string, stri
     );
     clients.set(key, p);
   }
-  return p.then((c) => {
-    if (c.dead) {
-      clients.delete(key);
-      throw new Error(`${server.id} language server ${c.dead}`);
-    }
-    return c;
-  });
+  const client = await p;
+  if (client.dead) {
+    clients.delete(key);
+    throw new Error(`${server.id} language server ${client.dead}`);
+  }
+  return client;
 }

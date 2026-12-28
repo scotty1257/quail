@@ -47,10 +47,7 @@ function startFailureNotice(cwd: string, e: LspStartError): string {
   const key = `${cwd}\0${e.server}`;
   if (reportedStartFailures.has(key)) return '';
   reportedStartFailures.add(key);
-  return [
-    `Checks after edits are off in this folder: the ${e.message}`,
-    `Install or fix that server, or set [lsp] ${e.server} = "<command>" (or "off" to stop this notice).`,
-  ].join('\n');
+  return [`Checks after edits are off in this folder: the ${e.message}`, e.fix].join('\n');
 }
 
 /**
@@ -61,11 +58,12 @@ async function editDiagnostics(
   config: Config,
   cwd: string,
   path: string,
+  isOffline: boolean,
 ): Promise<{ text: string; errors: number } | { failed: LspStartError } | undefined> {
   const abs = resolvePath(cwd, path);
   try {
     // A cold server (first edit) gets a few seconds to start; it keeps starting in the background either way.
-    const client = await within(8000, lspFor(cwd, abs, config.lsp));
+    const client = await within(8000, lspFor(cwd, abs, config.lsp, { isOffline }));
     if (!client) return;
     const diags = await client.diagnostics(abs, 6000, QUIET_MS);
     // Not checked: the server hadn't reported on this text in time. Say nothing rather than guess.
@@ -119,7 +117,9 @@ export async function editFeedback(
   }
   if (o.mode !== 'code' || o.checks.lspDiagnostics === false || typeof o.path !== 'string' || o.signal.aborted)
     return { result };
-  const diag = await untilStopped(o.signal, editDiagnostics(o.config, o.cwd, o.path));
+  // `skip` says too that the conversation has read a secret.
+  const isOffline = !!(o.offline || o.skip);
+  const diag = await untilStopped(o.signal, editDiagnostics(o.config, o.cwd, o.path, isOffline));
   if (!diag) return { result };
   if ('failed' in diag) {
     const notice = startFailureNotice(o.cwd, diag.failed);

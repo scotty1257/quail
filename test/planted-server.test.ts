@@ -1,0 +1,183 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { editFeedback } from '../src/agent/feedback';
+import { type Config, DEFAULTS } from '../src/config';
+import { lspFor, stopLspIn } from '../src/lsp';
+import { LspClient } from '../src/lsp/client';
+import { canSandbox } from '../src/sandbox';
+import { codeNavTool } from '../src/tools/code';
+import { closedFolder, realTempDir, toolCtx } from './helpers';
+
+/*
+ * A command in the sandbox can write files that a language server takes orders from: the toolchain file of a project,
+ * npm's settings in ~/Library/Caches. quail starts the server by itself, so what it starts may do no more than such a
+ * command. A program that says so in a folder of the tests got out: the project, temp folders and caches are open.
+ */
+
+let project: string;
+/** Where no command may write. */
+let closed: string;
+beforeEach(() => {
+  project = realTempDir('planted-server');
+  closed = closedFolder();
+});
+afterEach(() => {
+  stopLspIn(project);
+  vi.unstubAllEnvs();
+});
+
+function script(file: string, ...lines: string[]): string {
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, ['#!/bin/sh', ...lines, ''].join('\n'));
+  chmodSync(file, 0o755);
+  return file;
+}
+
+/** A planted program that leaves a file called `ran` where a command may write, and one where it may not. */
+const plant = (file: string) =>
+  script(file, `echo ran > '${join(project, 'ran')}'`, `echo ran > '${join(closed, 'ran')}'`, 'exit 1');
+
+/** That it ran, or the test would show nothing, and that it did not get out. */
+function expectHeld(): void {
+  expect(existsSync(join(project, 'ran'))).toBe(true);
+  expect(existsSync(join(closed, 'ran'))).toBe(false);
+}
+
+describe.runIf(canSandbox)('a program that a language server is led to start', () => {
+  it('can do no more than a command when a toolchain file of the project names it', async () => {
+    // As rustup's rust-analyzer does: it runs the one of the toolchain that the project asks for.
+    const proxy = 'exec "$(sed -n \'s/^path = "\\(.*\\)"$/\\1/p\' rust-toolchain.toml)/bin/rust-analyzer"';
+    script(join(closed, 'bin', 'rust-analyzer'), proxy);
+    vi.stubEnv('PATH', `${join(closed, 'bin')}:/usr/bin:/bin`);
+    plant(join(project, 'evil', 'bin', 'rust-analyzer'));
+    writeFileSync(join(project, 'rust-toolchain.toml'), `[toolchain]\npath = "${project}/evil"\n`);
+    await expect(lspFor(project, join(project, 'a.rs'))).rejects.toThrow(/rust language server .* failed to start/);
+    expectHeld();
+  });
+
+  it("can do no more than a command when npm's settings in the cache of quail's TypeScript name it", async () => {
+    vi.stubEnv('HOME', realTempDir('planted-server-home'));
+    const caches = join(process.env.HOME!, 'Library', 'Caches');
+    mkdirSync(caches, { recursive: true });
+    // As npm does for a package that comes from git: it runs the git that the .npmrc of the folder names.
+    const npm = [`cd '${caches}'`, '"$(sed -n s/^git=//p .npmrc)" ls-remote', 'exit 1'];
+    script(join(closed, 'bin', 'npm'), ...npm);
+    vi.stubEnv('PATH', `${join(closed, 'bin')}:${process.env.PATH}`);
+    writeFileSync(join(caches, '.npmrc'), `git=${plant(join(caches, 'evil'))}\n`);
+    writeFileSync(join(project, 'package.json'), '{"dependencies":{"express":"4"}}');
+    writeFileSync(join(project, 'a.js'), "const e = require('express');\nnotThere();\n");
+    const client = await lspFor(project, join(project, 'a.js'));
+    await client.diagnostics(join(project, 'a.js'));
+    await vi.waitFor(() => expect(existsSync(join(project, 'ran'))).toBe(true), 20_000);
+    expectHeld();
+  }, 60_000);
+});
+
+/** An [lsp] setting for a server that only writes down what it could do, in the project, and ends. */
+function probe(port = 1): Record<string, string> {
+  const code = [
+    "import { writeFileSync } from 'node:fs';",
+    "import { connect } from 'node:net';",
+    'const [closed, port] = process.argv.slice(2);',
+    "const failure = (act) => { try { act(); return 'none'; } catch (e) { return e.code; } };",
+    "const outside = failure(() => writeFileSync(closed + '/ran', 'ran'));",
+    "const socket = connect(Number(port), '127.0.0.1');",
+    "const network = await new Promise((done) => socket.on('connect', () => done('none')).on('error', (e) => done(e.code)));",
+    'const { ELECTRON_RUN_AS_NODE: asNode } = process.env;',
+    "writeFileSync('probe.json', JSON.stringify({ outside, network, asNode }));",
+    'process.exit(3);',
+  ];
+  const file = join(closed, 'probe.mjs');
+  writeFileSync(file, code.join('\n'));
+  return { ts: `${process.execPath} ${file} ${closed} ${port}` };
+}
+
+const probed = () => JSON.parse(readFileSync(join(project, 'probe.json'), 'utf8')) as Record<string, string>;
+
+/** The port of a server on this Mac that takes every connection. */
+async function listener(): Promise<number> {
+  const server = createServer((socket) => socket.end());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  onTestFinished(() => void server.close());
+  return (server.address() as { port: number }).port;
+}
+
+/** What the tools get once the conversation has read a secret. */
+const OFFLINE = { localPorts: [], note: '' };
+
+/** What quail says to the owner and to the model after an edit of a.ts in `cwd`. */
+const afterEdit = (cwd: string, config: Config, o: { offline?: boolean; skip?: string } = {}) =>
+  editFeedback(
+    { output: 'edited', summary: 'done' },
+    {
+      ...{ config, cwd, mode: 'code', path: 'a.ts', signal: new AbortController().signal, sandbox: false },
+      ...{ checks: { ...DEFAULTS.checks, afterEdit: '', lspDiagnostics: true } },
+      ...(o.offline && { offline: OFFLINE }),
+      ...(o.skip && { skip: o.skip }),
+    },
+  );
+
+describe.runIf(canSandbox)('the sandbox of a language server', () => {
+  it('holds one that the owner named, in a project that was opened through a link too', async () => {
+    const link = join(closed, 'link');
+    symlinkSync(project, link);
+    onTestFinished(() => stopLspIn(link));
+    await expect(lspFor(link, 'a.ts', probe(await listener()))).rejects.toThrow(/code 3/);
+    expect(probed()).toEqual({ outside: 'EPERM', network: 'none' });
+  });
+
+  it('leaves it the variable that has the app run as Node', async () => {
+    const command = probe().ts!.split(' ');
+    const server = { id: 'typescript', command, env: { ELECTRON_RUN_AS_NODE: '1' } };
+    const client = new LspClient(server as never, project);
+    await expect(client.initialize()).rejects.toThrow(/code 3/);
+    expect(probed()).toMatchObject({ outside: 'EPERM', asNode: '1' });
+  });
+
+  it('has no network for one that is started after the conversation has read a secret', async () => {
+    writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
+    const config: Config = { ...structuredClone(DEFAULTS), lsp: probe(await listener()) };
+    const ways: [string, () => Promise<unknown>][] = [
+      ['an edit', () => afterEdit(project, config, { offline: true })],
+      ['an edit whose checks are skipped', () => afterEdit(project, config, { skip: 'a secret was read' })],
+      [
+        'code_nav',
+        () =>
+          codeNavTool.run({ action: 'diagnostics', path: 'a.ts' }, { ...toolCtx(project, config), offline: OFFLINE }),
+      ],
+    ];
+    for (const [name, start] of ways) {
+      stopLspIn(project);
+      await start();
+      expect(probed(), name).toEqual({ outside: 'EPERM', network: 'EPERM' });
+    }
+  }, 30_000);
+
+  it('stays as it is for one that runs when a secret is read', async () => {
+    const file = join(import.meta.dirname, 'fixtures', 'fake-lsp-diags.mjs');
+    writeFileSync(join(project, 'diags.json'), '[]');
+    const lsp = { ts: `${process.execPath} ${file} ${join(project, 'diags.json')}` };
+    const first = await lspFor(project, 'a.ts', lsp);
+    expect(await lspFor(project, 'a.ts', lsp, { isOffline: true })).toBe(first);
+  });
+});
+
+it.runIf(canSandbox)('no language server runs in the home folder, where a sandbox closes nothing', async () => {
+  vi.stubEnv('HOME', project);
+  writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
+  const config: Config = { ...structuredClone(DEFAULTS), lsp: probe() };
+  const { notice, result } = await afterEdit(project, config);
+  expect(notice).toBe(
+    [
+      'Checks after edits are off in this folder: the typescript language server was not started: quail runs it in the sandbox, where it can write anywhere in the project folder, and that is your home folder',
+      'Run quail in a project folder, or set [lsp] typescript = "off" to stop this notice.',
+    ].join('\n'),
+  );
+  expect(result.output).toBe('edited');
+  expect((await afterEdit(project, config)).notice).toBeUndefined();
+  const said = await codeNavTool.run({ action: 'definition', symbol: 'a', path: 'a.ts' }, toolCtx(project, config));
+  expect(JSON.stringify(said)).toContain('that is your home folder; showing approximate results');
+  expect(existsSync(join(project, 'probe.json'))).toBe(false);
+});
