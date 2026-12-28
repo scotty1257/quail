@@ -1123,6 +1123,100 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
     expect(tookAlong().at(-1)).toEqual(['picture', 'reasoning']);
   });
 
+  describe('while the model gets its reasoning back and is asked to think', () => {
+    type Part = 'picture' | 'reasoning' | 'thinking';
+    /** What each request had in it since the picture was taken. */
+    let had: Part[][] = [];
+    /** A server that refuses a request in the words `why` has for what is in it, and else answers. */
+    function refusing(why: (has: (part: Part) => boolean) => string | undefined): Session {
+      had = [];
+      router.responder = (body) => {
+        const messages = messagesOf(body);
+        if (!messages.some((m) => m.role === 'tool')) return thought('before', LOOKS.read_file[0]);
+        const parts: Part[] = [
+          ...(JSON.stringify(messages).includes('image_url') ? ['picture' as const] : []),
+          ...(messages.some((m) => m.reasoning_details?.length) ? ['reasoning' as const] : []),
+          ...(body.reasoning ? ['thinking' as const] : []),
+        ];
+        had.push(parts);
+        const message = why((part) => parts.includes(part));
+        return message ? { error: { status: 400, message } } : { content: 'I go on.' };
+      };
+      const s = session();
+      s.think = true;
+      return s;
+    }
+    afterEach(() => {
+      router.responder = undefined;
+    });
+    const NO_REASON = 'Provider returned error';
+    const MISSING = 'thinking is enabled but reasoning_content is missing in the assistant message';
+
+    it.each([
+      ['names it', 'Image media type not supported', /refused the picture that a tool took/],
+      ['gives no reason', NO_REASON, /gave no reason\. It may be the picture that a tool took/],
+    ])('a refusal of the reasoning does not hide the one of the picture, which %s', async (_, picture, notice) => {
+      const s = refusing((has) =>
+        has('reasoning') ? 'Invalid `signature` in `thinking` block' : has('picture') ? picture : undefined,
+      );
+      expect(await say(s, 'Look.')).toEqual([expect.stringMatching(notice)]);
+      expect(had).toEqual([
+        ['picture', 'reasoning', 'thinking'],
+        ['picture', 'thinking'],
+        ['reasoning', 'thinking'],
+        ['thinking'],
+      ]);
+      had = [];
+      expect(await say(s, 'Sure?')).toEqual([]);
+      expect(had).toEqual([['thinking']]);
+    });
+
+    it('the picture alone is left out when the server only misses the reasoning that was tried without', async () => {
+      const s = refusing((has) =>
+        has('thinking') && !has('reasoning') ? MISSING : has('picture') ? NO_REASON : undefined,
+      );
+      await say(s, 'Look.');
+      expect(had).toEqual([
+        ['picture', 'reasoning', 'thinking'],
+        ['picture', 'thinking'],
+        ['picture'],
+        ['reasoning', 'thinking'],
+      ]);
+      had = [];
+      await say(s, 'Sure?');
+      expect(had).toEqual([['reasoning', 'thinking']]);
+    });
+
+    it('a refusal that names the picture is not tried without anything else, whatever more it names', async () => {
+      const s = refusing((has) => (has('picture') ? 'Image input is not available while reasoning' : undefined));
+      await say(s, 'Look.');
+      expect(had).toEqual([
+        ['picture', 'reasoning', 'thinking'],
+        ['reasoning', 'thinking'],
+      ]);
+    });
+
+    it('six requests are the most, and then the owner reads why the whole message was refused', async () => {
+      const s = refusing((has) => (has('thinking') && !has('reasoning') ? MISSING : NO_REASON));
+      await expect(say(s, 'Look.')).rejects.toThrow(
+        /400: Provider returned error\. The server didn't answer without the picture that a tool took either/,
+      );
+      expect(had).toEqual([
+        ['picture', 'reasoning', 'thinking'],
+        ['picture', 'thinking'],
+        ['picture'],
+        ['reasoning', 'thinking'],
+        ['thinking'],
+        [],
+      ]);
+      // None of the three is blamed for it.
+      had = [];
+      refusing(() => undefined);
+      await say(s, 'And now?');
+      expect(had).toEqual([['picture', 'reasoning', 'thinking']]);
+    });
+  });
+
   it('and fails for another reason without it: nothing shows that it was the picture, so it goes again', async () => {
     const s = session();
     const noCredit = { status: 402, message: 'Insufficient credits' };

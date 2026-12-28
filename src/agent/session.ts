@@ -2870,11 +2870,10 @@ export class Session {
           own = undefined;
           if (carried) this.forgetReasoning(carried.replies);
         },
-        // A picture that the server named is tried without first. When none is named, the reasoning is, and then the
-        // picture. A server that refuses each of the two answers only without both, so that is the last try: a
-        // conversation that stopped before it was refused in the same way with every later message.
-        mayBlameReasoning: (e) =>
-          pictureFault(e) !== 'refused' || !goOnWithout(e, this.conversation.view.messages, this.model),
+        // A picture that the server names is tried without first. When none is named, the reasoning is, then the thinking
+        // field, and then all of it without the picture: a server may refuse each of them and answer only without any. A
+        // conversation that stopped before that was refused in the same way with every later message.
+        blamesPicture: (e) => goOnWithout(e, this.conversation.view.messages, this.model)?.mark.tried,
         refuseTooLong: true,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
