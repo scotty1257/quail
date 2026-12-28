@@ -137,8 +137,14 @@ export function waitForRoom(
  */
 export function withOneModel(config: Config, model: string): Config {
   const kept = (role: string) => !role || isHosted(role);
-  const { fast, heavy, agent, embed } = config.models;
+  const { fast, heavy, agent, assistant, embed } = config.models;
   const one = (role: string) => (kept(role) ? role : model);
-  const models = { ...config.models, fast: one(fast), heavy: one(heavy), agent: one(agent) };
+  const models = {
+    ...config.models,
+    fast: one(fast),
+    heavy: one(heavy),
+    agent: one(agent),
+    assistant: one(assistant),
+  };
   return { ...config, models: { ...models, embed: kept(embed) ? embed : '' } };
 }

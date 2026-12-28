@@ -25,6 +25,25 @@ describe('the Covey look', () => {
   });
 });
 
+describe("the assistant's settings in the template", () => {
+  /** The examples of one table, uncommented, up to the empty line that ends it. */
+  const tableOf = (name: string) => {
+    const from = CONFIG_TEMPLATE.indexOf(`\n[${name}]`) + 1;
+    expect(from, name).toBeGreaterThan(0);
+    const [, ...lines] = CONFIG_TEMPLATE.slice(from, CONFIG_TEMPLATE.indexOf('\n\n', from)).split('\n');
+    return parse(lines.map((line) => line.replace(/^# /, '')).join('\n'));
+  };
+
+  it.each(['assistant', 'sources', 'share', 'mail'] as const)('has every key of [%s] with its default', (name) => {
+    expect(tableOf(name)).toEqual(DEFAULTS[name]);
+  });
+
+  it('has the model of the assistant, which is the chat model while it is empty', () => {
+    expect(tableOf('models')).toMatchObject({ assistant: DEFAULTS.models.assistant });
+    expect(DEFAULTS.models.assistant).toBe('');
+  });
+});
+
 describe('the default models', () => {
   // One llama-server holds one model: every role on it means nothing swaps, and escalation to heavy is a no-op.
   it('all run on the local llama-server, with semantic memory off', () => {

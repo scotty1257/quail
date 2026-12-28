@@ -92,11 +92,12 @@ export function isModelField(field: { key: string; kind: string }): boolean {
 }
 
 /**
- * Whether a model setting may be emptied. Only the subagent model may (the server refuses an empty one elsewhere,
- * src/config/fields.ts): empty, subagents run on the conversation's own model.
+ * Whether a model setting may be emptied. Only the subagent model and the assistant's may (the server refuses an empty
+ * one elsewhere, src/config/fields.ts): empty, subagents run on the conversation's own model, and the assistant on the
+ * chat model.
  */
 export function clearsModel(key: string): boolean {
-  return key === 'models.agent';
+  return key === 'models.agent' || key === 'models.assistant';
 }
 
 /**
@@ -111,15 +112,19 @@ export function changesModelList(key: string): boolean {
 /** What an empty subagent model's button says: subagents run on the conversation's own model. */
 export const SESSION_MODEL_TEXT = "The conversation's model";
 
+/** What an empty assistant model's button says: that work is in no conversation of the owner's. */
+export const CHAT_MODEL_TEXT = 'The chat model';
+
 /**
  * What a model setting's button shows: the model's readable name, then its lab and where it runs once the list holds
- * it. An unknown lab is left out, and an empty setting is the conversation's model.
+ * it. An unknown lab is left out, and an empty setting (at `key`) is the conversation's model, or the chat model.
  */
 export function modelButtonFacts(
   models: readonly ModelChoice[] | undefined,
   id: string,
+  key?: string,
 ): { name: string; lab?: string; where?: 'Local' | 'Remote' } {
-  if (id === '') return { name: SESSION_MODEL_TEXT };
+  if (id === '') return { name: key === 'models.assistant' ? CHAT_MODEL_TEXT : SESSION_MODEL_TEXT };
   const listed = models?.find((m) => m.id === id);
   return {
     name: modelName(id, models),

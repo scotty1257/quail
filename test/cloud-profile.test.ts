@@ -32,9 +32,11 @@ describe('the first-boot config', () => {
       firstBootConfig({ model: 'anthropic/claude-sonnet-5.5', origin: 'https://quail.example' }),
     );
     const config = loadConfig();
-    const { embed, ...chatModels } = config.models;
+    const { embed, assistant, ...chatModels } = config.models;
     for (const [mode, model] of Object.entries(chatModels))
       expect(model, mode).toBe('openrouter/anthropic/claude-sonnet-5.5');
+    // Without a model of its own the assistant runs on the chat model, which is the cloud's.
+    expect(assistant).toBe('');
     // No embedding model: semantic recall stays off and keyword recall works, as on a fresh Mac.
     expect(embed).toBe('');
     expect(config.local.start).toBe(false);

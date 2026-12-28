@@ -87,6 +87,14 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'models.assistant',
+    section: 'Models',
+    label: 'Assistant model',
+    help: 'The model for what the assistant does by itself. Empty uses the chat model.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
     key: 'models.fast',
     section: 'Models',
     label: 'Fast model',
@@ -280,6 +288,168 @@ export const CONFIG_FIELDS: ConfigField[] = [
     help: 'The address of your SearXNG server, used when the provider is searxng.',
     kind: 'text',
     applies: 'restart',
+  },
+  {
+    key: 'assistant.on',
+    section: 'Assistant',
+    label: 'Turn on the assistant',
+    help: 'The main switch for everything the assistant does. A chat that is already open goes on without it.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.initiative',
+    section: 'Assistant',
+    label: 'Speak up and prepare things',
+    help: 'Quail tells you what is worth knowing and prepares things unasked. Off, it only does what you ask for.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'sources.calendar',
+    section: 'Assistant',
+    label: 'Look at your calendar',
+    help: 'The assistant reads your calendar by itself, to notice what is next, what moved and what overlaps.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'sources.reminders',
+    section: 'Assistant',
+    label: 'Look at your reminders',
+    help: 'The assistant reads your reminders by itself, to notice what is due.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'sources.mail',
+    section: 'Assistant',
+    label: 'Look at your mail',
+    help: 'The assistant reads your mail by itself, to notice what needs an answer. Run quail mail setup first.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.quietHours',
+    section: 'Assistant',
+    label: 'Quiet hours',
+    help: 'When the assistant keeps quiet, such as 22:00-7:30. Empty means never.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.digests',
+    section: 'Assistant',
+    label: 'Summaries at',
+    help: 'When a summary of the day comes, such as 8:00, 18:00. Empty means none.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.spendPerDay',
+    section: 'Assistant',
+    label: 'Spend at most (dollars a day)',
+    help: "What the assistant's own work on hosted models may cost in a day. Then it stops there until midnight.",
+    kind: 'number',
+    ...limits('assistant.spendPerDay'),
+    applies: 'now',
+  },
+  {
+    key: 'assistant.noticeDetails',
+    section: 'Assistant',
+    label: 'Details in notifications',
+    help: 'Notifications say what they are about, also where others can see your screen. Off, they only say that something waits.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.phone',
+    section: 'Assistant',
+    label: 'Show it on your phone',
+    help: 'What waits for you also shows on your phone, through quail on the web. Run quail remote login first.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.openAtLogin',
+    section: 'Assistant',
+    label: 'Open Quail when you log in',
+    help: 'The assistant works only while Quail is open, so this opens it when you log in to your Mac.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.travelBy',
+    section: 'Assistant',
+    label: 'How you get around',
+    help: 'With car, bike or foot quail says when to leave for something in your calendar. With off it only says when that starts.',
+    kind: 'choice',
+    choices: ['off', 'car', 'bike', 'foot'],
+    applies: 'now',
+  },
+  {
+    key: 'assistant.travelFrom',
+    section: 'Assistant',
+    label: 'The address you leave from',
+    help: 'Where you usually set out. Empty uses your location, if that is an address.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'share.calendar',
+    section: 'Sharing',
+    label: 'Share your calendar',
+    help: "Your calendar may go to a model that isn't on this Mac, and into the words of a web search.",
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'share.mail',
+    section: 'Sharing',
+    label: 'Share your mail',
+    help: "Your mail may go to a model that isn't on this Mac.",
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'mail.address',
+    section: 'Mail',
+    label: 'Your mail address',
+    help: 'The address quail reads and sends mail with. quail mail setup fills in this section and asks for the password.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.user',
+    section: 'Mail',
+    label: 'Sign in as',
+    help: 'The name to sign in with at your mail server. Empty uses the address.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.imap',
+    section: 'Mail',
+    label: 'Incoming server',
+    help: 'The IMAP server that receives your mail, such as imap.example.com:993.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.smtp',
+    section: 'Mail',
+    label: 'Outgoing server',
+    help: 'The SMTP server that sends your mail, such as smtp.example.com:465.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.trust',
+    section: 'Mail',
+    label: 'Server that checks senders',
+    help: 'The server whose word quail takes on who sent a mail. quail mail setup finds it.',
+    kind: 'text',
+    applies: 'now',
   },
   {
     key: 'ui.fullscreen',
@@ -608,9 +778,12 @@ function numberError(field: ConfigField, value: TomlScalar): string | undefined 
   return `Use a ${whole} from ${field.min} to ${field.max}.`;
 }
 
+/** The model settings that may be empty: another model then does that work. */
+const MAY_NAME_NO_MODEL = ['models.agent', 'models.assistant'];
+
 function textError(field: ConfigField, value: TomlScalar): string | undefined {
   if (typeof value !== 'string') return 'Use text.';
-  if (field.key.startsWith('models.') && field.key !== 'models.agent' && value.trim() === '')
+  if (field.key.startsWith('models.') && !MAY_NAME_NO_MODEL.includes(field.key) && value.trim() === '')
     return 'Name a model, such as local/ornith-35b-gguf.';
   if (field.key.startsWith('models.') && /\s/.test(value.trim()))
     return 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.';

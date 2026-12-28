@@ -5,6 +5,7 @@ import { CONFIG_FIELDS, parseFieldInput } from '../src/config/fields';
 import type { FieldWithValue } from '../src/engine/protocol/results';
 import type { ModelChoice } from '../src/interaction/models';
 import {
+  CHAT_MODEL_TEXT,
   changesModelList,
   clearsModel,
   currentSection,
@@ -271,8 +272,9 @@ describe('a model setting', () => {
     expect(isModelField({ key: 'models.code', kind: 'bool' })).toBe(false);
   });
 
-  it("can be cleared only where empty means something: the subagent model is then the conversation's", () => {
+  it("can be cleared only where empty means something: the conversation's model, or the chat model", () => {
     expect(clearsModel('models.agent')).toBe(true);
+    expect(clearsModel('models.assistant')).toBe(true);
     expect(clearsModel('models.code')).toBe(false);
     expect(clearsModel('models.fast')).toBe(false);
   });
@@ -286,6 +288,7 @@ describe('a model setting', () => {
       'models.ask',
       'models.heavy',
       'models.agent',
+      'models.assistant',
       'models.fast',
     ]);
     for (const f of models) expect(clearsModel(f.key), f.key).toBe(parseFieldInput(f, '').ok);
@@ -314,6 +317,10 @@ describe('a model setting', () => {
     expect(modelButtonFacts(MODELS, 'smoke/Ornith-1.5-35B-A3B')).toEqual({ name: 'Ornith 1.5 35B-A3B' });
     expect(modelButtonFacts(MODELS, '')).toEqual({ name: SESSION_MODEL_TEXT });
     expect(SESSION_MODEL_TEXT).toBe("The conversation's model");
+    expect(modelButtonFacts(MODELS, '', 'models.agent')).toEqual({ name: SESSION_MODEL_TEXT });
+    expect(modelButtonFacts(MODELS, '', 'models.assistant')).toEqual({ name: CHAT_MODEL_TEXT });
+    expect(CHAT_MODEL_TEXT).toBe('The chat model');
+    expect(modelButtonFacts(MODELS, 'local/ornith-35b-gguf', 'models.assistant').name).toBe('Ornith 35B');
   });
 });
 
@@ -624,14 +631,15 @@ describe('the settings page', () => {
         value: 'openrouter/qwen/qwen3-coder',
       }),
       field('Models', 'models.agent', 'Subagent model', 'The model subagents run on.'),
+      field('Models', 'models.assistant', 'Assistant model', 'The model for what the assistant does by itself.'),
     ];
     const models = { loaded: { data: { models: MODELS, defaults: {} }, reload: () => {} }, onOpenChange: () => {} };
     const out = view({ fields, models });
     // The search box is the only text field.
     expect(out.match(/<input\b/g)).toHaveLength(1);
     const buttons = [...out.matchAll(/<button\b[^>]*class="[^"]*\bmodel-setting-button\b[^"]*"[^>]*>.*?<\/button>/gs)];
-    expect(buttons).toHaveLength(2);
-    const [code, agent] = buttons.map((m) => m[0]);
+    expect(buttons).toHaveLength(3);
+    const [code, agent, assistant] = buttons.map((m) => m[0]);
     // Its name, lab and where it runs; its whole id is its tooltip.
     expect(
       code
@@ -651,6 +659,7 @@ describe('the settings page', () => {
     expect(out).toMatch(/<span id="([^"]+)"[^>]*>(<span[^>]*>)?The model that edits and runs code\.</);
     // An empty subagent model is the conversation's own, and there is nothing to clear.
     expect(agent).toContain(SESSION_MODEL_TEXT.replace("'", '&#x27;'));
+    expect(assistant).toContain(CHAT_MODEL_TEXT);
     expect(out).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Clear</s);
   });
 

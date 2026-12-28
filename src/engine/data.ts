@@ -178,11 +178,21 @@ export type DataResult =
 
 /**
  * Settings the browser may not change: they say what runs on the machine without a person (auto-approval, the
- * sandbox, permissions) or what the machine starts and listens on (local.*, startOllama, the search URL it fetches).
+ * sandbox, permissions), what the machine starts and listens on (local.*, startOllama, the search URL it fetches) or
+ * which servers the owner's mail goes through (mail.*).
  * The owner sets those in config.toml on the machine, or in the desktop app (an operator client); a stolen session
  * cookie must not be enough to widen them.
  */
-const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|startOllama$|web\.searxngUrl$)/;
+const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|startOllama$|web\.searxngUrl$|mail\.)/;
+
+/**
+ * The operator's too, but only for now: what the assistant does, looks at and lets out, and the model that gets it. Item
+ * C10a of docs/superpowers/plans/2026-12-27-assistant.md puts a passkey check (NEEDS_STRONG) in the place of this
+ * refusal, so the owner can change them from a browser, and turn one off without the check.
+ */
+const OPERATOR_FOR_NOW = /^((assistant|sources|share)\.|models\.assistant$)/;
+
+const isOperatorOnly = (key: string) => OPERATOR_ONLY.test(key) || OPERATOR_FOR_NOW.test(key);
 
 /** One @-mention file list per folder, shared by every client: listing is what's slow, not filtering. */
 const mentionPaths = createPathCache();
@@ -740,7 +750,7 @@ function todosSet(id: number, done: boolean): DataResult {
 
 /** A setting as the settings page shows it: its value, and whether this client may change it. */
 function fieldWithValue(field: ConfigField, value: TomlScalar, operator: boolean) {
-  return { ...field, value, editable: operator || !OPERATOR_ONLY.test(field.key) };
+  return { ...field, value, editable: operator || !isOperatorOnly(field.key) };
 }
 
 /**
@@ -751,7 +761,7 @@ function fieldWithValue(field: ConfigField, value: TomlScalar, operator: boolean
 function configSet(ctx: DataContext, key: string, value: TomlScalar): DataResult {
   const field = CONFIG_FIELDS.find((f) => f.key === key);
   if (!field) return failure('invalid', `There is no setting called ${key}.`);
-  if (!ctx.operator && OPERATOR_ONLY.test(key)) {
+  if (!ctx.operator && isOperatorOnly(key)) {
     return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
   }
   return sentenceOnThrow(() => {

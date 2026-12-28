@@ -10,7 +10,7 @@ import * as llamastart from '../src/models/llamastart';
 import { loadLocalModel } from '../src/models/local';
 import { createSession } from '../src/modes';
 import { dataDir } from '../src/paths';
-import { modelInTheWay } from '../src/schedule/room';
+import { modelInTheWay, withOneModel } from '../src/schedule/room';
 import { fireSchedule, type RunParts } from '../src/schedule/run';
 import { closeDb, listSessions } from '../src/store/db';
 import { addSchedule, scheduleById } from '../src/store/schedules';
@@ -427,5 +427,20 @@ describe('what a quail notes of the models it uses', () => {
     expect(asked).toBeGreaterThan(1);
     session.close();
     expect(noted()).toBeUndefined();
+  });
+});
+
+describe('withOneModel', () => {
+  it('gives every local role but a hosted or an empty one the model of the run', () => {
+    const c = config();
+    Object.assign(c.models, { fast: 'local/magpie', heavy: '', agent: 'openrouter/x/y', assistant: 'local/magpie' });
+    expect(withOneModel(c, 'local/ornith').models).toMatchObject({
+      fast: 'local/ornith',
+      heavy: '',
+      agent: 'openrouter/x/y',
+      assistant: 'local/ornith',
+    });
+    // An empty one is the chat model, whichever that is.
+    expect(withOneModel({ ...c, models: { ...c.models, assistant: '' } }, 'local/ornith').models.assistant).toBe('');
   });
 });

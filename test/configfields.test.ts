@@ -44,6 +44,56 @@ describe('CONFIG_FIELDS', () => {
   });
 });
 
+describe("the assistant's settings", () => {
+  const TABLES = ['assistant', 'sources', 'share', 'mail'] as const;
+  const keys = [
+    'models.assistant',
+    ...TABLES.flatMap((table) => Object.keys(DEFAULTS[table]).map((name) => `${table}.${name}`)),
+  ];
+
+  it('can each be changed in Settings, and have a sentence that says what they do', () => {
+    expect(keys).toHaveLength(21);
+    for (const key of keys) expect(field(key).help, key).toMatch(/^[A-Z].*\.$/);
+  });
+
+  it('have limits where they are numbers', () => {
+    expect(keys.filter((key) => field(key).kind === 'number')).toEqual(['assistant.spendPerDay']);
+    expect(RANGES['assistant.spendPerDay']).toEqual([0, 100]);
+    expect(parseFieldInput(field('assistant.spendPerDay'), '2.5')).toEqual({ ok: true, value: 2.5 });
+    expect(parseFieldInput(field('assistant.spendPerDay'), '101').ok).toBe(false);
+  });
+
+  it('are off until the owner turns them on, but for the calendar, which a hosted model may see', () => {
+    const on = keys.filter((key) => fieldValue(DEFAULTS, field(key)) === true);
+    expect(on).toEqual(['share.calendar']);
+    expect(DEFAULTS.assistant.travelBy).toBe('off');
+  });
+
+  it('apply now, but for the model', () => {
+    const waiting = keys.filter((key) => field(key).applies === 'restart');
+    expect(waiting).toEqual(['models.assistant']);
+  });
+
+  it('are saved as they were typed when they can be read as times, and refused with what to type when not', () => {
+    const save = (text: string, key: string, value: string) => {
+      const path = tempFile(text);
+      const config = structuredClone(DEFAULTS);
+      saveField(path, config, field(key), value);
+      expect(fieldValue(config, field(key))).toBe(value);
+      return fieldValue(readConfig(path), field(key));
+    };
+    expect(save('', 'assistant.quietHours', '23:00-6:15')).toBe('23:00-6:15');
+    expect(save('[assistant]\nquietHours = "1:00-2:00"\n', 'assistant.quietHours', '')).toBe('');
+    expect(save('', 'assistant.digests', '7:15')).toBe('7:15');
+    expect(() => save('', 'assistant.quietHours', 'at night')).toThrow(
+      '"at night" should be two different times from 0:00 to 23:59, such as "22:00-7:30", or empty for none.',
+    );
+    expect(() => save('', 'assistant.digests', 'noon')).toThrow(
+      '"noon" should be times from 0:00 to 23:59, such as "8:00, 18:00", or empty for none.',
+    );
+  });
+});
+
 describe('parseFieldInput', () => {
   it('reads on and off words as booleans, in any case', () => {
     expect(parseFieldInput(field('ui.mouse'), 'on')).toEqual({ ok: true, value: true });
@@ -81,17 +131,23 @@ describe('parseFieldInput', () => {
       error: 'Name a model, such as local/ornith-35b-gguf.',
     });
   });
-  it.each(['models.code', 'models.heavy', 'models.agent'])('rejects a name with spaces for %s', (key) => {
-    const refusal = {
-      ok: false,
-      error: 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.',
-    };
-    for (const name of ['bad model name', 'local/old local/new', 'a\tb'])
-      expect(parseFieldInput(field(key), name)).toEqual(refusal);
-    expect(parseFieldInput(field(key), ' openrouter/qwen/qwen3-coder:free ')).toMatchObject({ ok: true });
-  });
+  it.each(['models.code', 'models.heavy', 'models.agent', 'models.assistant'])(
+    'rejects a name with spaces for %s',
+    (key) => {
+      const refusal = {
+        ok: false,
+        error: 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.',
+      };
+      for (const name of ['bad model name', 'local/old local/new', 'a\tb'])
+        expect(parseFieldInput(field(key), name)).toEqual(refusal);
+      expect(parseFieldInput(field(key), ' openrouter/qwen/qwen3-coder:free ')).toMatchObject({ ok: true });
+    },
+  );
   it("accepts an empty subagent model, which means the session's own model", () => {
     expect(parseFieldInput(field('models.agent'), '')).toEqual({ ok: true, value: '' });
+  });
+  it('accepts an empty assistant model, which means the chat model', () => {
+    expect(parseFieldInput(field('models.assistant'), '')).toEqual({ ok: true, value: '' });
   });
   it('accepts an empty value for other text fields', () => {
     expect(parseFieldInput(field('userName'), '')).toEqual({ ok: true, value: '' });

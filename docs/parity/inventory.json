@@ -453,6 +453,146 @@
     }
   },
   {
+    "id": "config:assistant.digests",
+    "kind": "config",
+    "label": "assistant.digests",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.initiative",
+    "kind": "config",
+    "label": "assistant.initiative",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.noticeDetails",
+    "kind": "config",
+    "label": "assistant.noticeDetails",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.on",
+    "kind": "config",
+    "label": "assistant.on",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.openAtLogin",
+    "kind": "config",
+    "label": "assistant.openAtLogin",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.phone",
+    "kind": "config",
+    "label": "assistant.phone",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.quietHours",
+    "kind": "config",
+    "label": "assistant.quietHours",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.spendPerDay",
+    "kind": "config",
+    "label": "assistant.spendPerDay",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.travelBy",
+    "kind": "config",
+    "label": "assistant.travelBy",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.travelFrom",
+    "kind": "config",
+    "label": "assistant.travelFrom",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:assistantName",
     "kind": "config",
     "label": "assistantName",
@@ -646,6 +786,76 @@
     }
   },
   {
+    "id": "config:mail.address",
+    "kind": "config",
+    "label": "mail.address",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.imap",
+    "kind": "config",
+    "label": "mail.imap",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.smtp",
+    "kind": "config",
+    "label": "mail.smtp",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.trust",
+    "kind": "config",
+    "label": "mail.trust",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.user",
+    "kind": "config",
+    "label": "mail.user",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:maxSteps",
     "kind": "config",
     "label": "maxSteps",
@@ -691,6 +901,20 @@
     "id": "config:models.ask",
     "kind": "config",
     "label": "models.ask",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:models.assistant",
+    "kind": "config",
+    "label": "models.assistant",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -810,6 +1034,76 @@
     "web": {
       "status": "not-in-browser",
       "reason": "The macOS sandbox (sandbox-exec); the cloud engine is its own container."
+    }
+  },
+  {
+    "id": "config:share.calendar",
+    "kind": "config",
+    "label": "share.calendar",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:share.mail",
+    "kind": "config",
+    "label": "share.mail",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:sources.calendar",
+    "kind": "config",
+    "label": "sources.calendar",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:sources.mail",
+    "kind": "config",
+    "label": "sources.mail",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:sources.reminders",
+    "kind": "config",
+    "label": "sources.reminders",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
     }
   },
   {

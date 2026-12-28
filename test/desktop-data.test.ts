@@ -843,6 +843,17 @@ describe('settings', () => {
       const r = await call('config.set', { key, value: key === 'local.models' ? '/tmp' : true });
       expect(r.ok === false && r.error.code, key).toBe('untrusted');
     }
+    // What quail may do by itself, what it reads for that, what may leave the Mac and to whom, and where mail goes out.
+    for (const [key, value] of [
+      ['assistant.on', true],
+      ['sources.mail', true],
+      ['share.mail', true],
+      ['models.assistant', 'openrouter/some/model'],
+      ['mail.smtp', 'smtp.example.com:465'],
+    ] as const) {
+      const r = await call('config.set', { key, value });
+      expect(r.ok === false && r.error.code, key).toBe('untrusted');
+    }
     const unknown = await call('config.set', { key: 'nope', value: 1 });
     expect(unknown.ok === false && unknown.error.code).toBe('invalid');
     const bad = await call('config.set', { key: 'maxSteps', value: 'many' });

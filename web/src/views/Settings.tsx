@@ -548,7 +548,7 @@ export function fieldHolds(
 /**
  * A model setting: a button naming the model (its readable name, lab, and Local or Remote, the whole id its tooltip)
  * that opens the Model picker, so only a model the engine lists can be saved. Typing in the picker's filter box
- * finds a model by its id as well as its name. The subagent model, which may be empty, can be cleared beside it.
+ * finds a model by its id as well as its name. One that may be empty (clearsModel) can be cleared beside it.
  */
 function ModelSetting({
   field,
@@ -572,7 +572,7 @@ function ModelSetting({
     show(false);
     change(next);
   };
-  const facts = modelButtonFacts(models.loaded.data?.models, model);
+  const facts = modelButtonFacts(models.loaded.data?.models, model, field.key);
   const disabled = !field.editable;
   return (
     <FieldFrame

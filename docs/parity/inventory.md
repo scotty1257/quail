@@ -96,6 +96,16 @@ Classifications:
 | cli:stats | cli | stats |  |
 | cli:trust | cli | trust |  |
 | cli:web | cli | web |  |
+| config:assistant.digests | config | assistant.digests |  |
+| config:assistant.initiative | config | assistant.initiative |  |
+| config:assistant.noticeDetails | config | assistant.noticeDetails |  |
+| config:assistant.on | config | assistant.on |  |
+| config:assistant.openAtLogin | config | assistant.openAtLogin |  |
+| config:assistant.phone | config | assistant.phone |  |
+| config:assistant.quietHours | config | assistant.quietHours |  |
+| config:assistant.spendPerDay | config | assistant.spendPerDay |  |
+| config:assistant.travelBy | config | assistant.travelBy |  |
+| config:assistant.travelFrom | config | assistant.travelFrom |  |
 | config:assistantName | config | assistantName |  |
 | config:autoApprove | config | autoApprove |  |
 | config:autoApproveNetwork | config | autoApproveNetwork |  |
@@ -110,10 +120,16 @@ Classifications:
 | config:local.slotCache | config | local.slotCache |  |
 | config:local.start | config | local.start |  |
 | config:location | config | location |  |
+| config:mail.address | config | mail.address |  |
+| config:mail.imap | config | mail.imap |  |
+| config:mail.smtp | config | mail.smtp |  |
+| config:mail.trust | config | mail.trust |  |
+| config:mail.user | config | mail.user |  |
 | config:maxSteps | config | maxSteps |  |
 | config:memory.capture | config | memory.capture |  |
 | config:models.agent | config | models.agent |  |
 | config:models.ask | config | models.ask |  |
+| config:models.assistant | config | models.assistant |  |
 | config:models.chat | config | models.chat |  |
 | config:models.code | config | models.code |  |
 | config:models.fast | config | models.fast |  |
@@ -122,6 +138,11 @@ Classifications:
 | config:permissions.askNetworkAfterSecrets | config | permissions.askNetworkAfterSecrets |  |
 | config:prompts.style | config | prompts.style |  |
 | config:sandbox | config | sandbox |  |
+| config:share.calendar | config | share.calendar |  |
+| config:share.mail | config | share.mail |  |
+| config:sources.calendar | config | sources.calendar |  |
+| config:sources.mail | config | sources.mail |  |
+| config:sources.reminders | config | sources.reminders |  |
 | config:startOllama | config | startOllama |  |
 | config:telemetry | config | telemetry |  |
 | config:telemetryDays | config | telemetryDays |  |
@@ -327,6 +348,16 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:stats | cli | Health page: the last 7 days |
 | cli:trust | cli | /trust in the composer |
 | cli:web | cli | It is the server the browser talks to |
+| config:assistant.digests | config | Settings page, generated from config.fields |
+| config:assistant.initiative | config | Settings page, generated from config.fields |
+| config:assistant.noticeDetails | config | Settings page, generated from config.fields |
+| config:assistant.on | config | Settings page, generated from config.fields |
+| config:assistant.openAtLogin | config | Settings page, generated from config.fields |
+| config:assistant.phone | config | Settings page, generated from config.fields |
+| config:assistant.quietHours | config | Settings page, generated from config.fields |
+| config:assistant.spendPerDay | config | Settings page, generated from config.fields |
+| config:assistant.travelBy | config | Settings page, generated from config.fields |
+| config:assistant.travelFrom | config | Settings page, generated from config.fields |
 | config:assistantName | config | Settings page, generated from config.fields |
 | config:autoApprove | config | Settings page, generated from config.fields |
 | config:autoApproveNetwork | config | Settings page, generated from config.fields |
@@ -338,10 +369,16 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:imageModel | config | Settings page, generated from config.fields |
 | config:local.slotCache | config | Settings page, generated from config.fields |
 | config:location | config | Settings page, generated from config.fields |
+| config:mail.address | config | Settings page, generated from config.fields |
+| config:mail.imap | config | Settings page, generated from config.fields |
+| config:mail.smtp | config | Settings page, generated from config.fields |
+| config:mail.trust | config | Settings page, generated from config.fields |
+| config:mail.user | config | Settings page, generated from config.fields |
 | config:maxSteps | config | Settings page, generated from config.fields |
 | config:memory.capture | config | Settings page, generated from config.fields |
 | config:models.agent | config | Settings page, generated from config.fields |
 | config:models.ask | config | Settings page, generated from config.fields |
+| config:models.assistant | config | Settings page, generated from config.fields |
 | config:models.chat | config | Settings page, generated from config.fields |
 | config:models.code | config | Settings page, generated from config.fields |
 | config:models.fast | config | Settings page, generated from config.fields |
@@ -349,6 +386,11 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:models.work | config | Settings page, generated from config.fields |
 | config:permissions.askNetworkAfterSecrets | config | Settings page, generated from config.fields |
 | config:prompts.style | config | Settings page, generated from config.fields |
+| config:share.calendar | config | Settings page, generated from config.fields |
+| config:share.mail | config | Settings page, generated from config.fields |
+| config:sources.calendar | config | Settings page, generated from config.fields |
+| config:sources.mail | config | Settings page, generated from config.fields |
+| config:sources.reminders | config | Settings page, generated from config.fields |
 | config:telemetry | config | Settings page, generated from config.fields |
 | config:telemetryDays | config | Settings page, generated from config.fields |
 | config:think.ask | config | Settings page, generated from config.fields |

@@ -15,6 +15,8 @@ export const RANGES: Record<string, [number, number]> = {
   escalateAfter: [0, 20],
   telemetryDays: [0, 3650],
   checkpointDays: [0, 3650],
+  // Dollars.
+  'assistant.spendPerDay': [0, 100],
   'local.port': [1, 65_535],
   // A window below 8192 leaves no room for the system prompt and the tools. The top is for a GGUF that doesn't say what
   // the model was trained for.

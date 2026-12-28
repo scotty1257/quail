@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse, TomlError } from 'smol-toml';
 import { missingProfileAdvice } from '../advice';
+import { DATA_KINDS, type DataKind } from '../autonomy/label';
 import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from '../llm/providers';
 import { remoteContextLength } from '../llm/remotecontext';
 import type { ThinkLevel } from '../llm/thinklevels';
@@ -9,7 +10,7 @@ import { localContextWindow, tunedContextWindow } from '../models/local';
 import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
-import { type ConfigIssue, validateConfig } from './check';
+import { type ConfigIssue, readHours, readTimes, validateConfig } from './check';
 import { checkServerVariables, exportAdvice, headerAdvice, serverEnvAdvice } from './envvars';
 import { checkHookMatches } from './hookmatch';
 import { knownTools } from './namedtools';
@@ -37,7 +38,10 @@ export interface Config {
   host: string;
   userName: string;
   assistantName: string;
-  /** `agent` runs subagents (empty = the session's current model, so nothing has to swap in). */
+  /**
+   * `agent` runs subagents (empty = the session's current model, so nothing has to swap in). `assistant` does the
+   * assistant's own work, outside any chat (empty = the chat model).
+   */
   models: {
     ask: string;
     chat: string;
@@ -48,6 +52,7 @@ export interface Config {
     fast: string;
     embed: string;
     agent: string;
+    assistant: string;
   };
   think: Record<Mode, boolean>;
   /** "router": think on the first step after a user message and after failures, not when carrying on after a successful tool call. "fixed": always as `think` says. */
@@ -219,6 +224,49 @@ export interface Config {
     /** The quail web server this Mac's memory syncs with (`quail remote login`). Empty: memory stays on this Mac. */
     remote: string;
   };
+  /**
+   * The assistant: what quail does by itself, off until the owner turns it on. Only the user's config sets it, and
+   * `sources`, `share` and `mail`: a project file that could would let a repository decide what quail does unasked. The
+   * numbers the owner needn't choose are in src/autonomy/numbers.ts.
+   */
+  assistant: {
+    /** The main switch. Without it nothing else here does anything. */
+    on: boolean;
+    /** Tells the owner things and prepares them unasked. Off, it only does what was asked for. */
+    initiative: boolean;
+    /** When it keeps quiet, as `22:00-7:30`; empty for never (quietAt). */
+    quietHours: string;
+    /** When the summaries come, as `8:00, 18:00`; empty for none (digestTimes). */
+    digests: string;
+    /** The most dollars a day its work on hosted models may cost. */
+    spendPerDay: number;
+    /** Notifications name what they are about. Off by default: a notification shows on a locked screen. */
+    noticeDetails: boolean;
+    /** Shows what waits for the owner on the phone, through quail on the web. */
+    phone: boolean;
+    /** Opens Quail.app at login, so the assistant runs without the owner opening it. */
+    openAtLogin: boolean;
+    /** How the owner gets around, for when to leave. off: quail says when a thing starts, not when to leave. */
+    travelBy: 'off' | 'car' | 'bike' | 'foot';
+    /** The address the owner leaves from. Empty: `location`, if that is an address. */
+    travelFrom: string;
+  };
+  /** What the assistant may look at by itself. */
+  sources: { calendar: boolean; reminders: boolean; mail: boolean };
+  /** What may go to a model that isn't on this Mac, and the calendar also into the words of a web search (sharedKinds). */
+  share: { calendar: boolean; mail: boolean };
+  /** The owner's mail account, written by `quail mail setup`. The password is never here. */
+  mail: {
+    address: string;
+    /** What to sign in with, where it isn't the address. */
+    user: string;
+    /** The server that receives, as host:port. */
+    imap: string;
+    /** The server that sends, as host:port. */
+    smtp: string;
+    /** The server whose word on who sent a mail counts: the name it signs its Authentication-Results with. */
+    trust: string;
+  };
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
   /** The config file didn't parse (only set for `quail doctor`, which carries on with the defaults). */
@@ -316,6 +364,7 @@ export const DEFAULTS: Config = {
     // Semantic memory is off until an embedding model is set (keyword recall still works).
     embed: '',
     agent: '',
+    assistant: '',
   },
   // work thinks like code: it edits files with exact old_string copies, where a step of reasoning pays.
   think: { ask: false, chat: false, code: true, work: true },
@@ -405,6 +454,21 @@ export const DEFAULTS: Config = {
   profile: '',
   aliases: {},
   memory: { capture: 'auto', remote: '' },
+  assistant: {
+    on: false,
+    initiative: false,
+    quietHours: '22:00-7:30',
+    digests: '8:00, 18:00',
+    spendPerDay: 3,
+    noticeDetails: false,
+    phone: false,
+    openAtLogin: false,
+    travelBy: 'off',
+    travelFrom: '',
+  },
+  sources: { calendar: false, reminders: false, mail: false },
+  share: { calendar: true, mail: false },
+  mail: { address: '', user: '', imap: '', smtp: '', trust: '' },
   providers: DEFAULT_PROVIDERS,
 };
 
@@ -678,6 +742,34 @@ export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' =
 export const keepAlive = (c: Config, model: string) =>
   c.keepAlive[model] ?? c.keepAlive.default ?? DEFAULTS.keepAlive.default;
 
+/**
+ * The private data a model that isn't on this Mac may be sent: the `[share]` switches that are on, and always 'memory',
+ * which every chat sends. A kind that has no switch is off: config.toml keeps a line quail doesn't know, such as
+ * `messages = true`, and that is no yes to something the owner was never asked.
+ */
+export function sharedKinds(c: Config): DataKind[] {
+  const switches: Partial<Record<DataKind, boolean>> = c.share;
+  const isOn = (kind: DataKind) => Object.hasOwn(DEFAULTS.share, kind) && switches[kind] === true;
+  return DATA_KINDS.filter((kind) => kind === 'memory' || isOn(kind));
+}
+
+/**
+ * Whether `now` is in the assistant's quiet hours, by this Mac's clock. So on the night the clocks change they still end
+ * at the time that is written there.
+ */
+export function quietAt(c: Config, now: number): boolean {
+  const hours = readHours(c.assistant.quietHours) ?? readHours(DEFAULTS.assistant.quietHours);
+  if (!hours) return false;
+  const at = new Date(now);
+  const minute = at.getHours() * 60 + at.getMinutes();
+  const { from, until } = hours;
+  return from <= until ? minute >= from && minute < until : minute >= from || minute < until;
+}
+
+/** When the summaries come: each time of the day once, in order, written as `8:00`. */
+export const digestTimes = (c: Config): readonly string[] =>
+  readTimes(c.assistant.digests) ?? readTimes(DEFAULTS.assistant.digests) ?? [];
+
 export const CONFIG_TEMPLATE = `# quail configuration — every key is optional; defaults shown.
 
 # host = "http://127.0.0.1:11434"
@@ -710,6 +802,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # fast  = "local/ornith-35b-gguf"  # summaries, memories, grounding, ?? (a chat on another local model uses its own)
 # embed = ""                  # semantic memory, off when empty (e.g. "embeddinggemma" after ollama pull embeddinggemma)
 # agent = ""                  # subagents (empty = current model, avoids swapping models)
+# assistant = ""              # the assistant's own work (empty = the chat model)
 
 [local]                       # quail's own llama-server for local/… models (only this file can set it)
 # models = "~/models"         # the GGUF folder: local/<name> is a file's name without .gguf, or its folder's name
@@ -784,6 +877,34 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [memory]
 # capture = "auto"    # auto (remember facts about you as you talk; /memory undo) | ask (review when a chat ends) | off
 # remote = ""         # your quail web address; set by quail remote login, and memory syncs with it
+
+[assistant]                    # what quail does by itself (only this file can set it, and the three tables below)
+# on = false                   # the main switch
+# initiative = false           # tell you things and prepare them unasked
+# quietHours = "22:00-7:30"    # when it keeps quiet (empty = never)
+# digests = "8:00, 18:00"      # when the summaries come (empty = none)
+# spendPerDay = 3.0            # dollars a day for its work on hosted models (0 to 100)
+# noticeDetails = false        # notifications say what they are about
+# phone = false                # show what waits for you on your phone, through quail on the web
+# openAtLogin = false          # open Quail when you log in
+# travelBy = "off"             # car, bike or foot: say when to leave, not only when a thing starts
+# travelFrom = ""              # the address you leave from (empty = location, if that is an address)
+
+[sources]                      # what the assistant may look at by itself
+# calendar = false
+# reminders = false
+# mail = false
+
+[share]                        # what may go to a model that isn't on this Mac
+# calendar = true              # also into the words of a web search
+# mail = false
+
+[mail]                         # your mail account, written by quail mail setup; the password is not here
+# address = ""
+# user = ""                    # what to sign in with (empty = the address)
+# imap = ""                    # the server that receives, as host:port
+# smtp = ""                    # the server that sends, as host:port
+# trust = ""                   # the server whose word on who sent a mail counts
 
 [ui]
 # fullscreen = true   # take over the whole terminal (alternate screen); false = inline, transcript in scrollback
