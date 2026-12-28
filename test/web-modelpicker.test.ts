@@ -9,6 +9,7 @@ import {
   chosenModel,
   EMPTY_FILTER,
   EMPTY_TEXT,
+  filterHint,
   followOpen,
   forgetModels,
   INCOMPLETE_TEXT,
@@ -79,6 +80,17 @@ const REMOTE_ONLY = [QWEN, SONNET, OPUS, FREE, AUTO];
 const filter = (f: Partial<PickerFilter>): PickerFilter => ({ ...EMPTY_FILTER, ...f });
 const ids = (models: ModelChoice[], f: Partial<PickerFilter>) =>
   pickerRows(models, filter(f)).rows.map((r) => r.id.replace(/^(openrouter|local)\//, ''));
+
+describe('the filter box', () => {
+  it('counts the models it filters', () => {
+    expect([0, 1, 2, 341].map(filterHint)).toEqual([
+      '0 models: type to filter',
+      '1 model: type to filter',
+      '2 models: type to filter',
+      '341 models: type to filter',
+    ]);
+  });
+});
 
 describe("the model picker's filters", () => {
   it('offers the cost choices by the input price: any, free, under $1 and under $5 a million tokens', () => {
