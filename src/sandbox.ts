@@ -5,7 +5,7 @@ import type { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import { lfsStoreEnv } from './git/lfsstore';
+import { lfsStart } from './git/lfsstore';
 import { checkpointsDir, configPath, ownPrivatePaths, type PrivatePath } from './paths';
 import { inOneLook, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
 import { PRIVATE_LIBRARY } from './privatepaths';
@@ -871,6 +871,8 @@ export interface SandboxedOptions {
   sandbox?: boolean | 'reads';
   /** With sandbox: the network off as well (see offlineRules). */
   offline?: Pick<Offline, 'localPorts'>;
+  /** With `'reads'`: the folder that the command's git runs in, where the line goes to another one than `cwd` first. */
+  gitFolder?: string;
   /** Variables set over quail's own environment. */
   env?: Record<string, string>;
   /** Stops the command's process group when it aborts. */
@@ -914,15 +916,18 @@ function removeConfined(words: string[], path: string) {
  * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) with a process group and a guard of its own
  * (spawnGuarded). A timeout or abort stops the group with SIGTERM, then SIGKILL after the grace period; the timer and
  * abort listener are removed once the command ends or fails to start. Its stdout and stderr deliver UTF-8 text, not
- * buffers. With `'reads'` git-lfs gets a store in a temp folder, which goes with the command (src/git/lfsstore.ts).
+ * buffers. With `'reads'` git-lfs gets a store in a temp folder, which goes with the command (src/git/lfsstore.ts). A
+ * line that doesn't name git starts none.
  */
 export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
   const shell = process.env.SHELL || '/bin/bash';
   const sandboxed = sandboxWords(o);
-  const [program, ...args] = [...sandboxed, shell, '-c', command, ...(o.args ?? [])];
   const env = childEnv(sandboxed.length ? { ...o.env, [IN_SANDBOX]: '1' } : o.env);
-  const lfsStore = canSandbox && o.sandbox === 'reads' ? join(tmpdir(), `quail-lfs-${randomUUID()}`) : undefined;
-  if (lfsStore) Object.assign(env, lfsStoreEnv(lfsStore, o.cwd, env));
+  const readsByGit = canSandbox && o.sandbox === 'reads' && /\bgit\b/.test(command);
+  const lfsStore = readsByGit ? join(tmpdir(), `quail-lfs-${randomUUID()}`) : undefined;
+  const lfs = lfsStore ? lfsStart(lfsStore, o.gitFolder ?? o.cwd, env) : undefined;
+  Object.assign(env, lfs?.env);
+  const [program, ...args] = [...sandboxed, ...(lfs?.words ?? []), shell, '-c', command, ...(o.args ?? [])];
   const { child, group, onEnded } = spawnGuarded(program!, args, { cwd: o.cwd, env, stdin: o.stdin });
   // One decoder per pipe: 'data' then delivers text, and a multi-byte character that a chunk boundary splits comes
   // through whole. Decoding each chunk on its own turned both halves into U+FFFD (é, ✓ and emoji in long output).

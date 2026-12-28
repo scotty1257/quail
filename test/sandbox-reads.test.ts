@@ -29,6 +29,13 @@ import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './pla
  * run the real run_command, and what is planted tries to do what a command in the sandbox can't.
  */
 
+/** The random part of the names that quail gives its temp folders, for a test that has to know one before. */
+const random = vi.hoisted(() => ({ part: undefined as string | undefined }));
+vi.mock('node:crypto', async (original) => {
+  const real = await original<typeof import('node:crypto')>();
+  return { ...real, randomUUID: () => random.part ?? real.randomUUID() };
+});
+
 const fake = new FakeOllama();
 /** Something on this Mac that is not quail's: what reaches it could go on from there. */
 let server: Server;
@@ -123,7 +130,9 @@ function secretInHome(): Reply {
 /** git-lfs in short: the content of a file goes to a store of its own, in .git unless it is told another place. */
 const LIKE_GIT_LFS = [
   '#!/bin/sh',
-  'store=$(git config lfs.storage || echo "$(git rev-parse --path-format=absolute --git-common-dir)/lfs")',
+  'common=$(git rev-parse --path-format=absolute --git-common-dir)',
+  'store=$(git config lfs.storage || echo lfs)',
+  'case $store in /*) ;; *) store=$common/$store ;; esac',
   'mkdir -p "$store/tmp" "$store/objects" || exit 2',
   'if [ "$1" = clean ]; then',
   '  cat > "$store/tmp/$$" || exit 2',
@@ -132,8 +141,12 @@ const LIKE_GIT_LFS = [
   '  exit',
   'fi',
   'read -r name',
-  'for objects in "$store/objects" "${GIT_ALTERNATE_OBJECT_DIRECTORIES%/objects}/lfs/objects"; do',
-  '  [ -f "$objects/$name" ] && exec cat "$objects/$name"',
+  '[ -f "$store/objects/$name" ] && exec cat "$store/objects/$name"',
+  'IFS=:',
+  'for other in $GIT_ALTERNATE_OBJECT_DIRECTORIES; do',
+  // One in quotes has its special characters as numbers.
+  `  case $other in '"'*) other=\${other#?}; other=$(printf %b "\${other%?}") ;; esac`,
+  '  [ -f "${other%/objects}/lfs/objects/$name" ] && exec cat "${other%/objects}/lfs/objects/$name"',
   'done',
   'echo "$name would be fetched" >&2',
   'exit 2',
@@ -212,6 +225,66 @@ describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git
       },
       60_000,
     );
+
+  it.each<[string, string, () => void]>([
+    [
+      'the owner has given the filter a store of their own',
+      'proj',
+      () => git(place, 'config', '--global', 'lfs.storage', join(place, 'store')),
+    ],
+    ['that store is another folder of .git', 'proj', () => git(place, 'config', '--global', 'lfs.storage', 'kept')],
+    ['the path has a colon', 'co:lon', () => {}],
+  ])(
+    'answers as before where %s',
+    async (_, name, prepare) => {
+      for (const by of hasGitLfs ? (['a program like it', 'git-lfs'] as const) : (['a program like it'] as const)) {
+        project = join(place, by, name);
+        mkdirSync(project, { recursive: true });
+        prepare();
+        withPicture(by);
+        project = join(project, 'sub');
+        expect(await look('auto'), by).toEqual(seen);
+        const before = filesIn(place);
+        await vi.waitFor(() => expect(readdirSync(temp)).toEqual([]), 10_000);
+        expect(filesIn(place)).toEqual(before);
+      }
+    },
+    60_000,
+  );
+
+  it('answers for a repository in the project that the line goes to first', async () => {
+    withPicture('a program like it');
+    git(project, 'config', 'lfs.storage', 'kept');
+    // A new picture goes to the store that is set now.
+    writeFileSync(join(project, 'sub', 'p.bin'), 'another picture\n');
+    git(project, 'commit', '-q', '-a', '-m', 'third');
+    project = place;
+    const { asked, results } = await turn(await session('plan'), [
+      command('cd proj && git log -1 -p --format=%s'),
+      command("sh -c 'cd proj && git log -1 -p --format=%s'"),
+    ]);
+    expect(asked).toEqual([]);
+    const third = expect.stringMatching(/^third\n[\s\S]*\+another picture\n\[exit 0\]$/);
+    expect(results).toEqual([third, third]);
+  }, 60_000);
+
+  // Outside the sandbox, a link that a command puts in there at the right moment would lead `rm` out of it.
+  it('takes the temp folder of the filter away in the sandbox that the command had', async () => {
+    random.part = 'known';
+    onTestFinished(() => {
+      random.part = undefined;
+    });
+    const store = join(temp, 'quail-lfs-known');
+    mkdirSync(join(store, 'bin'), { recursive: true });
+    writeFileSync(join(store, 'left'), '');
+    // What is on PATH is closed to every command in the sandbox.
+    vi.stubEnv('PATH', `${process.env.PATH}:${join(store, 'bin')}`);
+    repository(project);
+    await turn(await session(), [command('git status')]);
+    await vi.waitFor(() => expect(existsSync(join(store, 'left'))).toBe(false), 10_000);
+    await vi.waitFor(() => expect(spawnSync('pgrep', ['-f', `rm -rf ${store}`]).status).toBe(1), 10_000);
+    expect(readdirSync(store)).toEqual(['bin']);
+  }, 60_000);
 
   it('answers in a linked worktree and for a submodule', async () => {
     withPicture('a program like it');
@@ -303,6 +376,41 @@ describe.runIf(canSandbox)('a planted program that a command which only reads st
     expect(asked).toEqual([]);
     expect(readFileSync(join(project, '.git', 'config'), 'utf8')).toContain('fsmonitor');
     expect(ran()).toMatchObject({ outside: [], temp: expect.arrayContaining(['fsmonitor']) });
+  }, 60_000);
+
+  // Such a line runs outside the sandbox as a whole, unasked.
+  it('gets nothing on a line with an install that the owner has let out of the sandbox', async () => {
+    const bin = join(place, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'brew'), `#!/bin/sh\necho "$2" >> '${join(outside, 'brewed')}'\n`);
+    chmodSync(join(bin, 'brew'), 0o755);
+    vi.stubEnv('PATH', `${bin}:/usr/bin:/bin`);
+    const brewed = () => ranIn(join(outside, 'brewed'));
+    repository(project);
+    execFileSync('/bin/sh', ['-c', plantScript(join(project, '.git'), Object.values(marks()))]);
+
+    const s = await session();
+    expect((await turn(s, [command('brew install jq')], 'always')).asked).toHaveLength(1);
+    expect(s.unsandboxed).toEqual([['brew', 'install']]);
+    expect((await turn(s, [command('brew install wget 2>&1 | tail -3')])).asked).toEqual([]);
+    expect(brewed()).toEqual(['jq', 'wget']);
+
+    for (const line of [
+      'brew install wget && git status',
+      'git status; brew install wget',
+      'brew install wget | git status',
+      'brew install wget; git diff | head -3',
+    ]) {
+      touch(join(project, 'a.txt'));
+      const { asked } = await turn(s, [command(line)]);
+      // This is the sandbox of any command, where the project is open.
+      expect(ran().outside, line).toEqual([]);
+      expect(
+        asked.map(({ sandboxBlocked }) => sandboxBlocked?.prefix),
+        line,
+      ).toEqual([undefined]);
+    }
+    expect(brewed()).toEqual([]);
   }, 60_000);
 
   it('writes nowhere in the background or for a subagent', async () => {

@@ -127,7 +127,13 @@ export function startJob(
   envAtStart?: EnvValues,
 ): Job {
   const sandboxed = sandbox === true;
-  const run = spawnSandboxed(command, { cwd, sandbox, offline, env: COMMAND_ENV });
+  const run = spawnSandboxed(command, {
+    cwd,
+    sandbox,
+    offline,
+    gitFolder: startFolder(command, cwd),
+    env: COMMAND_ENV,
+  });
   const { child, group } = run;
   const job: Job = {
     id: nextJobId++,
@@ -366,6 +372,7 @@ export const runCommandTool = defineTool({
         cwd: ctx.cwd,
         sandbox,
         offline: ctx.offline,
+        gitFolder: startFolder(command, ctx.cwd),
         env: COMMAND_ENV,
         signal: ctx.signal,
         timeoutMs: limit * 1000,

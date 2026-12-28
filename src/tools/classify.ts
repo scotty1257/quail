@@ -117,11 +117,10 @@ const GIT_READ_ONLY = new Map<string, ArgCheck>([
 ]);
 
 /**
- * Programs that only read, so they run without asking, each with a check for the options that would run
- * code or write files, or make it go through the links in a folder: one that the project brings can lead to what is
- * private. `env` and `printenv` are left out on purpose: they print API keys into the model's context.
+ * The programs of READ_ONLY that start none that the project names, whatever files it holds. These may also run outside
+ * the sandbox, on a line with an install that the owner let out of it (isPlainReader).
  */
-const READ_ONLY = new Map<string, ArgCheck>([
+const PLAIN_READERS = new Map<string, ArgCheck>([
   ...['cat', 'df', 'echo', 'head', 'pwd', 'stat', 'tail', 'uname', 'wc', 'which', 'whoami'].map(
     (program): [string, ArgCheck] => [program, anyArgs],
   ),
@@ -141,6 +140,21 @@ const READ_ONLY = new Map<string, ArgCheck>([
       ...['-L', '-follow'], // follow links
     ),
   ],
+  ['ollama', ([sub]) => sub === 'list' || sub === 'ps' || sub === 'show'],
+]);
+
+/**
+ * Programs that only read, so they run without asking, each with a check for the options that would run
+ * code or write files, or make it go through the links in a folder: one that the project brings can lead to what is
+ * private. `env` and `printenv` are left out on purpose: they print API keys into the model's context.
+ *
+ * Those that are not PLAIN_READERS can start a program that the project names, and a command in the sandbox may have
+ * written that there: git by its config, npm by .npmrc, and the others where they are the launcher of a version manager
+ * (pyenv's .python-version, asdf's .tool-versions). They run unasked in a sandbox of their own (readingProfile in
+ * src/sandbox.ts).
+ */
+const READ_ONLY = new Map<string, ArgCheck>([
+  ...PLAIN_READERS,
   ['git', ([subcommand, ...args]) => GIT_READ_ONLY.get(subcommand)?.(args) ?? false],
   ['node', oneOf('-v', '--version')],
   [
@@ -153,13 +167,15 @@ const READ_ONLY = new Map<string, ArgCheck>([
   ['python', oneOf('--version')],
   ['python3', oneOf('--version')],
   ['uv', oneOf('--version')],
-  ['ollama', ([sub]) => sub === 'list' || sub === 'ps' || sub === 'show'],
 ]);
 
 const isReadOnly = ([program, ...args]: string[]) => READ_ONLY.get(program)?.(args) ?? false;
 
-/** Whether one command's words only read (`tail -8`, `grep x`): what the session's rerun prefixes let through. */
-export const isReadOnlyCommand = (argv: string[]) => isReadOnly(argv);
+/**
+ * Whether one command's words only read and start nothing that the project names (`tail -8`, `grep x`): what may stand
+ * beside an install that runs outside the sandbox (matchesRerunPrefix in src/agent/rerun.ts).
+ */
+export const isPlainReader = ([program, ...args]: string[]) => PLAIN_READERS.get(program)?.(args) ?? false;
 
 /**
  * `rm` (or `grm`, GNU's by Homebrew's name) with a recursive or forced option. Options may come after the files
@@ -2525,8 +2541,12 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
   );
 }
 
-/** The folder that the paths a command prints start from: where a plain `cd` at its start leads, else `cwd`. */
-export const startFolder = (cmd: string, cwd: string): string => resolve(cwd, LEADING_CD.exec(cmd)?.[1] ?? '.');
+/**
+ * The folder that a command runs in, which the paths it prints start from: where a plain `cd` at its start leads, also
+ * in a plain `sh -c '…'`, else `cwd`.
+ */
+export const startFolder = (cmd: string, cwd: string): string =>
+  resolve(cwd, LEADING_CD.exec(shellWrapped(cmd) ?? cmd)?.[1] ?? '.');
 
 /**
  * The folders whose sizes a line adds up with `du`, by the words that name them, or the one it runs in. `du` runs
