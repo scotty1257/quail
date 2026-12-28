@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,7 +79,9 @@ describe.each(WAYS)('a project that has git start programs, by %s', (_, plant) =
       const [, status = ''] = /<git_status>\n([\s\S]*?)\n<\/git_status>/.exec(said) ?? [];
       expect(status).toMatch(/^branch: main\nuncommitted changes:\n/);
       expect(status).toContain('?? c.txt');
-      expect(status).not.toContain('a.txt');
+      // Every file has the planted filter, so quail can't tell. It must not say that this one has changed.
+      expect(status).not.toMatch(/^.. a\.txt/m);
+      expect(status).toMatch(/not known to have changed, as quail does not run their git filter: a\.txt/);
     },
     60_000,
   );
@@ -125,11 +127,11 @@ describe.each(WAYS)('a project that has git start programs, by %s', (_, plant) =
   }, 60_000);
 
   it('starts none of them for /diff', async () => {
-    writeFileSync(join(dir, 'b.txt'), 'changed\n');
+    rmSync(join(dir, 'b.txt'));
     const { heading, patch } = await readChanges(withoutCheckpoints(dir), 'git');
     expect(ranIn(marker)).toEqual([]);
-    expect(heading).toMatch(/^Changes in the working tree/);
-    expect(patch).toContain('-two\n+changed\n');
+    expect(heading).toMatch(/^Changes in the working tree .*: a\.txt\)$/);
+    expect(patch).toContain('+++ /dev/null\n@@ -1 +0,0 @@\n-two\n');
     expect(patch).not.toContain('a.txt');
   }, 60_000);
 
