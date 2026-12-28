@@ -1,6 +1,7 @@
 import { DocumentError, type DocumentText, openDocument } from '../documents';
 import { MAX_PICTURE_BYTES, openedPicture } from '../documents/picture';
 import { bytes as inMegabytes } from '../util/format';
+import type { FilePlace } from '../util/plainfile';
 import type { ToolContext, ToolResult } from './registry';
 
 /** What read_file answers for a file that isn't text: the text of a document, or a picture. */
@@ -15,8 +16,12 @@ const DOCUMENT_BAR = '┊';
 const refused = (output: string, summary: string): ToolResult => ({ output, isError: true, summary });
 
 /** A picture for a model that sees it. One that doesn't is told so, and who can say what is in it. */
-async function pictureResult(path: string, picture: Buffer, ctx: ToolContext): Promise<ToolResult> {
-  const sees = await (ctx.canSeeImages ?? (async () => false))();
+async function pictureResult(
+  path: string,
+  { picture, place }: { picture: Buffer; place?: FilePlace },
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  const sees = await (ctx.canSeeImages ?? (async () => false))(place);
   if (!sees)
     return refused(`${path} is a picture, and you can't be shown it. Ask the user what is in it.`, 'a picture');
   if (picture.length > MAX_PICTURE_BYTES)
@@ -30,7 +35,12 @@ async function pictureResult(path: string, picture: Buffer, ctx: ToolContext): P
       `${path} is a picture of a kind you can't be shown, and quail couldn't convert it. Ask the user for a PNG or JPEG copy.`,
       "couldn't convert the picture",
     );
-  return { output: `${path} is a picture. You see it here.`, summary: 'a picture', images: [shown.toString('base64')] };
+  return {
+    output: `${path} is a picture. You see it here.`,
+    summary: 'a picture',
+    images: [shown.toString('base64')],
+    pictureOf: place,
+  };
 }
 
 /**
@@ -45,7 +55,7 @@ export async function openForReading(
 ): Promise<DocumentText | ToolResult | undefined> {
   try {
     const opened = await openDocument(abs, { name: path, size, signal: ctx.signal });
-    return opened && 'picture' in opened ? await pictureResult(path, opened.picture, ctx) : opened;
+    return opened && 'picture' in opened ? await pictureResult(path, opened, ctx) : opened;
   } catch (e) {
     if (e instanceof DocumentError) return refused(e.message, "can't be opened");
     throw e;

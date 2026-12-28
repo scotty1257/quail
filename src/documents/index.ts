@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { bytes as inMegabytes } from '../util/format';
-import { plainFilePart, readPlainFile } from '../util/plainfile';
+import { type FilePlace, plainFilePart, readPlacedFile } from '../util/plainfile';
 import { HEAD_BYTES, isPdf, kindOf, mayBeDocument, namesOffice, officeWords } from './kind';
 import { openOffice } from './openoffice';
 import { canReadPdf, DamagedPdf, readPdf } from './pdf';
@@ -18,8 +18,8 @@ export const MAX_DOCUMENT_BYTES = 50_000_000;
 /** How much of a zip too large to load is read to tell what it is: the names of some ten thousand parts, at its end. */
 const TAIL_BYTES = 1 << 20;
 
-/** A document as text, or the bytes of a picture. */
-export type Opened = DocumentText | { picture: Buffer };
+/** A document as text, or the bytes of a picture and where the file they came from is. */
+export type Opened = DocumentText | { picture: Buffer; place?: FilePlace };
 
 /** The file is a PDF or an Office file that quail doesn't load for its size. */
 const tooLarge = (name: string, size: number) =>
@@ -59,10 +59,10 @@ export async function openDocument(
       throw tooLarge(name, size);
     return undefined;
   }
-  const bytes = await readPlainFile(path);
+  const { bytes, place } = await readPlacedFile(path);
   const kind = kindOf(bytes, name);
   if (kind === undefined) return undefined;
-  if (kind === 'picture') return { picture: bytes };
+  if (kind === 'picture') return { picture: bytes, place };
   return kind === 'pdf' ? openPdf(bytes, name, signal) : openOffice(bytes, name, signal);
 }
 

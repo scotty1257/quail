@@ -14,6 +14,7 @@ import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
 import type { RequestCost } from '../util/cost';
+import type { FilePlace } from '../util/plainfile';
 import { headText, tailText } from '../util/text';
 import type { EnvValues } from './envvalues';
 import type { Openable } from './openable';
@@ -123,9 +124,10 @@ export interface ToolContext {
   readBlocked?: (tool: string, abs: string) => boolean;
   /**
    * Whether the session's current model can see images and may have those of this call (the screen tool's screenshot
-   * answers in words when not). A hosted model gets some tools' alone, once the owner says so (isShareable).
+   * answers in words when not). A hosted model gets some tools' alone, once the owner says so (isShareable): a tool
+   * that takes its picture of a file says which file that was, as it was opened.
    */
-  canSeeImages?: () => Promise<boolean>;
+  canSeeImages?: (of?: FilePlace) => Promise<boolean>;
   /** The conversation's 3D viewer (the part and scene view3d works on); kept across /code and /chat. */
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
@@ -225,6 +227,8 @@ export interface ToolResult {
    * repeated-call guard tells an edit that made something new from one that undoes another. It stays with the guard.
    */
   wrote?: WroteFile;
+  /** The file that the picture in `images` shows, as it was opened. It stays with the rule for hosted models (isShareable). */
+  pictureOf?: FilePlace;
   /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */
   ownerNotice?: string;
   /** Don't show this result in the transcript. */

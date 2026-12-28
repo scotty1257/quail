@@ -26,6 +26,7 @@ import {
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
+import type { FilePlace } from '../util/plainfile';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
 import { callTaint, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint } from './egress';
@@ -409,6 +410,7 @@ export class ToolRunner {
     let stopAfter = false;
     /** Whether tools' pictures were shared as the call started. */
     let sharedBefore = false;
+    let pictureOf: FilePlace | undefined;
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
@@ -429,7 +431,7 @@ export class ToolRunner {
       });
       const ctx: ToolContext = {
         ...common,
-        canSeeImages: async () => !!(await common.canSeeImages?.()) || this.mayShowHosted(tool, args),
+        canSeeImages: async (of) => !!(await common.canSeeImages?.()) || this.mayShowHosted(tool, args, of),
         // Commands that ran without a human looking at them are sandboxed.
         sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
@@ -490,7 +492,9 @@ export class ToolRunner {
         passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
       });
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
-      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined }; // for the guard only
+      pictureOf = result.pictureOf;
+      // Not for the model or the owner.
+      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined, pictureOf: undefined };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
       result = { ...result, ownerNotice: undefined };
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
@@ -591,7 +595,7 @@ export class ToolRunner {
       card: result.card,
       failed: !!traits.writesPath && !!result.isError,
       // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
-      shareable: sharedBefore && sharesToolPictures(this.host.config) && this.isShareable(tool, args),
+      shareable: sharedBefore && sharesToolPictures(this.host.config) && this.isShareable(tool, args, pictureOf),
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
@@ -603,14 +607,15 @@ export class ToolRunner {
       this.strike(state, name, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
   }
 
-  /** Whether a picture this call takes may ever go to a hosted model. */
-  private isShareable(tool: ToolDef, args: Record<string, unknown>): boolean {
-    return isShareable(tool.name, args, this.host.policy.taintContext(tool));
+  /** Whether a picture this call takes may ever go to a hosted model. `file`: the one it is of (ToolResult.pictureOf). */
+  private isShareable(tool: ToolDef, args: Record<string, unknown>, file: FilePlace | undefined): boolean {
+    const { policy } = this.host;
+    return isShareable(tool.name, args, policy.taintContext(tool), { file, hasRead: () => policy.hasRead() });
   }
 
   /** Whether the session's model is a hosted one that may have the picture this call is about to take. */
-  private mayShowHosted(tool: ToolDef, args: Record<string, unknown>): boolean {
-    return sharesWith(pictureSharing(this.host.config, this.host.model)) && this.isShareable(tool, args);
+  private mayShowHosted(tool: ToolDef, args: Record<string, unknown>, file: FilePlace | undefined): boolean {
+    return sharesWith(pictureSharing(this.host.config, this.host.model)) && this.isShareable(tool, args, file);
   }
 
   /** Counts a failed or refused call of the tool towards the heavy model, unless it asks that model itself. */

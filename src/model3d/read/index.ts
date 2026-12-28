@@ -1,6 +1,6 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { specialKind } from '../../util/plainfile';
+import { type FilePlace, readPlacedFile, specialKind } from '../../util/plainfile';
 import { checkMesh, MAX_FILE_BYTES, type Mesh, ModelError, unreadable } from '../mesh';
 import { readCad } from './cad';
 import { readGltf } from './gltf';
@@ -38,7 +38,14 @@ export function formatOf(path: string): ModelFormat | undefined {
  * file and what was wrong: an extension quail doesn't read, a missing or oversized file, a damaged or truncated one,
  * or one with no triangles. An aborted `signal` rejects with its AbortError, not a ModelError.
  */
-export async function readModel(path: string, signal?: AbortSignal): Promise<Mesh> {
+export const readModel = async (path: string, signal?: AbortSignal): Promise<Mesh> =>
+  (await readPlacedModel(path, signal)).mesh;
+
+/** readModel, with where the file really is that the mesh was read from (undefined when quail can't tell). */
+export async function readPlacedModel(
+  path: string,
+  signal?: AbortSignal,
+): Promise<{ mesh: Mesh; place: FilePlace | undefined }> {
   const name = basename(path);
   const format = formatOf(path);
   if (!format) {
@@ -60,18 +67,15 @@ export async function readModel(path: string, signal?: AbortSignal): Promise<Mes
         'Simplify the part, or export it as binary STL, and open it again.',
     );
   }
-  if (format === 'step' || format === 'iges' || format === 'brep') {
-    const mesh = await readCad(path, format, signal);
-    checkMesh(mesh, name);
-    return mesh;
-  }
-  const bytes = await readFile(path, { signal }).catch((error: unknown) => {
+  const { bytes: file, place } = await readPlacedFile(path, signal).catch((error: unknown) => {
     if (signal?.aborted) throw error;
     throw unreadable(error, name);
   });
-  const mesh = parse(format, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), name);
+  const bytes = new Uint8Array(file.buffer, file.byteOffset, file.byteLength);
+  const isCad = format === 'step' || format === 'iges' || format === 'brep';
+  const mesh = isCad ? await readCad(bytes, name, format, signal) : parse(format, bytes, name);
   checkMesh(mesh, name);
-  return mesh;
+  return { mesh, place };
 }
 
 function parse(format: 'stl' | 'obj' | 'ply' | '3mf' | 'gltf', bytes: Uint8Array, name: string): Mesh {

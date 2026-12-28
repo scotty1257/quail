@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +19,7 @@ import { createSession } from '../src/modes';
 import { loadSettings, trustProject } from '../src/settings';
 import * as store from '../src/store/db';
 import { builtinTool, defineTool, type ToolDef } from '../src/tools/registry';
+import type { FilePlace } from '../src/util/plainfile';
 import { fakeChrome, page } from './fake-chrome';
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
@@ -394,6 +395,22 @@ describe('a picture file with something secret about it', TURNS, () => {
         return 'innocent.png';
       },
     ],
+    ['in a system temp folder', () => put(join(realTempDir('shared-elsewhere'), 'shot.png'))],
+    [
+      'a link among the dependencies to one outside the project',
+      () => {
+        mkdirSync(join(cwd, 'node_modules', 'pkg'), { recursive: true });
+        symlinkSync(put(join(home, 'Desktop', 'shot.png')), join(cwd, 'node_modules', 'pkg', 'logo.png'));
+        return 'node_modules/pkg/logo.png';
+      },
+    ],
+    [
+      'a second name in the project of one outside it',
+      () => {
+        linkSync(put(join(home, 'Desktop', 'shot.png')), join(cwd, 'innocent.png'));
+        return 'innocent.png';
+      },
+    ],
     ['a picture an MCP server left', () => put(join(cwd, '.quail', 'images', 'shot.png')) && '.quail/images/shot.png'],
     [
       'a link to one an MCP server left',
@@ -444,6 +461,174 @@ describe('a picture file with something secret about it', TURNS, () => {
     await say(s, 'Look.');
     expect(lastSent(router)).toContain('The snapshot is');
     expect(lastSent(router)).not.toContain('image_url');
+  });
+});
+
+describe('a file is judged as it was when it was opened', TURNS, () => {
+  /** A link in the project to a file outside it, and what makes it lead to the project's own file instead. */
+  function link(name: string, own: string): () => void {
+    const [outside, at] = [join(home, 'Desktop', name), join(cwd, name)];
+    mkdirSync(dirname(outside), { recursive: true });
+    copyFileSync(join(cwd, own), outside);
+    symlinkSync(outside, at);
+    return () => {
+      rmSync(at);
+      symlinkSync(own, at);
+    };
+  }
+  const snapshot = [call('view3d', { action: 'snapshot' }), { content: 'No.' }];
+  const staysHere = () => {
+    expect(lastSent(router)).toContain('The snapshot is');
+    expect(lastSent(router)).not.toContain('image_url');
+  };
+
+  it('a link in the project to a file of the project is one of its files', async () => {
+    mkdirSync(join(cwd, 'node_modules', 'pkg'), { recursive: true });
+    symlinkSync(join('..', '..', 'chart.png'), join(cwd, 'node_modules', 'pkg', 'logo.png'));
+    router.script = [call('read_file', { path: 'node_modules/pkg/logo.png' }), { content: 'I see.' }];
+    const shown: AgentEvent[] = [];
+    await say(session(), 'Look.', { on: (e) => void shown.push(e) });
+    expect(carried(lastSent(router))).toEqual(['read_file']);
+    // Where the file really is goes by the rule alone: no window and no model is told.
+    expect(JSON.stringify(shown) + lastSent(router)).not.toContain('pictureOf');
+  });
+
+  it('read_file: the link leads into the project by the time the picture is judged', async () => {
+    const turn = link('swapped.png', 'chart.png');
+    const s = session();
+    const readFile = s.tools.find((t) => t.name === 'read_file') as ToolDef;
+    replaceTool(s, {
+      ...readFile,
+      run: (args, ctx) =>
+        readFile.run(args, {
+          ...ctx,
+          // The first thing asked once the file was read.
+          canSeeImages: async (of) => {
+            turn();
+            return !!(await ctx.canSeeImages?.(of));
+          },
+        }),
+    });
+    router.script = [call('read_file', { path: 'swapped.png' }), { content: 'No.' }];
+    await say(s, 'Look.');
+    expect(router.requests).toHaveLength(2);
+    for (const request of sent(router)) expect(request).not.toContain('image_url');
+  });
+
+  it('view3d: the link leads into the project since the model opened the part', async () => {
+    const turn = link('part.stl', 'cube.stl');
+    const s = session();
+    router.script = [call('view3d', { action: 'open', path: 'part.stl' }), ...snapshot];
+    await say(s, 'Look.', { on: (e) => e.type === 'tool_end' && e.result.output.startsWith('Opened') && turn() });
+    staysHere();
+  });
+
+  it.each(['open', 'saved'])('view3d: it does since the owner opened the part: %s', async (how) => {
+    const turn = link('part.stl', 'cube.stl');
+    const s = session();
+    const viewer = s.viewer3d!;
+    await viewer.open(join(cwd, 'part.stl'));
+    if (how === 'saved') await viewer.restore(viewer.scene!);
+    turn();
+    router.script = [...snapshot];
+    await say(s, 'Look.');
+    staysHere();
+  });
+
+  it('view3d: another part was opened while the picture was drawn, so it may be of either', async () => {
+    link('part.stl', 'cube.stl');
+    const s = session();
+    const viewer = s.viewer3d!;
+    await viewer.open(join(cwd, 'part.stl'));
+    viewer.link = {
+      sceneChanged: () => {},
+      snapshot: async () => {
+        await viewer.open(join(cwd, 'cube.stl'));
+        return { png: PICTURES.view3d, visible: [], hiddenFlags: [] };
+      },
+    };
+    router.script = [...snapshot];
+    await say(s, 'Look.');
+    staysHere();
+  });
+
+  it('view3d: a part of the project goes also when the owner opened it, or a saved conversation did', async () => {
+    const s = session();
+    const viewer = s.viewer3d!;
+    await viewer.open(join(cwd, 'cube.stl'));
+    await viewer.restore(viewer.scene!);
+    router.script = [...snapshot];
+    await say(s, 'Look.');
+    expect(carried(lastSent(router))).toEqual(['view3d']);
+  });
+});
+
+describe('once the egress guard holds something against the conversation', TURNS, () => {
+  /** The calls that copy a file of the Desktop into the project as `name`, straight or by way of a temp folder. */
+  function copied(name: string, own: string, byWayOfTemp = false): Reply[] {
+    const outside = join(home, 'Desktop', own);
+    mkdirSync(dirname(outside), { recursive: true });
+    copyFileSync(join(cwd, own), outside);
+    const stop = join(realTempDir('shared-stop'), own);
+    const copies = byWayOfTemp
+      ? [
+          [outside, stop],
+          [stop, name],
+        ]
+      : [[outside, name]];
+    return copies.map(([from, to]) => call('run_command', { command: `cp ${from} ${to}` }));
+  }
+  const opened: [string, string, string, Reply[]][] = [
+    ['read_file', 'copy.png', 'chart.png', [call('read_file', { path: 'copy.png' })]],
+    [
+      'view3d',
+      'copy.stl',
+      'cube.stl',
+      [call('view3d', { action: 'open', path: 'copy.stl' }), call('view3d', { action: 'snapshot' })],
+    ],
+  ];
+
+  describe.each(opened)('a file that %s opens', (_, name, own, open) => {
+    it.each([
+      ['a copy', false, true],
+      ['a copy that went through a temp folder', true, true],
+      ['a copy, with the guard’s questions turned off', false, false],
+      ['a copy through a temp folder, with its questions turned off', true, false],
+    ])('stays, and a mockup still goes: %s', async (_how, byWayOfTemp, askNetworkAfterSecrets) => {
+      const s = session({ patch: { permissions: { ...DEFAULTS.permissions, askNetworkAfterSecrets } } });
+      const copies = copied(name, own, byWayOfTemp);
+      router.script = [...copies, ...open, ...LOOKS.mockup, { content: 'No.' }];
+      await say(s, 'Copy it, then look.');
+      expect(router.requests).toHaveLength(copies.length + open.length + 2);
+      expect(existsSync(join(cwd, name))).toBe(true);
+      expect(carried(lastSent(router))).toEqual(['mockup']);
+    });
+  });
+
+  it('a subagent’s file stays too, when the conversation that sent it made the copy', async () => {
+    // Where the subagent's model runs is looked up first, which asks Ollama as well.
+    const s = session({ patch: { host: local.base } });
+    router.script = [
+      ...copied('copy.png', 'chart.png'),
+      call('task', { task: 'Look at copy.png', agent: 'general' }),
+      call('read_file', { path: 'copy.png' }),
+      { content: 'No.' },
+      { content: JSON.stringify({ conclusion: 'No.', evidence: [], files: [] }) },
+      { content: 'Done.' },
+    ];
+    await say(s, 'Have it looked at.');
+    expect(sent(router).join('\n')).toContain("you can't be shown it");
+    for (const request of sent(router)) expect(request).not.toContain('image_url');
+  });
+
+  it('one that went before still goes, in its place', async () => {
+    const s = session();
+    await look(s, 'read_file');
+    router.script = [...copied('copy.png', 'chart.png'), { content: 'Copied.' }, { content: 'Yes.' }];
+    await say(s, 'Copy the other one.');
+    await say(s, 'Sure?');
+    expect(carried(lastSent(router))).toEqual(['read_file']);
+    expect(new Set(extending(router))).toEqual(new Set([true]));
   });
 });
 
@@ -625,16 +810,37 @@ it('a subagent’s report is asked for without them when the setting went off af
 });
 
 describe('which calls take a picture that may go', () => {
-  const at = () => ({ cwd });
+  const tool = (name: string) => builtinTool(name) as ToolDef;
+  const goes = (name: string, by: ToolDef | undefined, file?: FilePlace, hasRead = false) =>
+    isShareable(name, { path: 'chart.png' }, { cwd, tool: by }, { file, hasRead: () => hasRead });
 
   it('those of quail’s own tools that say so, by the tool that runs and not by its name', () => {
-    const tool = (name: string) => builtinTool(name) as ToolDef;
-    expect(isShareable('mockup', {}, { ...at(), tool: tool('mockup') })).toBe(true);
-    expect(isShareable('mockup', {}, { ...at(), tool: serverTool('mock', 'up') })).toBe(false);
-    expect(isShareable('mockup', {}, at())).toBe(false);
-    expect(isShareable('mockup', {}, { ...at(), tool: tool('screen') })).toBe(false);
-    expect(isShareable('read_file', { path: 'chart.png' }, { ...at(), tool: tool('read_file') })).toBe(true);
-    expect(isShareable('read_file', { path: '.quail/IMAGES/a.png' }, { ...at(), tool: tool('read_file') })).toBe(false);
+    expect(goes('mockup', tool('mockup'))).toBe(true);
+    expect(goes('mockup', serverTool('mock', 'up'))).toBe(false);
+    expect(goes('mockup', undefined)).toBe(false);
+    expect(goes('mockup', tool('screen'))).toBe(false);
+  });
+
+  it('of a file only when quail knows which one was opened, and it is the project’s alone', () => {
+    const own = { real: join(cwd, 'chart.png'), links: 1 };
+    for (const name of ['read_file', 'view3d']) {
+      const args = name === 'view3d' ? { action: 'open', path: 'cube.stl' } : { path: 'chart.png' };
+      const of = (file: FilePlace | undefined, hasRead = false) =>
+        isShareable(name, args, { cwd, tool: tool(name) }, { file, hasRead: () => hasRead });
+      expect(of(own), name).toBe(true);
+      expect(of(own, true), name).toBe(false);
+      expect(of(undefined), name).toBe(false);
+      expect(of({ ...own, links: 2 }), name).toBe(false);
+      for (const real of [
+        join(home, 'Desktop', 'chart.png'),
+        `${cwd}-2/chart.png`,
+        join(cwd, '.env.png'),
+        join(cwd, '.quail', 'IMAGES', 'a.png'),
+        '/private/tmp/chart.png',
+      ])
+        expect(of({ real, links: 1 }), `${name} ${real}`).toBe(false);
+    }
+    expect(goes('mockup', tool('mockup'), undefined, true)).toBe(true);
   });
 });
 

@@ -85,9 +85,22 @@ export class EgressPolicy {
   /** What tainted this conversation, when the egress guard is on; scans the messages it hasn't looked at yet first. */
   egressTaint(): string | undefined {
     if (this.s.config.permissions.askNetworkAfterSecrets === false) return undefined;
+    this.scan();
+    return this.s.egress.taint;
+  }
+
+  /**
+   * Whether the guard has noted anything of what this conversation read, or may yet: an output that is still being
+   * judged counts. Also when its questions are turned off, which says nothing about what was read (isShareable).
+   */
+  hasRead(): boolean {
+    this.scan();
+    return this.s.egress.toSave !== '';
+  }
+
+  private scan(): void {
     const { messages } = this.s.conversation.view;
     const { arriving } = this.s;
     this.s.egress.scan(arriving ? [...messages, arriving] : messages, this.s.cwd);
-    return this.s.egress.taint;
   }
 }
