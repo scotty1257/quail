@@ -1187,6 +1187,19 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
       expect(had).toEqual([['reasoning', 'thinking']]);
     });
 
+    it('a refusal without a reason still leads to the picture when the try without the reasoning gets one', async () => {
+      const s = refusing((has) => {
+        if (!has('reasoning')) return 'An earlier part of the conversation is missing';
+        return has('picture') ? NO_REASON : undefined;
+      });
+      expect(await say(s, 'Look.')).toEqual([expect.stringMatching(/gave no reason/)]);
+      expect(had).toEqual([
+        ['picture', 'reasoning', 'thinking'],
+        ['picture', 'thinking'],
+        ['reasoning', 'thinking'],
+      ]);
+    });
+
     it('a refusal that names the picture is not tried without anything else, whatever more it names', async () => {
       const s = refusing((has) => (has('picture') ? 'Image input is not available while reasoning' : undefined));
       await say(s, 'Look.');
@@ -1199,7 +1212,7 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
     it('six requests are the most, and then the owner reads why the whole message was refused', async () => {
       const s = refusing((has) => (has('thinking') && !has('reasoning') ? MISSING : NO_REASON));
       await expect(say(s, 'Look.')).rejects.toThrow(
-        /400: Provider returned error\. The server didn't answer without the picture that a tool took either/,
+        /400: Provider returned error — .*got: .*reasoning_content is missing.*\. The server didn't answer without the picture that a tool took either/,
       );
       expect(had).toEqual([
         ['picture', 'reasoning', 'thinking'],
@@ -1207,7 +1220,7 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
         ['picture'],
         ['reasoning', 'thinking'],
         ['thinking'],
-        [],
+        ['thinking'], // turned off, since what the server says it misses is the reasoning
       ]);
       // None of the three is blamed for it.
       had = [];

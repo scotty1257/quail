@@ -136,6 +136,7 @@ export function forkSession(current: Session, count: number): Session {
   const next = resumeSession(current, saved, current.savedIn, hasExpert);
   next.egress.fromElsewhere = current.egress.fromElsewhere;
   next.toldGone = current.toldGone;
+  next.toldThinking = new Set(current.toldThinking);
   next.keepLooking(current);
   if (!touchedPlan(leftOut)) next.plan = structuredClone(current.plan);
   next.sharePrefix(current);
@@ -186,6 +187,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   next.grounding = current.grounding;
   next.webChoice = current.webChoice;
   next.toldGone = current.toldGone;
+  next.toldThinking = new Set(current.toldThinking);
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;

@@ -151,6 +151,9 @@ async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): P
       onReasoningRefused: () => {
         ownReasoning = undefined;
       },
+      onReasoningLeftOut: () => {
+        ownReasoning = undefined;
+      },
       // A standalone request is cut to fit by the caller, and one a little too long is better cut than refused.
       refuseTooLong: !req.standalone,
       signal: watch.signal,

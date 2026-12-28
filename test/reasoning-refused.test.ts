@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import type { Session } from '../src/agent/session';
-import { switchMode } from '../src/interaction/lifecycle';
+import { thinkingRefusedNotice } from '../src/agent/think';
+import { DEFAULTS } from '../src/config';
+import { forkSession, switchMode } from '../src/interaction/lifecycle';
 import { calibration, resetCalibrationCache } from '../src/llm/calibration';
-import { alwaysThinks, forgetThinkMarks } from '../src/llm/client';
+import { alwaysThinks, forgetThinkMarks, rememberAlwaysThinks } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import * as store from '../src/store/db';
 import type { Reply } from './fake-ollama';
@@ -159,52 +161,194 @@ describe('a trouble that only names thinking', () => {
   });
 });
 
-describe('a trouble with thinking in words quail does not know', () => {
-  const MISSING = 'thinking is enabled but reasoning_content is missing in assistant tool call message at index 3';
-  const ONLY_THINKS = 'Budget 0 is invalid. This model only works in thinking mode.';
-  const on = { enabled: true };
-  const off = { enabled: false };
-  const asks = (b: Record<string, unknown>, for_: object) => JSON.stringify(b.reasoning) === JSON.stringify(for_);
-  /** Refuses to think while a tool call in the request lacks its reasoning, as Moonshot does. */
-  const wantsReasoning = (b: Record<string, unknown>): Reply | undefined =>
-    asks(b, on) && messagesOf(b).some((m) => 'tool_calls' in m && !m.reasoning_details)
-      ? { error: { status: 400, message: MISSING } }
-      : undefined;
+const on = { enabled: true };
+const off = { enabled: false };
+const asks = (b: Record<string, unknown>, for_: object) => JSON.stringify(b.reasoning) === JSON.stringify(for_);
+const refusal = (message: string): Reply => ({ error: { status: 400, message } });
+const MISSING = 'thinking is enabled but reasoning_content is missing in assistant tool call message at index 3';
 
-  /** A conversation with a tool call that has lost its reasoning, on a server that wants it. */
-  async function lost(cause: 'mode' | 'text') {
-    let s = await sessionOn({ router });
-    s.think = true;
-    router.responder = wantsReasoning;
-    router.script = [thought('one', read()), thought('two', { content: 'a' })];
-    expect(await told(s, 'first')).toEqual([]);
-    if (cause === 'mode') s = switchMode(s, 'chat');
-    else {
-      const changed = s.conversation.view.messages.map((m) => (m.role === 'user' ? { ...m, content: 'new' } : m));
-      s.conversation.apply({ kind: 'rewrite', map: () => changed });
-    }
-    s.hostedRetryMs = 1;
-    s.think = true;
-    router.requests = [];
+/**
+ * Refuses to think while a tool call in the request lacks its reasoning. Without the thinking field some servers think
+ * all the same (`thinksUnasked`, as DeepSeek does), and others don't.
+ */
+const wantsReasoning =
+  (thinksUnasked: boolean, no = refusal(MISSING)) =>
+  (b: Record<string, unknown>): Reply | undefined => {
+    const asked = b.reasoning as { enabled?: boolean } | undefined;
+    const thinks = asked ? asked.enabled !== false : thinksUnasked;
+    return thinks && messagesOf(b).some((m) => 'tool_calls' in m && !m.reasoning_details) ? no : undefined;
+  };
+
+/** What makes a conversation lose the reasoning it has. */
+const LOSSES = {
+  'a change of mode': (s: Session) => switchMode(s, 'chat'),
+  'a shortened tool output': (s: Session) => {
+    const shorter = s.conversation.view.messages.map((m) => (m.role === 'tool' ? { ...m, content: 'cut' } : m));
+    s.conversation.apply({ kind: 'rewrite', map: () => shorter });
     return s;
-  }
+  },
+  'a summary': (s: Session) => {
+    const pinned = { task: 't', constraints: [], decisions: [], files: [], progress: 'p' };
+    const basis = s.conversation.view.generation;
+    s.conversation.apply({ kind: 'compact', basis, cut: 0, pinned, tokensOf: () => 1 });
+    return s;
+  },
+};
 
-  it.each(['mode', 'text'] as const)('takes the field out of that request only: a change of %s', async (cause) => {
-    const s = await lost(cause);
-    router.script = [{ content: 'b' }, { content: 'c' }];
-    for (const text of ['second', 'third']) expect(await told(s, text)).toEqual([]);
-    expect(thinking()).toEqual([on, undefined, on, undefined]);
+/** A conversation with a tool call that has lost its reasoning, on a server that wants it. */
+async function lost(cause: keyof typeof LOSSES, responder = wantsReasoning(true)) {
+  const begins = await sessionOn({ router });
+  begins.think = true;
+  router.responder = responder;
+  router.script = [thought('one', read()), thought('two', { content: 'a' })];
+  expect(await told(begins, 'first')).toEqual([]);
+  const s = LOSSES[cause](begins);
+  s.hostedRetryMs = 1;
+  s.think = true;
+  router.requests = [];
+  return s;
+}
+
+describe('a server that wants reasoning which is gone', () => {
+  const FROM_DEEPSEEK = 'The `reasoning_content` in the thinking mode must be passed back to the API.';
+  const FROM_CLAUDE =
+    'messages.3.content.0.type: Expected `thinking` or `redacted_thinking`, but found `tool_use`. When `thinking` is enabled, a final `assistant` message must start with a thinking block.';
+  const causes = Object.keys(LOSSES) as (keyof typeof LOSSES)[];
+  const wordings: [string, Reply][] = [
+    ['Moonshot', refusal(MISSING)],
+    ['DeepSeek', refusal(FROM_DEEPSEEK)],
+    ['DeepSeek, by another wording', refusal('Missing `reasoning_content` field in the assistant message at index 3.')],
+    ['Claude', refusal(FROM_CLAUDE)],
+    ['Claude, through OpenRouter', { error: { ...BOUND, metadata: { raw: FROM_CLAUDE } } }],
+    ['Moonshot, in the stream', { streamErrorValue: { code: 400, message: MISSING } }],
+  ];
+
+  describe.each([
+    ['thinks', true],
+    ['does not think', false],
+  ])('and %s when it is not asked to', (_, thinksUnasked) => {
+    it.each(wordings.flatMap(([from, no]) => causes.map((cause) => [from, cause, no] as const)))(
+      'answers with thinking off, for that request only: %s, after %s',
+      async (_from, cause, no) => {
+        const s = await lost(cause, wantsReasoning(thinksUnasked, no));
+        router.script = [{ content: 'b' }, { content: 'c' }];
+        for (const text of ['second', 'third']) expect((await told(s, text)).join()).not.toContain('ERROR');
+        expect(thinking()).toEqual([on, off, on, off]);
+        expect(s.think).toBe(true);
+      },
+    );
   });
 
-  it('keeps the reasoning when it was the field that had to go', async () => {
-    const s = await lost('mode');
+  it('gets the reasoning of later steps, when it was only thinking that had to go', async () => {
+    const s = await lost('a change of mode');
     router.script = [thought('three', { content: 'b' }), { content: 'c' }];
-    for (const text of ['second', 'third']) expect(await told(s, text)).toEqual([]);
-    expect(thinking()).toEqual([on, undefined, on, on, undefined]);
+    for (const text of ['second', 'third']) await told(s, text);
+    expect(thinking()).toEqual([on, off, on, on, off]);
     expect(carried()).toEqual([[], [], ['three'], [], []]);
     router.responder = undefined;
     await told(s, 'fourth');
     expect(carried().at(-1)).toEqual(['three']);
+  });
+
+  it('is asked without the field when the model is known to refuse Off', async () => {
+    const s = await lost('a change of mode', wantsReasoning(false));
+    rememberAlwaysThinks(CLAUDE);
+    router.script = [{ content: 'b' }];
+    const said = (await told(s, 'second')).join();
+    expect(said).not.toMatch(/ERROR|without thinking/);
+    expect(thinking()).toEqual([on, undefined]);
+  });
+
+  it('is asked no third time when it refuses Off as well, and nothing is remembered of it', async () => {
+    const mandatory = 'Reasoning is mandatory for this endpoint and cannot be disabled.';
+    const s = await lost('a change of mode');
+    const wants = router.responder!;
+    router.responder = (b) => (asks(b, off) ? refusal(mandatory) : wants(b));
+    const error = (await told(s, 'second')).at(-1);
+    expect(error).toMatch(/^ERROR .*reasoning_content is missing.*Reasoning is mandatory/);
+    expect(thinking()).toEqual([on, off]);
+    expect(alwaysThinks(CLAUDE)).toBe(false);
+  });
+});
+
+describe('the requests of a step', () => {
+  // Quail remembers it of a model for as long as it runs, so each of these is another one.
+  let toollessModels = 0;
+  const begunToolless = () => begun({ model: `openrouter/anthropic/claude-bare-${toollessModels++}` });
+  const NO_TOOLS = { error: { status: 404, message: 'No endpoints found that support tool use.' } };
+
+  it.each([
+    ['three', false, [on, on, off]],
+    ['four, when the model takes no tools either', true, [on, on, off, off]],
+  ])('are at most %s', async (_, toolless, asked) => {
+    const s = await begunToolless();
+    router.responder = (b) => {
+      if (carries(b)) return { error: BOUND };
+      if (!asks(b, off)) return refusal(MISSING);
+      return toolless && b.tools ? NO_TOOLS : { content: 'c' };
+    };
+    expect((await told(s, 'third')).join()).not.toContain('ERROR');
+    expect(thinking()).toEqual(asked);
+    expect(kept(s)).toBe(2);
+  });
+
+  it('are four at most in any order, and leave the reasoning kept when it was thinking that had to go', async () => {
+    const s = await begunToolless();
+    router.responder = (b) => {
+      if (carries(b)) return { error: BOUND };
+      if (b.tools) return NO_TOOLS;
+      return b.reasoning ? refusal('thinking: bad tag') : { content: 'c' };
+    };
+    expect((await told(s, 'third')).join()).not.toContain('ERROR');
+    expect(thinking()).toEqual([on, on, on, undefined]);
+    expect(kept(s)).toBe(2);
+  });
+
+  it('are four at most when the last is refused as well', async () => {
+    const s = await begunToolless();
+    router.responder = (b) => {
+      if (carries(b)) return { error: BOUND };
+      if (!asks(b, off)) return refusal(MISSING);
+      return b.tools ? NO_TOOLS : refusal('Thinking has to stay on.');
+    };
+    expect((await told(s, 'third')).at(-1)).toMatch(/^ERROR .*Thinking has to stay on/);
+    expect(thinking()).toEqual([on, on, off, off]);
+  });
+
+  it('is one for a provider that gets no field for thinking, since another would be the same', async () => {
+    const s = await sessionOn({ router }, { model: 'nim/meta/llama-5' });
+    setProviders({ ...s.config.providers, nim: { baseUrl: `${router.base}/v1`, apiKey: 'k' } });
+    s.think = true;
+    router.responder = () => refusal('thinking: bad tag');
+    expect((await told(s, 'hi')).at(-1)).toContain('thinking: bad tag');
+    expect(thinking()).toEqual([undefined]);
+  });
+
+  it('are three when each is refused, and the error says why each was', async () => {
+    const s = await begun();
+    router.responder = (b) =>
+      refusal(carries(b) ? 'The signature is wrong.' : asks(b, off) ? 'Thinking has to stay on.' : MISSING);
+    const error = (await told(s, 'third')).at(-1);
+    expect(error).toMatch(/^ERROR .*The signature is wrong.*reasoning_content is missing.*Thinking has to stay on/);
+    expect(thinking()).toEqual([on, on, off]);
+    expect(kept(s)).toBe(2);
+  });
+});
+
+describe('a trouble with thinking in words quail does not know', () => {
+  const ONLY_THINKS = 'Budget 0 is invalid. This model only works in thinking mode.';
+
+  it.each([
+    'reasoning.effort: high is not one of low, medium',
+    '`reasoning_effort` must be one of `none` or `default`',
+    "thinking: Input tag 'adaptive' found using 'type' does not match any of the expected tags: 'disabled', 'enabled'",
+    '`max_tokens` must be greater than `thinking.budget_tokens`.',
+  ])('is asked without the field, since it may be one that refuses Off too: %s', async (message) => {
+    const s = await sessionOn({ router });
+    s.think = 'high';
+    router.responder = (b) => (b.reasoning ? refusal(message) : { content: 'ok' });
+    for (const text of ['first', 'second']) expect((await told(s, text)).join()).not.toContain('ERROR');
+    expect(thinking()).toEqual([{ effort: 'high' }, undefined, { effort: 'high' }, undefined]);
   });
 
   it.each([
@@ -215,7 +359,7 @@ describe('a trouble with thinking in words quail does not know', () => {
     const s = await sessionOn({ router });
     s.think = false;
     router.responder = (b) => (asks(b, off) ? no : { content: 'ok' });
-    for (const text of ['first', 'second']) expect(await told(s, text)).toEqual([]);
+    for (const text of ['first', 'second']) expect((await told(s, text)).join()).not.toContain('ERROR');
     expect(thinking()).toEqual([off, undefined, off, undefined]);
     expect(alwaysThinks(CLAUDE)).toBe(false);
   });
@@ -240,6 +384,108 @@ describe('a trouble with thinking in words quail does not know', () => {
     llama.responder = () => ({ error: { status: 400, message } });
     expect((await told(s, 'hi')).at(-1)).toContain(message);
     expect(llama.requests).toHaveLength(1);
+  });
+
+  it.each([
+    { message: 'Failed to parse the reasoning of the reply' },
+    { message: 'invalid argument' },
+    { type: 'invalid_request_error', message: 'thinking: bad' },
+    { code: 500, message: 'thinking failed' },
+  ])('is a failure like any other in the stream of a local server, which is asked again: %j', async (error) => {
+    const s = await sessionOn({ router, llama }, { model: LOCAL });
+    s.think = true;
+    llama.responder = () => ({ streamErrorValue: error });
+    expect((await told(s, 'hi')).at(-1)).toContain(error.message);
+    expect(llama.requests).toHaveLength(5);
+    expect(new Set(llama.requests.map((r) => JSON.stringify(r))).size).toBe(1);
+  });
+});
+
+describe('thinking that a server refuses as it is set', () => {
+  const REASON = 'reasoning.effort: high is not one of low, medium';
+  const refusesLevel = (b: Record<string, unknown>) => (asks(b, { effort: 'high' }) ? refusal(REASON) : undefined);
+  /** The notices of a turn on a server that takes no high level. */
+  const inTurn = (s: Session) => {
+    router.responder = refusesLevel;
+    s.hostedRetryMs = 1;
+    s.think = 'high';
+    return told(s, 'go on');
+  };
+
+  it('is told once in a conversation, with the reason and what to change', async () => {
+    const s = await sessionOn({ router });
+    const [notice, ...more] = await inTurn(s);
+    expect(more).toEqual([]);
+    for (const part of [CLAUDE, 'high', REASON, '/think']) expect(notice).toContain(part);
+    expect(await inTurn(s)).toEqual([]);
+    expect(await inTurn(switchMode(s, 'chat'))).toEqual([]);
+    expect(await inTurn(forkSession(s, s.conversation.view.messages.length))).toEqual([]);
+    expect(await inTurn(await sessionOn({ router }))).toEqual([notice]);
+  });
+
+  it('is told once for each model', async () => {
+    const s = await sessionOn({ router });
+    const [first] = await inTurn(s);
+    s.model = GPT;
+    const [second, ...more] = await inTurn(s);
+    expect(more).toEqual([]);
+    expect(second).toBe(first.replaceAll(CLAUDE, GPT));
+    s.model = CLAUDE;
+    expect(await inTurn(s)).toEqual([]);
+  });
+
+  it.each([
+    ['none came', { error: { status: 402, message: 'No credits.' } }],
+    ['it broke off', { content: 'Well', streamErrorValue: { code: 400, message: 'No credits.' } }],
+  ] as [string, Reply][])('is told with the next answer when %s', async (_, instead) => {
+    const s = await sessionOn({ router });
+    s.think = 'high';
+    router.responder = (b) => (b.reasoning ? refusal(REASON) : instead);
+    expect(await told(s, 'hi')).toEqual([expect.stringMatching(/^ERROR .*No credits/)]);
+    expect(await inTurn(s)).toHaveLength(1);
+  });
+
+  it('names what the provider said, not only that OpenRouter got an error', async () => {
+    const s = await sessionOn({ router });
+    s.think = 'high';
+    const raw = JSON.stringify({ error: { message: REASON } });
+    router.responder = (b) => (b.reasoning ? { error: { ...BOUND, metadata: { raw } } } : { content: 'ok' });
+    expect((await told(s, 'hi'))[0]).toContain(`Provider returned error: ${REASON}`);
+  });
+
+  it('says that the answer came without thinking, when the server wanted reasoning that is gone', async () => {
+    const s = await lost('a change of mode');
+    const [notice, ...more] = await told(s, 'second');
+    expect(more).toEqual([]);
+    for (const part of ['without thinking', MISSING, '/think', 'new conversation']) expect(notice).toContain(part);
+    expect(await told(s, 'third')).toEqual([]);
+  });
+
+  it('names the setting when it was quail that turned thinking off for a step', async () => {
+    const only = refusal('Budget 0 is invalid. This model only works in thinking mode.');
+    for (const policy of ['router', 'fixed'] as const) {
+      const s = await sessionOn({ router }, { patch: { thinking: { ...DEFAULTS.thinking, policy } } });
+      s.think = true;
+      const script = [read(), read(), { content: 'ok' }];
+      router.responder = (b) => (asks(b, off) ? only : script.shift());
+      const said = await told(s, 'look');
+      expect(said).toHaveLength(policy === 'router' ? 1 : 0);
+      if (policy === 'router') for (const part of ['policy = "fixed"', '[thinking]']) expect(said[0]).toContain(part);
+      router.reset();
+    }
+  });
+
+  it('is not told when there is nothing to change: a step that goes without thinking once, with a fixed policy', () => {
+    const once = { reason: REASON, sent: false, chosen: true, off: false } as const;
+    expect(thinkingRefusedNotice(CLAUDE, { ...once, policy: 'fixed' })).toBeUndefined();
+    expect(thinkingRefusedNotice(CLAUDE, { ...once, policy: 'router' })).toContain('policy = "fixed"');
+  });
+
+  it('is not told of a model that is known to take no thinking from then on', async () => {
+    const s = await sessionOn({ router }, { model: 'openrouter/meta/llama-5-f' });
+    s.think = 'high';
+    router.responder = (b) => (b.reasoning ? refusal('Thinking is not supported for this model.') : { content: 'ok' });
+    expect(await told(s, 'hi')).toEqual([]);
   });
 });
 
@@ -280,6 +526,7 @@ describe('a refusal in words quail does not know', () => {
       { streamErrorValue: { code: 'invalid_request_error', message: NOT_FOUND } },
     ],
     ['in the stream, with a type', { streamErrorValue: { type: 'invalid_request_error', message: NOT_FOUND } }],
+    ['in the stream, as a failure of the server', { streamErrorValue: { ...BOUND, code: 'server_error' } }],
     ['in the stream, as Google says it', { streamErrorValue: { status: 'INVALID_ARGUMENT', message: NOT_FOUND } }],
   ] as [string, Reply][])('is tried once without the reasoning, which is then never sent again: %s', async (_, no) => {
     const s = await begun();
@@ -321,6 +568,16 @@ describe('a refusal in words quail does not know', () => {
     { code: 'server_error', message: 'Provider disconnected' },
     { message: 'The reasoning model is overloaded.' },
     { type: 'api_error', message: 'Thinking timed out. Try again.' },
+    { message: 'The reasoning model is currently at capacity.' },
+    { message: 'Deadline exceeded while the model was thinking.' },
+    { code: 'server_error', message: 'The model failed while thinking.' },
+    { type: 'server_error', message: 'The reasoning engine stopped.' },
+    { type: 'overloaded_error', message: 'Too much thinking at once.' },
+    { message: 'Internal error in the reasoning engine.' },
+    { type: 'invalid_request_error', code: 'rate_limit_exceeded', message: 'Too many reasoning requests.' },
+    { code: 0, message: 'Upstream connection lost during reasoning.' },
+    { code: 'server_error', message: 'Provider returned error', metadata: { model: 'other/k3-thinking' } },
+    { type: 'invalid_request_error', message: 'The model is overloaded, try again later.' },
   ])('is no refusal of the reasoning when it may pass, in the stream and without a code: %j', async (error) => {
     const s = await begun();
     router.script = [{ streamErrorValue: error }, { streamErrorValue: error }, { content: 'c' }];
@@ -370,13 +627,42 @@ describe('a request that fails without the reasoning too', () => {
   };
 
   it.each([
-    ['as it is', { error: { status: 400, message: 'reasoning_content is missing at index 3' } }],
-    ['in the stream', { streamErrorValue: { code: 400, message: 'reasoning_content is missing at index 3' } }],
-  ])('ends with the first error, which is about what the owner asked: %s', async (_, second) => {
+    ['as it is', { error: { status: 400, message: 'reasoning_content is wrong at index 3' } }],
+    ['in the stream', { streamErrorValue: { code: 400, message: 'reasoning_content is wrong at index 3' } }],
+  ])('ends with both errors, first the one about what the owner asked: %s', async (_, second) => {
     const { s, said } = await failsWith(second);
-    expect(said).toContain(TOO_BIG);
-    expect(said).not.toContain('reasoning_content');
+    expect(said).toMatch(/^ERROR .*image exceeds 5 MB maximum.*reasoning_content is wrong at index 3/);
     expect(kept(s)).toBe(2);
+  });
+
+  it.each([
+    ['as it is', { error: { status: 400, message: TOO_BIG } }],
+    ['in the stream', { streamErrorValue: { code: 400, message: TOO_BIG } }],
+  ])('says it once when both errors are the same: %s', async (_, second) => {
+    expect((await failsWith(second)).said?.split(TOO_BIG)).toHaveLength(2);
+  });
+
+  it('tells two errors of a provider apart that OpenRouter gives the same words', async () => {
+    const s = await begun();
+    const saying = (raw: string) => ({ error: { ...BOUND, metadata: { raw } } });
+    router.responder = (b) => saying(carries(b) ? 'Invalid `signature` in `thinking` block' : TOO_BIG);
+    expect((await told(s, 'third')).at(-1)).toMatch(/^ERROR .*Invalid `signature`.*image exceeds 5 MB maximum/);
+  });
+
+  it('makes room when the second says that the conversation is too long', async () => {
+    const s = await begun();
+    const long = refusal('Input is too long for requested model.');
+    router.script = [{ error: BOUND }, long, { content: 'c' }];
+    const said = await told(s, 'third');
+    expect(said.join()).toContain('making room and trying again');
+    expect(said.join()).not.toContain('ERROR');
+    expect(router.requests.length).toBeGreaterThan(2);
+  });
+
+  it('ends with the second alone when that broke off a reply', async () => {
+    const said = (await failsWith({ content: 'Well', streamErrorValue: { code: 400, message: 'Cut off.' } })).said;
+    expect(said).toContain('Cut off.');
+    expect(said).not.toContain(TOO_BIG);
   });
 
   it.each([401, 402, 404])('ends with the second when that is another trouble: %i', async (status) => {
@@ -407,14 +693,23 @@ describe('after a refusal', () => {
 
   it('the size of a token is learned from what was sent, in a turn and in a summary', async () => {
     const long = { signature: 'S'.repeat(400_000) };
-    for (const ask of ['turn', 'summary'] as const) {
-      const model = `openrouter/anthropic/claude-${ask}`;
+    const troubles = {
+      reasoning: (b: Record<string, unknown>) => (carries(b) ? { error: BOUND } : undefined),
+      thinking: (b: Record<string, unknown>) => (b.reasoning ? refusal('thinking: bad tag') : undefined),
+    };
+    const cases = (['turn', 'summary'] as const).flatMap((ask) => [
+      [ask, 'reasoning'] as const,
+      [ask, 'thinking'] as const,
+    ]);
+    for (const [ask, trouble] of cases) {
+      const model = `openrouter/anthropic/claude-${ask}-${trouble}`;
       const s = await sessionOn({ router }, { model, patch: { context: { default: 400_000 } } });
       router.script = [thought('one', { content: words(60_000) }, long.signature)];
       await told(s, 'first');
       const before = calibration(model).charsPerToken?.prose?.samples ?? 0;
       router.responder = (b) => {
-        if (carries(b)) return { error: BOUND };
+        const no = troubles[trouble](b);
+        if (no) return no;
         const text = (b.messages as { content: string }[]).reduce((n, m) => n + m.content.length, 0);
         return {
           content: '{"task":"t","progress":"p"}',

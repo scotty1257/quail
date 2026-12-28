@@ -93,6 +93,16 @@ export interface ChatOptions {
    */
   onReasoningRefused?: () => void;
   /**
+   * Called when the server answers the request without `ownReasoning`, but had something else against it: nothing of
+   * the reasoning went this time, and nothing speaks against sending it with the next request.
+   */
+  onReasoningLeftOut?: () => void;
+  /**
+   * Called when the server refused the request in words about thinking and answers it with thinking `off`, or else as
+   * the model does by itself, the field left out. Not when that is remembered for the model, which happens once.
+   */
+  onThinkingRefused?: (refusal: BackendError, off: boolean) => void;
+  /**
    * What a refusal says about pictures that the caller can go on without: it names them (`refused`), or gives no reason
    * (`unexplained`). One that names them isn't tried again here without something else, and of two refusals the caller
    * gets the one that says more about them.
@@ -181,8 +191,16 @@ async function* noted(host: string, o: ChatOptions): AsyncGenerator<StreamEvent>
   }
 }
 
-/** The request itself. `onThinkingLeftOut` hears when it got its answer only without the thinking field. */
-async function* streamed(host: string, o: ChatOptions, onThinkingLeftOut?: () => void): AsyncGenerator<StreamEvent> {
+/**
+ * The request itself. `onThinkingLeftOut` hears when it got its answer only without the thinking that was asked for. The
+ * `isLast` try is one with thinking turned off for it, which is not asked again when that is refused as well.
+ */
+async function* streamed(
+  host: string,
+  o: ChatOptions,
+  onThinkingLeftOut?: () => void,
+  isLast = false,
+): AsyncGenerator<StreamEvent> {
   const { backend, id, remote } = backendFor(host, o.model);
   noteModelUse(modelServer(host, remote), o.model);
   // Off is not sent to a model that can't be turned off: it would be refused.
@@ -272,11 +290,11 @@ async function* streamed(host: string, o: ChatOptions, onThinkingLeftOut?: () =>
         noTools.add(o.model);
         // Reasoning holds only for the tools it was written with. What comes with this reply is written without them,
         // which the caller, who keeps it with the request it made, doesn't know: so there is nothing to send back.
-        for await (const ev of streamed(host, { ...o, ownReasoning: undefined }))
+        for await (const ev of streamed(host, { ...o, ownReasoning: undefined }, onThinkingLeftOut, isLast))
           yield ev.type === 'done' && ev.reasoningDetails ? { ...ev, reasoningDetails: [] } : ev;
         return;
       }
-      if (e.kind === 'no_think' && useThink !== undefined) {
+      if (e.kind === 'no_think' && useThink !== undefined && !isLast) {
         // Off refused: the model reasons whatever is asked. A level refused: it takes no thinking field at all.
         const refusers = useThink === false ? alwaysThinksSet : noThink;
         let wasReasoning = false; // it took the reasoning out of the request to get an answer
@@ -298,12 +316,27 @@ async function* streamed(host: string, o: ChatOptions, onThinkingLeftOut?: () =>
         const retry = streamed(host, { ...o, ownReasoning: undefined }, () => {
           wasThinking = true;
         });
-        return yield* onceAnswered(retry, () => wasThinking || o.onReasoningRefused?.(), orElse);
+        return yield* onceAnswered(
+          retry,
+          () => (wasThinking ? o.onReasoningLeftOut : o.onReasoningRefused)?.(),
+          orElse,
+        );
       }
-      // Some want the reasoning of an earlier step, which is gone, or can't do without thinking, and say so in words of
-      // their own. Without the field this request gets its answer; the next one may do with it, so nothing is marked.
-      if (e.namesThinking && !e.overflow && !isPicture && useThink !== undefined)
-        return yield* onceAnswered(streamed(host, { ...o, think: undefined }), () => onThinkingLeftOut?.(), orElse);
+      // Some can't do without thinking, or not with this level, and say so in words of their own. Without the field this
+      // request gets its answer; the next one may do with it, so nothing is marked. One that wants the reasoning of an
+      // earlier step, which is gone, may think without the field too, so there thinking is turned off.
+      if (e.namesThinking && !e.overflow && !isPicture && useThink !== undefined && !isLast) {
+        const off = !!useThink && !!e.lacksReasoning && !alwaysThinksSet.has(o.model);
+        const retry = streamed(host, { ...o, think: off ? false : undefined }, undefined, true);
+        return yield* onceAnswered(
+          retry,
+          () => {
+            onThinkingLeftOut?.();
+            o.onThinkingRefused?.(e, off);
+          },
+          orElse,
+        );
+      }
     }
     throw e;
   }
@@ -315,13 +348,16 @@ interface Refusal extends Pick<ChatOptions, 'blamesPicture'> {
 }
 
 /**
- * Which of two refusals to throw. What the second request lacks was not the trouble, and its error may be about the
- * lack, so it is the first, unless only the second lets the caller go on without a picture: a server that refuses the
- * reasoning and the picture names one at a time, and with the first alone every later message would fail like this one.
+ * Which error to throw when a request was refused, and refused again with something left out. What it lacked then may be
+ * the trouble the second time, or the second error is the real one, which can't be told: the owner gets both. But a
+ * refusal that lets the caller go on without a picture is thrown as it is, so that the caller knows it by its words: a
+ * server that refuses the reasoning and the picture names one at a time, and with the other alone every later message
+ * would fail like this one.
  */
 function moreTelling({ first, blamesPicture }: Refusal, second: BackendError): BackendError {
-  const blame = blamesPicture?.(second);
-  return blame === 'refused' || (blame && !blamesPicture?.(first)) ? second : first;
+  const [atFirst, then] = [blamesPicture?.(first), blamesPicture?.(second)];
+  if (then === 'refused' || (then && !atFirst)) return second;
+  return atFirst ? first : bothRefusals(first, second);
 }
 
 /**
@@ -347,6 +383,15 @@ async function* onceAnswered(
     const refusedToo = !answered && e instanceof BackendError && refusesRequest(e.status) && !e.overflow;
     throw refusal && refusedToo ? moreTelling(refusal, e) : e;
   }
+}
+
+/** The error of a request that was refused twice: the first, about what the owner asked, then the other if it differs. */
+function bothRefusals(first: BackendError, then: BackendError): BackendError {
+  const words = (e: BackendError) => e.message.replace(/^\S+(?: \d{3})?: /, '');
+  if (then.message.includes(words(first))) return then;
+  if (first.message.includes(words(then))) return first;
+  const text = `${first.message.replace(/\.$/, '')} — quail asked again in another way and got: ${then.message}`;
+  return new BackendError(text, first.kind, first.status);
 }
 
 /** The tools a reply may call, each with the arguments it takes; none when the request declares no tools. */
