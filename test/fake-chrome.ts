@@ -2,22 +2,26 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join, resolve } from 'node:path';
 import { vi } from 'vitest';
-import type { ElementFacts, PageLine } from '../src/browser/inpage';
+import type { Cover, ElementFacts, PageLine } from '../src/browser/inpage';
 import { realTempDir } from './helpers';
 
 /** A line of a page, with what quail's script would say of the element when it is about to act on it. */
-export type FakeLine = PageLine & Partial<Omit<ElementFacts, 'role' | 'name'>>;
+export type FakeLine = PageLine & Partial<Omit<ElementFacts, 'role' | 'name'>> & { covered?: Cover };
 
 /** What a page does: when an element is clicked (`on`), or in between, at the test's word (FakeChrome.does). */
 export interface FakeAct {
   dialog?: string;
-  /** The page goes to another address. */
+  /** The page goes to another address, and names itself as where the request comes from unless `quiet`. */
   goto?: string;
+  quiet?: boolean;
+  /** Another document is there at once, without a request that quail could hold up. */
+  shows?: string;
   /** The frame with this element number goes to the address `to`. */
   gotoFrame?: number;
   to?: string;
-  /** It opens a window. */
+  /** It opens a window, which can reach back to the page unless `noopener`, as a link's window can't. */
   open?: string;
+  noopener?: boolean;
   lines?: FakeLine[];
   focus?: number;
 }
@@ -27,8 +31,13 @@ export interface FakePage {
   lines?: FakeLine[];
   /** The frames in it: the number of the frame's line, and its address. */
   frames?: { id: number; url: string }[];
-  /** What a click on an element does, by its number, and Return in a field (`enter`). */
+  /**
+   * What a click on an element does, by its number, and Return in a field (`enter`); what the page does by itself once
+   * text was typed (`typed`), as the pointer moves (`moved`) or as quail shuts it for an event (`braced`).
+   */
   on?: Record<string, FakeAct>;
+  /** What it does as soon as it is there. */
+  loaded?: FakeAct;
   /** The number of the element with the focus. */
   focus?: number;
   errors?: string[];
@@ -40,6 +49,19 @@ export interface FakePage {
   busy?: boolean;
   /** This frame slides under the pointer as the button goes down. */
   slides?: boolean;
+  /** It is busy, and never answers that it is shut. */
+  deaf?: boolean;
+  /** Its document was opened anew by a script, which listens for this event before quail's script does (`hears`). */
+  late?: boolean;
+  hears?: string;
+  /** No word comes of the events that arrive. */
+  tellsNothing?: boolean;
+  /** It undoes the hiding of its fields for a picture. */
+  showsSecrets?: boolean;
+  /** The domains of the cookies it sets; one with a dot before it is for every host there. */
+  cookies?: string[];
+  /** The origin its document runs as, where its address doesn't say (a frame that the page writes itself). */
+  origin?: string;
   /** The focus moves to this element right after quail asked where it is. */
   steals?: number;
   scrolls?: boolean;
@@ -55,6 +77,8 @@ export interface FakeChrome {
   landed(): { url: string; act: { click?: number; key?: string } }[];
   /** Has the newest page do something between two calls. */
   does(act: FakeAct & { crash?: boolean; close?: boolean }): Promise<void>;
+  /** The owner clicks an element of the newest page in the window, or of the frame in it with this number. */
+  byHand(element: number, inFrame?: number): Promise<void>;
   /** Whether a request the newest page makes goes out; `unknown`: from a worker, whose page Chrome doesn't name. */
   lets(url: string, o?: { headers?: Record<string, string>; unknown?: boolean }): Promise<boolean>;
   /** The program quail starts. */
@@ -105,6 +129,7 @@ export function fakeChrome(pages: Record<string, FakePage>): FakeChrome {
     sent: (method) => read('sent').filter((s) => method === undefined || s.method === method),
     landed: () => read('landed'),
     does: async (act) => void (await tell(act)),
+    byHand: async (element, inFrame) => void (await tell({ byHand: element, inFrame })),
     lets: async (url, o = {}) => !JSON.parse(await tell({ request: { url, ...o } })).stopped,
   };
 }

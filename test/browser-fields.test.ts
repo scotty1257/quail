@@ -24,14 +24,42 @@ describe('fields only the owner fills in', () => {
     ['name otp', { words: 'user-otp' }, 'one-time code'],
     ['name user_password', { words: 'user_password' }, 'password'],
     ['name passwd', { words: 'passwd' }, 'password'],
+    ['a sentence about a code', { words: 'Enter the 6-digit code we sent to your phone' }, 'one-time code'],
+    ['label Pin', { words: 'Pin | Enter code' }, 'one-time code'],
+    ['name otc', { words: 'otc | Code' }, 'one-time code'],
+    ['name sms_code', { words: 'sms_code' }, 'one-time code'],
+    ['name authCode', { words: 'authCode' }, 'one-time code'],
+    ['label 6-digit token', { words: '6-digit token' }, 'one-time code'],
+    ['label Recovery code', { words: 'Recovery code' }, 'one-time code'],
+    ['one box of a code', { digits: 1 }, 'one-time code'],
+    ['a short field for digits called a code', { words: 'Code', digits: 6 }, 'one-time code'],
+    ['Passwort', { words: 'Passwort' }, 'password'],
+    ['Mot de passe', { words: 'Mot de passe' }, 'password'],
+    ['Contraseña', { words: 'Contraseña' }, 'password'],
+    ['Senha', { words: 'Senha' }, 'password'],
+    ['Wachtwoord', { words: 'Wachtwoord' }, 'password'],
+    ['Hasło', { words: 'Hasło' }, 'password'],
+    ['Пароль', { words: 'Пароль' }, 'password'],
+    ['Kartennummer', { words: 'Kartennummer' }, 'card number'],
+    ['Numéro de carte', { words: 'Numéro de carte' }, 'card number'],
+    ['Número de tarjeta', { words: 'Número de tarjeta' }, 'card number'],
+    ['Numero della carta', { words: 'Numero della carta' }, 'card number'],
+    ['Prüfnummer', { words: 'Prüfnummer' }, 'card security code'],
+    ['Code de sécurité', { words: 'Code de sécurité' }, 'card security code'],
+    ['Bestätigungscode', { words: 'Bestätigungscode' }, 'one-time code'],
+    ['Code de vérification', { words: 'Code de vérification' }, 'one-time code'],
+    ['Código de verificación', { words: 'Código de verificación' }, 'one-time code'],
+    ['Codice di verifica', { words: 'Codice di verifica' }, 'one-time code'],
+    ['Verificatiecode', { words: 'Verificatiecode' }, 'one-time code'],
+    ['Kod z SMS', { words: 'Kod SMS' }, 'one-time code'],
   ])('%s', (_, facts, kind) => {
     expect(field(facts)).toBe(kind);
   });
 
-  it.each(['Search', 'Email address', 'Discount code', 'Postcode', 'Business card text', 'Company', 'Passenger name'])(
-    '%s is an ordinary field',
-    (words) => expect(field({ words })).toBeUndefined(),
-  );
+  it.each([
+    ...['Search', 'Email address', 'Discount code', 'Postcode', 'Business card text', 'Company', 'Passenger name'],
+    ...['ZIP code', 'Country code', 'Promo code', 'Palabras clave', 'Pinterest link', 'Year', 'Postleitzahl'],
+  ])('%s is an ordinary field', (words) => expect(field({ words })).toBeUndefined());
 });
 
 it('is one expression that needs nothing from quail', () => {

@@ -29,10 +29,21 @@ export interface EgressHost {
 export class EgressPolicy {
   constructor(private s: EgressHost) {}
 
-  /** What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). */
+  /**
+   * What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). For a
+   * call that sends to one site only, the signed-in pages of that site are left out.
+   */
   callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
     if (!this.guardOn()) return undefined;
-    return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
+    return this.egressTaint(t.sendsTo?.(args)) ?? callTaint(t.name, args, this.taintContext(t));
+  }
+
+  /**
+   * The site a browser call has to stay on: it went ahead without the guard's question (`taint` is what the call was
+   * judged under), as it goes on in the only site whose signed-in pages the conversation read.
+   */
+  staysOn(taint: string | undefined): string | undefined {
+    return this.guardOn() && taint === undefined ? this.s.egress.onlySite : undefined;
   }
 
   /**
@@ -82,12 +93,15 @@ export class EgressPolicy {
     };
   }
 
-  /** What tainted this conversation, when the egress guard is on; scans the messages it hasn't looked at yet first. */
-  egressTaint(): string | undefined {
+  /**
+   * What tainted this conversation, when the egress guard is on; scans the messages it hasn't looked at yet first. For
+   * a call that sends to one site only (`to`), the taint beside what was read there.
+   */
+  egressTaint(to: string | true = true): string | undefined {
     if (this.s.config.permissions.askNetworkAfterSecrets === false) return undefined;
     const { messages } = this.s.conversation.view;
     const { arriving } = this.s;
     this.s.egress.scan(arriving ? [...messages, arriving] : messages, this.s.cwd);
-    return this.s.egress.taint;
+    return this.s.egress.taintBeside(to);
   }
 }

@@ -19,6 +19,7 @@ import {
   lookLine,
   PAGE_WORDS_NOTE,
 } from './look';
+import type { SignedIn } from './signedin';
 import { addressRefusal, type Site, siteOf } from './site';
 import { type Frame, pageWords, shownAddress, type Tab } from './tab';
 
@@ -45,13 +46,18 @@ export interface BrowserCall {
   element?: number;
   text?: string;
   keys?: string;
-  dy?: number;
+  direction?: 'up' | 'down';
 }
 
 export interface RunOptions {
   signal: AbortSignal;
   /** The site the owner just said yes to, and whether for this call only. */
   approved?: { what: string; once: boolean };
+  /**
+   * The site this call has to stay on: the conversation read a page there where the owner may be signed in, and nobody
+   * was asked, as going on in the same site needs no question.
+   */
+  staysOn?: string;
   canSeeImages: () => Promise<boolean>;
 }
 
@@ -95,11 +101,9 @@ const OPEN_MS = 15_000;
 const SCROLL_MS = 1200;
 const NAVIGATE_MS = 30_000;
 const LOOK_FRAME_MS = 5000;
+const HIDE_MS = 3000;
 const MAX_FRAMES = 25;
 const CONSOLE_LINES = 40;
-/** A `dy` up to this is meant in lines, as the screen tool counts, and not in pixels. */
-const FEW_LINES = 20;
-const LINE_PX = 40;
 
 const NO_PAGE = 'No page is open. Use open with an address.';
 const USES_ELEMENT = 'Give element, a number from the last look.';
@@ -123,6 +127,8 @@ export class Browser implements TabOwner {
   /** A yes for the call that runs now, and no other. */
   private once?: string;
   private chrome?: Chrome;
+  /** Its record of signed-in sites, kept for what a page said last when Chrome is gone. */
+  private record?: SignedIn;
   private tabs: Tab[] = [];
   /** What the conversation has to be told of its pages, beside what each page's own notes say. */
   private notes: string[] = [];
@@ -132,9 +138,21 @@ export class Browser implements TabOwner {
   private last = 0;
   /** The site of the frame that had the focus when quail last looked: where a key would go. */
   private keysGoTo?: string;
+  /** Where the call that runs now has to stay (RunOptions.staysOn). */
+  private staysOn?: string;
+  /** The addresses whose words the running call read, and the sites among them where the owner may be signed in. */
+  private heard = new Set<string>();
+  private signedIn = new Set<string>();
 
   private get current(): Tab | undefined {
     return this.tabs.at(-1);
+  }
+
+  /** The sites of signed-in pages that were read since this was last asked, by the name a yes is kept under. */
+  takeSignedIn(): string[] {
+    const sites = [...this.signedIn];
+    this.signedIn.clear();
+    return sites;
   }
 
   allows(site: string): boolean {
@@ -149,7 +167,7 @@ export class Browser implements TabOwner {
   closed(tab: Tab): void {
     const was = this.current;
     this.tabs = this.tabs.filter((t) => t !== tab);
-    this.notes.push(...tab.notes);
+    this.takeNotesOf(tab);
     if (was !== tab || tab.leaving) return;
     this.notes.push(
       this.current ? 'That tab was closed, and the one before it is current again.' : 'The browser window was closed.',
@@ -176,9 +194,27 @@ export class Browser implements TabOwner {
       return this.keysGoTo ?? tab?.siteOf(tab.top)?.key;
     }
     if (a.action !== 'click' && a.action !== 'type') return;
-    const at = this.elements.get(a.element ?? 0);
+    return this.siteOfElement(a.element ?? 0);
+  }
+
+  private siteOfElement(element: number): string | undefined {
+    const at = this.elements.get(element);
     const frame = at?.tab.frames.get(at.frame);
     return frame && at?.tab.siteOf(frame)?.key;
+  }
+
+  /**
+   * The site a call tells something, for the egress guard: `true` when quail can't say which, undefined for one that
+   * tells none. Scrolling counts, as the page notices it. Where a click or a key then leads isn't known before; when it
+   * is another site and nobody was asked, the page doesn't get there (Tab.confined).
+   */
+  sendsTo(a: BrowserCall): string | true | undefined {
+    if (a.action === 'look' || a.action === 'console' || a.action === 'screenshot' || a.action === 'close') return;
+    if (a.action === 'open') return siteOf(addressToOpen(a.url ?? ''))?.key ?? true;
+    if (a.action === 'scroll' && a.element !== undefined) return this.siteOfElement(a.element) ?? true;
+    const tab = this.current;
+    if (a.action === 'scroll' || a.action === 'back') return tab?.siteOf(tab.top)?.key ?? true;
+    return this.siteFor(a) ?? true;
   }
 
   /** An element as the model was shown it, for a label. */
@@ -187,8 +223,13 @@ export class Browser implements TabOwner {
     return e && brief(e);
   }
 
-  /** Why a call can't go ahead, found without touching the page, so that nobody is asked about it. */
+  /**
+   * Why a call can't go ahead, found without touching the page, so that nobody is asked about it. Only a dialog that
+   * came up since is answered with no: the page would say nothing else until then.
+   */
   async problem(a: BrowserCall): Promise<BrowserError | undefined> {
+    const tab = this.current;
+    const { acting } = tab ?? {};
     try {
       if (a.action === 'open') this.addressOf(a);
       if (a.action === 'key') this.keyOf(a);
@@ -197,11 +238,17 @@ export class Browser implements TabOwner {
         if (a.element === undefined && a.action === 'type')
           return this.current ? undefined : new BrowserError(NO_PAGE, 'closed');
         const { tab, frame, at } = this.find(a.element);
+        await tab.dismissDialog();
+        tab.acting = true;
         this.actable(a.action, await this.factsOf(tab, frame, at));
       }
     } catch (e) {
-      if (e instanceof BrowserError) return e;
-      throw e;
+      if (!(e instanceof BrowserError)) throw e;
+      const said = this.withNotes(e);
+      await this.judgeHeard();
+      return said;
+    } finally {
+      if (tab) tab.acting = acting ?? false;
     }
   }
 
@@ -209,15 +256,42 @@ export class Browser implements TabOwner {
     if (o.approved?.once) this.once = o.approved.what;
     else if (o.approved) this.yes.add(o.approved.what);
     this.chrome?.used(this);
+    this.staysOn = o.staysOn;
+    // What only reads leaves it as it was: the page may still be on its way after the call before.
+    if (this.sendsTo(a) !== undefined) for (const tab of this.tabs) this.confine(tab);
     try {
       return await this.act(a, o);
     } catch (e) {
-      // What the page did meanwhile (a crash, a dialog) often says why.
-      if (e instanceof BrowserError) throw new BrowserError([e.message, ...this.takeNotes()].join('\n'), e.code);
-      throw e;
+      throw e instanceof BrowserError ? this.withNotes(e) : e;
     } finally {
       this.once = undefined;
+      this.staysOn = undefined;
+      await this.judgeHeard();
     }
+  }
+
+  /** Keeps a page on the site this call has to stay on (Tab.confined), until its documents tell of the owner's hand. */
+  private confine(tab: Tab): void {
+    tab.confined = this.staysOn;
+    // They tell of it once each, which may have been before.
+    if (this.staysOn !== undefined) tab.openAll();
+  }
+
+  /** The error with what the page did meanwhile (a crash, a dialog), which often says why. */
+  private withNotes(e: BrowserError): BrowserError {
+    return new BrowserError([e.message, ...this.takeNotes()].join('\n'), e.code);
+  }
+
+  /** Keeps which of the sites that were heard have the owner signed in, for the egress guard. */
+  private async judgeHeard(): Promise<void> {
+    const heard = [...this.heard];
+    this.heard.clear();
+    for (const site of (await this.record?.among(heard)) ?? []) this.signedIn.add(site);
+  }
+
+  /** Remembers whose words these frames show. */
+  private hear(tab: Tab, frames: Iterable<Frame>): void {
+    for (const frame of frames) this.heard.add(tab.speaker(frame) ?? '');
   }
 
   /** The conversation is over: its pages close, and what was allowed in it is forgotten. */
@@ -227,6 +301,8 @@ export class Browser implements TabOwner {
     this.numbers.clear();
     this.view = undefined;
     this.keysGoTo = undefined;
+    this.heard.clear();
+    this.signedIn.clear();
     const { tabs } = this;
     this.tabs = [];
     await Promise.all(tabs.map((tab) => this.chrome?.closeTab(tab)));
@@ -311,7 +387,7 @@ export class Browser implements TabOwner {
 
   /** The element as it is now; refuses one that is gone, or that the page has made into something else. */
   private async factsOf(tab: Tab, frame: Frame, at: Numbered): Promise<ElementFacts> {
-    const facts = await tab.call<ElementFacts | undefined>(frame, 'facts', at.id);
+    const facts = await tab.call<ElementFacts | undefined>(frame, 'facts', at.id, { document: at.document });
     if (!facts) throw new BrowserError(`${capital(brief(at))} is gone from the page. Look again.`, 'gone');
     if (facts.role !== at.role || !sameName(facts.name, at.name))
       throw new BrowserError(`The page has changed: ${brief(at)} is ${brief(facts)} now. Look again.`, 'gone');
@@ -328,7 +404,8 @@ export class Browser implements TabOwner {
     if (action === 'type' && facts.secret) throw secretRefusal(facts.secret);
     if (facts.disabled) throw new BrowserError(`${capital(brief(facts))} is disabled.`, 'usage');
     if (action === 'type') return;
-    if (facts.leads) throw new BrowserError(`That link opens another app (${facts.leads}), not a web page.`, 'refused');
+    if (facts.leads)
+      throw new BrowserError(`That link opens another app (${pageWords(facts.leads, 40)}), not a web page.`, 'refused');
     if (facts.role === 'menu')
       throw new BrowserError('To choose from a menu, use type with its element and the text of the option.', 'usage');
   }
@@ -341,10 +418,20 @@ export class Browser implements TabOwner {
         "Nothing was sent: quail can't tell which site that part of the page belongs to.",
         'refused',
       );
+    this.strayed(tab, frame);
     if (this.allows(site.key)) return site;
-    this.keysGoTo = site.key;
     throw new BrowserError(
       `Nothing was sent: it would go to ${site.key}, which the user hasn't allowed in this conversation. Call it again to ask them.`,
+      'not-allowed',
+    );
+  }
+
+  /** Refuses what nobody was asked about, as it was to stay on a site, when the page has gone to another since. */
+  private strayed(tab: Tab, frame: Frame): void {
+    const site = tab.siteOf(frame)?.key;
+    if (this.staysOn === undefined || site === this.staysOn) return;
+    throw new BrowserError(
+      `Nothing was sent: it would go to ${site ?? 'an unknown site'} by now, and you have read a page of ${this.staysOn}, where the user may be signed in. Call it again to ask them.`,
       'not-allowed',
     );
   }
@@ -357,9 +444,12 @@ export class Browser implements TabOwner {
       throw new BrowserError(`${site?.key ?? address} needs the user's yes first.`, 'not-allowed');
     this.chrome = await rejectOnStop(signal, Chrome.start());
     const { chrome } = this;
+    this.record = chrome.signedIn;
     if (!this.current) this.tabs.push(await rejectOnStop(signal, chrome.openWindow(this)));
     const tab = this.page();
+    this.confine(tab);
     return this.doing(tab, signal, { leaving: true, ms: OPEN_MS }, async () => {
+      tab.asked = address;
       const sent = chrome.pipe.send<{ errorText?: string }>(
         'Page.navigate',
         { url: address },
@@ -391,10 +481,10 @@ export class Browser implements TabOwner {
       const facts = await this.factsOf(tab, frame, at);
       this.actable('click', facts);
       this.permit(tab, frame);
-      const place = await placeOf(tab, frame, at.id);
-      this.find(a.element);
-      this.permit(tab, frame);
-      await clickAt(pipe, tab, frame, at.id, place);
+      // The document that was just judged, and no other, gets the click (braced).
+      const target = { frame, document: at.document, id: at.id };
+      const place = await placeOf(tab, target);
+      await clickAt(pipe, tab, target, place, this.hasYes(tab));
       return `Clicked ${brief(facts)}.`;
     });
   }
@@ -403,27 +493,46 @@ export class Browser implements TabOwner {
     const { text, enter } = this.textOf(a);
     const tab = this.page();
     return this.doing(tab, signal, {}, async (pipe) => {
-      const { frame, id } = a.element === undefined ? await this.focusedField(tab) : await this.fieldAt(a.element);
+      const field = a.element === undefined ? await this.focusedField(tab) : await this.fieldAt(a.element);
+      const { frame, document, id } = field;
       this.permit(tab, frame);
-      // The world this is called in belongs to the document that was just judged: another one has another.
-      const typed = await tab.call<Typed>(frame, 'type', { id, text });
-      const field = this.typedInto(typed);
-      if (enter) await pressKey(pipe, tab, this.allowedFrames(tab), pageKey('return'));
-      return `Typed into ${field}${enter ? ' and pressed Return' : ''}.`;
+      const typed = this.typedInto(await tab.call<Typed>(frame, 'type', { id, text }, { document }));
+      if (!enter) return `Typed into ${typed}.`;
+      try {
+        await pressKey(pipe, tab, field, pageKey('return'), this.hasYes(tab));
+      } catch (e) {
+        if (!(e instanceof BrowserError)) throw e;
+        throw new BrowserError(`Typed into ${typed}, but Return wasn't pressed. ${e.message}`, e.code);
+      }
+      return `Typed into ${typed} and pressed Return.`;
     });
   }
 
-  private async fieldAt(element: number): Promise<{ frame: Frame; id: number }> {
+  private async fieldAt(element: number): Promise<Field> {
     const { tab, frame, at } = this.find(element);
     this.actable('type', await this.factsOf(tab, frame, at));
-    return { frame, id: at.id };
+    return { frame, document: at.document, id: at.id };
   }
 
-  private async focusedField(tab: Tab): Promise<{ frame: Frame; id: number }> {
-    const { frame, focus } = await tab.focus();
+  private async focusedField(tab: Tab): Promise<Field> {
+    const { frame, document, focus } = await tab.focus();
+    this.sameFocus(tab, frame);
     if (focus.secret) throw secretRefusal(focus.secret);
     if (focus.id === undefined) throw new BrowserError(`No field has the focus. ${USES_ELEMENT}`, 'usage');
-    return { frame, id: focus.id };
+    return { frame, document, id: focus.id };
+  }
+
+  /** Refuses when the focus is on another site by now than the one the question, or the lack of one, was about. */
+  private sameFocus(tab: Tab, frame: Frame): void {
+    const named = this.keysGoTo;
+    // The next question then names where it would go.
+    this.keysGoTo = tab.siteOf(frame)?.key;
+    const site = this.permit(tab, frame).key;
+    if (named === undefined || named === site) return;
+    throw new BrowserError(
+      `Nothing was sent: the focus was on ${named} and is on ${site} by now. Look again, or click a field first.`,
+      'gone',
+    );
   }
 
   /** The field that text went into, or why it went nowhere. */
@@ -439,26 +548,27 @@ export class Browser implements TabOwner {
     throw new BrowserError(`${capital(brief(typed))} takes no text. Pick a text field.`, 'usage');
   }
 
-  private allowedFrames(tab: Tab): Frame[] {
-    return [...tab.frames.values()].filter((f) => {
-      const site = f.world && tab.siteOf(f);
+  /** Tells of a frame whether its site has the owner's yes. */
+  private hasYes(tab: Tab): (frame: Frame) => boolean {
+    return (frame) => {
+      const site = tab.siteOf(frame);
       return !!site && this.allows(site.key);
-    });
+    };
   }
 
   private async key(a: BrowserCall, signal: AbortSignal): Promise<Answer> {
     const key = this.keyOf(a);
     const tab = this.page();
     return this.doing(tab, signal, {}, async (pipe) => {
-      const { frame, focus } = await tab.focus();
-      this.permit(tab, frame);
+      const { frame, document, focus } = await tab.focus();
+      this.sameFocus(tab, frame);
       if (focus.secret) throw secretRefusal(focus.secret);
       if (focus.closed && focus.id !== undefined && (await tab.hidesInside(frame, focus.id)))
         throw new BrowserError(
           `${capital(brief(focus as ElementFacts))} hides which field has the focus, so quail sends it no keys. Ask the user to do this in the browser window.`,
           'refused',
         );
-      await pressKey(pipe, tab, this.allowedFrames(tab), key);
+      await pressKey(pipe, tab, { frame, document, id: focus.id }, key, this.hasYes(tab));
       return `Pressed ${a.keys?.trim()}${focus.role ? ` in ${brief(focus as ElementFacts)}` : ''}.`;
     });
   }
@@ -466,13 +576,14 @@ export class Browser implements TabOwner {
   private async scroll(a: BrowserCall, signal: AbortSignal): Promise<Answer> {
     const tab = this.page();
     const at = a.element === undefined ? undefined : this.find(a.element);
-    const given = a.dy || 1;
-    const few = Math.abs(given) > 1 && Math.abs(given) <= FEW_LINES;
+    const up = a.direction === 'up';
     let moved = false;
     const answer = await this.doing(tab, signal, { ms: SCROLL_MS, whole: true }, async () => {
-      const dy = few ? given * LINE_PX : given;
-      ({ moved } = await tab.call<{ moved: boolean }>(at?.frame ?? tab.top, 'scroll', { id: at?.at.id, dy }));
-      const way = given < 0 ? 'up' : 'down';
+      const frame = at?.frame ?? tab.top;
+      this.strayed(tab, frame);
+      const how = { id: at?.at.id, up };
+      ({ moved } = await tab.call<{ moved: boolean }>(frame, 'scroll', how, { document: at?.at.document }));
+      const way = up ? 'up' : 'down';
       return moved ? `Scrolled ${way}.` : `Nothing scrolled: the page doesn't go further ${way}.`;
     });
     return { ...answer, moved };
@@ -487,6 +598,7 @@ export class Browser implements TabOwner {
       }>('Page.getNavigationHistory', {}, { session: tab.session });
       const before = entries.slice(0, currentIndex).findLast((e) => siteOf(e.url));
       if (!before) throw new BrowserError('There is no page before this one. Use open to go to another.', 'usage');
+      tab.asked = before.url;
       await pipe.send('Page.navigateToHistoryEntry', { entryId: before.id }, { session: tab.session });
       await wait(150);
       return 'Went back.';
@@ -496,6 +608,8 @@ export class Browser implements TabOwner {
   private async console(): Promise<Answer> {
     const tab = this.page();
     const { console: entries, consoleDropped } = tab;
+    for (const address of tab.spoke.console) this.heard.add(address);
+    tab.spoke.console.clear();
     tab.console = [];
     tab.consoleDropped = 0;
     if (!entries.length)
@@ -512,6 +626,7 @@ export class Browser implements TabOwner {
     const tab = this.page();
     if (!(await canSeeImages())) throw new BrowserError("This model can't see images: use look instead.", 'usage');
     this.shows(tab);
+    await rejectOnStop(signal, tab.dismissDialog());
     const picture = async () => {
       const { pipe } = this.chrome as Chrome;
       const { session } = tab;
@@ -524,11 +639,10 @@ export class Browser implements TabOwner {
       // One pixel of the picture for one of the page: a Retina screen's four say no more and cost the model four times.
       const scale = width / metrics.visualViewport.clientWidth;
       const clip = { x: pageX, y: pageY, width, height, scale };
-      const { data } = await pipe.send<{ data: string }>(
-        'Page.captureScreenshot',
-        { format: 'png', clip },
-        { session },
+      const { data } = await withoutSecrets(tab, () =>
+        pipe.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip }, { session }),
       );
+      this.hear(tab, tab.frames.values());
       return { data, size: `${Math.round(width)}x${Math.round(height)}` };
     };
     const { data, size } = await rejectOnStop(signal, picture());
@@ -571,7 +685,9 @@ export class Browser implements TabOwner {
       throw e;
     } finally {
       tab.acting = false;
+      tab.actedAt = Date.now();
       tab.leaving = false;
+      tab.asked = undefined;
     }
   }
 
@@ -620,7 +736,8 @@ export class Browser implements TabOwner {
     let more = false;
     const visit = async (frame: Frame, depth: number, above: boolean): Promise<string> => {
       seen.add(frame.id);
-      const look = await tab.call<PageLook>(frame, 'see', undefined, LOOK_FRAME_MS);
+      const look = await tab.call<PageLook>(frame, 'see', undefined, { ms: LOOK_FRAME_MS });
+      if (frame === tab.top || look.lines.length) this.hear(tab, [frame]);
       more ||= look.more;
       for (const line of look.lines) {
         const hidden = above || !!line.above;
@@ -667,11 +784,25 @@ export class Browser implements TabOwner {
   }
 
   private takeNotes(): string[] {
-    const notes = [...this.notes, ...this.tabs.flatMap((tab) => tab.notes)];
+    for (const tab of this.tabs) this.takeNotesOf(tab);
+    const { notes } = this;
     this.notes = [];
-    for (const tab of this.tabs) tab.notes = [];
     return notes;
   }
+
+  private takeNotesOf(tab: Tab): void {
+    this.notes.push(...tab.notes);
+    tab.notes = [];
+    for (const address of tab.spoke.notes) this.heard.add(address);
+    tab.spoke.notes.clear();
+  }
+}
+
+/** A field to type into: the document it is in, and its number there. */
+interface Field {
+  frame: Frame;
+  document: string;
+  id: number;
 }
 
 interface Viewport {
@@ -692,5 +823,38 @@ function whyNot(error: string): string {
 
 const stale = (element: number) =>
   `Element ${element} was on an earlier page or an earlier version of it. Use look for the numbers it has now.`;
+
+const NO_PICTURE =
+  "No picture was taken: quail hides what is typed into password, card and code fields first, and part of the page didn't let it. Use look instead, or try again.";
+
+/**
+ * Takes a picture while what the owner typed into fields for a secret is hidden, in every frame of the page. Throws
+ * when a frame doesn't answer, when one shows another document by then, or when a field wasn't hidden all the while.
+ */
+async function withoutSecrets<T>(tab: Tab, take: () => Promise<T>): Promise<T> {
+  const documents = () => [...tab.frames.values()].map((frame) => ({ frame, document: frame.world?.context }));
+  const before = documents();
+  const all = (name: 'hide' | 'unhide') =>
+    Promise.all(
+      before.map(({ frame, document }) =>
+        // A frame that never got a page (one that quail stopped) has nothing to hide, and no script of quail's.
+        document === undefined
+          ? frame.url === 'about:blank' && !frame.coming
+          : tab.call<boolean>(frame, name, undefined, { ms: HIDE_MS, document }).catch(() => false),
+      ),
+    );
+  let taken: T | undefined;
+  let hidden: boolean[] = [];
+  try {
+    hidden = await all('hide');
+    if (hidden.every(Boolean)) taken = await take();
+  } finally {
+    hidden = [...hidden, ...(await all('unhide'))];
+  }
+  const now = documents();
+  const same = now.length === before.length && now.every((d, i) => d.document === before[i].document);
+  if (taken === undefined || !hidden.every(Boolean) || !same) throw new BrowserError(NO_PICTURE, 'gone');
+  return taken;
+}
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

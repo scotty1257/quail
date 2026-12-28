@@ -99,6 +99,11 @@ export interface ToolContext {
    * their yes was to this one call, which the model wrote as text, and covers nothing after it.
    */
   approvedFor?: { what: string; once: boolean };
+  /**
+   * The one site the browser may be on in this call: the conversation read a page there that may be signed in, and the
+   * owner was not asked about any other (EgressPolicy.staysOn).
+   */
+  staysOn?: string;
   /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
   openable?: Openable;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
@@ -239,6 +244,11 @@ export interface ToolResult {
    * to the scratch file the result then names, and drops it; the model sees only `output`.
    */
   fullOutput?: string;
+  /**
+   * browser: the sites of the pages it showed where the owner may be signed in, which the egress guard counts as
+   * private reads (EgressGuard.readPage). For the guard only: it never reaches the model or a client.
+   */
+  signedInSites?: string[];
   /** Base64 pictures the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
   /**
@@ -312,6 +322,12 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * are raw: the egress guard also scans calls in a saved conversation that never passed validation.
    */
   readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
+  /**
+   * The site a call sends something to, for the egress guard: `true` when that can't be told, undefined for a call that
+   * sends nothing. For a tool that sends to one site at a time (browser): going on in a site whose page the
+   * conversation read tells no other one, so only that needs no question (EgressGuard.taintBeside).
+   */
+  sendsTo?: (args: Record<string, unknown>) => string | true | undefined;
   /**
    * The call reads state that other calls change (screen look): the repeated-call guard restarts its per-turn count
    * whenever a call that changes something succeeds, so checking after every action isn't taken for a loop.

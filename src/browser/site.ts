@@ -91,12 +91,13 @@ export interface PageRequest {
   /** A page or a frame itself is asked for ('page' in the window, 'frame' inside one), not something it loads. */
   kind: 'page' | 'frame' | 'part';
   /**
-   * The addresses of the document that asks and of every frame around it; for a frame's own page, of those around it.
-   * Empty when quail can't tell who asks (a service worker).
+   * The addresses of the document that asks and of every frame around it; for a frame's own page, of those around it;
+   * for a whole page, of the one it starts from, or the address that redirected to it. Empty when quail can't tell who
+   * asks (a service worker), and for a page that quail itself opens.
    */
   from: readonly string[];
-  /** The address the request itself names as its origin (its Origin or Referer header, which no page can forge). */
-  says?: string;
+  /** The addresses the request itself names as its origin (its Origin and Referer headers, which no page can forge). */
+  says?: readonly string[];
   /** The asking frame showed a public page a moment ago, so the request may still be that one's. */
   wasPublic?: boolean;
   /** Whether the owner allowed a site, by its key. */
@@ -112,11 +113,19 @@ export function requestRefusal(r: PageRequest): string | undefined {
   if (r.reach === 'private') return 'is on the local network';
   if (r.reach === 'unknown') return "couldn't be looked up";
   if (r.reach === 'public') return;
-  if (r.kind === 'page') return r.allowed(site.key) ? undefined : NEEDS_YES;
+  const named = r.says?.length ? r.says : undefined;
+  if (r.kind === 'page') {
+    if (!r.allowed(site.key)) return NEEDS_YES;
+    // The yes was for quail and its owner: a page from the internet could send that server a form of its own making.
+    const byPublic = named ? !named.every(isLocal) : r.wasPublic;
+    return byPublic || !r.from.every(isLocal) ? OPENED_FROM_PUBLIC : undefined;
+  }
   const known = r.from.length > 0 && r.from.every(isLocal);
-  if (r.says !== undefined ? !isLocal(r.says) : !known || r.wasPublic) return LOCAL_FROM_PUBLIC;
+  if (named ? !named.every(isLocal) : !known || r.wasPublic) return LOCAL_FROM_PUBLIC;
   if (r.from.length > 0 && !known) return LOCAL_FROM_PUBLIC;
 }
 
 const NEEDS_YES = "is a server on this Mac that the user hasn't allowed yet: use open with that address to ask them";
+const OPENED_FROM_PUBLIC =
+  "is a server on this Mac, and a page from the internet can't lead there: use open with that address";
 const LOCAL_FROM_PUBLIC = "is a server on this Mac, and a page from the internet can't use those";

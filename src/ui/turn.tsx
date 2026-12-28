@@ -498,7 +498,7 @@ export function useTurn({
     };
     holdModel(s, s.model); // the owner is here, and a message about the output comes next
     try {
-      const before = s.egress.taint ? undefined : await lookBefore('run_command', { command: cmd }, { cwd: s.cwd });
+      const before = s.egress.secret ? undefined : await lookBefore('run_command', { command: cmd }, { cwd: s.cwd });
       if (ac.signal.aborted) return notice('Nothing was run: you stopped the command before it started.');
       const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal, onOutput });
       const out = shownOutput(`${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`);

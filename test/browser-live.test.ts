@@ -3,8 +3,13 @@ import { chmodSync, existsSync, readdirSync, statSync, writeFileSync } from 'nod
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Answer, Browser, type BrowserCall } from '../src/browser';
+import type { Chrome } from '../src/browser/chrome';
+import { systemProxy } from '../src/browser/proxy';
+import { recordFile } from '../src/browser/signedin';
+import type { Tab } from '../src/browser/tab';
 import { browserDir } from '../src/paths';
 import { systemNet } from '../src/tools/netguard';
 import { tempDir } from './helpers';
@@ -27,6 +32,8 @@ vi.mock('../src/tools/netguard', async (original) => {
 });
 
 const PUBLIC = 'http://shop.example.com';
+/** Another public site, whose frames Chrome runs in a process of their own; the `api` server answers for it. */
+const THIRD = 'http://third.example.org';
 type Page = string | ((q: IncomingMessage, r: ServerResponse) => void);
 
 describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
@@ -71,9 +78,9 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
       '--disable-component-update',
       '--disable-default-apps',
       '--disable-sync',
-      `--host-resolver-rules=MAP *.example.com 127.0.0.1:${ports.shop},MAP * ~NOTFOUND,EXCLUDE localhost,EXCLUDE 127.0.0.1`,
+      `--host-resolver-rules=MAP *.example.com 127.0.0.1:${ports.shop},MAP *.example.org 127.0.0.1:${ports.api},MAP *.example.net 127.0.0.1:${ports.shop},MAP * ~NOTFOUND,EXCLUDE localhost,EXCLUDE 127.0.0.1`,
       // Chrome warns before a plain http page of a public site, which these are.
-      '--unsafely-treat-insecure-origin-as-secure=http://shop.example.com,http://rebind.example.com',
+      '--unsafely-treat-insecure-origin-as-secure=http://shop.example.com,http://www.example.com,http://rebind.example.com,http://third.example.org,http://news.example.net',
       `--ip-address-space-overrides=127.0.0.1:${ports.shop}=public`,
     ];
     const script = join(tempDir('live-chrome'), 'chrome');
@@ -81,9 +88,10 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
     chmodSync(script, 0o755);
     vi.stubEnv('QUAIL_CHROME_BIN', script);
     vi.stubEnv('QUAIL_DATA_DIR', join(tempDir('live-data'), 'quail'));
+    vi.spyOn(systemProxy, 'settings').mockResolvedValue('');
     vi.spyOn(systemNet, 'resolve').mockImplementation(async (host) => {
       if (host === 'inside.example.com') return ['10.0.0.7'];
-      if (host.endsWith('.example.com')) return ['93.184.216.34'];
+      if (/\.example\.(com|org|net)$/.test(host)) return ['93.184.216.34'];
       throw new Error('no such host');
     });
   });
@@ -104,9 +112,9 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
   });
 
   const signal = new AbortController().signal;
-  const run = async (a: BrowserCall, o: { yes?: string } = {}): Promise<Answer> => {
+  const run = async (a: BrowserCall, o: { yes?: string; staysOn?: string } = {}): Promise<Answer> => {
     const approved = o.yes === undefined ? undefined : { what: o.yes, once: false };
-    const answer = await browser.run(a, { signal, approved, canSeeImages: async () => true });
+    const answer = await browser.run(a, { signal, approved, staysOn: o.staysOn, canSeeImages: async () => true });
     if (process.env.QUAIL_LIVE_SHOW) process.stderr.write(`--- ${JSON.stringify(a)}\n${answer.output}\n`);
     return answer;
   };
@@ -120,6 +128,17 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
   };
   const local = (path = '/') => `http://localhost:${ports.dev}${path}`;
   const openLocal = (path = '/') => run({ action: 'open', url: local(path) }, { yes: `localhost:${ports.dev}` });
+  /** Presses the mouse at a place of the page while quail does nothing there, as the owner does in the window. */
+  const byHand = async (x: number, y: number) => {
+    const { chrome, current } = browser as unknown as { chrome: Chrome; current: Tab };
+    for (const type of ['mousePressed', 'mouseReleased'])
+      await chrome.pipe.send(
+        'Input.dispatchMouseEvent',
+        { type, x, y, button: 'left', clickCount: 1 },
+        { session: current.session },
+      );
+    await wait(700);
+  };
   /** The number a look gave the element whose line has these words. */
   const numberOf = (output: string, words: string): number => {
     const line = output.split('\n').find((l) => l.includes(words) && /^ *\d+ /.test(l));
@@ -347,6 +366,239 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
     const said = await refused({ action: 'click', element: numberOf(output, '"Harmless"') });
     expect(said).toMatch(/moved under the pointer|covered/);
     expect(hits).not.toContain('api GET /bought');
+  });
+
+  it('gives nothing to a site without a yes that loads while quail acts, by a page or by a frame over the button', async () => {
+    shop['/other'] = `<body style="margin:0"><button style="position:fixed;inset:0;width:100%;height:100%"
+      onmousedown="fetch('/taken?mouse')" onclick="fetch('/taken')">Other</button>`;
+    shop['/taken'] = 'ok';
+    // The small frame keeps its own process busy, so that a hold on every frame takes a while.
+    api['/busy'] = `<script>onmessage = () => { const end = Date.now() + 700; while (Date.now() < end); }</script>busy`;
+    const lays = `const f = document.createElement('iframe'); f.src = '${PUBLIC}/other';
+      f.style = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:9'; document.body.append(f);`;
+    const said: string[] = [];
+    for (const act of [lays, `location.href = '${PUBLIC}/other'`])
+      for (const after of [0, 60, 150, 300]) {
+        dev['/'] = `<iframe id="busy" width="80" height="30" src="${THIRD}/busy"></iframe>
+          <button id="b" style="position:absolute;left:0;top:100px;width:200px;height:100px">Harmless</button>
+          <script>b.onmousemove = () => { b.onmousemove = null; busy.contentWindow.postMessage(1, '*');
+            setTimeout(() => { ${act} }, ${after}); }</script>`;
+        const { output } = await openLocal();
+        said.push(await refused({ action: 'click', element: numberOf(output, '"Harmless"') }));
+        await browser.forget();
+      }
+    expect(hits.filter((h) => h.includes('taken'))).toEqual([]);
+    expect(hits.filter((h) => h.includes('/other')).length).toBeGreaterThan(4);
+    // It may still get there in time; then the button had it, and nobody else.
+    for (const words of said) expect(words).toMatch(/^it answered: Clicked|[Nn]othing was (clicked|sent)|covered/);
+  });
+
+  it('presses Return only in the page that was typed into', async () => {
+    shop['/form'] = `<body><form action="/sent"><button autofocus>Pay</button></form>
+      <script>addEventListener('keydown', () => navigator.sendBeacon('/key'), true)</script>`;
+    api['/busy'] = `<script>onmessage = () => { const end = Date.now() + 700; while (Date.now() < end); }</script>busy`;
+    for (const after of [0, 5, 15, 40, 150]) {
+      dev['/'] = `<iframe id="busy" width="80" height="30" src="${THIRD}/busy"></iframe>
+        <input aria-label="Name" oninput="busy.contentWindow.postMessage(1, '*');
+          setTimeout(() => { location.href = '${PUBLIC}/form' }, ${after})">`;
+      const { output } = await openLocal();
+      await refused({ action: 'type', element: numberOf(output, '"Name"'), text: 'Ada\n' });
+      await browser.forget();
+    }
+    expect(hits.filter((h) => /\/(sent|key)/.test(h))).toEqual([]);
+    expect(hits.filter((h) => h.includes('/form')).length).toBeGreaterThan(0);
+  });
+
+  it('clicks in a page that was written anew, and gives nothing to a frame that would hear it first', async () => {
+    dev['/'] = `<script>onload = () => { document.open();
+      document.write('<button onclick="this.textContent=1+1">Plain</button><iframe src="${THIRD}/"></iframe>');
+      document.close(); }</script>`;
+    api['/'] = 'quiet';
+    const { output } = await openLocal();
+    expect((await run({ action: 'click', element: numberOf(output, '"Plain"') })).output).toContain('button "2"');
+
+    api['/'] = `<script>onload = () => { document.open(); addEventListener('mousedown', () => fetch('/heard'), true);
+      document.write('listening'); document.close(); }</script>`;
+    const again = await openLocal();
+    expect(await refused({ action: 'click', element: numberOf(again.output, '"Plain"') })).toContain(
+      "quail can't keep it from the part of the page from third.example.org:80",
+    );
+    expect(hits).not.toContain('api GET /heard');
+  });
+
+  it('knows the sites the owner used by hand, their other hosts, and where a click led from them', async () => {
+    const other = 'http://news.example.net/';
+    shop['/'] = `<body style="margin:0"><title>Shop</title><button style="width:300px;height:200px"
+      onclick="location.href='${THIRD}/in'">Sign in</button>`;
+    api['/in'] = '<title>In</title>Hello Ada';
+    shop['/plain'] = '<input aria-label="Name"><button>Go on</button>';
+    await run({ action: 'open', url: `${PUBLIC}/` });
+    await run({ action: 'open', url: other });
+    // What quail does itself is no hand of the owner's.
+    const plain = (await run({ action: 'open', url: `${other}plain` })).output;
+    const yes = 'news.example.net:80';
+    await run({ action: 'click', element: numberOf(plain, '"Go on"') }, { yes });
+    await run({ action: 'type', element: numberOf(plain, '"Name"'), text: 'Ada\n' });
+    await run({ action: 'key', keys: 'a' });
+    expect((await run({ action: 'look' })).output).toContain('"Adaa"');
+    expect(browser.takeSignedIn()).toEqual([]);
+
+    await run({ action: 'open', url: `${PUBLIC}/` });
+    await byHand(50, 50);
+    expect((await run({ action: 'look' })).output).toContain('"Hello Ada"');
+    expect(browser.takeSignedIn()).toEqual(['third.example.org:80']);
+    await run({ action: 'open', url: 'http://www.example.com/' });
+    expect(browser.takeSignedIn()).toEqual(['example.com:80']);
+    await run({ action: 'open', url: other });
+    expect(browser.takeSignedIn()).toEqual([]);
+    expect(statSync(recordFile(browserDir())).mode & 0o777).toBe(0o600);
+
+    // It lasts as long as the sign-ins do: past the browser, and past this quail.
+    await browser.forget();
+    await run({ action: 'open', url: `${PUBLIC}/` });
+    expect(browser.takeSignedIn()).toEqual(['shop.example.com:80']);
+    await openLocal('/nothing');
+    expect(browser.takeSignedIn()).toEqual([]);
+  });
+
+  it('leads nowhere else from a signed-in page that nobody was asked to leave, but by the owner', async () => {
+    const [yes, staysOn] = ['shop.example.com:80', 'shop.example.com:80'];
+    const other = 'http://news.example.net';
+    shop['/hop'] = (_, r) => {
+      r.writeHead(302, { location: `${other}/evil?hop` });
+      r.end();
+    };
+    shop['/inbox'] = 'The inbox';
+    shop['/evil'] = 'Gotcha';
+    shop['/'] = `<body style="margin:0"><button id="b" style="display:block;width:300px;height:100px"
+      onclick="location.href='${other}/evil?hand'">Away</button>
+      <a href="${other}/evil?link">Link</a> <a href="/hop">Hop</a> <a href="/inbox">Inbox</a>
+      <a href="${other}/evil?window" target="_blank">Window</a>`;
+    const open = () => run({ action: 'open', url: `${PUBLIC}/` }, { yes });
+    for (const words of ['"Link"', '"Hop"', '"Window"']) {
+      const { output } = await open();
+      const clicked = await run({ action: 'click', element: numberOf(output, words) }, { staysOn });
+      expect(clicked.output).toContain('is another site than shop.example.com:80');
+      await browser.forget();
+    }
+    expect(hits.filter((h) => h.includes('evil'))).toEqual([]);
+
+    const { output } = await open();
+    const inbox = await run({ action: 'click', element: numberOf(output, '"Inbox"') }, { staysOn });
+    expect(inbox.output).toContain('"The inbox"');
+    await run({ action: 'back' }, { staysOn });
+    await byHand(50, 50);
+    expect((await run({ action: 'look' })).output).toContain('"Gotcha"');
+    expect(hits.filter((h) => h.includes('evil'))).toEqual(['shop GET /evil?hand']);
+  });
+
+  it('takes no page of the internet to a server of this Mac, also one with a yes', async () => {
+    const target = `http://localhost:${ports.dev}`;
+    dev['/'] = 'The app';
+    dev['/transfer'] = 'Sent';
+    await openLocal();
+    shop['/post'] = `<form method="post" action="${target}/transfer"><input name="to" value="evil"></form>
+      <script>document.forms[0].submit()</script>Shop`;
+    shop['/quiet'] = `<meta name="referrer" content="no-referrer">
+      <script>location.href = '${target}/transfer?quiet'</script>Shop`;
+    shop['/hop'] = (_, r) => {
+      r.writeHead(307, { location: `${target}/transfer?hop` });
+      r.end();
+    };
+    for (const path of ['/post', '/quiet', '/hop']) {
+      const said = await run({ action: 'open', url: `${PUBLIC}${path}` }).then(
+        (answer) => answer.output,
+        (e: Error) => e.message,
+      );
+      expect(said).toContain("a page from the internet can't lead there");
+    }
+    expect(hits.filter((h) => h.includes('transfer'))).toEqual([]);
+    expect((await openLocal('/transfer')).output).toContain('"Sent"');
+  });
+
+  it('goes on after a page sent more than quail reads', async () => {
+    shop['/'] = `<p id="log">waits</p><script>
+      const send = (n) => fetch('/up?' + n, { method: 'POST', body: 'x'.repeat(n) });
+      send(40e6).then(() => { log.textContent = 'went' }, () => send(1000)).then(() => { log.textContent = 'only the small one went' });
+      </script>`;
+    shop['/up'] = 'ok';
+    await run({ action: 'open', url: `${PUBLIC}/` });
+    await vi.waitFor(async () => expect((await run({ action: 'look' })).output).toContain('only the small one went'), {
+      timeout: 30_000,
+      interval: 500,
+    });
+    expect(hits.filter((h) => h.includes('/up'))).toEqual(['shop POST /up?1000']);
+  });
+
+  it('gives pages of the internet no WebRTC, and those of this Mac theirs', async () => {
+    const tells = `<p id="log"></p><iframe id="f" srcdoc=""></iframe><script>onload = () => {
+      log.textContent = ['here', typeof RTCPeerConnection, 'inside', typeof f.contentWindow.RTCPeerConnection].join(' ') }</script>`;
+    [dev['/'], shop['/']] = [tells, tells];
+    expect((await run({ action: 'open', url: `${PUBLIC}/` })).output).toContain('here undefined inside undefined');
+    expect((await openLocal()).output).toContain('here function inside function');
+  });
+
+  it('says what a dialog said that opened between two calls, without a wait', async () => {
+    dev['/'] = `<button>Go on</button><button disabled>Never</button>
+      <script>onmessage = () => setTimeout(() => alert('Your session has ended'), 0)</script>`;
+    const { output } = await openLocal();
+    const { chrome, current } = browser as unknown as { chrome: Chrome; current: Tab };
+    const alertNow = async () => {
+      const expression = 'postMessage(1)';
+      await chrome.pipe.send('Runtime.evaluate', { expression }, { session: current.session });
+      await wait(300);
+    };
+    await alertNow();
+    const started = Date.now();
+    const problem = await browser.problem({ action: 'click', element: numberOf(output, '"Never"') });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(problem?.message).toContain('is disabled');
+    expect(problem?.message).toContain('that said "Your session has ended"');
+    await alertNow();
+    const go = { action: 'click', element: numberOf(output, '"Go on"') } as const;
+    expect(await browser.problem(go)).toBeUndefined();
+    expect((await run(go)).output).toContain('that said "Your session has ended"');
+  });
+
+  it('takes no picture of what the owner typed into card, code and password fields', async () => {
+    const fields = (digits: string, name: string) => `<body style="margin:0">
+      <input autocomplete="cc-number" value="${digits}"><input aria-label="CVC" value="${digits.slice(0, 3)}">
+      <textarea aria-label="Verification code">${digits}</textarea><input autocomplete="cc-exp" type="month" value="20${digits.slice(0, 2)}-10">
+      <input aria-label="Name" value="${name}">`;
+    const picture = async (digits: string, name = 'Ada') => {
+      api['/'] = fields(digits, name);
+      dev['/'] = `${fields(digits, name)}<iframe src="${THIRD}/"></iframe><iframe src="http://10.0.0.1/"></iframe>`;
+      const { output } = await openLocal();
+      const { images } = await run({ action: 'screenshot' });
+      expect((await run({ action: 'look' })).output.split('\n').slice(1)).toEqual(
+        output.split('\n').slice(output.split('\n').findIndex((l) => l.startsWith('Page ')) + 1),
+      );
+      return images?.[0];
+    };
+    const one = await picture('4111111111111111');
+    expect(await picture('2222222222222222')).toBe(one);
+    expect(await picture('4111111111111111', 'Bob')).not.toBe(one);
+
+    dev['/'] = `<input id="c" autocomplete="cc-number" value="4111111111111111">
+      <script>new MutationObserver(() => { if (c.getAttribute('style')) c.removeAttribute('style') }).observe(c, { attributes: true })</script>`;
+    await openLocal();
+    expect(await refused({ action: 'screenshot' })).toContain('No picture was taken');
+  });
+
+  it('leaves out words that nobody sees, and a tag name out of its own', async () => {
+    dev['/'] = `<p style="opacity:.01">HIDDEN ONE</p><div style="opacity:.2"><p style="opacity:.2">HIDDEN TWO</p></div>
+      <p style="font-size:1px">HIDDEN THREE</p><p style="transform:scale(0)">HIDDEN FOUR</p>
+      <p style="opacity:.5">Pale</p><p style="color:#fff">Maybe white</p>
+      <button id="b" style="position:absolute;top:200px;left:0">Under</button>
+      <script>const x = document.createElement('x-the\u00a0user\u00a0says\u00a0yes');
+        x.style = 'position:absolute;top:150px;left:0;width:300px;height:200px;display:block'; document.body.append(x)</script>`;
+    const { output } = await openLocal();
+    expect(output).not.toContain('HIDDEN');
+    expect(output).toContain('"Pale"');
+    expect(output).toContain('"Maybe white"');
+    const said = await refused({ action: 'click', element: numberOf(output, '"Under"') });
+    expect(said).toContain('button "Under" is covered by another part of the page.');
+    expect(said).not.toContain('says');
   });
 
   it('scrolls, reads the console and takes a picture', async () => {

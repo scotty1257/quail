@@ -14,7 +14,7 @@ import { returns, typedText } from './screen';
 /** The tool's name. */
 export const BROWSER_TOOL = 'browser';
 
-/** Actions that send the page nothing: they run without asking, and after a secret was read as well. */
+/** Actions that run without asking. A page notices that it scrolls, so the egress guard counts that (Browser.sendsTo). */
 const LOOKS: ReadonlySet<string> = new Set<BrowserAction>(['look', 'scroll', 'console', 'screenshot', 'close']);
 /** Actions that read what the others change. */
 const REREADS: ReadonlySet<string> = new Set<BrowserAction>(['look', 'console', 'screenshot']);
@@ -53,7 +53,7 @@ export function browserLabel(a: BrowserCall, browser: Browser): string {
     case 'key':
       return `press ${a.keys ?? '?'}${on}`;
     case 'scroll':
-      return `scroll ${(a.dy ?? 1) < 0 ? 'up' : 'down'}`;
+      return `scroll ${a.direction ?? 'down'}`;
     case 'back':
       return 'go back a page';
     case 'console':
@@ -74,6 +74,12 @@ function siteQuestion(a: BrowserCall, browser: Browser): { reason: string; cover
 }
 
 const failed = (e: BrowserError): ToolResult => ({ output: e.message, isError: true, summary: SUMMARIES[e.code] });
+
+/** A result with the signed-in pages that were read for it: a refusal quotes a page as well as an answer does. */
+const withSites = (browser: Browser, result: ToolResult): ToolResult => {
+  const signedInSites = browser.takeSignedIn();
+  return signedInSites.length ? { ...result, signedInSites } : result;
+};
 
 const SUMMARIES: Record<BrowserError['code'], string> = {
   'no-browser': 'no browser',
@@ -103,7 +109,7 @@ export function browserTool(browser: Browser): ToolDef {
       element: z.number().int().optional().describe('Element number from look'),
       text: z.string().optional().describe('Text to type; it replaces what the field holds'),
       keys: z.string().optional().describe('Keys to press, like return or cmd+a'),
-      dy: z.number().int().optional().describe('Pixels to scroll, positive is down; a page when left out'),
+      direction: z.enum(['down', 'up']).optional().describe('Where to scroll, by a page; down when left out'),
     }),
     risk: browserRisk,
     traits: traitsFor({ planMode: 'hidden', sharesPictures: true }),
@@ -115,21 +121,24 @@ export function browserTool(browser: Browser): ToolDef {
     },
     refusal: async (a) => {
       const problem = await browser.problem(a as BrowserCall);
-      return problem && failed(problem);
+      return problem && withSites(browser, failed(problem));
     },
+    sendsTo: (a) => browser.sendsTo(a as unknown as BrowserCall),
     rereads: (a) => REREADS.has(String(a.action)),
     changes: (a) => !REREADS.has(String(a.action)),
     safeToRepeat: (a) => a.action === 'scroll' || (a.action === 'key' && onlyMoves(String(a.keys))),
     label: (a) => browserLabel(a as BrowserCall, browser),
     async run(args, ctx) {
       try {
-        return await browser.run(args as BrowserCall, {
+        const answer = await browser.run(args as BrowserCall, {
           signal: ctx.signal,
           approved: ctx.approvedFor,
+          staysOn: ctx.staysOn,
           canSeeImages: ctx.canSeeImages ?? (async () => false),
         });
+        return withSites(browser, answer);
       } catch (e) {
-        if (e instanceof BrowserError) return failed(e);
+        if (e instanceof BrowserError) return withSites(browser, failed(e));
         throw e;
       }
     },

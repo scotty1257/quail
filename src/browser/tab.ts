@@ -2,9 +2,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { isPrivateAddress } from '../tools/netguard';
 import { plainLine } from '../util/text';
 import { BrowserError } from './errors';
-import type { Focus, InPageCall } from './inpage';
+import { type Focus, type InPageCall, type Stopped, TOLD, type Told } from './inpage';
 import type { CdpEvent, CdpPipe, EventParams, FrameInfo } from './pipe';
-import { type Site, siteOf } from './site';
+import type { SignedIn } from './signedin';
+import { type PageRequest, type Site, siteOf } from './site';
 
 /** One frame of a page: the page itself (no parent), or a document inside it, which may run in another process. */
 export interface Frame {
@@ -14,14 +15,31 @@ export interface Frame {
   session: string;
   url: string;
   /** quail's own world in the document it shows now: gone with the document, so a call never reaches the next one. */
-  world?: { context: string; origin: string };
+  world?: { context: string; origin: string; n?: number };
+  /** The page's own world there, by which quail can ask what the page listens to (Tab.hearsFirst). */
+  pageWorld?: string;
   /** The number of the frame's element in its parent's world (see inpage.ts), once known. */
   element?: number;
-  /** A document on its way that the network rules let through. */
-  coming?: boolean;
+  /** A document on its way that the network rules let through: its request, and whether it is `led` (see below). */
+  coming?: { request?: string; url: string; led: boolean; done?: boolean };
+  /** A click or redirect led to the document it shows now from a site the owner used by hand (see SignedIn). */
+  led?: boolean;
+  /** Input landed in that document, quail's or the owner's: where it goes next is a click's doing and no redirect's. */
+  touched?: boolean;
   /** When a public page made way for one of this Mac in this frame. */
   wasPublicAt?: number;
 }
+
+/** How long after a public page left a frame a request without an origin may still be that page's (requestRefusal). */
+const LEFT_BEHIND_MS = 2000;
+
+/** Whether a public page made way in this frame only just now. */
+export const wasPublic = (frame: Frame): boolean => Date.now() - (frame.wasPublicAt ?? 0) < LEFT_BEHIND_MS;
+
+/** How long a page that quail clicked in may take to lead on: by then a click's own redirects are through. */
+const CONFINED_MS = 30_000;
+
+const withoutHash = (address: string) => address.replace(/#.*$/s, '');
 
 /** What the page did that the model must hear of, as sentences; kept until the next answer. */
 const MAX_NOTES = 8;
@@ -37,11 +55,22 @@ export const pageWords = (text: string, max = PAGE_WORDS_CHARS): string => {
   return JSON.stringify(line.length > max ? `${line.slice(0, max)}…` : line);
 };
 
-/** An address as quail shows it: one line without unseen characters, cut when it is long. */
+/** An address as quail shows it: one line and one word without unseen characters, cut when it is long. */
 export const shownAddress = (url: string): string => {
-  const line = plainLine(url);
+  const line = plainLine(url).replace(/\s/gu, '%20');
   return line.length > PAGE_WORDS_CHARS ? `${line.slice(0, PAGE_WORDS_CHARS)}…` : line;
 };
+
+/** What a page has to know of the browser it is in. */
+export interface TabBrowser {
+  readonly signedIn: SignedIn;
+  /**
+   * The Mac reaches the web through a proxy, so the address an answer comes from is the proxy's, often one of this Mac
+   * or the local network, and says nothing of the page. That a name which quail looked up as public leads the proxy to
+   * the local network is not noticed then.
+   */
+  readonly proxied: boolean;
+}
 
 /**
  * One page in quail's browser window: its frames as they are now, what it does on the way (loading, dialogs, errors),
@@ -62,7 +91,30 @@ export class Tab {
   acting = false;
   /** quail is leaving the page, so its question whether to is answered with yes. */
   leaving = false;
-  private dialog?: { session: string };
+  /** quail is sending input: every document that loads now stays shut, as it starts out (see braced in input.ts). */
+  shut = false;
+  /**
+   * The one site the page may be on after what quail does in it: the conversation has read a page there that may be
+   * private, and nobody was asked about going to another (Browser.run). It ends when the owner uses the page by hand,
+   * and CONFINED_MS after quail was done, so that they can go elsewhere by the address bar.
+   */
+  confined?: string;
+  /** When quail was done with what it did in the page last. */
+  actedAt = 0;
+  /** What became of the input quail sent last, as the page's documents told it. */
+  met: { landed?: boolean; stopped?: Stopped } = {};
+  /** The address quail itself asked for and Chrome hasn't yet: whatever else the page goes to is a page's doing. */
+  asked?: string;
+  /** The page that opened this one, as it was then: where this one comes from, until it shows a site itself. */
+  from: { addresses: string[]; led: boolean } = { addresses: [], led: false };
+  /** It can speak to the page that opened it, as a window for signing in does to hand over who it was. */
+  tellsOpener = false;
+  /** The sites that were on the page as it logged something or had something noted: whose words those may be. */
+  readonly spoke = { console: new Set<string>(), notes: new Set<string>() };
+  /** The session whose event is being taken in: whose words a note or an entry of the log may hold. */
+  private speaking?: string;
+  /** The dialog that is open, and whether the note about it says already what became of it. */
+  private dialog?: { session: string; told: boolean };
   private loading = new Set<string>();
   private requests = new Map<string, { since: number; url: string }>();
   private lastSign = Date.now();
@@ -72,6 +124,7 @@ export class Tab {
     /** The id of the page's target, which is that of its top frame too. */
     readonly target: string,
     readonly session: string,
+    private browser: TabBrowser,
   ) {
     this.frames.set(target, { id: target, session, url: 'about:blank' });
   }
@@ -103,20 +156,52 @@ export class Tab {
     return siteOf(frame.url) ? frame.url : (frame.world?.origin ?? frame.url);
   }
 
-  note(sentence: string): void {
-    if (this.notes.length < MAX_NOTES && !this.notes.includes(sentence)) this.notes.push(sentence);
+  /** The address whose words a frame shows: its own, or that of the nearest one around it when it has none. */
+  speaker(frame: Frame): string | undefined {
+    const origin = frame.world?.origin ?? '';
+    if (siteOf(origin)) return origin;
+    const from = this.chain(frame).map((f) => this.addressOf(f));
+    return from.find((address) => siteOf(address));
   }
 
-  log(entry: string): void {
+  /** Whose words an entry of a list may hold: `by`'s, or those of every frame the event at hand can come from. */
+  private speakers(into: Set<string>, by?: Frame): void {
+    const all = [...this.frames.values()];
+    for (const f of by ? [by] : all.filter((f) => this.speaking === undefined || f.session === this.speaking)) {
+      const address = this.speaker(f);
+      // The origin only: a page's addresses can be many and long.
+      if (address) into.add(new URL(address).origin);
+    }
+  }
+
+  note(sentence: string, by?: Frame): void {
+    const known = this.notes.includes(sentence);
+    if (!known && this.notes.length >= MAX_NOTES) return;
+    if (!known) this.notes.push(sentence);
+    this.speakers(this.spoke.notes, by);
+  }
+
+  log(entry: string, by?: Frame): void {
     this.console.push(entry);
+    this.speakers(this.spoke.console, by);
     if (this.console.length <= MAX_CONSOLE) return;
     this.console.shift();
     this.consoleDropped++;
   }
 
-  /** Calls quail's script in a frame. Rejects with `gone` once the frame shows another document than it did. */
-  async call<T>(frame: Frame, name: string, arg?: Parameters<InPageCall>[1], ms?: number): Promise<T> {
-    const answer = await this.evaluate<{ result: { value: T } }>(frame, name, arg, true, ms);
+  /**
+   * Calls quail's script in a frame. Rejects with `gone` once the frame shows another document than it did; the one that
+   * is meant can be named (`document`), for a call that follows from what was found in it.
+   */
+  async call<T>(
+    frame: Frame,
+    name: string,
+    arg?: Parameters<InPageCall>[1],
+    o: { ms?: number; document?: string } = {},
+  ): Promise<T> {
+    if (o.document !== undefined && frame.world?.context !== o.document)
+      throw new BrowserError('The page changed just then. Look again.', 'gone');
+    const answer = await this.evaluate<{ result: { value: T } }>(frame, name, arg, true, o.ms);
     return answer.result.value;
   }
 
@@ -128,11 +213,46 @@ export class Tab {
         expression: `quail(${JSON.stringify(name)}, ${JSON.stringify(arg) ?? 'undefined'})`,
         uniqueContextId: frame.world.context,
         returnByValue: byValue,
+        awaitPromise: byValue,
       },
       { session: frame.session, ms },
     );
     if (answer.exceptionDetails) throw new BrowserError("The page's content couldn't be read.", 'gone');
     return answer;
+  }
+
+  /** Opens every document to the owner's hand, once quail has nothing more to send. */
+  openAll(): void {
+    for (const f of this.frames.values()) if (f.world) this.open(f);
+  }
+
+  private open(frame: Frame): void {
+    // One that is gone needs no opening, and one that is busy does it when it gets to it.
+    this.call(frame, 'unbrace').catch(() => {});
+  }
+
+  /**
+   * Whether a page's own script may hear an input event before quail's guard does: it listens at the window, in a
+   * document whose listeners were all removed (Braced.late). What can't be found out counts as yes.
+   */
+  async hearsFirst(frame: Frame): Promise<boolean> {
+    const { pageWorld: uniqueContextId, session } = frame;
+    if (!uniqueContextId) return true;
+    try {
+      const { result } = await this.pipe.send<{ result: { objectId: string } }>(
+        'Runtime.evaluate',
+        { expression: 'window', uniqueContextId },
+        { session },
+      );
+      const { listeners } = await this.pipe.send<{ listeners: { type: string; useCapture: boolean }[] }>(
+        'DOMDebugger.getEventListeners',
+        { objectId: result.objectId },
+        { session },
+      );
+      return listeners.some((l) => l.useCapture && HEARD_FIRST.test(l.type));
+    } catch {
+      return true;
+    }
   }
 
   /** The frame that element `id` of `parent` holds. */
@@ -160,15 +280,16 @@ export class Tab {
     return node;
   }
 
-  /** The frame the keyboard's focus is in, and what has it there. */
-  async focus(): Promise<{ frame: Frame; focus: Focus }> {
+  /** The frame the keyboard's focus is in, the document it shows, and what has the focus there. */
+  async focus(): Promise<{ frame: Frame; document: string; focus: Focus }> {
     let frame = this.top;
     for (;;) {
+      const document = frame.world?.context ?? '';
       const focus = await this.call<Focus>(frame, 'focused');
       const next = focus.frame === undefined ? undefined : await this.frameIn(frame, focus.frame);
       if (focus.frame !== undefined && !next)
         throw new BrowserError("quail can't tell which frame of the page has the focus. Click a field first.", 'gone');
-      if (!next) return { frame, focus };
+      if (!next) return { frame, document, focus };
       frame = next;
     }
   }
@@ -178,6 +299,7 @@ export class Tab {
     const { dialog } = this;
     if (!dialog) return;
     this.dialog = undefined;
+    if (!dialog.told) this.note('quail dismissed it.');
     const params = { accept: this.leaving };
     await this.pipe.send('Page.handleJavaScriptDialog', params, { session: dialog.session }).catch(() => {});
   }
@@ -196,13 +318,76 @@ export class Tab {
 
   /** Waits for a document on its way in a frame to arrive, so that a request is judged by the page that made it. */
   async arrival(frame: Frame): Promise<void> {
-    for (let i = 0; i < 50 && frame.coming && !this.gone; i++) await wait(20);
+    for (let i = 0; i < 50 && frame.coming && !frame.coming.done && !this.gone; i++) await wait(20);
+  }
+
+  /** The rules let a document for a frame through: notes where it comes from, by its request. */
+  expect(frame: Frame, { requestId: request, redirectedRequestId }: EventParams, url: string): void {
+    const { coming } = frame;
+    const isHop = coming !== undefined && redirectedRequestId !== undefined && coming.request === redirectedRequestId;
+    const led = isHop ? coming.led || this.browser.signedIn.isUsed(coming.url) : this.isLed(frame, url);
+    if (led) this.browser.signedIn.ledTo(url);
+    frame.coming = { request, url, led };
+  }
+
+  /**
+   * Whether a page that isn't the first of its frame is come to from a site that the owner used by hand, by a click or
+   * by redirects after one. Not when quail opens it. The whole page is led on by itself or by a frame in it, which
+   * Chrome lets only after input landed there.
+   */
+  private isLed(frame: Frame, url: string): boolean {
+    if (this.isAsked(url)) return false;
+    const leads = (f: Frame) => (f.led && !f.touched) || this.browser.signedIn.isUsed(this.speaker(f) ?? '');
+    if (frame !== this.top) return !!siteOf(frame.url) && this.chain(frame).some(leads);
+    const leading = [...this.frames.values()].filter((f) => f === frame || f.touched);
+    return leading.some(leads) || (this.isBlank() && this.from.led);
+  }
+
+  /** The page hasn't shown a site of its own yet: what opened it has the say. */
+  isBlank(): boolean {
+    return !this.siteOf(this.top);
+  }
+
+  /** Whether this is the address quail is going to right now, which it is once. */
+  isAsked(url: string): boolean {
+    return this.asked !== undefined && withoutHash(this.asked) === withoutHash(url);
+  }
+
+  /**
+   * Where a request for a whole page starts, for the rules: the address that redirected to it, the page that is there
+   * now, or the one that opened this window; nowhere when quail itself goes there.
+   */
+  origins({ redirectedRequestId }: EventParams, url: string): Pick<PageRequest, 'from' | 'wasPublic'> {
+    const { coming } = this.top;
+    if (redirectedRequestId !== undefined)
+      return { from: [coming?.request === redirectedRequestId ? coming.url : 'an unknown address'] };
+    if (this.isAsked(url)) return { from: [] };
+    return { from: this.asOpener().addresses, wasPublic: wasPublic(this.top) };
+  }
+
+  /** Why the page may not go to an address though the rules let it (Tab.confined), as a phrase like theirs. */
+  strays(url: string): string | undefined {
+    if (this.confined === undefined || siteOf(url)?.key === this.confined) return;
+    if (!this.acting && Date.now() - this.actedAt > CONFINED_MS) return;
+    return `is another site than ${this.confined}, where the user may be signed in: use open with that address to ask them`;
+  }
+
+  /** Where this page comes from, for one it opens. */
+  asOpener(): Tab['from'] {
+    const { top } = this;
+    return { addresses: this.isBlank() ? this.from.addresses : [this.addressOf(top)], led: this.isLed(top, '') };
   }
 
   /** Applies one event of Chrome's to what is known of the page. */
   on({ method, params: p, sessionId }: CdpEvent): void {
     const handle = HANDLERS[method];
-    if (handle && sessionId) handle.call(this, p, sessionId);
+    if (!handle || !sessionId) return;
+    this.speaking = sessionId;
+    try {
+      handle.call(this, p, sessionId);
+    } finally {
+      this.speaking = undefined;
+    }
   }
 
   frameAttached(p: EventParams, session: string): void {
@@ -214,14 +399,26 @@ export class Tab {
     const frame = this.frames.get(info.id) ?? { id: info.id, parent: info.parentId, session, url: 'about:blank' };
     const url = info.url + (info.urlFragment ?? '');
     const was = this.siteOf(frame);
+    const led = this.arrivesLed(frame, info.url);
     if (was && !was.local && siteOf(url)?.local) frame.wasPublicAt = Date.now();
     // Frames inside went with the old document; they are told of again when the new one has them.
     for (const f of [...this.frames.values()]) if (f.parent === info.id) this.dropFrame(f.id);
-    if (frame.session !== session) frame.world = undefined;
-    Object.assign(frame, { session, url, coming: false });
+    if (frame.session !== session) Object.assign(frame, { world: undefined, pageWorld: undefined });
+    Object.assign(frame, { session, url, coming: undefined, led, touched: false });
     this.frames.set(info.id, frame);
     if (info.id === this.target) this.visits++;
+    if (info.id === this.target && siteOf(url)) this.handOver();
+    if (this.isAsked(url)) this.asked = undefined;
     this.sign();
+  }
+
+  /** Whether the document that shows in a frame now is one that a site used by hand led to (Frame.led). */
+  private arrivesLed(frame: Frame, url: string): boolean {
+    if (frame.coming && frame.coming.url === url) return frame.coming.led;
+    // One that quail wasn't asked about: written on the spot (about:blank), or from a site's own service worker.
+    const led = this.isLed(frame, url);
+    if (led) this.browser.signedIn.ledTo(url);
+    return led;
   }
 
   dropFrame(id: string): void {
@@ -233,19 +430,52 @@ export class Tab {
   /** A frame moved to a process of its own: its commands go there from now on. */
   frameSession(id: string, session: string): void {
     const frame = this.frames.get(id);
-    if (frame) Object.assign(frame, { session, world: undefined });
+    if (frame) Object.assign(frame, { session, world: undefined, pageWorld: undefined });
   }
 
   worldMade({ context }: EventParams, session: string): void {
     const frame = context?.auxData?.frameId === undefined ? undefined : this.frames.get(context.auxData.frameId);
-    if (!frame || !context || context.name !== WORLD) return;
-    Object.assign(frame, { session, world: { context: context.uniqueId, origin: context.origin } });
+    if (!frame || !context) return;
+    if (context.auxData?.isDefault) frame.pageWorld = context.uniqueId;
+    if (context.name !== WORLD) return;
+    const world = { context: context.uniqueId, origin: context.origin, n: context.id };
+    Object.assign(frame, { session, world });
+    if (!this.shut) this.open(frame);
     this.sign();
   }
 
+  /** What the script in a document reports by itself (Told). */
+  told(p: EventParams, session: string): void {
+    if (p.name !== TOLD || !p.payload) return;
+    const what = JSON.parse(p.payload) as Told;
+    const frame = [...this.frames.values()].find(
+      (f) => f.session === session && f.world?.n !== undefined && f.world.n === p.executionContextId,
+    );
+    if ('stopped' in what) this.met.stopped ??= what.stopped;
+    else if (frame) frame.touched = true;
+    if ('landed' in what) this.met.landed = true;
+    if (!('hand' in what)) return;
+    this.confined = undefined;
+    // By the address it was in: that document may be gone by now, and another one in its place.
+    const at = siteOf(what.hand) ? what.hand : frame && this.speaker(frame);
+    this.browser.signedIn.usedByHand(at ?? this.speaker(this.top) ?? '');
+    // A frame for signing in signs in to the page around it.
+    for (const f of frame ? this.chain(frame) : [this.top]) this.browser.signedIn.usedByHand(this.speaker(f) ?? '');
+    this.handOver();
+  }
+
+  /** Counts the page that opened this one as led to, once this one shows a site that the owner used by hand. */
+  private handOver(): void {
+    if (!this.tellsOpener || !this.browser.signedIn.isUsed(this.addressOf(this.top))) return;
+    for (const address of this.from.addresses) this.browser.signedIn.ledTo(address);
+  }
+
   worldGone(context: string | undefined, session: string): void {
-    for (const f of this.frames.values())
-      if (f.session === session && (context === undefined || f.world?.context === context)) f.world = undefined;
+    for (const f of this.frames.values()) {
+      if (f.session !== session) continue;
+      if (context === undefined || f.world?.context === context) f.world = undefined;
+      if (context === undefined || f.pageWorld === context) f.pageWorld = undefined;
+    }
   }
 
   load(frame: string | undefined, on: boolean): void {
@@ -253,7 +483,7 @@ export class Tab {
     if (on) this.loading.add(frame);
     else this.loading.delete(frame);
     const known = this.frames.get(frame);
-    if (known && !on) known.coming = false;
+    if (known?.coming && !on) known.coming.done = true;
     this.sign();
   }
 
@@ -280,14 +510,15 @@ export class Tab {
     // The name led to a public address when quail looked it up, and Chrome was sent to a private one: the page is one
     // of the local network's after all, so it goes before anyone reads it.
     const { remoteIPAddress: ip } = response;
-    if (p.type !== 'Document' || !ip || siteOf(response.url)?.local || !isPrivateAddress(ip)) return;
+    if (this.browser.proxied || p.type !== 'Document' || !ip || siteOf(response.url)?.local || !isPrivateAddress(ip))
+      return;
     this.note(`${shownAddress(response.url)} led to the local network, so quail closed the page.`);
     this.leaving = true;
     this.pipe.send('Page.navigate', { url: 'about:blank' }, { session: this.session }).catch(() => {});
   }
 
   dialogOpened(p: EventParams, session: string): void {
-    this.dialog = { session };
+    this.dialog = { session, told: this.acting || p.type === 'beforeunload' };
     const said = pageWords(p.message ?? '');
     if (p.type === 'beforeunload') {
       if (!this.leaving) this.note('The page asked whether to leave it, and quail stayed. Use open to leave it.');
@@ -311,6 +542,9 @@ export class Tab {
     this.lastSign = Date.now();
   }
 }
+
+/** The events that quail's guard has to hear before the page does. */
+const HEARD_FIRST = /^(pointer(down|up)|mouse(down|up)|(aux|dbl)?click|contextmenu|key(down|press|up)|beforeinput)$/;
 
 /** The name of quail's own world in every document. */
 export const WORLD = 'quail';
@@ -341,6 +575,7 @@ const HANDLERS: Record<string, (this: Tab, p: EventParams, session: string) => v
     this.note("The page asked for a file. quail doesn't choose files: tell the user to do it in the browser window.");
   },
   'Runtime.executionContextCreated': Tab.prototype.worldMade,
+  'Runtime.bindingCalled': Tab.prototype.told,
   'Runtime.executionContextDestroyed'(p, session) {
     this.worldGone(p.executionContextUniqueId, session);
   },

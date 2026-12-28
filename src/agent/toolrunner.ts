@@ -412,7 +412,7 @@ export class ToolRunner {
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
-        refused || this.host.egress.taint
+        refused || this.host.egress.secret
           ? undefined
           : await lookBefore(name, args, this.host.policy.taintContext(tool));
       yield answer.start();
@@ -438,6 +438,7 @@ export class ToolRunner {
         askedAbout,
         shownFiles,
         approvedFor: need.ask && need.covers !== undefined ? { what: need.covers, once: !!need.once } : undefined,
+        staysOn: this.host.policy.staysOn(taint),
       };
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
@@ -465,11 +466,13 @@ export class ToolRunner {
       }
       this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
+      for (const site of result.signedInSites ?? []) this.host.egress.readPage(site);
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
       if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));
       // A command that failed has printed too (`cat "$f"; false`).
-      if (!this.host.egress.taint) this.host.egress.note(await printedTaint(name, output, this.host.cwd, tool, before));
+      if (!this.host.egress.secret)
+        this.host.egress.note(await printedTaint(name, output, this.host.cwd, tool, before));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
       if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(
@@ -490,7 +493,8 @@ export class ToolRunner {
         passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
       });
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
-      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined }; // for the guard only
+      // For the guards only.
+      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined, signedInSites: undefined };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
       result = { ...result, ownerNotice: undefined };
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).

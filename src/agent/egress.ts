@@ -40,6 +40,9 @@ import { wasInterrupted, wasUnknownTool } from './toolcall';
  * compaction too: a summary can carry a secret it read, and "until the content is gone" can't be checked, so the
  * simple rule is also the safe one.
  *
+ * A page of the browser tool where the owner may be signed in is a private read as well, but one that names its site:
+ * going on there tells nobody else, so that alone doesn't ask (readPage, taintBeside). Everything else does.
+ *
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
  *
  * What it doesn't cover:
@@ -418,12 +421,12 @@ export function userTaint(content: string, cwd: string): string | undefined {
 }
 
 /**
- * Whether a call can send data off this machine: a network tool, an MCP tool, a network command line, or a command
- * that runs code quail can't read.
+ * Whether a call can send data off this machine: a network tool, an MCP tool, a network command line, a command that
+ * runs code quail can't read, or one that a web page notices (ToolDef.sendsTo).
  */
 export function sendsOut(t: ToolDef, args: Record<string, unknown>, risk: Risk): boolean {
   const traits = traitsOf(t);
-  if (risk === 'network' || traits.sendsOut) return true;
+  if (risk === 'network' || traits.sendsOut || t.sendsTo?.(args) !== undefined) return true;
   if (!traits.runsCommand || typeof args.command !== 'string') return false;
   return !!commandNetworkReason(args.command) || !!commandRunsCode(args.command);
 }
@@ -453,9 +456,13 @@ export const UNKNOWN_COMPACTED = 'was summarized before quail kept track of what
 /** The taint saved with a command's output while the look at it (printedTaint) is under way (fails closed). */
 const NOT_CHECKED = 'ran a command whose output was not checked for secrets before quail closed';
 
+const pageTaint = (site: string) => `read a page of ${site}, where the browser may be signed in`;
+
 /** One conversation's taint: the first thing it read that shouldn't leave the machine. */
 export class EgressGuard {
   private first?: string;
+  /** The sites whose signed-in pages it read, in that order. */
+  private pages = new Set<string>();
   /** The outputs in the conversation that are still being judged (noteLater). */
   private judging = new Set<Promise<string | undefined>>();
   /** User messages already looked at, by identity (compaction and rewind replace the array, not the objects). */
@@ -479,7 +486,31 @@ export class EgressGuard {
 
   /** What tainted the conversation, or undefined. */
   get taint(): string | undefined {
+    return this.first ?? this.taintBeside(true);
+  }
+
+  /** What it read that belongs to no site: a secret, or a file outside the project. No call that sends is free of it. */
+  get secret(): string | undefined {
     return this.first;
+  }
+
+  /** Record that it read a page of a site where the owner may be signed in. */
+  readPage(site: string) {
+    this.pages.add(site);
+  }
+
+  /**
+   * The taint for a call that sends something to one site only; `true` for one that can't be told. What was read in
+   * that same site is no news to it.
+   */
+  taintBeside(site: string | true): string | undefined {
+    const other = [...this.pages].find((page) => page !== site);
+    return this.first ?? (other === undefined ? undefined : pageTaint(other));
+  }
+
+  /** The one site that a call which asked nobody has to stay on, when the conversation read a signed-in page. */
+  get onlySite(): string | undefined {
+    return this.pages.size === 1 ? [...this.pages][0] : undefined;
   }
 
   /** Record a taint; the first one is kept, so the reason the user sees stays the same. */
@@ -500,7 +531,7 @@ export class EgressGuard {
 
   /** The taint to save with the conversation, '' for none: a resumed one takes that at its word (resume). */
   get toSave(): string {
-    return this.first ?? (this.judging.size ? NOT_CHECKED : '');
+    return this.taint ?? (this.judging.size ? NOT_CHECKED : '');
   }
 
   /**
@@ -599,6 +630,7 @@ export class EgressGuard {
     this.fromElsewhere = false;
     this.unrecorded = false;
     this.first = undefined;
+    this.pages.clear();
     this.judging.clear();
     this.seen = new WeakSet();
     this.owned.clear();
