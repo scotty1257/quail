@@ -548,6 +548,11 @@ defaults and docs that described features that didn't exist. Fixed and landed on
      1.31), checkboxes on every surface. Ornith-35B sets the flag right in 29 of 31 questions. Spec and plan:
      docs/superpowers/specs/2026-12-27-ask-user-multiple-design.md, docs/superpowers/plans/2026-12-27-ask-user-multiple.md.
 
+- [x] **The Projects page as cards** (2026-12-27, owner request, outside the 1.0 list below). Each project's egg, git state
+  and latest conversations, with search, pins and a menu (protocol 1.32). The owner picked the layout from three mockups.
+  Design and plan: docs/superpowers/specs/2026-12-27-projects-page-design.md,
+  docs/superpowers/plans/2026-12-27-projects-page.md.
+
 - [x] **Small improvements** (2026-12-27, owner request, outside the 1.0 list below). Thirteen small things for quail web,
   Quail.app and the terminal, picked from a proposal: menus, keys, a reading bar, a dot for new replies, Quote, Unload
   (protocol 1.30). Design and plan: docs/superpowers/specs/2026-12-27-small-improvements-design.md,

@@ -15,7 +15,7 @@ the engine's database each keep their own pins; the page is pure functions in `w
 - CLAUDE.md's definition of done, except that the lead writes CHANGELOG.md, README.md, PLAN.md and docs/desktop/app.md.
 - System prompt and tool schemas byte-identical. No new dependency. No emojis.
 - `src/engine/data.ts`, `src/engine/hub.ts` and `src/engine/workspace.ts` fail closed.
-- A new protocol request or field follows src/engine/protocol/version.ts (1.31), and docs/web/browser-contract.md names
+- A new protocol request or field follows src/engine/protocol/version.ts (1.32), and docs/web/browser-contract.md names
   it. macos/QuailProtocol keeps up with it.
 
 ## Review focus
