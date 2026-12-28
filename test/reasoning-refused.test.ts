@@ -653,14 +653,15 @@ describe('a request that fails without the reasoning too', () => {
     ['named', { status: 400, message: TOO_BIG }],
     ['named by the provider only', { ...BOUND, metadata: { raw: TOO_BIG } }],
     ['without a reason', { status: 400, message: 'Provider returned error' }],
-  ])('still leaves out the owner’s picture when that is one of the troubles: %s', async (_, error) => {
+    ['in a list of faults', { status: 400, message: TOO_BIG }, `${TOO_BIG}; ${MISSING}`],
+  ])('still leaves out the owner’s picture when that is one of the troubles: %s', async (_, error, both = MISSING) => {
     const png = Buffer.from('iVBORw0KGgo=', 'base64').toString('base64');
     const s = await begun();
     const pictured = (b: Record<string, unknown>) => JSON.stringify(b.messages).includes('image_url');
     // The picture first, then without the reasoning what it lacks, then without thinking the picture again.
     router.responder = (b) => {
       if (!pictured(b)) return undefined;
-      return !carries(b) && !asks(b, off) ? refusal(MISSING) : { error };
+      return !carries(b) && !asks(b, off) ? refusal(both) : { error };
     };
     const turn = s.run('third', { signal: new AbortController().signal, approve: async () => 'yes', images: [png] });
     const ended = (async () => {

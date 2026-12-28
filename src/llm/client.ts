@@ -392,7 +392,6 @@ async function* onceAnswered(
 function bothRefusals(first: BackendError, then: BackendError): BackendError {
   const words = (e: BackendError) => e.message.replace(/^\S+(?: \d{3})?: /, '');
   const [tellsBoth] = [then, first].filter((e) => e.message.includes(words(e === then ? first : then)));
-  if (tellsBoth && !tellsBoth.refusals) return tellsBoth;
   const joined = `${first.message.replace(/\.$/, '')} — quail asked again in another way and got: ${then.message}`;
   const refusals = [first, then].flatMap((e) => e.refusals ?? [e]);
   return new BackendError(tellsBoth?.message ?? joined, first.kind, first.status, undefined, { refusals });

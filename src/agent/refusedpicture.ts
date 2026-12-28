@@ -90,7 +90,7 @@ export function pictureFault(e: unknown): PictureFault | undefined {
   const said = e.said ?? e.message;
   if (contextOverflow(said)) return undefined;
   if (e.kind !== 'bad_request' && e.kind !== 'server' && e.kind !== 'model_not_found') return undefined;
-  if (namesPicture(e.message)) return 'refused';
+  if (namesPicture(e.message) && !contextOverflow(e.message)) return 'refused';
   return e.status !== undefined && AT_FAULT.has(e.status) && givesNoReason(said) ? 'unexplained' : undefined;
 }
 

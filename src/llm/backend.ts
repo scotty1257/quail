@@ -210,7 +210,7 @@ export interface ErrorDetail {
   namesThinking?: boolean;
   /** Set beside namesThinking when what the server wants is the reasoning of an earlier reply, which it didn't get. */
   lacksReasoning?: boolean;
-  /** The error in OpenRouter's words alone, where the message also has those of the provider behind it. */
+  /** The server's own words, where the message has more than those: the provider's behind OpenRouter, or only its name. */
   said?: string;
   /** The errors this one tells together: a request that was refused, and refused again with something left out. */
   refusals?: BackendError[];
@@ -254,7 +254,7 @@ export function overflowOf(e: unknown): ContextOverflow | undefined {
 }
 
 const NAMES_CONTEXT =
-  /context (?:length|window|size|limit)|maximum (?:context|prompt length)|(?:prompt|input) is too long|input token count|reduce the length of the messages/i;
+  /context (?:length|window|size|limit)|maximum (?:context|(?:prompt|model) length)|(?:prompt|input) is too long|input token count|reduce the length of the messages/i;
 const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce/i;
 
 /**
@@ -263,9 +263,10 @@ const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce
  * size (131072 tokens)"; OpenAI, vLLM and OpenRouter "maximum context length is 32768 tokens. However, you requested
  * about 40000 tokens" or "your messages resulted in 40000 tokens"; Anthropic "prompt is too long: 210000 tokens >
  * 200000 maximum"; Gemini "input token count (1200000) exceeds the maximum number of tokens allowed (1048576)"; xAI
- * "maximum prompt length is 131072 but the request contains 537812 tokens"; Groq "reduce the length of the messages";
- * Ollama "the input length (40000 tokens) exceeds the context length (32768)", or without the sizes;
- * Amazon Bedrock "Input is too long for requested model". A limit on the reply ("max_tokens is too large") is none.
+ * "maximum prompt length is 131072 but the request contains 537812 tokens"; a newer vLLM "longer than the maximum model
+ * length of 32768"; Groq "reduce the length of the messages"; Ollama "the input length (40000 tokens) exceeds the context
+ * length (32768)", or without the sizes; Amazon Bedrock "Input is too long for requested model". A limit on the reply
+ * ("max_tokens is too large") is none.
  */
 export function contextOverflow(message: string): ContextOverflow | undefined {
   if (!NAMES_CONTEXT.test(message) || !SAYS_EXCEEDED.test(message)) return undefined;
@@ -278,7 +279,7 @@ export function contextOverflow(message: string): ContextOverflow | undefined {
       /(?:request \(|input length \(|resulted in |requested (?:about )?|too long: |token count \(|request contains )(\d[\d,]*)/i,
     ),
     window: count(
-      /(?:(?:context|prompt) (?:length|window|size) (?:is |of |\()|tokens > |tokens allowed \()(\d[\d,]*)/i,
+      /(?:(?:context|prompt|model) (?:length|window|size) (?:is |of |\()|tokens > |tokens allowed \()(\d[\d,]*)/i,
     ),
   };
 }

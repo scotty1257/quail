@@ -533,7 +533,7 @@ async function fail(res: Response, r: RemoteModel, model: string): Promise<never
     retryAfterMs,
     overflow: overflow && { ...overflow, ...sizes },
     ...(refusesRequest(s) ? aboutThinking(r, body, model) : {}),
-    ...(shown !== msg && { said: `${r.provider} ${s}: ${msg.slice(0, 400)}` }),
+    ...(shown !== msg && { said: msg }),
   });
 }
 
@@ -695,7 +695,7 @@ function streamError(r: RemoteModel, error: unknown, model: string): BackendErro
   if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
   return new RemoteError(text, status, {
     ...(refusesRequest(status) ? aboutThinking(r, JSON.stringify(error), model) : {}),
-    ...(shown !== msg && { said: `${r.provider}: ${msg}` }),
+    said: msg,
   });
 }
 
