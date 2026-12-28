@@ -21,8 +21,8 @@ window too. Only one quail can have it open at a time.
 You sign in by hand in the window, and it stays signed in for the next time. quail treats what such a site shows as
 private:
 
-- **Which sites count.** One where you typed something, or clicked in a page that shows a field for a password, a user
-  name, a code or a passkey; also the sites this leads to and hosts that share its cookies. Closing a cookie banner,
+- **Which sites count.** One where you typed something, clicked in a page that shows a field for a password, a user
+  name, a code or a passkey, or clicked a button that says so ("Sign in", "Use a passkey", "Continue with Google"); also the sites this leads to and hosts that share its cookies. Closing a cookie banner,
   ticking a captcha or using a search box doesn't count, and neither do servers on your Mac.
 - **What changes.** Going on in that site asks nothing. Any further site asks once, and commands and other network tools
   ask as they do after a secret. A link, form or redirect to a further site is stopped, and quail is told the address so
@@ -37,8 +37,9 @@ addresses in your local network, or lets a page from the internet lead to a serv
 ## Limits
 
 - An app's own service worker doesn't run in this browser, so an app that needs one may behave differently.
-- A sign-in without typing or a sign-in field isn't noticed: a passkey button on a page that shows no field, a passkey
-  from Chrome's menu, or the browser's own name-and-password question. A search box that doesn't say it is one counts as
+- Some sign-ins aren't noticed: a QR code or a question you answer on your phone, a passkey from Chrome's menu, the
+  browser's own name-and-password question, or a button whose words don't say that it signs you in. Click or type
+  something in the page's sign-in form when it matters. A search box that doesn't say it is one counts as
   typing.
 - It can't click in a sandboxed frame that names no site.
 - Just after a window or part of a page came up, or with the back button right after quail did something, your own trip

@@ -66,8 +66,8 @@ export type Stopped = 'site' | 'moved' | 'secret';
 
 /**
  * What the owner's hand says of a sign-in: they `typed` something, which may have been a name or a password, or used a
- * document with a field to `signIn` with, which is then what they were there for. Neither for any other click or key,
- * such as one that closes a cookie banner, ticks a captcha or looks something up. A search box that doesn't call itself
+ * document with a field to `signIn` with, or a control that says it does that. Neither for any other click or key, such
+ * as one that closes a cookie banner, ticks a captcha or looks something up. A search box that doesn't call itself
  * one counts as any field does.
  */
 export type HandUse = 'typed' | 'signIn';
@@ -900,6 +900,30 @@ function install(secretOf: typeof secretKind): void {
     /^(q|query|search|search_?query)$/i.test(el.getAttribute('name') ?? '') ||
     !!el.closest('search,[role=search]');
 
+  /** The words of a control that signs in by itself or leads to where one does, and of no banner about cookies. */
+  const SIGN_IN_CONTROL = new RegExp(
+    [
+      'sign(ing)? ?in|log ?(in|on)|pass ?keys?|security key',
+      '(continue|sign ?up|register) with(?!.*\\b(cookies?|ads)\\b)',
+      '(send|e ?mail|text) me (a|the) (link|code)|(magic|login) link',
+      'anmelden|einloggen|se connecter|connexion|iniciar sesi[oó]n|accedi',
+    ]
+      .map((words) => `\\b(${words})\\b`)
+      .join('|'),
+  );
+  /** Longer than a control's name that asks to sign in: a headline about signing in is a link, too. */
+  const LONG_NAME = 60;
+  /**
+   * Whether an event is at a control to sign in with, which needs no field to do so: a passkey's button, or the one of
+   * another site that signs in for this one.
+   */
+  const isAtSignIn = (e: PageEvent): boolean => {
+    const path = e.composedPath().filter(isElement);
+    const control = path.find((el) => el.matches(CONTROLS)) ?? path[0];
+    const name = control ? nameOf(control) : '';
+    return name.length <= LONG_NAME && SIGN_IN_CONTROL.test(name.replace(/[^\p{L}\p{N}]+/gu, ' ').toLowerCase());
+  };
+
   /** What an event of the owner's says of a sign-in. */
   const handUse = (e: PageEvent): HandUse | undefined => {
     const at = e.composedPath()[0];
@@ -907,7 +931,7 @@ function install(secretOf: typeof secretKind): void {
     const isKey = e.type === 'keydown';
     // Looking through the whole page is for what may send a form, and for no key of a text.
     const sends = e.type === 'pointerdown' || e.type === 'click' || (isKey && (e.key === 'Enter' || e.key === ' '));
-    if ((isKey && el && isSignInField(el)) || (sends && signsIn())) return 'signIn';
+    if ((isKey && el && isSignInField(el)) || (sends && (signsIn() || isAtSignIn(e)))) return 'signIn';
     const types = e.type === 'beforeinput' || (e.type === 'keypress' && e.key?.length === 1 && e.key !== ' ');
     return types && !(el && isSearch(el) && !signsIn()) ? 'typed' : undefined;
   };

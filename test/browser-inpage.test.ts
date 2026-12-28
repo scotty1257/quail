@@ -108,10 +108,10 @@ describe('a document that a script opened anew', () => {
 describe('what the owner’s hand says of a sign-in', () => {
   type Fields = Record<string, Record<string, string>>;
   /** A page with a button and these fields, open to the owner, and what they do there: each event at an element. */
-  function page(fields: Fields, css: Record<string, string> = {}) {
+  function page(fields: Fields, css: Record<string, string> = {}, words = 'OK') {
     const at: Record<string, FakeElement> = {};
     const dom = new HandmadePage((el) => {
-      at.button = el('button').add('OK');
+      at.button = el('button').add(words);
       for (const [name, attributes] of Object.entries(fields)) at[name] = el('input', attributes, { css });
       return Object.values(at);
     });
@@ -157,6 +157,49 @@ describe('what the owner’s hand says of a sign-in', () => {
     does('pointerdown', 'button');
     expect(does('click', 'button')).toEqual([undefined]);
     expect(does('keydown', 'button', 'Enter')).toEqual([undefined]);
+  });
+
+  it.each([
+    'Sign in',
+    'Log in to your account',
+    'LOGIN',
+    'Sign-in with a security key',
+    'Use a passkey',
+    'Continue with Google',
+    'Sign up with GitHub',
+    'Email me a link',
+    'Send me a code',
+  ])('a click on “%s” counts without any field', (words) => {
+    const { dom, does } = page({}, {}, words);
+    does('pointerdown', 'button');
+    expect(does('click', 'button')).toEqual(['signIn']);
+    dom.call('unbrace');
+    expect(does('keydown', 'button', 'Enter')).toEqual(['signIn', 'signIn']);
+  });
+
+  it.each([
+    'Continue',
+    'Continue without an account',
+    'Continue with recommended cookies',
+    'Sign the petition',
+    'Read our blog in full',
+    `How we built a page where everybody can sign in ${'with ease '.repeat(5)}`,
+  ])('a click on “%s” counts for nothing', (words) => {
+    expect(page({}, {}, words).does('click', 'button')).toEqual([undefined]);
+  });
+
+  it('a click on a picture or on words inside a control counts by the control’s name', () => {
+    const at: Record<string, FakeElement> = {};
+    const dom = new HandmadePage((el) => {
+      at.icon = el('span');
+      at.words = el('span').add('Passkey');
+      return [el('button', { 'aria-label': 'Sign in with Apple' }).add(at.icon), el('div').add(at.words)];
+    });
+    for (const name of ['icon', 'words']) {
+      dom.call('unbrace');
+      dom.input('click', at[name]);
+    }
+    expect(dom.told.map((t) => 'hand' in t && t.as)).toEqual(['signIn', 'signIn']);
   });
 
   it('a click counts for nothing beside a sign-in that isn’t shown', () => {

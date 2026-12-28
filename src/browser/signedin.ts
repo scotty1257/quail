@@ -63,19 +63,19 @@ export const sameAsKept = (profile: string, a: string, b: string): boolean =>
 
 /**
  * The sites of quail's browser where the owner may be signed in, whose pages are private reads. Signing in is done by
- * hand, so each one counts where they typed something in that window, or clicked beside a field to sign in with
- * (HandUse), with every site that shares a cookie's domain with it, that a click or redirect led to from it, or that
- * opened it in a window that can speak to its opener. Kept beside the sign-ins (recordFile), as they last from one quail
- * to the next. Servers of this Mac never count.
+ * hand, so each one counts where they typed something in that window, or clicked beside a field to sign in with or on a
+ * control that says so (HandUse), with every site that shares a cookie's domain with it, that a click or redirect led
+ * to from it, or that opened it in a window that can speak to its opener. Kept beside the sign-ins (recordFile), as
+ * they last from one quail to the next. Servers of this Mac never count.
  *
  * It fails closed. Without a record that can be read, in a profile that was in use, every site with a cookie counts;
  * and when not even the cookies can be read, every public site does.
  *
- * What it can't see: someone who signs in without typing in a page or a click beside such a field. Chrome's own dialog
- * for that (FedCM) is off (see flags in chrome.ts). Left are a button for a passkey on a page without a field, a passkey
- * picked from the menu of a field the page itself gave the focus, the browser's own question for a name and a password
- * (HTTP Basic), and a hidden frame of a used site that signs in to the page around it. A host that has cookies for
- * itself alone counts only by its own.
+ * What it can't see: someone who signs in without any of that. Chrome's own dialog for it (FedCM) is off (see flags in
+ * chrome.ts). Left are a QR code or a question answered on the phone, a control whose words don't say what it does, a
+ * form in a closed shadow root that was filled in already, a passkey picked from the menu of a field the page itself
+ * gave the focus, the browser's own question for a name and a password (HTTP Basic), and a hidden frame of a used site
+ * that signs in to the page around it. A host that has cookies for itself alone counts only by its own.
  */
 export class SignedIn {
   private record: Kept;

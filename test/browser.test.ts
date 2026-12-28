@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Answer, Browser, type BrowserCall, type BrowserError } from '../src/browser';
@@ -1010,6 +1010,33 @@ describe('once a page was read where the owner may be signed in', { timeout: 60_
     expect((await run({ action: 'look' })).output).toContain(`${OTHER}, which is another site`);
   });
 
+  it('a trip is the page’s as long as it was asked for there, also among so many that quail forgot it', async () => {
+    const many = Array.from({ length: 150 }, (_, n) => `${SHOP}${n}`);
+    start({ [SHOP]: out, [`${SHOP}inbox`]: { title: 'Inbox' }, [OTHER]: { title: 'Other' } });
+    await open(SHOP);
+    await run({ action: 'scroll' }, READ);
+    await aWhile();
+    const now = Date.now;
+    let ahead = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + ahead);
+    for (const asks of [[OTHER], [OTHER, ...many]]) {
+      await chrome.does({ asks });
+      // No request comes for so long that a word for another address has nothing to do with the next one.
+      ahead += 6000;
+      await chrome.does({ address: OTHER });
+      await new Promise((done) => setTimeout(done, 400));
+      const { output } = await run({ action: 'look' });
+      expect(output).toContain(isFurther);
+      expect(output).toContain(`Page ${SHOP}`);
+    }
+    // Another page has asked for nothing yet.
+    await run({ action: 'open', url: `${SHOP}inbox` }, READ);
+    await run({ action: 'scroll' }, READ);
+    ahead += 6000;
+    await chrome.does({ address: OTHER });
+    await vi.waitFor(async () => expect((await run({ action: 'look' })).output).toContain('"Other"'));
+  });
+
   it('a scroll or a key goes to no further site that the page is on since', async () => {
     start({
       [SHOP]: { focus: 1, lines: [page.field(1, 'Name')] },
@@ -1099,6 +1126,28 @@ describe('the browser itself', { timeout: 60_000 }, () => {
     start({ [SHOP]: {} });
     await open(SHOP);
     expect(statSync(browserDir()).mode & 0o777).toBe(0o700);
+  });
+
+  it('is told before it starts to load nothing ahead of time, and keeps its other settings', async () => {
+    start({ [SHOP]: {} });
+    const file = join(browserDir(), 'Default', 'Preferences');
+    await open(SHOP);
+    expect(chrome.preferences()).toEqual({ net: { network_prediction_options: 2 } });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    for (const [was, is] of [
+      [
+        '{"net":{"network_prediction_options":0,"x":1},"y":[2]}',
+        { net: { network_prediction_options: 2, x: 1 }, y: [2] },
+      ],
+      ['{"net":[],"y":3}', { net: { network_prediction_options: 2 }, y: 3 }],
+      ['{"net":', { net: { network_prediction_options: 2 } }],
+      ['[]', { net: { network_prediction_options: 2 } }],
+    ] as const) {
+      await browser.forget();
+      writeFileSync(file, was);
+      await open(SHOP);
+      expect(chrome.preferences(), was).toEqual(is);
+    }
   });
 
   it('has its rules in place before a page comes up', async () => {

@@ -1,12 +1,12 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { existsSync, readlinkSync } from 'node:fs';
+import { existsSync, readFileSync, readlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { browserDir } from '../paths';
-import { ensurePrivateDir } from '../privatefs';
+import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { systemNet } from '../tools/netguard';
 import { alive } from '../util/alive';
 import { serverEnv } from '../util/childenv';
@@ -60,9 +60,14 @@ const PROFILE_IN_USE = new Set([0, 21]);
 const START_MS = 30_000;
 const EXIT_MS = 5000;
 
+/** The folder of Chrome's own profile inside quail's, which Chrome would name so by itself. */
+const PROFILE = 'Default';
+
 const flags = (profile: string) => [
   '--remote-debugging-pipe',
   `--user-data-dir=${profile}`,
+  // The one whose preferences quail writes (loadNothingAhead), should the owner have made another in the window.
+  `--profile-directory=${PROFILE}`,
   '--no-first-run',
   '--no-default-browser-check',
   '--no-startup-window',
@@ -80,6 +85,32 @@ const flags = (profile: string) => [
   '--webrtc-ip-handling-policy=disable_non_proxied_udp',
   '--enable-features=LocalNetworkAccessChecksWebRTC',
 ];
+
+/**
+ * Keeps Chrome from loading ahead of time what a page names for that in its speculation rules, or its server in a
+ * header. Such requests reach a server without a word to quail (no Fetch.requestPaused), also with
+ * Page.setPrerenderingAllowed off. What stops them is this setting, which Chrome reads as it starts. What else it keeps
+ * in that file stays.
+ */
+function loadNothingAhead(profile: string): void {
+  const file = join(profile, PROFILE, 'Preferences');
+  const kept = readSettings(file);
+  const never = 2; // Chrome's name for it: NetworkPredictionOptions::kDisabled.
+  const net = { ...settingsIn(kept.net), network_prediction_options: never };
+  writePrivateFile(file, JSON.stringify({ ...kept, net }));
+}
+
+const settingsIn = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** Chrome starts afresh from a file it can't read, and so does quail. */
+function readSettings(file: string): Record<string, unknown> {
+  try {
+    return settingsIn(JSON.parse(readFileSync(file, 'utf8')));
+  } catch {
+    return {};
+  }
+}
 
 /**
  * Takes WebRTC away from the pages of the internet, before their own scripts run: with it, one could connect to the
@@ -192,6 +223,7 @@ export class Chrome implements TabBrowser {
       const { cookies } = await chrome.pipe.send<{ cookies: Cookie[] }>('Storage.getCookies');
       return cookies;
     });
+    loadNothingAhead(profile);
     const child = spawn(bin, flags(profile), {
       stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
       env: serverEnv(),

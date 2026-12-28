@@ -24,6 +24,8 @@ export interface Frame {
   coming?: SetOff & { request?: string; url: string; led: boolean; done?: boolean };
   /** What pages asked of this frame, by Chrome's word, until the request comes (Tab.setOff). */
   words?: Word[];
+  /** One of those was forgotten for want of room: when last, and whether the document it was about is still there. */
+  forgot?: { at: number; here: boolean };
   /** Where Chrome said last that the frame is setting off to, and whether to another document. */
   starts?: { address: string; type?: string };
   /** A click or redirect led to the document it shows now from a site the owner used by hand (see SignedIn). */
@@ -74,7 +76,8 @@ const bare = (address: string) => withoutHash(address).replace(/^https?:/, '');
 const LATE_MS = 150;
 /** How long a word may belong to a request for another address than its own. For its own it stands until that comes. */
 const WORD_MS = 5000;
-const MAX_WORDS = 20;
+/** More than a page asks for in good faith, links within itself included: no request follows those. */
+const MAX_WORDS = 100;
 /** What Chrome gives as the reason for a trip when a link or a form was it. */
 const BY_INPUT = /^(anchorClick|formSubmission)/;
 
@@ -384,7 +387,9 @@ export class Tab {
   /** A page asked for a trip of this frame, in this window or in another. */
   wants(frame: Frame, { url = '', reason = '' }: EventParams): void {
     const word = { address: bare(url), byInput: BY_INPUT.test(reason), at: Date.now() };
-    frame.words = [...(frame.words ?? []), word].slice(-MAX_WORDS);
+    const words = [...(frame.words ?? []), word];
+    if (words.length > MAX_WORDS) frame.forgot = { at: word.at, here: true };
+    frame.words = words.slice(-MAX_WORDS);
   }
 
   /** What sent a frame to the document it asks for with this request. */
@@ -415,10 +420,12 @@ export class Tab {
   /**
    * Whether the owner themselves set the page off to an address no page has a word for. Two more trips come without
    * one: a step back or forward, which a page can take too, and that of a page or frame so new that Chrome doesn't pass
-   * its words on yet. (A service worker could take a third, and there are none: Chrome.judge.)
+   * its words on yet. (A service worker could take a third, and there are none: Chrome.judge.) Nor can it be told when
+   * a word was forgotten, which may have been the one for this trip: a page can ask for so many just for that.
    */
   private isOwners(url: string): boolean {
-    const { starts } = this.top;
+    const { starts, forgot } = this.top;
+    if (forgot && (forgot.here || Date.now() - forgot.at < WORD_MS)) return false;
     return starts?.type === 'differentDocument' && starts.address === bare(url) && this.browser.hearsAll();
   }
 
@@ -490,6 +497,7 @@ export class Tab {
     for (const f of [...this.frames.values()]) if (f.parent === info.id) this.dropFrame(f.id);
     if (frame.session !== session) Object.assign(frame, { world: undefined, pageWorld: undefined });
     Object.assign(frame, { session, url, coming: undefined, led, touched: undefined });
+    if (frame.forgot) frame.forgot.here = false;
     this.frames.set(info.id, frame);
     if (info.id === this.target) this.visits++;
     if (info.id === this.target && siteOf(url)) this.handOver();

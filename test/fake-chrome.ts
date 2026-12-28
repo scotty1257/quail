@@ -27,6 +27,8 @@ export interface FakeAct {
   address?: string;
   /** A step back in the page's history, which a page can take as well as the owner. */
   back?: boolean;
+  /** The page asks for trips to these addresses, whose requests don't come yet (it keeps Chrome waiting, say). */
+  asks?: string[];
   /** Another document is there at once, without a request that quail could hold up. */
   shows?: string;
   /** The frame with this element number goes to the address `to`. */
@@ -89,6 +91,8 @@ export interface FakePage {
 export interface FakeChrome {
   /** What quail sent so far, by method. */
   sent(method?: string): { method: string; params: Record<string, unknown> }[];
+  /** What the profile's preferences said as Chrome started. */
+  preferences(): unknown;
   /** The input events that arrived in a page: the address of the frame, and what was clicked or pressed there. */
   landed(): { url: string; act: { click?: number; key?: string } }[];
   /** Has the newest page do something between two calls. */
@@ -147,6 +151,7 @@ export function fakeChrome(pages: Record<string, FakePage>): FakeChrome {
   return {
     bin,
     sent: (method) => read('sent').filter((s) => method === undefined || s.method === method),
+    preferences: () => read('preferences').at(-1),
     landed: () => read('landed'),
     does: async (act) => void (await tell(act)),
     byHand: async (element, inFrame) => void (await tell({ byHand: element, inFrame })),

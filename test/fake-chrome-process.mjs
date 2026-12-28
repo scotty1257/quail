@@ -28,6 +28,8 @@ try {
 } catch {}
 rmSync(lock, { force: true });
 symlinkSync(`fake.local-${process.pid}`, lock);
+const preferences = join(profile, 'Default', 'Preferences');
+if (existsSync(preferences)) appendFileSync(join(folder, 'preferences'), `${readFileSync(preferences, 'utf8')}\n`);
 
 const out = createWriteStream('', { fd: 4 });
 // A socket, not a file stream: that one's waiting read would keep the process from ending.
@@ -184,6 +186,10 @@ function perform(frame, act = {}, usual = 'scriptInitiated') {
   const first = () => [...frames.values()].find((f) => !f.parent);
   const window = act.inFirst ? first() : topOf(frame);
   if (act.goto) go(window, act.goto, { referrer: act.quiet ? undefined : frame.url, reason, late, by: frame });
+  for (const url of act.asks ?? []) {
+    const word = { frameId: window.id, reason, url, disposition: 'currentTab' };
+    emit('Page.frameRequestedNavigation', word, frame.session);
+  }
   if (act.address) go(window, act.address);
   if (act.back) go(window, history.get(window.id).at(-2), { navigationType: 'historyDifferentDocument' });
   if (act.shows) show(frame, act.shows);

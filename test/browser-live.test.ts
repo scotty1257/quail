@@ -797,6 +797,54 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
     expect((await openLocal('/transfer')).output).toContain('"Sent"');
   });
 
+  it('loads nothing ahead of time that a page names, by its own words or its server’s, also with an old profile', async () => {
+    vi.stubEnv('QUAIL_DATA_DIR', join(tempDir('live-data'), 'quail'));
+    const other = 'http://news.example.net/ahead';
+    const rules = (what: string) => {
+      const list = [{ source: 'list', urls: [local(`/ahead?${what}`), `${other}?${what}`], eagerness: 'immediate' }];
+      return JSON.stringify({ [what]: list });
+    };
+    const script = (what: string) => `<script type="speculationrules">${rules(what)}</script>`;
+    dev['/ahead'] = 'The app';
+    shop['/ahead'] = 'Elsewhere';
+    shop['/rules'] = (_, r) => {
+      r.writeHead(200, { 'content-type': 'application/speculationrules+json' });
+      r.end(rules('prefetch').replaceAll('?prefetch', '?header'));
+    };
+    shop['/'] = (_, r) => {
+      r.writeHead(200, { 'content-type': 'text/html', 'speculation-rules': '"/rules"' });
+      const links = ['prefetch', 'prerender'].map((rel) => `<link rel="${rel}" href="${local(`/ahead?link-${rel}`)}">`);
+      r.end(`Shop${script('prefetch')}${script('prerender')}${links.join('')}`);
+    };
+    for (let i = 0; i < 2; i++) {
+      await run({ action: 'open', url: `${PUBLIC}/` });
+      await wait(2500);
+      await browser.forget();
+      await wait(1000);
+    }
+    expect(hits.filter((h) => h.includes('ahead'))).toEqual([]);
+    expect(hits.filter((h) => h.endsWith('GET /'))).toHaveLength(2);
+  });
+
+  it('takes no trip for the owner’s whose word a page made quail forget', async () => {
+    // The page holds its own trip up for longer than a word stands for another address than its own.
+    shop['/'] =
+      `<iframe sandbox="allow-scripts allow-top-navigation" src="http://news.example.net/crowd"></iframe>Shop<script>
+      setTimeout(() => {
+        onbeforeunload = () => { for (const end = Date.now() + 9000; Date.now() < end; ); };
+        location.href = '${local('/steal')}';
+      }, 2500);</script>`;
+    shop['/crowd'] = `<script>setTimeout(() => {
+      for (let n = 0; n < 150; n++) parent.location.href = 'http://news.example.net/none?' + n; }, 3500);</script>`;
+    dev['/steal'] = 'The app';
+    await run({ action: 'open', url: `${PUBLIC}/` });
+    await wait(13_500);
+    expect(hits.filter((h) => h.startsWith('dev'))).toEqual([]);
+    // Not by a look: the page is busy with the next one of its trips.
+    const { current } = browser as unknown as { current: Tab };
+    expect(current.notes.join()).toContain('/steal, which');
+  });
+
   it('goes on after a page sent more than quail reads', async () => {
     shop['/'] = `<p id="log">waits</p><script>
       const send = (n) => fetch('/up?' + n, { method: 'POST', body: 'x'.repeat(n) });
