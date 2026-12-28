@@ -1,7 +1,7 @@
 import type { Message, Tool } from 'ollama';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { messageTokens } from '../src/agent/compaction';
-import { carriedReasoning, withReadReasoning } from '../src/agent/ownreasoning';
+import { carriedReasoning, withReadReasoning, withReasoningRefused } from '../src/agent/ownreasoning';
 import {
   type BuiltRequest,
   buildRequest,
@@ -296,6 +296,24 @@ describe('a server that refuses the reasoning', () => {
     expect(carried()).toEqual([true, true]);
   });
 
+  it('is not asked again once it has reasoned, though nobody could read that', async () => {
+    router.script = [{ reasoningDetails: [[encrypted('AA')]], streamErrorValue: { code: 400, message: BOUND } }];
+    await expect(ask()).rejects.toThrow('bound to a different conversation');
+    expect(router.requests).toHaveLength(1);
+  });
+
+  it('is read fast, however long its answer is', async () => {
+    const started = Date.now();
+    for (const reply of [
+      { error: { status: 400, message: 'a/'.repeat(100_000) } },
+      { streamErrorValue: { message: 'a/'.repeat(100_000) } },
+    ]) {
+      router.script = [reply];
+      await expect(ask({ ownReasoning: undefined })).rejects.toThrow('a/a/');
+    }
+    expect(Date.now() - started).toBeLessThan(5000); // it took 22 seconds
+  });
+
   it('is not asked again once something was shown', async () => {
     router.script = [{ content: 'The ', streamErrorValue: { code: 400, message: BOUND } }];
     await expect(ask()).rejects.toThrow('bound to a different conversation');
@@ -386,6 +404,32 @@ describe('which reasoning goes back', () => {
     history = answered([...history, user('three')], { details: [text('cut off')] });
     history = answered([...history, user('four')], { details: signed('four') });
     expect(places(history)).toEqual([2, 8]);
+  });
+
+  it('ends at a reply whose reasoning is gone, which those after it were written with', () => {
+    const history = three();
+    const lost = (at: number) => history.map((m, i) => (i === at ? { ...m, ownReasoning: 'gone' as const } : m));
+    expect([1, 3, 5].map((at) => places(lost(at)))).toEqual([[4, 6], [6], []]);
+    // Damaged in a save, it is no other: what is before it would leave a gap.
+    const damaged = history.map((m, i) => (i === 3 ? { ...m, ownReasoning: { details: 'x' } as never } : m));
+    expect(places(damaged.map(withReadReasoning))).toEqual([6]);
+  });
+
+  it('is what came since a refusal in another mode, also back in the first', () => {
+    const first = three();
+    const other = { system: 'other' };
+    const asked = [...first, user('elsewhere')];
+    const elsewhere: StoredMessage = {
+      role: 'assistant',
+      content: 'ok',
+      by: model,
+      ownReasoning: { details: signed('elsewhere'), answered: built(asked, other)!.answered },
+    };
+    const refused = built([...asked, elsewhere], other)!;
+    expect([...refused.details.keys()]).toEqual([8]);
+    const marked = withReasoningRefused([...asked, elsewhere], refused.replies);
+    expect(places(marked)).toEqual([]);
+    expect(places(answered([...marked, user('back')], { details: signed('back') }))).toEqual([10]);
   });
 
   it('takes an empty list along with the rest, and goes on past one that no longer fits', () => {

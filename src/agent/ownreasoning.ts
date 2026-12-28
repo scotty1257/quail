@@ -33,8 +33,9 @@ export interface CarriedReasoning {
 
 /**
  * The reasoning that goes with `req`, which was built from `history` for `model`: the longest unbroken run up to the
- * newest reply that has any, each by the same model and with everything before it as it was. Undefined for a model that
- * is not asked through OpenRouter, whose requests stay as they are.
+ * newest reply that has any, each by the same model and with everything before it as it was. A reply whose reasoning is
+ * gone (refused, left out, damaged in a save) ends the run. Undefined for a model that is not asked through OpenRouter,
+ * whose requests stay as they are.
  *
  * What is hashed is what the server gets, tool-call ids included, and no tools for a model that turned out to take none.
  * The pictures of a tool result are always in it, also for a model that gets them after it (picturesFollowResults).
@@ -59,6 +60,7 @@ export function carriedReasoning(
   const replies = new Map<Message, readonly ReasoningDetail[]>();
   for (let at = history.length; at > 0; at--) {
     const reply = history[at - 1];
+    if (reply.ownReasoning === 'gone') break;
     const own = keptReasoning(reply);
     if (!own) continue;
     const goes = sendableDetails(own.details);

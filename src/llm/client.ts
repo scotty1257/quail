@@ -10,6 +10,7 @@ import {
   isAbort,
   providerStop,
   type RequestMetrics,
+  refusesRequest,
   type Sampling,
   type Think,
   wasCut,
@@ -91,7 +92,7 @@ export interface ChatOptions {
    * when it fails without it too.
    */
   onReasoningRefused?: () => void;
-  /** Whether a refusal may be about `ownReasoning`, and is worth asking again without it; without this any 400 is. */
+  /** Whether a refusal may be about `ownReasoning`, and is worth asking again without it; without this any is. */
   mayBlameReasoning?: (e: BackendError) => boolean;
   templateKwargs?: Record<string, unknown>;
   /** Tools the model may call that aren't declared (the long tail): recognized when written as text. */
@@ -176,7 +177,8 @@ async function* noted(host: string, o: ChatOptions): AsyncGenerator<StreamEvent>
   }
 }
 
-async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
+/** The request itself. `onThinkingLeftOut` hears when it got its answer only without the thinking field. */
+async function* streamed(host: string, o: ChatOptions, onThinkingLeftOut?: () => void): AsyncGenerator<StreamEvent> {
   const { backend, id, remote } = backendFor(host, o.model);
   noteModelUse(modelServer(host, remote), o.model);
   // Off is not sent to a model that can't be turned off: it would be refused.
@@ -279,25 +281,51 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
           o.onReasoningRefused?.();
         };
         const retry = streamed(host, { ...o, think: undefined, onReasoningRefused });
-        return yield* onceAnswered(retry, () => wasReasoning || refusers.add(o.model));
+        return yield* onceAnswered(retry, () => {
+          onThinkingLeftOut?.();
+          if (!wasReasoning) refusers.add(o.model);
+        });
       }
-      // Any reason a 400 gives may be about the reasoning: each provider words its own.
-      if (e.status === 400 && !e.overflow && o.ownReasoning?.size && o.mayBlameReasoning?.(e) !== false)
-        return yield* onceAnswered(streamed(host, { ...o, ownReasoning: undefined }), () => o.onReasoningRefused?.());
+      // Any reason a refusal gives may be about the reasoning: each provider words its own.
+      if (refusesRequest(e.status) && !e.overflow && o.ownReasoning?.size && o.mayBlameReasoning?.(e) !== false) {
+        let wasThinking = false; // without the reasoning it was refused as well, until the thinking field was gone too
+        const retry = streamed(host, { ...o, ownReasoning: undefined }, () => {
+          wasThinking = true;
+        });
+        return yield* onceAnswered(retry, () => wasThinking || o.onReasoningRefused?.(), e);
+      }
+      // Some want the reasoning of an earlier step, which is gone, or can't do without thinking, and say so in words of
+      // their own. Without the field this request gets its answer; the next one may do with it, so nothing is marked.
+      if (e.namesThinking && !e.overflow && useThink !== undefined)
+        return yield* onceAnswered(streamed(host, { ...o, think: undefined }), () => onThinkingLeftOut?.(), e);
     }
     throw e;
   }
 }
 
-/** `stream`, with `then` called before the first of its reply: the server took the request. */
-async function* onceAnswered(stream: AsyncGenerator<StreamEvent>, then: () => unknown): AsyncGenerator<StreamEvent> {
+/**
+ * `stream`, with `then` called before the first of its reply: the server took the request. With `refusal`, it is a try
+ * at the request that got that error, with something left out. When it is refused too, what it lacks was not the
+ * trouble, and its own error may be about the lack: the owner gets the first.
+ */
+async function* onceAnswered(
+  stream: AsyncGenerator<StreamEvent>,
+  then: () => unknown,
+  refusal?: BackendError,
+): AsyncGenerator<StreamEvent> {
   let answered = false;
-  for await (const ev of stream) {
-    if (!answered && ev.type !== 'waiting' && ev.type !== 'reading') {
-      answered = true;
-      then();
+  try {
+    for await (const ev of stream) {
+      if (!answered && ev.type !== 'waiting' && ev.type !== 'reading') {
+        answered = true;
+        then();
+      }
+      yield ev;
     }
-    yield ev;
+  } catch (e) {
+    // One that is too long is told as that: the turn makes room for it and asks again.
+    const refusedToo = !answered && e instanceof BackendError && refusesRequest(e.status) && !e.overflow;
+    throw refusal && refusedToo ? refusal : e;
   }
 }
 

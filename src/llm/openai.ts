@@ -20,6 +20,7 @@ import {
   type ProviderStop,
   providerStop,
   reasoningShare,
+  refusesRequest,
   timeoutError,
   timeoutPhase,
   truncatedError,
@@ -386,10 +387,23 @@ const WHILE_THINKING =
 const refusesThinking = (text: string, id: string): boolean =>
   NO_THINK.test(withoutModelId(text, id).replace(WHILE_THINKING, ' '));
 
+/**
+ * Whether a refusal `error` (the server's whole answer) has to do with thinking at all, in whatever words: "thinking is
+ * enabled but reasoning_content is missing", "This model only works in thinking mode". It says nothing about the next
+ * request. One about size or rate goes away without a change to thinking.
+ */
+const namesThinking = (error: string, id: string): boolean =>
+  /think|thought|reasoning/i.test(withoutModelId(error, id)) && !NOT_A_FEATURE.test(error);
+
+/** How much of an error is searched for the model's id, which takes time with the square of a text like "a/a/a/…". */
+const SEARCHED_CHARS = 2000;
+
 /** `text` without the model's id, which can hold any word ("kimi-k2-thinking"), however much of it the server names. */
 function withoutModelId(text: string, id: string): string {
   const name = (id.split('/').at(-1) ?? id).split(':')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return text.replace(new RegExp(`(?<![\\w-])(?:[\\w.-]+/)*${name}(?:[-:@.][\\w.-]+)*(?!\\w)`, 'gi'), ' ');
+  return text
+    .slice(0, SEARCHED_CHARS)
+    .replace(new RegExp(`(?<![\\w-])(?:[\\w.-]+/)*${name}(?:[-:@.][\\w.-]+)*(?!\\w)`, 'gi'), ' ');
 }
 
 /** The sizes llama-server puts beside the message of a refused request; builds that word it without them have these. */
@@ -473,13 +487,17 @@ async function fail(res: Response, r: RemoteModel, model: string): Promise<never
   let text = explainRouterError(`${r.provider} ${s}: ${msg.slice(0, 400)}`);
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
-  if (feature && (s === 400 || s === 422) && refusesThinking(msg, model)) throw new BackendError(text, 'no_think', s);
+  if (feature && refusesRequest(s) && refusesThinking(msg, model)) throw new BackendError(text, 'no_think', s);
   const overflow = s >= 400 && s < 500 ? contextOverflow(msg) : undefined;
   if (overflow)
     text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
   if (isBadToolCall(msg, s)) throw new BackendError(text, 'bad_tool_call', s);
   if (wait) text = `${text.replace(/\.$/, '')}. ${wait}.`;
-  throw new RemoteError(text, s, { retryAfterMs, overflow: overflow && { ...overflow, ...sizes } });
+  throw new RemoteError(text, s, {
+    retryAfterMs,
+    overflow: overflow && { ...overflow, ...sizes },
+    namesThinking: refusesRequest(s) && r.kind !== 'llama-server' && namesThinking(body, model),
+  });
 }
 
 /** llama-server's per-request counters (final chunk). */
@@ -605,19 +623,35 @@ function wholeReply(body: string): Chunk | undefined {
   return j?.choices || j?.error ? j : undefined;
 }
 
+/** How an error without a status says that the request is at fault, in its `code`, `type` or `status`. */
+const INVALID_REQUEST = /invalid[ _](?:request|argument|prompt)|bad[ _]request/i;
+/** A trouble that passes, whatever else its words name: "The reasoning model is overloaded". */
+const PASSES = /overload|unavailable|time[ds]?[ -]?out|busy|try again/i;
+
 /**
- * The error a server sent inside its stream, in its own words. `code` is the status it would have answered with
- * before the stream began, so a 400 isn't asked again; without one the server failed (500), which may pass.
+ * The status that the error a server sent inside its stream stands for: `code` is the one it would have answered with
+ * before the stream began. Without one, it is a 400 when its words say that the request is at fault, or are about
+ * thinking (a refusal of the reasoning, mostly), and else the server failed (500), which may pass.
  */
-function streamError(provider: string, error: unknown): BackendError {
+function streamStatus(error: unknown, model: string): number {
+  const code = Number((error as { code?: unknown }).code);
+  if (code >= 400 && code < 600) return code;
+  const said = JSON.stringify(error);
+  if (refusesReasoning(said) || INVALID_REQUEST.test(said)) return 400;
+  return namesThinking(said, model) && !PASSES.test(said) ? 400 : 500;
+}
+
+/** The error a server sent inside its stream, in its own words. A 400 isn't asked again (streamStatus). */
+function streamError(r: RemoteModel, error: unknown, model: string): BackendError {
   const msg = errorWords({ error }) ?? JSON.stringify(error).slice(0, 400);
-  const text = `${provider}: ${msg}`;
+  const text = `${r.provider}: ${msg}`;
   const overflow = contextOverflow(msg);
   if (overflow) return new RemoteError(text, 400, { overflow });
   if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
-  const code = Number((error as { code?: unknown }).code);
-  if (code >= 400 && code < 600) return new RemoteError(text, code);
-  return new RemoteError(text, refusesReasoning(JSON.stringify(error)) ? 400 : 500);
+  const status = streamStatus(error, model);
+  const aboutThinking =
+    refusesRequest(status) && r.kind !== 'llama-server' && namesThinking(JSON.stringify(error), model);
+  return new RemoteError(text, status, { namesThinking: aboutThinking });
 }
 
 /**
@@ -749,7 +783,7 @@ export class OpenAIBackend implements Backend {
     let body = '';
     let streamed = false;
 
-    const hasReply = () => !!(content || thinking || calls.length);
+    const hasReply = () => !!(content || thinking || calls.length || details?.length);
 
     const handle = function* (j: Chunk): Generator<BackendEvent> {
       if (r.kind === 'llama-server' && j.prompt_progress !== undefined && !hasReply()) {
@@ -766,7 +800,7 @@ export class OpenAIBackend implements Backend {
       if (d) yield* add(d, !!choice?.delta);
       const error = j.error ?? choice?.error;
       if (!error) return;
-      const e = streamError(r.provider, error);
+      const e = streamError(r, error, req.model);
       // Before any of the reply, it is the answer to the request, as its status would have been.
       if (!hasReply()) throw e;
       if (e.overflow || e.kind === 'bad_tool_call' || r.kind === 'llama-server') throw e;
@@ -789,6 +823,8 @@ export class OpenAIBackend implements Backend {
         details ??= [];
         if (delta) joinDetails(details, d.reasoning_details);
         else details.push(...d.reasoning_details); // a whole message has whole entries
+        // Reasoning that is only for the provider to read is part of the reply too, which nothing else shows yet.
+        if (!reasoning && d.reasoning_details.length) yield { type: 'progress' };
       }
       if (d.content && nativeReasoning) {
         content += d.content;

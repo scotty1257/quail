@@ -206,11 +206,14 @@ export interface ErrorDetail {
   overflow?: ContextOverflow;
   /** How long the server asked to wait before the next request (its Retry-After header). */
   retryAfterMs?: number;
+  /** Set when a hosted server refused the request in words about thinking, which may only be a mention of it. */
+  namesThinking?: boolean;
 }
 
 export class BackendError extends Error {
   readonly overflow?: ContextOverflow;
   readonly retryAfterMs?: number;
+  readonly namesThinking?: boolean;
   /** What the request cost all the same; absent, or with nothing in it, when there was nothing to pay for. */
   cost?: RequestCost;
 
@@ -226,8 +229,12 @@ export class BackendError extends Error {
     this.name = 'BackendError';
     this.overflow = detail.overflow;
     this.retryAfterMs = detail.retryAfterMs;
+    this.namesThinking = detail.namesThinking;
   }
 }
+
+/** Whether a server answers with `status` when it doesn't take what is in the request. */
+export const refusesRequest = (status?: number): boolean => status === 400 || status === 422;
 
 /** The refusal of a request longer than the context window that `e` is, or undefined when it is anything else. */
 export function overflowOf(e: unknown): ContextOverflow | undefined {
