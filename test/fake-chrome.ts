@@ -56,6 +56,8 @@ export interface FakePage {
   hears?: string;
   /** No word comes of the events that arrive. */
   tellsNothing?: boolean;
+  /** A picture of the window with this page in it, as base64. */
+  picture?: string;
   /** It undoes the hiding of its fields for a picture. */
   showsSecrets?: boolean;
   /** The domains of the cookies it sets; one with a dot before it is for every host there. */

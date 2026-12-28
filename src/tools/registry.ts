@@ -246,7 +246,8 @@ export interface ToolResult {
   fullOutput?: string;
   /**
    * browser: the sites of the pages it showed where the owner may be signed in, which the egress guard counts as
-   * private reads (EgressGuard.readPage). For the guard only: it never reaches the model or a client.
+   * private reads (EgressGuard.readPage), and whose picture never goes to a hosted model. For those two only: it never
+   * reaches the model or a client.
    */
   signedInSites?: string[];
   /** Base64 pictures the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */

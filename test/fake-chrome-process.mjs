@@ -261,7 +261,7 @@ const commands = {
     cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 },
     visualViewport: { clientWidth: 1600 },
   }),
-  'Page.captureScreenshot': () => ({ data: Buffer.from('a picture').toString('base64') }),
+  'Page.captureScreenshot': (_, top) => ({ data: top.page.picture ?? Buffer.from('a picture').toString('base64') }),
   'Fetch.continueRequest': ({ requestId }) => release(requestId),
   'Fetch.failRequest': ({ requestId, errorReason }) => release(requestId, errorReason),
   'Page.handleJavaScriptDialog': (_, top) => top.dialog?.close(),

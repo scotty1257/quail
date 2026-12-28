@@ -299,7 +299,7 @@ const KEPT_HERE =
 function keptFromHosted(name: string, sharing: PictureSharing | undefined): string {
   const hosted = `${name} is a hosted model`;
   if (sharesWith(sharing))
-    return `${hosted}, so some pictures that tools took in this conversation are not sent to it: those of the screen, from MCP servers, of secret files or files outside the project, and any taken while [share] toolPictures was off. To show it one, attach the picture to a message.`;
+    return `${hosted}, so some pictures that tools took in this conversation are not sent to it: those of the screen, of web pages where you may be signed in, from MCP servers, of secret files or files outside the project, and any taken while [share] toolPictures was off. To show it one, attach the picture to a message.`;
   if (sharing?.on) return `${hosted}, and quail doesn't know that it takes pictures, ${KEPT_HERE}`;
   if (sharing?.takes)
     return `${hosted}, ${KEPT_HERE} To let it see the web pages, mockups, 3D views and picture files that tools show from now on, set [share] toolPictures = true in config.toml.`;

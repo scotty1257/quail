@@ -702,6 +702,54 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     expect(browser.takeSignedIn()).toEqual([SITE]);
   });
 
+  it('count in a picture that has them in a frame, also one without a word to read', async () => {
+    start({
+      [NEWS]: { lines: [page.text('News'), page.frame(1)], frames: [{ id: 1, url: PAY }] },
+      [PAY]: { lines: [] },
+      [SHOP]: {},
+    });
+    await open(SHOP);
+    await chrome.byHand(1);
+    expect(await read(NEWS)).toEqual([]);
+    await run({ action: 'screenshot' });
+    expect(browser.takeSignedIn()).toEqual(['pay.example.com']);
+  });
+
+  it('may be the one of a page that names none, such as one made up in a sandbox', async () => {
+    const [made, unknown] = ['blob:null/1234', "a site quail can't name"];
+    start({
+      [NEWS]: { lines: [page.button(1, 'Show'), page.button(2, 'Help')], on: { 1: { shows: made } } },
+      [made]: { lines: [page.text('Balance: 12')], errors: ['Ada: 401'] },
+    });
+    const { output } = await open(NEWS);
+    expect(browser.takeSignedIn()).toEqual([]);
+    expect((await click(output, '"Show"', { yes: 'news.example.org' })).output).toContain('Balance: 12');
+    expect(browser.takeSignedIn()).toEqual([unknown]);
+    await run({ action: 'screenshot' });
+    expect(browser.takeSignedIn()).toEqual([unknown]);
+    expect((await run({ action: 'console' })).output).toContain('Ada: 401');
+    expect(browser.takeSignedIn()).toEqual([unknown]);
+    await chrome.does({ dialog: 'Ada, your balance is 12' });
+    await chrome.does({ goto: NEWS });
+    expect((await run({ action: 'look' })).output).toContain('your balance is 12');
+    expect(browser.takeSignedIn()).toEqual([unknown]);
+    await run({ action: 'look' });
+    expect(browser.takeSignedIn()).toEqual([]);
+  });
+
+  it('are none of an empty window or of one that a page opened without a way to write in it', async () => {
+    start({
+      [NEWS]: { lines: [page.button(1, 'Show')], on: { 1: { open: 'about:blank', noopener: true } } },
+      [SHOP]: { lines: [page.button(1, 'Show')], on: { 1: { open: 'about:blank' } } },
+    });
+    await click((await open(NEWS)).output, '"Show"', { yes: 'news.example.org' });
+    await run({ action: 'screenshot' });
+    expect(browser.takeSignedIn()).toEqual([]);
+    await click((await open(SHOP)).output, '"Show"', { yes: SITE });
+    await run({ action: 'screenshot' });
+    expect(browser.takeSignedIn()).toEqual(["a site quail can't name"]);
+  });
+
   it('lead nowhere else when nobody was asked about it, but by the owner', async () => {
     const evil = `${NEWS}?d=secret`;
     start({

@@ -461,6 +461,46 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
     expect(browser.takeSignedIn()).toEqual([]);
   });
 
+  it('counts a page made up in a sandbox, which names no site, but no empty or failed one', async () => {
+    const [yes, unnamed] = ['news.example.net:80', "a site quail can't name"];
+    shop['/boxed'] = (_, r) => {
+      r.writeHead(200, {
+        'content-type': 'text/html',
+        'content-security-policy': 'sandbox allow-scripts allow-popups',
+      });
+      r.end(`<button>Show</button><button>Made</button><script>
+        const made = () => URL.createObjectURL(new Blob(['Balance: 12'], { type: 'text/html' }));
+        const [show, open] = document.querySelectorAll('button');
+        show.onclick = () => { location.href = made(); };
+        open.onclick = () => { window.open(made()); };</script>`);
+    };
+    shop['/'] = `<title>News</title><iframe src="data:text/html,Framed"></iframe><iframe srcdoc="Written"></iframe>
+      <button onclick="window.open('about:blank')">Its own</button>
+      <button onclick="window.open('about:blank', '', 'noopener')">Empty</button>`;
+    const opened = (path: string) => run({ action: 'open', url: `http://news.example.net${path}` }, { yes });
+    const look = async () => {
+      await run({ action: 'screenshot' });
+      return browser.takeSignedIn();
+    };
+    for (const words of ['"Its own"', '"Empty"']) {
+      await run({ action: 'click', element: numberOf((await opened('/')).output, words) });
+      expect(await look()).toEqual([]);
+      await run({ action: 'close' });
+    }
+    expect(await refused({ action: 'open', url: 'http://gone.invalid/' })).toContain("didn't open");
+    expect(await look()).toEqual([]);
+
+    const { output } = await opened('/boxed');
+    expect(browser.takeSignedIn()).toEqual([]);
+    for (const words of ['"Made"', '"Show"']) {
+      const shown = await run({ action: 'click', element: numberOf(output, words) });
+      expect(shown.output).toContain('"Balance: 12"');
+      expect(browser.takeSignedIn()).toEqual([unnamed]);
+      expect(await look()).toEqual([unnamed]);
+      if (words === '"Made"') await run({ action: 'close' });
+    }
+  });
+
   it('leads nowhere else from a signed-in page that nobody was asked to leave, but by the owner', async () => {
     const [yes, staysOn] = ['shop.example.com:80', 'shop.example.com:80'];
     const other = 'http://news.example.net';

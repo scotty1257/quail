@@ -39,6 +39,9 @@ export const wasPublic = (frame: Frame): boolean => Date.now() - (frame.wasPubli
 /** How long a page that quail clicked in may take to lead on: by then a click's own redirects are through. */
 const CONFINED_MS = 30_000;
 
+/** Stands for the site of a page that names none (Tab.readFrom), as the egress guard tells the owner of it. */
+export const UNNAMED = "a site quail can't name";
+
 const withoutHash = (address: string) => address.replace(/#.*$/s, '');
 
 /** What the page did that the model must hear of, as sentences; kept until the next answer. */
@@ -164,13 +167,24 @@ export class Tab {
     return from.find((address) => siteOf(address));
   }
 
+  /**
+   * Whose words a frame shows, for the record of what was read: an address, or UNNAMED when they may be of a site that
+   * quail can't name. That is a document made up in a sandbox (`blob:null/…`), or a window without an address that the
+   * page which opened it may write in. Undefined for Chrome's own error page and an empty window, which hold none.
+   */
+  readFrom(frame: Frame): string | undefined {
+    const address = this.speaker(frame);
+    if (address !== undefined || frame.url.startsWith('chrome-error:')) return address;
+    return (frame.url !== '' && frame.url !== 'about:blank') || this.tellsOpener ? UNNAMED : undefined;
+  }
+
   /** Whose words an entry of a list may hold: `by`'s, or those of every frame the event at hand can come from. */
   private speakers(into: Set<string>, by?: Frame): void {
     const all = [...this.frames.values()];
     for (const f of by ? [by] : all.filter((f) => this.speaking === undefined || f.session === this.speaking)) {
-      const address = this.speaker(f);
+      const from = this.readFrom(f);
       // The origin only: a page's addresses can be many and long.
-      if (address) into.add(new URL(address).origin);
+      if (from !== undefined) into.add(from === UNNAMED ? from : new URL(from).origin);
     }
   }
 

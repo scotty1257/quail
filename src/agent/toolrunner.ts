@@ -409,6 +409,8 @@ export class ToolRunner {
     let stopAfter = false;
     /** Whether tools' pictures were shared as the call started. */
     let sharedBefore = false;
+    /** Whether it read a web page where the owner may be signed in, whose picture never goes to a hosted model. */
+    let readSignedIn = false;
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
@@ -467,6 +469,7 @@ export class ToolRunner {
       this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       for (const site of result.signedInSites ?? []) this.host.egress.readPage(site);
+      readSignedIn = !!result.signedInSites?.length;
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
       if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));
@@ -595,7 +598,7 @@ export class ToolRunner {
       card: result.card,
       failed: !!traits.writesPath && !!result.isError,
       // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
-      shareable: sharedBefore && sharesToolPictures(this.host.config) && this.isShareable(tool, args),
+      shareable: sharedBefore && sharesToolPictures(this.host.config) && !readSignedIn && this.isShareable(tool, args),
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);

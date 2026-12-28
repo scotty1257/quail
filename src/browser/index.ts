@@ -21,7 +21,7 @@ import {
 } from './look';
 import type { SignedIn } from './signedin';
 import { addressRefusal, type Site, siteOf } from './site';
-import { type Frame, pageWords, shownAddress, type Tab } from './tab';
+import { type Frame, pageWords, shownAddress, type Tab, UNNAMED } from './tab';
 
 export { BrowserError } from './errors';
 
@@ -286,12 +286,17 @@ export class Browser implements TabOwner {
   private async judgeHeard(): Promise<void> {
     const heard = [...this.heard];
     this.heard.clear();
+    // It may be any site's, so the owner may be signed in there.
+    if (heard.includes(UNNAMED)) this.signedIn.add(UNNAMED);
     for (const site of (await this.record?.among(heard)) ?? []) this.signedIn.add(site);
   }
 
   /** Remembers whose words these frames show. */
   private hear(tab: Tab, frames: Iterable<Frame>): void {
-    for (const frame of frames) this.heard.add(tab.speaker(frame) ?? '');
+    for (const frame of frames) {
+      const from = tab.readFrom(frame);
+      if (from !== undefined) this.heard.add(from);
+    }
   }
 
   /** The conversation is over: its pages close, and what was allowed in it is forgotten. */

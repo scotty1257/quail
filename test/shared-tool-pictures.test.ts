@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,8 @@ import { z } from 'zod';
 import type { StoredMessage } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { isShareable } from '../src/agent/sharedpicture';
+import { systemProxy } from '../src/browser/proxy';
+import { recordFile } from '../src/browser/signedin';
 import { type Config, DEFAULTS, type Mode, readConfig } from '../src/config';
 import { openedPicture } from '../src/documents/picture';
 import { SessionHub } from '../src/engine/hub';
@@ -16,10 +18,12 @@ import type { McpClient } from '../src/mcp/client';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { pictureSize } from '../src/mockup/picture';
 import { createSession } from '../src/modes';
+import { browserDir } from '../src/paths';
 import { loadSettings, trustProject } from '../src/settings';
 import * as store from '../src/store/db';
+import { systemNet } from '../src/tools/netguard';
 import { builtinTool, defineTool, type ToolDef } from '../src/tools/registry';
-import { fakeChrome, page } from './fake-chrome';
+import { type FakeChrome, fakeChrome, page } from './fake-chrome';
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 import { realTempDir, stubHome } from './helpers';
@@ -50,6 +54,7 @@ const PICTURES = {
   screen: png(4, 5).toString('base64'),
   server: png(4, 6).toString('base64'),
   unknown: png(4, 7).toString('base64'),
+  browser: png(4, 8).toString('base64'),
 };
 /** The picture file as it is on disk. */
 const FILE = png(4, 4);
@@ -444,6 +449,119 @@ describe('a picture file with something secret about it', TURNS, () => {
     await say(s, 'Look.');
     expect(lastSent(router)).toContain('The snapshot is');
     expect(lastSent(router)).not.toContain('image_url');
+  });
+});
+
+describe.runIf(process.platform === 'darwin')('a picture of a web page', TURNS, () => {
+  const [SHOP, NEWS, FRAMED] = [
+    'https://shop.example.com/',
+    'https://news.example.org/',
+    'https://framed.example.net/',
+  ];
+  const MADE = 'blob:null/1234';
+  const open = (url: string) => call('browser', { action: 'open', url });
+  const shot = call('browser', { action: 'screenshot' });
+  let chrome: FakeChrome;
+  let s: Session;
+
+  beforeEach(() => {
+    vi.spyOn(systemProxy, 'settings').mockResolvedValue('');
+    vi.spyOn(systemNet, 'resolve').mockResolvedValue(['93.184.216.34']);
+    const picture = PICTURES.browser;
+    chrome = fakeChrome({
+      [SHOP]: { lines: [page.button(1, 'Sign in')], picture },
+      [NEWS]: { lines: [page.text('News')], cookies: ['.example.org'], picture },
+      [FRAMED]: { lines: [page.text('Shops'), page.frame(1)], frames: [{ id: 1, url: SHOP }], picture },
+      [MADE]: { lines: [page.text('Balance: 12')], picture },
+    });
+  });
+  afterEach(async () => {
+    await s.browser?.forget();
+    vi.restoreAllMocks();
+  });
+
+  /** The owner signs in to the shop by hand. */
+  const signIn = async () => {
+    router.script = [open(SHOP), { content: 'Sign in there.' }];
+    await say(s, 'Open the shop.');
+    await chrome.byHand(1);
+  };
+  /** Has the model take a picture of a page. */
+  const picture = (url: string, server = router) => {
+    server.script = [open(url), shot, { content: 'I see.' }];
+    return say(s, 'Look at the page.');
+  };
+  const goOn = async (server = router) => {
+    server.script = [{ content: 'Yes.' }];
+    return say(s, 'Sure?');
+  };
+  const pictureTaken = () => s.conversation.view.messages.findLast((m) => m.images?.length) as StoredMessage;
+
+  it('goes to a hosted model when the owner isn’t signed in there, also once they are elsewhere', async () => {
+    s = session();
+    await signIn();
+    expect(await picture(NEWS)).toEqual([]);
+    expect(carried(lastSent(router))).toEqual(['browser']);
+    await goOn();
+    expect(carried(lastSent(router))).toEqual(['browser']);
+  });
+
+  it.each([
+    ['of the site itself', SHOP],
+    ['of a page with the site in a frame', FRAMED],
+  ])('never goes to one when they may be: %s', async (_, url) => {
+    s = session();
+    await signIn();
+    const told = await picture(url);
+    expect(pictureTaken()).toMatchObject({ takenBy: 'browser', images: [PICTURES.browser] });
+    expect(pictureTaken()).not.toHaveProperty('shareable');
+    expect(told.join('\n')).toContain('of web pages where you may be signed in');
+    await goOn();
+    // The owner signs out, and nothing is left of it in the browser either.
+    await s.browser?.forget();
+    rmSync(browserDir(), { recursive: true });
+    await goOn();
+    const again = session({ saved: savedConversation(store.loadSession(s.id)) });
+    router.script = [{ content: 'Yes.' }];
+    await say(again, 'And now?');
+    expect(router.requests).toHaveLength(8);
+    for (const request of sent(router)) expect(request).not.toContain('image_url');
+  });
+
+  it('never goes to one when a local model took it', async () => {
+    s = session({ model: LOCAL });
+    local.script = [open(SHOP), { content: 'Sign in there.' }];
+    await say(s, 'Open the shop.');
+    await chrome.byHand(1);
+    await picture(SHOP, local);
+    expect(carried(lastSent(local))).toEqual(['browser']);
+    s.model = CLAUDE;
+    await goOn();
+    expect(lastSent(router)).not.toContain('image_url');
+  });
+
+  it('never goes to one when the record of sign-ins is lost and the site has a cookie from before', async () => {
+    s = session();
+    router.script = [open(NEWS), { content: 'News.' }];
+    await say(s, 'Open the news.');
+    await s.browser?.forget();
+    rmSync(recordFile(browserDir()));
+    await picture(NEWS);
+    expect(pictureTaken().content).toContain(NEWS);
+    await goOn();
+    for (const request of sent(router)) expect(request).not.toContain('image_url');
+  });
+
+  it('never goes to one when the page names no site', async () => {
+    s = session();
+    router.script = [open(NEWS), { content: 'News.' }];
+    await say(s, 'Open the news.');
+    await chrome.does({ shows: MADE });
+    router.script = [shot, { content: 'I see.' }];
+    await say(s, 'Look.');
+    expect(pictureTaken().content).toContain(MADE);
+    await goOn();
+    for (const request of sent(router)) expect(request).not.toContain('image_url');
   });
 });
 
