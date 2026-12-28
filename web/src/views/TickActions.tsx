@@ -1,10 +1,11 @@
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import type { Picks } from '../../../src/interaction/question';
 import { type QuestionBoxes, type Ticks, ticksAnswer, withOption } from '../approval';
 import { type Next, useCaretAtEnd, useFocusAfter } from '../focus';
+import { watchKeyboardFold } from '../viewport';
 
 /**
  * The answers of a question that takes several options: a box to tick for each, in the model's order, "Something else"
@@ -88,6 +89,9 @@ function OwnWords({
   const part = useRef<HTMLDivElement>(null);
   useFocusAfter(part, opener);
   useCaretAtEnd(part);
+  // The focus brings up a phone's keyboard, which halves the card and leaves its scroll at the top: the options were
+  // in view and the box typed in was not.
+  useEffect(() => watchKeyboardFold(() => part.current?.scrollIntoView({ block: 'nearest' })), []);
   return (
     <div ref={part} className="question-words">
       <TextArea

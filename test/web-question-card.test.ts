@@ -620,6 +620,39 @@ describe('a question that takes several options', () => {
     expect(allowHeld()).toBe(false);
   });
 
+  it('scrolls the words into view when a phone’s keyboard rises for them, which shrinks the card', async () => {
+    let resized = () => {};
+    const viewport = {
+      height: 844,
+      scale: 1,
+      addEventListener: (_: string, fn: () => void) => {
+        resized = fn;
+      },
+      removeEventListener() {},
+    };
+    Object.assign(win, { visualViewport: viewport, innerHeight: 844 });
+    win.matching.add('(pointer: coarse)');
+    const { trackViewport } = await import('../web/src/viewport');
+    const stop = trackViewport();
+    const keyboard = (height: number) =>
+      act(async () => {
+        viewport.height = height;
+        resized();
+      });
+    try {
+      const p = await page(several());
+      await p.tick(ELSE);
+      const words = () => p.container.querySelector('.question-words')?.scrolledIntoView;
+      expect(words()).toBe(0);
+      await keyboard(420);
+      expect(words()).toBe(1);
+    } finally {
+      await keyboard(844);
+      stop();
+      Object.assign(win, { visualViewport: undefined, innerHeight: undefined });
+    }
+  });
+
   it('takes no click that comes too soon after the card appeared', async () => {
     const p = await page(several());
     await p.tick('Search', performance.now());
@@ -638,6 +671,7 @@ describe('a question that takes several options', () => {
     await p.click(p.button(SKIP));
     await p.tick('Dark mode');
     expect(p.answers).toEqual([{ picks: { options: [1] } }]);
+    expect(p.ticked()).toEqual(['Search']);
     expect(p.folding()?.hasAttribute('inert')).toBe(true);
   });
 
