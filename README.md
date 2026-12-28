@@ -202,6 +202,19 @@ In quail web and the desktop app, a **Plan first** switch sits beside Auto-appro
 
 Pick with the arrows and enter, or a digit. "Something else" opens a box to type your own answer. Esc skips the question: the model is told nobody answered, picks for itself and says what it chose. Ctrl+C stops the turn instead. Afterwards the transcript keeps the question with your answer (`Ask Which backend should the app use? → SQLite: one file, no server to run`). In quail web and the desktop app the question is a card with a button for each option, Something else and Skip; Cmd/Ctrl+Enter, Escape and the app's Allow Once never answer it. The tool is in code, work and chat mode; subagents can't ask, and a run with nobody there (`-p`, the eval harness) tells the model to choose for itself.
 
+When several answers can apply (which features, which sections), the model can let you tick more than one:
+
+```
+ Which features should the app have?
+ ❯ 1. [x] Search
+   2. [ ] Dark mode
+   3. [x] Export to CSV
+   4. [ ] Something else (type your answer)
+ ↑↓ to move · space or 1–4 to tick · enter to send · esc to skip
+```
+
+Space or a digit ticks and unticks, and enter sends once something is ticked. "Something else" adds your own words to what you ticked. In quail web and the desktop app the card has checkboxes, then Send and Skip.
+
 **Subagents.** The `task` tool gives a job to an agent that works in its own fresh context and returns only a short report. A codebase search can fill a 16k context in a few calls, and this keeps it small. The built-in agents are:
 - `explore`: read-only search that answers with `path:line` locations.
 - `general`: can edit and run commands, with the same approvals and sandbox as the main session.
