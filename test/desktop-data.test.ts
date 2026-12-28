@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { type DataContext, serveData } from '../src/engine/data';
 import { type HubConnection, SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
+import type { ProjectGlance, ProjectRow } from '../src/engine/protocol/results';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import { DEFAULT_PROVIDERS, localBaseUrl, localProvider, remoteModel, setProviders } from '../src/llm/providers';
 import { storeEpisode } from '../src/memory/episodes';
@@ -974,6 +976,166 @@ describe('projects', () => {
     expect(busy.ok === false && busy.error.code).toBe('busy');
     ctx.liveCwds = () => [];
     expect(await result('projects.remove', { name: 'site' })).toEqual({ removed: true });
+  });
+});
+
+describe('projects.pin', () => {
+  let projects = '';
+  const listed = async () => (await result('projects.list')).projects as ProjectRow[];
+  const pinnedAt = async (name: string) => (await listed()).find((p) => p.name === name)?.pinnedAt;
+
+  beforeEach(() => {
+    projects = join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    for (const name of ['app', 'site']) mkdirSync(join(projects, name), { recursive: true });
+  });
+
+  it('pins a project, which keeps the time it was first pinned, and unpins it', async () => {
+    const before = Date.now();
+    expect(await result('projects.pin', { name: 'site', pinned: true })).toEqual({ pinned: true });
+    const at = await pinnedAt('site');
+    expect(at).toBeGreaterThanOrEqual(before);
+    expect((await listed()).find((p) => p.name === 'app')).not.toHaveProperty('pinnedAt');
+    vi.spyOn(Date, 'now').mockReturnValue(before + 60_000);
+    // A second window that pins it too leaves it where it was.
+    await result('projects.pin', { name: 'site', pinned: true });
+    vi.mocked(Date.now).mockRestore();
+    expect(await pinnedAt('site')).toBe(at);
+    expect(await result('projects.pin', { name: 'site', pinned: false })).toEqual({ pinned: false });
+    expect((await listed()).find((p) => p.name === 'site')).not.toHaveProperty('pinnedAt');
+  });
+
+  it('finds no project under a name that is none of the listed ones', async () => {
+    symlinkSync(project, join(projects, 'link'));
+    writeFileSync(join(projects, 'file'), '');
+    for (const name of ['gone', '..', '../projects/site', 'Site', 'link', 'file']) {
+      const refused = await call('projects.pin', { name, pinned: true });
+      expect(refused, name).toEqual({
+        ok: false,
+        error: { code: 'notFound', message: `There is no project called ${name}.` },
+      });
+    }
+    expect((await listed()).filter((p) => p.pinnedAt !== undefined)).toEqual([]);
+  });
+
+  it('goes with the project: a new clone under the name of a removed one is not pinned', async () => {
+    await result('projects.pin', { name: 'site', pinned: true });
+    ctx.liveCwds = () => [realpathSync(join(projects, 'site'))];
+    expect((await call('projects.remove', { name: 'site' })).ok).toBe(false);
+    expect(await pinnedAt('site')).toBeDefined();
+    ctx.liveCwds = () => [];
+    await result('projects.remove', { name: 'site' });
+    mkdirSync(join(projects, 'site'));
+    expect(await pinnedAt('site')).toBeUndefined();
+  });
+});
+
+describe('projects.glance', () => {
+  const glances = async (...paths: string[]) =>
+    (await result('projects.glance', { paths })).projects as ProjectGlance[];
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, stdio: 'pipe' });
+  /** A new folder on the branch main, with one file git doesn't know yet. */
+  const repository = () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-data-repo-')));
+    git(dir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(dir, 'new.txt'), '');
+    return dir;
+  };
+  /** Saves a conversation in a folder, last active `at`. */
+  const saveIn = (cwd: string, id: string, at: number, mode = 'code') => {
+    const words = { role: 'user' as const, content: `about ${id}` };
+    store.saveSession({ id, mode, model: 'small', title: id, cwd }, [words]);
+    store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(at, id);
+  };
+  const ids = (glance: ProjectGlance) => glance.conversations.map((c) => c.id);
+
+  beforeEach(() => {
+    ctx.mayUse = () => true;
+  });
+
+  it('answers for each folder in the order asked, with its branch and its changed files', async () => {
+    const [one, two] = [repository(), repository()];
+    git(two, 'switch', '-q', '-c', 'cards');
+    git(two, 'add', '.');
+    git(two, 'commit', '-q', '-m', 'first');
+    const nothing = { total: 0, conversations: [] };
+    expect(await glances(two, project, one, two)).toEqual([
+      { path: two, git: { branch: 'cards', changed: 0 }, ...nothing },
+      { path: project, ...nothing },
+      { path: one, git: { branch: 'main', changed: 1 }, ...nothing },
+      { path: two, git: { branch: 'cards', changed: 0 }, ...nothing },
+    ]);
+  });
+
+  it('has the three newest conversations of that very folder, in any mode, and how many there are', async () => {
+    saveIn(project, 'g-1', 1000);
+    saveIn(project, 'g-4', 4000, 'chat');
+    saveIn(project, 'g-2', 2000, 'work');
+    saveIn(project, 'g-3', 3000);
+    saveIn(join(project, 'src'), 'g-below', 9000);
+    saveIn(`${project}-2`, 'g-beside', 9000);
+    // A pin says where it stands among all the conversations, not which are the latest here.
+    store.pinSession('g-1', true);
+    const [glance] = await glances(project);
+    expect(glance.total).toBe(4);
+    expect(ids(glance)).toEqual(['g-4', 'g-3', 'g-2']);
+  });
+
+  it('sends each conversation as the list of them does: described, pinned, and with what waits in it', async () => {
+    saveIn(project, 'g-plain', 1000);
+    saveIn(project, 'g-pinned', 2000);
+    store.pinSession('g-pinned', true);
+    const queue = JSON.stringify([{ id: 'q1', text: 'and then this' }]);
+    store.getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queue, 'g-plain');
+    const [glance] = await glances(project);
+    const rows = (await result('sessions.list', {})).sessions;
+    expect(glance.conversations).toEqual(rows);
+    expect(glance.conversations[0]).toMatchObject({ id: 'g-pinned', pinnedAt: expect.any(Number) });
+    expect(glance.conversations[1]).toMatchObject({ id: 'g-plain', waiting: 1, description: expect.any(String) });
+  });
+
+  it("finds a conversation saved under the folder's real path by a symlink to it, and counts it once", async () => {
+    const link = join(mkdtempSync(join(tmpdir(), 'quail-data-link-')), 'link');
+    symlinkSync(project, link);
+    saveIn(project, 'g-real', 1000);
+    saveIn(link, 'g-link', 2000);
+    const [byLink, byName, bySlash] = await glances(link, project, `${project}/`);
+    expect([byLink.path, byLink.total, ids(byLink)]).toEqual([link, 2, ['g-link', 'g-real']]);
+    expect([byName.total, ids(byName)]).toEqual([1, ['g-real']]);
+    expect([bySlash.total, ids(bySlash)]).toEqual([1, ['g-real']]);
+  });
+
+  it('still has the conversations of a folder that is gone, or that quail may not use, and asks git nothing', async () => {
+    const [gone, outside, inside] = [repository(), repository(), repository()];
+    saveIn(gone, 'g-gone', 1000);
+    saveIn(outside, 'g-outside', 1000);
+    rmSync(gone, { recursive: true });
+    ctx.mayUse = (folder) => folder !== outside;
+    const [first, second, third] = await glances(gone, outside, inside);
+    expect(first).toMatchObject({ total: 1, conversations: [{ id: 'g-gone' }] });
+    expect(second).toMatchObject({ total: 1, conversations: [{ id: 'g-outside' }] });
+    expect(first).not.toHaveProperty('git');
+    expect(second).not.toHaveProperty('git');
+    expect(third.git).toEqual({ branch: 'main', changed: 1 });
+  });
+
+  it('asks git nothing when nobody says which folders quail may use', async () => {
+    delete ctx.mayUse;
+    expect(await glances(repository())).toEqual([{ path: expect.any(String), total: 0, conversations: [] }]);
+  });
+
+  it('answers without a line for a folder git is stuck in, two seconds later at most', async () => {
+    const [stuck, fine] = [repository(), repository()];
+    saveIn(stuck, 'g-stuck', 1000);
+    // git waits for someone to write to it.
+    execFileSync('mkfifo', [join(stuck, '.gitignore')]);
+    const started = Date.now();
+    const [first, second] = await glances(stuck, fine);
+    // Two seconds, and room for a loaded machine.
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(first).toEqual({ path: stuck, total: 1, conversations: [expect.objectContaining({ id: 'g-stuck' })] });
+    expect(second.git).toEqual({ branch: 'main', changed: 1 });
   });
 });
 

@@ -692,6 +692,11 @@ describe('the session hub', () => {
       store.markUnseen(uid);
       await a.result('sessions.list', {});
       expect(dots(a.frames, sessionId)).toEqual([true]);
+      // The project cards list conversations too.
+      const onCard = savedChat();
+      store.markUnseen(onCard.uid);
+      await a.result('projects.glance', { paths: [root] });
+      expect(dots(a.frames, onCard.sessionId)).toEqual([true]);
     });
 
     it('hears of one that comes or goes while nobody asks for anything, and says it once', async () => {
@@ -1130,6 +1135,29 @@ describe('the session hub', () => {
     symlinkSync(outside, link);
     const viaLink = await a.call('session.open', { cwd: link, mode: 'chat' });
     expect(viaLink.ok === false && viaLink.error.code).toBe('untrusted');
+  });
+
+  it('asks git about a folder inside the roots alone, whoever asks and by whatever link', async () => {
+    const repository = (path: string) => {
+      mkdirSync(path);
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
+      return path;
+    };
+    const inside = repository(join(root, 'inside'));
+    const outside = repository(join(mkdtempSync(join(tmpdir(), 'quail-hub-outside-')), 'outside'));
+    const wayOut = join(root, 'escape');
+    symlinkSync(outside, wayOut);
+    const paths = [outside, wayOut, join(root, 'gone'), join(inside, '..', '..'), inside];
+    const nothing = { total: 0, conversations: [] };
+    const glances = [
+      ...paths.slice(0, -1).map((path) => ({ path, ...nothing })),
+      { path: inside, git: { branch: 'main', changed: 0 }, ...nothing },
+    ];
+    const operator = hub.attach({ send: (f) => frames.push(f) }, { operator: true });
+    const frames: Frame[] = [];
+    await operator.handle({ kind: 'request', requestId: 'g1', method: 'projects.glance', params: { paths } });
+    expect(frames).toContainEqual({ kind: 'reply', requestId: 'g1', ok: true, result: { projects: glances } });
+    expect(await client().result('projects.glance', { paths })).toEqual({ projects: glances });
   });
 
   it('refuses requests for a session the client has not attached to', async () => {

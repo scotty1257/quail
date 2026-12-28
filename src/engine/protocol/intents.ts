@@ -317,6 +317,13 @@ function dataMethodSchemas() {
       name: typed('A folder name', 64).min(1).optional(),
     }),
     'projects.remove': z.strictObject({ name: z.string().min(1).max(64) }),
+    /**
+     * 1.32: what a card of the Projects page says of its folder: git's branch and changed files, and the newest
+     * conversations. It is asked for the folders the page lists, in one request, and answered in their order. Read-only.
+     */
+    'projects.glance': z.strictObject({ paths: z.array(absolutePath.max(4096)).min(1).max(100) }),
+    /** 1.32: pin a clone, by its name, or unpin it. projects.list then sends it with `pinnedAt`, in its usual place. */
+    'projects.pin': z.strictObject({ name: z.string().min(1).max(64), pinned: z.boolean() }),
     ...extensionMethodSchemas(),
   };
 }

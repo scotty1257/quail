@@ -130,6 +130,7 @@ const PRESSES: Partial<Record<Method, string>> = {
   'tune.set': late('change the value', 'Change it again'),
   'tune.reload': late('reload the model', 'Press Reload model again'),
   'models.unload': late('unload the model', 'Press Unload again'),
+  'projects.pin': late('pin or unpin the project', 'Do it again'),
   'projects.remove': late('remove the project', 'Press Remove again'),
   'extensions.skill.save': late('save the skill', 'Press Save again'),
   'extensions.skill.delete': late('delete the skill', 'Press Delete again'),

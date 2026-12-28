@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r1","method":"projects.pin","params":{"name":"site","path":"/srv/projects/site","pinned":true}}

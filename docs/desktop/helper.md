@@ -831,8 +831,8 @@ device. The marks are kept with the saved conversations: they outlive the engine
 deleted.
 
 A scheduled question marks its own conversation, and the terminal takes the mark off a conversation it opens. Both are
-other processes, so the hub reads the marks again when a client asks `session.live` or `sessions.list`, and on a Mac
-every 30 seconds as well. It sends nothing when none came or went.
+other processes, so the hub reads the marks again when a client asks `session.live`, `sessions.list` or
+`projects.glance`, and on a Mac every 30 seconds as well. It sends nothing when none came or went.
 
 A client sends `sessions.seen` when the conversation opens, when a turn ends in it and when its window comes back into
 view, once it has all of the conversation: while a replay is still on its way, or when it could not open the
@@ -855,3 +855,26 @@ The answer, in `decision.answer` and back in `approval.answered`, is
 - An empty list, a repeat, a number past the options, anything that is not a whole number or a field beside these two is
   refused, and so are `picks` for a question that takes one option and `pick` for one that takes several. The decision
   keeps waiting.
+
+## Protocol 1.32
+
+1.32 changes no earlier shape. It adds two methods and an optional field, for the Projects page. Any client of the hub
+may send both; the stdio helper serves neither.
+
+- `projects.glance`: what a card says of each folder a client lists. It takes `{ paths }`, from 1 to 100 whole paths,
+  and replies with `{ projects }`, one for each path, in the same order: `{ path, git?, total, conversations }`. `path`
+  is as it was asked for. `total` is how many conversations are saved in that very folder, by this path or its real
+  one, and `conversations` are the three newest, as `sessions.list` sends them. `git` is `{ branch?, changed }` for the
+  repository the folder is in: `changed` counts the files changed, staged or untracked, without submodules, and
+  `branch` is left out when the head is detached.
+- There is no `git` for a folder in no repository, for one that is gone or outside the engine's roots, or when git
+  fails or takes over two seconds. The rest of the answer is there all the same. The engine looks at four folders at a
+  time and replies once, so the reply waits for the slow ones.
+- git runs nothing that the repository's own config names (fsmonitor, filters, hooks), fetches nothing and writes no
+  index.
+- `projects.pin`: takes `{ name, pinned }`, a clone's name from `projects.list`, and replies with `{ pinned }`. A name
+  that is not in the list is `notFound`. `projects.list` then sends the clone with `pinnedAt`, in ms, and in its usual
+  place: the client puts the pinned ones first. Pinning one that is pinned keeps its time, and removing a clone drops
+  its pin.
+
+No frame tells the other clients of a pin. They have it when they read the list again.

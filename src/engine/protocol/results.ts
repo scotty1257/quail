@@ -283,8 +283,22 @@ export type ModelStatsRow = {
   costUnknown?: true;
 };
 
-/** A project folder, as projects.list sends it. */
-export type ProjectRow = { name: string; path: string; branch: string; dirty: boolean };
+/** A project folder, as projects.list sends it. `pinnedAt` (1.32), in ms, is there while it is pinned. */
+export type ProjectRow = { name: string; path: string; branch: string; dirty: boolean; pinnedAt?: number };
+
+/** What a card of the Projects page says of the folder at `path`, which is as it was asked for (1.32). */
+export type ProjectGlance = {
+  path: string;
+  /**
+   * Left out when the folder is in no repository, and when nobody can say: it is gone, outside the engine's roots, or
+   * git failed or took too long. Without a `branch` the head is detached. `changed` counts the files changed, staged
+   * or untracked.
+   */
+  git?: { branch?: string; changed: number };
+  /** The conversations saved in this very folder, not in one below it, and the three newest of them. */
+  total: number;
+  conversations: SessionRow[];
+};
 
 /** One skill on the Extensions page (src/extensions/catalog.ts CatalogSkill). */
 export type ExtensionSkillRow = {
@@ -506,6 +520,9 @@ export type MethodResults = {
   'projects.list': { projects: ProjectRow[] };
   'projects.clone': { project: { name: string; path: string } };
   'projects.remove': { removed: true };
+  /** One for each path asked about, in the same order. */
+  'projects.glance': { projects: ProjectGlance[] };
+  'projects.pin': { pinned: boolean };
   'extensions.list': ExtensionsList;
   'extensions.get': ExtensionDetail;
   'extensions.skill.save': { saved: true; file: string };

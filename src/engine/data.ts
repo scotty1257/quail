@@ -12,6 +12,7 @@ import { effectiveMcpServers } from '../extensions/mcpservers';
 import { discoverPlugins } from '../extensions/plugins';
 import { readUserSkill, saveUserSkill, trashUserSkill } from '../extensions/skillfile';
 import { mcpItemId, setItemEnabled, setPluginEnabled, skillItemId } from '../extensions/state';
+import { gitGlance } from '../git/glance';
 import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
@@ -27,6 +28,7 @@ import { rebuildProfile, storedProfile } from '../memory/profile';
 import { isLoadKey, isTuneKey, reloadTuned, saveTune, tuneView, untunable } from '../models/tune';
 import { ModelInUse, unloadModels } from '../models/unload';
 import { configPath } from '../paths';
+import { realTarget } from '../pathutil';
 import {
   addFromPage,
   noSchedulesHere,
@@ -57,9 +59,9 @@ import { type Input, queueLabel, savedQueue } from './input';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
-import type { MethodResult, TuneView, WaitedMessages } from './protocol/results';
+import type { MethodResult, SessionRow, TuneView, WaitedMessages } from './protocol/results';
 import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES, SCHEDULE_LIMITS } from './protocol/version';
-import { cloneProject, listProjects, removeProject } from './workspace';
+import { cloneProject, hasProject, listProjects, removeProject } from './workspace';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 
@@ -98,6 +100,8 @@ export const DATA_METHODS = [
   'projects.list',
   'projects.clone',
   'projects.remove',
+  'projects.glance',
+  'projects.pin',
   'extensions.list',
   'extensions.get',
   'extensions.skill.save',
@@ -139,6 +143,8 @@ export interface DataContext {
   closeIdleIn?(folder: string): Promise<void>;
   /** The real folders of the running conversations: a project one of them uses can't be removed. */
   liveCwds?: () => string[];
+  /** Whether a folder is there and quail may work in it (the hub's roots). Unsaid counts as no. */
+  mayUse?(folder: string): boolean;
   /** Ends the client's search before this one, which it typed over, and gives the signal that will end this one. */
   searching?: () => AbortSignal;
   /** Replaces the doctor's checks (the tests: the real ones probe the machine). */
@@ -272,11 +278,15 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'models.unload':
       return modelsUnload(ctx);
     case 'projects.list':
-      return ok<'projects.list'>({ projects: listProjects() });
+      return projectsList();
     case 'projects.clone':
       return projectsClone(frame.params.url, frame.params.name);
     case 'projects.remove':
       return projectsRemove(ctx, frame.params.name);
+    case 'projects.glance':
+      return projectsGlance(ctx, frame.params.paths);
+    case 'projects.pin':
+      return projectsPin(frame.params.name, frame.params.pinned);
     case 'files.complete': {
       const cwd = ctx.cwdOf(frame.params.sessionId);
       if (cwd === undefined) return failure('notFound', 'No open conversation has that session id.');
@@ -412,7 +422,7 @@ async function sessionsList(
   const query = params.query?.trim();
   if (query && params.titles) return ok<'sessions.list'>({ sessions: store.searchTitles(query, limit, params.mode) });
   const pinned = store.pinnedSessions(params.mode);
-  const pinnedAt = new Map(pinned.map((p) => [p.id, p.pinnedAt]));
+  const pinnedAt = pinTimes(pinned);
   let rows: store.SearchHit[];
   if (query) {
     const typedOver = ctx.searching?.();
@@ -437,13 +447,20 @@ async function sessionsList(
       include,
     );
   }
+  return ok<'sessions.list'>({ sessions: asListed(rows, pinnedAt) });
+}
+
+/** When each pinned conversation was pinned, by its id. */
+const pinTimes = (pinned: store.PinnedSession[]) => new Map(pinned.map((p) => [p.id, p.pinnedAt]));
+
+/** Rows as every list sends them: described, with when each was pinned, and how many messages wait in it unsent. */
+function asListed(rows: store.SearchHit[], pinnedAt: ReadonlyMap<string, number>): SessionRow[] {
   const queued = store.queuedCounts();
-  const sessions = store.describeSessions(rows).map((row) => {
+  return store.describeSessions(rows).map((row) => {
     const at = pinnedAt.get(row.id);
     const waiting = queued.get(row.id);
     return { ...row, ...(at === undefined ? {} : { pinnedAt: at }), ...(waiting ? { waiting } : {}) };
   });
-  return ok<'sessions.list'>({ sessions });
 }
 
 /**
@@ -556,6 +573,49 @@ function handedBack({ sessionId, queue }: Waiting): WaitedMessages {
   return { sessionId, items: queue.map(queueLabel), ...(images.some((n) => n > 0) ? { images } : {}) };
 }
 
+async function projectsList(): Promise<DataResult> {
+  const projects = await listProjects();
+  const pins = store.pinnedProjects();
+  return ok<'projects.list'>({
+    projects: projects.map((project) => {
+      const pinnedAt = pins.get(project.name);
+      return { ...project, ...(pinnedAt === undefined ? {} : { pinnedAt }) };
+    }),
+  });
+}
+
+/** How many conversations a project's card has. */
+const ON_A_CARD = 3;
+
+/**
+ * What the Projects page's cards say of the folders asked about. Any client may ask, about any path. The conversations
+ * are among those sessions.list sends it anyway, each with its folder. git is asked only inside the roots, where the
+ * client may open a conversation that asks it the same, and says no more than a branch and a number; it changes nothing
+ * and runs nothing that the folder names (gitGlance). A folder it says nothing of is one of several things, so the
+ * answer tells nobody what is outside the roots.
+ */
+async function projectsGlance(ctx: DataContext, paths: string[]): Promise<DataResult> {
+  const git = await Promise.all(paths.map((path) => (ctx.mayUse?.(path) === true ? gitGlance(path) : undefined)));
+  // Read once git is done, so that they are as they stand when the page gets them.
+  const pinnedAt = pinTimes(store.pinnedSessions());
+  const projects = paths.map((path, i) => {
+    // A conversation keeps its folder's real path, and the page may know the folder by a symlink to it.
+    const { total, latest } = store.sessionsIn([path, realTarget(path) ?? path], ON_A_CARD);
+    return { path, ...(git[i] && { git: git[i] }), total, conversations: asListed(latest, pinnedAt) };
+  });
+  return ok<'projects.glance'>({ projects });
+}
+
+/**
+ * Pins a clone to the top of the Projects page, or unpins it. Any client may, as any may pin a conversation or remove
+ * the clone: it changes only which card comes first, and takes no name that projects.list doesn't send.
+ */
+function projectsPin(name: string, pinned: boolean): DataResult {
+  if (!hasProject(name)) return failure('notFound', `There is no project called ${name}.`);
+  store.pinProject(name, pinned);
+  return ok<'projects.pin'>({ pinned });
+}
+
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {
   try {
     return ok<'projects.clone'>({ project: await cloneProject(url, name) });
@@ -573,6 +633,8 @@ async function projectsRemove(ctx: DataContext, name: string): Promise<DataResul
       const open = (ctx.liveCwds?.() ?? []).map(realOrSelf);
       return open.some((cwd) => isInside(path, cwd));
     });
+    // The folder is gone by now, whoever removed it: a new clone under its name is another project.
+    store.pinProject(name, false);
     return removed
       ? ok<'projects.remove'>({ removed: true })
       : failure('notFound', `There is no project called ${name}.`);

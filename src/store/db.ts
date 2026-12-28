@@ -195,6 +195,10 @@ function initSchema(handle: DB): void {
     // Indexed as the pin is, and for the same reason.
     addColumn(handle, 'sessions', 'unseen_at', 'INTEGER');
     handle.exec('CREATE INDEX IF NOT EXISTS sessions_unseen ON sessions(unseen_at) WHERE unseen_at IS NOT NULL');
+    // A folder's conversations, for its card on the Projects page (sessionsIn), and the newest of them for `quail -c`.
+    handle.exec('CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd, updated DESC)');
+    // The clones pinned to the top of quail web's Projects page, and when (ms since the epoch).
+    handle.exec('CREATE TABLE IF NOT EXISTS pinned_projects (name TEXT PRIMARY KEY, pinned_at INTEGER NOT NULL)');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
@@ -781,6 +785,29 @@ export function sessionRow(id: string): SessionRow | undefined {
   return row?.id === id ? row : undefined;
 }
 
+/** The queries of sessionsIn, with a `?` in `folders` for each folder; exported for the test that an index answers. */
+export const SESSIONS_IN = {
+  total: (folders: string) => `SELECT count(*) AS total FROM sessions WHERE cwd IN (${folders})`,
+  latest: (folders: string) => `SELECT id, mode, model, title, cwd, created, updated FROM sessions
+    WHERE cwd IN (${folders}) ORDER BY updated DESC LIMIT ?`,
+};
+
+/**
+ * The conversations saved in one folder, in any mode: how many there are, and the rows of the newest `limit`. `paths`
+ * are the names the folder goes by (as it was opened, and its real path), each matched whole: a conversation in a
+ * folder below it is not its own.
+ */
+export function sessionsIn(paths: string[], limit: number): { total: number; latest: SessionRow[] } {
+  const folders = paths.map(() => '?').join(', ');
+  const { total } = getDb()
+    .prepare(SESSIONS_IN.total(folders))
+    .get(...paths) as { total: number };
+  const latest = getDb()
+    .prepare(SESSIONS_IN.latest(folders))
+    .all(...paths, limit) as unknown as SessionRow[];
+  return { total, latest };
+}
+
 /**
  * Matches ids that start with the bound text, taken literally. LIKE would read `%` and `_` in what the user typed
  * as wildcards, so `quail sessions rm %%%%` would delete every session. Bind the prefix twice.
@@ -1100,6 +1127,22 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
   return getDb()
     .prepare(sql)
     .all(...(mode ? [mode] : [])) as unknown as PinnedSession[];
+}
+
+/**
+ * Pins the clone called `name` to the top of the Projects page, or unpins it. As with pinSession, one that is pinned
+ * keeps its time. Whether there is such a clone is for the caller to say.
+ */
+export function pinProject(name: string, pinned: boolean): void {
+  if (pinned)
+    getDb().prepare('INSERT OR IGNORE INTO pinned_projects (name, pinned_at) VALUES (?, ?)').run(name, Date.now());
+  else getDb().prepare('DELETE FROM pinned_projects WHERE name = ?').run(name);
+}
+
+/** When each pinned clone was pinned (ms since the epoch), by its name. */
+export function pinnedProjects(): Map<string, number> {
+  const rows = getDb().prepare('SELECT name, pinned_at AS pinnedAt FROM pinned_projects').all();
+  return new Map((rows as { name: string; pinnedAt: number }[]).map((row) => [row.name, row.pinnedAt]));
 }
 
 /** A saved conversation with a reply its owner has not seen, as much of it as a list or a menu names it by. */
