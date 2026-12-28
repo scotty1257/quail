@@ -18,7 +18,7 @@ import {
   parseRule,
 } from './config/rules';
 import { enabledPlugins, readPluginFile } from './extensions/plugins';
-import { askGitSync } from './git/ask';
+import { type Checkout, knownCheckout } from './git/checkout';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { commandsDir, configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -98,13 +98,16 @@ function writeJson(p: string, v: unknown) {
   writePrivateFile(p, JSON.stringify(v, null, 2));
 }
 
-/** A stable key for the project: the main repository root, so worktrees share saved rules. */
+/** The folder a repository goes by in these records: that of its main checkout, or its own when it is a bare one. */
+const repositoryPlace = ({ common }: Checkout): string => (basename(common) === '.git' ? dirname(common) : common);
+
+/**
+ * A stable key for the project's saved rules: the main repository root, so worktrees share them. A folder whose `.git`
+ * only says that it is of a repository (knownCheckout) goes by itself, as does one outside git.
+ */
 function projectKey(cwd: string): string {
-  try {
-    const common = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
-    if (common) return common.endsWith('/.git') ? dirname(common) : common;
-  } catch {}
-  return cwd;
+  const checkout = knownCheckout(cwd);
+  return checkout ? repositoryPlace(checkout) : cwd;
 }
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -341,65 +344,27 @@ const MAX_SERVERS = 50;
 /** Binaries up to this size are fingerprinted by content (a JS shim, a script); bigger ones by size and mtime. */
 const HASH_LIMIT = 8 * 1024 * 1024;
 
-/** What one project directory's trust covers: trust file hashes, the worktree roots seen, server fingerprints. */
+/** What one project directory's trust covers: trust file hashes and server fingerprints. */
 interface TrustRecord {
   hashes: string[];
-  roots: string[];
   servers: string[];
   /** Each file's hash at the last /trust, by path, so the notice can name what changed since. */
   files: Record<string, string>;
 }
 
-const git = (cwd: string, args: string[]) => askGitSync(cwd, args, { timeoutMs: 2000 });
-
 /**
- * Where trust for `cwd` is recorded (`key`): the real path of the main repository root (so quail's worktrees share
- * it) plus cwd's place inside the repository, or cwd's real path outside git. A copy of the project anywhere else,
- * such as a fork with a byte-identical settings.toml, gets its own key and needs its own /trust. `root` is the real
- * path of the checkout cwd is in (the folder holding `.git`), undefined outside git.
+ * Where trust for `cwd` is recorded: the real path of the main repository root (so quail's worktrees share it) plus cwd's
+ * place inside the repository, or cwd's real path outside git and where the repository doesn't know the checkout
+ * (knownCheckout). A copy of the project anywhere else, such as a fork with a byte-identical settings.toml, gets its own
+ * key and needs its own /trust.
  */
-function trustPlace(cwd: string): { key: string; root?: string } {
-  try {
-    const [common, top, prefix = ''] = git(cwd, [
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-      '--show-toplevel',
-      '--show-prefix',
-    ]).split('\n');
-    if (common && top) {
-      return {
-        key: resolve(realPath(common.endsWith('/.git') ? dirname(common) : common), prefix),
-        root: realPath(top),
-      };
-    }
-  } catch {}
-  return { key: realPath(cwd) };
-}
-
-/** The real paths of the checkouts git has registered for cwd's repository (the main one and its worktrees). */
-function registeredWorktrees(cwd: string): string[] {
-  try {
-    return git(cwd, ['worktree', 'list', '--porcelain'])
-      .split('\n')
-      .filter((l) => l.startsWith('worktree '))
-      .map((l) => realPath(l.slice('worktree '.length)));
-  } catch {
-    return [];
-  }
+function trustKey(cwd: string): string {
+  const checkout = knownCheckout(cwd);
+  return checkout ? join(repositoryPlace(checkout), relative(checkout.root, realRoot(cwd))) : realPath(cwd);
 }
 
 /**
- * Whether the checkout at `root` may use a record kept under its repository's key: it is a checkout trusted before,
- * or one git registered for the repository. A folder with a planted `.git` file (`gitdir: /some/other/repo/.git`)
- * resolves to the other repository's key but is neither, so it can't borrow that repository's trust.
- */
-function rootBelongs(rec: TrustRecord, root: string | undefined, cwd: string): boolean {
-  return root === undefined || rec.roots.includes(root) || registeredWorktrees(cwd).includes(root);
-}
-
-/**
- * trusted.json: per project directory (see trustPlace), what the user trusted. `old` is set when the file is still in
+ * trusted.json: per project directory (see trustKey), what the user trusted. `old` is set when the file is still in
  * the first format, one global list of settings.toml hashes: that isn't tied to a project, so it reads as nothing
  * trusted.
  */
@@ -409,8 +374,8 @@ function readTrust(): { projects: Record<string, TrustRecord>; old: boolean } {
   const projects = isRecord(raw) && raw.version === 2 && isRecord(raw.projects) ? raw.projects : {};
   const record = (v: unknown): TrustRecord =>
     isRecord(v)
-      ? { hashes: strs(v.hashes), roots: strs(v.roots), servers: strs(v.servers), files: fileHashes(v.files) }
-      : { hashes: strs(v), roots: [], servers: [], files: {} };
+      ? { hashes: strs(v.hashes), servers: strs(v.servers), files: fileHashes(v.files) }
+      : { hashes: strs(v), servers: [], files: {} };
   return { projects: Object.fromEntries(Object.entries(projects).map(([k, v]) => [k, record(v)])), old: false };
 }
 
@@ -471,12 +436,8 @@ function trustedRecord(cwd: string, files: TrustFile[] = trustFiles(cwd)): Trust
 /** A project instruction file: its text, or why it wasn't read. */
 export type Instructions = { path: string; text: string } | { path: string; problem: string };
 
-/** This project directory's trust record, whatever its files are now; none for a checkout it isn't for (rootBelongs). */
-function recordHere(cwd: string): TrustRecord | undefined {
-  const { key, root } = trustPlace(cwd);
-  const rec = readTrust().projects[key];
-  return rec && rootBelongs(rec, root, cwd) ? rec : undefined;
-}
+/** This project directory's trust record, whatever its files are now. */
+const recordHere = (cwd: string): TrustRecord | undefined => readTrust().projects[trustKey(cwd)];
 
 /** Whether the last /trust covered every one of `files` as it is, with at most more command files (see notCovered). */
 const coveredAsItIs = (cwd: string, files: TrustFile[], { files: before }: TrustRecord): boolean =>
@@ -539,8 +500,8 @@ export function isServerTrusted(cwd: string, bin: string): boolean {
 export function trustProject(cwd: string): string[] {
   const files = trustFiles(cwd);
   const { projects } = readTrust();
-  const { key, root } = trustPlace(cwd);
-  const rec = projects[key] ?? { hashes: [], roots: [], servers: [], files: {} };
+  const key = trustKey(cwd);
+  const rec = projects[key] ?? { hashes: [], servers: [], files: {} };
   const h = trustHash(files);
   const add = (list: string[], items: string[], max: number) =>
     [...list.filter((x) => !items.includes(x)), ...items].slice(-max);
@@ -549,7 +510,6 @@ export function trustProject(cwd: string): string[] {
     .filter((f): f is string => f !== undefined);
   projects[key] = {
     hashes: add(rec.hashes, [h], MAX_TRUSTED),
-    roots: add(rec.roots, root ? [root] : [], MAX_TRUSTED),
     servers: add(rec.servers, servers, MAX_SERVERS),
     files: Object.fromEntries(files.map((f) => [f.path, hash(f.text)])),
   };

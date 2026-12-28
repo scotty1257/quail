@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
 import { confinement } from '../sandbox';
 import { childEnv } from '../util/childenv';
 import { askGitSync, type Repository } from './ask';
+import { gitDirOf, knowsCheckout, worktreesIn } from './checkout';
 import { gitProgram } from './program';
 
 /**
@@ -101,20 +102,6 @@ function gitWithPrograms(path: string, also: string[], { isNew }: { isNew: boole
 const commonDir = (root: string): string =>
   realRoot(ask(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
 
-/**
- * The folder in the repository's own where git keeps the worktree at `path`, or undefined when it has none there. It is
- * looked up from that side, as the `.git` in a worktree is a file that any command in it can write.
- */
-function gitDirOf(common: string, path: string): string | undefined {
-  const all = join(common, 'worktrees');
-  if (!existsSync(all)) return undefined;
-  const dirs = readdirSync(all).map((name) => join(all, name));
-  return dirs.find((dir) => {
-    const link = join(dir, 'gitdir');
-    return existsSync(link) && realRoot(dirname(resolve(dir, readFileSync(link, 'utf8')))) === path;
-  });
-}
-
 /** Where git will keep a new worktree of that name: as git does, the first that is free of x, x1, x2 and so on. */
 function newGitDir(common: string, name: string): string {
   let dir = join(common, 'worktrees', name);
@@ -132,17 +119,13 @@ const branchFiles = (common: string, branch: string): string[] =>
   );
 
 /**
- * Whether the repository's own folder is this checkout's: it is in it, or it knows the checkout as its worktree or its
- * submodule. A command can replace `.git` by a file that leads to any repository of the owner's.
- *
- * It says no of a folder that the owner put elsewhere (`git init --separate-git-dir`, a `.git` that is a link): nothing
- * in there tells it from such a repository.
+ * Whether the repository's own folder is this checkout's: it is in it, or it knows the checkout (knowsCheckout). A
+ * command can replace `.git` by a file that leads to any repository of the owner's.
  */
 function isItsOwn(common: string, root: string): boolean {
   if (within(root, common)) return true;
   const gitDir = realRoot(ask(root, ['rev-parse', '--absolute-git-dir']));
-  if (gitDir !== common) return gitDir === gitDirOf(common, root);
-  return realRoot(ask(common, ['rev-parse', '--show-toplevel'], { GIT_DIR: common })) === root;
+  return knowsCheckout({ root, common, gitDir }, GIT_TIMEOUT_MS);
 }
 
 /**
@@ -261,7 +244,12 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   } catch {
     throw new Error('--worktree needs a git repository');
   }
-  const all = join(root, '.quail', 'worktrees');
+  // A command can have written that in the project's config, and the session would start in whatever project it names.
+  if (!within(root, realRoot(cwd)))
+    throw new Error(
+      `--worktree can't be used in ${cwd}: git is set up there as if its files are in ${root}. Take core.worktree out of its git config, or start quail in ${root}`,
+    );
+  const all = worktreesIn(root);
   const safe = nameOnDisk(all, name.replace(/[^\w.-]/g, '-').replace(/^-+|-+$/g, '') || defaultWorktreeName());
   const branch = `quail/${safe}`;
   checkBranchName(root, name, safe);

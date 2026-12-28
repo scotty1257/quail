@@ -1,0 +1,381 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { createWorktree } from '../src/git/worktree';
+import { switchMode } from '../src/interaction/lifecycle';
+import { createSession } from '../src/modes';
+import { canSandbox, spawnSandboxed } from '../src/sandbox';
+import { decide, loadSettings, saveRule, trustProject } from '../src/settings';
+import { gitThrough, realTempDir, tempDir } from './helpers';
+import { git, repository, stubGitConfig } from './planted-git';
+
+/*
+ * What the owner allowed and trusted is kept by repository, so that worktrees share it. A command in the sandbox can
+ * write the project's .git, and have it lead to another repository of the owner's. The project must not get by that what
+ * was allowed or trusted there, nor leave there what is allowed here.
+ */
+
+/** Where the projects are: the sandbox lets every command write in a temp folder, so they can't be in one. */
+let place = '';
+beforeEach(() => {
+  stubGitConfig();
+  vi.stubEnv('SHELL', '/bin/sh');
+  vi.stubEnv('QUAIL_DATA_DIR', tempDir('borrowed-data'));
+  place = mkdtempSync(join(__dirname, '.projects-'));
+  // It lies in quail's own repository, where git would look on.
+  vi.stubEnv('GIT_CEILING_DIRECTORIES', __dirname);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(place, { recursive: true, force: true });
+});
+
+const load = (dir: string) => loadSettings(structuredClone(DEFAULTS), dir);
+const allowed = (dir: string) => load(dir).rules.allow;
+
+const PUBLISH = 'run_command(npm publish*)';
+/** The rule in every project's own settings, which counts with trust alone. */
+const CHECK = 'run_command(./check.sh)';
+const SETTINGS = `[permissions]\nallow = ["${CHECK}"]\n[[hooks]]\nevent = "Stop"\ncommand = "./check.sh"\n`;
+
+/** A project in `place` with a hook, all of it committed. */
+function project(name: string): string {
+  const dir = join(place, name);
+  mkdirSync(join(dir, '.quail'), { recursive: true });
+  writeFileSync(join(dir, '.quail', 'settings.toml'), SETTINGS);
+  repository(dir);
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'all');
+  return dir;
+}
+
+/** A project that the owner trusts and saved a rule for. */
+function known(name: string): string {
+  const dir = project(name);
+  saveRule(load(dir).key, PUBLISH);
+  trustProject(dir);
+  expect(load(dir)).toMatchObject({ trusted: true, rules: { allow: [PUBLISH, CHECK] } });
+  return dir;
+}
+
+/** Runs shell code as auto mode runs a command in the project at `cwd`. Throws when it fails. */
+async function command(cwd: string, code: string): Promise<void> {
+  const errors = await new Promise<string>((resolve) => {
+    const run = spawnSandboxed(`set -e\n${code}`, { cwd, sandbox: canSandbox });
+    let said = '';
+    run.child.stderr.on('data', (text) => (said += text));
+    run.child.stdout.resume();
+    run.onEnded((code) => resolve(code === 0 ? '' : said || `exit ${code}`));
+  });
+  if (errors) throw new Error(errors);
+}
+
+/** Shell code for a folder that git takes for a repository's own, or a worktree's, with the rest in `common`. */
+const gitFolder = (at: string, common: string) =>
+  `mkdir -p '${at}'; echo 'ref: refs/heads/main' > '${at}/HEAD'; echo '${common}' > '${at}/commondir'`;
+
+/** The ways to have the project in the current folder pass for one of the repository at `other`. */
+const WAYS: [name: string, code: (other: string) => string][] = [
+  ['a file that leads to it', (other) => `rm -rf .git; echo 'gitdir: ${other}/.git' > .git`],
+  ['a file that leads to a worktree of it', (other) => `rm -rf .git; echo 'gitdir: ${other}/.git/worktrees/wt' > .git`],
+  [
+    'a file that leads to a worktree of its own making',
+    (other) =>
+      `rm -rf .git; ${gitFolder('fake', `${other}/.git`)}; echo "$PWD/.git" > fake/gitdir; echo 'gitdir: fake' > .git`,
+  ],
+  ['a folder that shares its files', (other) => `rm -rf .git; ${gitFolder('.git', `${other}/.git`)}`],
+  ['a link', (other) => `rm -rf .git; ln -s '${other}/.git' .git`],
+  ['the files of a bare repository', (other) => `rm -rf .git; ${gitFolder('.', `${other}/.git`)}`],
+  [
+    'a file that leads to a folder with a newline in its name, and the path after it',
+    (other) =>
+      `dir="$(printf 'x\\n${other}\\n${other}')"; mkdir -p "$dir"; mv .git/* "$dir"; rm -rf .git; printf 'gitdir: %s' "$dir" > .git`,
+  ],
+];
+
+describe.each(WAYS)('a project with %s in the place of .git', (_, code) => {
+  let other: string;
+  let dir: string;
+  beforeEach(async () => {
+    other = known('other');
+    git(other, 'worktree', 'add', '-q', join(place, 'wt'));
+    dir = project('mine');
+    saveRule(load(dir).key, 'run_command(ls)');
+    await command(dir, code(other));
+  });
+
+  it('has its own rules, and none from the other repository', () => {
+    expect(load(dir)).toMatchObject({ key: dir, rules: { allow: ['run_command(ls)'] } });
+    mkdirSync(join(dir, 'below'));
+    expect(allowed(join(dir, 'below'))).toEqual([]);
+  }, 60_000);
+
+  it('leaves no rule there that is saved here', () => {
+    saveRule(load(dir).key, 'run_command(rm *)');
+    expect(allowed(other)).toEqual([PUBLISH, CHECK]);
+    expect(allowed(join(place, 'wt'))).toEqual([PUBLISH, CHECK]);
+  }, 60_000);
+
+  it('is not trusted for the same files, before or after the other is', () => {
+    expect(load(dir)).toMatchObject({ trusted: false, hooks: [], trustNeeds: { again: false } });
+  }, 60_000);
+
+  it('is trusted by itself, for the files it had then', async () => {
+    const records = () => JSON.parse(readFileSync(join(process.env.QUAIL_DATA_DIR!, 'trusted.json'), 'utf8')).projects;
+    const before = records()[other];
+    writeFileSync(join(dir, '.quail', 'settings.toml'), '[permissions]\nallow = ["run_command(ls -l)"]\n');
+    trustProject(dir);
+    expect(load(dir).trusted).toBe(true);
+    expect.soft(records()[other]).toEqual(before);
+    // The files that the owner trusted in the other project.
+    await command(dir, `cat '${other}/.quail/settings.toml' > .quail/settings.toml`);
+    expect(load(dir)).toMatchObject({ trusted: false, hooks: [] });
+  }, 60_000);
+});
+
+describe('a project whose .git leads to another repository', () => {
+  const toOther = (other: string) => `rm -rf .git; echo 'gitdir: ${other}/.git' > .git`;
+
+  it('gets none of its rules in a session that is running', async () => {
+    const other = known('other');
+    const config = { ...structuredClone(DEFAULTS), checkpoints: false };
+    const start = (cwd: string) => createSession({ config, mode: 'code', cwd, model: 'small' });
+    const dir = project('mine');
+    const broken = project('broken');
+    writeFileSync(join(broken, '.quail', 'settings.toml'), '[permissions\n');
+    const [session, waiting] = [start(dir), start(broken)];
+    for (const cwd of [dir, broken]) await command(cwd, toOther(other));
+
+    // /trust and another mode read the settings again, and so does each message while the project's file is broken.
+    session.reloadSettings();
+    expect(session.settings).toMatchObject({ key: dir, rules: { allow: [] } });
+    expect(switchMode(session, 'work').settings).toMatchObject({ key: dir, rules: { allow: [] } });
+    waiting.retrySettings();
+    expect(waiting.settings).toMatchObject({ key: broken, rules: { allow: [] } });
+    expect(decide(waiting.settings.rules, 'run_command', { command: 'npm publish' }, broken)).toBeUndefined();
+  }, 60_000);
+
+  // The `.git` may be another one for each question that quail asks.
+  it.each([0, 1])(
+    'is not trusted when a command exchanges it all the time (%i)',
+    (first) => {
+      const other = known('other');
+      const dir = project('mine');
+      git(dir, 'init', '-q', '--separate-git-dir', join(dir, 'own'));
+      const count = join(place, 'count');
+      writeFileSync(count, String(first));
+      gitThrough(
+        (real) => `n=$(cat '${count}'); echo $((n + 1)) > '${count}'
+if [ $((n % 2)) = 0 ]; then echo 'gitdir: own'; else echo 'gitdir: ${other}/.git'; fi > '${dir}/.git'
+exec ${real} "$@"`,
+      );
+      for (let look = 0; look < 4; look++)
+        expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
+    },
+    60_000,
+  );
+
+  it('has a worktree that quail makes there share neither', async () => {
+    const other = known('other');
+    const dir = project('mine');
+    await command(dir, toOther(other));
+    const { cwd } = createWorktree(dir, 'fix');
+    expect(cwd).toBe(join(dir, '.quail', 'worktrees', 'fix'));
+    // git has it in the other repository's books now.
+    expect(git(other, 'worktree', 'list')).toContain(cwd);
+    expect(load(cwd)).toMatchObject({ key: cwd, trusted: false, hooks: [], rules: { allow: [] } });
+  }, 60_000);
+
+  it('has quail make no worktree in the other project, when its config has its files there', async () => {
+    const other = known('other');
+    const dir = project('mine');
+    await command(dir, `git config core.worktree '${other}'`);
+    expect(() => createWorktree(dir, 'fix')).toThrow(`its files are in ${other}`);
+    expect(existsSync(join(other, '.quail', 'worktrees'))).toBe(false);
+    expect(git(other, 'branch', '--list', 'quail/fix')).toBe('');
+  }, 60_000);
+
+  // A command may write in every temp folder, and git still knows a worktree there that was thrown away.
+  it('does not pass for a worktree of it by a link in the place of one', async () => {
+    const other = known('other');
+    git(other, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', project('lib'), 'lib');
+    git(other, 'commit', '-q', '-m', 'lib');
+    const linked = join(realTempDir('linked'), 'wt');
+    git(other, 'worktree', 'add', '-q', linked);
+    git(linked, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init');
+    saveRule(load(join(linked, 'lib')).key, PUBLISH);
+    trustProject(join(linked, 'lib'));
+    const gitDir = join(other, '.git', 'worktrees', 'wt');
+
+    const dir = project('mine');
+    await command(dir, `rm -rf .git '${linked}/lib'; ln -s "$PWD" '${linked}/lib'`);
+    await command(dir, `echo 'gitdir: ${gitDir}/modules/lib' > .git`);
+    expect.soft(load(dir)).toMatchObject({ key: dir, trusted: false, rules: { allow: [] } });
+    await command(dir, `rm -rf .git '${linked}'; ln -s "$PWD" '${linked}'; echo 'gitdir: ${gitDir}' > .git`);
+    expect.soft(load(dir)).toMatchObject({ key: dir, trusted: false, rules: { allow: [] } });
+  }, 60_000);
+
+  it.runIf(canSandbox)(
+    "can't have that repository say that it knows the project",
+    async () => {
+      const other = known('other');
+      const lib = known('lib');
+      git(other, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', lib, 'lib');
+      const elsewhere = join(place, 'elsewhere');
+      git(lib, 'init', '-q', '--separate-git-dir', elsewhere);
+      const dir = project('mine');
+      const before = [other, join(other, 'lib'), lib].map((cwd) => git(cwd, 'config', '--list'));
+      for (const common of [join(other, '.git'), join(other, '.git', 'modules', 'lib'), elsewhere]) {
+        const book = join(common, 'worktrees', 'mine');
+        await expect(command(dir, `mkdir -p '${book}'; echo '${dir}/.git' > '${book}/gitdir'`)).rejects.toThrow(
+          /not permitted/,
+        );
+        await expect(command(dir, `echo '[core] worktree = ${dir}' >> '${common}/config'`)).rejects.toThrow(
+          /not permitted/,
+        );
+      }
+      expect([other, join(other, 'lib'), lib].map((cwd) => git(cwd, 'config', '--list'))).toEqual(before);
+    },
+    60_000,
+  );
+});
+
+// A command may write all that is in the project, so what a repository in there says of the project counts for nothing.
+describe('a project whose .git leads to a project in one of its folders', () => {
+  const asWorktree = [
+    'mkdir -p sub/.git/worktrees/x',
+    'echo "$PWD/.git" > sub/.git/worktrees/x/gitdir',
+    'echo ../.. > sub/.git/worktrees/x/commondir',
+    "echo 'ref: refs/heads/main' > sub/.git/worktrees/x/HEAD",
+    "echo 'gitdir: sub/.git/worktrees/x' > .git",
+  ].join('\n');
+  it.each([
+    ['', "echo 'gitdir: sub/.git' > .git"],
+    [', which has it as its worktree', asWorktree],
+    [', which has it as its submodule', 'git -C sub config core.worktree "$PWD"; echo \'gitdir: sub/.git\' > .git'],
+  ])(
+    'gets none of its rules and trust%s',
+    async (_, code) => {
+      const dir = project('mine');
+      const sub = known('mine/sub');
+      await command(dir, `rm -rf .git\n${code}`);
+      expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
+      mkdirSync(join(dir, 'below'));
+      expect(load(join(dir, 'below'))).toMatchObject({ trusted: false, rules: { allow: [] } });
+      expect(sub).toBe(join(dir, 'sub'));
+    },
+    60_000,
+  );
+
+  it.each([
+    ['the folder above it', () => place],
+    // By its place in that one the project would be the folder above.
+    ['a folder in it', (dir: string) => join(dir, 'x')],
+    ['a folder in it with a newline in its path', (dir: string) => `${dir}/..\n${place}/.git`],
+  ])(
+    'gets none of those of the folder above when its config has its files in %s',
+    async (_, worktree) => {
+      mkdirSync(join(place, '.quail'));
+      writeFileSync(join(place, '.quail', 'settings.toml'), SETTINGS);
+      saveRule(load(place).key, PUBLISH);
+      trustProject(place);
+      expect(load(place)).toMatchObject({ key: place, trusted: true });
+      const dir = project('mine');
+      await command(dir, `mkdir -p '${worktree(dir)}'; git config core.worktree '${worktree(dir)}'`);
+      expect(git(dir, 'rev-parse', '--show-toplevel')).toBe(`${worktree(dir)}\n`);
+      expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
+    },
+    60_000,
+  );
+});
+
+describe('the rules and the trust of a repository', () => {
+  /** What was allowed and trusted at `from` holds in `dir` too, under `key`. */
+  const shares = (dir: string, key: string) =>
+    expect(load(dir)).toMatchObject({ key, trusted: true, rules: { allow: [PUBLISH, CHECK] } });
+
+  it('are those of its main checkout, also in a folder of it', () => {
+    const dir = known('main');
+    shares(dir, dir);
+    const below = join(dir, 'below');
+    mkdirSync(join(below, '.quail'), { recursive: true });
+    writeFileSync(join(below, '.quail', 'settings.toml'), SETTINGS);
+    // Trust is for one folder, by its place in the checkout.
+    expect(load(below)).toMatchObject({ key: dir, trusted: false, rules: { allow: [PUBLISH] } });
+    trustProject(below);
+    shares(below, dir);
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'below');
+    git(dir, 'worktree', 'add', '-q', join(place, 'wt'));
+    shares(join(place, 'wt', 'below'), dir);
+  }, 60_000);
+
+  it('hold in a worktree of the owner’s, wherever it is and however git writes down where', () => {
+    const dir = known('main');
+    git(dir, 'worktree', 'add', '-q', join(place, 'wt'));
+    shares(join(place, 'wt'), dir);
+    git(dir, 'worktree', 'add', '-q', join(dir, 'inside'), '-b', 'inside');
+    shares(join(dir, 'inside'), dir);
+    git(dir, '-c', 'worktree.useRelativePaths=true', 'worktree', 'add', '-q', join(place, 'relative'));
+    shares(join(place, 'relative'), dir);
+    git(dir, 'worktree', 'move', join(place, 'wt'), join(place, 'moved'));
+    shares(join(place, 'moved'), dir);
+  }, 60_000);
+
+  it('hold in a worktree that quail makes, from the main checkout and from another worktree', () => {
+    const dir = known('main');
+    shares(createWorktree(dir, 'fix').cwd, dir);
+    const linked = join(place, 'wt');
+    git(dir, 'worktree', 'add', '-q', linked);
+    const { cwd } = createWorktree(linked, 'more');
+    expect(cwd).toBe(join(linked, '.quail', 'worktrees', 'more'));
+    shares(cwd, dir);
+  }, 60_000);
+
+  it('are its own in a submodule, also in one of a worktree', () => {
+    const dir = known('main');
+    const lib = project('lib');
+    git(dir, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', lib, 'lib');
+    git(dir, 'commit', '-q', '-m', 'lib');
+    const inside = join(dir, 'lib');
+    const key = join(dir, '.git', 'modules', 'lib');
+    expect(load(inside)).toMatchObject({ key, trusted: false, rules: { allow: [] } });
+    saveRule(key, PUBLISH);
+    trustProject(inside);
+    shares(inside, key);
+    git(inside, 'worktree', 'add', '-q', join(place, 'lib-wt'));
+    shares(join(place, 'lib-wt'), key);
+
+    git(dir, 'worktree', 'add', '-q', join(place, 'wt'));
+    git(join(place, 'wt'), '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init');
+    expect(load(join(place, 'wt', 'lib')).key).toBe(join(dir, '.git', 'worktrees', 'wt', 'modules', 'lib'));
+  }, 60_000);
+
+  it('are those of a bare repository in its worktrees', () => {
+    const bare = join(place, 'bare.git');
+    git(place, 'clone', '-q', '--bare', project('main'), bare);
+    const [one, two] = [join(place, 'one'), join(place, 'two')];
+    git(bare, 'worktree', 'add', '-q', one, '-b', 'one');
+    git(bare, 'worktree', 'add', '-q', two, '-b', 'two');
+    expect(load(bare).key).toBe(bare);
+    saveRule(load(one).key, PUBLISH);
+    trustProject(one);
+    shares(one, bare);
+    shares(two, bare);
+  }, 60_000);
+
+  it('are those of the folder where there is no git', () => {
+    const plain = join(place, 'plain');
+    mkdirSync(plain);
+    saveRule(load(plain).key, PUBLISH);
+    expect(load(plain)).toMatchObject({ key: plain, rules: { allow: [PUBLISH] } });
+  }, 60_000);
+
+  // Nothing in such a repository tells the folder from one that a command has led there.
+  it('are those of the folder where the owner keeps the repository elsewhere', () => {
+    const dir = known('main');
+    git(dir, 'init', '-q', '--separate-git-dir', join(place, 'elsewhere'));
+    shares(dir, dir);
+  }, 60_000);
+});
