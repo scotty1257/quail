@@ -9,7 +9,7 @@ import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
-import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
+import { commandEnv, type EnvValues, envShownIn, envValueIn } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { type Reads, readsOf, readTaintReason, secretReadReason } from '../tools/sensitive';
@@ -223,9 +223,12 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
   }
 }
 
-/** What one tool call read (callTaint): a secret, or else an ordinary file outside the project. */
+/**
+ * What one tool call read (callTaint): a secret, or else an ordinary file outside the project. The disk is looked at
+ * once for both: a here-doc of 10 KB took a second otherwise.
+ */
 export const callReads = (name: string, args: Record<string, unknown>, c: TaintContext): Reads =>
-  readsOf((secretsOnly) => callTaint(name, args, { ...c, secretsOnly }));
+  inOneLook(() => readsOf((secretsOnly) => callTaint(name, args, { ...c, secretsOnly })));
 
 /**
  * A saved call in each way it may have run, all to be judged, since a scan may only ever ask more. History keeps what
@@ -364,21 +367,29 @@ const showsCommandOutput = (name: string, tool: Pick<ToolDef, 'traits'> | undefi
 
 /** What is known before a command runs, for printedTaint. */
 export interface BeforeRun {
-  /** What the project's environment files hold now, and for background commands also as each one started. */
+  /**
+   * What the environment files hold now, the project's first and then those of other folders that the command names
+   * (commandEnv); for background commands also the project's as each one started.
+   */
   values: EnvValues[];
+  /** The command, or those whose output the call shows. */
+  commands?: string[];
   /** What the command's own words read (callTaint), when the look at the files wasn't finished. */
   words?: string;
 }
 
 /**
- * Looks at the project's environment files before a call runs; nothing for a call that printedTaint leaves out. When
+ * Looks at the environment files a call may print before it runs; nothing for a call that printedTaint leaves out. When
  * the look runs out of time, the words of the command are judged now: what they name may be gone after the run.
  */
 export async function lookBefore(name: string, args: Record<string, unknown>, c: TaintContext): Promise<BeforeRun> {
   if (!showsCommandOutput(name, c.tool ?? builtinTool(name))) return { values: [] };
-  const { values, isComplete } = await envValues(c.cwd);
-  const started = name === JOBS_TOOL ? listJobs(c.cwd).flatMap((job) => job.envAtStart ?? []) : [];
-  return { values: [values, ...started], words: isComplete ? undefined : callReads(name, args, c).secret };
+  const jobs = name === JOBS_TOOL ? listJobs(c.cwd) : [];
+  const commands = typeof args.command === 'string' ? [args.command] : jobs.map((job) => job.command);
+  const { values, isComplete } = await commandEnv(commands, c.cwd);
+  const started = jobs.flatMap((job) => job.envAtStart ?? []);
+  const words = isComplete ? undefined : callReads(name, args, c).secret;
+  return { values: [...values, ...started], commands, words };
 }
 
 /**
@@ -395,7 +406,7 @@ export async function printedTaint(
 ): Promise<string | undefined> {
   if (!showsCommandOutput(name, tool)) return;
   const known = before.words ?? before.values.map((values) => envValueIn(output, values)).find(Boolean);
-  return known ?? envValueIn(output, (await envValues(cwd)).values);
+  return known ?? envShownIn(output, await commandEnv(before.commands ?? [], cwd));
 }
 
 /**

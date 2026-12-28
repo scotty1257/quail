@@ -1,16 +1,17 @@
 /**
- * Whether text a command printed shows what the project's environment files hold. A command can name a file in more ways
- * than quail can read off it (`cat ".$f"`, `ls -a | xargs cat`, `cat "$(basename "$1" .txt)"`), so what those read is
- * judged by what came out (#546, #550).
+ * Whether text a command printed shows what environment files hold: the project's, and those of the folders outside it
+ * that the command names. A command can name a file in more ways than quail can read off it (`cat ".$f"`,
+ * `ls -a | xargs cat`, `cat "$(basename "$1" .txt)"`), so what those read is judged by what came out (#546, #550).
  */
 import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { within } from '../pathutil';
 import { readSmallText } from '../util/smallfile';
 import { endIfStuck } from '../util/stuckexit';
-import { isEnvExample, isEnvFile } from './sensitive';
+import { type ReadsElsewhere, readsElsewhere } from './classify';
+import { displayPath, isEnvExample, isEnvFile } from './sensitive';
 
 /** A text that shows that an environment file was read, and the words in it, by which most are ruled out at once. */
 interface Shown {
@@ -20,7 +21,7 @@ interface Shown {
   words: string[];
 }
 
-/** What shows that an environment file was read, by the file's path in the project. */
+/** What shows that an environment file was read, by the file's path as shown to the owner. */
 export type EnvValues = Map<string, Shown[]>;
 
 /** What one look at a project found. */
@@ -220,15 +221,18 @@ const linesOf = async (path: string) => ((await readSmallText(path)) ?? '').spli
  * is gone: the look then isn't complete, and a caller goes by what the command's words say as well. Looks take turns,
  * so that several at once (subagents) don't each leave a thread waiting for the same drive.
  */
-export function envValues(project: string): Promise<EnvLook> {
-  const look = lastLook.then(() => lookAt(project));
+export const envValues = (project: string): Promise<EnvLook> => lookIn(project, project, true);
+
+/** envValues for any folder, with the files named as from `project`; only the folder's own files unless `isDeep`. */
+function lookIn(folder: string, project: string, isDeep: boolean): Promise<EnvLook> {
+  const look = lastLook.then(() => lookAt(folder, project, isDeep));
   lastLook = look.catch(() => {});
   return look;
 }
 
 let lastLook: Promise<unknown> = Promise.resolve();
 
-async function lookAt(project: string): Promise<EnvLook> {
+async function lookAt(top: string, project: string, isDeep: boolean): Promise<EnvLook> {
   const values: EnvValues = new Map();
   let isComplete = true;
   const until = performance.now() + MAX_LOOK_MS;
@@ -238,8 +242,8 @@ async function lookAt(project: string): Promise<EnvLook> {
     if (answer === undefined) isComplete = false;
     return answer;
   };
-  const folders = [project];
-  const holdsHome = within(project, homedir());
+  const folders = [top];
+  const staysHere = !isDeep || within(top, homedir());
   for (let i = 0; i < folders.length && i < MAX_FOLDERS; i++) {
     const inside = (await ask(folders[i], entries)) ?? [];
     const paths = (is: (name: string) => boolean) =>
@@ -250,9 +254,9 @@ async function lookAt(project: string): Promise<EnvLook> {
       for (const line of (await ask(example, linesOf)) ?? []) examples.add(line);
     for (const file of files) {
       const lines = ((await ask(file, linesOf)) ?? []).filter((line) => !examples.has(line));
-      values.set(relative(project, file), lines.flatMap(showing));
+      values.set(displayPath(project, file), lines.flatMap(showing));
     }
-    for (const e of holdsHome ? [] : inside)
+    for (const e of staysHere ? [] : inside)
       if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
         folders.push(join(folders[i], e.name));
     most = MAX_UNANSWERED; // the project folder and its own files are done
@@ -267,4 +271,50 @@ export function envValueIn(output: string, values: EnvValues): string | undefine
   const isIn = (shown: Shown) => shown.words.every((word) => printed.has(word)) && isShownIn(output, shown);
   for (const [path, shows] of values)
     if (shows.some(isIn)) return `ran a command that reads ${path} (an environment file)`;
+}
+
+/** The most folders outside the project looked in for one command. */
+const MAX_ELSEWHERE = 4;
+
+/** What is known of the environment files that commands may print: see commandEnv. */
+export interface CommandEnv {
+  /** The project's own files come first. */
+  values: EnvValues[];
+  /** The look at the project's own files was finished. */
+  isComplete: boolean;
+  /** A command may read outside the project, where there can be files that quail didn't look at. */
+  readsElsewhere: boolean;
+}
+
+/**
+ * What would show that one of these commands printed an environment file: the project's, or one in a folder outside it
+ * that a command names. Only a command that goes through folders has those below looked at too.
+ */
+export async function commandEnv(commands: string[], cwd: string): Promise<CommandEnv> {
+  const { values, isComplete } = await envValues(cwd);
+  const elsewhere = commands.map((c) => readsElsewhere(c, cwd)).filter((r): r is ReadsElsewhere => r !== undefined);
+  const isDeep = elsewhere.some((r) => r.isDeep);
+  const folders = [...new Set(elsewhere.flatMap((r) => r.folders))].slice(0, MAX_ELSEWHERE);
+  const looks = await Promise.all(folders.map((folder) => lookIn(folder, cwd, isDeep)));
+  return { values: [values, ...looks.map((l) => l.values)], isComplete, readsElsewhere: elsewhere.length > 0 };
+}
+
+/** Why what a command printed counts as reading an environment file, as envValueIn says it. */
+export const envShownIn = (output: string, env: CommandEnv): string | undefined =>
+  env.values.map((values) => envValueIn(output, values)).find(Boolean) ??
+  (env.readsElsewhere ? secretSettingIn(output) : undefined);
+
+/** A setting as environment files write it: capitals, no spaces around the `=`, and a value that is no code. */
+const PLAIN_SETTING = /^(?:export\s+)?([A-Z][A-Z0-9_]*)=(["']?)([^\s"'$(){}<>]+)\2$/;
+
+/**
+ * The backstop for an environment file outside the project that quail didn't look at, since such a folder can be any
+ * size: a line that is a secret setting by its name and by its value (isTelling), so no example (`KEY=your-key-here`).
+ */
+function secretSettingIn(output: string): string | undefined {
+  for (const line of output.split('\n')) {
+    const [, name, , value] = PLAIN_SETTING.exec(line.trim()) ?? [];
+    if (name && SECRET_SETTING.test(name) && !ABOUT_A_SECRET.test(name) && isTelling(value) && !isOrdinary(value))
+      return `ran a command that printed ${name}, which looks like a secret`;
+  }
 }

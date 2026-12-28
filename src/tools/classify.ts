@@ -761,10 +761,13 @@ interface LeadingCd {
 function leadingCd(cmd: string, root: string): LeadingCd | undefined {
   const match = LEADING_CD.exec(cmd);
   if (!match) return;
-  const target = resolve(root, cdFolder(match));
+  const folder = cdFolder(match);
+  const target = resolve(root, folder);
   let real: string;
   try {
-    if (!statSync(target).isDirectory()) return;
+    // A `cd` that the shell refuses leaves the rest of the line in the project (`cd nope/../../tmp; rm -rf src`).
+    if (!statSync(target).isDirectory() || !leavesRealFolders(root, folder)) return;
+    accessSync(target, constants.X_OK);
     real = realpathSync.native(target);
   } catch {
     return;
@@ -772,6 +775,19 @@ function leadingCd(cmd: string, root: string): LeadingCd | undefined {
   const inTemp = !within(realRoot(root), real);
   if (inTemp && !inTempFolder(real)) return;
   return { cwd: real, rest: cmd.slice(match[0].length), inTemp };
+}
+
+/**
+ * Whether each folder that a `..` in the path leaves is there. resolve() takes `nope/..` out by name, but a shell goes
+ * through no folder that doesn't exist. Throws for one that can't be looked at.
+ */
+function leavesRealFolders(root: string, path: string): boolean {
+  const names = path.split('/');
+  return names.every(
+    (name, i) =>
+      name !== '..' ||
+      statSync(resolve(root, `${names.slice(0, i).join('/')}/`.replace(/^\/$/, i ? '/' : '.'))).isDirectory(),
+  );
 }
 
 /**
@@ -2637,6 +2653,7 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
       .map((r) => ({ w: r.target, search: false, isSearched: false, picksNone: false })),
   ];
   const fillIn = fillsIn(line, here);
+  const leaves = leavesProject(line, here, cwd);
   for (const { w, search, isSearched, picksNone } of words) {
     const isScript = script !== undefined && w === script.word;
     const owned = (real: string) => (isScript && script.mine(real)) || !!owns?.(real);
@@ -2664,7 +2681,62 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
     if (picksNone) continue;
     const read = (fillIn(w) ?? [w]).map((filled) => wildcardTaint(filled, line.texts[0], here, cwd)).find(Boolean);
     if (read) return read;
+    // Looked for here and not found, but the command may look in another folder (`env -C ../x cat .env`).
+    if (leaves && namesEnvFile(w)) return `ran a command that reads ${w} (an environment file)`;
   }
+}
+
+/** Whether the last name in a word is an environment file's, or a wildcard's that can match one: `HEAD:.env`, `.e*`. */
+function namesEnvFile(word: string): boolean {
+  const name = word.split(/[/:=]/).at(-1) ?? '';
+  return UNKNOWN_FROM.test(name) ? couldBeEnvFileName(name) : isEnvFile(name);
+}
+
+/** Whether a line may look in folders outside the project: it names one, or changes folder in a way not followed. */
+const leavesProject = (line: ShellLine, here: string, cwd: string): boolean =>
+  line.commands.some((c) => FOLDER_CHANGERS.has(programName(c.argv[0] ?? ''))) ||
+  foldersOutside(line, here, cwd).length > 0;
+
+/** The folders outside the project that the line's words name, or that hold a file they name; each by its real path. */
+function foldersOutside(line: ShellLine, here: string, cwd: string): string[] {
+  const root = realRoot(cwd);
+  const fillIn = fillsIn(line, here);
+  const words = [
+    ...line.commands.flatMap(({ argv }) => argv.slice(1)),
+    ...line.redirects.filter((r) => !writesTo(r)).map((r) => r.target),
+  ];
+  const folders = [...new Set(words)]
+    .flatMap((word) => fillIn(word) ?? [word])
+    .flatMap((word) => wordPaths(word, here))
+    .map(({ partial, folder, known }) => folderAt(partial ? folder : physicalPath(here, known)));
+  return [...new Set(folders)].filter((folder) => folder !== undefined && !within(root, folder)) as string[];
+}
+
+/** The real path of the folder at `path`, or of the one that holds the file there; undefined when nothing is there. */
+function folderAt(path: string): string | undefined {
+  const real = realTarget(path);
+  try {
+    if (real !== undefined) return statSync(real).isDirectory() ? real : dirname(real);
+  } catch {}
+}
+
+/** Where a command line may read besides the project, for the look at the environment files there (commandEnv). */
+export interface ReadsElsewhere {
+  folders: string[];
+  /** It goes through what is below the folders it names (`grep -r`, `find`). */
+  isDeep: boolean;
+}
+
+/** The folders outside the project that a command line names or runs in, or undefined when it stays in the project. */
+export function readsElsewhere(cmd: string, cwd: string): ReadsElsewhere | undefined {
+  return inOneLook(() => {
+    const start = leadingCd(cmd, cwd);
+    const here = start?.cwd ?? cwd;
+    const line = parseShellLine(start?.rest ?? cmd);
+    if (!start?.inTemp && !leavesProject(line, here, cwd)) return;
+    const folders = [...(start?.inTemp ? [here] : []), ...foldersOutside(line, here, cwd)];
+    return { folders: [...new Set(folders)], isDeep: line.commands.some((c) => readsRecursively(c.argv)) };
+  });
 }
 
 /** Shell options that let `*` match hidden files: bash's `dotglob` and GLOBIGNORE, zsh's `globdots`. */

@@ -201,6 +201,36 @@ describe('a leading cd into a system temp folder', () => {
   });
 });
 
+describe('a leading cd that the shell refuses', () => {
+  // A shell goes through no folder that isn't there, even when a `..` leaves it again: the rest runs in the project.
+  const up = () => '../'.repeat(project.split('/').length + 1);
+  const locked = join(root, 'locked');
+  beforeAll(() => {
+    mkdirSync(locked, { mode: 0o600 });
+    writeFileSync(join(project, 'a-file'), '');
+  });
+
+  it.each([
+    'cd nope/UPtmp; rm -rf src',
+    'cd nope/UPtmp && ls; rm -rf src',
+    'cd nope/UPtmp && ls || rm -rf src',
+    'cd "nope/UPtmp"; rm -rf src',
+    "bash -c 'cd nope/UPtmp; rm -rf src'",
+    'cd a-file/UPtmp; rm -rf src',
+    'cd /nope/../tmp; rm -rf src',
+    'cd nope/../sub; npm test',
+    'cd LOCKED; rm -rf src',
+  ])('is not followed: %j', (command) => {
+    expect(asks(command.replace('UP', up()).replace('LOCKED', locked))).toBeTruthy();
+  });
+
+  it('is followed through folders that are there', () => {
+    expect(asks(`cd src/${up()}tmp && ls`)).toBeUndefined();
+    expect(asks('cd /var/../tmp && ls')).toBeUndefined();
+    expect(asks('cd src/../sub && npm test')).toBeUndefined();
+  });
+});
+
 /**
  * A folder with a space in its name (`~/Documents/house search`): a model has to quote it, or escape the space, in
  * front of every command.

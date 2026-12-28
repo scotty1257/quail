@@ -610,14 +610,14 @@ describe('EgressGuard', () => {
   });
 
   it("judges a loaded call under the name it was written with too: an MCP tool's can be another name for quail's", () => {
-    for (const [name, args] of [
-      ['open_file', { target: '~/notes.txt' }],
-      ['search_files', { query: 'key', root: '~/Documents' }],
-      ['call_tool', { name: 'search_files', arguments: { command: 'cat .env' } }],
+    for (const [name, args, isSecret] of [
+      ['open_file', { target: '~/notes.txt' }, false],
+      ['search_files', { query: 'key', root: '~/Documents' }, false],
+      ['call_tool', { name: 'search_files', arguments: { command: 'cat .env' } }, true],
     ] as const) {
       const g = new EgressGuard();
       g.scan([saved(name, args)], project, noTools);
-      expect(g.anyRead, `${name} ${JSON.stringify(args)}`).toBeDefined();
+      expect(isSecret ? g.taint : g.anyRead, `${name} ${JSON.stringify(args)}`).toBeDefined();
     }
     // No MCP tool can be called Write, and write_file shows the model nothing.
     const g = new EgressGuard();

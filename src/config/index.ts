@@ -180,8 +180,8 @@ export interface Config {
     deny: string[];
     ask: string[];
     /**
-     * Once a conversation has read a secret or a file outside the project, network calls ask first, even in auto
-     * mode and under allow rules (src/agent/egress.ts). Only the user's config can turn it off, not a project file.
+     * Once a conversation has read a secret, network calls ask first, even in auto mode and under allow rules
+     * (src/agent/egress.ts). Only the user's config can turn it off, not a project file.
      */
     askNetworkAfterSecrets: boolean;
   };

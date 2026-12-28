@@ -215,7 +215,7 @@ export function namedPaths(text: string): Set<string> {
  * something to work on with the tools, not to look at. An attached one becomes `[image: <path as written>]`, so the
  * model can still name it to its tools, and userTaint can tell what was read. Read rules apply as for @file mentions
  * (expandMentions): a deny rule or `refuses` skips the image with a note in `skipped`; a secret or a file outside the
- * project is attached, since the owner named it, and taints the conversation for the egress guard. One that isn't
+ * project is attached, since the owner named it, and the egress guard notes which it was. One that isn't
  * there has its note from expandMentions, as every such mention does.
  */
 export function readImageMentions(
