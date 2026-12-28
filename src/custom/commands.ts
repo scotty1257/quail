@@ -8,7 +8,7 @@ import { commandsDir } from '../paths';
 import { type SandboxedRun, spawnSandboxed } from '../sandbox';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { commandReadTaint } from '../tools/classify';
-import { commandEnv, envShownIn } from '../tools/envvalues';
+import { envValueIn, envValues } from '../tools/envvalues';
 import { type Reads, readsOf } from '../tools/sensitive';
 import { tildify } from '../util/format';
 import { readSmallFile } from '../util/smallfile';
@@ -175,8 +175,7 @@ export async function expandCommand(
     readsOf((secretsOnly) => shell.map((part) => shellPartRead(part, args, words, { cwd, secretsOnly })).find(Boolean));
   const runs = trusted && shell.length > 0;
   const before = runs ? reads() : {};
-  const commands = shell.flatMap((part) => partLines(part, args, words));
-  const envBefore = runs && !before.secret ? await commandEnv(commands, cwd) : undefined;
+  const envBefore = runs && !before.secret ? (await envValues(cwd)).values : undefined;
   let output = ''; // what the shell parts printed
   let text = '';
   let at = 0;
@@ -192,7 +191,7 @@ export async function expandCommand(
   const secret =
     before.secret ??
     after.secret ??
-    (envBefore && (envShownIn(output, envBefore) ?? envShownIn(output, await commandEnv(commands, cwd))));
+    (envBefore && (envValueIn(output, envBefore) ?? envValueIn(output, (await envValues(cwd)).values)));
   const outside = before.outside ?? after.outside;
   const read = secret ?? (outside ? { outside } : undefined);
   // A template with no place for its arguments gets them at its end.
@@ -286,24 +285,18 @@ const SHELL_ARG = /\$(?:([1-9])(?!\d)|ARGUMENTS\b|\{(ARGUMENTS\b|[1-9](?!\d))([^
 /** What runs text as a command: `eval`, `| sh`, `sh <`, `bash -c`; not `bash script.sh`. */
 const RUNS_TEXT = /\b(?:eval|source)\b|\|\s*(?:ba|z|da|k)?sh\b|\b(?:ba|z|da|k)?sh\s+(?:-\w*c\b|<)/;
 
-/** What a shell part reads that the egress guard counts (partLines). */
-const shellPartRead = (
+/**
+ * What a shell part reads that the egress guard counts, with the arguments as typed (`cat $1` reads whatever they
+ * name). Where quail can't tell which argument goes where (`$@`, `shift`, a variable of the part's own, a value with
+ * quotes in it), every argument counts as a file the part reads, and for `eval` or `sh -c` as a command too. A name
+ * the shell puts together (`.$f`, `${1%x}`) can't be judged here: envValueIn looks at what came out.
+ */
+function shellPartRead(
   part: string,
   args: string,
   words: string[],
   o: { cwd: string; secretsOnly: boolean },
-): string | undefined =>
-  partLines(part, args, words)
-    .map((line) => commandReadTaint(line, o.cwd, o))
-    .find(Boolean);
-
-/**
- * The command lines that a shell part may come to, with the arguments as typed (`cat $1` reads whatever they name).
- * Where quail can't tell which argument goes where (`$@`, `shift`, a variable of the part's own, a value with
- * quotes in it), every argument counts as a file the part reads, and for `eval` or `sh -c` as a command too. A name
- * the shell puts together (`.$f`, `${1%x}`) can't be judged here: envValueIn looks at what came out.
- */
-function partLines(part: string, args: string, words: string[]): string[] {
+): string | undefined {
   const value = (digit?: string) => (digit ? (words[Number(digit) - 1] ?? '') : args).replace(SYNTAX, ' ');
   const filled = part.replace(SHELL_ARG, (_, digit?: string, braced?: string) =>
     value(digit ?? (braced === 'ARGUMENTS' ? undefined : braced)),
@@ -313,7 +306,7 @@ function partLines(part: string, args: string, words: string[]): string[] {
   const unclear = /\$(?!\()|\b(?:shift|set|eval|ARGUMENTS)\b/.test(rest) || args.search(SYNTAX) >= 0;
   if (unclear) lines.push(`cat ${[...words, args].map(quoted).join(' ')}`);
   if (RUNS_TEXT.test(part)) lines.push(args);
-  return lines;
+  return lines.map((line) => commandReadTaint(line, o.cwd, o)).find(Boolean);
 }
 
 /** A shell part with every default in the place of its argument: `${1:-a.txt}` as `a.txt`, one in another included. */

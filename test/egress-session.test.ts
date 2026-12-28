@@ -361,20 +361,37 @@ describe('an environment file in a folder outside the project', () => {
   // The project has no .env of its own, and most of these print no file name.
   it.each([
     'grep -rh KEY ../other',
-    'grep -rh TOKEN ../other',
+    'grep -rh "How to" ../other',
+    'rg --hidden KEY ../other',
     'find ../other -name ".env" -exec cat {} +',
     'find ../other -name ".env*" -exec cat {} +',
     'find ../other -type f -exec cat {} +',
+    'find ../other -type f | xargs cat',
+    'ls -A ../other | while read f; do cat "../other/$f"; done',
+    'cat $(find ../other -type f)',
     'env -C ../other cat .env',
+    'env -C ../other grep -rh KEY',
+    'env -C ../other sh -c "cat sub/.env.local"',
     'cd ../other && cat .env',
     'cd ../other && cat sub/.env.local',
+    'cd ../other && cat .e*',
+    'cd ../other && grep -rh KEY sub',
+    'cd ../other && ls -A | xargs cat',
+    'cd ../other && wc < .env',
     'cd .. && cat other/.env',
+    'cd .. && cd other && cat .env',
     'cd ../other && f=env && cat ".$f"',
     'cd ../other && cat .env | cut -d= -f2',
     'cat ../other/readme.md ../other/.??v',
     'cat .env; cd ../other; cat .e*',
     'f=../other/.env; mv "$f" ../other/x; cat ../other/x',
+    'sh dump.sh ../other',
+    'sh ../other/dump.sh',
+    'cp -R ../other copied; cat copied/*',
+    'mkdir -p a b c d e; cat ../a/x ../b/x ../c/x ../d/x ../e/x; grep -rh KEY ../other',
   ])('makes later network calls ask: %j', async (command) => {
+    writeFileSync(join(project, 'dump.sh'), 'cat "$1"/*/.env*');
+    writeFileSync(join(folder(), 'dump.sh'), 'cat "$(dirname "$0")/.env"');
     const s = await session();
     const asked = await turn(s, [call('run_command', { command }), send], 'no');
     expect(netAsks(asked)).toHaveLength(1);
@@ -385,24 +402,64 @@ describe('an environment file in a folder outside the project', () => {
   it.each([
     'cat ../other/readme.md',
     'ls -a ../other',
-    'grep -rh "How to" ../other',
-    'grep -rn "\\.env" ../other/readme.md',
-    'cd ../other && cat readme.md',
+    'find ../other -type f | head -5',
+    'find ../other -type d; python3 -c "print(1)" | cat; echo read',
+    'cd ../other && echo "for each read"',
     'find ../other -name "*.md" -exec cat {} +',
-  ])('leaves them alone when the command showed nothing of it: %j', async (command) => {
+    'find ../other -name "*.md" | xargs cat',
+    'grep -rn --include="*.md" KEY ../other',
+    'grep -rh "How to" ../other/docs',
+    'grep -rn "\\.env" ../other/readme.md',
+    'rg KEY ../other',
+    'cd ../other && cat readme.md',
+    'cd ../other && ls',
+    'cd ../other/docs && grep -r KEY',
+    'env -C ../other/docs sh -c "cat *"',
+    'git -C ../other status',
+    'mkdir -p app && cd app && touch .env',
+    'ls .env < /dev/null',
+    'grep -H KEY .env /dev/null',
+  ])('leaves them alone when the command read none: %j', async (command) => {
+    mkdirSync(join(folder(), 'docs'));
+    writeFileSync(join(folder(), 'docs', 'use.md'), 'How to use API_KEY=YOUR_API_KEY_HERE\n');
     const s = await session();
     const asked = await turn(s, [call('run_command', { command }), send]);
     expect(netAsks(asked)).toEqual([]);
     expect(sent).toBe(1);
   });
 
-  it('counts deeper than quail looks too, by what the output says of itself', async () => {
-    const deep = join(folder(), ...Array.from({ length: 210 }, () => 'd'));
-    mkdirSync(deep, { recursive: true });
-    writeFileSync(join(deep, '.env'), 'DEEP_SECRET=Zx9-0123456789abcdef\n');
+  it.each(['git -C ../other log -p', 'git -C ../other show HEAD', 'cd ../other && git diff HEAD~1'])(
+    'counts what git kept of older files, which quail cannot look through: %s',
+    async (command) => {
+      const s = await session();
+      const asked = await turn(s, [call('run_command', { command }), send], 'no');
+      expect(netAsks(asked)).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    'env -C ~/.docker cat config.json',
+    'env -C ~/.config cat gh/hosts.yml',
+    'cd ~/.docker && cat config.json',
+    'env -C ~ grep -rh token .config',
+    'git -C ~/.config grep --no-index -h token',
+    'ls ~/.docker | xargs -I{} cat ~/.docker/{}',
+  ])('counts a login that a program keeps in the home folder: %s', async (command) => {
+    mkdirSync(join(home, '.docker'));
+    writeFileSync(join(home, '.docker', 'config.json'), `{"auth":"${key}"}`);
+    mkdirSync(join(home, '.config', 'gh'), { recursive: true });
+    writeFileSync(join(home, '.config', 'gh', 'hosts.yml'), `oauth_token: ${key}\n`);
     const s = await session();
-    const asked = await turn(s, [call('run_command', { command: 'grep -rh DEEP_SECRET ../other' }), send], 'no');
-    expect(netAsks(asked)[0].reason).toMatch(/DEEP_SECRET/);
+    await turn(s, [call('run_command', { command }), send], 'no');
+    expect(s.egress.taint).toBeDefined();
+    expect(sent).toBe(0);
+  });
+
+  it('counts a folder with too many folders in it to look through', async () => {
+    for (let i = 0; i < 5001; i++) mkdirSync(join(folder(), 'docs', `${i}`), { recursive: true });
+    const s = await session();
+    const asked = await turn(s, [call('run_command', { command: 'grep -rh KEY ../other/docs' }), send], 'no');
+    expect(netAsks(asked)[0].reason).toMatch(/other\/docs/);
   });
 
   it('counts when a background command printed it', async () => {
@@ -596,6 +653,14 @@ describe('the taint saved with the session', () => {
     // It is still known, for what may not go to a model elsewhere (sendsOutTo), and saved again.
     expect(resumed.egress.anyRead).toBe(egress);
     expect(resumed.egress.toSave).toBe(egress);
+  });
+
+  it('code saved as a path quail could not follow no longer asks, but a path of an ordinary length does', async () => {
+    const saved = (text: string) => `ran a command that reads ${text} (a path quail can't follow)`;
+    const code = await session({}, [{ role: 'user', content: 'go' }], saved(`b""):\n${'  send(b"R")\n'.repeat(40)}`));
+    expect(netAsks(await turn(code, [send]))).toEqual([]);
+    for (const path of ['../loop', `../${'a/'.repeat(300)}loop`, `../${'a'.repeat(255)}`])
+      expect((await session({}, [{ role: 'user', content: 'go' }], saved(path))).egress.taint, path).toBeDefined();
   });
 
   it('a secret in the messages still counts beside such a row, and a secret that only names one does', async () => {

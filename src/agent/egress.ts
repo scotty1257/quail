@@ -9,7 +9,7 @@ import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
-import { commandEnv, type EnvValues, envShownIn, envValueIn } from '../tools/envvalues';
+import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { type Reads, readsOf, readTaintReason, secretReadReason } from '../tools/sensitive';
@@ -367,29 +367,21 @@ const showsCommandOutput = (name: string, tool: Pick<ToolDef, 'traits'> | undefi
 
 /** What is known before a command runs, for printedTaint. */
 export interface BeforeRun {
-  /**
-   * What the environment files hold now, the project's first and then those of other folders that the command names
-   * (commandEnv); for background commands also the project's as each one started.
-   */
+  /** What the project's environment files hold now, and for background commands also as each one started. */
   values: EnvValues[];
-  /** The command, or those whose output the call shows. */
-  commands?: string[];
   /** What the command's own words read (callTaint), when the look at the files wasn't finished. */
   words?: string;
 }
 
 /**
- * Looks at the environment files a call may print before it runs; nothing for a call that printedTaint leaves out. When
+ * Looks at the project's environment files before a call runs; nothing for a call that printedTaint leaves out. When
  * the look runs out of time, the words of the command are judged now: what they name may be gone after the run.
  */
 export async function lookBefore(name: string, args: Record<string, unknown>, c: TaintContext): Promise<BeforeRun> {
   if (!showsCommandOutput(name, c.tool ?? builtinTool(name))) return { values: [] };
-  const jobs = name === JOBS_TOOL ? listJobs(c.cwd) : [];
-  const commands = typeof args.command === 'string' ? [args.command] : jobs.map((job) => job.command);
-  const { values, isComplete } = await commandEnv(commands, c.cwd);
-  const started = jobs.flatMap((job) => job.envAtStart ?? []);
-  const words = isComplete ? undefined : callReads(name, args, c).secret;
-  return { values: [...values, ...started], commands, words };
+  const { values, isComplete } = await envValues(c.cwd);
+  const started = name === JOBS_TOOL ? listJobs(c.cwd).flatMap((job) => job.envAtStart ?? []) : [];
+  return { values: [values, ...started], words: isComplete ? undefined : callReads(name, args, c).secret };
 }
 
 /**
@@ -406,7 +398,7 @@ export async function printedTaint(
 ): Promise<string | undefined> {
   if (!showsCommandOutput(name, tool)) return;
   const known = before.words ?? before.values.map((values) => envValueIn(output, values)).find(Boolean);
-  return known ?? envShownIn(output, await commandEnv(before.commands ?? [], cwd));
+  return known ?? envValueIn(output, (await envValues(cwd)).values);
 }
 
 /**
@@ -492,6 +484,18 @@ export const UNKNOWN_COMPACTED = 'was summarized before quail kept track of what
  * is. Conversations were saved with these while such a file still counted as a secret.
  */
 const SAVED_OUTSIDE = /\((?:a file|a folder) outside the project\)(?: in view3d| attached| to \S+)?$/;
+
+/**
+ * A saved phrase about a path that quail couldn't follow because it was no path: code or prose, with more between two
+ * slashes than a file name and the phrase's own words can have. Such text counted as a secret file for a while.
+ */
+const SAVED_TEXT = /[^/]{300}[^/]*\(a path quail can't follow\)$/;
+
+/** What a saved phrase says was read; nothing for one that quail wouldn't save now, so the messages alone tell. */
+function savedReads(saved: string | null | undefined): Reads | undefined {
+  if (!saved || SAVED_TEXT.test(saved)) return;
+  return SAVED_OUTSIDE.test(saved) ? { outside: saved } : { secret: saved };
+}
 
 /** The taint saved with a command's output while the look at it (printedTaint) is under way (fails closed). */
 const NOT_CHECKED = 'ran a command whose output was not checked for secrets before quail closed';
@@ -582,7 +586,7 @@ export class EgressGuard {
     if (!recorded && messages.length) this.unrecorded = true;
     const asked = recorded ? o.tools.filter((t) => !dependsOnServers(t)) : o.tools;
     const tools = new Map(asked.map((t) => [t.name, t]));
-    this.note(o.saved && SAVED_OUTSIDE.test(o.saved) ? { outside: o.saved } : (o.saved ?? undefined));
+    this.note(savedReads(o.saved));
     this.scan(messages, o.cwd, tools, o.viewer3d);
     if (this.secret) return;
     const here = new Map(o.tools.map((t) => [t.name, t]));

@@ -10,9 +10,11 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, inTempFolder, realRoot, realTarget, scratchRoots, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
 import { changesJobs, installFolders, positionals, schedulesText, valuesOf } from './installs';
-import { filesNamed, type NamedFile } from './namedfiles';
+import { filesNamed, holdsFile, matchesName, type NamedFile, type SecretFiles } from './namedfiles';
 import {
   couldBeEnvFileName,
+  dependencyByName,
+  displayPath,
   isEnvFile,
   isToolPicturePath,
   type ReadTaintOptions,
@@ -2653,7 +2655,6 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
       .map((r) => ({ w: r.target, search: false, isSearched: false, picksNone: false })),
   ];
   const fillIn = fillsIn(line, here);
-  const leaves = leavesProject(line, here, cwd);
   for (const { w, search, isSearched, picksNone } of words) {
     const isScript = script !== undefined && w === script.word;
     const owned = (real: string) => (isScript && script.mine(real)) || !!owns?.(real);
@@ -2681,62 +2682,8 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
     if (picksNone) continue;
     const read = (fillIn(w) ?? [w]).map((filled) => wildcardTaint(filled, line.texts[0], here, cwd)).find(Boolean);
     if (read) return read;
-    // Looked for here and not found, but the command may look in another folder (`env -C ../x cat .env`).
-    if (leaves && namesEnvFile(w)) return `ran a command that reads ${w} (an environment file)`;
   }
-}
-
-/** Whether the last name in a word is an environment file's, or a wildcard's that can match one: `HEAD:.env`, `.e*`. */
-function namesEnvFile(word: string): boolean {
-  const name = word.split(/[/:=]/).at(-1) ?? '';
-  return UNKNOWN_FROM.test(name) ? couldBeEnvFileName(name) : isEnvFile(name);
-}
-
-/** Whether a line may look in folders outside the project: it names one, or changes folder in a way not followed. */
-const leavesProject = (line: ShellLine, here: string, cwd: string): boolean =>
-  line.commands.some((c) => FOLDER_CHANGERS.has(programName(c.argv[0] ?? ''))) ||
-  foldersOutside(line, here, cwd).length > 0;
-
-/** The folders outside the project that the line's words name, or that hold a file they name; each by its real path. */
-function foldersOutside(line: ShellLine, here: string, cwd: string): string[] {
-  const root = realRoot(cwd);
-  const fillIn = fillsIn(line, here);
-  const words = [
-    ...line.commands.flatMap(({ argv }) => argv.slice(1)),
-    ...line.redirects.filter((r) => !writesTo(r)).map((r) => r.target),
-  ];
-  const folders = [...new Set(words)]
-    .flatMap((word) => fillIn(word) ?? [word])
-    .flatMap((word) => wordPaths(word, here))
-    .map(({ partial, folder, known }) => folderAt(partial ? folder : physicalPath(here, known)));
-  return [...new Set(folders)].filter((folder) => folder !== undefined && !within(root, folder)) as string[];
-}
-
-/** The real path of the folder at `path`, or of the one that holds the file there; undefined when nothing is there. */
-function folderAt(path: string): string | undefined {
-  const real = realTarget(path);
-  try {
-    if (real !== undefined) return statSync(real).isDirectory() ? real : dirname(real);
-  } catch {}
-}
-
-/** Where a command line may read besides the project, for the look at the environment files there (commandEnv). */
-export interface ReadsElsewhere {
-  folders: string[];
-  /** It goes through what is below the folders it names (`grep -r`, `find`). */
-  isDeep: boolean;
-}
-
-/** The folders outside the project that a command line names or runs in, or undefined when it stays in the project. */
-export function readsElsewhere(cmd: string, cwd: string): ReadsElsewhere | undefined {
-  return inOneLook(() => {
-    const start = leadingCd(cmd, cwd);
-    const here = start?.cwd ?? cwd;
-    const line = parseShellLine(start?.rest ?? cmd);
-    if (!start?.inTemp && !leavesProject(line, here, cwd)) return;
-    const folders = [...(start?.inTemp ? [here] : []), ...foldersOutside(line, here, cwd)];
-    return { folders: [...new Set(folders)], isDeep: line.commands.some((c) => readsRecursively(c.argv)) };
-  });
+  return outsideFolderTaint(line, here, cwd);
 }
 
 /** Shell options that let `*` match hidden files: bash's `dotglob` and GLOBIGNORE, zsh's `globdots`. */
@@ -2795,6 +2742,306 @@ function secretAmong(files: NamedFile[], cwd: string): string | undefined {
     const read = secretReadReason(path, cwd);
     if (read) return read;
   }
+}
+
+// ── folders outside the project ─────────────────────────────────────────────
+
+/**
+ * What of the files outside the project a command's words name can show up in what it prints: their names alone, those
+ * files, all there is below a folder it is given or runs in, the same through a command that reads the names it lists,
+ * what git keeps of older versions, or anything, for a program quail doesn't know.
+ */
+type Shows = 'names' | 'named files' | 'whole folders' | 'listed folders' | 'history' | 'anything';
+
+/** Programs that print names, sizes or nothing of the files they are given. */
+const SHOWS_NAMES = new Set(
+  (
+    '[ [[ : basename cd chdir chmod command date df dirname diskutil du echo exit export expr fd file find hash kill ls ' +
+    'mdfind mdls mkdir mv open popd printf ps pushd pwd readlink realpath rm rmdir set sleep stat test touch tree true ' +
+    'false type uname unset wait which'
+  ).split(' '),
+);
+
+/** Programs that read the files they are given, or their input, and look for no others. */
+const READS_NAMED = new Set(
+  (
+    'awk base64 bat cat cksum cmp column comm cp cut egrep exiftool ffmpeg ffprobe fgrep fmt fold gawk grep gunzip gzcat ' +
+    'gzip head hexdump join jq less ln md5 md5sum more nl od paste pbcopy pdftotext plutil rev sed sha256sum shasum sips ' +
+    'sort strings tac tail tee textutil tr uniq unzip wc xxd yq zcat zgrep'
+  ).split(' '),
+);
+
+/** git subcommands that print what is in files, of any version; `log` only with an option such as GIT_LOG_SHOWS. */
+const GIT_SHOWS = new Set(
+  (
+    'annotate archive blame bundle cat-file diff diff-files diff-index diff-tree difftool fast-export format-patch grep ' +
+    'range-diff show stash whatchanged'
+  ).split(' '),
+);
+const GIT_LOG_SHOWS = /^-(?:[a-zA-Z]*[pu]|c$|L|U\d|-patch|-cc$|-unified|-function-context)/;
+
+/** find's and fd's options that run a program on what they find. */
+const RUNS_ON_FOUND = /^(?:-exec(?:dir)?|-ok(?:dir)?|--exec(?:-batch)?|-[xX])$/;
+
+function showsOf(argv: string[]): Shows {
+  const program = programName(argv[0] ?? '');
+  const git = gitSubcommand(argv);
+  if (git) {
+    const isShown =
+      git.subcommand === 'log' ? git.args.some((a) => GIT_LOG_SHOWS.test(a)) : GIT_SHOWS.has(git.subcommand);
+    return isShown ? 'history' : 'names';
+  }
+  if (SHOWS_NAMES.has(program))
+    return (program === 'find' || program === 'fd') && argv.some((a) => RUNS_ON_FOUND.test(a))
+      ? 'whole folders'
+      : 'names';
+  if (readsRecursively(argv)) return 'whole folders';
+  return READS_NAMED.has(program) ? 'named files' : 'anything';
+}
+
+/** The options of grep and ripgrep that name the files to search. */
+const SEARCHED_NAMES = /^(?:--include|--i?glob|-g)(?:=?(.+))?$/;
+
+/** The patterns of the only file names that a find, grep or ripgrep command goes by; none when it takes any name. */
+function namesSearched([program = '', ...args]: string[]): string[] {
+  if (programName(program) === 'find') {
+    if (args.some((a) => ['-o', '-or', ',', '!', '-not'].includes(a))) return [];
+    return args.filter((_, i) => args[i - 1] === '-name' || args[i - 1] === '-iname');
+  }
+  if (programName(program) !== 'rg' && !GREPS.has(programName(program))) return [];
+  const globs = args.flatMap((arg, i) => {
+    const option = SEARCHED_NAMES.exec(arg);
+    return option ? (option[1] ?? args[i + 1] ?? []) : [];
+  });
+  return globs.filter((glob) => !glob.startsWith('!')).map((glob) => glob.slice(glob.lastIndexOf('/') + 1));
+}
+
+/** ripgrep's and ag's options for files they leave out by default, hidden ones such as `.env` among them. */
+const SEARCHES_HIDDEN = /^-(?:[a-zA-Z]*[.uU]|-hidden|-no-ignore|-unrestricted)/;
+
+/** Which files and folders below the one it is given a command reads, by name. */
+function readsBelow(argv: string[]): SecretFiles['isRead'] {
+  const patterns = namesSearched(argv);
+  const skipsHidden =
+    ['rg', 'ag'].includes(programName(argv[0] ?? '')) && !patterns.length && !argv.some((a) => SEARCHES_HIDDEN.test(a));
+  return (name, isFolder) =>
+    !(skipsHidden && name.startsWith('.')) &&
+    (isFolder || !patterns.length || patterns.some((pattern) => matchesName(pattern, name)));
+}
+
+/** Programs that print the names of what is in a folder. */
+const LISTS_FOLDERS = new Set(['find', 'fd', 'ls', 'tree', 'du', 'mdfind']);
+
+/** Commands that take the names another one printed as words. */
+const TAKES_NAMES = new Set(['xargs', 'parallel', 'read', 'mapfile', 'readarray']);
+
+/** Whether names that a command on the line prints may be read as files: `ls -A ../x | xargs cat`, `cat $(find …)`. */
+function readsListed(line: ShellLine): boolean {
+  const isPlain = (argv: string[]) => !argv.length || ['names', 'named files'].includes(showsOf(argv));
+  return (
+    /\$\(|`|[<>]\(/.test(line.texts[0]) ||
+    line.loopVariables.length > 0 ||
+    line.commands.some((c) => TAKES_NAMES.has(programName(c.argv[0] ?? ''))) ||
+    line.connectors.some((c, i) => PIPES.has(c) && !isPlain(line.statements[i + 1]?.argv ?? [])) ||
+    (line.texts[0].includes('|') && line.commands.some((c) => c.nested && !isPlain(c.argv)))
+  );
+}
+
+/** Options that have a program work in another folder: `env -C dir`, `git -C dir`, `npm --prefix dir`. */
+const FOLDER_OPTION = /^(?:-C|--(?:chdir|cd|cwd|dir|directory|prefix|project|root))(?:=(.*))?$/;
+
+/** The words of a command that say in which folder it, or what comes after it, works. */
+function foldersGiven([program = '', ...args]: string[]): string[] {
+  if (FOLDER_CHANGERS.has(programName(program))) return args.filter((a) => !a.startsWith('-')).slice(0, 1);
+  return args.flatMap((arg, i) => {
+    const option = FOLDER_OPTION.exec(arg);
+    if (option) return option[1] ?? args[i + 1] ?? [];
+    return /^-C./.test(arg) ? arg.slice(2) : [];
+  });
+}
+
+/** The most folders a line may change to, each from every one before it, for quail to follow. */
+const MAX_ENTERED = 40;
+
+/** Where installed programs and SDKs are: nothing there is the owner's own, and there is too much to look through. */
+const INSTALLED = ['/usr', '/bin', '/sbin', '/opt/homebrew', '/System', '/Applications', '/Library/Developer', '/dev'];
+
+/** Whether a real path is outside the project, installed programs aside. */
+const isElsewhere = (real: string, cwd: string): boolean =>
+  !within(realRoot(cwd), real) && !INSTALLED.some((folder) => within(folder, real));
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** A line that may read outside the project, for the functions below. */
+interface Elsewhere {
+  cwd: string;
+  /** The whole line as written. */
+  text: string;
+  fillIn: FillIn;
+  /** The folders its commands may run in, by real path: where the line starts, then those it changes to. */
+  folders: string[];
+  /** Those of them outside the project. */
+  outside: string[];
+}
+
+/** What a word names outside the project. */
+interface Place {
+  real: string;
+  isFolder: boolean;
+  /** The word goes on after this folder in a way that isn't known (`../x/$f`, `../x/*.md`). */
+  partial: boolean;
+}
+
+/**
+ * The folders that commands on the line may run in, by real path, `here` first. Which `cd` came before which command
+ * isn't worked out: each is taken from every folder before it. Undefined when one can't be told or there are too many.
+ */
+function foldersEntered(line: ShellLine, here: string, cwd: string, fillIn: FillIn): string[] | undefined {
+  const entered = new Set([realTarget(here) ?? here]);
+  const given = line.commands.flatMap((c) => foldersGiven(c.argv)).flatMap((word) => fillIn(word) ?? [word]);
+  for (const word of new Set(given))
+    for (const { known, partial, from } of [...entered].flatMap((from) =>
+      wordPaths(word, from).map((path) => ({ ...path, from })),
+    )) {
+      const path = physicalPath(from, known);
+      const real = isFolder(path) ? realTarget(path) : undefined;
+      if (real === undefined) continue;
+      if (partial && isElsewhere(real, cwd) && !inTempFolder(real)) return;
+      entered.add(real);
+      if (entered.size > MAX_ENTERED) return;
+    }
+  return [...entered];
+}
+
+/** The places outside the project that a word names, from each folder the line may be in. */
+function placesOf(word: string, { folders, cwd }: Elsewhere): Place[] {
+  return folders.flatMap((from) =>
+    wordPaths(word, from).flatMap(({ known, partial, folder }) => {
+      const path = partial ? folder : physicalPath(from, known);
+      const real = existsSync(path) ? realTarget(path) : undefined;
+      if (real === undefined || !isElsewhere(real, cwd) || dependencyByName(path, [resolve(cwd), realRoot(cwd)]))
+        return [];
+      return { real, partial, isFolder: isFolder(real) };
+    }),
+  );
+}
+
+/**
+ * Whether a folder holds a secret: a secret location, or an environment file in it or, with `isDeep`, below it. One
+ * with more folders than quail looks in counts as holding one (fails closed), and so does one that the home folder is
+ * in, where macOS would ask the owner about each of Documents, Photos and the like.
+ */
+function holdsSecret(
+  folder: string,
+  cwd: string,
+  isDeep: boolean,
+  isRead: SecretFiles['isRead'] = () => true,
+): boolean {
+  if (secretReadReason(folder, cwd, true) || (isDeep && within(folder, realRoot(homedir())))) return true;
+  return holdsFile(folder, { isDeep, isRead, isSecret: (path) => secretReadReason(path, cwd) !== undefined }) ?? true;
+}
+
+const readsFolder = (folder: string, cwd: string): string =>
+  `ran a command that reads ${displayPath(cwd, folder)} (a folder outside the project that may hold secrets)`;
+
+/** The read taint of one place that a command names. */
+function placeTaint(
+  { real, isFolder, partial }: Place,
+  word: string,
+  command: Reader,
+  cwd: string,
+): string | undefined {
+  const { argv, shows } = command;
+  const isWhole = isFolder && !partial;
+  if (inTempFolder(real) && !(isWhole && shows === 'whole folders')) return;
+  const folder = isFolder ? real : dirname(real);
+  if (shows === 'history') return `${readsFolder(folder, cwd)}, older versions of its files too`;
+  if (isWhole) {
+    // No program is a folder, and a `/` alone is most often a division in a text the line writes.
+    if (word === argv[0] || (real === '/' && shows === 'anything')) return;
+    const reads = shows !== 'named files' && holdsSecret(folder, cwd, true, readsBelow(argv));
+    return reads ? readsFolder(folder, cwd) : undefined;
+  }
+  // A wildcard is judged by the files it matches (wildcardTaint); a variable can be any name.
+  if (partial) return /[$`]/.test(word) && holdsSecret(folder, cwd, false) ? readsFolder(folder, cwd) : undefined;
+  const secret = secretReadReason(real, cwd);
+  if (secret) return `ran a command that reads ${secret}`;
+  // A script can read what is beside it: `python3 ../other/run.py`.
+  const isScript = word === argv[0] || CODE_RUNNERS.has(programName(argv[0] ?? ''));
+  if (isScript && holdsFile(folder, { isDeep: false, isRead: () => true, isSecret: isEnvironmentFile }))
+    return readsFolder(folder, cwd);
+}
+
+const isEnvironmentFile = (path: string): boolean => isEnvFile(basename(realTarget(path) ?? path));
+
+/** A command that shows more than names. */
+interface Reader {
+  argv: string[];
+  shows: Shows;
+}
+
+function readerTaint(command: Reader, line: Elsewhere): string | undefined {
+  const { argv, shows } = command;
+  const { cwd, fillIn, folders, outside, text } = line;
+  const patterns = patternWords(argv);
+  const words = argv.filter((word, i) => !patterns.has(i) && (i > 0 || word.includes('/')));
+  let namesPlace = false;
+  for (const word of words.flatMap((w) => fillIn(w) ?? [w])) {
+    const places = placesOf(word, line);
+    const read =
+      places.map((place) => placeTaint(place, word, command, cwd)).find(Boolean) ??
+      folders
+        .slice(1)
+        .map((from) => wildcardTaint(word, text, from, cwd))
+        .find(Boolean);
+    if (read) return read;
+    namesPlace ||= places.some(({ partial }) => !partial);
+    // `cat "$f"`: it can be any file of the folders the line works in.
+    const anyFile = /^[$`]/.test(word) && outside.find((folder) => holdsSecret(folder, cwd, false));
+    if (anyFile) return readsFolder(anyFile, cwd);
+  }
+  // It goes through the folder it runs in: `cd ../x && grep -r KEY`, `cd ../x && ./run.sh`.
+  if (shows === 'named files' || (namesPlace && (shows === 'whole folders' || shows === 'listed folders'))) return;
+  const worksIn = outside.filter((folder) => shows === 'whole folders' || !inTempFolder(folder));
+  const read = worksIn.find((folder) => shows === 'history' || holdsSecret(folder, cwd, true, readsBelow(argv)));
+  return read && readsFolder(read, cwd);
+}
+
+/**
+ * The read taint of a line that goes through a folder outside the project, or works in one, so that its words alone
+ * don't say which files it reads (`grep -r KEY ../other`, `env -C ~/.docker cat config.json`, `ls -A ../x | xargs cat`):
+ * the folder is looked through for secrets (holdsSecret). A command that only prints names reads nothing
+ * (`find / -name x`), and one that reads the files it is given is judged by those. A temp folder counts only for a
+ * command that goes through all of it.
+ */
+function outsideFolderTaint(line: ShellLine, here: string, cwd: string): string | undefined {
+  const fillIn = fillsIn(line, here);
+  const folders = foldersEntered(line, here, cwd, fillIn);
+  if (!folders) return "ran a command that changes to a folder quail can't follow";
+  const elsewhere = { cwd, text: line.texts[0], fillIn, folders, outside: folders.filter((f) => isElsewhere(f, cwd)) };
+  const isListRead = readsListed(line);
+  // The last form of a command is the program that really runs: `cat` in `env -C ../x cat .env`.
+  const commands = new Map(line.commands.map((c) => [c.invocation, c.argv]));
+  const readers: Reader[] = [
+    ...[...commands.values()].map((argv) => ({ argv, shows: showsOf(argv) })),
+    ...line.redirects
+      .filter((r) => !writesTo(r))
+      .map((r) => ({ argv: ['<', r.target], shows: 'named files' as const })),
+  ];
+  return readers
+    .map(({ argv, shows }): Reader => {
+      const isRead = shows === 'names' && isListRead && LISTS_FOLDERS.has(programName(argv[0] ?? ''));
+      return { argv, shows: isRead ? 'listed folders' : shows };
+    })
+    .filter(({ shows }) => shows !== 'names')
+    .map((command) => readerTaint(command, elsewhere))
+    .find(Boolean);
 }
 
 // ── a script the line writes itself ─────────────────────────────────────────

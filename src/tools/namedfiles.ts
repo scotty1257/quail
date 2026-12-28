@@ -4,6 +4,8 @@
  */
 import { type Dirent, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { realTarget } from '../pathutil';
+import { isEnvFile } from './sensitive';
 
 /** One step of a pattern: a test for a single character, or any run of characters (`*`). */
 type Step = ((char: string) => boolean) | 'any';
@@ -36,6 +38,10 @@ function steps(pattern: string): Step[] {
   }
   return found;
 }
+
+/** Whether a file name matches one pattern of `find -name` or `grep --include`; braces count as any text. */
+export const matchesName = (pattern: string, name: string): boolean =>
+  matches(steps(pattern.replace(/\{.*\}/, '*')), name);
 
 /** Whether `name` matches, in any case. It goes back only to the last `*`, so a pattern of many stays fast. */
 function matches(pattern: Step[], name: string): boolean {
@@ -110,4 +116,37 @@ export function filesNamed(word: string, cwd: string, hidden = false): NamedFile
     folders = found.map(({ path }) => path);
   }
   return folders.map((path) => ({ path }));
+}
+
+/** The most folders gone through to see whether one below holds a secret: a large project has fewer. */
+const MAX_BELOW = 5000;
+
+/** Which files holdsFile looks for. */
+export interface SecretFiles {
+  /** Also below the folder. */
+  isDeep: boolean;
+  /** Whether a file, or what a link leads to, is a secret one. */
+  isSecret: (path: string) => boolean;
+  /** Whether the command reads files of this name, and goes into folders of it. */
+  isRead: (name: string, isFolder: boolean) => boolean;
+}
+
+/**
+ * Whether a folder has an environment file or a link that `isSecret`, with `isDeep` also below it, hidden folders and
+ * linked ones included. node_modules and .git aren't gone into. Undefined when there are too many folders to look in.
+ */
+export function holdsFile(folder: string, { isDeep, isSecret, isRead }: SecretFiles): boolean | undefined {
+  const folders = new Set([folder]);
+  for (const from of folders) {
+    if (folders.size > MAX_BELOW) return;
+    for (const e of entries(from)) {
+      const path = join(from, e.name);
+      const isLink = e.isSymbolicLink();
+      if ((isLink || isEnvFile(e.name)) && isRead(e.name, false) && isSecret(path)) return true;
+      if (!isDeep || !isRead(e.name, true) || e.name === 'node_modules' || e.name === '.git') continue;
+      if (e.isDirectory()) folders.add(path);
+      else if (isLink) folders.add(realTarget(path) ?? path);
+    }
+  }
+  return false;
 }

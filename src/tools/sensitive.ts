@@ -205,7 +205,7 @@ export function couldBeEnvFileName(segment: string): boolean {
 const ENV_EXAMPLE = /\.(example|sample|template|dist)$/i;
 
 /** Whether `abs` is inside one of `roots` by name, under a `node_modules` folder there. */
-function dependencyByName(abs: string, roots: string[]): boolean {
+export function dependencyByName(abs: string, roots: string[]): boolean {
   return roots.some((root) => within(root, abs) && relative(root, abs).split(sep).includes('node_modules'));
 }
 
