@@ -146,12 +146,13 @@ const writeAreas = (cwd: string): WriteAreas =>
  * What the profile lets a command write, and what it still denies in there: the PATH folders, what is private or
  * quail's settings where the project is a folder that holds it (~/.local, ~/Library, a dotfiles folder that config.toml
  * leads to), the links on the way there, and the folders above all of these. A folder that could be renamed would be
- * readable under its new name (privateRules).
+ * readable under its new name (privateRules). `also` are folders to write in besides the project, by their real paths.
  */
-function findWriteAreas(cwd: string): WriteAreas {
+function findWriteAreas(cwd: string, also: string[] = []): WriteAreas {
   const project = realish(cwd);
   const writable = [
     project,
+    ...also,
     realish(tmpdir()),
     '/private/tmp',
     '/private/var/folders',
@@ -237,7 +238,10 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
  * is denied in the writable folders comes after the allow list, and what is private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
-  const { writable, denied, fixed } = writeAreas(cwd);
+  return writingProfile(writeAreas(cwd), offline);
+}
+
+function writingProfile({ writable, denied, fixed }: WriteAreas, offline?: Pick<Offline, 'localPorts'>): string {
   const closed = [...denied.map(filterFor), ...fixed.map((p) => `(literal ${quoted(p)})`)];
   const denyWrite = closed.length ? `\n(deny file-write*\n  ${closed.join('\n  ')})` : '';
   return `(version 1)
@@ -645,7 +649,8 @@ let isRefusedProfile: boolean | undefined;
 /**
  * Whether this quail runs in the sandbox of another (`quail -p` or quail's own tests, started by a command in auto
  * mode). macOS applies no second profile in there but the very same one. A command that only reads then runs as it is:
- * the sandbox it is in keeps it from what is private already, as it does the command that started this quail.
+ * the sandbox it is in keeps it from what is private already, as it does the command that started this quail. So does
+ * what confinement() is for.
  *
  * The variable alone proves nothing, since an app that a command opened has it and no sandbox. In a sandbox that isn't
  * quail's nothing is known to be closed, so there the command fails.
@@ -656,6 +661,32 @@ function isInQuailsSandbox(): boolean {
     spawnSync(SANDBOX_EXEC, ['-p', readingProfile(), '/usr/bin/true'], { encoding: 'utf8' }).stderr,
   );
   return isRefusedProfile;
+}
+
+/** What starts a program in a sandbox: the words that go before its own, and variables for it. */
+export interface Confinement {
+  words: string[];
+  env: Record<string, string>;
+}
+
+/**
+ * What puts a program in the sandbox of a command of the project at `cwd` (sandboxProfile), with `also` as folders that
+ * it may write in as well. It is for a program of quail's own that starts what the project names, or could: git, when it
+ * fills a worktree with files (src/git/worktree.ts) or looks into the project's (src/git/ask.ts). So a program that a
+ * command planted can do there what the command could.
+ *
+ * All these folders are given by their real paths, and it throws when one of them isn't there: a command can put a link
+ * in its place, and the sandbox would open the folder that the link leads to.
+ *
+ * Nothing where there is no sandbox. Nothing either when this quail is in quail's own already (isInQuailsSandbox): that
+ * one holds the program too. In a sandbox that isn't quail's the program fails to start.
+ */
+export function confinement(cwd: string, also: string[]): Confinement {
+  if (!canSandbox || isInQuailsSandbox()) return { words: [], env: {} };
+  const led = [cwd, ...also].find((path) => realTarget(path) !== path);
+  if (led) throw new Error(`${led} is a link, or lies in a folder that is a link`);
+  const profile = writingProfile(inOneLook(() => findWriteAreas(cwd, also)));
+  return { words: [SANDBOX_EXEC, '-p', profile], env: { [IN_SANDBOX]: '1' } };
 }
 
 // ── spawning ────────────────────────────────────────────────────────────────

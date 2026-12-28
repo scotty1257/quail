@@ -168,7 +168,9 @@ describe('the project map in the first message', () => {
   function failingListing() {
     const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     const bin = mkdtempSync(join(tmpdir(), 'quail-pmap-bin-'));
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" = ls-files ] && exit 128\nexec ${real} "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *' ls-files '*) exit 128 ;; esac\nexec ${real} "$@"\n`, {
+      mode: 0o755,
+    });
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
   }
 

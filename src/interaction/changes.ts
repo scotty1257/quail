@@ -1,5 +1,6 @@
 import type { FileHistory } from '../agent/filehistory';
-import { runShell } from '../settings';
+import { askGit } from '../git/ask';
+import { tailText } from '../util/text';
 
 /**
  * What changed in a conversation's folder, for /diff and the page's Changes pane (session.diff). One reader for both,
@@ -36,16 +37,37 @@ export async function readChanges(s: ChangesSource, scope: ChangesScope): Promis
     const what = scope === 'turn' ? `since the start of “${cp.label}”` : 'this session';
     return described(await s.history.diffSince(cp), what);
   }
-  const r = await runShell('git diff --no-color --no-ext-diff --find-renames HEAD', { cwd: s.cwd, timeoutSec: 20 });
-  if (r.code !== 0) {
+  const patch = await patchAgainstHead(s.cwd);
+  if (patch === undefined) {
     const heading =
       scope === 'git'
         ? 'Not a git repository (or no commits yet)'
         : 'Nothing to compare against: no checkpoints yet and this is not a git repository';
     return { heading, patch: '' };
   }
-  return described(r.stdout, 'in the working tree (vs. HEAD; new untracked files are not shown)');
+  return described(patch, 'in the working tree (vs. HEAD; new untracked files are not shown)');
 }
+
+/**
+ * git's patch of the working tree against HEAD, its last 400 kB, or undefined where there is no commit to compare with.
+ * No program of the project makes it (src/git/ask.ts), so a file that a filter or a diff driver would rewrite is shown
+ * as it is on disk. Of a submodule only another commit is shown: for its files git would start a second git in there.
+ */
+async function patchAgainstHead(cwd: string): Promise<string | undefined> {
+  const signal = AbortSignal.timeout(20_000);
+  const hasCommit = await askGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'], { signal }).catch(() => '');
+  if (!hasCommit) return undefined;
+  try {
+    return tailText(await askGit(cwd, DIFF, { signal, maxBuffer: 256 * 1024 * 1024 }), 400_000);
+  } catch {
+    throw new Error('the files could not be compared (git diff failed or took too long)');
+  }
+}
+
+const DIFF = [
+  ...['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--ignore-submodules=dirty'],
+  'HEAD',
+];
 
 /** A patch headed by what it covers; a blank one is no patch, and its heading says so. */
 function described(patch: string, what: string): Changes {

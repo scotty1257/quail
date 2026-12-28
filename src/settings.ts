@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,6 +18,7 @@ import {
   parseRule,
 } from './config/rules';
 import { enabledPlugins, readPluginFile } from './extensions/plugins';
+import { askGitSync } from './git/ask';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { commandsDir, configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -101,12 +101,7 @@ function writeJson(p: string, v: unknown) {
 /** A stable key for the project: the main repository root, so worktrees share saved rules. */
 function projectKey(cwd: string): string {
   try {
-    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2000,
-    }).trim();
+    const common = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
     if (common) return common.endsWith('/.git') ? dirname(common) : common;
   } catch {}
   return cwd;
@@ -355,8 +350,7 @@ interface TrustRecord {
   files: Record<string, string>;
 }
 
-const git = (cwd: string, args: string[]) =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
+const git = (cwd: string, args: string[]) => askGitSync(cwd, args, { timeoutMs: 2000 });
 
 /**
  * Where trust for `cwd` is recorded (`key`): the real path of the main repository root (so quail's worktrees share

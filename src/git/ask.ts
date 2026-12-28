@@ -1,0 +1,208 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
+import { realRoot } from '../pathutil';
+import { type Confinement, confinement } from '../sandbox';
+
+const run = promisify(execFile);
+
+/**
+ * The one way quail asks git about a folder of the project. A command in the sandbox can write the project's .git/config,
+ * its attributes and its hooks, make a repository of its own or put a file that leads to one in the place of .git, and
+ * git starts the programs that are named there. quail asks outside the sandbox, so they would run with all that the
+ * owner may do. Here git starts no program at all: no fsmonitor, no hook, no filter (switchedOff) and nothing that
+ * fetches what a partial clone left out.
+ *
+ * git reads the config again for its answer, so a filter that something writes to it in the milliseconds after the
+ * listing does run. A command in the background that changed the config all the time had that in 10 of 40 answers. So a
+ * question that takes a look into files is asked in the sandbox of a command, and such a filter gets nothing that it
+ * didn't have. Where there is no sandbox this is left.
+ *
+ * git also compares and prints by the programs of `diff.external` and of the diff drivers: who asks for a diff gives
+ * `--no-ext-diff` and `--no-textconv`.
+ */
+
+/** The repository and index to ask, in place of those git finds from the folder. */
+export type Repository = Partial<Record<'GIT_DIR' | 'GIT_WORK_TREE' | 'GIT_INDEX_FILE', string>>;
+
+interface Ask {
+  /**
+   * git has to change the repository (`branch -D`). It is not in a sandbox then: one that lets it write the config would
+   * let a program write it too.
+   */
+  changesIt?: true;
+  /** Room for the answer in bytes; one that is longer is a failure. Node's own 1 MiB when left out. */
+  maxBuffer?: number;
+  repository?: Repository;
+}
+
+/** Room for the names of a config's settings, a few KB in all. Making something of 10 MB held quail up for seconds. */
+const MAX_CONFIG = 1_000_000;
+/** More filters or hooks than anyone sets up. Handing git some 50,000 of them back held quail up for half a second. */
+const MAX_PROGRAMS = 200;
+
+const LIST_CONFIG = ['config', '--list', '--name-only', '-z'];
+
+/**
+ * What git prints when it is asked `args`, a subcommand and its words, in `folder`. It rejects when git fails or says too
+ * much, when `signal` stops it, and when git can't be kept from running what a config names.
+ */
+export async function askGit(folder: string, args: string[], o: Ask & { signal: AbortSignal }): Promise<string> {
+  if (readsNoContents(args)) return (await answer(folder, args, OUTSIDE, o)).toString();
+  const listed = await answer(folder, LIST_CONFIG, OUTSIDE, { ...o, maxBuffer: MAX_CONFIG });
+  return (await answer(folder, args, startFor(listed, o), o)).toString();
+}
+
+/** askGit for a caller that can't wait. It throws, also when git takes longer than `timeoutMs`, all in all. */
+export function askGitSync(folder: string, args: string[], o: Ask & { timeoutMs: number }): string {
+  const until = performance.now() + o.timeoutMs;
+  const ask = (words: string[], start: Start, maxBuffer = o.maxBuffer): Buffer => {
+    const { program, rest, env } = commandFor(folder, words, start, o.repository);
+    return execFileSync(program, rest, {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // 0 would be no limit.
+      timeout: Math.max(1, Math.ceil(until - performance.now())),
+      killSignal: 'SIGKILL',
+      maxBuffer,
+    });
+  };
+  if (readsNoContents(args)) return ask(args, OUTSIDE).toString();
+  return ask(args, startFor(ask(LIST_CONFIG, OUTSIDE, MAX_CONFIG), o)).toString();
+}
+
+async function answer(
+  folder: string,
+  args: string[],
+  start: Start,
+  { signal, maxBuffer, repository }: Ask & { signal: AbortSignal },
+): Promise<Buffer> {
+  // execFile would start git and then stop it.
+  signal.throwIfAborted();
+  const { program, rest, env } = commandFor(folder, args, start, repository);
+  const running = run(program, rest, { env, encoding: 'buffer', maxBuffer, signal });
+  // The signal alone sends SIGTERM (execFile leaves out `killSignal`), which a git can put off. This one can't be, and
+  // a git that writes nothing and has started nothing leaves nothing half done.
+  signal.addEventListener('abort', () => running.child.kill('SIGKILL'), { once: true });
+  return (await running).stdout;
+}
+
+/** How git is started for one question: the settings it gets, and the sandbox it is in. */
+interface Start {
+  settings: Setting[];
+  sandbox: Confinement;
+}
+
+/** For a question that starts nothing by itself. */
+const OUTSIDE: Start = { settings: [], sandbox: { words: [], env: {} } };
+
+/** For any other question: with what the config `listed` switched off, and in a sandbox that only temp folders are open in. */
+const startFor = (listed: Buffer, { changesIt }: Ask): Start => ({
+  settings: switchedOff(listed),
+  sandbox: changesIt ? OUTSIDE.sandbox : confinement(realRoot(tmpdir()), []),
+});
+
+function commandFor(folder: string, args: string[], { settings, sandbox }: Start, repository?: Repository) {
+  // `-C`, not `cwd`: it is git, which can be stopped, that waits for a folder on a disk that doesn't answer.
+  const words = [...sandbox.words, 'git', '--no-optional-locks', '-C', folder, ...args];
+  return { program: words[0]!, rest: words.slice(1), env: { ...askingEnv(settings, repository), ...sandbox.env } };
+}
+
+/**
+ * The questions that git answers without a look into any file, by their first words: measured with git 2.56.1 in a
+ * repository that names a program for everything. A subcommand alone doesn't say it: `branch -D` runs a hook.
+ */
+const NO_CONTENTS = [
+  ...['rev-parse', 'rev-list', 'merge-base', 'for-each-ref', 'check-ref-format', 'check-ignore'].map((name) => [name]),
+  ['branch', '--show-current'],
+  ['worktree', 'list'],
+];
+
+/** The words of `ls-files` for which that holds as well. With `--modified` it compares contents, through the filters. */
+const LISTS_ONLY = /^(?:-z|--(?:cached|others|ignored|directory|exclude-standard|exclude=.*))$/s;
+
+function readsNoContents(args: string[]): boolean {
+  if (args[0] !== 'ls-files') return NO_CONTENTS.some((words) => words.every((word, i) => args[i] === word));
+  const paths = args.indexOf('--');
+  return args.slice(1, paths < 0 ? undefined : paths).every((word) => LISTS_ONLY.test(word));
+}
+
+/** A setting for one run of git, which wins over every config file. */
+type Setting = [key: string, value: string];
+
+/** For every question. A hooks folder that can't be there has no hooks in it. */
+const ALWAYS: Setting[] = [
+  ['core.fsmonitor', 'false'],
+  ['core.hooksPath', '/dev/null'],
+];
+
+/**
+ * The variables of quail's own environment that git gets: where the owner's config and git itself are, and how far up to
+ * look for a repository. Any other GIT_ variable is about another repository or run (quail started from a git hook has
+ * GIT_DIR and GIT_INDEX_FILE set, which would answer for that one whatever the folder).
+ */
+const KEPT_VARIABLES = new Set([
+  ...['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM', 'GIT_EXEC_PATH'],
+  ...['GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM'],
+]);
+
+/**
+ * The settings go in the environment, as `-c` splits at the first `=` and a filter's name may hold one.
+ */
+function askingEnv(settings: Setting[], repository: Repository = {}): NodeJS.ProcessEnv {
+  const own = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') || KEPT_VARIABLES.has(name));
+  const all = [...ALWAYS, ...settings];
+  const pairs = all.flatMap(([key, value], i) => [
+    [`GIT_CONFIG_KEY_${i}`, key],
+    [`GIT_CONFIG_VALUE_${i}`, value],
+  ]);
+  return {
+    ...Object.fromEntries([...own, ...pairs]),
+    ...repository,
+    GIT_CONFIG_COUNT: String(all.length),
+    // A partial clone's missing objects: getting one runs the remote's programs (ssh, a helper, `uploadpack`). An older
+    // git, as the server's may be, doesn't know the first of these. The second allows no way to reach a remote at all.
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: '',
+    GIT_TERMINAL_PROMPT: '0',
+  };
+}
+
+/**
+ * Settings that leave git with none of the filters and hooks that are set in the owner's config and the repository's,
+ * with the files they include. `listed` is what LIST_CONFIG printed.
+ *
+ * A name in it can be any bytes, and quail can give git back only what is text: read as anything else, `[filter
+ * "\xff"]` would be emptied under another name and run. So a listing that is not UTF-8 throws. git cuts a name at a NUL
+ * both here and for the answer, and allows no newline.
+ */
+function switchedOff(listed: Buffer): Setting[] {
+  const keys = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(listed).split('\0');
+  // The last one ends in a NUL too.
+  if (keys.pop() !== '') throw new Error('git listed its config in another form.');
+  const [filters, hooks] = [namedIn(keys, 'filter.'), namedIn(keys, 'hook.')];
+  if (filters.length + hooks.length > MAX_PROGRAMS)
+    throw new Error('The config has more filters and hooks than quail hands back to git.');
+  return [...filters.flatMap(withoutFilter), ...hooks.map((hook): Setting => [`${hook}.enabled`, 'false'])];
+}
+
+/**
+ * The sections of the config that start with `kind`, each once. A name is all there is between the first dot and the
+ * last, as git reads it. It can be empty and hold any character, so it is cut out by place: a pattern's `.` passes over
+ * U+2028, and the filter of that name ran.
+ */
+const namedIn = (keys: string[], kind: 'filter.' | 'hook.'): string[] => [
+  // git writes the kind in small letters.
+  ...new Set(keys.filter((key) => key.startsWith(kind)).map((key) => key.slice(0, key.lastIndexOf('.')))),
+];
+
+/**
+ * For git an empty command is no filter (convert.c apply_filter), and the file is taken as it is; a filter that is still
+ * `required` would then be a failure.
+ */
+const withoutFilter = (filter: string): Setting[] => [
+  [`${filter}.clean`, ''],
+  [`${filter}.smudge`, ''],
+  [`${filter}.process`, ''],
+  [`${filter}.required`, 'false'],
+];

@@ -24,7 +24,7 @@ import { thinkAsAsked } from '../llm/thinklevels';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
-import { isGone, listProjectFiles, projectFiles, sh } from '../repo/project';
+import { gitSays, insideGitWorkTree, isGone, listProjectFiles, projectFiles } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import type { Listing } from '../repo/tree';
 import { decide, type Instructions, type Rules, trustedInstructions } from '../settings';
@@ -414,19 +414,27 @@ function chatContext(s: Session, panes: string[] = []): string {
     .join('\n');
 }
 
-/** Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable). */
+/**
+ * Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable).
+ *
+ * A submodule is listed when its commit is another one than the project's. No longer when only its files are changed: to
+ * tell, git would start a `git status` in it, which goes by the submodule's own config. As filters are off
+ * (src/git/ask.ts), a file that one of them turned (git-lfs, git-crypt) can be listed when only its date has changed.
+ */
 function gitSnapshot(cwd: string): { branch: string; text: string; changes: number } | undefined {
-  const inside = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']);
-  if (inside !== 'true') return;
-  const branch =
-    sh(cwd, 'git', ['branch', '--show-current']) || `(detached at ${sh(cwd, 'git', ['rev-parse', '--short', 'HEAD'])})`;
-  const lines = sh(cwd, 'git', ['status', '--short']).split('\n').filter(Boolean);
-  const shown = lines.slice(0, 20).join('\n') + (lines.length > 20 ? `\n… ${lines.length - 20} more` : '');
-  return {
-    branch,
-    changes: lines.length,
-    text: `branch: ${branch}\n${lines.length ? `uncommitted changes:\n${shown}` : 'working tree clean'}`,
-  };
+  if (!insideGitWorkTree(cwd)) return;
+  const says = (...args: string[]) => gitSays(cwd, args)?.trim();
+  const branch = says('branch', '--show-current') || `(detached at ${says('rev-parse', '--short', 'HEAD') ?? ''})`;
+  const lines = says('status', '--short', '--ignore-submodules=dirty')?.split('\n').filter(Boolean);
+  return { branch, changes: lines?.length ?? 0, text: `branch: ${branch}\n${changesText(lines)}` };
+}
+
+/** The lines of `git status --short` for the model; undefined ones are those of a git that failed or took too long. */
+function changesText(lines: string[] | undefined): string {
+  if (!lines) return 'uncommitted changes: unknown (git status failed or took too long)';
+  if (!lines.length) return 'working tree clean';
+  const more = lines.length > 20 ? `\n… ${lines.length - 20} more` : '';
+  return `uncommitted changes:\n${lines.slice(0, 20).join('\n')}${more}`;
 }
 
 /**
@@ -632,7 +640,7 @@ function leftOutNotices(s: Session): string[] {
  */
 export function projectFilesBlock(s: Session): { text: string; listing: Listing | undefined } {
   const cwd = s.cwd;
-  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const isGit = insideGitWorkTree(cwd);
   const denied = deniedInPrompt(s.settings.rules, cwd);
   const listed = listProjectFiles(cwd);
   const listing = listed && { ...listed, paths: visibleFiles(s, listed.paths) };
@@ -726,7 +734,7 @@ function howToWorkOnDocuments(c: Config): string {
  */
 export function workPrompt(s: Session): string {
   const cwd = s.cwd;
-  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const isGit = insideGitWorkTree(cwd);
 
   return [
     `You are ${s.config.assistantName}, a careful writing and research assistant working in the user's folder through tools. You can read, search and edit files, run commands and read the web.`,

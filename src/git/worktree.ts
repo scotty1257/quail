@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { realRoot, realTarget, within } from '../pathutil';
+import { confinement } from '../sandbox';
+import { childEnv } from '../util/childenv';
+import { askGitSync, type Repository } from './ask';
 
 /**
  * `quail code --worktree[=name]`: work in an isolated git worktree on its own branch
@@ -21,15 +25,104 @@ export interface Worktree {
  * files are listed (ENOBUFS), and the worktree was then kept with no reason given.
  */
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+const GIT_TIMEOUT_MS = 30_000;
 
-const git = (cwd: string, args: string[]) =>
-  execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 30000,
-    maxBuffer: GIT_MAX_BUFFER,
-  }).trim();
+/** What git says of `folder`, with none of the programs started that its config names (src/git/ask.ts). */
+const ask = (folder: string, args: string[], repository?: Repository): string =>
+  askGitSync(folder, args, { timeoutMs: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, repository }).trim();
+
+/** The same for git's words that make or delete a branch. The hook that git has for it (reference-transaction) is off. */
+const changeBranch = (root: string, args: string[]): string =>
+  askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changesIt: true }).trim();
+
+/** The variables that name another repository, index or run, as `git rev-parse --local-env-vars` lists them. */
+const ABOUT_ANOTHER_REPOSITORY = [
+  ...['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX'],
+  ...['GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE'],
+  ...['GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_NO_REPLACE_OBJECTS', 'GIT_REPLACE_REF_BASE'],
+];
+
+/** Runs git with its words in a folder, and returns what it prints. */
+type RunGit = (folder: string, args: string[], repository?: Repository) => string;
+
+/**
+ * Git with the programs that the owner's config and the project's name for the worktree at `path`: only with them are
+ * its files right (git-lfs, git-crypt) and set up (a post-checkout hook). A command of a session can have planted others,
+ * so they get the sandbox of a command in that worktree, which may write in the folders `also` as well. Those must not
+ * have anything in them that says what git runs elsewhere: the config and hooks of the project stay closed.
+ *
+ * The fsmonitor is off. Git's own is a daemon, which would stay behind in this sandbox and serve the owner's git.
+ */
+function gitWithPrograms(path: string, also: string[]): RunGit {
+  const { words, env } = confinement(path, also);
+  return (folder, args, repository) => {
+    const [program, ...rest] = [...words, 'git', '-C', folder, '-c', 'core.fsmonitor=false', ...args];
+    const own = childEnv(env);
+    for (const name of ABOUT_ANOTHER_REPOSITORY) delete own[name];
+    return execFileSync(program!, rest, {
+      env: { ...own, ...repository },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: GIT_MAX_BUFFER,
+    });
+  };
+}
+
+/** The repository's own folder, which the main checkout and all its worktrees share. */
+const commonDir = (root: string): string =>
+  realRoot(ask(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+
+/**
+ * The folder in the repository's own where git keeps the worktree at `path`, or undefined when it has none there. It is
+ * looked up from that side, as the `.git` in a worktree is a file that any command in it can write.
+ */
+function gitDirOf(common: string, path: string): string | undefined {
+  const all = join(common, 'worktrees');
+  if (!existsSync(all)) return undefined;
+  const dirs = readdirSync(all).map((name) => join(all, name));
+  return dirs.find((dir) => {
+    const link = join(dir, 'gitdir');
+    return existsSync(link) && realRoot(dirname(resolve(dir, readFileSync(link, 'utf8')))) === path;
+  });
+}
+
+/** Where git will keep a new worktree of that name: as git does, the first that is free of x, x1, x2 and so on. */
+function newGitDir(common: string, name: string): string {
+  let dir = join(common, 'worktrees', name);
+  for (let n = 1; existsSync(dir); n++) dir = join(common, 'worktrees', `${name}${n}`);
+  return dir;
+}
+
+/**
+ * What else git writes in the repository's own folder when it makes a worktree on `branch`: that branch, and the lock of
+ * the file that has the others, which it leaves as it is.
+ */
+const branchFiles = (common: string, branch: string): string[] =>
+  ['packed-refs.lock', `refs/heads/${branch}`, `refs/heads/${branch}.lock`, `logs/refs/heads/${branch}`].map((file) =>
+    join(common, file),
+  );
+
+/**
+ * Whether the repository's own folder is this checkout's: it is in it, or it knows the checkout as its worktree or its
+ * submodule. A command can replace `.git` by a file that leads to any repository of the owner's.
+ */
+function isItsOwn(common: string, root: string): boolean {
+  if (within(root, common)) return true;
+  const gitDir = realRoot(ask(root, ['rev-parse', '--absolute-git-dir']));
+  if (gitDir !== common) return gitDir === gitDirOf(common, root);
+  return realRoot(ask(common, ['rev-parse', '--show-toplevel'], { GIT_DIR: common })) === root;
+}
+
+/** Where git-lfs keeps its files: its filters write there both ways. Nothing in there says what git runs. */
+const filterStores = (common: string, root: string): string[] => (isItsOwn(common, root) ? [join(common, 'lfs')] : []);
+
+/** Where git puts what a partial clone left out and a checkout needs. Not open for other clones, whose checkout only reads. */
+function fetchedObjects(common: string, root: string): string[] {
+  const packs = join(common, 'objects', 'pack');
+  const isPartial = existsSync(packs) && readdirSync(packs).some((name) => name.endsWith('.promisor'));
+  return isPartial && isItsOwn(common, root) ? [join(common, 'objects')] : [];
+}
 
 function defaultWorktreeName(): string {
   const d = new Date();
@@ -58,7 +151,7 @@ function existingFolder(path: string, sub: string): string {
 /** Throws a sentence, with a name to use instead, when git wouldn't take the branch `safe` makes (`a..b`, `x.lock`). */
 function checkBranchName(root: string, name: string, safe: string): void {
   try {
-    git(root, ['check-ref-format', `refs/heads/quail/${safe}`]);
+    ask(root, ['check-ref-format', `refs/heads/quail/${safe}`]);
   } catch {
     const other = safe.replace(/\.+/g, '-').replace(/^-+|-+$/g, '');
     const advice = other ? `Try --worktree=${other}.` : 'Use letters, digits and dashes.';
@@ -68,16 +161,34 @@ function checkBranchName(root: string, name: string, safe: string): void {
   }
 }
 
-/** Git's own reason for a failed command, without the command line and hints Node's error message puts round it. */
+/**
+ * Git's own reason for a failed command, or the last words of a program it started, without the command line and hints
+ * Node's error message puts round it: that would be the whole sandbox.
+ */
 function gitReason(e: unknown): string {
-  const { stderr, message } = e as Error & { stderr?: string };
-  return stderr?.match(/^fatal: (.*)$/m)?.[1] ?? message;
+  const { stderr, status, message, code } = e as Error & {
+    stderr?: string | Buffer;
+    status?: number | null;
+    code?: string;
+  };
+  if (code === 'ETIMEDOUT') return `it took longer than ${GIT_TIMEOUT_MS / 1000} seconds`;
+  const said = String(stderr ?? '');
+  const reason = said.match(/^fatal: (.*)$/m)?.[1] ?? said.split('\n').filter(Boolean).at(-1);
+  return reason ?? (typeof status === 'number' ? `git ended with exit code ${status}` : message.split('\n')[0]!);
+}
+
+/**
+ * Throws when a link is in the place of a worktree or of a folder on the way there. A session may write all of the
+ * folder it runs in, so a link that a command left there would open the folder that it leads to.
+ */
+function refuseLink(path: string): void {
+  if (realTarget(path) !== path) throw new Error(`${path} is a link, or lies in a folder that is a link`);
 }
 
 export function createWorktree(cwd: string, name = defaultWorktreeName()): Worktree {
   let root: string;
   try {
-    root = git(cwd, ['rev-parse', '--show-toplevel']);
+    root = realRoot(ask(cwd, ['rev-parse', '--show-toplevel']));
   } catch {
     throw new Error('--worktree needs a git repository');
   }
@@ -85,10 +196,11 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   const branch = `quail/${safe}`;
   checkBranchName(root, name, safe);
   const path = join(root, '.quail', 'worktrees', safe);
+  refuseLink(path);
   const sub = relative(root, cwd);
 
   // Keep the worktrees out of the main checkout's `git status`.
-  const common = git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const common = commonDir(root);
   const exclude = join(common, 'info', 'exclude');
   mkdirSync(join(common, 'info'), { recursive: true });
   const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
@@ -97,55 +209,90 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
 
   let base: string;
   try {
-    base = git(root, ['rev-parse', 'HEAD']);
+    base = ask(root, ['rev-parse', 'HEAD']);
   } catch {
     throw new Error('--worktree needs at least one commit');
   }
   if (existsSync(path)) {
     // Re-entering an existing worktree by name.
+    const gitDir = gitDirOf(common, path);
+    const own = gitDir ? { GIT_DIR: gitDir, GIT_WORK_TREE: path } : undefined;
     return {
       cwd: existingFolder(path, sub),
       path,
       branch,
-      base: git(path, ['merge-base', 'HEAD', base]) || base,
+      base: ask(path, ['merge-base', 'HEAD', base], own) || base,
       root,
     };
   }
-  mkdirSync(join(root, '.quail', 'worktrees'), { recursive: true });
-  const branchExists = (() => {
-    try {
-      git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
-      return true;
-    } catch {
-      return false;
-    }
-  })();
   try {
-    git(root, branchExists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, 'HEAD']);
+    const git = gitWithPrograms(path, [
+      ...[newGitDir(common, safe), ...branchFiles(common, branch)],
+      ...[...filterStores(common, root), ...fetchedObjects(common, root)],
+    ]);
+    // Both are git's to make, but in the sandbox it can't: they hold other worktrees too.
+    for (const folder of [join(root, '.quail'), common]) mkdirSync(join(folder, 'worktrees'), { recursive: true });
+    makeBranch(root, branch);
+    git(root, ['worktree', 'add', path, branch]);
   } catch (e) {
-    throw new Error(`git couldn't make the worktree: ${gitReason(e)}`);
+    // git takes back a worktree that it couldn't fill with files, and leaves one whose hook failed.
+    const next = existsSync(path)
+      ? `\nIts files are there, in ${path}, but the post-checkout hook failed. In quail's sandbox it may write in the worktree, but not in the project. Set up what is missing, then start quail with --worktree=${safe} again.`
+      : '';
+    throw new Error(`git couldn't make the worktree: ${gitReason(e)}${next}`);
   }
   return { cwd: existingFolder(path, sub), path, branch, base, root };
 }
 
+/**
+ * Makes the session's branch at HEAD, unless it is there: `worktree add -b` would have git write the project's config for
+ * it (branch.autoSetupMerge), which is closed in the sandbox.
+ */
+function makeBranch(root: string, branch: string): void {
+  try {
+    ask(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+  } catch {
+    changeBranch(root, [branch, 'HEAD']);
+  }
+}
+
 /** How many names `finishWorktree` lists before saying "and N more". */
 const SHOWN_IGNORED = 5;
+
+/** Git at work in a session's worktree. */
+interface InWorktree {
+  /** Asks without starting a program. */
+  ask: (args: string[]) => string;
+  /** Runs git with the project's programs, so that a filter gives the same answer as when it filled the files in. */
+  git: RunGit;
+  /** The worktree's own repository, whatever the session did to the `.git` in it. */
+  repository: Repository;
+}
+
+/** Throws when git doesn't know the worktree (any more), or when a link is in its place. */
+function gitIn(w: Worktree): InWorktree {
+  refuseLink(w.path);
+  const common = commonDir(w.root);
+  const gitDir = gitDirOf(common, w.path);
+  if (!gitDir) throw new Error("git doesn't list it as a worktree of the project");
+  const repository = { GIT_DIR: gitDir, GIT_WORK_TREE: w.path };
+  const git = gitWithPrograms(w.path, [gitDir, ...filterStores(common, w.root)]);
+  return { ask: (args) => ask(w.path, args, repository), git, repository };
+}
+
+/** Whether something in the worktree isn't committed. Both options are the owner's to set otherwise, for their eyes. */
+const isDirty = (w: Worktree, { git, repository }: InWorktree): boolean =>
+  git(w.path, ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], repository) !== '';
 
 /**
  * Files in the worktree that git ignores, one path per entry. `--directory` is left out so each file is named.
  * Removing the worktree deletes these for good, and `git status` never shows them, so `finishWorktree` checks
  * them too. Split on NUL, not newline, so a name with a newline or leading space comes through intact.
  */
-export function ignoredFiles(path: string): string[] {
-  const out = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], {
-    cwd: path,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 30000,
-    maxBuffer: GIT_MAX_BUFFER,
-  });
-  return out.split('\0').filter(Boolean);
-}
+const ignoredFiles = (w: Worktree, { git, repository }: InWorktree): string[] =>
+  git(w.path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], repository)
+    .split('\0')
+    .filter(Boolean);
 
 /**
  * How many commits the session made that no other ref holds: those of the branch and of wherever HEAD is now, minus
@@ -154,11 +301,13 @@ export function ignoredFiles(path: string): string[] {
  * already merged elsewhere don't count: deleting the branch loses nothing. A branch that can't be read throws, and
  * the worktree is kept.
  */
-function ownCommits(w: Worktree): number {
+function ownCommits(w: Worktree, { ask }: InWorktree): number {
   const tips = ['HEAD'];
-  if (git(w.path, ['for-each-ref', `refs/heads/${w.branch}`])) tips.push(`refs/heads/${w.branch}`);
+  if (ask(['for-each-ref', `refs/heads/${w.branch}`])) tips.push(`refs/heads/${w.branch}`);
   const args = ['rev-list', '--count', ...tips, '--not', w.base, `--exclude=${w.branch}`, '--branches'];
-  return Number(git(w.path, [...args, '--remotes', '--tags'])) || 0;
+  const count = ask([...args, '--remotes', '--tags']);
+  if (!/^\d+$/.test(count)) throw new Error('git gave no number of commits');
+  return Number(count);
 }
 
 const safely = (f: () => string) => {
@@ -170,53 +319,58 @@ const safely = (f: () => string) => {
 };
 
 /** Where HEAD is, said for a kept worktree whose HEAD isn't on the session's branch; empty when it is. */
-function headNote(w: Worktree): string {
-  let onBranch = '';
-  try {
-    onBranch = git(w.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-  } catch {}
+function headNote(w: Worktree, { ask }: InWorktree): string {
+  const onBranch = safely(() => ask(['symbolic-ref', '--quiet', '--short', 'HEAD']));
   if (onBranch === w.branch) return '';
   if (onBranch) return `\n  HEAD is on ${onBranch}, not ${w.branch}; what ${w.branch} holds is kept`;
-  const sha = git(w.path, ['rev-parse', '--short=8', 'HEAD']);
+  const sha = ask(['rev-parse', '--short=8', 'HEAD']);
   return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${w.path} branch <name> ${sha}`;
 }
 
 /** Remove the worktree if nothing happened in it; otherwise keep it and say how to merge. */
 export function finishWorktree(w: Worktree): { removed: boolean; message: string } {
-  let dirty = '';
-  let ahead = 0;
+  const discard = `git worktree remove --force ${w.path} && git branch -D ${w.branch}`;
+  const kept = (message: string) => ({ removed: false, message });
+  let inside: InWorktree;
+  let dirty: boolean;
+  let ahead: number;
   let ignored: string[];
   try {
-    dirty = git(w.path, ['status', '--porcelain']);
-    ahead = ownCommits(w);
-    ignored = ignoredFiles(w.path);
+    inside = gitIn(w);
+    dirty = isDirty(w, inside);
+    ahead = ownCommits(w, inside);
+    ignored = ignoredFiles(w, inside);
   } catch (e) {
-    const why = (e as Error).message.split('\n')[0];
-    return {
-      removed: false,
-      message: `worktree kept at ${w.path}: couldn't check it for changes (${why})\n  look at it yourself, then discard it if nothing's needed: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,
-    };
+    return kept(
+      `worktree kept at ${w.path}: couldn't check it for changes (${gitReason(e)})\n  look at it yourself, then discard it if nothing's needed: ${discard}`,
+    );
   }
   if (!dirty && !ahead && ignored.length) {
     const shown = ignored.slice(0, SHOWN_IGNORED).join(', ');
     const more = ignored.length - SHOWN_IGNORED;
-    return {
-      removed: false,
-      message: `worktree kept at ${w.path}: it has files git ignores (${shown}${more > 0 ? ` and ${more} more` : ''})\n  they aren't committed, so copy what you need out, then discard: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,
-    };
+    return kept(
+      `worktree kept at ${w.path}: it has files git ignores (${shown}${more > 0 ? ` and ${more} more` : ''})\n  they aren't committed, so copy what you need out, then discard: ${discard}`,
+    );
   }
-  if (!dirty && !ahead) {
-    try {
-      git(w.root, ['worktree', 'remove', w.path]);
-      git(w.root, ['branch', '-D', w.branch]);
-    } catch {}
-    return { removed: true, message: `no changes — removed worktree ${w.branch}` };
-  }
+  if (!dirty && !ahead) return remove(w, inside, discard);
   const what = [ahead ? `${ahead} commit${ahead === 1 ? '' : 's'}` : '', dirty ? 'uncommitted changes' : '']
     .filter(Boolean)
     .join(' and ');
-  return {
-    removed: false,
-    message: `worktree kept (${what}): ${w.path}${safely(() => headNote(w))}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,
-  };
+  return kept(
+    `worktree kept (${what}): ${w.path}${safely(() => headNote(w, inside))}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: ${discard}`,
+  );
+}
+
+/** Removes a worktree in which nothing was done. Git looks once more, and refuses one that is locked or has submodules. */
+function remove(w: Worktree, { git }: InWorktree, discard: string): { removed: boolean; message: string } {
+  try {
+    git(w.root, ['worktree', 'remove', w.path]);
+  } catch (e) {
+    const message = `worktree kept at ${w.path}: git wouldn't remove it (${gitReason(e)})\n  it has no changes, so discard it if it isn't needed: ${discard}`;
+    return { removed: false, message };
+  }
+  safely(() => changeBranch(w.root, ['-D', w.branch]));
+  const isLeft = safely(() => ask(w.root, ['for-each-ref', `refs/heads/${w.branch}`]));
+  const left = isLeft ? `, but not its branch: git branch -D ${w.branch}` : '';
+  return { removed: true, message: `no changes — removed worktree ${w.branch}${left}` };
 }
