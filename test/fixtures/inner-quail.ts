@@ -1,13 +1,20 @@
 import { DEFAULTS } from '../../src/config';
+import { lspFor } from '../../src/lsp';
 import type { ToolResult } from '../../src/tools/registry';
 import { runCommandTool } from '../../src/tools/shell';
 
 /*
  * A quail that runs one command as run_command does and prints what the model would get, for a test that starts it in a
- * sandbox (test/sandbox-nested.test.ts).
+ * sandbox (test/sandbox-nested.test.ts). With a `server` it starts that as the project's language server, and prints why
+ * there is none.
  */
 
-const { command, ...given } = JSON.parse(process.argv[2]!);
+const { command, server, ...given } = JSON.parse(process.argv[2]!);
 const signal = new AbortController().signal;
-const result = await runCommandTool.run({ command }, { ...given, config: DEFAULTS, signal });
-console.log((result as ToolResult).output);
+if (server) {
+  const limits = { isOffline: !!given.offline };
+  await lspFor(given.cwd, 'a.ts', { ts: server }, limits).catch((e: Error) => console.log(e.message));
+} else {
+  const result = await runCommandTool.run({ command }, { ...given, config: DEFAULTS, signal });
+  console.log((result as ToolResult).output);
+}

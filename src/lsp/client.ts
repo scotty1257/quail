@@ -2,7 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inOneLook, realRoot } from '../pathutil';
-import { type Confinement, canSandbox, confinement, tooBroadFolder } from '../sandbox';
+import { type Confinement, canSandbox, confinement, isInQuailsSandbox, tooBroadFolder } from '../sandbox';
 import { languageServerEnv } from '../util/childenv';
 import { readPlainFileSync } from '../util/plainfile';
 import { type Diagnostic, frame, type IncomingMessage, normUri, takeFrames } from './protocol';
@@ -35,10 +35,16 @@ export interface ServerLimits {
  * .npmrc there; others load the project's own compiler. It starts by itself at the first edit, so without this a
  * program that a command planted would run with all that the owner may do.
  *
- * Throws where the sandbox would close nothing off, as in the home folder: there no server runs.
+ * Throws where the sandbox would close nothing off, as in the home folder: there no server runs. So it does for one that
+ * has to be offline in a quail that a command started: the sandbox around that quail may have the network, and quail
+ * can't put another one in there.
  */
 function serverSandbox(root: string, { isOffline = false, isSandboxed = true }: ServerLimits): Confinement {
   if (!canSandbox || !isSandboxed) return { words: [], env: {} };
+  if (isOffline && isInQuailsSandbox())
+    throw new Error(
+      "the conversation has read a secret, so it must not have the network, and quail can't switch that off in the sandbox of another quail",
+    );
   // In one look, so that the folder that is opened is the one that was judged.
   return inOneLook(() => {
     const folder = tooBroadFolder(root);

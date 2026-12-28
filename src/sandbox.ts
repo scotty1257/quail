@@ -15,8 +15,9 @@ import { mayRun, startProblem } from './util/program';
 /**
  * The macOS sandbox that auto mode runs shell commands in (and every mode those that only read, see readingProfile),
  * and the one way quail spawns a shell command: run_command, background jobs, hooks and checks all go through
- * spawnSandboxed, so they share the process-group stop and the Seatbelt profile. MCP servers share the stop alone
- * (spawnGuarded). It lives outside src/tools so settings.ts (hooks and checks) doesn't depend on a tool.
+ * spawnSandboxed, so they share the process-group stop and the Seatbelt profile. Programs of quail's own that could
+ * start one that a command planted get the same sandbox (confinement). MCP servers share the stop alone (spawnGuarded).
+ * It lives outside src/tools so settings.ts (hooks and checks) doesn't depend on a tool.
  */
 
 // ── the sandbox profile ─────────────────────────────────────────────────────
@@ -821,12 +822,13 @@ let isRefusedProfile: boolean | undefined;
  * Whether this quail runs in the sandbox of another (`quail -p` or quail's own tests, started by a command in auto
  * mode). macOS applies no second profile in there but the very same one. A command that only reads then runs as it is:
  * the sandbox it is in holds it already, as it does the command that started this quail. So does what confinement() is
- * for. Whether that sandbox has the network is not known here, so one that has to be offline doesn't run (sandboxWords).
+ * for. Whether that sandbox has the network is not known here, so a command that has to be offline doesn't run
+ * (sandboxWords), nor does a language server (src/lsp/client.ts).
  *
  * The variable alone proves nothing, since an app that a command opened has it and no sandbox. In a sandbox that isn't
  * quail's nothing is known to be closed, so there the command fails.
  */
-const isInQuailsSandbox = (): boolean => !!process.env[IN_SANDBOX] && refusesProfiles();
+export const isInQuailsSandbox = (): boolean => !!process.env[IN_SANDBOX] && refusesProfiles();
 
 /** Whether this quail runs in a sandbox that isn't quail's. What confinement() is for can't be started there. */
 export const isInAnotherSandbox = (): boolean => canSandbox && !process.env[IN_SANDBOX] && refusesProfiles();
@@ -847,8 +849,9 @@ export interface Confinement {
 /**
  * What puts a program in the sandbox of a command of the project at `cwd` (sandboxProfile), with `also` as folders that
  * it may write in as well. It is for a program of quail's own that starts what the project names, or could: git, when it
- * fills a worktree with files (src/git/worktree.ts) or looks into the project's (src/git/ask.ts). So a program that a
- * command planted can do there what the command could.
+ * fills a worktree with files (src/git/worktree.ts) or looks into the project's (src/git/ask.ts), a language server
+ * (src/lsp/client.ts), and the Python of the voice (src/voice/tts.ts). So a program that a command planted can do there
+ * what the command could.
  *
  * With `isOffline` it reaches nothing outside this Mac, nor a server on it. That is for all that needs no network: the
  * conversation may have read a secret, and its commands are offline then.
@@ -858,7 +861,8 @@ export interface Confinement {
  * macOS goes by the real path of each write. With `keepsProject` the program can't put one in the place of `cwd`.
  *
  * Nothing where there is no sandbox. Nothing either when this quail is in quail's own already (isInQuailsSandbox): that
- * one holds the program too. In a sandbox that isn't quail's the program fails to start.
+ * one holds the program too, but may have the network, whatever `isOffline` says. In a sandbox that isn't quail's the
+ * program fails to start.
  */
 export function confinement(
   cwd: string,

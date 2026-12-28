@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +27,8 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
       platform: 'node',
       format: 'esm',
       logLevel: 'error',
-      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      // Under a name of its own: quail imports createRequire as well.
+      banner: { js: "import { createRequire as from } from 'node:module'; const require = from(import.meta.url);" },
     });
   }, 60_000);
 
@@ -46,20 +47,18 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
 
   const run = async (command: string, sandbox: ToolContext['sandbox']) =>
     (await runCommandTool.run({ command } as never, { ...toolCtx(project), sandbox } as never)) as ToolResult;
-  /** The words that start a quail which runs `command` as one that only reads. */
-  const innerQuail = (command: string, offline?: Offline) => [
-    process.execPath,
-    quail,
-    JSON.stringify({ command, cwd: project, sandbox: 'reads', offline }),
-  ];
-  /** What such a quail answers when a command starts it in auto mode. */
-  const inner = (command: string, offline?: Offline) =>
+  /** The words that start a quail with `given` (test/fixtures/inner-quail.ts). */
+  const quailWith = (given: object) => [process.execPath, quail, JSON.stringify({ cwd: project, ...given })];
+  /** What it says when a command starts it in auto mode. */
+  const start = (given: object) =>
     run(
-      innerQuail(command, offline)
+      quailWith(given)
         .map((word) => `'${word}'`)
         .join(' '),
       true,
     );
+  /** What a quail answers there that runs `command` as one that only reads. */
+  const inner = (command: string, offline?: Offline) => start({ command, sandbox: 'reads', offline });
 
   it('runs the commands that only read', async () => {
     const { output, sandboxBlocked } = await inner('cat README.md | head -1');
@@ -79,6 +78,17 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
     expect(output).not.toContain('read me');
   }, 30_000);
 
+  it('starts a language server, but none that has to be offline', async () => {
+    const ran = join(project, 'ran');
+    const server = join(home, 'server.sh');
+    writeFileSync(server, `echo ran > '${ran}'\nexit 3\n`);
+    const { output } = await start({ server: `/bin/sh ${server}`, offline: { note: '', localPorts: [] } });
+    expect(output).toMatch(/language server was not started: the conversation has read a secret/);
+    expect(existsSync(ran)).toBe(false);
+    expect((await start({ server: `/bin/sh ${server}` })).output).toMatch(/exited \(code 3\)|code 3/);
+    expect(existsSync(ran)).toBe(true);
+  }, 30_000);
+
   it("goes by the sandbox, not by a sign that says it is in quail's", async () => {
     // An app that a command opened has the environment of that command, and no sandbox.
     const { output } = await run('/usr/bin/env', true);
@@ -90,7 +100,8 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
   });
 
   it("runs nothing in a sandbox that isn't quail's, which may leave what is private open", () => {
-    const anyone = ['-p', '(version 1)(allow default)', ...innerQuail(`cat ${home}/Library/Messages/chat.db`)];
+    const reading = quailWith({ command: `cat ${home}/Library/Messages/chat.db`, sandbox: 'reads' });
+    const anyone = ['-p', '(version 1)(allow default)', ...reading];
     const { stdout } = spawnSync('/usr/bin/sandbox-exec', anyone, { encoding: 'utf8' });
     expect(stdout).toMatch(/sandbox_apply: Operation not permitted[\s\S]*\[exit 71\]/);
     expect(stdout).not.toContain('PRIVATE');

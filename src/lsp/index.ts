@@ -1,3 +1,4 @@
+import { tooBroadFolder } from '../sandbox';
 import { LspClient, type ServerLimits } from './client';
 import { installHint, type ResolvedServer, serverFor } from './servers';
 
@@ -79,7 +80,7 @@ function newClient(server: ResolvedServer, cwd: string, limits: ServerLimits): L
     throw new LspStartError(
       server.id,
       `${server.id} language server was not started: ${(e as Error).message}`,
-      `Run quail in a project folder, or set [lsp] ${server.id} = "off" to stop this notice.`,
+      `${tooBroadFolder(cwd) ? 'Run quail in a project folder, or set' : 'Set'} [lsp] ${server.id} = "off" to stop this notice.`,
     );
   }
 }
