@@ -10,8 +10,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import type { Lock } from '../keeper/types';
 import { dataDir } from '../paths';
-import { appendPrivateFile, ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
+import { appendPrivateFile, PRIVATE_FILE_MODE } from '../privatefs';
+import { takeLock as takeFileLock } from '../store/oslock';
 
 /** The files a schedule has beside its row in the database: its log and its lock. */
 
@@ -73,33 +75,11 @@ export function removeFiles(id: number): void {
   for (const path of [logPath(id), lockPath(id), `${lockPath(id)}-journal`]) rmSync(path, { force: true });
 }
 
-/** Held by the run of a schedule for as long as it lives. */
-export interface Lock {
-  release(): void;
-}
-
 /** How long a run waits for the lock: longer than isRunning holds it, far shorter than a run. */
 const LOCK_WAIT_MS = 2000;
 
-/**
- * The lock that keeps a schedule from running twice at once, or undefined when another run has it. It is SQLite's own
- * lock on an empty file, so macOS lets go of it when the process ends, however it ends: a run that crashed leaves
- * nothing behind that a process id, which another program may have by now, would have to be asked about.
- */
-export function takeLock(id: number, waitMs = LOCK_WAIT_MS): Lock | undefined {
-  ensurePrivateDir(folder());
-  // Not an import, which would load it before db.ts has silenced the warning some Node versions print for it.
-  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-  const handle = new DatabaseSync(lockPath(id), { timeout: waitMs });
-  try {
-    handle.exec('BEGIN EXCLUSIVE');
-    return { release: () => handle.close() };
-  } catch (e) {
-    handle.close();
-    if (/database is locked/i.test((e as Error).message)) return undefined;
-    throw e;
-  }
-}
+/** The lock a schedule's run holds for as long as it lives, or undefined when another run of it has it. */
+export const takeLock = (id: number, waitMs = LOCK_WAIT_MS): Lock | undefined => takeFileLock(lockPath(id), waitMs);
 
 /** Whether a run of the schedule is going on, in this process or another. */
 export function isRunning(id: number): boolean {

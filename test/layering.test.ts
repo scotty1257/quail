@@ -393,6 +393,11 @@ describe('the assistant that acts', () => {
   const FUNCTION_ONLY_FROM: readonly (readonly [module: string, name: string, importers: readonly string[]])[] = [
     ['src/autonomy/actions', 'createActions', ['src/modes']],
     ['src/mail/account', 'readMailPassword', ['src/mail/imap', 'src/mail/send', 'src/mail/setup']],
+    // Standing authority: a yes for all the times to come, and that quail runs at all. A pause may end by itself, and
+    // only the keeper sees to that.
+    ['src/store/assistant', 'addGrant', ['src/autonomy/desk']],
+    ['src/store/assistant', 'startRunning', ['src/autonomy/desk']],
+    ['src/store/assistant', 'endPause', ['src/keeper/']],
   ];
 
   /**
@@ -490,7 +495,7 @@ describe('the assistant that acts', () => {
       ],
     },
     {
-      says: 'createActions is called by src/modes/index.ts, and the mail password read by what signs in',
+      says: 'who makes the actions of a session, reads the mail password, adds a standing yes or says that quail runs',
       broken: (l) =>
         FUNCTION_ONLY_FROM.some(
           ([module, name, from]) =>
@@ -507,11 +512,20 @@ describe('the assistant that acts', () => {
         ['src/doctor/index.ts', "import { readAccount, readMailPassword } from '../mail/account';"],
         ['src/cli/mail.ts', "import * as account from '../mail/account';"],
         ['src/mail/index.ts', "export { readMailPassword } from './account';"],
+        ['src/keeper/keeper.ts', "import { addGrant } from '../store/assistant';"],
+        ['src/tools/assistant/assistant.ts', "import { addGrant as add, readGrants } from '../../store/assistant';"],
+        ['src/keeper/keeper.ts', "import { endPause, startRunning } from '../store/assistant';"],
+        ['src/autonomy/state.ts', "import { startRunning } from '../store/assistant';"],
+        ['src/web/routes.ts', "import { endPause } from '../store/assistant';"],
+        ['src/engine/assistant.ts', "import * as store from '../store/assistant';"],
       ],
       allows: [
         ['src/modes/index.ts', "import { createActions } from '../autonomy/actions';"],
         ['src/doctor/index.ts', "import { readAccount } from '../mail/account';"],
         ['src/mail/imap.ts', "import { readMailPassword } from './account';"],
+        ['src/autonomy/desk.ts', "import { addGrant, startRunning } from '../store/assistant';"],
+        ['src/keeper/keeper.ts', "import { endPause, NEXT_JOB, stopRunning } from '../store/assistant';"],
+        ['src/autonomy/actions.ts', "import { readGrants, stopRunning, worldNow } from '../store/assistant';"],
       ],
     },
     {
@@ -628,11 +642,27 @@ describe('the assistant that acts', () => {
     expect(workedOut(loadsIn('src/a.ts', 'await import(`./autonomy/${name}`);'))).toEqual(['src/a']);
   });
 
+  it('has one module that the database loads and that loads it back: with a second, the bundled quail never starts', () => {
+    const reached = (from: string) => {
+      const seen = new Set<string>();
+      const visit = (module: string) => {
+        if (seen.has(module)) return;
+        seen.add(module);
+        for (const l of LOADS) if (l.file === module && !l.types) visit(l.loads);
+      };
+      visit(from);
+      return seen;
+    };
+    const db = 'src/store/db';
+    const back = [...reached(db)].filter((module) => module !== db && reached(module).has(db));
+    expect(back).toEqual(['src/store/memory']);
+  });
+
   describe('standing authority', () => {
     /**
      * SQL that gives some, and the files it may stand in: the store has every statement on its tables, the desk uses
      * these two, and the keeper the second when a pause is over. Who may load them from the store is a row in
-     * FUNCTION_ONLY_FROM, for whoever adds them. A row whose name is a parameter isn't seen.
+     * FUNCTION_ONLY_FROM. A row whose name is a parameter isn't seen: the store's putStateRow refuses this one.
      */
     const GIVES: readonly (readonly [what: string, sql: RegExp, files: readonly string[]])[] = [
       ['a standing yes', /\binto\s+grants\b/i, ['src/store/assistant', 'src/autonomy/desk']],

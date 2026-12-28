@@ -14,6 +14,7 @@ import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import { alive } from '../util/alive';
 import { displayText, splitsPair } from '../util/text';
+import { ASSISTANT_SCHEMA } from './assistant-schema';
 import { IMAGES_SCHEMA, restoreImages, saveImages, withoutImages } from './images';
 import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
@@ -139,6 +140,7 @@ function initSchema(handle: DB): void {
   try {
     handle.exec(SCHEMA);
     handle.exec(IMAGES_SCHEMA);
+    handle.exec(ASSISTANT_SCHEMA);
     addColumn(handle, 'memories', 'embedding', 'BLOB');
     // The egress guard's taint; NULL for sessions saved before it was kept.
     addColumn(handle, 'sessions', 'egress', 'TEXT');
@@ -198,6 +200,14 @@ function initSchema(handle: DB): void {
     // A folder's conversations, for its card on the Projects page (sessionsIn), and the newest of them for `quail -c`.
     // The mode is in it so that lastUseIn reads the index alone.
     handle.exec('CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd, updated DESC, mode)');
+    // Whose words the conversation holds and what private things it read (JSON, read by parseLabel in
+    // src/autonomy/label.ts), and what a background run made it for (Purpose); NULL for a chat, and for rows from before.
+    addColumn(handle, 'sessions', 'label', 'TEXT');
+    addColumn(handle, 'sessions', 'purpose', 'TEXT');
+    // Whose words a to-do holds (as above), and the row of `effects` that added it. NULL for rows from before: nobody
+    // knows who wrote those.
+    addColumn(handle, 'todos', 'label', 'TEXT');
+    addColumn(handle, 'todos', 'effect', 'INTEGER');
     // The clones pinned to the top of quail web's Projects page, and when (ms since the epoch).
     handle.exec('CREATE TABLE IF NOT EXISTS pinned_projects (name TEXT PRIMARY KEY, pinned_at INTEGER NOT NULL)');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
@@ -220,8 +230,9 @@ const QUEUED_COUNT = 'CASE WHEN json_valid(queued) THEN json_array_length(queued
  * place: a failed open (another process held the lock too long) is closed, and the next call tries again. A
  * file SQLite says is not a database, or is malformed, is set aside as `quail.db.corrupt-<time>` (with its -wal and
  * -shm) and a fresh one is made, so a damaged file costs its contents but never every later session; takeDbRecovery
- * holds the notice. Writes use WAL with synchronous=NORMAL, SQLite's default: a power cut can lose the last
- * transactions, never corrupt the file. `busyMs` replaces both waits for another process's lock, for a test.
+ * holds the notice. Writes use WAL with synchronous=FULL, SQLite's default: each commit is synced, so a crash loses none.
+ * A power cut can lose the last ones, which macOS may still hold in the drive's own cache, and never corrupts the file.
+ * `busyMs` replaces both waits for another process's lock, for a test.
  */
 export function getDb(path = dbPath(), busyMs?: number): DB {
   if (db) return db;
@@ -264,6 +275,8 @@ function openWithSchema(path: string, busyMs?: number): DB {
     handle.function(SEARCHABLE, { deterministic: true, directOnly: true }, searchableMessageText);
     handle.function(AROUND, { deterministic: true, directOnly: true }, textAroundWords);
     allowReclaim(handle); // before the log, whose first write settles it
+    // What is deleted is overwritten too: a text message or a mail quail let go of can't be read from the file later.
+    handle.exec('PRAGMA secure_delete = ON');
     turnOnWal(handle, openMs);
     initSchema(handle);
     handle.exec(`PRAGMA busy_timeout = ${busyMs ?? BUSY_TIMEOUT_MS}`);
