@@ -837,3 +837,21 @@ every 30 seconds as well. It sends nothing when none came or went.
 A client sends `sessions.seen` when the conversation opens, when a turn ends in it and when its window comes back into
 view, once it has all of the conversation: while a replay is still on its way, or when it could not open the
 conversation, the reply is not on screen. A client that doesn't know the field shows no mark.
+
+## Protocol 1.31
+
+1.31 changes no earlier shape. It lets a question from `ask_user` (1.13) take several options.
+
+`approval.requested` may carry `multiple: true` in its `question`. Its `choices` are then exactly `picks`, `feedback` and
+`no`, never `pick`; a question without it is as before, and `multiple` is never `false`. A client draws a box to tick for
+each option and one for the owner's own words, and sends them together.
+
+The answer, in `decision.answer` and back in `approval.answered`, is
+`{ "picks": { "options": [1, 3], "words": "bigger fonts" } }`:
+
+- `options` names the ticked options, 1 first, each once and in any order. There is at least one: words without a tick
+  are `{ "feedback": text }`, as for any question.
+- `words` is the owner's own words beside the ticks, left out when there are none.
+- An empty list, a repeat, a number past the options, anything that is not a whole number or a field beside these two is
+  refused, and so are `picks` for a question that takes one option and `pick` for one that takes several. The decision
+  keeps waiting.

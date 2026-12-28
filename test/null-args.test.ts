@@ -43,6 +43,22 @@ describe('parseArgs: an optional argument sent as null is treated as left out', 
     expect(parseArgs(runCommandTool, { command: null, timeout_sec: null }).ok).toBe(false);
   });
 
+  it('drops null for an argument with a default, which the model is told as required', () => {
+    const t = defineTool({
+      name: 'defaulted',
+      description: 'd',
+      schema: z.object({ q: z.string(), deep: z.boolean().default(false), n: z.number().default(5) }),
+      risk: 'safe',
+      run: async () => 'ok',
+    });
+    expect(parseArgs(t, { q: 'x', deep: null, n: '' })).toEqual({
+      ok: true,
+      args: { q: 'x', deep: false, n: 5 },
+      repairs: ['null→omitted', '""→omitted'],
+    });
+    expect(parseArgs(t, { q: null, deep: null }).ok).toBe(false);
+  });
+
   it('passes null to a tool whose schema accepts it', () => {
     const t = defineTool({
       name: 'nullable',
