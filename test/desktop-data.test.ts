@@ -713,13 +713,24 @@ describe('memory', () => {
       ['s-kept', 2],
       ['s-deleted', 1],
     ] as const)
-      storeEpisode({ sessionId, title: sessionId, summary: 'A trip.', topics: [], mode: 'chat', cwd: project, at });
+      storeEpisode({
+        sessionId,
+        title: sessionId,
+        summary: 'A trip.',
+        topics: [],
+        mode: 'chat',
+        cwd: project,
+        at,
+        label: '{}',
+      });
     for (const params of [{}, { query: 'trip' }]) {
       const episodes = (await result('episodes.list', params)).episodes as { sessionId: string; saved: boolean }[];
       expect(Object.fromEntries(episodes.map((e) => [e.sessionId, e.saved]))).toEqual({
         's-kept': true,
         's-deleted': false,
       });
+      // What it had read is for quail's own guards.
+      for (const e of episodes) expect(e).not.toHaveProperty('label');
     }
   });
 

@@ -1,7 +1,7 @@
 import { appleProblem, listReminders, REMINDERS_SHOWN, todaysEvents } from './apple';
 import { nowString } from './clock';
 import type { Config } from './config';
-import { listTodos } from './store/db';
+import { todosCounted, todosForChat } from './store/assistant';
 import { imperial } from './tools/location/units';
 import { firstLines } from './util/count';
 import { USER_AGENT } from './util/http';
@@ -62,6 +62,14 @@ async function appleSection(app: string, title: string, read: Promise<string[]>,
   }
 }
 
+/** The open to-dos, but only the number of those that can hold the words of a stranger. */
+function todoLines(): string[] {
+  const todos = todosForChat();
+  const named = todos.named.map((t) => `- ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
+  const lines = [...named, ...todosCounted(todos).map((line) => `- ${line}`)];
+  return lines.length ? lines : ['- none'];
+}
+
 /** Gather today's context and turn it into a prompt for the assistant. */
 export async function briefingPrompt(c: Config): Promise<string> {
   const mac = process.platform === 'darwin';
@@ -70,14 +78,9 @@ export async function briefingPrompt(c: Config): Promise<string> {
     mac ? appleSection('Calendar', 'Calendar today', todaysEvents(), 'nothing scheduled') : '',
     mac ? appleSection('Reminders', 'Apple Reminders (open)', listReminders(), 'none') : '',
   ]);
-  const todos = listTodos();
-  const sections = [
-    `Now: ${nowString()}`,
-    wx,
-    events,
-    reminders,
-    `Todos (quail):\n${todos.map((t) => `- ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n') || '- none'}`,
-  ].filter(Boolean);
+  const sections = [`Now: ${nowString()}`, wx, events, reminders, `Todos (quail):\n${todoLines().join('\n')}`].filter(
+    Boolean,
+  );
   return `Give me my briefing for today, based only on the data below. Start with a one-line greeting, then a short, scannable overview: what's scheduled, what's due or overdue (compare dates to today), the weather if known and whether I need an umbrella or jacket, and one suggestion for what to tackle first. Keep it under 150 words. Don't invent events. If something was not checked, say so and why.
 
 <today>

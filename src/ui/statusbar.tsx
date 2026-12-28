@@ -108,7 +108,7 @@ export interface BarState {
   untrusted: boolean;
   /** The project's settings file has a mistake that keeps something in it from applying (projectProblem). */
   settingsProblem?: boolean;
-  /** The conversation read a secret, so network calls ask first (`[permissions] askNetworkAfterSecrets`). */
+  /** Network calls ask first: it read a secret (`[permissions] askNetworkAfterSecrets`) or the owner's private data. */
   netAsks: boolean;
   /** The branch, when no header shows it (inline mode, a short terminal). */
   branch?: { name: string; worktree: boolean };
@@ -136,7 +136,7 @@ export function barState(
     jobs: runningJobs().length,
     untrusted: !!s.settings.untrusted,
     settingsProblem: !!projectProblem(s.settings),
-    netAsks: s.config.permissions.askNetworkAfterSecrets !== false && !!s.egress.taint,
+    netAsks: (s.config.permissions.askNetworkAfterSecrets !== false && !!s.egress.taint) || !!s.privateTaint(),
     branch: !ui.header && branch ? { name: displayText(branch), worktree: !!s.worktree } : undefined,
   };
 }

@@ -244,7 +244,9 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       });
     case 'episodes.list': {
       const episodes = frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20);
-      return ok<'episodes.list'>({ episodes: episodes.map((e) => ({ ...e, saved: store.hasSession(e.sessionId) })) });
+      // Not what each had read, which is for quail's own guards.
+      const shown = episodes.map(({ label: _, ...e }) => ({ ...e, saved: store.hasSession(e.sessionId) }));
+      return ok<'episodes.list'>({ episodes: shown });
     }
     case 'todos.set':
       return todosSet(frame.params.id, frame.params.done);

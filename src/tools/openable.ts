@@ -14,6 +14,8 @@ export const MOST_CALLS = 10;
  */
 export class Openable {
   private known = new Set<string>();
+  /** Where opening one of them led. */
+  private led = new Set<string>();
   private calls = new Map<string, number>();
 
   /** Counts a call of `tool`. False when the run has had all of them. */
@@ -31,10 +33,25 @@ export class Openable {
     }
   }
 
-  /** Whether `address` is one of them, to the letter. One that can't be read is not. */
+  /**
+   * An address that was opened turned out to be at `address`. It counts for mayOpen alone: a chat opens any address, so
+   * there it can be one the model made up, and a row of those opened early would spell out what it reads later.
+   */
+  addLed(address: string): void {
+    const key = keyOf(address);
+    if (key) this.led.add(key);
+  }
+
+  /** Whether `address` was there before the model, to the letter. One that can't be read was not. */
   has(address: string): boolean {
     const key = keyOf(address);
     return key !== undefined && this.known.has(key);
+  }
+
+  /** Whether a turn nobody watches may open it: one of those, or where one of them led. */
+  mayOpen(address: string): boolean {
+    const key = keyOf(address);
+    return this.has(address) || (key !== undefined && this.led.has(key));
   }
 }
 
@@ -59,10 +76,17 @@ const BARE = new RegExp(
   'giu',
 );
 /** What may end the sentence and not the address. */
-const ENDS_SENTENCE = /[?!:*_\])}.,;]+$/;
+const ENDS_SENTENCE = '?!:*_])}.,;';
+
+/** `address` without those at its end. A pattern for them would try again from each sign of a long row of dots. */
+function withoutEnd(address: string): string {
+  let end = address.length;
+  while (end > 0 && ENDS_SENTENCE.includes(address[end - 1])) end--;
+  return address.slice(0, end);
+}
 
 const found = (text: string, what: RegExp) =>
-  (text.match(what) ?? []).flatMap((address) => [address, address.replace(ENDS_SENTENCE, '')]);
+  (text.match(what) ?? []).flatMap((address) => [address, withoutEnd(address)]);
 
 /** The addresses in a person's text, also those written without `https://`. */
 export const namedIn = (text: string): string[] => [...found(text, WITH_SCHEME), ...found(text, BARE)];

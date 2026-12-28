@@ -60,7 +60,7 @@ export function unattendedRefusal(
   const call = `${tool.name} ${o.label}`.trim();
   const reads = readsOnly?.(args) === true && (o.risk === 'safe' || o.risk === 'network');
   if (!reads) return notRun(call);
-  if (opensAddress && !o.openable?.has(opensAddress(args))) return notOpened(call);
+  if (opensAddress && !o.openable?.mayOpen(opensAddress(args))) return notOpened(call);
   const isCounted = !!opensAddress || tool.name === WEB_SEARCH;
   return isCounted && !o.openable?.spend(tool.name) ? usedUp(tool.name) : undefined;
 }

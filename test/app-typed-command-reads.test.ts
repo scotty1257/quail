@@ -68,6 +68,8 @@ it.each([
     await a.press(`!${command}\r`);
     await until(() => saves.length > 1, 'both saves');
     expect(saves[0]?.messages.at(-1)?.content).toContain('printed');
+    // Whose words a command prints nobody knows (labels.ts), and that is saved with them.
+    expect(JSON.parse(saves[0]?.label ?? '')).toEqual({ writers: ['quail', 'unknown'], holds: { other: [] } });
     // Closed at this moment, the conversation counts as one that read a secret: nobody has looked yet.
     const reopened = new EgressGuard();
     reopened.resume([], { cwd: project, tools: [], saved: saves[0]?.egress });

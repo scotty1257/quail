@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { advice } from '../advice';
+import { fromSite, type Label, UNLABELLED } from '../autonomy/label';
 import type { Config } from '../config';
 import { storedKey } from '../config/credentials';
 import { buildPageCard, type PageCard } from '../interaction/card';
@@ -254,6 +255,7 @@ export const webSearchTool = defineTool({
   }),
   risk: 'network',
   traits: traitsFor({ publicResult: () => true, readsOnly: () => true }),
+  brings: () => fromSite('search'),
   label: (a) => a.query,
   async run({ query, max_results }, ctx) {
     // Rounded up to a whole number, because some providers get it as it is.
@@ -296,6 +298,8 @@ export interface FetchOptions {
   maxChars?: number;
   /** Takes the address the page turned out to be at. */
   openable?: Openable;
+  /** Told each address that is asked. The last one's site wrote what comes back, a page or an error, not one before it. */
+  asked?: (address: string) => void;
 }
 
 /** How much of a page's text fetch_url gives the model. */
@@ -456,6 +460,7 @@ async function readPage(url: string, signal: AbortSignal, opts: FetchOptions): P
     resolve: net.resolve,
     request: (to, init, pinned) => {
       final = to;
+      opts.asked?.(to.href);
       return net.request(to, init, pinned);
     },
   };
@@ -483,7 +488,7 @@ async function readPage(url: string, signal: AbortSignal, opts: FetchOptions): P
   const { bytes, cut } = await readBodyBytes(r);
   const body = decodePage(bytes, type);
   const max = opts.maxChars ?? MAX_TEXT_CHARS;
-  opts.openable?.add([final.href]);
+  opts.openable?.addLed(final.href);
   if (readableKind(type, body) !== 'html') return { title: url, text: truncate(body, max), cut };
   const { text, words } = pageText(body, max);
   const empty = looksEmpty(body, text);
@@ -628,9 +633,15 @@ function stripWrapper(s: string): string {
 }
 
 function stripTrailingPunctuation(s: string): string {
-  if (/[.,;]$/.test(s)) return s.slice(0, -1);
-  const unmatchedClose = s.endsWith(')') && s.split(')').length > s.split('(').length;
-  return unmatchedClose ? s.slice(0, -1) : s;
+  // Counted once: counted again for each one taken off, a long row of brackets would take seconds.
+  let unmatched = s.split(')').length - s.split('(').length;
+  let end = s.length;
+  for (; end > 0; end--) {
+    const last = s[end - 1];
+    if (last === ')' && unmatched > 0) unmatched--;
+    else if (!'.,;'.includes(last)) break;
+  }
+  return s.slice(0, end);
 }
 
 /**
@@ -675,6 +686,11 @@ function isPublicPage(url: unknown): boolean {
   return !username && !password && !KEY_IN_ADDRESS.some((key) => key.test(pathname + search));
 }
 
+/** The label of what the site at `url` says. One on this machine or its network is the owner's own, not public. */
+function labelOfPage(url: string): Label {
+  return URL.canParse(url) && !privateTargetReason(url) ? fromSite(new URL(url).hostname) : UNLABELLED;
+}
+
 export const fetchUrlTool = defineTool({
   name: 'fetch_url',
   description: 'Fetch a web page and return its readable text.',
@@ -685,10 +701,17 @@ export const fetchUrlTool = defineTool({
     readsOnly: () => true,
     opensAddress: (a) => targetUrl(String(a.url)),
   }),
+  brings: (a) => labelOfPage(targetUrl(a.url)),
   label: (a) => a.url,
   alwaysAsk: (a) => privateTargetReason(a.url),
   async run({ url }, ctx) {
+    let from = targetUrl(url);
+    const asked = (address: string) => {
+      from = address;
+    };
     // alwaysAsk made the user approve a local or private URL before run() is reached, so it may be fetched.
-    return readUrl(targetUrl(url), ctx.signal, { privateApproved: true, openable: ctx.openable });
+    const result = await readUrl(from, ctx.signal, { privateApproved: true, openable: ctx.openable, asked });
+    // What an address of the owner's own led to stays as unknown as that is.
+    return privateTargetReason(url) ? result : { ...result, brings: labelOfPage(from) };
   },
 });

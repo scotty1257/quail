@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ToolCall } from 'ollama';
+import { UNLABELLED } from '../autonomy/label';
 import type { Config, HookEvent, Mode } from '../config';
 import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
@@ -35,6 +36,7 @@ import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
 import type { FileHistory } from './filehistory';
 import { isUiPath } from './finishnudges';
+import type { LabelGuard } from './labels';
 import { firstIssue } from './refused';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
@@ -96,13 +98,14 @@ export interface ToolRunnerHost {
   readonly searchOff: boolean;
   /** Nobody is there to answer (a scheduled run): only a call that looks something up runs (src/agent/unattended.ts). */
   readonly unattended: boolean;
-  /** Then: the addresses it may open. */
+  /** The addresses the owner gave or a search found: then, the only ones it may open. */
   readonly openable?: Openable;
   /** What the session's "don't ask again" answers cover: tools by name, and command rules. */
   readonly allowed: Set<string>;
   /** Command prefixes the user said to run outside the sandbox this session. */
   readonly unsandboxed: string[][];
   readonly egress: EgressGuard;
+  readonly labels: LabelGuard;
   readonly policy: EgressPolicy;
   readonly history: FileHistory;
   /** The tools the model may call right now (plan mode hides some). */
@@ -437,6 +440,8 @@ export class ToolRunner {
         stopAfter = r.stop;
       }
       this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
+      // For a failed call too, whose error can hold what it had read by then.
+      this.host.labels.note(result.brings ?? tool.brings?.(args as never) ?? UNLABELLED);
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
@@ -463,7 +468,8 @@ export class ToolRunner {
         passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
       });
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
-      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined }; // for the guard only
+      // For the guards only.
+      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined, brings: undefined };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
       result = { ...result, ownerNotice: undefined };
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).

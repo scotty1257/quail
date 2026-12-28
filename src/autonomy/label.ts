@@ -45,6 +45,12 @@ export const OWNER_SAID: Label = { writers: ['owner'], holds: {} };
 export const QUAIL_SAID: Label = { writers: ['quail'], holds: {} };
 /** Anything quail can't account for. No grant for sending covers it. */
 export const UNLABELLED: Label = { writers: ['unknown'], holds: { other: [] } };
+/** A file of the owner's, a note, or a to-do that doesn't say where it came from: anybody may have written it. */
+export const FILE_TEXT: Label = { writers: ['unknown'], holds: { files: [] } };
+/** What quail remembers of the owner, and the profile made from it. */
+export const REMEMBERED: Label = { writers: ['memory'], holds: { memory: [] } };
+/** What a page of `host` says, or a service on the web: public, and anybody's words. */
+export const fromSite = (host: string): Label => ({ writers: [`site:${host}`], holds: {} });
 
 /** More writers than this are kept as 'unknown', so a label stays one short row. */
 export const MOST_WRITERS = 24;
@@ -90,25 +96,50 @@ export function unseenBy(l: Label, people: readonly string[]): DataKind[] {
 }
 
 const WRITER = /^(?:owner|quail|memory|unknown|(?:mail|domain|message|event|site|app|mcp):\S{1,320})$/;
+
+/**
+ * A label with only writers that can be read back once it is saved. One that can't be, such as a site with a name of 400
+ * letters, would make all of the label unreadable, so it is 'unknown' instead.
+ */
+export const savable = (l: Label): Label => ({
+  ...l,
+  writers: l.writers.map((w) => (WRITER.test(w) ? w : 'unknown')),
+});
+
 const isList = (v: unknown, ok: (s: string) => boolean): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string' && ok(x));
+
+/** A saved label, and whether all of it could be read. */
+function readLabel(text: string): { label: Label; isWhole: boolean } {
+  const unreadable = { label: UNLABELLED, isWhole: false };
+  try {
+    const { writers, holds } = JSON.parse(text) as { writers?: unknown; holds?: unknown };
+    if (typeof holds !== 'object' || holds === null || Array.isArray(holds)) return unreadable;
+    const known = (k: string) => (DATA_KINDS as readonly string[]).includes(k);
+    const readable =
+      isList(writers, (w) => WRITER.test(w)) &&
+      Object.entries(holds).every(([k, r]) => known(k) && isList(r, (x) => x === x.toLowerCase()));
+    if (readable) return { label: asRead({ writers: writers as Writer[], holds: holds as Holds }), isWhole: true };
+    const named = Object.fromEntries(DATA_KINDS.filter((k) => Object.hasOwn(holds, k)).map((k) => [k, []]));
+    return { label: { writers: UNLABELLED.writers, holds: { ...named, ...UNLABELLED.holds } }, isWhole: false };
+  } catch {
+    return unreadable;
+  }
+}
 
 /**
  * A saved label. What can't be read is UNLABELLED, never clean. When only a part can't be read, the private kinds it names
  * still count: a chat is held to 'mail' and not to 'other', so without them a save would let it do more than before.
  */
-export function parseLabel(text: string | null | undefined): Label {
-  try {
-    const { writers, holds } = JSON.parse(text ?? '') as { writers?: unknown; holds?: unknown };
-    if (typeof holds !== 'object' || holds === null || Array.isArray(holds)) return UNLABELLED;
-    const known = (k: string) => (DATA_KINDS as readonly string[]).includes(k);
-    const readable =
-      isList(writers, (w) => WRITER.test(w)) &&
-      Object.entries(holds).every(([k, r]) => known(k) && isList(r, (x) => x === x.toLowerCase()));
-    if (readable) return asRead({ writers: writers as Writer[], holds: holds as Holds });
-    const named = Object.fromEntries(DATA_KINDS.filter((k) => Object.hasOwn(holds, k)).map((k) => [k, []]));
-    return { writers: UNLABELLED.writers, holds: { ...named, ...UNLABELLED.holds } };
-  } catch {
-    return UNLABELLED;
-  }
+export const parseLabel = (text: string | null | undefined): Label => readLabel(text ?? '').label;
+
+/**
+ * The same for what goes on in a chat, or comes into one. There UNLABELLED opens what the label closed, since a chat
+ * isn't held to 'other', so a text that is there and can't be read holds every kind. None at all is from before labels
+ * were kept, when nothing brought any of the kinds a chat is held to.
+ */
+export function labelInChat(text: string | null | undefined): Label {
+  if (text == null) return UNLABELLED;
+  const { label, isWhole } = readLabel(text);
+  return isWhole ? label : { ...label, holds: Object.fromEntries(DATA_KINDS.map((k) => [k, []])) };
 }

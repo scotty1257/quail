@@ -33,6 +33,8 @@ export interface CaptureSource {
   mode: string;
   cwd: string;
   messages: readonly Message[];
+  /** What the conversation has read (Episode.label). */
+  label?: string;
   /** The session's model, which reads the conversation when the fast one would unload it (SessionJob.inUse). */
   model?: string;
   /** Whether the owner deleted the conversation since: nothing more is read of it, or saved. */
@@ -51,6 +53,7 @@ export function liveSource(s: {
   cwd: string;
   model?: string;
   conversation: { readonly view: { readonly messages: readonly Message[] } };
+  labels: { readonly toSave: string };
 }): CaptureSource {
   return {
     get id() {
@@ -67,6 +70,9 @@ export function liveSource(s: {
     },
     get messages() {
       return s.conversation.view.messages;
+    },
+    get label() {
+      return s.labels.toSave;
     },
     get model() {
       return s.model;
@@ -172,10 +178,10 @@ const sessionOf = (s: CaptureSource) => s.session ?? s.id;
 function pinned(s: CaptureSource): PinnedSource {
   const session = sessionOf(s);
   let cleared = false;
-  let { id, messages } = s;
+  let { id, messages, label } = s;
   let wasSaved = false;
   const look = () => {
-    if (!cleared && sessionOf(s) === session) ({ id, messages } = s);
+    if (!cleared && sessionOf(s) === session) ({ id, messages, label } = s);
   };
   return {
     get id() {
@@ -191,6 +197,10 @@ function pinned(s: CaptureSource): PinnedSource {
     get messages() {
       look();
       return messages;
+    },
+    get label() {
+      look();
+      return label;
     },
     get model() {
       return s.model;

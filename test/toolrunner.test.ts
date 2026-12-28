@@ -9,6 +9,7 @@ import { EgressGuard } from '../src/agent/egress';
 import { EgressPolicy } from '../src/agent/egresspolicy';
 import type { AgentEvent, ApprovalRequest } from '../src/agent/events';
 import { openFileHistory } from '../src/agent/filehistory';
+import { LabelGuard } from '../src/agent/labels';
 import type { StoredMessage } from '../src/agent/request';
 import { type CallOptions, ToolRunner, type ToolRunnerHost } from '../src/agent/toolrunner';
 import { TurnState } from '../src/agent/turnstate';
@@ -58,6 +59,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     allowed: new Set(),
     unsandboxed: [],
     egress: new EgressGuard(),
+    labels: new LabelGuard(),
     get policy() {
       return policy;
     },
@@ -96,6 +98,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     settings,
     conversation: { view: { messages } },
     egress: host.egress,
+    labels: host.labels,
   });
   const runner = new ToolRunner(host);
   const asked: ApprovalRequest[] = [];

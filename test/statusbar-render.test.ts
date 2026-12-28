@@ -30,6 +30,7 @@ function session(over: Record<string, unknown> = {}): Session {
     settings: {},
     config: { permissions: {} },
     egress: { taint: 'read .env' },
+    privateTaint: () => undefined,
     ...over,
   } as unknown as Session;
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fromSite } from '../../autonomy/label';
 import { buildMapDisplay } from '../../interaction/map';
 import type { PlaceDetails } from '../../interaction/placedetails';
 import { defineTool, traitsFor } from '../registry';
@@ -267,6 +268,7 @@ export const placesTool = defineTool({
   }),
   risk: 'network',
   traits: traitsFor({ publicResult: (a) => namesPlace(a.near), readsOnly: () => true }),
+  brings: () => fromSite('openstreetmap.org'),
   label: (a) => `${a.what}${a.near ? ` near ${a.near}` : ''}`,
   async run({ what, near, radius_km, limit = 8 }, ctx) {
     const center = await resolvePlace(ctx.config, near, ctx.signal);

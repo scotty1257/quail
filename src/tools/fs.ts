@@ -3,6 +3,7 @@ import { constants, existsSync } from 'node:fs';
 import { access, lstat, readdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import { FILE_TEXT } from '../autonomy/label';
 import {
   buildMatchesCard,
   CARD_MAX_DESCRIPTION,
@@ -213,6 +214,7 @@ export const readFileTool = defineTool({
   traits: traitsFor({ showsPath: 'read', underReadRules: true, labelPath: true, readsOnly: () => true }),
   outputHint: 'call read_file again with offset and limit for the omitted lines (line numbers are in the output).',
   fixArgs: splitLineSuffix,
+  brings: () => FILE_TEXT,
   label: (a) => rel(a.path),
   alwaysAsk: (a, ctx) => secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd),
   async run(args, ctx) {
@@ -292,6 +294,7 @@ export const listDirTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ showsPath: 'listed', pathIs: 'folder', underReadRules: true, readsOnly: () => true }),
+  brings: () => FILE_TEXT,
   label: (a) => [rel(a.path ?? '.'), a.pattern].filter(Boolean).join(' '),
   alwaysAsk: (a, ctx) => {
     const root = resolvePath(ctx.cwd, a.path ?? '.');
@@ -401,6 +404,7 @@ export const grepTool = defineTool({
     listsMatches: true,
     readsOnly: () => true,
   }),
+  brings: () => FILE_TEXT,
   label: (a) => `"${a.pattern}"${a.path ? ` in ${rel(a.path)}` : ''}`,
   // A glob like "**" reaches hidden folders, so searching a folder that holds ~/.ssh asks too.
   alwaysAsk: (a, ctx) => searchSecretReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),

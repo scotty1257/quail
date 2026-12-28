@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { connectAdvice, installHeavyAdvice } from '../advice';
 import { hasInputBlock, typedWords } from '../attachments';
+import { UNLABELLED } from '../autonomy/label';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -14,6 +15,7 @@ import {
   requestCtx,
   routeModel,
 } from '../config';
+import { readSources } from '../interaction/citations';
 import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../interaction/strip';
 import { keptOn, pinForTurn, readPins, type TurnPins, turnOf } from '../interaction/turnpins';
 import type { SpentOn } from '../interaction/turnstats';
@@ -151,6 +153,7 @@ import {
   thoughtCallMessage,
   tryItMessage,
 } from './finishnudges';
+import { ANYWHERE, LabelGuard, labelOfMessage, type Outgoing } from './labels';
 import { applySetting, takeSettings } from './livesettings';
 import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
@@ -247,6 +250,8 @@ export interface SessionInit {
    * saved before quail kept it.
    */
   egress?: string | null;
+  /** What the conversation had read, as saved with it (LabelGuard.toSave); null when saved before quail kept that. */
+  label?: string | null;
   /**
    * The folder the saved messages' calls ran in, when the conversation goes on in another: the project, for a worktree
    * of it. Judged from the worktree, a file read in the project counted as one outside it, from then on.
@@ -290,7 +295,7 @@ export interface SessionInit {
   drawsCards?: boolean;
   /** Nobody is there to answer or to watch: a schedule started it, and it only looks things up (unattended.ts). */
   unattended?: boolean;
-  /** What an unattended subagent may open: its parent's list. A conversation makes its own. */
+  /** A subagent's: its parent's list (Session.openable). A conversation makes its own. */
   openable?: Openable;
   /** The conversation's 3D viewer, shared by every Session the conversation passes through (/code, /chat). */
   viewer3d?: Viewer3d;
@@ -371,6 +376,12 @@ interface CompactOptions {
   budget?: number;
   tell?: (notice: string) => void;
 }
+
+/** The addresses a message brings that were there before the model: those its owner typed, and those a search gave. */
+const addressesGiven = (m: StoredMessage): string[] => [
+  ...(m.role === 'user' ? namedIn(typedWords(m)).map(targetUrl) : []),
+  ...(readSources(m.sources) ?? []).map((s) => s.url),
+];
 
 /** The owner's message as the conversation stores it; `content` has what quail put in front of their text. */
 function ownersMessage(content: string, opts: MessageOptions): StoredMessage {
@@ -514,6 +525,8 @@ export class Session {
   unsandboxed: string[][] = [];
   /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
   egress = new EgressGuard();
+  /** Whose words this conversation has read, and which of the owner's private data (shared with its subagents). */
+  labels = new LabelGuard();
   /** The folder the saved messages' calls ran in, when it isn't `cwd` (SessionInit.savedIn). */
   readonly savedIn?: string;
   /** The conversation's 3D part and scene (view3d); saved with the session. */
@@ -618,8 +631,11 @@ export class Session {
   readonly drawsCards: boolean;
   /** Nobody is there to answer or to watch (SessionInit.unattended). */
   readonly unattended: boolean;
-  /** Then: the addresses its turn may open. */
-  readonly openable?: Openable;
+  /**
+   * The addresses its owner typed and those a search gave. With nobody there, a turn opens no other (unattended.ts); in
+   * a chat that has read their calendar, another one asks first (EgressPolicy). Shared with its subagents.
+   */
+  openable: Openable;
 
   /**
    * The model the conversation is on, whatever the running turn uses: the one its saved copy names, so that a crash
@@ -667,13 +683,13 @@ export class Session {
     this.viewer3d = o.viewer3d;
     this.mockups = o.mockups;
     this.unattended = o.unattended === true;
-    if (this.unattended) this.openable = o.openable ?? new Openable();
+    this.openable = o.openable ?? new Openable();
     this.settings = this.readSettings();
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     const { messages, summary } = this.conversation.view;
     this.savedIn = o.savedIn;
-    this.noteRead(o.egress);
+    this.noteRead(o);
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     this.textHeldBack = this.placedHeldBack(o.textHeldBack);
@@ -992,11 +1008,14 @@ export class Session {
     if (secondCopy) this.title = secondCopy;
   }
 
-  /** Taints the conversation with what its saved messages read, and with the taint saved beside them. */
-  private noteRead(saved: string | null | undefined) {
+  /** Taints the conversation with what its saved messages read, and with the taint and the label saved beside them. */
+  private noteRead({ egress: saved, label }: Pick<SessionInit, 'egress' | 'label'>) {
     const { tools, viewer3d } = this;
     const cwd = this.savedIn ?? this.cwd;
-    this.egress.resume(this.conversation.view.messages, { cwd, tools, saved, viewer3d });
+    const { messages } = this.conversation.view;
+    this.egress.resume(messages, { cwd, tools, saved, viewer3d });
+    this.labels.resume(label, !this.unsaid);
+    if (!this.unattended) this.openable.add(messages.flatMap(addressesGiven));
   }
 
   private snapshot(): Snapshot {
@@ -1010,6 +1029,7 @@ export class Session {
         model: this.ownModel,
         title: this.title,
         egress: this.egress.toSave,
+        label: this.labels.toSave,
         checkpoints: this.history.saved,
         view3d: this.viewer3d?.saved,
         mockups: this.mockups?.saved,
@@ -1024,10 +1044,10 @@ export class Session {
    * Saves a copy of the conversation's first `count` messages as a conversation of its own, titled `title`, and
    * returns its row (/fork). This session and its own row stay as they are. Throws when the copy can't be saved.
    *
-   * What the conversation has read (the egress taint) goes with the copy whole, also when the message that read it is
-   * left out, as cutTo keeps it: what is left was shaped by it. Messages are judged while they are all here, whatever
-   * the guard's setting, since the copy can't be judged by one it doesn't have. The checkpoints stay behind: both
-   * conversations are in one folder, and rewinding the files under both would lose work.
+   * What the conversation has read (the egress taint and the label) goes with the copy whole, also when the message that
+   * read it is left out, as cutTo keeps it: what is left was shaped by it. Messages are judged while they are all here,
+   * whatever the guard's setting, since the copy can't be judged by one it doesn't have. The checkpoints stay behind:
+   * both conversations are in one folder, and rewinding the files under both would lose work.
    */
   saveFork(title: string | null, count: number): LoadedSession {
     const { view } = this.conversation;
@@ -1084,7 +1104,7 @@ export class Session {
     }
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
-    this.noteRead(newer.egress);
+    this.noteRead(newer);
     if (!hadRead && this.egress.taint) this.egress.fromElsewhere = true;
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.takeCount(newer.promptTokens);
@@ -1158,6 +1178,8 @@ export class Session {
   clear(o: { archiveAs?: string } = {}) {
     const { unsaid } = this;
     this.egress.reset();
+    this.labels.reset();
+    this.openable = new Openable();
     this.cutShort = undefined;
     this.textHeldBack = undefined;
     // A new conversation: a new lineage, so the next request is not compared with the last one.
@@ -1896,9 +1918,9 @@ export class Session {
    *   and creation time.
    *
    * The conversation forgets its memos (the reminder, the git status), so the next message carries them again. What
-   * the conversation has read (the egress taint) is kept: a dropped turn may have shaped what is left. The files
-   * dropped turns changed are not touched; the caller says so. This is the one place a cut is applied with all this,
-   * so every front end calls it rather than applying a cut itself.
+   * the conversation has read (the egress taint and the label) is kept: a dropped turn may have shaped what is left. The
+   * files dropped turns changed are not touched; the caller says so. This is the one place a cut is applied with all
+   * this, so every front end calls it rather than applying a cut itself.
    */
   cutTo(count: number, o: { resending?: boolean } = {}) {
     this.cutShort = undefined;
@@ -1915,6 +1937,14 @@ export class Session {
     if (this.ephemeral) return;
     if (view.messages.length || view.summary || o.resending) return this.store();
     this.removeSaved();
+  }
+
+  /**
+   * What of the owner's private data in this conversation makes a call that sends `out` ask first, as a phrase after
+   * "this conversation" (labels.ts); undefined when nothing does. Without `out`, one that could send it anywhere.
+   */
+  privateTaint(out: Outgoing = ANYWHERE): string | undefined {
+    return this.policy.privateTaint(out);
   }
 
   private needsApproval(
@@ -1934,6 +1964,7 @@ export class Session {
       autoApproveNetwork: this.config.autoApproveNetwork,
       egress: taint,
       egressOffline: taint ? this.policy.canRunOffline() : undefined,
+      privateTaint: this.privateTaint(),
     });
   }
 
@@ -1974,6 +2005,7 @@ export class Session {
       viewer3d: this.viewer3d,
       mockups: this.mockups,
       openable: this.openable,
+      hasRead: this.labels.label,
       drawsCards: this.tellsOfCards,
       paidFor: (on, cost, model) => this.paidFor(on, cost, model),
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
@@ -2195,6 +2227,14 @@ export class Session {
     return true;
   }
 
+  /** Notes what an automatic search found, and gives its event as others may have it: without the label. */
+  private noteFound(end: Extract<AgentEvent, { type: 'tool_end' }>): AgentEvent {
+    const { brings, ...result } = end.result;
+    this.openable.add(result.sources?.map((s) => s.url) ?? []);
+    if (brings) this.labels.note(brings);
+    return { ...end, result };
+  }
+
   private async *turnEvents(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
     if (!opts.steers) this.cutShort = undefined;
     this.retrySettings();
@@ -2223,8 +2263,9 @@ export class Session {
       return;
     }
     this.arriving = ownersMessage(input, opts);
+    this.labels.note(labelOfMessage(input, opts));
     // What the owner wrote, not what came with it: a briefing holds invitations, which anyone can send.
-    this.openable?.add(namedIn(opts.ownWords ?? '').map(targetUrl));
+    this.openable.add(addressesGiven(this.arriving));
     // Which model the turn runs on is settled first, with the message at hand: only that one's server is made ready.
     const { handover } = this.cutShort ?? {};
     this.cutShort = undefined;
@@ -2254,8 +2295,7 @@ export class Session {
           extra = r.value;
           break;
         }
-        if (r.value.type === 'tool_end') this.openable?.add(r.value.result.sources?.map((s) => s.url) ?? []);
-        yield r.value;
+        yield r.value.type === 'tool_end' ? this.noteFound(r.value) : r.value;
       }
     }
 
@@ -3633,6 +3673,9 @@ export class Session {
       get egress() {
         return s.egress;
       },
+      get labels() {
+        return s.labels;
+      },
       get policy() {
         return s.policy;
       },
@@ -3665,7 +3708,7 @@ export class Session {
     payload: Omit<Parameters<typeof runHooks>[2], 'cwd' | 'sessionId' | 'signal' | 'sandbox'>,
   ): Promise<Awaited<ReturnType<typeof runHooks>> | undefined> {
     if (!this.settings.hooks.some((h) => h.event === event)) return undefined;
-    return runHooks(this.settings.hooks, event, {
+    const outcome = await runHooks(this.settings.hooks, event, {
       cwd: this.cwd,
       sessionId: this.id,
       ...payload,
@@ -3673,6 +3716,9 @@ export class Session {
       sandbox: this.sandboxesProjectCommands(),
       offline: this.policy.offline(),
     });
+    // The model reads what it says, and a hook can print anything.
+    if (outcome.block || outcome.context.length) this.labels.note(UNLABELLED);
+    return outcome;
   }
 
   /**

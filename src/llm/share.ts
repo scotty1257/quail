@@ -1,4 +1,4 @@
-import { DATA_KINDS, type DataKind } from '../autonomy/label';
+import { DATA_KINDS, type DataKind, kindsIn, type Label } from '../autonomy/label';
 
 /** What a hosted model may be sent, checked again at the one door every request goes through. */
 export interface Carried {
@@ -18,6 +18,9 @@ export const GATED_IN_CHATS: readonly DataKind[] = [
   'screenImages',
   'audio',
 ];
+
+/** What a text holds of those. */
+export const gatedKinds = (l: Label): DataKind[] => kindsIn(l).filter((k) => GATED_IN_CHATS.includes(k));
 
 /** The kinds a model may not get. `here`: it runs on this Mac (runsHere), which may have all. */
 export function keptBack(here: boolean, c: Carried): DataKind[] {

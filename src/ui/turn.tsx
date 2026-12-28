@@ -5,6 +5,7 @@ import { lookBefore, printedTaint } from '../agent/egress';
 import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
+import { UNLABELLED } from '../autonomy/label';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { codeSpans } from '../interaction/codespans';
 import type { FollowupSteering } from '../interaction/followups';
@@ -517,6 +518,7 @@ export function useTurn({
         },
       });
       const judged = before && s.egress.noteLater(printedTaint('run_command', out, s.cwd, undefined, before));
+      s.labels.note(UNLABELLED); // a command prints anything
       s.conversation.apply({ kind: 'append', messages: shellRunMessages(cmd, out, r.code) });
       // Saved before the output is judged, which can take half a second: quail may be closed meanwhile.
       s.save();

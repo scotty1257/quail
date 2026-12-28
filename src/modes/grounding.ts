@@ -1,5 +1,6 @@
 import type { Message, ToolCall } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
+import { labelOfSearch } from '../agent/labels';
 import { canonicalArguments, type StoredMessage, unwrapCall } from '../agent/request';
 import type { AgentEvent } from '../agent/session';
 import { ranTool, storedResults } from '../agent/storedcall';
@@ -185,8 +186,13 @@ export async function* groundTurn(
     name: 'web_search',
     label: plan.query,
     ms: Date.now() - started,
-    // The same numbering as the [n] blocks below, so the answer's citations link to these pages.
-    result: { output: '', summary: countOf(hits.length, 'result'), sources: buildSources(hits) },
+    result: {
+      output: '',
+      summary: countOf(hits.length, 'result'),
+      // The same numbering as the [n] blocks below, so the answer's citations link to these pages.
+      sources: buildSources(hits),
+      brings: labelOfSearch(hits),
+    },
   };
   if (!hits.length) return;
 
@@ -199,13 +205,18 @@ export async function* groundTurn(
     label: top.map((h) => new URL(h.url).hostname).join(', '),
   };
   const fetchStart = Date.now();
+  // Where each page came from: a hit can lead on to another site, which then wrote it.
+  const from = top.map(({ url }) => ({ url }));
   const pages = await Promise.all(
-    top.map((h) =>
-      fetchReadable(h.url, signal, { maxChars: 3500 }).then(
+    top.map((h, i) => {
+      const asked = (url: string) => {
+        from[i] = { url };
+      };
+      return fetchReadable(h.url, signal, { maxChars: 3500, asked }).then(
         (p) => p.text,
         () => undefined,
-      ),
-    ),
+      );
+    }),
   );
   if (signal.aborted) return;
   yield {
@@ -214,7 +225,11 @@ export async function* groundTurn(
     name: 'fetch_url',
     label: top.map((h) => new URL(h.url).hostname).join(', '),
     ms: Date.now() - fetchStart,
-    result: { output: '', summary: `read ${countOf(pages.filter(Boolean).length, 'page')}` },
+    result: {
+      output: '',
+      summary: `read ${countOf(pages.filter(Boolean).length, 'page')}`,
+      brings: labelOfSearch(from.filter((_, i) => pages[i])),
+    },
   };
 
   const sources = hits.map((h, i) => {

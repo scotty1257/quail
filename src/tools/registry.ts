@@ -1,5 +1,6 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
+import type { Label } from '../autonomy/label';
 import type { Config } from '../config';
 import type { FileSide } from '../git/fileside';
 import type { CardDisplay } from '../interaction/card';
@@ -82,8 +83,13 @@ export interface ToolContext {
     signal: AbortSignal,
     progress: (text: string) => void,
   ) => Promise<ToolResult>;
-  /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
+  /**
+   * The addresses the owner typed and those a search gave, which the web tools add to. A turn nobody watches opens no
+   * other, and a chat that has read the owner's calendar asks before another (EgressPolicy).
+   */
   openable?: Openable;
+  /** What the conversation has read by now (LabelGuard): what the model writes down is made from it. */
+  hasRead?: Label;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
   progress?: (text: string) => void;
   /**
@@ -173,6 +179,11 @@ export interface ToolResult {
    * repeated-call guard tells an edit that made something new from one that undoes another. It stays with the guard.
    */
   wrote?: WroteFile;
+  /**
+   * What this result brings into the conversation, for a tool that knows it only afterwards. It wins over
+   * ToolDef.brings, and stays with the guard as that does.
+   */
+  brings?: Label;
   /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */
   ownerNotice?: string;
   /** Don't show this result in the transcript. */
@@ -255,6 +266,12 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    */
   readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
   /**
+   * What a call brings into the conversation: whose words, and which of the owner's private data (LabelGuard). By it
+   * quail decides what may leave the conversation afterwards. Never sent to a model. A tool that says nothing here, nor
+   * in its result, brings UNLABELLED.
+   */
+  brings?: (args: z.infer<S>) => Label;
+  /**
    * The call reads state that other calls change (screen look): the repeated-call guard restarts its per-turn count
    * whenever a call that changes something succeeds, so checking after every action isn't taken for a loop.
    */
@@ -302,9 +319,19 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
   return tool;
 }
 
-/** A tool from outside quail (an MCP server's): never registered, so its name can't borrow a built-in's traits. */
-export function defineExternalTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
-  return def as unknown as ToolDef;
+/**
+ * A tool from outside quail (an MCP server's): never registered, so its name can't borrow a built-in's traits. What it
+ * gives is the words of `server`, and quail can't tell what of the owner's is in them.
+ */
+export function defineExternalTool<S extends z.ZodObject>({
+  server,
+  ...def
+}: ToolDef<S> & { server?: string }): ToolDef {
+  // A saved writer has no spaces in it (parseLabel).
+  const label: Label | undefined = server
+    ? { writers: [`mcp:${server.replace(/\s+/g, '_')}`], holds: { other: [] } }
+    : undefined;
+  return { ...def, ...(label && { brings: () => label }) } as unknown as ToolDef;
 }
 
 function clean(schema: unknown): unknown {

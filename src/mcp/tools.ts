@@ -157,6 +157,7 @@ export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
     const readOnly = t.annotations?.readOnlyHint && !t.annotations.destructiveHint;
     const risk: Risk = trust || readOnly ? 'safe' : 'exec';
     return defineExternalTool({
+      server: client.name,
       name: mcpToolName(client.name, t.name),
       description: toolDescription(client.name, t),
       schema: schemaFor(t.inputSchema),

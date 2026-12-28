@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fromSite } from '../../autonomy/label';
 import { isTimeZone } from '../../interaction/card';
 import {
   buildWeatherDisplay,
@@ -193,6 +194,7 @@ export const weatherTool = defineTool({
   }),
   risk: 'network',
   traits: traitsFor({ publicResult: (a) => namesPlace(a.place), readsOnly: () => true }),
+  brings: () => fromSite('open-meteo.com'),
   label: (a) => [a.place || 'here', spanLabel(a.days ?? 1, a.part)].filter(Boolean).join(' · '),
   async run({ place, days = 1, part }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);

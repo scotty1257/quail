@@ -1,12 +1,14 @@
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import type { Config } from '../config';
+import { type Config, sharedKinds } from '../config';
 import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
+import type { Openable } from '../tools/openable';
 import { scratchRoot } from '../tools/output';
-import type { ToolDef } from '../tools/registry';
+import { type ToolDef, traitsOf } from '../tools/registry';
 import { callTaint, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
+import { ANYWHERE, type LabelGuard, type Outgoing, privateTaint } from './labels';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
 export interface EgressHost {
@@ -18,6 +20,10 @@ export interface EgressHost {
   /** The message a turn is starting with, until it is in the conversation: what it attaches counts already. */
   readonly arriving?: Message;
   readonly egress: EgressGuard;
+  /** Whose words the conversation has read, and which of the owner's private data. */
+  readonly labels: LabelGuard;
+  /** The addresses the owner typed or a search gave. Without the list, none is known. */
+  readonly openable?: Openable;
   readonly viewer3d?: Viewer3d;
 }
 
@@ -31,8 +37,28 @@ export class EgressPolicy {
 
   /** What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). */
   callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
-    if (!this.guardOn()) return undefined;
-    return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
+    const read = this.outTaint(this.outgoing(t, args));
+    return read ?? (this.guardOn() ? callTaint(t.name, args, this.taintContext(t)) : undefined);
+  }
+
+  /** What in this conversation makes a call that sends `out` ask first: a secret or a file it read, or private data. */
+  outTaint(out: Outgoing): string | undefined {
+    return this.egressTaint() ?? this.privateTaint(out);
+  }
+
+  /**
+   * The same for the owner's private data alone (see labels.ts), which no setting answers for: `askNetworkAfterSecrets`
+   * is about secrets and files. In a turn nobody watches too, where a call that asks is refused (needsAnswer).
+   */
+  privateTaint(out: Outgoing): string | undefined {
+    return privateTaint(this.s.labels.label, out, sharedKinds(this.s.config));
+  }
+
+  /** A call as privateTaint judges it. A tool that doesn't say what it sends, and where, is never known. */
+  private outgoing(t: ToolDef, args: Record<string, unknown>): Outgoing {
+    const { sendsOut, runsCommand, opensAddress } = traitsOf(t);
+    const isGiven = !opensAddress || this.s.openable?.has(opensAddress(args)) === true;
+    return { known: !sendsOut && !runsCommand && isGiven, words: JSON.stringify(args) };
   }
 
   /**
@@ -50,8 +76,14 @@ export class EgressPolicy {
   }
 
   /** How a command that runs unasked is cut off from the network once the conversation is tainted (`taint`). */
-  offline(taint = this.guardOn() ? this.egressTaint() : undefined): Offline | undefined {
-    return taint ? { note: offlineNote(taint), localPorts: localServicePorts(this.s.config) } : undefined;
+  offline(taint = this.outTaint(ANYWHERE)): Offline | undefined {
+    if (!taint) return undefined;
+    return { note: offlineNote(taint, this.endsBySetting()), localPorts: localServicePorts(this.s.config) };
+  }
+
+  /** `askNetworkAfterSecrets = false` would let a command out: the owner's private data doesn't hold it as well. */
+  private endsBySetting(): boolean {
+    return this.privateTaint(ANYWHERE) === undefined;
   }
 
   /** The egress guard is on (`[permissions] askNetworkAfterSecrets`). */
@@ -73,12 +105,15 @@ export class EgressPolicy {
    * the sandbox can't do that it is skipped, never run online.
    */
   checkRun(command: string, sandboxed: boolean): { sandbox: boolean; offline?: Offline; skip?: string } {
-    const offline = this.offline();
-    if (!offline) return { sandbox: sandboxed };
-    if (this.canRunOffline()) return { sandbox: true, offline };
+    const taint = this.outTaint(ANYWHERE);
+    if (!taint) return { sandbox: sandboxed };
+    if (this.canRunOffline()) return { sandbox: true, offline: this.offline(taint) };
+    const remedy = this.endsBySetting()
+      ? 'Run it yourself, start over with /clear, or set [permissions] askNetworkAfterSecrets = false.'
+      : 'Run it yourself, or start over with /clear.';
     return {
       sandbox: false,
-      skip: `Skipped the check \`${command}\`: this conversation ${this.egressTaint()}, and the sandbox can't cut the check off from the network here. Run it yourself, start over with /clear, or set [permissions] askNetworkAfterSecrets = false.`,
+      skip: `Skipped the check \`${command}\`: this conversation ${taint}, and the sandbox can't cut the check off from the network here. ${remedy}`,
     };
   }
 

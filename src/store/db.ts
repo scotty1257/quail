@@ -373,6 +373,8 @@ export interface SavedAbout {
   title: string | null;
   /** The egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts). */
   egress: string;
+  /** Whose words it has read and which private data, as LabelGuard.toSave wrote it; undefined leaves the saved one. */
+  label?: string;
   /** Undefined leaves the saved ones: a session that takes no checkpoints keeps those of one that did. */
   checkpoints?: SavedCheckpoint[];
   /**
@@ -393,6 +395,7 @@ const ABOUT = [
   'model',
   'title',
   'egress',
+  'label',
   'checkpoints',
   'view3d',
   'mockups',
@@ -411,6 +414,7 @@ export function aboutColumns(a: SavedAbout): AboutColumns {
     model: a.model,
     title: a.title,
     egress: a.egress,
+    label: a.label ?? null,
     checkpoints: json(a.checkpoints),
     view3d: json(a.view3d),
     mockups: json(a.mockups),
@@ -462,7 +466,7 @@ function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: 
     .prepare(
       `INSERT INTO sessions
        (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted, prompt_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ${ABOUT.map(() => '?').join(', ')}, ?, ?, ?, ?, ?)`,
     )
     .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
   saveImages(getDb(), at.id, words.messages);
@@ -860,6 +864,7 @@ const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
 type StoredSession = SessionRow & {
   messages: string;
   egress?: string | null;
+  label?: string | null;
   pinned?: string | null;
   summary?: string | null;
   compacted?: string | null;
@@ -881,6 +886,8 @@ export type LoadedSession = SessionRow &
   SavedKept & {
     messages: Message[];
     egress: string | null;
+    /** What it had read, as saved (LabelGuard.toSave); null when it was saved before quail kept that. */
+    label: string | null;
     /** The 3D viewer's scene as saved (JSON text, unchecked: Viewer3d.restoreSaved checks it); null for none. */
     view3d: string | null;
     /** The mockups as saved (JSON text, unchecked: Mockups.restoreSaved checks it); null for none. */
@@ -994,6 +1001,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     ...row,
     messages,
     egress: row.egress ?? null,
+    label: row.label ?? null,
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
     compacted: parseCompacted(row.compacted),
@@ -1792,21 +1800,25 @@ export interface Todo {
   due: string | null;
   done: number;
   created: number;
+  /** Whose words it holds (JSON, src/autonomy/label.ts), and the effect quail added it by; null for any other. */
+  label: string | null;
+  effect: number | null;
 }
 
 /**
  * Adds a todo and returns its id, one no todo has had before. SQLite would give a new row the id of the last one
  * deleted, and a card in an old conversation, which knows a todo by its id alone, would then tick the wrong todo.
+ * `label` is what the conversation that adds it has read (Todo.label).
  */
-export function addTodo(text: string, due?: string): number {
+export function addTodo(text: string, due?: string, label?: string): number {
   return Number(
     getDb()
       .prepare(
-        `INSERT INTO todos (id, text, due, created)
+        `INSERT INTO todos (id, text, due, created, label)
          SELECT 1 + max(coalesce((SELECT max(id) FROM todos), 0), coalesce((SELECT max(id) FROM deleted_todos), 0)),
-           ?, ?, ?`,
+           ?, ?, ?, ?`,
       )
-      .run(text.trim(), due ?? null, Date.now()).lastInsertRowid,
+      .run(text.trim(), due ?? null, Date.now(), label ?? null).lastInsertRowid,
   );
 }
 

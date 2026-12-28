@@ -72,6 +72,8 @@ const episode = z.object({
   mode: z.string().max(20),
   cwd: z.string().max(1000),
   at: z.number(),
+  // Refused when it is too long, never cut or left out: a cut one could not be read, and without it nothing would ask.
+  label: z.string().max(100_000).nullish(),
 });
 
 /** A device link from `quail remote login`, waiting for the owner. Kept in memory: a restart cancels it. */

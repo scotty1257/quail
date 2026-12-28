@@ -435,9 +435,16 @@ export function sendsOnlyThroughCode(t: ToolDef, args: Record<string, unknown>, 
 /** The approval reason shown for a network call after a taint, in the dialog and in a headless refusal. */
 export const egressReason = (taint: string) => `this conversation ${taint}, so network calls ask first`;
 
-/** Added to a failed command that ran offline because of a taint: why it may have failed, and how to let it out. */
-export const offlineNote = (taint: string) =>
-  `\n[network blocked: this conversation ${taint}, so commands that run without asking can't reach the network. If this needs the network, ask the user to approve it (they can leave auto mode with shift+tab), start over with /clear, or set [permissions] askNetworkAfterSecrets = false.]`;
+/** The same for keys and clicks in another app: an address typed into a browser goes out as well. */
+export const desktopReason = (taint: string) =>
+  `this conversation ${taint}, so typing and clicking in other apps asks first`;
+
+/**
+ * Added to a failed command that ran offline because of a taint: why it may have failed, and how to let it out.
+ * `bySetting`: the setting would be enough, which it isn't once private data was read (EgressPolicy.privateTaint).
+ */
+export const offlineNote = (taint: string, bySetting = true) =>
+  `\n[network blocked: this conversation ${taint}, so commands that run without asking can't reach the network. If this needs the network, ask the user to approve it (they can leave auto mode with shift+tab)${bySetting ? ', start over with /clear, or set [permissions] askNetworkAfterSecrets = false' : ', or start over with /clear'}.]`;
 
 /** The taint of a saved conversation that was compacted before quail saved what it had read (fails closed). */
 export const UNKNOWN_COMPACTED = 'was summarized before quail kept track of what it read';

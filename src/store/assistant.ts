@@ -5,14 +5,16 @@ import type { World } from '../autonomy/decide';
 import { canonical, digestOf, type Json } from '../autonomy/digest';
 import type { EffectDraft, EffectRow, EffectShown, EffectState, Origin, Receipt } from '../autonomy/effect';
 import type { Grant } from '../autonomy/grant';
-import { DATA_KINDS, join, type Label, UNLABELLED } from '../autonomy/label';
+import { DATA_KINDS, join, type Label, labelInChat, UNLABELLED } from '../autonomy/label';
 import { NUMBERS } from '../autonomy/numbers';
 import type { GrantDraft } from '../autonomy/offer';
 import { enough, RECORD, type Tally } from '../autonomy/record';
 import type { AssistantState } from '../autonomy/state';
 import type { InboxItem, Match, NewItem, NewWait, RunnerName } from '../keeper/types';
+import { gatedKinds } from '../llm/share';
+import { countOf } from '../util/count';
 import { ANY_JSON, jsonOf, LABEL, maybe, oneOf, SOURCE_NAME, WRITER } from './columns';
-import { getDb, inTransaction } from './db';
+import { getDb, inTransaction, listTodos, type Todo } from './db';
 
 /**
  * The tables of the assistant that acts, and what is asked of them (section 17 of
@@ -154,6 +156,37 @@ WHERE state = 'running' AND (:id IS NULL OR id = :id) RETURNING id, state`;
 /** The to-dos a chat's context may name: not those quail added by itself. The rest are only counted. */
 export const TODOS_FOR_CHAT = `SELECT t.* FROM todos t LEFT JOIN effects e ON e.id = t.effect
 WHERE t.done = 0 AND (t.effect IS NULL OR e.decided_by = 'owner') ORDER BY t.id`;
+
+/**
+ * The open to-dos in the order of the list, as a chat is told of them. What isn't `named` can hold the words of a
+ * stranger, which in a chat's context would be an instruction from them. `byQuail` was added on nobody's word. `held` has
+ * the owner's mail, calendar, messages or screen in it, as its label says: every new chat would have read those, and
+ * would ask before anything leaves it.
+ */
+export function todosForChat(): { named: Todo[]; held: Todo[]; byQuail: Todo[] } {
+  const may = new Set(
+    getDb()
+      .prepare(TODOS_FOR_CHAT)
+      .all()
+      .map((t) => t.id),
+  );
+  const open = listTodos();
+  const byQuail = open.filter((t) => !may.has(t.id));
+  const isHeld = (t: Todo) => gatedKinds(labelInChat(t.label)).length > 0;
+  const rest = open.filter((t) => may.has(t.id));
+  return { named: rest.filter((t) => !isHeld(t)), held: rest.filter(isHeld), byQuail };
+}
+
+/** What a chat hears of the to-dos it isn't told: how many there are, and where. */
+export function todosCounted({ held, byQuail }: Pick<ReturnType<typeof todosForChat>, 'held' | 'byQuail'>): string[] {
+  const [h, q] = [held.length, byQuail.length];
+  return [
+    h
+      ? `${countOf(h, 'to-do')} with something from the user's mail, calendar, messages or screen ${h === 1 ? 'is' : 'are'} left out here: todos with action "list" shows ${h === 1 ? 'it' : 'them'}.`
+      : '',
+    q ? `${countOf(q, 'to-do')} quail added ${q === 1 ? 'is' : 'are'} waiting on the Assistant page.` : '',
+  ].filter(Boolean);
+}
 
 /**
  * Ends every standing yes for a kind and place: the one that decided the row the owner judged, one that has taken its

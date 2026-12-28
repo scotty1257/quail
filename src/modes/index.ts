@@ -5,6 +5,7 @@ import { detectBuild, detectTest } from '../agent/checks';
 import type { PinnedFacts } from '../agent/compaction';
 import type { Conversation } from '../agent/conversation';
 import { type FileHistory, forwardFileHistory, openFileHistory } from '../agent/filehistory';
+import type { Outgoing } from '../agent/labels';
 import type { SavedCopy } from '../agent/savedcopy';
 import type { AgentEvent, TurnWords } from '../agent/session';
 import { Session } from '../agent/session';
@@ -13,6 +14,7 @@ import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
 import { docsLeftOut } from '../apidocs/sources';
 import { remindersTool } from '../apple';
+import { FILE_TEXT, REMEMBERED } from '../autonomy/label';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
@@ -28,7 +30,8 @@ import { isGone, listProjectFiles, projectFiles, sh } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import type { Listing } from '../repo/tree';
 import { decide, type Instructions, type Rules, trustedInstructions } from '../settings';
-import { allMemories, listTodos } from '../store/db';
+import { todosCounted, todosForChat } from '../store/assistant';
+import { allMemories } from '../store/db';
 import { ASK_USER, askUserTool } from '../tools/ask';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
@@ -38,7 +41,7 @@ import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { imageGenTool } from '../tools/imagegen';
 import { locationTools } from '../tools/location';
 import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
-import { macNotesTool, memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
+import { macNotesTool, memoryTool, notesTool, nowTool, todoLabel, todoLine, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenTool } from '../tools/screen';
@@ -70,12 +73,14 @@ function webTools(c: Config): ToolDef[] {
  * What tainted the conversation, when automatic search must not run: grounding builds its query from the recent
  * messages, and a fast model can copy part of a secret the conversation read into that query, which then leaves the
  * machine without the human being asked (the web tools would ask, see egress.ts). Scans the messages added since the
- * last look, and honours `[permissions] askNetworkAfterSecrets = false` the same way the approvals do.
+ * last look, and honours `[permissions] askNetworkAfterSecrets = false` the same way the approvals do. The owner's
+ * private data stops it as it stops a look-up by the model; `typed` stands in for the query, which is made from it.
  */
-function groundingTaint(s: Session): string | undefined {
-  if (s.config.permissions.askNetworkAfterSecrets === false) return undefined;
+function groundingTaint(s: Session, typed: string): string | undefined {
+  const search: Outgoing = { known: true, words: typed };
+  if (s.config.permissions.askNetworkAfterSecrets === false) return s.privateTaint(search);
   s.egress.scan(s.conversation.view.messages, s.cwd);
-  return s.egress.taint;
+  return s.egress.taint ?? s.privateTaint(search);
 }
 
 export function toolsFor(mode: Mode, c: Config): ToolDef[] {
@@ -386,25 +391,32 @@ const TODOS_CARD_LINE =
   'If the user asks what is on this list or what they have to do, call todos with action "list" instead of writing it out: it shows them the list on a card.';
 
 /** The open todos as chat's per-message context has them, or nothing when there are none. */
-function openTodos(tellsOfCards: boolean): string {
-  const todos = listTodos().map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
-  if (!todos.length) return '';
-  return ['Open todos:', ...firstLines(todos, 10, 'todo'), ...(tellsOfCards ? [TODOS_CARD_LINE] : [])].join('\n');
+function openTodos(all: ReturnType<typeof todosForChat>, tellsOfCards: boolean): string {
+  const todos = all.named.map((t) => `- ${todoLine(t)}`);
+  const list = todos.length ? ['Open todos:', ...firstLines(todos, 10, 'todo')] : [];
+  return [...list, ...todosCounted(all), ...(todos.length && tellsOfCards ? [TODOS_CARD_LINE] : [])].join('\n');
 }
 
-/** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
+/**
+ * Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable).
+ * The session notes whose words they are (LabelGuard).
+ */
 function chatContext(s: Session, panes: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
   // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
   // list is all there is.
   const about = profileForPrompt('chat');
   const heading = about ? 'Relevant memories:' : 'What you remember about the user:';
+  const todos = todosForChat();
+  if (about || memories.length) s.labels.note(REMEMBERED);
+  if (panes.length) s.labels.note(FILE_TEXT);
+  for (const todo of todos.named) s.labels.note(todoLabel(todo));
   return [
     '<context>',
     `Current time: ${nowString()}`,
     about ? `About the user:\n${about}` : '',
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
-    openTodos(s.tellsOfCards),
+    openTodos(todos, s.tellsOfCards),
     searchOffLine(s),
     s.unattended ? UNATTENDED_LINE : '',
     ...panes,
@@ -786,6 +798,8 @@ export function createSession(o: {
   rules?: Partial<Rules>;
   /** The egress taint saved with a resumed session (see SessionInit.egress). */
   egress?: string | null;
+  /** What a resumed session had read, as saved with it (see SessionInit.label). */
+  label?: string | null;
   /** Where the saved messages' calls ran, when that isn't `cwd` (see SessionInit.savedIn). */
   savedIn?: string;
   /** The pinned facts and summary saved with a resumed session (see SessionInit.pinned). */
@@ -913,7 +927,9 @@ export function createSession(o: {
     if (s.mode === 'work') {
       // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
       yield* checkpointTurn(s, shown);
-      return gitStatusBlock(s);
+      const git = gitStatusBlock(s);
+      if (git) s.labels.note(FILE_TEXT);
+      return git;
     }
     const panes = [...view3dContext(s, yield* settleViewer(s, signal)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
@@ -938,6 +954,7 @@ export function createSession(o: {
           if (docs) blocks.push(`<api_reference>\n${docs}\n</api_reference>`);
         } catch {}
       }
+      if (blocks.length) s.labels.note(FILE_TEXT);
       return blocks.join('\n\n') || undefined;
     }
     let context: string | undefined;
@@ -947,6 +964,7 @@ export function createSession(o: {
       context = chatContext(s, panes);
     } else {
       const about = profileForPrompt(s.mode);
+      if (about) s.labels.note(REMEMBERED);
       context = [
         '<context>',
         `Current time: ${nowString()}`,
@@ -960,7 +978,7 @@ export function createSession(o: {
     // 'auto': the model calls web_search itself when it needs facts, as with any other tool.
     // 'always': search before every answer that isn't chit-chat.
     if (s.grounding !== 'always') return context;
-    const taint = groundingTaint(s);
+    const taint = groundingTaint(s, searchable);
     if (taint) {
       yield {
         type: 'notice',
@@ -1013,6 +1031,7 @@ export function createSession(o: {
     drawsCards: o.drawsCards,
     unattended: o.unattended,
     egress: o.egress,
+    label: o.label,
     savedIn: o.savedIn,
     pinned: o.pinned,
     summary: o.summary,
@@ -1096,6 +1115,7 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
   child.allowed = parent.allowed;
   // One conversation's taint: what the child reads reaches the parent through its report, and the reverse.
   child.egress = parent.egress;
+  child.labels = parent.labels;
   child.planMode = false;
   child.escalateAfter = 0; // the parent decides about escalation
   if (def.think !== undefined) child.think = thinkAsAsked(child.config, child.model, child.mode, def.think);

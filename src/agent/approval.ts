@@ -2,7 +2,7 @@ import { canSandbox, sandboxRootProblem } from '../sandbox';
 import { decide, denyRuleFor, type Rules } from '../settings';
 import { type Risk, type ToolContext, type ToolDef, traitsOf } from '../tools/registry';
 import { displayPath } from '../tools/sensitive';
-import { egressReason, sendsOnlyThroughCode, sendsOut } from './egress';
+import { desktopReason, egressReason, sendsOnlyThroughCode, sendsOut } from './egress';
 
 /** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule (`denyRule`, as written). */
 export type Approval = { ask: boolean; reason?: string; deny?: string; denyRule?: string };
@@ -37,6 +37,8 @@ export interface ApprovalState {
    * lets a script run unasked after a taint; without it every exec command counts as sending data out.
    */
   egressOffline?: boolean;
+  /** What of the owner's private data the conversation has read (EgressPolicy.privateTaint). */
+  privateTaint?: string;
   /** The model wrote this call as text, or one that didn't run (TurnState.sentBack): anything beyond a read asks. */
   recovered?: boolean;
 }
@@ -45,8 +47,8 @@ export interface ApprovalState {
  * The approval decision for one tool call, pulled out of Session so a test can call it. The order matters: a deny rule
  * wins over everything; then a recovered call asks; then a tool's alwaysAsk (protected writes, secret reads) asks even
  * under an allow rule and in auto mode; then, once the conversation is tainted (`egress`, see egress.ts), a call that
- * can send data out asks the same way; then ask and allow rules; then the tool's risk with auto mode and "always
- * allow" answers.
+ * can send data out asks the same way, and after the owner's private data (`privateTaint`) so do keys and clicks in
+ * another app; then ask and allow rules; then the tool's risk with auto mode and "always allow" answers.
  *
  * After a taint, a command whose only way out is code it runs (`swift build`, sendsOnlyThroughCode) is judged as
  * usual where the sandbox runs it offline (`egressOffline`): run unasked, it runs in the sandbox with the network off
@@ -71,7 +73,9 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
   // Desktop input (the screen tool) runs no code, so whether the sandbox can cut the network off doesn't matter to it.
-  const runsCode = risk === 'exec' && !traitsOf(t).desktopInput;
+  const { desktopInput } = traitsOf(t);
+  const runsCode = risk === 'exec' && !desktopInput;
+  if (s.privateTaint && risk === 'exec' && desktopInput) return { ask: true, reason: desktopReason(s.privateTaint) };
   if (s.egress && (sendsOut(t, args, risk) || (runsCode && s.egressOffline === false))) {
     const egress = { ask: true, reason: egressReason(s.egress) };
     if (s.egressOffline !== true || !sendsOnlyThroughCode(t, args, risk)) return egress;
