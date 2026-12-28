@@ -73,7 +73,8 @@ export function carriedReasoning(
   return { details, replies, answered: sent.digest('hex') };
 }
 
-const keptReasoning = (m: StoredMessage | undefined): OwnReasoning | undefined =>
+/** The reasoning kept with a message, whether it goes back now or not. */
+export const keptReasoning = (m: StoredMessage | undefined): OwnReasoning | undefined =>
   m?.ownReasoning === 'gone' ? undefined : m?.ownReasoning;
 
 /** `history` once a server refused the reasoning of `replies`: it is never sent again, also after a save. */

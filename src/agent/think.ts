@@ -1,5 +1,6 @@
 import type { Think } from '../llm/backend';
 import { calibration, type ThinkToggle, updateCalibration } from '../llm/calibration';
+import { levelOf } from '../llm/thinklevels';
 import type { StepType } from '../telemetry';
 import type { NoticeTopic } from './events';
 
@@ -119,6 +120,25 @@ export function observeThinkToggle(
     ? `${lead}. Thinking stays fixed for this model from now on: quail remembers this for ${model} and checks again in 30 days.`
     : `${lead}, so thinking stays fixed for the rest of this session. If it happens in another session too, quail keeps thinking fixed for this model.`;
   return o.byUser ? { text, topic: 'thinking' } : { text, topic: 'thinking', chip: THINK_CHANGED_CHIP };
+}
+
+/**
+ * The notice when a server refused the thinking a step asked for (`sent`) and quail got the answer another way, with
+ * thinking `off` or as the model does by itself: what happened, the server's reason, and what to change. It happens
+ * again at every such step, since nothing says that the model never takes it. `chosen` is the owner's level: where it
+ * was quail that turned thinking off for a step, there is only its router to change, and nothing without that.
+ */
+export function thinkingRefusedNotice(
+  model: string,
+  o: { reason: string; sent: Think | undefined; chosen: Think | undefined; off: boolean; policy: ThinkPolicy },
+): string | undefined {
+  const reason = `The reason given was: ${o.reason.trimEnd().replace(/(?<![.!?])$/, '.')}`;
+  if (o.off)
+    return `This answer came without thinking: ${model} wants reasoning from earlier steps back that this conversation no longer has. ${reason} Start a new conversation to think again, or turn thinking off with /think, which saves asking twice.`;
+  if (o.sent !== false || !o.chosen)
+    return `Thinking could not be set to ${levelOf(o.sent)}: ${model} refused it and answered in its own way. ${reason} Choose another level with /think.`;
+  if (o.policy !== 'router') return undefined;
+  return `Thinking could not be turned off after a tool call, where quail does without it: ${model} refused that and answered in its own way. ${reason} Set policy = "fixed" under [thinking] in config.toml to keep your level at every step.`;
 }
 
 /** Runaway generation: the same chunk of text keeps coming back. */

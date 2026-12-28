@@ -206,14 +206,17 @@ export interface ErrorDetail {
   overflow?: ContextOverflow;
   /** How long the server asked to wait before the next request (its Retry-After header). */
   retryAfterMs?: number;
-  /** Set when a hosted server refused the request in words about thinking, which may only be a mention of it. */
+  /** Set when OpenRouter refused the request in words about thinking, which may only be a mention of it. */
   namesThinking?: boolean;
+  /** Set beside namesThinking when what the server wants is the reasoning of an earlier reply, which it didn't get. */
+  lacksReasoning?: boolean;
 }
 
 export class BackendError extends Error {
   readonly overflow?: ContextOverflow;
   readonly retryAfterMs?: number;
   readonly namesThinking?: boolean;
+  readonly lacksReasoning?: boolean;
   /** What the request cost all the same; absent, or with nothing in it, when there was nothing to pay for. */
   cost?: RequestCost;
 
@@ -230,6 +233,7 @@ export class BackendError extends Error {
     this.overflow = detail.overflow;
     this.retryAfterMs = detail.retryAfterMs;
     this.namesThinking = detail.namesThinking;
+    this.lacksReasoning = detail.lacksReasoning;
   }
 }
 

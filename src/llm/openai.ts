@@ -371,6 +371,25 @@ const refusesThinking = (text: string, id: string): boolean =>
 const namesThinking = (error: string, id: string): boolean =>
   /think|thought|reasoning/i.test(withoutModelId(error, id)) && !NOT_A_FEATURE.test(error);
 
+/**
+ * How servers say that they think and got an earlier reply without its reasoning: Moonshot "reasoning_content is missing
+ * in assistant tool call message", DeepSeek "The `reasoning_content` in the thinking mode must be passed back", Claude
+ * "Expected `thinking` or `redacted_thinking`, but found `tool_use`". Only these: the newest Claude models refuse to have
+ * thinking turned off, which is what helps here, so any other words are taken for a trouble with the field.
+ */
+const LACKS_REASONING =
+  /reasoning_content\W{0,3} (?:is missing|.{0,40}must be passed back)|missing \W{0,3}reasoning_content|expected \W{0,3}(?:redacted_)?thinking\W{1,3} or |must start with a thinking block/i;
+
+/** What the words of a refusal say about thinking (ErrorDetail): of OpenRouter's, as no other gets a field for it. */
+function aboutThinking(
+  r: RemoteModel,
+  error: string,
+  id: string,
+): Pick<ErrorDetail, 'namesThinking' | 'lacksReasoning'> {
+  if (r.provider !== 'openrouter' || !namesThinking(error, id)) return {};
+  return { namesThinking: true, lacksReasoning: LACKS_REASONING.test(error.slice(0, SEARCHED_CHARS)) };
+}
+
 /** How much of an error is searched for the model's id, which takes time with the square of a text like "a/a/a/…". */
 const SEARCHED_CHARS = 2000;
 
@@ -405,6 +424,20 @@ function errorWords(j: { error?: unknown; message?: unknown; detail?: unknown })
   return (
     str(j.error) ?? str((j.error as { message?: unknown } | undefined)?.message) ?? str(j.message) ?? str(j.detail)
   );
+}
+
+/**
+ * `said` with what the provider itself answered, which OpenRouter puts beside its own "Provider returned error". Only for
+ * the owner to read: what kind of error it is goes by OpenRouter's words.
+ */
+function withProvidersWords(said: string, error: unknown): string {
+  const raw = (error as { metadata?: { raw?: unknown } } | undefined)?.metadata?.raw;
+  if (typeof raw !== 'string' || !raw.trim() || HTML_PAGE.test(raw)) return said;
+  let words = raw;
+  try {
+    words = errorWords(JSON.parse(raw)) ?? raw;
+  } catch {}
+  return said.includes(words) ? said : `${said}: ${words.slice(0, 400)}`;
 }
 
 /** The longest wait quail believes: a monthly limit. A header that says more ("Infinity", the year 9999) says nothing. */
@@ -446,13 +479,15 @@ async function fail(res: Response, r: RemoteModel, model: string): Promise<never
       { retryAfterMs },
     );
   let msg = body;
+  let shown = body;
   let sizes: ContextOverflow = {};
   try {
     const j = JSON.parse(body) as { error?: unknown };
     msg = errorWords(j) ?? body;
+    shown = refusesRequest(s) ? withProvidersWords(msg, j.error) : msg;
     sizes = overflowFields(j.error);
   } catch {}
-  if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — ${refusedKeyAdvice(r)}`;
+  if (s === 401 || s === 403) shown = msg = `${msg || 'unauthorized'} — ${refusedKeyAdvice(r)}`;
   if (s === 429)
     throw new RemoteError(
       `${r.provider} is rate-limiting requests (429)${msg ? `: ${msg.slice(0, 400)}` : ''}. ${wait || 'Wait a moment'}, or check your plan's limits.`,
@@ -460,7 +495,7 @@ async function fail(res: Response, r: RemoteModel, model: string): Promise<never
       { retryAfterMs },
     );
   // llama-server's router answers a model whose server exited while loading with a bare "failed to load".
-  let text = explainRouterError(`${r.provider} ${s}: ${msg.slice(0, 400)}`);
+  let text = explainRouterError(`${r.provider} ${s}: ${shown.slice(0, 400)}`);
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
   if (feature && refusesRequest(s) && refusesThinking(msg, model)) throw new BackendError(text, 'no_think', s);
@@ -472,7 +507,7 @@ async function fail(res: Response, r: RemoteModel, model: string): Promise<never
   throw new RemoteError(text, s, {
     retryAfterMs,
     overflow: overflow && { ...overflow, ...sizes },
-    namesThinking: refusesRequest(s) && r.kind !== 'llama-server' && namesThinking(body, model),
+    ...(refusesRequest(s) ? aboutThinking(r, body, model) : {}),
   });
 }
 
@@ -601,33 +636,37 @@ function wholeReply(body: string): Chunk | undefined {
 
 /** How an error without a status says that the request is at fault, in its `code`, `type` or `status`. */
 const INVALID_REQUEST = /invalid[ _](?:request|argument|prompt)|bad[ _]request/i;
-/** A trouble that passes, whatever else its words name: "The reasoning model is overloaded". */
-const PASSES = /overload|unavailable|time[ds]?[ -]?out|busy|try again/i;
+/**
+ * A trouble that passes, whatever else its words name ("The reasoning model is overloaded"), by its `code` or `type`
+ * (server_error, rate_limit_exceeded, overloaded_error) or by its message.
+ */
+const PASSES =
+  /(?:server|api)_error|internal (?:server )?error|rate[ _]limit|overload|unavailable|time[ds]?[ -]?out|deadline[ _]exceeded|at capacity|\bconnection\b|busy|try again/i;
 
 /**
  * The status that the error a server sent inside its stream stands for: `code` is the one it would have answered with
- * before the stream began. Without one, it is a 400 when its words say that the request is at fault, or are about
- * thinking (a refusal of the reasoning, mostly), and else the server failed (500), which may pass.
+ * before the stream began. Without one, the server failed (500), which may pass, unless it is known to refuse the
+ * reasoning (400). A hosted one is also taken to refuse the request when its words say that this is at fault, or are
+ * about thinking (a refusal of the reasoning, mostly), and don't sound like a trouble that passes.
  */
-function streamStatus(error: unknown, model: string): number {
+function streamStatus(r: RemoteModel, error: unknown, model: string): number {
   const code = Number((error as { code?: unknown }).code);
   if (code >= 400 && code < 600) return code;
   const said = JSON.stringify(error);
-  if (refusesReasoning(said) || INVALID_REQUEST.test(said)) return 400;
-  return namesThinking(said, model) && !PASSES.test(said) ? 400 : 500;
+  if (refusesReasoning(said)) return 400;
+  if (r.kind === 'llama-server' || PASSES.test(said)) return 500;
+  return INVALID_REQUEST.test(said) || namesThinking(said, model) ? 400 : 500;
 }
 
 /** The error a server sent inside its stream, in its own words. A 400 isn't asked again (streamStatus). */
 function streamError(r: RemoteModel, error: unknown, model: string): BackendError {
   const msg = errorWords({ error }) ?? JSON.stringify(error).slice(0, 400);
-  const text = `${r.provider}: ${msg}`;
+  const status = streamStatus(r, error, model);
+  const text = `${r.provider}: ${refusesRequest(status) ? withProvidersWords(msg, error) : msg}`;
   const overflow = contextOverflow(msg);
   if (overflow) return new RemoteError(text, 400, { overflow });
   if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
-  const status = streamStatus(error, model);
-  const aboutThinking =
-    refusesRequest(status) && r.kind !== 'llama-server' && namesThinking(JSON.stringify(error), model);
-  return new RemoteError(text, status, { namesThinking: aboutThinking });
+  return new RemoteError(text, status, refusesRequest(status) ? aboutThinking(r, JSON.stringify(error), model) : {});
 }
 
 /**

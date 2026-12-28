@@ -162,7 +162,7 @@ import {
   tryItMessage,
 } from './finishnudges';
 import { applySetting, takeSettings } from './livesettings';
-import { type CarriedReasoning, carriedReasoning, withReasoningRefused } from './ownreasoning';
+import { type CarriedReasoning, carriedReasoning, keptReasoning, withReasoningRefused } from './ownreasoning';
 import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
@@ -209,7 +209,7 @@ import { withSpokenContext } from './spoken';
 import { NOTHING_OWED, owedBy, owedIn, type Steering, withSteerContext, withWorkCutShort } from './steer';
 import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
-import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
+import { observeThinkToggle, routeThinking, storedToggleUnsafe, thinkingRefusedNotice } from './think';
 import { toolAsked } from './toolcall';
 import { type ApprovedReads, callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
 import {
@@ -511,6 +511,8 @@ export class Session {
   private underestimate = 1;
   /** The owner was told that images of this conversation are gone. */
   toldGone = false;
+  /** The models the owner was told of that they refuse thinking as it is set (thinkingRefusedNotice). */
+  toldThinking = new Set<string>();
   /** Where the conversation is saved, and what of it is. */
   savedCopy: SavedCopy;
   /**
@@ -1350,15 +1352,21 @@ export class Session {
   /**
    * The tokens of `counted`, which covers the first `count` messages, with the reasoning that goes along with them now.
    * Servers count less of the reasoning than its size suggests, down to none of it, so what no longer goes along takes
-   * the count down to what the words take, and no further. A count from a save was taken down before (snapshot).
+   * the count down to what the words take, and no further. A count from a save was taken down before (snapshot), by no
+   * more than all the reasoning that is kept, which limits how far the words can take it up again.
    */
   private recounted(counted: Pick<CountedSize, 'tokens' | 'reasoning' | 'saved'>, count: number): number {
     const { tokens, reasoning, saved } = counted;
     const now = tokens + this.tokensOfReasoning(this.carriedChars(count) - reasoning);
     if (now >= tokens && !saved) return Math.max(1, now);
     const sizeOf = this.messageSizer(0);
-    const words = this.conversation.view.messages.slice(0, count).reduce((a, m) => a + sizeOf(m), this.prefixTokens(0));
-    return Math.max(1, now, saved ? words : Math.min(tokens, words));
+    const covered = this.conversation.view.messages.slice(0, count);
+    const words = covered.reduce((a, m) => a + sizeOf(m), this.prefixTokens(0));
+    // In the size of its writer's tokens, by which the save took it off.
+    const sizeKept = (m: StoredMessage) =>
+      estimateDetails(m.by ?? this.model, keptReasoning(m)?.details ?? [], { headroom: 0 });
+    const kept = saved ? covered.reduce((n, m) => n + sizeKept(m), 0) : 0;
+    return Math.max(1, now, Math.min(tokens + kept, words));
   }
 
   /**
@@ -2752,6 +2760,7 @@ export class Session {
     const req = buildRequest({ prefix: this.frozenPrefix, history, reasoning, model: this.model });
     const carried = this.carriedTo();
     let own = carried?.details;
+    let thinkingRefused: string | undefined;
     // The owner's level as this request read it: they may change it while the reply streams.
     const chosenThink = this.think;
     const stepThink = state.noThinkOnce
@@ -2814,6 +2823,14 @@ export class Session {
           own = undefined;
           if (carried) this.forgetReasoning(carried.replies);
         },
+        onReasoningLeftOut: () => {
+          own = undefined;
+        },
+        onThinkingRefused: ({ message: reason }, off) => {
+          const { policy } = this.config.thinking;
+          const why = { reason, sent: stepThink, chosen: chosenThink, off, policy };
+          if (!this.toldThinking.has(this.model)) thinkingRefused = thinkingRefusedNotice(this.model, why);
+        },
         refuseTooLong: true,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
@@ -2851,6 +2868,10 @@ export class Session {
             if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
           const reload = await this.reloadCause(ev.stats.metrics, { step, prevUse, sentAt, serverStarted });
           if (reload?.notice) yield { type: 'notice', text: reload.notice };
+          if (thinkingRefused) {
+            this.toldThinking.add(this.model);
+            yield { type: 'notice', topic: 'thinking', tone: 'info', text: thinkingRefused };
+          }
           // Out of tokens while still thinking: nothing usable came back.
           const { doneReason } = ev.stats.metrics;
           if (doneReason === 'length' && !m.tool_calls?.length && !m.content.trim() && !state.leftOutCall) {
@@ -3212,6 +3233,8 @@ export class Session {
     this.answeredBy = this.model;
     // After the reply is stored: the count covers it.
     this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
+    // Reasoning that stayed out of this request alone goes with the next one, on top of this count.
+    if (!o.sentReasoning) this.counted.reasoning -= this.carriedChars(this.conversation.view.messages.length - 1);
     this.countedBy.set(this.model, {
       tokens: this.counted.tokens,
       messages: this.conversation.view.messages,

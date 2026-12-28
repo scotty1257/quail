@@ -160,6 +160,27 @@ describe('reasoning that no longer goes back', () => {
   });
 });
 
+describe('reasoning that stayed out of one request only', () => {
+  it('counts again in the next, and is not taken for what the server refused', async () => {
+    reasonsFor(4000);
+    const s = await session();
+    s.think = true;
+    await talk(s, 5);
+    const answer = router.responder!;
+    router.responder = (b) => (b.reasoning ? { error: { status: 400, message: 'thinking: bad tag' } } : answer(b));
+    await talk(s, 1, 'in trouble');
+    expect(carriedBy(router).at(-1)).toEqual([]);
+    router.responder = answer;
+    const count = s.lastPromptTokens;
+    router.requests = [];
+    await talk(s, 1, 'after it');
+    expect(carriedBy(router)[0]).toHaveLength(6);
+    // Without the reasoning it would be a third of that.
+    expect(count / sizeOf(router.requests[0])).toBeGreaterThan(0.85);
+    expect(count).toBeLessThan(sizeOf(router.requests[0]));
+  });
+});
+
 describe('a server that counts little of the reasoning', () => {
   /** What the words of the conversation take without any of it, as the server counts. */
   const inWords = (s: Session) =>
@@ -205,6 +226,21 @@ describe('a server that counts little of the reasoning', () => {
     const elsewhere = await session({ mode: 'chat', model: GPT, saved: s.savedId });
     expect(elsewhere.lastPromptTokens / inWords(s)).toBeGreaterThan(0.8);
   });
+
+  it.each([0, 0.25])(
+    'is not taken for more than it was before the save, for all its symbols: %d of it',
+    async (share) => {
+      const s = await session({ mode: 'chat' });
+      // Quail takes a token of code for fewer characters than this server does.
+      const code = () => 'if (a[i] != b[j]) { x += f(y, z); }\n'.repeat(200);
+      reasonsFor(2000, code, share);
+      await talk(s, 6);
+      const before = s.lastPromptTokens;
+      const elsewhere = await session({ mode: 'chat', model: GPT, saved: s.savedId });
+      expect(elsewhere.lastPromptTokens / before).toBeLessThan(1.05);
+      expect(elsewhere.lastPromptTokens / inWords(s)).toBeGreaterThan(0.8);
+    },
+  );
 });
 
 describe('reasoning that goes back', () => {
@@ -282,8 +318,9 @@ describe('a window that is nearly full soon after a compaction', () => {
 });
 
 describe('a long turn that begins with a paste too long to take out', () => {
-  /** A turn of 14 small calls, each after `per` tokens of reasoning, on a server with this window. */
-  async function longTurn(o: { window: number; paste: number; per: number }) {
+  /** A turn of `count` small calls (14), each after `per` tokens of reasoning, on a server with this window. */
+  async function longTurn(o: { window: number; paste: number; per: number; count?: number }) {
+    const { count = 14 } = o;
     const s = await session({ patch: { context: { default: o.window } } });
     let calls = 0;
     router.responder = (body) => {
@@ -291,7 +328,7 @@ describe('a long turn that begins with a paste too long to take out', () => {
       if (no) return no;
       const usage = { prompt_tokens: sizeOf(body), completion_tokens: o.per + 30 };
       if (body.response_format) return { content: SUMMARY, usage };
-      const more = calls < 14 ? call('read_file', { path: `${calls++ % 12}.txt` }) : { content: 'ok' };
+      const more = calls < count ? call('read_file', { path: `${calls++ % 12}.txt` }) : { content: 'ok' };
       return { ...thought('x', { ...more, usage }, heavy(o.per)) };
     };
     const said = await told(s, text(o.paste));
@@ -299,6 +336,7 @@ describe('a long turn that begins with a paste too long to take out', () => {
     return {
       steps: requests.filter((r) => !r.response_format && !tooLong(r, o.window)).length,
       summaries: requests.filter((r) => r.response_format).length,
+      carried: carriedBy(router).map((d) => d.length),
       refused: requests.filter((r) => tooLong(r, o.window)).length,
       without: carriedBy(router)
         .slice(1)
@@ -320,6 +358,14 @@ describe('a long turn that begins with a paste too long to take out', () => {
     expect(turn.without).toBeLessThanOrEqual(times);
     // Told once, and it can be the step just before that lost its reasoning.
     expect(turn.left).toEqual(turn.without ? [LEFT_OUT] : []);
+  });
+
+  it.each([
+    [2400, 'keeps it when it is less than 15% of the room', [0, 1, 2, 3]],
+    [3000, 'goes without it when it is more', [0, 1, 2, 0]],
+  ])('nearly full, with three times %i tokens of reasoning, it %s', async (per, _, carried) => {
+    const turn = await longTurn({ window: WINDOW, paste: 42_000, per, count: 3 });
+    expect(turn).toMatchObject({ carried, summaries: 0, refused: 0, errors: [] });
   });
 
   it('gets a summary when the reasoning is a real share of the window, and the rest is well below what is too much', async () => {
@@ -384,5 +430,15 @@ describe('a compaction', () => {
     }
     expect(left[0]).toBe(left[1]);
     expect(left[0]).toBeLessThan(18);
+  });
+
+  it.each([
+    [7000, 'nothing'],
+    [9000, 'compacted'],
+  ])('is made for the reasoning alone when that is over 15%% of the room: %i tokens, %s', async (tokens, outcome) => {
+    const s = await session();
+    reasonsFor(tokens, () => 'ok');
+    await run(s, text(11_000));
+    expect(await s.compact()).toBe(outcome);
   });
 });
