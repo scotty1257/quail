@@ -12,7 +12,7 @@ work as well in quail as it does elsewhere.
 
 1. `read_file` opens PDFs, Office files and pictures.
 2. `ask_expert`: the local model asks a stronger one.
-3. `browser`: built only after the author has said yes to section 3.
+3. `browser`: the model uses web pages in a window of its own.
 4. A hosted model gets its own reasoning back between tool calls.
 5. Pictures that tools make can go to a hosted model, when the author allows it.
 
@@ -67,23 +67,33 @@ quail deciding, as today after three failures: it stays, for the model that does
 - The expert thinks at the level set for it under `[thinking.models]`, else at its own default. Its answer comes back
   as the tool's result, cut like any other. What it cost is counted in the turn as "advice".
 
-## 3. browser (needs the author's yes)
+## 3. browser
+
+Approved by the author on 2026-12-27, with one question per site ("Ask once per site").
 
 `fetch_url` reads a page's HTML; it can't sign in, press a button or run a page's scripts, and quail can't look at the
 web app it just built.
 
-**Approaches.** (a) *The installed Chrome, driven by quail over a private pipe (proposed)*: no dependency, no open port.
+**Approaches.** (a) *The installed Chrome, driven by quail over a private pipe (chosen)*: no dependency, no open port.
 (b) Playwright: a large dependency with browsers of its own. (c) The `screen` tool on the author's Chrome: slow, takes
 the pointer, and acts with all their sign-ins.
 
 - One tool, shaped like `screen`, which the local model knows: `open`, `look` (the page as a numbered list), `click`,
-  `type`, `key`, `back`, `console`, `screenshot`.
-- A visible window with a profile of its own, so none of the author's sign-ins are in it but those they make there.
-- Pages on localhost: after the first yes, everything runs. Any other site: opening counts as `network`, and each
-  click or typing asks, in auto mode too. Private addresses, files, downloads and passwords are refused.
-- What a page says is a web page's words, marked as such, and counts for the egress guard.
-
-Open for the author: whether clicks on sites other than localhost should ask each time, once per site, or not at all.
+  `type`, `key`, `scroll`, `back`, `console`, `screenshot`, `close`. Offered where `screen` is: chat, and code behind
+  tool_search. Not to subagents or unattended runs, and not in `quail web`.
+- A visible window with a profile of its own, so none of the author's sign-ins are in it but those they make there. It
+  keeps them for the next time, and no tool of quail's may read its folder.
+- **What asks.** Opening and reading a public page counts as `network`, as fetch_url does. The first click, typing or
+  key on a site asks, in auto mode too; the yes holds for that site until the conversation is closed. A site is one
+  exact host and port (`www.` apart): a yes for `example.com` says nothing about `pay.example.com`. What is judged is
+  the page the click lands on as it is then, and inside a frame the frame's own site. Localhost asks once per port, for
+  opening it and everything after.
+- **What is refused whatever was allowed:** typing into a password, card number or one-time code field (the author does
+  that in the window), choosing a file to upload, downloads, permissions a page asks for, private addresses other than
+  localhost (also by a redirect), and every address that isn't http or https.
+- What a page says is a web page's words, marked as such. After the conversation read a secret, the egress guard asks
+  about opening, typing and clicking too, whatever the site was allowed.
+- Its screenshots go to a model that sees. For a hosted model they count as tool pictures (item 5).
 
 ## 4. Reasoning comes back
 
@@ -113,7 +123,8 @@ Pictures a tool takes never go to a hosted model today (#545), so Claude judges 
 **Approaches.** (a) *One switch, off by default (chosen)*. (b) Asking each time: a question for every mockup. (c) Always:
 undoes #545 without the author having said so.
 
-- `[share] toolPictures = true` lets mockups, 3D views and picture files that `read_file` opens go to a hosted model.
+- `[share] toolPictures = true` lets mockups, 3D views, the browser tool's screenshots and picture files that
+  `read_file` opens go to a hosted model.
   Only the author's own config sets it, never a project's.
 - Screenshots of the Mac (`screen`) and pictures from MCP servers never go, whatever it says.
 - Pictures taken while it was off stay out. Each picture keeps which tool made it, so the rule is judged when a request
