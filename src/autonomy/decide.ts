@@ -21,7 +21,7 @@ export interface World {
   /** False with no `running` row: paused, never started, or the database was replaced. */
   readonly running: boolean;
   readonly grants: readonly Grant[];
-  /** Effects this grant let through in the last 24 hours. */
+  /** Effects this grant, and those it took the place of, let through in the last 24 hours. */
   used(grant: number): number;
   /** The same for all grants. */
   readonly usedAll: number;

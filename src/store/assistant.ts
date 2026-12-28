@@ -2,7 +2,7 @@ import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
 import type { Purpose } from '../autonomy/background';
 import type { World } from '../autonomy/decide';
-import { digestOf, type Json } from '../autonomy/digest';
+import { canonical, digestOf, type Json } from '../autonomy/digest';
 import type { EffectDraft, EffectRow, EffectShown, EffectState, Origin, Receipt } from '../autonomy/effect';
 import type { Grant } from '../autonomy/grant';
 import { DATA_KINDS, join, type Label, UNLABELLED } from '../autonomy/label';
@@ -32,15 +32,19 @@ export const YES = `UPDATE effects SET state = 'held', due = max(:now, coalesce(
 WHERE id = :id AND state = 'waiting' AND digest = :digest AND expires > :now`;
 
 /**
+ * That a row of `grants` can be read, since a damaged one is no standing yes, as in readGrants. SQLite sorts text after
+ * every number, so without its type `expires` could say that it never ends.
+ */
+const isReadable = (grant: 'g' | 'o') => `typeof(${grant}.expires) = 'integer' AND typeof(${grant}.per_day) = 'integer'
+    AND json_valid(${grant}.reads_from) AND json_valid(${grant}.may_tell)`;
+
+/**
  * That the standing yes a row was held under is still one for it at the time `at`. A mission's own counts in that
- * mission alone, as in decide(). A damaged one is none, as in readGrants: SQLite sorts text after every number, so
- * without its type `expires` could say that it never ends.
+ * mission alone, as in decide().
  */
 const isGrantedAt = (at: ':now' | ':due') => `EXISTS (SELECT 1 FROM grants g WHERE g.id = effects.grant_id
     AND g.kind = effects.kind AND g.scope = effects.scope AND (g.mission IS NULL OR g.mission = effects.mission)
-    AND g.ended IS NULL AND g.expires > ${at}
-    AND typeof(g.expires) = 'integer' AND typeof(g.per_day) = 'integer'
-    AND json_valid(g.reads_from) AND json_valid(g.may_tell))`;
+    AND g.ended IS NULL AND g.expires > ${at} AND ${isReadable('g')})`;
 
 /**
  * One process takes a due row to perform it. A pause or an ended standing yes stops the row up to here; the owner's own
@@ -56,11 +60,15 @@ export const END = `UPDATE effects SET state = :state, receipt = :receipt, why =
 WHERE id = :id AND state IN ('sending', 'unknown')`;
 
 /**
- * How much one standing yes let through in 24 hours, or all of them (:grant NULL). What was stopped doesn't count. The
- * plus keeps SQLite from going by the state, which would read every act there ever was and not those of a day.
+ * How much one standing yes let through in 24 hours, or all of them (:grant NULL). It goes on with the count of those it
+ * took the place of, since the owner agreed to so many a day there and not to so many for each time they agreed. What
+ * was stopped doesn't count. The plus keeps SQLite from going by the state, which would read every act there ever was
+ * and not those of a day.
  */
 export const USED = `SELECT count(*) AS n FROM effects
-WHERE decided_by = 'grant' AND decided > :now - 86400000 AND (:grant IS NULL OR grant_id = :grant)
+WHERE decided_by = 'grant' AND decided > :now - 86400000 AND (:grant IS NULL OR EXISTS (
+    SELECT 1 FROM grants g, grants o WHERE g.id = :grant AND o.id = effects.grant_id
+      AND o.kind = g.kind AND o.scope = g.scope AND o.mission IS g.mission))
   AND +state IN ('held', 'sending', 'done', 'failed', 'unknown', 'undone')`;
 
 /** Whether the owner stopped one of this kind and place in the last :ms. */
@@ -154,6 +162,50 @@ WHERE t.done = 0 AND (t.effect IS NULL OR e.decided_by = 'owner') ORDER BY t.id`
  */
 export const END_GRANTS = `UPDATE grants SET ended = :now, ended_why = :why
 WHERE kind = :kind AND scope = :scope AND ended IS NULL`;
+
+/**
+ * Places the owner said yes to in the last 30 days, where quail proposed it itself and no standing yes is in force. A
+ * mission's cards give yeses of their own.
+ */
+export const OFFERABLE = `SELECT kind, scope, max(id) AS effect FROM effects
+WHERE state = 'done' AND decided_by = 'owner' AND origin NOT IN ('chat', 'live') AND mission IS NULL
+  AND decided > :now - 2592000000
+  AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.kind = effects.kind AND g.scope = effects.scope AND g.mission IS NULL
+    AND g.ended IS NULL AND g.expires > :now)
+  AND NOT EXISTS (SELECT 1 FROM offer_answers o
+    WHERE o.kind = effects.kind AND o.scope = effects.scope AND o.until > :now)
+GROUP BY kind, scope ORDER BY effect DESC`;
+
+/** The calls the owner answered at one place in 30 days, for coverOf(). */
+export const ANSWERED = `SELECT * FROM effects WHERE kind = :kind AND scope = :scope AND changed > :now - 2592000000
+  AND origin NOT IN ('chat', 'live')
+  AND (state = 'declined' OR (decided_by = 'owner' AND state IN ('done', 'failed', 'unknown', 'undone')))`;
+
+/**
+ * What was held under the replaced standing yes goes on under the new one. CLAIM doesn't look again at whose words led
+ * to a row or what it may tell, so this is only for a new one that allows all the old one did: run it when widened() was
+ * given the old one, in the transaction that ends that. An old one whose time was up or that can't be read added nothing
+ * to the new one, so nothing moves and what it held asks.
+ */
+export const HELD_TO_NEW = `UPDATE effects SET grant_id = :new WHERE grant_id = :old AND state = 'held'
+  AND EXISTS (SELECT 1 FROM grants o, grants n WHERE o.id = :old AND n.id = :new
+    AND o.expires > n.made AND ${isReadable('o')})`;
+
+/** Of the last 10 runs that did this here by themselves: in how many the owner took something back. */
+export const TAKEN_BACK = `WITH lately(back) AS (
+  SELECT max(state = 'undone') FROM effects
+  WHERE kind = :kind AND scope = :scope AND decided_by = 'grant' AND state IN ('done', 'undone') AND decided > :since
+  GROUP BY coalesce(run, 'effect ' || id) ORDER BY max(id) DESC LIMIT 10)
+SELECT count(*) AS runs, coalesce(sum(back), 0) AS back FROM lately`;
+
+/**
+ * Notes what a look-up shows, and gives its number. The number it has already goes in with the rest: without it SQLite
+ * would use up a new one for each look, and the model has to copy them.
+ */
+export const SEE = `INSERT INTO seen (id, what, external, data, label, at) VALUES (
+  (SELECT id FROM seen WHERE what = :what AND external = :external AND data = :data),
+  :what, :external, :data, :label, :now)
+ON CONFLICT DO UPDATE SET at = excluded.at, label = excluded.label RETURNING id`;
 
 /** What stands in a list for a row that can't be read. */
 export const UNREADABLE = "Quail can't read this entry.";
@@ -765,3 +817,65 @@ export function wake(
     .prepare(WAKE)
     .run({ runner, ref, due: o.due, who: o.who ?? null, inbox: o.inbox ?? null, now });
 }
+
+/** A thing of the Mac's as a look-up showed it. */
+export type Seen =
+  | {
+      what: 'event';
+      /** The app's own id. */
+      external: string;
+      label: Label;
+      data: {
+        title: string;
+        calendar: string;
+        /** `2026-12-31 14:00:00`, the Mac's clock. For a whole day the first and the last day alone: `2026-12-31`. */
+        start: string;
+        end: string;
+        allDay: boolean;
+        repeats: boolean;
+        guests: number;
+        canChange: boolean;
+      };
+    }
+  | { what: 'reminder'; external: string; label: Label; data: { title: string; list: string; due: string | null } };
+
+const SEEN = z.discriminatedUnion('what', [
+  z.object({
+    what: z.literal('event'),
+    external: z.string(),
+    label: LABEL,
+    data: jsonOf(
+      z.object({
+        title: z.string(),
+        calendar: z.string(),
+        start: z.string(),
+        end: z.string(),
+        allDay: z.boolean(),
+        repeats: z.boolean(),
+        guests: z.int(),
+        canChange: z.boolean(),
+      }),
+    ),
+  }),
+  z.object({
+    what: z.literal('reminder'),
+    external: z.string(),
+    label: LABEL,
+    data: jsonOf(z.object({ title: z.string(), list: z.string(), due: z.string().nullable() })),
+  }),
+]) satisfies z.ZodType<Seen>;
+
+/** The number of each, the same for the same thing in the same state. */
+export function see(items: readonly Seen[], now: number): number[] {
+  return inTransaction(() => {
+    const note = getDb().prepare(SEE);
+    return items.map(({ what, external, data, label }) => {
+      const row = note.get({ what, external, data: canonical(data), label: JSON.stringify(label), now });
+      return Number(row?.id);
+    });
+  });
+}
+
+/** What was shown with this number; undefined when it was something else, nothing, or can't be read any more. */
+export const seen = (id: number, what: Seen['what']): Seen | undefined =>
+  SEEN.safeParse(getDb().prepare('SELECT * FROM seen WHERE id = ? AND what = ?').get(id, what)).data;

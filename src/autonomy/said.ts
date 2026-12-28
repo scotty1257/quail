@@ -1,0 +1,59 @@
+import { nameInOneLine } from '../util/text';
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+const WHEN = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?$/;
+const two = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * "Thursday 31 December 2026, 14:00" for "2026-12-31 14:00", and without the time for a date alone. For what a card
+ * shows: the digest covers it, so it must be the same text in the app, a terminal and the web server, whatever their
+ * language and time zone are. toLocaleString() is not. Undefined for a time that does not exist.
+ */
+export function whenSaid(when: string): string | undefined {
+  const m = WHEN.exec(when.trim());
+  if (!m) return undefined;
+  const [year, month, day, hour, minute] = [+m[1], +m[2], +m[3], +(m[4] ?? 0), +(m[5] ?? 0)];
+  const d = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  if (d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day || hour > 23 || minute > 59) return undefined;
+  const date = `${DAYS[d.getUTCDay()]} ${day} ${MONTHS[month - 1]} ${year}`;
+  return m[4] === undefined ? date : `${date}, ${two(hour)}:${two(minute)}`;
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+/** "45 minutes", "1 hour 30 minutes", "2 days". */
+export function minutesSaid(minutes: number): string {
+  if (minutes >= 1440 && minutes % 1440 === 0) return count(minutes / 1440, 'day');
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60];
+  return [h ? count(h, 'hour') : '', m || !h ? count(m, 'minute') : ''].filter(Boolean).join(' ');
+}
+
+/** How long a held effect waits: "10 minutes", "90 seconds". */
+export const waitSaid = (ms: number): string =>
+  ms % 60_000 === 0 ? minutesSaid(ms / 60_000) : count(Math.round(ms / 1000), 'second');
+
+/** The time left on a held effect, for the page's clock: "9:42", "0:07". Never below 0:00. */
+export function leftSaid(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
+/**
+ * Whether a name has something in it that nobody sees, or that turns or breaks its line: it can't be shown as it is. What
+ * joins an emoji or a word, and the narrow space macOS puts in a screenshot's name, are no such things.
+ */
+export const hasHidden = (name: string): boolean => nameInOneLine(name) !== name;

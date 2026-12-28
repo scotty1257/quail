@@ -1227,12 +1227,14 @@ describe('what records', () => {
 describe('looking things up', () => {
   /** Small by nature: a handful of runners, and the open to-dos, which every chat reads whole today too. */
   const READ_WHOLE = ['inbox_readers', 't'];
+  /** What a statement counted itself, and reads again: one row, and ten. */
+  const OWN_ROWS = ['bad', 'lately'];
   const planOf = (sql: string) => all(`EXPLAIN QUERY PLAN ${sql}`).map((step) => String(step.detail));
 
   it.each(STATEMENTS)('%s reads no table from end to end', (_name, sql) => {
     const scanned = planOf(sql).filter((step) => step.startsWith('SCAN') && !/VIRTUAL TABLE|CONSTANT ROW/.test(step));
     const names = scanned.map((step) => step.split(' ')[1] ?? '');
-    expect(names.filter((name) => !READ_WHOLE.includes(name) && name !== 'bad')).toEqual([]);
+    expect(names.filter((name) => !READ_WHOLE.includes(name) && !OWN_ROWS.includes(name))).toEqual([]);
   });
 
   it('goes by what there is least of: a day, a cause, a place, a matter', () => {
@@ -1255,6 +1257,11 @@ describe('looking things up', () => {
       CURSORS_OFF: 'SCAN inbox_readers',
       TODOS_FOR_CHAT: `SEARCH e USING ${KEY}`,
       WAKE: '',
+      OFFERABLE: 'SEARCH effects USING INDEX effects_state (state=?)',
+      ANSWERED: 'INDEX effects_record (kind=? AND scope=? AND changed>?)',
+      HELD_TO_NEW: 'INDEX effects_grant (grant_id=?)',
+      TAKEN_BACK: 'INDEX effects_record (kind=? AND scope=?)',
+      SEE: 'INDEX sqlite_autoindex_seen_1 (what=? AND external=? AND data=?)',
     };
     expect(STATEMENTS.map(([name]) => name).sort()).toEqual(Object.keys(by).sort());
     for (const [name, sql] of STATEMENTS) expect(planOf(sql).join('\n'), name).toContain(by[name]);
