@@ -34,6 +34,10 @@ on its branch with a Conventional Commit, and reports the branch, the commit, th
 README.md needs. It doesn't touch CHANGELOG.md, README.md, PLAN.md or CLAUDE.md. A new dependency has its reason in the
 commit body (`imapflow` and `nodemailer` come with IC, nothing else is new).
 
+**The order.** A wave says what works at its end, not when an item may start. An item starts as soon as everything it needs
+has landed and no item before it in this file that changes one of the same files is still open. Everything lands on the
+branch `jarvis` first, each time with the full check, and the lead moves that branch onto `main`.
+
 **A reviewer** reads the diff against the item and CLAUDE.md. For an item marked security-sensitive it is a second
 subagent that wasn't told how the first one solved it, and it answers the question at the end of the item. The items where
 a mistake costs most, and that get the best model there is: C2c, C5, C6b, A3, A9, C13a, M5, M13a, R1b, R4a, L4, L5a, L5b,
@@ -59,7 +63,7 @@ A feature brings its switch and its settings when it works, not before.
 | 2 | C2a, C3a, C6a, IA | MCP servers have their own sandbox |
 | 3 | C3b, C4, A1, IB, IC | Mail can be set up |
 | 4 | C5, C8 | The keeper runs, and does nothing |
-| 5 | C6b, A2, A3, IE2 | Undo exists |
+| 5 | C6b, A2, A3, then IE2 | Undo exists |
 | 6 | C7a, C11, A4a, ID | Receipts in the terminal |
 | 7 | C7b, C10a | The assistant answers in a chat |
 | 8 | C10b, A4b, A5, A9 | Mail with a card, Undo everywhere |
@@ -112,7 +116,7 @@ One owner per wave. An item starts from `main` as the items before it left it. F
 
 | File | Items, in the order they land (wave) |
 |---|---|
-| `test/layering.test.ts` | C2c (1) · A4a (6) · A9 (8) · II (14) · M13a (20) · M10 (21) · R4b (31) · T5 (39) · L2 (41) · L6b (44) |
+| `test/layering.test.ts` | C2c (1) · C3a (2) · A4a (6) · A9 (8) · II (14) · M13a (20) · M10 (21) · R4b (31) · T5 (39) · L2 (41) · L6b (44) |
 | `test/parity/inventory.ts` | IC (3) · C8 (4) · A4a (6) · C10a (7) · A5 (8) · IK1 (15) · M9 (20) · R4b (31) · T5 (39) · L1 (40) |
 | `electron/engine-core.ts` | C8 (4) · C10a (7) · C10b (8) · IF1 (9) · C13b (12) · M6 (20) · R4a (30) · L1 (40) · L5b (42) |
 | `src/modes/index.ts` | C3b (3) · C5 (4) · A2 (5) · C7a (6) · C7b (7) · M5 (19) · M13a (20) · R2a (28) · L5a (41) |
@@ -874,7 +878,7 @@ Core · wave 2 · **security-sensitive** · needs C1a, C2c
 
 **Creates** `src/store/assistant.ts` · `src/store/oslock.ts` · `src/autonomy/state.ts` · `src/keeper/lockpath.ts` · `test/store-assistant.test.ts` · `test/keeper-lock.test.ts` · `test/autonomy-moves.test.ts`
 
-**Changes** `src/store/db.ts` · `src/schedule/files.ts`
+**Changes** `src/store/db.ts` · `src/schedule/files.ts` · `test/layering.test.ts`
 
 **Consumes**
 
@@ -940,6 +944,8 @@ export function proposeRow(d: EffectDraft, o: { key: string; cause: string; cont
 
 **What to do**
 
+- From C2c: a row in `FUNCTION_ONLY_FROM` (test/layering.test.ts) for each statement or function that adds a grant or writes
+  `running`, with who may load it. A row whose name is an SQL parameter isn't seen, so give such a function a name of its own.
 - `ASSISTANT_SCHEMA` runs after `IMAGES_SCHEMA` in `initSchema`. In the same landing: `effects.not_before INTEGER` (A9), the tables `offer_answers` and `seen`, `sessions.label`, `sessions.purpose`, `todos.label`, `todos.effect` by `addColumn`, `PRAGMA secure_delete = ON` in `getDb()`, and the comment about `synchronous` that is wrong today.
 - `YES` sets `due = max(:now, coalesce(not_before, :now))` (A9). `CLAIM` that changes nothing for a row past `expires` lets the caller write `expired` (A2). `effects_frozen` names `not_before` too.
 - `END_GRANTS` (spec-autonomy 5.3) is here and not with A1's statements, because C4 is in A1's wave and needs it. No table and no column for spot checks (A4).
@@ -1181,12 +1187,16 @@ export const END_GRANTS: string;   // SQL or text, whole at spec-autonomy 884
 ```ts
 export async function runEffect(id: number, o: { now: () => number; signal: AbortSignal }): Promise<EffectRow>;   // 01-core 1001
 export async function settleUnfinished(now: number): Promise<void>;   // 01-core 1003
+export function waitsFor(e: EffectRow, now: number): string | undefined;   // src/autonomy/run.ts: Performer.wait, for the keeper
+export function usesScreen(e: EffectRow): boolean;   // src/autonomy/run.ts: whether Performer.takes says `screen`, for the keeper
 export function performerOf(kind: Kind): Performer;   // src/autonomy/perform/index.ts; a kind that has none yet has `notYet`
 export function checkEpoch(): 'same' | 'new' | 'replaced'; export function noteSent(id: number): void;   // src/autonomy/epoch.ts
 ```
 
 **What to do**
 
+- `waitsFor` and `usesScreen` are in run.ts because only run.ts and desk.ts may load src/autonomy/perform (I2, checked by
+  test/layering.test.ts), and the keeper needs both answers.
 - The seven steps of 5.3 in their order. A held row past `expires` becomes `expired` when `CLAIM` changes nothing, and in `settleUnfinished` (A2).
 - A second `unknown` in a row, found in step 6 or by `settleUnfinished`, runs `END_GRANTS` with what `endsGrant()` says (A3). An Undo ends nothing.
 - `inside` for `todo.add`, `todo.done` and `memory.save`: the act and `done` in one `BEGIN IMMEDIATE`. `mission.start` gets no performer (missions 14).
@@ -1305,6 +1315,8 @@ export const STARTERS: readonly Starter[];   // spec-autonomy 1231
 
 **What to do**
 
+- From C2c: `offerFor` also gives nothing for a card that names nobody (`toNobodyNamed` in decide.ts), which the
+  `whyNoOffer` of spec-autonomy 941 doesn't know. It gets a branch of its own that says so.
 - `placeProblem` takes `Pick<GrantDraft, 'kind' | 'scope' | 'mission'>`: a folder below `own.files` passes for a grant with a `mission` (missions 14). The spec's signature has only the first two; the third is what M4 needs.
 - `chance.ts` is pure and reads only the clock it is given (A10).
 - C5 words its answers with `whenSaid`, so this lands before C5.
@@ -1456,7 +1468,8 @@ quail mail setup | test | remove
 
 **What to do**
 
-- Adds `imapflow` and `nodemailer` (decision 5); their reason goes in the commit body. The worktree's node_modules is a link to the main checkout's: take the link away with `/bin/rm -f node_modules` before `npm install`, or it empties the main checkout. `Outbox.file` and `label` give `{ done, already }` and `removeDraft` gives `'removed' | 'gone' | 'changed'` (A6). `Outbox.send` throws `NotDone` from C2c only when the server refused before the text.
+- `imapflow` 2.15.1 and `nodemailer` 10.6.7 (decision 5) are in package.json and installed already, by the lead: no `npm
+  install` here. Read their own types and code in node_modules, since the specs name their calls from memory. `Outbox.file` and `label` give `{ done, already }` and `removeDraft` gives `'removed' | 'gone' | 'changed'` (A6). `Outbox.send` throws `NotDone` from C2c only when the server refused before the text.
 - The password: `writePrivateFile` to `mailPasswordPath()`. Not in the environment, the config, a log or an error.
 
 **Tests**
@@ -1612,7 +1625,7 @@ export function quietAt(c: Config, now: number): boolean; export function digest
 export async function runEffect(id: number, o: { now: () => number; signal: AbortSignal }): Promise<EffectRow>;   // 01-core 1001
 export async function settleUnfinished(now: number): Promise<void>;   // 01-core 1003
 export function checkEpoch(): 'same' | 'new' | 'replaced'; export function noteSent(id: number): void;   // src/autonomy/epoch.ts
-export function performerOf(kind: Kind): Performer;   // src/autonomy/perform/index.ts; a kind that has none yet has `notYet`
+export function waitsFor(e: EffectRow, now: number): string | undefined; export function usesScreen(e: EffectRow): boolean;   // src/autonomy/run.ts
 ```
 
 **Produces**
@@ -1626,6 +1639,7 @@ export const SOURCES: Readonly<Partial<Record<SourceName, (config: Config, parts
 
 **What to do**
 
+- Step 4 of a pass asks `waitsFor` and `usesScreen` of run.ts. Nothing under src/keeper loads src/autonomy/perform.
 - The ten steps of a pass in 12.3 in their order. `CUT_OFF` also sets the `runs` row of that try to `stopped` (initiative 15.4). A row whose `takes()` has `screen` is never performed by the keeper (watch X2): found due after a crash it goes to `waiting` with X2's sentence.
 - Step 10 has a list of daily jobs, `DAILY: ((now: number) => void)[]`, that later items add to (recall's sweep isn't one of them; watch's `trimDemos` is).
 - The keeper starts in `startEngine` and stops **before** `hub.closeAll()` and `closeDb()`. `serveWeb` makes none. With `assistant.on` off it takes no lock and sets no timer.
@@ -1693,7 +1707,7 @@ Autonomy · wave 5 · **security-sensitive** · needs A1, C4, C5, IE1
 
 **Creates** `src/autonomy/perform/apple.ts` · `src/autonomy/perform/applescript.ts` · `src/tools/assistant/reminders.ts` · `test/fakes/osascript.mjs` · `test/perform-apple.test.ts` · `test/effect-tools.test.ts` · `test/toolrunner-asks.test.ts`
 
-**Changes** `src/apple.ts` · `src/calendar.ts` · `src/tools/personal.ts` · `src/modes/index.ts` · `src/autonomy/perform/index.ts` · `src/tools/assistant/effecttools.ts` · `test/effect-kinds.test.ts` · `test/apple.test.ts` · `test/apple-calendar.test.ts` · `test/apple-notes.test.ts` · `test/tool-treatment.test.ts`
+**Changes** `src/apple.ts` · `src/calendar.ts` · `test/calendar-names.test.ts` · `src/tools/personal.ts` · `src/modes/index.ts` · `src/autonomy/perform/index.ts` · `src/tools/assistant/effecttools.ts` · `test/effect-kinds.test.ts` · `test/apple.test.ts` · `test/apple-calendar.test.ts` · `test/apple-notes.test.ts` · `test/tool-treatment.test.ts`
 
 **Writes again** `test/fixtures/tool-treatment.json` · `test/fixtures/tool-schemas.json`
 
@@ -1727,11 +1741,16 @@ ToolDef.effect?: (args: z.infer<S>, ctx: ToolContext) => EffectDraft | { problem
 
 ```ts
 export const assistantRemindersTool: ToolDef;   // src/tools/assistant/reminders.ts, name 'reminders'
+Occurrence gains `calendar`, `writable` and `guests?`   // src/calendar.ts, for IE2
 export function appleDraft(args, ctx: ToolContext): EffectDraft | { problem: string } | undefined;
 ```
 
 **What to do**
 
+- For IE2, which lands after this: `READ_EVENTS_SCRIPT` also reads the name of the event's calendar, whether it can be
+  changed, and each guest's address and answer, once for both. `Occurrence` gains `calendar: string`, `writable: boolean`
+  and `guests?: readonly { email: string; status: 'accepted' | 'declined' | 'tentative' | 'unknown' }[]`, absent when they
+  couldn't be read. A changed date is looked up by its `ownUid` (IE1). What the tool prints for the model stays as it is.
 - Receipts: `event.add` gives `ref: { uid, start }`, `event.move` gives `ref: { uid, from: { start, end }, to: { start, end } }`, times written as `2026-12-31 14:00:00`. IE2 writes the same form into `inbox.data.start`, so an event quail moved is no news (missions 14, whose "perform/calendar.ts" is this file).
 - Every value goes in `on run argv`. `addReminder`, which builds text into a script today, goes. The words of a script's answer map to sentences in one table, `ANSWERS`.
 - `toolsFor` (src/modes/index.ts:91) takes the wide `reminders` only with `assistant.on`. A repeating reminder is refused until try 3.
@@ -1846,6 +1865,7 @@ export interface SourceView extends SourceHealth {   // 01-core 2593
   looked?: number;
   shared: { kind: DataKind; on: boolean }[];
 }
+export function settleAfterStart(now: number): Promise<void>;   // src/autonomy/desk.ts, for C10a
 export function createDesk(config: Config, changed?: () => void): Desk;
 Desk has goOn(grant: number): Told and not checked()   // A4: no spot checks
 export function noticeText(n: AssistantNotice, details: boolean): { title: string; body: string };   // src/interaction/assistant.ts
@@ -1854,6 +1874,9 @@ AssistantView.initiative?, .missions?: declared here as optional, filled by IK1 
 
 **What to do**
 
+- From C2c: only src/autonomy/actions.ts, the desk and src/keeper may load run.ts, so the desk exports
+  `settleAfterStart(now: number): Promise<void>`, which calls `settleUnfinished`. C10a calls it 5 minutes after the app and
+  the web server start (core 5.3), whether the assistant is on or not.
 - src/interaction/assistant.ts has types and words only and imports only types: the page bundles it. It is made here, before the protocol item that sends it.
 - `answer`, step by step as in core 7.2.
 - `endMission(mission, why)` and `allowMission` are whole here; M4 only calls them. `setUp` and `missing()` too.
@@ -1868,7 +1891,7 @@ AssistantView.initiative?, .missions?: declared here as optional, filled by IK1 
 
 #### IE2. Calendar, reminders and weather as sources
 
-Initiative · wave 5 · not security-sensitive · needs IE1, C8
+Initiative · wave 5 · not security-sensitive · needs IE1, C8, A2
 
 **Read** spec-initiative 3.1 (254-413), 3.2 (414-420) · 01-core 12.3 (1985-2053) · spec-missions 14 (1921-1939)
 
@@ -1888,6 +1911,8 @@ export type Json = null | boolean | number | string | readonly Json[] | { readon
 // from IE1
 export function namesOf(events: readonly Occurrence[]): string[];   // spec-initiative 379
 Occurrence gains `uid: string` and `date?: string`; readAgenda(range: Range, limit: { timeout: number; signal?: AbortSignal }): Promise<ReadAgenda> is exported   // src/calendar.ts
+// from A2
+Occurrence gains `calendar`, `writable` and `guests?`   // src/calendar.ts
 // from C8
 export const SOURCES: Readonly<Partial<Record<SourceName, (config: Config, parts: KeeperParts) => Source>>>;   // src/keeper/sources/index.ts, one line a feature
 ```
@@ -1919,6 +1944,9 @@ export function openReminders(): { title: string; due?: number; external: string
 
 **What to do**
 
+- From IE1: a name with a number (`#2`) goes by the order of the list and can pass to another event. Where a name has a
+  number in either look, pair the events of that uid by what they say first; never read a change or a disappearance from
+  such a name alone. `Occurrence.ownUid` is the uid Calendar keeps a changed date under.
 - `data` of `event.new` and `event.changed` also has `start` at the top, written `2026-12-31 14:00:00` as A2's receipts are (missions 14). `Meeting.start` stays milliseconds.
 - The first look fills the cursor and writes no row. `event.soon` rows are made by the keeper from the window.
 
@@ -2258,6 +2286,8 @@ export const assistantClient: { … };   // web/src/assistantclient.ts: the meth
 
 **What to do**
 
+- `settleAfterStart` of the desk (A3) runs once, 5 minutes after `startEngine` and `serveWeb`, whether the assistant is on or
+  not (core 5.3).
 - The table of 16.2 as it is after spec-autonomy: without `assistant.checked`, whose place `assistant.goOn` takes in A5. The two optional shapes land here with their Swift side and their fixtures, so A4b changes no protocol file.
 - `NEEDS_STRONG` as in 16.2, and `OPERATOR_ONLY` gains `mail.*` and `live.wakeWord`. `assistant.mailSetup` is logged without its params.
 - The frame goes out at most twice a second and has no word of the owner's in it. `quail web` answers `elsewhere` and refuses `assistant.on` and `sources.*`.
@@ -3219,6 +3249,8 @@ ref `missing` of nudgesRunner
 
 **What to do**
 
+- From C2c: a saved label that could be read only in part keeps the kinds it names, so it isn't `UNLABELLED`. To know that a
+  label couldn't be read, look for the writer `unknown`.
 - Only typed words make a wish: no tool writes to `wants`.
 
 **Tests**
