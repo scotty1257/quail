@@ -229,7 +229,7 @@ export interface ToolResult {
    * to the scratch file the result then names, and drops it; the model sees only `output`.
    */
   fullOutput?: string;
-  /** Base64 PNGs the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
+  /** Base64 pictures the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
   /**
    * The places or route the result is about, for the clients to show (the terminal's Maps link, the page's map),

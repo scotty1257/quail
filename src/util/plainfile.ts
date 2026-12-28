@@ -62,6 +62,19 @@ export async function readPlainFile(path: string): Promise<Buffer> {
   }
 }
 
+/** Up to `length` bytes of the file at `path` from byte `from` on, for telling what it is without loading it. */
+export async function plainFilePart(path: string, from: number, length: number): Promise<Buffer> {
+  refuseSpecial(await stat(path));
+  const file = await open(path, READ_NOW);
+  try {
+    refuseSpecial(await file.stat());
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(length), 0, length, from);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
 /** How much of a file plainFileChunks reads at a time. */
 const CHUNK_BYTES = 1 << 20;
 

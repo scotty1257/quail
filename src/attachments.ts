@@ -2,14 +2,14 @@ import { readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import type { StoredMessage } from './agent/request';
+import { MAX_DOCUMENT_BYTES, whyNotAttached } from './documents';
+import { MAX_PICTURE_BYTES, pictureForModel } from './documents/picture';
 import { hasInputBlock, inputBlock, pipedAlone, splitInput, typedWords, untypedBlock } from './interaction/pipedtext';
 import { shareDocument } from './interaction/share';
 import { LEADING_SUMMARY, stripContext } from './interaction/strip';
 import { realTarget, resolvePath, within } from './pathutil';
 import { folderEntries } from './repo/tree';
 import { decide, type Rules, readBlocked } from './settings';
-import { imageMime } from './tools/toolimages';
-import { convertPicture, uprightPhoto } from './util/convertpicture';
 import { decodeText } from './util/filetext';
 import { withoutQuotes } from './util/mdtext';
 import { mentionsIn, PATH_SPACE, pathsIn } from './util/pathwords';
@@ -19,8 +19,6 @@ const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 const PUNCTUATION = ',.;:!?)';
 /** Why a mention or a typed image path a deny rule covers is left out. */
 const DENIED = 'a deny rule in your permissions covers it';
-/** The largest image quail attaches from disk. */
-const MAX_IMAGE_BYTES = 20_000_000;
 
 /**
  * A path as written, without the sentence punctuation after it. An escaped character is part of the name, and so is a
@@ -102,15 +100,10 @@ function readStill<T>(p: string, refuses: Refuses | undefined, read: () => T): T
   return refused ? { why: refused } : found;
 }
 
-/**
- * An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name
- * says: a type models don't read (a HEIC photo, a BMP) is converted where quail can, and a photo that lies on its side
- * is turned upright.
- */
+/** An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name says. */
 function readImage(p: string): { data: string } | { why: string } {
-  if (statSync(p).size > MAX_IMAGE_BYTES) return { why: 'it is over 20 MB' };
-  const bytes = readFileSync(p);
-  const readable = imageMime(bytes) ? uprightPhoto(bytes) : convertPicture(bytes);
+  if (statSync(p).size > MAX_PICTURE_BYTES) return { why: 'it is over 20 MB' };
+  const readable = pictureForModel(readFileSync(p));
   if (!readable) return { why: "models read PNG, JPEG, GIF and WebP images, and quail couldn't convert this one" };
   return { data: readable.toString('base64') };
 }
@@ -345,8 +338,8 @@ export function expandMentions(
       continue;
     }
     const cap = Math.min(30_000, budget);
-    if (info.isFile() && info.size > 2_000_000) {
-      skip(p, rel, 'it is over 2 MB');
+    if (info.isFile() && info.size > MAX_MENTION_BYTES) {
+      skip(p, rel, readStill(p, refuses, () => tooBig(p, info.size)).why);
       continue;
     }
     if (info.isFile() && cap <= 0) {
@@ -394,6 +387,14 @@ export function namedInPiped(
 
 /** The characters of file text one message may attach in all; a file past it is skipped with a note. */
 const MENTION_BUDGET = 60_000;
+
+/** The largest file that is attached: a bigger one is for the tools. */
+const MAX_MENTION_BYTES = 2_000_000;
+
+/** Why a file over MAX_MENTION_BYTES isn't attached. A document wouldn't be at any size, so its size isn't the reason. */
+const tooBig = (p: string, size: number): { why: string } => ({
+  why: (size <= MAX_DOCUMENT_BYTES && whyNotAttached(readFileSync(p))) || 'it is over 2 MB',
+});
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
 export const skippedNote = ({ path, why }: NotAttached) => `<skipped path="${path}">${why}</skipped>`;
@@ -465,9 +466,12 @@ function directoryBlock(p: string, rel: string, rules: Rules, cwd: string): stri
   return `<directory path="${rel}">\n${shown.join('\n')}\n</directory>`;
 }
 
-/** A text file cut to `cap` characters and the characters it used, or why not for a binary file (a NUL byte). */
+/** A text file cut to `cap` characters and the characters it used, or why not for a document or a binary file (a NUL byte). */
 function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | { why: string } {
-  let body = decodeText(readFileSync(p));
+  const bytes = readFileSync(p);
+  const why = whyNotAttached(bytes);
+  if (why) return { why };
+  let body = decodeText(bytes);
   if (body.includes('\u0000')) return { why: 'it is a binary file, not text' };
   if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
   return { text: `<file path="${rel}">\n${body}\n</file>`, chars: body.length };

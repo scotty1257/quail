@@ -18,7 +18,10 @@ export type KnownLines = ReadonlyMap<number, string>;
 
 const NOTHING: KnownLines = new Map();
 
-/** How each tool numbers a line: read_file, the edit tools' answers, and `cat -n`. */
+/**
+ * How each tool numbers a line: read_file, the edit tools' answers, and `cat -n`. The text of a document (a PDF, a Word
+ * file) is numbered with another bar (src/tools/readdocument.ts), since it isn't the file's own lines.
+ */
 const NUMBERED = { read: /^\s*(\d+)│(.*)$/s, answer: /^ *(\d+) {2}(.*)$/s, command: /^\s*(\d+)\t(.*)$/s };
 
 /** The note where the middle of a long text was cut out (capOutput, truncate, a big attachment). */

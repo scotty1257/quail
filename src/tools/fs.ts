@@ -12,12 +12,13 @@ import {
 } from '../interaction/card';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
-import { decodeText, linesIn, linesInFile } from '../util/filetext';
+import { decodeText, type LineRange, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { headText, splitsPair } from '../util/text';
 import { globProblem, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
+import { documentAnswer, openForReading } from './readdocument';
 import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason, secretsIn } from './sensitive';
 
@@ -168,6 +169,20 @@ async function readRange(abs: string, size: number, start: number, count: number
   return text.includes('\u0000') ? undefined : linesIn(text, start, count);
 }
 
+/** The answer that shows these lines of a text file of `size` bytes, from line `start` on, and how many they are. */
+function textAnswer({ lines, total }: LineRange, start: number, size: number): { output: string; shown: number } {
+  const width = String(start + lines.length).length;
+  const body = lines.map((l, i) => `${String(start + i).padStart(width)}│${l}`).join('\n');
+  const next = start + lines.length;
+  const more =
+    total === undefined
+      ? `\n… more lines follow: read on with offset ${next}, or use grep to find a place in this file (${bytes(size)})`
+      : next <= total
+        ? `\n… ${total - next + 1} more lines (use offset)`
+        : '';
+  return { output: truncate(body + more, READ_MAX_CHARS), shown: lines.length };
+}
+
 /** How many lines above a `path:line` location read_file starts, so the named line sits near the top of the output. */
 const LINES_ABOVE = 10;
 
@@ -196,7 +211,8 @@ const namedLine = new WeakMap<object, number>();
 
 export const readFileTool = defineTool({
   name: 'read_file',
-  description: 'Read a text file. Returns numbered lines. Use offset/limit for big files.',
+  description:
+    'Read a text file, PDF, Word, Excel or PowerPoint file, or picture. Returns numbered lines. Use offset/limit for big files.',
   schema: z.object({
     path: z.string().describe('File path, relative to the working directory'),
     offset: z.number().optional().describe('First line to read (1-based)'),
@@ -221,12 +237,20 @@ export const readFileTool = defineTool({
     const start = Math.max(1, Math.floor(offset));
     // A limit below 1 would read nothing, which no call means: it counts as left out.
     const count = limit >= 1 ? Math.floor(limit) : READ_LIMIT;
-    const range = await readRange(abs, info.size, start, count, ctx.signal);
+    const document = await openForReading(path, abs, info.size, ctx);
+    if (document && 'output' in document) return document;
+    const range = document
+      ? { lines: document.lines.slice(start - 1, start - 1 + count), total: document.lines.length }
+      : await readRange(abs, info.size, start, count, ctx.signal);
     if (!range) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
-    const { lines: slice, total } = range;
+    const { total } = range;
     // A range with no lines in it gets a sentence, never an empty result: a small model paging past the end (or
     // re-reading its old range after an edit shortened the file) can't tell an empty answer from a failed read.
-    if (total === 0) return { output: `${path} is empty.`, summary: 'empty' };
+    if (total === 0)
+      return {
+        output: document ? `${path} is ${document.what}, and there is no text in it.` : `${path} is empty.`,
+        summary: 'empty',
+      };
     if (total !== undefined && start > total) {
       const length = `${total} line${total === 1 ? '' : 's'}`;
       return {
@@ -234,33 +258,26 @@ export const readFileTool = defineTool({
         summary: 'past the end',
       };
     }
-    const width = String(start + slice.length).length;
-    const body = slice.map((l, i) => `${String(start + i).padStart(width)}│${l}`).join('\n');
-    const next = start + slice.length;
-    const more =
-      total === undefined
-        ? `\n… more lines follow: read on with offset ${next}, or use grep to find a place in this file (${bytes(info.size)})`
-        : next <= total
-          ? `\n… ${total - next + 1} more lines (use offset)`
-          : '';
-    const output = truncate(body + more, READ_MAX_CHARS);
+    const { output, shown } = document
+      ? documentAnswer(document, { start, asked: range.lines, maxChars: READ_MAX_CHARS }, ctx)
+      : textAnswer(range, start, info.size);
     if (ctx.inContext?.('read_file', output)) {
       // Small models lose track of what's above them: refusing a short re-read stalled them in the live bench, so a
       // small range comes back again. Only a large one, which would cost real context, points back to the copy above.
       // It also comes back when write_file no longer goes by the copy above, since a command or an edit may have changed
       // the file: it asks for this read then, and pointing to that copy would leave the model no way on (#446).
-      const isShort = slice.length <= REREAD_MAX_LINES && output.length <= REREAD_MAX_CHARS;
+      const isShort = shown <= REREAD_MAX_LINES && output.length <= REREAD_MAX_CHARS;
       if (isShort || ctx.showsMore?.(realTarget(abs) ?? abs, output))
         return {
           output: `(unchanged since you last read it)\n${output}`,
-          summary: `${countOf(slice.length, 'line')}, unchanged`,
+          summary: `${countOf(shown, 'line')}, unchanged`,
         };
       return {
-        output: `${path} (lines ${start}-${start + slice.length - 1}) is unchanged since you last read it — that output is already above in this conversation. Use it; don't read this file again unless you edit it.`,
+        output: `${path} (lines ${start}-${start + shown - 1}) is unchanged since you last read it — that output is already above in this conversation. Use it; don't read this file again unless you edit it.`,
         summary: 'already read',
       };
     }
-    return { output, summary: countOf(slice.length, 'line') };
+    return { output, summary: countOf(shown, 'line') };
   },
 });
 
