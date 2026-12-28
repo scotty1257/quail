@@ -91,6 +91,8 @@ export interface ChatOptions {
    * when it fails without it too.
    */
   onReasoningRefused?: () => void;
+  /** Whether a refusal may be about `ownReasoning`, and is worth asking again without it; without this any 400 is. */
+  mayBlameReasoning?: (e: BackendError) => boolean;
   templateKwargs?: Record<string, unknown>;
   /** Tools the model may call that aren't declared (the long tail): recognized when written as text. */
   extraTools?: Tool[];
@@ -280,7 +282,7 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
         return yield* onceAnswered(retry, () => wasReasoning || refusers.add(o.model));
       }
       // Any reason a 400 gives may be about the reasoning: each provider words its own.
-      if (e.status === 400 && !e.overflow && o.ownReasoning?.size)
+      if (e.status === 400 && !e.overflow && o.ownReasoning?.size && o.mayBlameReasoning?.(e) !== false)
         return yield* onceAnswered(streamed(host, { ...o, ownReasoning: undefined }), () => o.onReasoningRefused?.());
     }
     throw e;

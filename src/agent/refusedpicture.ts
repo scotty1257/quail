@@ -119,8 +119,11 @@ function isReply(m: Message): boolean {
   return stopped !== INTERRUPTED || text !== '' || !!m.tool_calls?.length;
 }
 
-/** What a request says to the model in place of a message's pictures; undefined when they go with it. */
-export function leftOutNote(m: StoredMessage): string | undefined {
+/**
+ * What a request to `model` says in place of a message's pictures; undefined when they go with it. A hosted model may
+ * have been sent some tools' pictures and not these. Any other is told what it always was: those are bytes in its cache.
+ */
+export function leftOutNote(m: StoredMessage, model?: string): string | undefined {
   const { picturesLeftOut: why, images } = m;
   if (!why || !images?.length) return undefined;
   const [pictures, are, them] = images.length === 1 ? ['picture', 'is', 'it'] : ['pictures', 'are', 'them'];
@@ -130,7 +133,9 @@ export function leftOutNote(m: StoredMessage): string | undefined {
       : why.tried === 'unexplained'
         ? 'the model server refused the message and gave no reason'
         : why.kept
-          ? `this model may not be sent ${them}`
+          ? isHosted(model ?? why.unseenBy)
+            ? `this model may not be sent ${them}`
+            : 'this model is not sent the pictures that tools take'
           : `this model can't take ${them}`;
   return `[the ${pictures} with this message ${are} left out: ${reason}]`;
 }
@@ -189,27 +194,57 @@ function refusedSays(fault: PictureFault, count: number, inLast: boolean): strin
   return `${kept} To send ${them} again, ${inLast ? 'use /retry' : `attach ${them} to a new message`}.`;
 }
 
+/** A turn that goes on without some pictures: `mark` is on each of them, and on nothing else. */
+export interface WithoutPictures extends AfterRefusal {
+  mark: PicturesLeftOut;
+}
+
 /**
  * What a hosted server's refusal leaves out so that the turn can go on at once: the pictures tools took that `model` has
  * not answered yet, which are all that is new to it. Undefined when there are none, so a server that refuses the
  * message without them as well is not asked again and again. The owner's own are theirs to send again
  * (leaveOutAfterRefusal), and a trouble that may pass is waited for like any other.
  */
-export function goOnWithout(e: unknown, messages: readonly StoredMessage[], model: string): AfterRefusal | undefined {
+export function goOnWithout(
+  e: unknown,
+  messages: readonly StoredMessage[],
+  model: string,
+): WithoutPictures | undefined {
   const fault = pictureFault(e);
   if (!fault || mayPass(e as BackendError)) return undefined;
   const answered = messages.findLastIndex((m) => isReply(m) && (m.by ?? model) === model);
   const refused = messages.filter((m, i) => i > answered && m.role === 'tool' && goes(m));
   if (!refused.length) return undefined;
-  const picturesLeftOut = { unseenBy: model, tried: fault };
-  const count = refused.reduce((n, m) => n + (m.images?.length ?? 0), 0);
-  const [pictures, they, are] = count === 1 ? ['picture', 'it', 'is'] : ['pictures', 'they', 'are'];
+  const mark = { unseenBy: model, tried: fault };
+  const [pictures, they, are] = countedAs(refused);
   const name = nameInOneLine(model);
   const says =
     fault === 'refused'
       ? `The server of ${name} refused the ${pictures} that a tool took, so ${they} ${are} left out of what it reads`
       : `The server of ${name} refused the message and gave no reason. It may be the ${pictures} that a tool took, so ${they} ${are} left out of what it reads`;
-  return { messages: messages.map((m) => (refused.includes(m) ? { ...m, picturesLeftOut } : m)), says };
+  return { messages: messages.map((m) => (refused.includes(m) ? { ...m, picturesLeftOut: mark } : m)), says, mark };
+}
+
+/**
+ * The messages with the pictures back that a turn went on without (`mark`) and got no answer all the same: nothing
+ * shows that they were the trouble, and a picture must not stay out for it.
+ */
+export function giveBack(messages: readonly StoredMessage[], mark: PicturesLeftOut): AfterRefusal {
+  const [pictures, they, are] = countedAs(messages.filter((m) => m.picturesLeftOut === mark));
+  return {
+    messages: messages.map((m) => {
+      if (m.picturesLeftOut !== mark) return m;
+      const { picturesLeftOut: _, ...back } = m;
+      return back;
+    }),
+    says: `The server didn't answer without the ${pictures} that a tool took either, so ${they} ${are} sent again with your next message.`,
+  };
+}
+
+/** The words for the pictures of these messages: one or several. */
+function countedAs(messages: readonly StoredMessage[]): [pictures: string, they: string, are: string] {
+  const count = messages.reduce((n, m) => n + (m.images?.length ?? 0), 0);
+  return count === 1 ? ['picture', 'it', 'is'] : ['pictures', 'they', 'are'];
 }
 
 /** Whether an error from the server's side is of a trouble that may pass. Its 4xx never is: it is about the request. */
@@ -299,9 +334,9 @@ const KEPT_HERE =
 function keptFromHosted(name: string, sharing: PictureSharing | undefined): string {
   const hosted = `${name} is a hosted model`;
   if (sharesWith(sharing))
-    return `${hosted}, so some pictures that tools took in this conversation are not sent to it: those of the screen, from MCP servers, of secret files or files outside the project, and any taken while [share] toolPictures was off. To show it one, attach the picture to a message.`;
+    return `${hosted}, so some pictures that tools took in this conversation are not sent to it: those of the screen, from MCP servers, of secret files or files outside the project, of any file once something like that was read, and any taken while [share] toolPictures was off. To show it one, attach the picture to a message.`;
   if (sharing?.on) return `${hosted}, and quail doesn't know that it takes pictures, ${KEPT_HERE}`;
   if (sharing?.takes)
-    return `${hosted}, ${KEPT_HERE} To let it see the web pages, mockups, 3D views and picture files that tools show from now on, set [share] toolPictures = true in config.toml.`;
+    return `${hosted}, ${KEPT_HERE} To let it see the web pages, mockups, 3D views and picture files that tools show from now on, turn on Share tools’ pictures in /settings, or set [share] toolPictures = true in config.toml and restart quail.`;
   return `${hosted}, ${KEPT_HERE}`;
 }

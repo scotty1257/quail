@@ -30,7 +30,9 @@ const SHOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDw
 const MINE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const KEPT =
   'hosted/m1 is a hosted model, so the pictures that tools took in this conversation, such as screenshots, are not sent to it. To show it one, attach the picture to a message.';
-const NOTE = '[the picture with this message is left out: this model may not be sent it]';
+const NOTE = '[the picture with this message is left out: this model is not sent the pictures that tools take]';
+/** The same for a hosted model, which may have been sent other tools' pictures. */
+const HOSTED_NOTE = '[the picture with this message is left out: this model may not be sent it]';
 let cwd = '';
 
 beforeAll(async () => {
@@ -144,7 +146,7 @@ describe('a picture a tool took under a local model', TURNS, () => {
     hosted.script = [{ content: 'Four.' }, { content: 'Six.' }];
     expect(await say(s, '2+2?')).toEqual([KEPT]);
     expect(sent(hosted)[0]).not.toContain(SHOT);
-    expect(sent(hosted)[0]).toContain(NOTE);
+    expect(sent(hosted)[0]).toContain(HOSTED_NOTE);
     // The owner's own picture is theirs to send, and they sent it.
     expect(sent(hosted)[0]).toContain(MINE);
     expect(await say(s, '3+3?')).toEqual([]);
@@ -255,7 +257,7 @@ describe('a picture a tool gave to the model that is answering', TURNS, () => {
     const s = session({}, { model: 'hosted/m1' });
     hosted.script = [call('postcard'), { content: 'A beach.' }, { content: 'Blue.' }];
     expect(await say(s, 'Show me a postcard.')).toEqual([KEPT]);
-    expect(sent(hosted)[1]).toContain(NOTE);
+    expect(sent(hosted)[1]).toContain(HOSTED_NOTE);
     expect(await say(s, 'What colour is the sea?')).toEqual([]);
     const again = session({}, { ...savedConversation(store.loadSession(s.id)), model: 'hosted/m1' });
     hosted.script = [{ content: 'Four.' }];
@@ -301,6 +303,14 @@ describe('which of a tool’s pictures are left out', () => {
     expect(leaveOutUnseen([second], to('a', true, 'http://127.0.0.1:2'))).toEqual([shot]);
     expect(leaveOutUnseen([second], to('a', undefined, HOME))).toEqual([shot]);
     expect(leaveOutUnseen([shot], to('a', undefined, HOME))[0]).toBe(shot);
+  });
+
+  it('and says so in the words for the model that reads it, whichever it was kept from first', () => {
+    const [kept] = leaveOutUnseen([shot], to('a', undefined));
+    expect(leftOutNote(kept, 'openrouter/x/y')).toBe(HOSTED_NOTE);
+    const [keptFromHosted] = leaveOutUnseen([shot], to('openrouter/x/y', undefined));
+    expect(leftOutNote(keptFromHosted)).toBe(HOSTED_NOTE);
+    expect(leftOutNote(keptFromHosted, 'a')).toBe(NOTE);
   });
 
   it('one that was saved before quail noted where it went, or for a server without an address', () => {

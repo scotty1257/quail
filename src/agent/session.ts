@@ -167,9 +167,9 @@ import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
-  type AfterRefusal,
   answeredBy,
   asSentence,
+  giveBack,
   goOnWithout,
   leaveOutAfterRefusal,
   leaveOutUnseen,
@@ -177,6 +177,7 @@ import {
   pictureFault,
   leftOutNotice as pictureNotice,
   refusedOutright,
+  type WithoutPictures,
   withPictureNews,
 } from './refusedpicture';
 import {
@@ -2508,9 +2509,12 @@ export class Session {
       yield this.stopped('step-limit', this.stepLimitNotice(opts));
     } catch (e) {
       this.undoUnansweredRoom(state); // first: what afterRefusal leaves out has to stay left out
-      throw this.namesCommandFile(this.afterRefusal(e));
+      const refusal = this.afterRefusal(e); // before the tools' pictures are back, since they weren't in this request
+      const back = this.giveBackPictures(state);
+      throw this.namesCommandFile(back && refusal instanceof BackendError ? withPictureNews(refusal, back) : refusal);
     } finally {
       this.undoUnansweredRoom(state);
+      this.giveBackPictures(state);
       this.guessedWindow = undefined;
       this.noteHeldBack();
       this.running = undefined;
@@ -2660,6 +2664,16 @@ export class Session {
     return withPictureNews(e as BackendError, after.says);
   }
 
+  /** Gives back the tools' pictures that the turn went on without and got no answer, and returns what to say of it. */
+  private giveBackPictures(state: TurnState): string | undefined {
+    const mark = state.triedWithout;
+    if (!mark) return undefined;
+    state.triedWithout = undefined;
+    const { messages, says } = giveBack(this.conversation.view.messages, mark);
+    this.conversation.apply({ kind: 'rewrite', map: () => messages });
+    return says;
+  }
+
   /**
    * Leaves the conversation's pictures out for a model that can't see them, and gives them back to one that can: a
    * request with one fails, and each carries them all. Asks the model's server, but only when there are any, and takes
@@ -2804,7 +2818,7 @@ export class Session {
     let stoppedBy: ProviderStop | undefined;
     let failed: StepFailure | undefined;
     let failure: unknown;
-    let without: AfterRefusal | undefined;
+    let without: WithoutPictures | undefined;
     let heard = false;
     const sent = !opts.signal.aborted;
     try {
@@ -2828,6 +2842,11 @@ export class Session {
           own = undefined;
           if (carried) this.forgetReasoning(carried.replies);
         },
+        // A picture that the server named is tried without first. After one was left out for no reason given, the
+        // reasoning had its turn already, and each try more is a request the owner may pay for.
+        mayBlameReasoning: (e) =>
+          !state.triedWithout &&
+          (pictureFault(e) !== 'refused' || !goOnWithout(e, this.conversation.view.messages, this.model)),
         refuseTooLong: true,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
@@ -2844,7 +2863,10 @@ export class Session {
           const server = restartableServer(this.config, this.model);
           if (server) noteServerSeen(server.address);
         }
-        if (state.refusal && ev.type !== 'waiting') state.refusal.answered = true; // the room made was enough
+        if (ev.type !== 'waiting') {
+          if (state.refusal) state.refusal.answered = true; // the room made was enough
+          state.triedWithout = undefined;
+        }
         if (ev.type === 'done') {
           const { earlierLoad } = state;
           state.earlierLoad = undefined;
@@ -2942,11 +2964,15 @@ export class Session {
       this.followRefusedOff();
     }
     if (without) {
-      const { messages, says } = without;
+      const { messages, says, mark } = without;
       this.conversation.apply({ kind: 'rewrite', map: () => messages });
+      if (mark.tried === 'unexplained') state.triedWithout = mark;
       state.partial = '';
       this.nextStep = 'retry';
-      yield { type: 'notice', text: `${says} — trying again`, discard: true };
+      // Refused before it answers, a request costs nothing. In the middle of a reply, some of that was written.
+      const hadBegun = failure instanceof BackendError && failure.cost !== undefined;
+      const charge = hadBegun ? '. The provider may charge for the part it had already written.' : '';
+      yield { type: 'notice', text: `${says} — trying again${charge}`, discard: true };
       return 'retry';
     }
     if (failed === 'cut_off') {
@@ -3545,6 +3571,7 @@ export class Session {
     const from = state.handedOverFrom ?? heavy;
     state.handedOverFrom = undefined;
     this.undoUnansweredRoom(state); // made for the heavy model's window
+    this.giveBackPictures(state);
     state.partial = '';
     state.cutOffRetried = false; // the other model gets its own tries at this step
     state.badToolCallRetried = false;

@@ -948,26 +948,82 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
   it('still gets the reasoning from before it', async () => {
     const s = session();
     const error = { status: 400, message: 'Image media type not supported' };
-    router.script = [
-      thought('before it', LOOKS.read_file[0]),
-      { error },
-      { error },
-      thought('without it', { content: 'No.' }),
-    ];
+    router.script = [thought('before it', LOOKS.read_file[0]), { error }, thought('without it', { content: 'No.' })];
     await say(s, 'Look.');
     router.script = [{ content: 'Yes.' }];
     await say(s, 'Sure?');
-    expect(sent(router).map((r) => r.includes('image_url'))).toEqual([false, true, true, false, false]);
-    // A refused request goes once more without the reasoning, in case that was the trouble.
-    expect(reasoningIn(router)).toEqual([[], ['before it'], [], ['before it'], ['before it', 'without it']]);
+    // The server named the picture, so it isn't asked first whether the reasoning was the trouble.
+    expect(sent(router).map((r) => r.includes('image_url'))).toEqual([false, true, false, false]);
+    expect(reasoningIn(router)).toEqual([[], ['before it'], ['before it'], ['before it', 'without it']]);
   });
 
-  it('and then refuses the message without it ends the turn, and is not asked a third time', async () => {
+  const unexplained = { status: 400, message: 'Provider returned error' };
+  /** The marks on the messages whose pictures stay out of the next requests. */
+  const leftOut = (s: Session) => s.conversation.view.messages.flatMap((m) => (m.picturesLeftOut ? [m] : []));
+
+  it('and refuses the message without it as well: the picture was not the cause, and goes again', async () => {
     const s = session();
-    const error = { status: 400, message: 'Provider returned error' };
-    router.script = [...LOOKS.read_file, { error }, { error }, { content: 'never asked for' }];
-    await expect(say(s, 'Look.')).rejects.toThrow(/Provider returned error/);
+    router.script = [...LOOKS.read_file, { error: unexplained }, { error: unexplained }, { content: 'never asked' }];
+    await expect(say(s, 'Look.')).rejects.toThrow(
+      /Provider returned error\. The server didn't answer without the picture .* sent again with your next message/,
+    );
     expect(router.requests).toHaveLength(3);
+    expect(leftOut(s)).toEqual([]);
+    router.script = [{ content: 'I see it now.' }];
+    expect(await say(s, 'And now?')).toEqual([]);
+    expect(carried(lastSent(router))).toEqual(['read_file']);
+  });
+
+  it('is asked three times at most when it gives no reason, with the model’s reasoning or without', async () => {
+    const s = session();
+    const error = unexplained;
+    router.script = [
+      thought('before', LOOKS.read_file[0]),
+      { error },
+      { error },
+      { error },
+      { content: 'never asked' },
+    ];
+    await expect(say(s, 'Look.')).rejects.toThrow(/Provider returned error/);
+    expect(sent(router).map((r) => r.includes('image_url'))).toEqual([false, true, true, false]);
+    // Without the reasoning it failed as well, so the reasoning isn't blamed again.
+    expect(reasoningIn(router)).toEqual([[], ['before'], [], ['before']]);
+    expect(leftOut(s)).toEqual([]);
+  });
+
+  it('and fails for another reason without it: nothing shows that it was the picture, so it goes again', async () => {
+    const s = session();
+    const noCredit = { status: 402, message: 'Insufficient credits' };
+    router.script = [...LOOKS.read_file, { error: unexplained }, { error: noCredit }];
+    await expect(say(s, 'Look.')).rejects.toThrow(/credits/);
+    expect(leftOut(s)).toEqual([]);
+  });
+
+  it('and answers without it: the picture stays out, also when a later step fails', async () => {
+    const s = session();
+    const next = call('list_dir', { path: '.' });
+    router.script = [...LOOKS.read_file, { error: unexplained }, next, { error: unexplained }];
+    await expect(say(s, 'Look.')).rejects.toThrow(/Provider returned error/);
+    expect(leftOut(s)).toHaveLength(1);
+  });
+
+  it('in the middle of a reply says that what was written may be charged for, and counts it', async () => {
+    const s = session();
+    const spent: AgentEvent[] = [];
+    const streamErrorValue = { code: 400, message: 'Image could not be processed' };
+    router.script = [...LOOKS.read_file, { content: 'It shows a', streamErrorValue }, { content: 'I can’t see it.' }];
+    const told = await say(s, 'Look.', { on: (e) => void (e.type === 'spent' && spent.push(e)) });
+    expect(told).toEqual([expect.stringMatching(/a tool took.*may charge for the part it had already written/)]);
+    expect(spent).toEqual([expect.objectContaining({ costUnknown: true })]);
+  });
+
+  it('before a word is written says nothing of a charge', async () => {
+    const s = session();
+    const error = { status: 400, message: 'Image could not be processed' };
+    router.script = [...LOOKS.read_file, { error }, { content: 'I can’t see it.' }];
+    const told = await say(s, 'Look.');
+    expect(told).toHaveLength(1);
+    expect(told[0]).not.toContain('charge');
   });
 });
 
@@ -989,7 +1045,8 @@ describe('what the owner is told', TURNS, () => {
   it('names the setting to change, for a model that it would help with', async () => {
     const told = await moved(false, CLAUDE);
     expect(told).toContain('is a hosted model');
-    expect(told).toContain('[share] toolPictures = true');
+    // The setting applies at once from /settings, and config.toml is read only when quail starts.
+    expect(told).toMatch(/\/settings.*\[share\] toolPictures = true in config\.toml and restart quail/);
     expect(told).toContain('attach the picture to a message');
   });
 

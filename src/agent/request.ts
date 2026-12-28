@@ -318,7 +318,7 @@ export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'prese
   const out: Message = { role: m.role, content: content ?? '' };
   const thinking = m.role === 'assistant' && reasoning === 'preserve' && replayedThinking(m, model);
   if (thinking) out.thinking = thinking;
-  const leftOut = leftOutNote(m);
+  const leftOut = leftOutNote(m, model);
   if (leftOut) out.content += `\n${leftOut}`;
   else if (m.images?.length) out.images = m.images;
   const { imagesGone } = m as StoredMessage;

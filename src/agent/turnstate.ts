@@ -7,6 +7,7 @@ import type { LeftOut } from './compaction';
 import type { View } from './conversation';
 import type { ToolOutcome } from './failures';
 import { RefusedStreak } from './refused';
+import type { PicturesLeftOut } from './refusedpicture';
 import { RepeatedCalls } from './repeats';
 import type { Owed } from './steer';
 import { StuckWatch } from './stuck';
@@ -142,6 +143,12 @@ export class TurnState {
    * the conversation as it was then, with how big it was: what a turn that gets no answer after all goes back to.
    */
   refusal?: { before: BeforeRoom; answered: boolean };
+  /**
+   * The mark on the tools' pictures that this step was asked again without, after a refusal that gave no reason
+   * (goOnWithout). Unset by the first word of an answer, which shows that it was the pictures; a turn that ends without
+   * one gives them back (giveBack).
+   */
+  triedWithout?: PicturesLeftOut;
   /** Why the turn should move to the heavy model, once the current step's tool calls all have results. */
   pendingEscalation?: string;
   /**
