@@ -271,7 +271,7 @@ describe('ask_user, the tool', () => {
     expect(traitsOf(askUserTool).planMode).toBe('shown');
   });
 
-  it('tells the model a flat schema: a question and an array of strings', () => {
+  it('tells the model a flat schema: a question, an array of strings and one flag it may leave out', () => {
     expect(toOllamaTool(askUserTool).function.parameters).toEqual({
       type: 'object',
       properties: {
@@ -281,6 +281,7 @@ describe('ask_user, the tool', () => {
           items: { type: 'string' },
           description: '2 to 4 options, one short line each, the one you recommend first',
         },
+        multiple: { type: 'boolean', description: 'true when the user may choose more than one option' },
       },
       required: ['question', 'options'],
     });

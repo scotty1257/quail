@@ -118,7 +118,9 @@ const QUESTION = {
   options: ['SQLite: one file, no server to run', 'Postgres: needs a server', 'Flat JSON files'],
 };
 
-const askUser = () => ({ tool_calls: [{ function: { name: 'ask_user', arguments: BACKEND } }] });
+const askUser = (args: Record<string, unknown> = BACKEND) => ({
+  tool_calls: [{ function: { name: 'ask_user', arguments: args } }],
+});
 
 /** The tool results the model was sent in its `n`th request, in order. */
 const toolResults = (n: number) =>
@@ -127,13 +129,14 @@ const toolResults = (n: number) =>
     .map((m) => m.content);
 
 /** Opens a code-mode conversation whose first turn asks the question, and waits for the request to reach `a`. */
-async function askOver(a: Client, after: Array<Record<string, unknown>> = [{ content: 'Using it.' }]) {
-  fake.script = [askUser(), ...after];
-  const opened = await a.result('session.open', { cwd: projectDir(), mode: 'code' });
+async function askOver(a: Client, after: Array<Record<string, unknown>> = [{ content: 'Using it.' }], args = BACKEND) {
+  fake.script = [askUser(args), ...after];
+  const cwd = projectDir();
+  const opened = await a.result('session.open', { cwd, mode: 'code' });
   const { sessionId, generation } = opened as { sessionId: string; generation: string };
   await a.result('turn.submit', { sessionId, text: 'build the app' });
   const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the question');
-  return { sessionId, generation, asked, decisionId: asked.decisionId as string };
+  return { cwd, sessionId, generation, asked, decisionId: asked.decisionId as string };
 }
 
 const pending = async (c: Client, sessionId: string) =>
@@ -447,5 +450,104 @@ describe('a question over the hub', () => {
 
     await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
     await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+  });
+});
+
+describe('a question that takes several options, over the hub', () => {
+  const FEATURES = {
+    question: 'Which features should the app have?',
+    options: ['1. Search', '2. Dark mode', '3. Export to CSV', 'Other'],
+    multiple: true,
+  };
+  const SHOWN = {
+    text: 'Which features should the app have?',
+    options: ['Search', 'Dark mode', 'Export to CSV'],
+    multiple: true,
+  };
+  const askMany = (a: Client) => askOver(a, [{ content: 'Building them.' }], FEATURES);
+  /** How the finished call reads in a transcript: live its card stands for it, reopened its row does. */
+  const ended = (c: Client) => c.events().find((f) => f.event?.type === 'tool_end')?.event;
+  const card = (c: Client) => blocksOf(c.events()).find((b) => b.kind === 'approval');
+
+  it('says that several may be ticked, and offers ticks, the user’s own words and a skip', async () => {
+    const a = client();
+    const { asked, decisionId } = await askMany(a);
+    expect(asked).toEqual({
+      kind: 'approval.requested',
+      decisionId,
+      tool: 'ask_user',
+      label: SHOWN.text,
+      risk: 'safe',
+      question: SHOWN,
+      choices: ['picks', 'feedback', 'no'],
+    });
+    for (const f of a.frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
+  });
+
+  it('takes the ticks and the words, tells every client, and a reopened conversation shows the same answer', async () => {
+    const a = client();
+    const b = client();
+    const { cwd, sessionId, decisionId } = await askMany(a);
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    const answer = { picks: { options: [3, 1], words: 'bigger fonts\n- and icons' } };
+    expect((await b.call('decision.answer', { sessionId, decisionId, answer })).ok).toBe(true);
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+
+    const output = [
+      'The user chose these options:',
+      '- Search',
+      '- Export to CSV',
+      'They also answered in their own words: bigger fonts',
+      '- and icons',
+    ].join('\n');
+    const summary = 'Search; Export to CSV; bigger fonts - and icons';
+    expect(toolResults(1)).toEqual([output]);
+    for (const c of [a, b]) {
+      expect(controllerOf(c.events(), 'approval.answered')).toEqual({ kind: 'approval.answered', decisionId, answer });
+      expect(card(c)).toMatchObject({ question: SHOWN, answer: 'picks', picks: [3, 1], note: answer.picks.words });
+      expect(ended(c)).toMatchObject({ name: 'ask_user', label: SHOWN.text, result: { output, summary } });
+      for (const f of c.frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
+    }
+
+    await a.result('session.close', { sessionId });
+    const later = client();
+    await later.result('session.open', { cwd, mode: 'code', resume: sessionId });
+    expect(ended(later)).toMatchObject({ name: 'ask_user', label: SHOWN.text, result: { output, summary } });
+    const row = blocksOf(later.events()).find((b) => b.kind === 'tool');
+    expect(row).toMatchObject({ name: 'ask_user', label: SHOWN.text, state: 'done', summary });
+  });
+
+  it('refuses ticks that name no option, and one pick, and the question keeps waiting', async () => {
+    const a = client();
+    const { sessionId, decisionId } = await askMany(a);
+    const refused: unknown[] = [
+      { picks: { options: [] } },
+      { picks: { options: [1, 1] } },
+      { picks: { options: [1, 4] } },
+      { picks: { options: ['1'] } },
+      { picks: { options: [1], extra: true } },
+      { pick: 1 },
+      'yes',
+    ];
+    for (const answer of refused) {
+      const reply = await a.call('decision.answer', { sessionId, decisionId, answer });
+      expect(reply.ok === false && reply.error.code, JSON.stringify(answer)).toBe('invalid');
+      expect(await pending(a, sessionId), JSON.stringify(answer)).toEqual([decisionId]);
+    }
+    expect(controllersOf(a.events(), 'approval.answered')).toEqual([]);
+    expect(fake.requests).toHaveLength(1);
+
+    await a.result('decision.answer', { sessionId, decisionId, answer: { picks: { options: [2] } } });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(toolResults(1)).toEqual(['The user chose these options:\n- Dark mode']);
+  });
+
+  it('refuses ticks for a question that takes one option', async () => {
+    const a = client();
+    const { sessionId, decisionId, asked } = await askOver(a);
+    expect(asked.question).not.toHaveProperty('multiple');
+    const reply = await a.call('decision.answer', { sessionId, decisionId, answer: { picks: { options: [1] } } });
+    expect(reply.ok === false && reply.error.code).toBe('invalid');
+    expect(await pending(a, sessionId)).toEqual([decisionId]);
   });
 });

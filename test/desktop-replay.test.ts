@@ -416,6 +416,20 @@ describe('a reopened question: the answer the user gave', () => {
     expect(ends(turn(NO_ANSWER))[0].result).toEqual({ output: NO_ANSWER, summary: 'no answer' });
   });
 
+  it('ends with every option the user ticked and their words, as it ended live', () => {
+    const many: Call = { function: { name: 'ask_user', arguments: { ...ARGS, multiple: true } } };
+    const live = questionResult(
+      { ...QUESTION, multiple: true },
+      { picks: { options: [2, 1], words: 'and keep it small:\n- no ORM' } },
+    );
+    expect(live.summary).toBe(
+      'SQLite: one file, no server to run; Postgres: needs a server; and keep it small: - no ORM',
+    );
+    const [end] = ends(turn(live.output, many));
+    expect(end).toMatchObject({ name: 'ask_user', label: QUESTION.text, risk: 'safe' });
+    expect(end.result).toEqual(live);
+  });
+
   it('folds into a tool block that says the answer, for the page of a reopened conversation', () => {
     const blocks = replay(framesOf(replayFrames(turn('The user chose: Postgres: needs a server'), tools))).blocks;
     expect(blocks.find((b) => b.kind === 'tool')).toMatchObject({

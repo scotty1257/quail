@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isTickedList } from '../../interaction/question';
 import { isLongTitle, LONG_TITLE, tooLong } from '../../interaction/text';
 import { MAX_STARTUP_TIMEOUT_S } from '../../mcp/transport';
 import {
@@ -14,6 +15,11 @@ import {
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 import { SCHEDULE_LIMITS, VOICE_LIMITS } from './version';
 
+/** The options of a `picks` answer. The message stands alone: zod gives it in place of the union's own. */
+const tickedList = z
+  .array(z.number())
+  .refine(isTickedList, 'must be one or more different option numbers, counted from 1');
+
 /**
  * The answer to an approval: a plain verb, a note the model should read instead, or the command with the user's
  * edits. Mirrors ApprovalAnswer in src/agent/events.ts.
@@ -21,6 +27,11 @@ import { SCHEDULE_LIMITS, VOICE_LIMITS } from './version';
  * 1.13: `pick` answers a question (an approval.requested that carries one) with the number of the option chosen,
  * 1 first. The schema only says it is a whole number from 1 up; the decision broker checks it against the options
  * that decision offered, and refuses a pick for a decision that is not a question.
+ *
+ * 1.31: `picks` answers a question that takes several options (`multiple: true`) with the numbers of the ones ticked,
+ * each once and in any order, and the user's own words beside them when they left some. Words without a tick are
+ * `feedback`. The broker checks the numbers as it does a pick's, and refuses `picks` for a question that takes one
+ * option and `pick` for one that takes several.
  */
 export const answerSchema = z.union(
   [
@@ -28,8 +39,14 @@ export const answerSchema = z.union(
     z.strictObject({ feedback: z.string() }),
     z.strictObject({ edit: z.record(z.string(), z.unknown()) }),
     z.strictObject({ pick: z.number().int().positive() }),
+    z.strictObject({ picks: z.strictObject({ options: tickedList, words: z.string().optional() }) }),
   ],
-  { error: 'must be yes, always, project, no, {"feedback": text}, {"edit": object} or {"pick": number}' },
+  {
+    error: [
+      'must be yes, always, project, no, {"feedback": text}, {"edit": object}, {"pick": number}',
+      'or {"picks": {"options": [number], "words"?: text}}',
+    ].join(' '),
+  },
 );
 
 /**

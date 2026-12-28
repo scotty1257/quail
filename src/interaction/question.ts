@@ -13,6 +13,14 @@ export interface Question {
   text: string;
   /** The options, one line each, the model's recommendation first. Every surface lists SOMETHING_ELSE after them. */
   options: string[];
+  /** Several options may be ticked, so the answer is `picks`, never `pick`. Left out for a question that takes one. */
+  multiple?: true;
+}
+
+/** Ticked options, counted from 1, and the user's own words beside them. */
+export interface Picks {
+  options: number[];
+  words?: string;
 }
 
 /**
@@ -34,11 +42,16 @@ export const NO_ANSWER = 'No answer was given. Choose the option you think is be
 
 /**
  * How each kind of result reads. questionResult writes them and answerSummary reads them back, so a reopened
- * conversation can show an answer from the saved result alone: an answer starts with CHOSE or OWN_WORDS, and
- * NO_ANSWER is the whole result. NO_ANSWER_SUMMARY is what the transcript row says for it.
+ * conversation can show an answer from the saved result alone: an answer starts with CHOSE or OWN_WORDS, or for a
+ * question that takes several options with the line CHOSE_THESE, and NO_ANSWER is the whole result. After CHOSE_THESE
+ * comes a line for each option, marked with OPTION_MARK, then the user's own words after ALSO_OWN_WORDS when they
+ * left some. NO_ANSWER_SUMMARY is what the transcript row says for NO_ANSWER.
  */
 const CHOSE = 'The user chose: ';
 const OWN_WORDS = 'The user answered in their own words: ';
+const CHOSE_THESE = 'The user chose these options:';
+const OPTION_MARK = '- ';
+const ALSO_OWN_WORDS = 'They also answered in their own words: ';
 const NO_ANSWER_SUMMARY = 'no answer';
 
 /** What every refusal ends with, so a model that sent a bad list reads what a good one is. */
@@ -139,36 +152,92 @@ export function readQuestion(args: Record<string, unknown>): { question: Questio
     };
   if (options.length > maxOptions)
     return { error: `ask_user takes at most ${maxOptions} options and got ${options.length}. ${WHAT_TO_SEND}` };
-  return { question: { text, options } };
+  // Only true itself: the registry has already read a model's "true" or null (parseArgs).
+  return { question: { text, options, ...(args.multiple === true ? { multiple: true } : {}) } };
+}
+
+/** Whether a value can number an option: a whole number from 1 up, and never a string of digits or a fraction. */
+export function isOptionNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+}
+
+/**
+ * Whether a value can be the options of `picks`: a list of one or more option numbers, none of them twice. Whether
+ * they name options of a question is for pickedOptions, or the broker, to say. Read through a Set, which sees a hole
+ * in the list as undefined where every() would step over it.
+ */
+export function isTickedList(value: unknown): value is number[] {
+  if (!Array.isArray(value)) return false;
+  const different = new Set<unknown>(value);
+  return different.size > 0 && different.size === value.length && [...different].every(isOptionNumber);
 }
 
 /** The option a pick names (1-based), or undefined when it names none. */
 export function pickedOption(q: Question, pick: unknown): string | undefined {
-  if (typeof pick !== 'number' || !Number.isInteger(pick)) return undefined;
-  return pick >= 1 && pick <= q.options.length ? q.options[pick - 1] : undefined;
+  return isOptionNumber(pick) ? q.options[pick - 1] : undefined;
+}
+
+/**
+ * The options `picks` ticks, in the question's order whatever order they were ticked in, or undefined when the list
+ * is anything but one or more different numbers that each name an option: one bad number and none of them count.
+ */
+export function pickedOptions(q: Question, options: unknown): string[] | undefined {
+  if (!isTickedList(options) || options.some((n) => n > q.options.length)) return undefined;
+  return q.options.filter((_, i) => options.includes(i + 1));
 }
 
 /**
  * An answer as the transcript row shows it after the arrow: one line a surface can draw, no longer than a question
  * may be. Typed words can hold anything at any length (a 3,000-character paste was drawn whole, about forty rows),
- * and an answer read back from a saved result comes from disk. An option is already shorter than the cap. Words
- * with nothing to draw read as no answer, so the row never ends at the arrow. Only the row is shortened: the result
- * the model reads keeps the user's whole text.
+ * and an answer read back from a saved result comes from disk. An option is already shorter than the cap. Several
+ * answers (ticked options, then the words beside them) are joined, each cut by itself, so long words never push an
+ * option out. What has nothing to draw is left out, and when nothing is left the row says there was no answer rather
+ * than end at the arrow. Only the row is shortened: the result the model reads keeps the user's whole text.
  */
-function shownAnswer(answer: string): string {
-  return capped(oneLine(answer), QUESTION_LIMITS.questionChars) || NO_ANSWER_SUMMARY;
+function shownAnswer(...answers: string[]): string {
+  const shown = answers.map((answer) => capped(oneLine(answer), QUESTION_LIMITS.questionChars));
+  return shown.filter(Boolean).join('; ') || NO_ANSWER_SUMMARY;
+}
+
+/** The result for ticked options, the user's own words last (`words` is '' without any). ticksIn reads it back. */
+function ticksResult(options: string[], words: string): { output: string; summary: string } {
+  const lines = [CHOSE_THESE, ...options.map((option) => `${OPTION_MARK}${option}`)];
+  if (words) lines.push(`${ALSO_OWN_WORDS}${words}`);
+  return { output: lines.join('\n'), summary: shownAnswer(...options, words) };
+}
+
+/**
+ * The options and then the words of a result ticksResult wrote, or undefined for any other text. An option is always
+ * one line, so the options end at the first line without their mark, and all that follows is the words: they may hold
+ * line breaks, and a line of them that looks like an option is still theirs.
+ */
+function ticksIn(output: string): string[] | undefined {
+  const [first, ...lines] = output.split('\n');
+  if (first !== CHOSE_THESE) return undefined;
+  const unmarked = lines.findIndex((line) => !line.startsWith(OPTION_MARK));
+  const end = unmarked < 0 ? lines.length : unmarked;
+  if (end === 0) return undefined;
+  const options = lines.slice(0, end).map((line) => line.slice(OPTION_MARK.length));
+  if (end === lines.length) return options;
+  const rest = lines.slice(end).join('\n');
+  return rest.startsWith(ALSO_OWN_WORDS) ? [...options, rest.slice(ALSO_OWN_WORDS.length)] : undefined;
 }
 
 /**
  * What the model reads for an answer (the spec's table), and the short form the transcript row shows (shownAnswer:
- * typed words are put on one line and shortened there, never in what the model reads). Only a pick that names an
- * option and typed words count as an answer: yes, always and no come from approvers that know nothing of questions,
- * and none of them chose anything. answerSummary reads the summary back from the output; keep the two together.
+ * typed words are put on one line and shortened there, never in what the model reads). Only typed words, a pick that
+ * names an option and, for a question that takes several, ticks that all name one count as an answer: yes, always and
+ * no come from approvers that know nothing of questions, and none of them chose anything. answerSummary reads the
+ * summary back from the output; keep the two together.
  */
 export function questionResult(q: Question, answer: ApprovalAnswer): { output: string; summary: string } {
-  if (typeof answer === 'object' && 'pick' in answer) {
+  if (typeof answer === 'object' && 'pick' in answer && !q.multiple) {
     const option = pickedOption(q, answer.pick);
     if (option !== undefined) return { output: `${CHOSE}${option}`, summary: shownAnswer(option) };
+  }
+  if (typeof answer === 'object' && 'picks' in answer && q.multiple) {
+    const options = pickedOptions(q, answer.picks.options);
+    if (options) return ticksResult(options, answer.picks.words?.trim() ?? '');
   }
   if (typeof answer === 'object' && 'feedback' in answer) {
     const words = answer.feedback.trim();
@@ -178,15 +247,17 @@ export function questionResult(q: Question, answer: ApprovalAnswer): { output: s
 }
 
 /**
- * The summary questionResult gave for a result it wrote, read back from the result's text: the chosen option, the
- * typed words on one line and shortened as they were live, or that nobody answered. Undefined for any other text (a
- * refused or interrupted call, another tool's output), so the caller can tell an answer from the rest. This is how a
- * reopened conversation shows a question's answer: the saved result is all it has, and what a tool printed is
- * otherwise not kept. The text is the result as the model read it, without the "(ran as ask_user)" line quail puts
- * first for a call made under another name (asAnswered removes it).
+ * The summary questionResult gave for a result it wrote, read back from the result's text: the chosen option or
+ * options, the typed words on one line and shortened as they were live, or that nobody answered. Undefined for any
+ * other text (a refused or interrupted call, another tool's output), so the caller can tell an answer from the rest.
+ * This is how a reopened conversation shows a question's answer: the saved result is all it has, and what a tool
+ * printed is otherwise not kept. The text is the result as the model read it, without the "(ran as ask_user)" line
+ * quail puts first for a call made under another name (asAnswered removes it).
  */
 export function answerSummary(output: string): string | undefined {
   if (output === NO_ANSWER) return NO_ANSWER_SUMMARY;
+  const ticks = ticksIn(output);
+  if (ticks) return shownAnswer(...ticks);
   const lead = [CHOSE, OWN_WORDS].find((start) => output.startsWith(start));
   return lead === undefined ? undefined : shownAnswer(output.slice(lead.length));
 }

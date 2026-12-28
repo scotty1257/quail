@@ -2146,9 +2146,9 @@ export class SessionHost {
    * them. An interrupt, a close or a lost app settles it 'no' inside the broker; otherwise it waits
    * for the user, however long they take.
    *
-   * A question (ask_user) rides the same route: the frame carries the question, the answers offered are a pick, the
-   * user's own words and a skip, and the broker is told how many options there are, so a pick settles it only when
-   * it names one of the options the frame listed.
+   * A question (ask_user) rides the same route: the frame carries the question, the answers offered are a pick (or
+   * ticks, when it takes several options), the user's own words and a skip, and the broker is told how many options
+   * there are, so an answer settles it only when it names options the frame listed.
    *
    * Once the turn is interrupted it answers 'no' without asking: some engine paths (automatic checks, plans,
    * subagents) can still reach here, and a fresh prompt for a turn the user stopped could be clicked through.
@@ -2158,8 +2158,8 @@ export class SessionHost {
     const { turnId } = turn;
     const choices = acceptedAnswers(req);
     // A copy, so the frame kept for a late client's replay cannot change under it. The broker counts the options of
-    // this same copy: a pick can only name an option the frame listed.
-    const question = req.question && { text: req.question.text, options: [...req.question.options] };
+    // this same copy: an answer can only name options the frame listed.
+    const question = req.question && { ...req.question, options: [...req.question.options] };
     const { decisionId, answer } = this.broker.open({
       sessionId: live.session.id,
       turnId,

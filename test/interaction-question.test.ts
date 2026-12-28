@@ -5,6 +5,7 @@ import {
   answerSummary,
   NO_ANSWER,
   pickedOption,
+  pickedOptions,
   QUESTION_LIMITS,
   type Question,
   questionResult,
@@ -168,6 +169,19 @@ describe('readQuestion', () => {
     const long = 'a'.repeat(200);
     expect(refused({ question: 'Which?', options: [`${long}1`, `${long}2`] })).toContain('Give 2 to 4 options');
   });
+
+  it('says that several options may be ticked only when multiple is true, and leaves the key out otherwise', () => {
+    const args = { question: 'Which features?', options: ['Search', 'Dark mode'] };
+    expect(read({ ...args, multiple: true })).toEqual({
+      text: 'Which features?',
+      options: ['Search', 'Dark mode'],
+      multiple: true,
+    });
+    // Loose spellings ("true") are the registry's to read, before this: here only the flag itself counts.
+    for (const multiple of [false, undefined, null, 'true', 'false', 1, 0, {}, [true]])
+      expect(read({ ...args, multiple }), JSON.stringify(multiple)).not.toHaveProperty('multiple');
+    expect(read(args)).not.toHaveProperty('multiple');
+  });
 });
 
 describe('questionText', () => {
@@ -196,6 +210,50 @@ describe('pickedOption', () => {
   it('names none for a pick that is out of range or not a whole number', () => {
     for (const pick of [0, 4, 9, -1, 1.5, Number.NaN, '1', null, undefined, {}])
       expect(pickedOption(q, pick), String(pick)).toBeUndefined();
+  });
+});
+
+const FEATURES: Question = {
+  text: 'Which features should the app have?',
+  options: ['Search', 'Dark mode', 'Export to CSV'],
+  multiple: true,
+};
+
+/** Lists that tick nothing a question of three options could have: every surface and the broker refuse them. */
+const BAD_TICKS: unknown[] = [
+  [],
+  [1, 1],
+  [3, 1, 3],
+  [0],
+  [4],
+  [1, 4],
+  [-1],
+  [1.5],
+  [Number.NaN],
+  [Number.POSITIVE_INFINITY],
+  ['1'],
+  [1, '2'],
+  [null],
+  [[1]],
+  // Lists with a hole, which every() and forEach() step over.
+  new Array(1),
+  Object.assign(new Array(3), { 0: 1, 2: 2 }),
+  1,
+  '1',
+  { 0: 1, length: 1 },
+  null,
+  undefined,
+];
+
+describe('pickedOptions', () => {
+  it("names the ticked options in the question's order, whatever order they were ticked in", () => {
+    expect(pickedOptions(FEATURES, [3, 1])).toEqual(['Search', 'Export to CSV']);
+    expect(pickedOptions(FEATURES, [2])).toEqual(['Dark mode']);
+    expect(pickedOptions(FEATURES, [2, 3, 1])).toEqual(FEATURES.options);
+  });
+
+  it('names none for a list that is empty, repeats a number, or holds one that names no option', () => {
+    for (const options of BAD_TICKS) expect(pickedOptions(FEATURES, options), JSON.stringify(options)).toBeUndefined();
   });
 });
 
@@ -231,6 +289,52 @@ describe('questionResult', () => {
     for (const answer of others)
       expect(questionResult(q, answer), JSON.stringify(answer)).toEqual({ output: NO_ANSWER, summary: 'no answer' });
     expect(NO_ANSWER).toBe('No answer was given. Choose the option you think is best, and say which one you chose.');
+  });
+});
+
+describe('questionResult for a question that takes several options', () => {
+  const ticked = (options: number[], words?: string) => questionResult(FEATURES, { picks: { options, words } });
+
+  it("tells the model every ticked option, in the question's order", () => {
+    expect(ticked([3, 1])).toEqual({
+      output: 'The user chose these options:\n- Search\n- Export to CSV',
+      summary: 'Search; Export to CSV',
+    });
+    expect(ticked([2])).toEqual({ output: 'The user chose these options:\n- Dark mode', summary: 'Dark mode' });
+  });
+
+  it("adds the user's own words on a last line, and none for words that are blank", () => {
+    expect(ticked([3, 1], '  bigger fonts \n')).toEqual({
+      output:
+        'The user chose these options:\n- Search\n- Export to CSV\nThey also answered in their own words: bigger fonts',
+      summary: 'Search; Export to CSV; bigger fonts',
+    });
+    expect(ticked([1], ' \n ')).toEqual(ticked([1]));
+    expect(ticked([1], '')).toEqual(ticked([1]));
+  });
+
+  it('reads words alone and a skip as for any question', () => {
+    expect(questionResult(FEATURES, { feedback: 'none of these' })).toEqual({
+      output: 'The user answered in their own words: none of these',
+      summary: 'none of these',
+    });
+    expect(questionResult(FEATURES, 'no')).toEqual({ output: NO_ANSWER, summary: 'no answer' });
+  });
+
+  it('says nobody answered for ticks that name no option, words beside them or not', () => {
+    for (const options of BAD_TICKS)
+      for (const words of [undefined, 'bigger fonts'])
+        expect(
+          questionResult(FEATURES, { picks: { options, words } } as ApprovalAnswer),
+          JSON.stringify(options),
+        ).toEqual({ output: NO_ANSWER, summary: 'no answer' });
+  });
+
+  it('takes one pick for a single question alone, and ticks for a multiple one alone', () => {
+    const { multiple: _multiple, ...single } = FEATURES;
+    expect(questionResult(FEATURES, { pick: 1 }).output).toBe(NO_ANSWER);
+    expect(questionResult(single, { picks: { options: [1] } }).output).toBe(NO_ANSWER);
+    expect(questionResult(single, { pick: 1 }).output).toBe('The user chose: Search');
   });
 });
 
@@ -306,6 +410,73 @@ describe('answerSummary', () => {
     expect(questionResult(longest, { pick: 1 }).summary).toBe(longest.options[0]);
   });
 
+  // The words are the user's own text, so a line of them can look like an option or like the lead of the words.
+  it('reads ticked options and the words beside them back, whatever the words hold', () => {
+    const words = [
+      undefined,
+      'bigger fonts',
+      '- Dark mode',
+      'bigger fonts\n- Dark mode\n- a third thing',
+      '- one\r\n- two\r\n\r\nthree',
+      'They also answered in their own words: x\n- Dark mode',
+      'The user chose these options:\n- Dark mode',
+      'The user chose: Dark mode',
+      NO_ANSWER,
+      'A\u001b[31mB\u0007 C',
+      '\u0007',
+      'word '.repeat(600),
+    ];
+    for (const text of words) {
+      const { output, summary } = questionResult(FEATURES, { picks: { options: [3, 1], words: text } });
+      expect(answerSummary(output), JSON.stringify(text)).toBe(summary);
+      expect(summary.startsWith('Search; Export to CSV'), JSON.stringify(text)).toBe(true);
+      expect(summary, JSON.stringify(text)).not.toMatch(/[\n\r\u0007\u001b]/);
+    }
+    // An option that reads like the lead of the words is still an option: its line starts with "- ".
+    const odd: Question = { ...FEATURES, options: ['They also answered in their own words: x', '- b'] };
+    const both = questionResult(odd, { picks: { options: [1, 2] } });
+    expect(both.summary).toBe('They also answered in their own words: x; - b');
+    expect(answerSummary(both.output)).toBe(both.summary);
+  });
+
+  it('puts words of several lines on the row as one line, after the options and never as one of them', () => {
+    const { summary } = questionResult(FEATURES, { picks: { options: [1], words: 'bigger fonts\n- Dark mode' } });
+    expect(summary).toBe('Search; bigger fonts - Dark mode');
+  });
+
+  it('shows every ticked option whole and shortens only the words, which are left out when nothing can be drawn', () => {
+    const { maxOptions, optionChars, questionChars } = QUESTION_LIMITS;
+    const options = Array.from({ length: maxOptions }, (_, i) => `${i}`.repeat(optionChars));
+    const all = options.map((_, i) => i + 1);
+    const { output, summary } = questionResult(
+      { ...FEATURES, options },
+      { picks: { options: all, words: 'w'.repeat(questionChars + 50) } },
+    );
+    expect(summary).toBe([...options, 'w'.repeat(questionChars)].join('; '));
+    expect(output).toContain('w'.repeat(questionChars + 50));
+    expect(answerSummary(output)).toBe(summary);
+    expect(questionResult(FEATURES, { picks: { options: [2], words: '\u0007' } }).summary).toBe('Dark mode');
+  });
+
+  it('never gives a control character or an empty row for ticks read from disk', () => {
+    expect(answerSummary('The user chose these options:\n- A\u001b[31mB\u0007\n- C\u202ED')).toBe('AB; CD');
+    expect(answerSummary('The user chose these options:\n- \u0007')).toBe('no answer');
+  });
+
+  it('gives nothing for ticks that questionResult did not write', () => {
+    for (const output of [
+      'The user chose these options:',
+      'The user chose these options:\n',
+      'The user chose these options:\nSearch',
+      'The user chose these options: Search',
+      'The user chose these options:\n- Search\n',
+      'The user chose these options:\n- Search\nand more',
+      'The user chose these options:\nThey also answered in their own words: bigger fonts',
+      '(ran as ask_user)\nThe user chose these options:\n- Search',
+    ])
+      expect(answerSummary(output), output).toBeUndefined();
+  });
+
   it('gives nothing for a result that is not an answer', () => {
     for (const output of [
       '',
@@ -330,6 +501,17 @@ describe('a question as an approval request', () => {
 
   it('accepts a pick, feedback and no, and nothing that grants', () => {
     expect(acceptedAnswers(req)).toEqual(['pick', 'feedback', 'no']);
+  });
+
+  it('accepts ticks in place of a pick when several options may be ticked, and nothing that grants', () => {
+    const many = { ...req, question: { ...req.question, multiple: true as const } };
+    expect(acceptedAnswers(many)).toEqual(['picks', 'feedback', 'no']);
+    expect(acceptedAnswers({ ...many, tool: { name: 'run_command' }, rule: 'run_command(ls*)' })).toEqual([
+      'picks',
+      'feedback',
+      'no',
+    ]);
+    expect(approvalChoices(many)).toEqual([]);
   });
 
   it('lists no approval choices: its options are the question’s', () => {

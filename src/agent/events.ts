@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import type { Question } from '../interaction/question';
+import type { Picks, Question } from '../interaction/question';
 import type { Spending } from '../interaction/turnstats';
 import type { Stats } from '../llm/client';
 import type { PlanStep, Risk, ToolDef, ToolResult } from '../tools/registry';
@@ -23,13 +23,18 @@ export interface ApprovalRequest {
   sandboxBlocked?: { path?: string; launch?: string; offline?: boolean; prefix?: string; network?: string };
   /**
    * Set when the request is a question from ask_user, not a call to allow: the surface lists these options in place
-   * of yes and no, and the answer is a pick, the user's own words (`feedback`) or 'no' for a skip.
+   * of yes and no, and the answer is a pick (`picks` when several may be ticked), the user's own words (`feedback`)
+   * or 'no' for a skip.
    */
   question?: Question;
 }
 /** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
 /** `edit`: run it, but with these arguments changed (the user edited the command before approving). */
 /** `pick`: the option of a question the user chose, counted from 1. It answers nothing but a question. */
+/**
+ * `picks`: the options the user ticked of a question that takes several (Question.multiple), with their own words
+ * beside them when they left some. Words without a tick are `feedback`, so each answer has one form.
+ */
 export type ApprovalAnswer =
   | 'yes'
   | 'always'
@@ -37,7 +42,8 @@ export type ApprovalAnswer =
   | 'no'
   | { feedback: string }
   | { edit: Record<string, unknown> }
-  | { pick: number };
+  | { pick: number }
+  | { picks: Picks };
 
 /**
  * A notice's tone when it is not a warning: a routine step or plain information ('info'), good news about the

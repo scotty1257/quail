@@ -73,10 +73,10 @@ const allEventTypesListed: MissingEvent extends never ? true : never = true;
 void allEventTypesListed;
 
 /**
- * The ApprovalAnswer names: a string answer is its own name, and the object shapes are `feedback`, `edit` and `pick`
- * (the option of an ask_user question).
+ * The ApprovalAnswer names: a string answer is its own name, and the object shapes are `feedback`, `edit`, `pick`
+ * (the option of an ask_user question) and `picks` (the options ticked, when it takes several).
  */
-export const ANSWER_NAMES = ['yes', 'always', 'project', 'no', 'feedback', 'edit', 'pick'] as const;
+export const ANSWER_NAMES = ['yes', 'always', 'project', 'no', 'feedback', 'edit', 'pick', 'picks'] as const;
 type AnswerName = (typeof ANSWER_NAMES)[number];
 
 /** The name of each ApprovalAnswer shape: a string answer itself, an object answer its one key. */
@@ -186,6 +186,7 @@ const WEB: Record<string, WebMapping> = {
     'Question card where the approval card is drawn: one button per option',
     'test/web-question.test.ts',
   ),
+  'answer:picks': native('Question card: a checkbox per option, then Send', 'test/web-question.test.ts'),
   'slash:/compact': native(
     'Summarize now in the menu of the ring by Send, or /compact',
     'test/web-contextmenu-page.test.ts',
