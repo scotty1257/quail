@@ -130,7 +130,13 @@ undoes #545 without the author having said so.
 - `[share] toolPictures = true` lets mockups, 3D views, the browser tool's screenshots and picture files that
   `read_file` opens go to a hosted model.
   Only the author's own config sets it, never a project's.
-- Screenshots of the Mac (`screen`) and pictures from MCP servers never go, whatever it says.
+- The `screen` tool's pictures and those from MCP servers never go, whatever it says.
+- A picture file or 3D part goes only when it is the project's own: inside the project once links are followed, with no
+  second name elsewhere (a hard link), and no secret file. **A copy inside the project counts as the project's own,
+  however it got there** (the author's decision, 2026-12-28): following every copy a command makes costs more than it
+  keeps, and a hosted model can already read ordinary text files outside the project.
+- Once a command in the conversation ran `screencapture`, picture files and 3D views stay on the Mac for the rest of it,
+  and quail says so once. Other programs that capture the screen (`ffmpeg`, a script) aren't noticed.
 - Pictures taken while it was off stay out. Each picture keeps which tool made it, so the rule is judged when a request
   is built and not only when the picture is taken.
 
