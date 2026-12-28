@@ -414,7 +414,7 @@ export interface PromptHook {
 export const TRIMMED_NOTICE = 'Context nearly full — compacted older tool output';
 
 /** The notice when a hosted model stops getting its own reasoning back (forgetReasoning) to make room. */
-const REASONING_LEFT_OUT = 'Context nearly full — left out what the model reasoned earlier';
+const REASONING_LEFT_OUT = 'Context nearly full — left out what the model reasoned so far';
 
 /** What to do about a model whose window the conversation, or quail's instructions alone, can't be made to fit. */
 const LARGER_WINDOW_ADVICE =
@@ -874,7 +874,8 @@ export class Session {
    */
   private takeCount(tokens = 0) {
     const { messages } = this.conversation.view;
-    this.counted = { tokens, messages: messages.length, model: this.model, reasoning: 0 };
+    const saved = messages.some((m) => m.ownReasoning);
+    this.counted = { tokens, messages: messages.length, model: this.model, reasoning: 0, saved };
     if (tokens && messages.at(-1)?.role === 'assistant' && answeredBy(messages) === this.model)
       this.countedBy.set(this.model, { tokens, messages, reasoning: 0, estimated: false });
   }
@@ -1328,24 +1329,36 @@ export class Session {
    * `counted`, for this session's model. Once something was left out of a message, another model's count says little:
    * it is then what this one's server last counted, while the messages that covers go to it as they did, or else the
    * other's count with the difference in the long messages, which is rougher. Reasoning that the count covers and that
-   * goes back no more is taken off it.
+   * goes back no more is taken off it (recounted).
    */
   private get countedTokens(): number {
-    const { tokens, messages, model, reasoning } = this.counted;
+    const { tokens, messages, model } = this.counted;
     if (!tokens) return 0;
-    const since = (chars: number, count: number) => this.tokensOfReasoning(this.carriedChars(count) - chars);
-    const change = since(reasoning, messages);
-    if (model === this.model || !this.shortenedBefore) return change ? Math.max(1, tokens + change) : tokens;
+    if (model === this.model || !this.shortenedBefore) return this.recounted(this.counted, messages);
     const now = this.conversation.view.messages.slice(0, messages);
     const own = this.countedBy.get(this.model);
     if (own?.messages.every((m, i) => now[i] && sameFor(this.model, m, now[i]))) {
       const sizeOf = this.requestSizer(0);
-      const known = own.tokens + since(own.reasoning, own.messages.length);
-      return Math.max(1, known) + now.slice(own.messages.length).reduce((a, m) => a + sizeOf(m), 0);
+      const known = this.recounted(own, own.messages.length);
+      return known + now.slice(own.messages.length).reduce((a, m) => a + sizeOf(m), 0);
     }
     const sizeOf = this.messageSizer(0);
     const more = (m: StoredMessage) => (m.sentTo ? sizeOf(m) - sizeOf(asSent(m, model)) : 0);
-    return Math.max(1, tokens + change + now.reduce((a, m) => a + more(m), 0));
+    return this.recounted({ ...this.counted, tokens: tokens + now.reduce((a, m) => a + more(m), 0) }, messages);
+  }
+
+  /**
+   * The tokens of `counted`, which covers the first `count` messages, with the reasoning that goes along with them now.
+   * Servers count less of the reasoning than its size suggests, down to none of it, so what no longer goes along takes
+   * the count down to what the words take, and no further. A count from a save was taken down before (snapshot).
+   */
+  private recounted(counted: Pick<CountedSize, 'tokens' | 'reasoning' | 'saved'>, count: number): number {
+    const { tokens, reasoning, saved } = counted;
+    const now = tokens + this.tokensOfReasoning(this.carriedChars(count) - reasoning);
+    if (now >= tokens && !saved) return Math.max(1, now);
+    const sizeOf = this.messageSizer(0);
+    const words = this.conversation.view.messages.slice(0, count).reduce((a, m) => a + sizeOf(m), this.prefixTokens(0));
+    return Math.max(1, now, saved ? words : Math.min(tokens, words));
   }
 
   /**
@@ -1460,13 +1473,17 @@ export class Session {
 
   /**
    * Leave out the reasoning that goes back to the model, digest old tool output, or drop whole old turns, each when the
-   * one before was not there or not enough. The reasoning goes first since it goes anyway with a change before it.
+   * one before was not there or not enough. The reasoning goes first since it goes anyway with a change before it. The
+   * model works on without it, so that is done once a turn and for a real share of the window, or else the turn would
+   * go on without any: more often only for a request that is over the window, which is no request otherwise.
    */
   private async *dropOldest(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
     const reasoning = this.reasoningTo();
-    if (reasoning && this.reasoningSize > SUMMARY_SIZE) {
+    const least = this.overWindow ? SUMMARY_SIZE : reasoningWorthRoom(this.contextBudget);
+    if (reasoning && this.reasoningSize > least && (this.overWindow || !state.reasoningLeftOut)) {
       this.forgetReasoning(reasoning);
-      yield { type: 'notice', text: REASONING_LEFT_OUT };
+      if (!state.reasoningLeftOut) yield { type: 'notice', text: REASONING_LEFT_OUT };
+      state.reasoningLeftOut = true;
       if (!this.overWindow) return;
     }
     if (await this.trimToolOutput(1, signal)) {
@@ -1920,22 +1937,24 @@ export class Session {
     if (!messages.some((m) => m.role === 'user')) return undefined;
     const { system } = this.prefix ?? this.buildPrefix().prefix;
     const tokensOf = this.pictureSizer();
+    const room = budget ?? this.contextBudget;
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
       512,
-      Math.floor((budget ?? this.contextBudget) * this.config.compaction.target) -
-        estimateTokens(system, { model: this.model }) -
-        SUMMARY_SIZE,
+      Math.floor(room * this.config.compaction.target) - estimateTokens(system, { model: this.model }) - SUMMARY_SIZE,
     );
     const cut = keepFrom(messages, allowance, tokensOf);
     const older = oldToolOutput(messages, { from: cut, keep: 3, big: (m) => tokensOf(m) > 300 });
     const plan = { cut, older, allowance };
     if (cut > 0 || older.length || this.overWindow) return plan;
     // Over the target with nothing else to take, compact() still replaces all but the newest tool output, and the
-    // summary takes the place of the reasoning that goes along, when that is the longer of the two.
+    // summary takes the place of the reasoning that goes along. The server reads all of it anew after that, so it has to
+    // last: a real share of the window goes, and what stays is that much below where the next compaction starts.
     const size = messages.reduce((a, m) => a + tokensOf(m), 0);
     const reasoning = this.reasoningSize;
-    if (reasoning > SUMMARY_SIZE && size + reasoning > allowance) return plan;
+    const least = reasoningWorthRoom(room);
+    const lasts = this.prefixTokens() + size + SUMMARY_SIZE + least <= room * this.config.compaction.trigger;
+    if (reasoning > least && lasts && size + reasoning > allowance) return plan;
     return size > allowance && this.trimmable(messages, 1).length ? plan : undefined;
   }
 
@@ -3895,6 +3914,13 @@ const SUMMARY_ROOM = 4096;
 
 /** About the most tokens a summary takes in the conversation, for how much of it a compaction keeps beside it. */
 const SUMMARY_SIZE = 1500;
+
+/**
+ * The least reasoning, in tokens, that is worth leaving out of a context of `budget` for the room. After a long paste,
+ * with 2000 tokens of reasoning a step, taking any that was longer than a summary made up to 7 summaries in 27 steps,
+ * and 14 steps of 15 went without the reasoning of the one before.
+ */
+const reasoningWorthRoom = (budget: number): number => Math.max(SUMMARY_SIZE, budget * 0.15);
 
 /**
  * The share of the usual room that messages get when they are cut again for the same model, so the next cut is further

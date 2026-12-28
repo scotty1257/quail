@@ -20,13 +20,15 @@ export const PLAN_REMINDER_GAP = 4;
 /**
  * A size of the conversation as it was last counted: `tokens` for its first `messages` messages, as `model` got them.
  * `reasoning` is how much of the tokens is the model's own reasoning (CarriedReasoning), in detailChars: it stops going
- * back when anything before it changes, and the rest of the count still holds.
+ * back when anything before it changes, and the rest of the count still holds. `saved` is set for a count from a save of
+ * a conversation with reasoning, which was estimated and taken off it.
  */
 export interface CountedSize {
   tokens: number;
   messages: number;
   model: string;
   reasoning: number;
+  saved?: boolean;
 }
 
 /** A conversation before room was made in it, and what the session knew of its size. */
@@ -153,6 +155,8 @@ export class TurnState {
   private readonly leftOut = new Set<string>();
   /** Already said this turn that the context is full with no tool output left to drop. */
   fullContextNoticed = false;
+  /** The model's own reasoning was left out this turn to make room, and the owner told so. */
+  reasoningLeftOut = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
   /** Set until a request of this turn has counted it. */

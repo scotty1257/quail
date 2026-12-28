@@ -11,7 +11,20 @@ import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import * as store from '../src/store/db';
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
-import { BOUND, CLAUDE, carriedBy, run, type Sent, sessionOn, thought, told, words } from './reasoning-session';
+import {
+  BOUND,
+  CLAUDE,
+  call,
+  carriedBy,
+  GPT,
+  run,
+  type Sent,
+  type SessionOptions,
+  sessionOn,
+  thought,
+  told,
+  words,
+} from './reasoning-session';
 
 /** The reasoning that goes back counts in the size of a conversation, and only while it does go back. */
 
@@ -37,28 +50,34 @@ afterEach(() => {
 });
 
 const WINDOW = 60_000;
-const session = (o: Parameters<typeof sessionOn>[1] = {}) =>
-  sessionOn({ router }, { patch: { context: { default: WINDOW } }, ...o });
+const session = (o: SessionOptions = {}) => sessionOn({ router }, { patch: { context: { default: WINDOW } }, ...o });
 
 const CHARS_PER_TOKEN = 5;
 /** Reasoning of `tokens` in a signature, which holds it as base64. */
 const heavy = (tokens: number) => randomBytes(tokens * CHARS_PER_TOKEN).toString('base64');
-/** What the server counts for a request. */
-const sizeOf = (body: object) => {
+/** What the server counts for a request, with this `share` of the reasoning in it. */
+const sizeOf = (body: object, share = 1) => {
   const { messages, tools } = body as { messages: Sent[]; tools: unknown };
   const signed = messages.flatMap((m) => m.reasoning_details ?? []).reduce((n, d) => n + d.signature!.length, 0);
-  return Math.round((JSON.stringify([messages, tools]).length - signed / 4) / CHARS_PER_TOKEN);
+  return Math.round((JSON.stringify([messages, tools]).length - signed * (1 - 0.75 * share)) / CHARS_PER_TOKEN);
 };
 const SUMMARY = JSON.stringify({ task: 't', progress: 'p' });
 
-/** Every reply reasons for about `tokens`, and the server counts what it is sent. */
-function reasonsFor(tokens: number, content = () => words(150)) {
+/** Every reply reasons for about `tokens`, and the server counts what it is sent, with this `share` of the reasoning. */
+function reasonsFor(tokens: number, content = () => words(150), share = 1) {
   router.responder = (body) => {
-    const usage = { prompt_tokens: sizeOf(body), completion_tokens: tokens + 300 };
+    const usage = { prompt_tokens: sizeOf(body, share), completion_tokens: Math.round(tokens * share) + 300 };
     if (body.response_format) return { content: SUMMARY, usage };
     return { ...thought('x', { content: content(), usage }, heavy(tokens)) };
   };
 }
+/** Text that the server counts as about `tokens`. */
+const text = (tokens: number) => words(tokens).slice(0, tokens * CHARS_PER_TOKEN);
+/** The refusal of a request that is longer than `window`. */
+const tooLong = (body: object, window: number): Reply | undefined =>
+  sizeOf(body) > window
+    ? { error: { status: 400, message: `prompt is too long: ${sizeOf(body)} tokens > ${window} maximum` } }
+    : undefined;
 
 async function talk(s: Session, turns: number, name = 'q') {
   const said: string[] = [];
@@ -141,6 +160,53 @@ describe('reasoning that no longer goes back', () => {
   });
 });
 
+describe('a server that counts little of the reasoning', () => {
+  /** What the words of the conversation take without any of it, as the server counts. */
+  const inWords = (s: Session) =>
+    sizeOf({
+      messages: [
+        (router.requests.at(-1)!.messages as Sent[])[0],
+        ...s.conversation.view.messages.map(({ role, content }) => ({ role, content })),
+      ],
+      tools: router.requests.at(-1)!.tools,
+    });
+  const drop: Record<string, (s: Session) => unknown> = {
+    'a switch of model': (s) => {
+      s.model = GPT;
+    },
+    'a change of what came before': (s) => {
+      const [first, ...rest] = s.conversation.view.messages;
+      s.conversation.apply({ kind: 'rewrite', map: () => [{ ...first, content: `${first.content}!` }, ...rest] });
+    },
+  };
+
+  it.each([
+    [0, 'a switch of model'],
+    [0, 'a change of what came before'],
+    [0.25, 'a switch of model'],
+    [0.25, 'a change of what came before'],
+  ])('leaves the count at what the words take: %d of it, after %s', async (share, change) => {
+    const s = await session();
+    reasonsFor(4000, () => words(1500), share);
+    await talk(s, 7);
+    const before = s.lastPromptTokens;
+    drop[change](s);
+    expect(s.lastPromptTokens).toBeLessThanOrEqual(before);
+    // Not all of it: the size of a token is learned from the same counts.
+    expect(s.lastPromptTokens / inWords(s)).toBeGreaterThan(0.6);
+  });
+
+  it('leaves the count at that in a conversation opened again as well, when none of it goes back', async () => {
+    const s = await session({ mode: 'chat' });
+    reasonsFor(4000, () => words(1500), 0);
+    await talk(s, 7);
+    const same = await session({ mode: 'chat', saved: s.savedId });
+    expect(same.lastPromptTokens / s.lastPromptTokens).toBeCloseTo(1, 1);
+    const elsewhere = await session({ mode: 'chat', model: GPT, saved: s.savedId });
+    expect(elsewhere.lastPromptTokens / inWords(s)).toBeGreaterThan(0.8);
+  });
+});
+
 describe('reasoning that goes back', () => {
   it('counts before the server has counted it: after a cut, a conversation full of it is made smaller first', async () => {
     reasonsFor(11_000);
@@ -159,7 +225,7 @@ describe('reasoning that goes back', () => {
     const s = await session();
     const said = await talk(s, 14);
     expect(said.filter((text) => text.startsWith('ERROR') || text.startsWith('Context full'))).toEqual([]);
-    expect(Math.max(...router.requests.map(sizeOf))).toBeLessThan(WINDOW);
+    expect(Math.max(...router.requests.map((r) => sizeOf(r)))).toBeLessThan(WINDOW);
     expect(s.conversation.view.summary).toContain('t');
     // It works on with what it reasoned since.
     expect(carriedBy(router).at(-1)!.length).toBeGreaterThan(0);
@@ -208,10 +274,100 @@ describe('a window that is nearly full soon after a compaction', () => {
     reasonsFor(16_000, () => 'ok');
     const count = s.conversation.view.messages.length;
     const said = await talk(s, 5);
-    expect(said).toEqual(['Context nearly full — left out what the model reasoned earlier']);
+    expect(said).toEqual(['Context nearly full — left out what the model reasoned so far']);
     expect(s.conversation.view.messages).toHaveLength(count + 10);
-    expect(Math.max(...router.requests.map(sizeOf))).toBeLessThan(WINDOW);
+    expect(Math.max(...router.requests.map((r) => sizeOf(r)))).toBeLessThan(WINDOW);
     expect(carriedBy(router).at(-1)!.length).toBeGreaterThan(0);
+  });
+});
+
+describe('a long turn that begins with a paste too long to take out', () => {
+  /** A turn of 14 small calls, each after `per` tokens of reasoning, on a server with this window. */
+  async function longTurn(o: { window: number; paste: number; per: number }) {
+    const s = await session({ patch: { context: { default: o.window } } });
+    let calls = 0;
+    router.responder = (body) => {
+      const no = tooLong(body, o.window);
+      if (no) return no;
+      const usage = { prompt_tokens: sizeOf(body), completion_tokens: o.per + 30 };
+      if (body.response_format) return { content: SUMMARY, usage };
+      const more = calls < 14 ? call('read_file', { path: `${calls++ % 12}.txt` }) : { content: 'ok' };
+      return { ...thought('x', { ...more, usage }, heavy(o.per)) };
+    };
+    const said = await told(s, text(o.paste));
+    const requests = router.requests;
+    return {
+      steps: requests.filter((r) => !r.response_format && !tooLong(r, o.window)).length,
+      summaries: requests.filter((r) => r.response_format).length,
+      refused: requests.filter((r) => tooLong(r, o.window)).length,
+      without: carriedBy(router)
+        .slice(1)
+        .filter((d) => !d.length).length,
+      left: said.filter((t) => t.includes('left out what the model reasoned')),
+      errors: said.filter((t) => t.startsWith('ERROR')),
+    };
+  }
+  const LEFT_OUT = 'Context nearly full — left out what the model reasoned so far';
+
+  it.each([
+    ['nearly fills the window', { window: 60_000, paste: 42_000, per: 2000 }, 2],
+    ['fills over half of it', { window: 60_000, paste: 33_000, per: 2000 }, 1],
+    ['nearly fills a large one', { window: 200_000, paste: 150_000, per: 4000 }, 1],
+    ['fills most of a large one', { window: 200_000, paste: 136_000, per: 4000 }, 1],
+  ])('makes no summary, and seldom goes without the reasoning: one that %s', async (_, o, times) => {
+    const turn = await longTurn(o);
+    expect(turn).toMatchObject({ steps: 15, summaries: 0, refused: 0, errors: [] });
+    expect(turn.without).toBeLessThanOrEqual(times);
+    // Told once, and it can be the step just before that lost its reasoning.
+    expect(turn.left).toEqual(turn.without ? [LEFT_OUT] : []);
+  });
+
+  it('gets a summary when the reasoning is a real share of the window, and the rest is well below what is too much', async () => {
+    const turn = await longTurn({ window: 60_000, paste: 14_000, per: 3000 });
+    expect(turn).toMatchObject({ steps: 15, summaries: 1, without: 1, refused: 0, left: [], errors: [] });
+  });
+
+  it('is cut down as often as it is over the window', async () => {
+    const turn = await longTurn({ window: 60_000, paste: 44_000, per: 5000 });
+    expect(turn).toMatchObject({ steps: 15, summaries: 0, errors: [], left: [LEFT_OUT] });
+    expect(turn.without).toBeGreaterThan(2);
+  });
+});
+
+describe('a refusal of a request as too long', () => {
+  it('counts the reasoning in it, so leaving that out is known to be enough', async () => {
+    const s = await session();
+    reasonsFor(4000, () => words(600));
+    await talk(s, 6);
+    const { length } = s.conversation.view.messages;
+    const answer = router.responder!;
+    router.responder = (body) => tooLong(body, 30_000) ?? answer(body);
+    router.requests = [];
+    const said = await told(s, 'more');
+    // The window it found, that it makes room, and what went: nothing after that.
+    expect(said).toHaveLength(3);
+    expect(said[2]).toContain('left out what the model reasoned');
+    expect(router.requests).toHaveLength(2);
+    expect(s.conversation.view.messages).toHaveLength(length + 2);
+  });
+});
+
+describe('the count of a model that has the conversation again', () => {
+  it('is without the reasoning it had then, when another model answered since', async () => {
+    const s = await session({ patch: { context: { default: WINDOW, [GPT]: 16_000 } } });
+    reasonsFor(3000, () => words(300));
+    await run(s, text(15_000));
+    await talk(s, 4);
+    const before = s.lastPromptTokens;
+    s.model = GPT;
+    await talk(s, 1, 'elsewhere');
+    s.model = CLAUDE;
+    const count = s.lastPromptTokens;
+    expect(count).toBeLessThan(before - 10_000);
+    router.requests = [];
+    await talk(s, 1, 'back');
+    expect(carriedBy(router)[0]).toEqual([]);
+    expect(Math.abs(count / sizeOf(router.requests[0]) - 1)).toBeLessThan(0.15);
   });
 });
 
