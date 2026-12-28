@@ -502,7 +502,9 @@ export function parseArgs(
     if (!field) continue;
     const type = typeToRead(field);
     const omitted = blankRepair(v, type, isChoice(field)) ?? zeroRepair(t, field, v, type);
-    if (omitted && !required.has(k) && !field.safeParse(v).success) {
+    // One with a default is told to the model as required, and still may be left out.
+    const canBeOmitted = !required.has(k) || field.safeParse(undefined).success;
+    if (omitted && canBeOmitted && !field.safeParse(v).success) {
       delete coerced[k];
       if (!repairs.includes(omitted)) repairs.push(omitted);
       continue;

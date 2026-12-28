@@ -56,6 +56,12 @@ describe('the multiple flag, as a local model sends it', () => {
       expect(asked(multiple), String(multiple)).not.toHaveProperty('multiple');
   });
 
+  it('may be left out of a call, though the model is told to give it', () => {
+    const parsed = parseArgs(askUserTool, FEATURES);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(readQuestion(parsed.args)).toEqual({ question: { text: FEATURES.question, options: FEATURES.options } });
+  });
+
   it('refuses a value that says neither, so the flag is never dropped unseen', () => {
     expect(parseArgs(askUserTool, { ...FEATURES, multiple: 'maybe' })).toMatchObject({ ok: false });
   });

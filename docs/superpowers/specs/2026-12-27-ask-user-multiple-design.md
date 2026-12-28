@@ -11,7 +11,7 @@ many as they like. A question without that flag works exactly as before.
 
 ## Goals
 
-- `ask_user` takes an optional `multiple: true`. The author ticks one or more options and sends them together.
+- `ask_user` takes `multiple: true`. The author ticks one or more options and sends them together.
 - The author's own words ("Something else") go with the ticks instead of replacing them.
 - The terminal, the web page and the desktop app all do it, and the transcript names every choice, in a reopened
   conversation too.
@@ -44,7 +44,7 @@ many as they like. A question without that flag works exactly as before.
 
 ## Approaches
 
-1. **One optional flag on the same tool, and one new answer (chosen).** The model learns one boolean. The question
+1. **One flag on the same tool, and one new answer (chosen).** The model learns one boolean. The question
    keeps riding the approval route.
 2. **A second tool (`ask_user_many`).** Another schema in every mode's prefix, and two tools a small model has to
    choose between.
@@ -75,7 +75,11 @@ to the option count. Anything else (an empty list, a repeat, a number past the l
 beside `options` and `words`) is refused and leaves the decision waiting. A `pick` for a multiple question and `picks`
 for a single one are answers that were not offered.
 
-**Forgiving input.** `multiple` goes through the registry's usual reading of loose arguments (`"true"`, null).
+**The schema.** `multiple` is a boolean told as required and placed before `options`, so the model settles whether
+several can apply before it writes them. A call without it, or with null, is read as false; `"true"` is read as the
+registry reads any loose boolean. As an optional flag after the options, Ornith-1.5-35B left it out of 5 of the 8
+questions that needed it and offered bundles ("CSV and JSON only") as single options; this way it got the flag right in
+29 of 31 questions of both kinds, with the system prompt unchanged.
 
 ## Checks before it is done
 
