@@ -6,7 +6,7 @@ import type { Cover, ElementFacts, PageLine } from '../src/browser/inpage';
 import { realTempDir } from './helpers';
 
 /** A line of a page, with what quail's script would say of the element when it is about to act on it. */
-export type FakeLine = PageLine & Partial<Omit<ElementFacts, 'role' | 'name'>> & { covered?: Cover };
+export type FakeLine = PageLine & Partial<Omit<ElementFacts, 'role' | 'name'>> & { covered?: Cover; signIn?: boolean };
 
 /** What a page does: when an element is clicked (`on`), or in between, at the test's word (FakeChrome.does). */
 export interface FakeAct {
@@ -14,6 +14,19 @@ export interface FakeAct {
   /** The page goes to another address, and names itself as where the request comes from unless `quiet`. */
   goto?: string;
   quiet?: boolean;
+  /** It is the first window that goes there. */
+  inFirst?: boolean;
+  /**
+   * What Chrome gives as the reason for the trip, when that isn't a link after a click and a script else; `false` when
+   * it says nothing of it.
+   */
+  reason?: string | false;
+  /** Chrome says of the trip only when its request is out already. */
+  late?: boolean;
+  /** The owner types this address into the address bar, and Chrome has no page's word to pass on. */
+  address?: string;
+  /** A step back in the page's history, which a page can take as well as the owner. */
+  back?: boolean;
   /** Another document is there at once, without a request that quail could hold up. */
   shows?: string;
   /** The frame with this element number goes to the address `to`. */
@@ -82,6 +95,8 @@ export interface FakeChrome {
   does(act: FakeAct & { crash?: boolean; close?: boolean }): Promise<void>;
   /** The owner clicks an element of the newest page in the window, or of the frame in it with this number. */
   byHand(element: number, inFrame?: number): Promise<void>;
+  /** They type into it, without a click. */
+  typesByHand(element: number, inFrame?: number): Promise<void>;
   /** Whether a request the newest page makes goes out; `unknown`: from a worker, whose page Chrome doesn't name. */
   lets(url: string, o?: { headers?: Record<string, string>; unknown?: boolean }): Promise<boolean>;
   /** The program quail starts. */
@@ -101,6 +116,8 @@ export const page = {
   text,
   button: (id: number, name: string, more?: Partial<FakeLine>) => control(id, 'button', name, more),
   field: (id: number, name: string, more?: Partial<FakeLine>) => control(id, 'text field', name, more),
+  /** A field for the password, which makes the page one to sign in on. */
+  password: (id: number): FakeLine => control(id, 'password field', 'Password', { secret: 'password', signIn: true }),
   control,
   frame: (id: number): FakeLine => ({ kind: 'frame', id, text: '' }),
 };
@@ -133,6 +150,7 @@ export function fakeChrome(pages: Record<string, FakePage>): FakeChrome {
     landed: () => read('landed'),
     does: async (act) => void (await tell(act)),
     byHand: async (element, inFrame) => void (await tell({ byHand: element, inFrame })),
+    typesByHand: async (element, inFrame) => void (await tell({ byHand: element, inFrame, types: true })),
     lets: async (url, o = {}) => !JSON.parse(await tell({ request: { url, ...o } })).stopped,
   };
 }

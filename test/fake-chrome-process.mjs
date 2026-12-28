@@ -80,7 +80,7 @@ function show(frame, url) {
     const child = { id: next('frame'), parent: frame.id, session: frame.session, element: id, url: 'about:blank' };
     frames.set(child.id, child);
     emit('Page.frameAttached', { frameId: child.id, parentFrameId: frame.id }, frame.session);
-    go(child, inner);
+    go(child, inner, { reason: 'initialFrameNavigation' });
   }
   if (!page.busy) emit('Page.frameStoppedLoading', { frameId: frame.id }, frame.session);
   perform(frame, page.loaded);
@@ -103,7 +103,7 @@ function newWorlds(frame, origin) {
 
 /** What quail's script reports by itself, each kind once until quail braces the document again. */
 function tell(frame, what) {
-  const kind = Object.keys(what)[0];
+  const kind = what.as ?? Object.keys(what)[0];
   if (frame.told.has(kind) || frame.page.tellsNothing) return;
   frame.told.add(kind);
   const call = { name: 'quailTold', payload: JSON.stringify(what), executionContextId: frame.n };
@@ -113,10 +113,25 @@ function tell(frame, what) {
 const originOf = (url) => (/^https?:/.test(url) ? new URL(url).origin : '://');
 const topOf = (frame) => (frame.parent ? topOf(frames.get(frame.parent)) : frame);
 
-/** Asks quail for a page as Chrome does, following a redirect; answers what became of it. */
-function go(frame, url, { referrer, redirectedRequestId } = {}) {
+/**
+ * Asks quail for a page as Chrome does, following a redirect; answers what became of it. When a page asked for it, that
+ * is said before, with the reason, by the session of the page that asked (`by`).
+ */
+function go(frame, url, { referrer, redirectedRequestId, reason, by = frame, late, navigationType } = {}) {
   return new Promise((resolve) => {
     const requestId = next('request');
+    const word = { frameId: frame.id, reason, url, disposition: 'currentTab' };
+    if (reason && !late) emit('Page.frameRequestedNavigation', word, by.session);
+    if (reason && late) setTimeout(() => emit('Page.frameRequestedNavigation', word, by.session), 50);
+    if (!redirectedRequestId) {
+      const starts = {
+        frameId: frame.id,
+        url,
+        loaderId: requestId,
+        navigationType: navigationType ?? 'differentDocument',
+      };
+      emit('Page.frameStartedNavigating', starts, frame.session);
+    }
     held.set(requestId, (errorReason) => {
       if (errorReason) return resolve({ errorText: `net::ERR_${errorReason.toUpperCase()}` });
       const page = pages()[url];
@@ -153,7 +168,8 @@ function openPage(url, openerId, canAccessOpener = openerId !== undefined) {
 }
 
 /** What a page does by itself or when it is clicked, as the test says. */
-function perform(frame, act = {}) {
+function perform(frame, act = {}, usual = 'scriptInitiated') {
+  const { reason = usual, late } = act;
   if (act.dialog) {
     const top = topOf(frame);
     // Until it is answered, no script of the page runs, quail's neither.
@@ -165,12 +181,17 @@ function perform(frame, act = {}) {
     });
     emit('Page.javascriptDialogOpening', { type: 'confirm', message: act.dialog }, frame.session);
   }
-  if (act.goto) go(topOf(frame), act.goto, { referrer: act.quiet ? undefined : frame.url });
+  const first = () => [...frames.values()].find((f) => !f.parent);
+  const window = act.inFirst ? first() : topOf(frame);
+  if (act.goto) go(window, act.goto, { referrer: act.quiet ? undefined : frame.url, reason, late, by: frame });
+  if (act.address) go(window, act.address);
+  if (act.back) go(window, history.get(window.id).at(-2), { navigationType: 'historyDifferentDocument' });
   if (act.shows) show(frame, act.shows);
   if (act.gotoFrame)
     go(
       [...frames.values()].find((f) => f.element === act.gotoFrame),
       act.to,
+      { reason, late, by: frame },
     );
   if (act.open) openPage(act.open, topOf(frame).id, !act.noopener);
   if (act.lines) frame.page = { ...frame.page, lines: act.lines };
@@ -224,7 +245,7 @@ const inPage = {
   },
   unbrace(frame) {
     frame.brace = undefined;
-    frame.told.delete('hand');
+    for (const kind of ['hand', 'typed', 'signIn']) frame.told.delete(kind);
   },
   hide: ({ page }) => !page.showsSecrets,
   unhide: ({ page }) => !page.showsSecrets,
@@ -235,8 +256,8 @@ function land(frame, act) {
   if (frame.brace?.let === 'none') return tell(frame, { stopped: 'site' });
   tell(frame, { landed: true });
   appendFileSync(join(folder, 'landed'), `${JSON.stringify({ url: frame.url, act })}\n`);
-  if (act.click !== undefined) perform(frame, frame.page.on?.[act.click]);
-  if (act.key === 'Enter') perform(frame, frame.page.on?.enter);
+  if (act.click !== undefined) perform(frame, frame.page.on?.[act.click], 'anchorClick');
+  if (act.key === 'Enter') perform(frame, frame.page.on?.enter, 'formSubmissionPost');
 }
 
 function focusedFrame(frame) {
@@ -255,7 +276,7 @@ const commands = {
     return { currentIndex: urls.length - 1, entries: urls.map((url, id) => ({ id, url })) };
   },
   'Page.navigateToHistoryEntry': ({ entryId }, frame) => {
-    go(frame, history.get(frame.id)[entryId]);
+    go(frame, history.get(frame.id)[entryId], { navigationType: 'historyDifferentDocument' });
   },
   'Page.getLayoutMetrics': () => ({
     cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 },
@@ -330,7 +351,7 @@ async function receive({ id, method, params, sessionId }) {
 const hand = createServer(async (q, r) => {
   let body = '';
   for await (const chunk of q) body += chunk;
-  const { crash, close, request, byHand, inFrame, ...act } = JSON.parse(body);
+  const { crash, close, request, byHand, inFrame, types, ...act } = JSON.parse(body);
   const top = [...frames.values()].findLast((f) => !f.parent);
   if (crash) process.kill(process.pid, 'SIGKILL');
   if (close) closePage(top.id);
@@ -351,8 +372,10 @@ const hand = createServer(async (q, r) => {
   if (top) perform(top, act);
   const used = inFrame === undefined ? top : [...frames.values()].findLast((f) => f.element === inFrame);
   if (byHand !== undefined && used.brace === undefined) {
-    tell(used, { hand: originOf(used.url) });
-    perform(used, used.page.on?.[byHand]);
+    const signIn = used.page.lines.some((l) => l.signIn) && 'signIn';
+    const typed = types && lineOf(used, byHand)?.role !== 'search field' && 'typed';
+    tell(used, { hand: originOf(used.url), as: signIn || typed || undefined });
+    if (!types) perform(used, used.page.on?.[byHand], 'anchorClick');
   }
   setTimeout(() => r.end(JSON.stringify(answer)), 30);
 });

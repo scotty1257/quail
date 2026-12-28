@@ -10,7 +10,15 @@ import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
 import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
-import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
+import {
+  builtinTool,
+  type Destination,
+  type Risk,
+  savedArgs,
+  type ToolDef,
+  type ToolTraits,
+  traitsOf,
+} from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { type Reads, readsOf, readTaintReason, secretReadReason } from '../tools/sensitive';
 import { listJobs } from '../tools/shell';
@@ -48,8 +56,9 @@ import { wasInterrupted, wasUnknownTool } from './toolcall';
  * simple rule is also the safe one.
  *
  * A page of the browser tool where the owner may be signed in is a private read as well, but one that names its site:
- * going on there tells nobody else, so that alone doesn't ask (readPage, taintBeside). Everything else does. Once the
- * conversation is opened again every site asks: the one phrase that is saved can't tell which others it read.
+ * going on there tells nobody else, so that alone doesn't ask (readPage, taintBeside). A further site asks once, and
+ * the yes then holds for all the browser does there, until the conversation is closed. Everything else asks as after a
+ * secret. The sites are saved with the conversation, the yes isn't.
  *
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
  *
@@ -471,13 +480,18 @@ export interface Egress {
   read: string;
   /** The call itself reads an ordinary file outside the project: it says nothing of the calls after it. */
   thisCall?: boolean;
+  /**
+   * The further site a browser call goes to after a signed-in page was read: one yes is enough for it, until the
+   * conversation is closed. Never after a secret, which every such call asks about.
+   */
+  covers?: string;
 }
 
 /** The approval reason shown for a call that can send out what was read, in the dialog and in a headless refusal. */
-export const egressReason = ({ read, thisCall }: Egress) =>
+export const egressReason = ({ read, thisCall, covers }: Egress) =>
   thisCall
     ? `this call ${read} and can send it out, so it asks first`
-    : `this conversation ${read}, so network calls ask first`;
+    : `this conversation ${read}, so ${covers === undefined ? 'network calls ask' : 'another site asks'} first`;
 
 /** Added to a failed command that ran offline because of what was read: why it may have failed, and what to do. */
 export const offlineNote = ({ read, thisCall }: Egress) => {
@@ -513,9 +527,12 @@ function savedReads(saved: string | null | undefined): Reads | undefined {
 /** The taint saved with a command's output while the look at it (printedTaint) is under way (fails closed). */
 const NOT_CHECKED = 'ran a command whose output was not checked for secrets before quail closed';
 
-const pageTaint = (site: string) => `read a page of ${site}, where the browser may be signed in`;
-/** A saved phrase of pageTaint. */
-const SAVED_PAGE = /^read a page of .+, where the browser may be signed in$/;
+/** The phrase about pages where the owner may be signed in: one site, or all of them in what is saved. */
+const pageTaint = (sites: readonly string[]) =>
+  `read ${sites.length > 1 ? 'pages' : 'a page'} of ${sites.join(', ')}, where the browser may be signed in`;
+const SAVED_PAGES = /^read (?:a page|pages) of (.+), where the browser may be signed in$/;
+/** The sites that a saved phrase of pageTaint names. */
+const savedPages = (saved: string | null | undefined): string[] => SAVED_PAGES.exec(saved ?? '')?.[1].split(', ') ?? [];
 
 /**
  * One conversation's taint: the first secret it read, and apart from it the pages it read where the owner may be signed
@@ -526,8 +543,6 @@ export class EgressGuard {
   private firstOutside?: string;
   /** The sites whose signed-in pages it read, in that order. */
   private pages = new Set<string>();
-  /** The phrase about such a page that the conversation was saved with. It names one site, and there may be more. */
-  private savedPage?: string;
   /** The outputs in the conversation that are still being judged (noteLater). */
   private judging = new Set<Promise<string | undefined>>();
   /** User messages already looked at, by identity (compaction and rewind replace the array, not the objects). */
@@ -576,16 +591,19 @@ export class EgressGuard {
 
   /**
    * The taint for a call that sends something to one site only; `true` for one that can't be told. What was read in
-   * that same site is no news to it.
+   * that same site is no news to it, and a site with the owner's yes may have the news of others. A secret counts for
+   * every call.
    */
-  taintBeside(site: string | true): string | undefined {
-    const other = [...this.pages].find((page) => page !== site);
-    return this.firstSecret ?? this.savedPage ?? (other === undefined ? undefined : pageTaint(other));
+  taintBeside(to: Destination | true): string | undefined {
+    if (this.firstSecret) return this.firstSecret;
+    if (to !== true && to.allowed) return;
+    const other = [...this.pages].find((page) => to === true || !to.isSame(page));
+    return other === undefined ? undefined : pageTaint([other]);
   }
 
-  /** The one site that a call which asked nobody has to stay on, when the conversation read a signed-in page. */
-  get onlySite(): string | undefined {
-    return this.pages.size === 1 ? [...this.pages][0] : undefined;
+  /** The sites whose signed-in pages it read. */
+  get signedIn(): readonly string[] {
+    return [...this.pages];
   }
 
   /** Record what was read, a plain phrase being a secret; the first of each is kept, so the reason stays the same. */
@@ -608,10 +626,12 @@ export class EgressGuard {
 
   /**
    * The taint to save with the conversation, '' for none: a resumed one takes that at its word (resume). A secret comes
-   * first, then a signed-in page, then what may turn out to be a secret, then an ordinary file outside the project.
+   * first, then what may turn out to be one, then the signed-in pages, whose sites are all named, then an ordinary file
+   * outside the project.
    */
   get toSave(): string {
-    return this.taint ?? (this.judging.size ? NOT_CHECKED : (this.firstOutside ?? ''));
+    if (this.firstSecret || this.judging.size) return this.firstSecret ?? NOT_CHECKED;
+    return this.pages.size ? pageTaint(this.signedIn) : (this.firstOutside ?? '');
   }
 
   /**
@@ -639,8 +659,9 @@ export class EgressGuard {
     if (!recorded && messages.length) this.unrecorded = true;
     const asked = recorded ? o.tools.filter((t) => !dependsOnServers(t)) : o.tools;
     const tools = new Map(asked.map((t) => [t.name, t]));
-    if (o.saved && SAVED_PAGE.test(o.saved)) this.savedPage ??= o.saved;
-    else this.note(savedReads(o.saved));
+    const pages = savedPages(o.saved);
+    for (const site of pages) this.readPage(site);
+    if (!pages.length) this.note(savedReads(o.saved));
     this.scan(messages, o.cwd, tools, o.viewer3d);
     if (this.secret) return;
     const here = new Map(o.tools.map((t) => [t.name, t]));
@@ -713,7 +734,6 @@ export class EgressGuard {
     this.firstSecret = undefined;
     this.firstOutside = undefined;
     this.pages.clear();
-    this.savedPage = undefined;
     this.judging.clear();
     this.seen = new WeakSet();
     this.owned.clear();

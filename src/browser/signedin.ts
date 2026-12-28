@@ -1,5 +1,4 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { writePrivateFile } from '../privatefs';
@@ -35,41 +34,48 @@ const nothing = (): Kept => ({ hosts: names(), domains: names() });
  */
 export const recordFile = (profile: string) => join(profile, 'quail-signed-in.json');
 
-/** The host of a public address, as the record keeps it; undefined for this Mac's servers and what is no web page. */
+/**
+ * The host of a public address, as the record keeps it: without `www.`, as a yes for a site is kept (Site.key).
+ * Undefined for this Mac's servers and for what is no web page.
+ */
 function publicHost(address: string): string | undefined {
   const site = siteOf(address);
-  return site && !site.local ? new URL(address).hostname.replace(/\.$/, '') : undefined;
+  return site && !site.local ? new URL(`http://${site.key}`).hostname : undefined;
 }
 
-/** The names under which a country has its domains given out: `example.co.uk` is one domain, as `example.com` is. */
-const UNDER_COUNTRY = /^(co|com|org|net|gov|gob|gouv|gv|edu|ac|go|or|ne|ltd|plc|nhs|sch|mil|web)$/;
+/** The host of a site by the name a yes is kept under, as publicHost. */
+const hostOfSite = (key: string) => publicHost(`http://${key}`);
 
-/**
- * The domain a site's owner has, as a guess that is rather too wide (all of `github.io`). A site often signs people in
- * at one host (`www.example.com`) with a cookie for another alone (`api.example.com`), which no cookie's domain tells.
- */
-function ownDomain(host: string): string | undefined {
-  const parts = host.split('.');
-  if (parts.length < 2 || isIP(host.replace(/^\[|\]$/g, ''))) return;
-  const underCountry = parts.at(-1)?.length === 2 && UNDER_COUNTRY.test(parts.at(-2) ?? '');
-  return `.${parts.slice(underCountry ? -3 : -2).join('.')}`;
+/** Whether a cookie for `domain` is sent to `host`, or to the one with `www.` before it, which counts as the same. */
+const covers = (domain: string, host: string) =>
+  host === domain.slice(1) || host.endsWith(domain) || domain === `.www.${host}`;
+
+/** Whether two sites are one by their cookies: the same host, or two that both get those of one of these domains. */
+function same(domains: Iterable<string>, a: string, b: string): boolean {
+  const [one, other] = [hostOfSite(a), hostOfSite(b)];
+  if (one === undefined || other === undefined) return a === b;
+  return one === other || [...domains].some((domain) => covers(domain, one) && covers(domain, other));
 }
 
-const covers = (domain: string, host: string) => host === domain.slice(1) || host.endsWith(domain);
+/** What SignedIn.isSame says by the record of a profile whose browser doesn't run. */
+export const sameAsKept = (profile: string, a: string, b: string): boolean =>
+  same(Object.keys(readRecord(profile)?.domains ?? {}), a, b);
 
 /**
- * The sites of quail's browser where the owner may be signed in, whose pages are private reads: signing in is done by
- * hand, so each one they used by hand in that window counts, with every site that shares a cookie's domain with it, that
- * a click or redirect led to from it, or that opened it in a window that can speak to its opener. Kept beside the sign-ins (recordFile), as they last from one quail to the
- * next. Servers of this Mac never count.
+ * The sites of quail's browser where the owner may be signed in, whose pages are private reads. Signing in is done by
+ * hand, so each one counts where they typed something in that window, or clicked beside a field to sign in with
+ * (HandUse), with every site that shares a cookie's domain with it, that a click or redirect led to from it, or that
+ * opened it in a window that can speak to its opener. Kept beside the sign-ins (recordFile), as they last from one quail
+ * to the next. Servers of this Mac never count.
  *
  * It fails closed. Without a record that can be read, in a profile that was in use, every site with a cookie counts;
  * and when not even the cookies can be read, every public site does.
  *
- * What it can't see: someone who signs in without a single click or key in a page. Chrome's own dialog for that
- * (FedCM) is off (see flags in chrome.ts). Left are a passkey picked from the menu of a field the page itself gave the
- * focus, the browser's own question for a name and a password (HTTP Basic), and a hidden frame of a used site that signs
- * in to the page around it.
+ * What it can't see: someone who signs in without typing in a page or a click beside such a field. Chrome's own dialog
+ * for that (FedCM) is off (see flags in chrome.ts). Left are a button for a passkey on a page without a field, a passkey
+ * picked from the menu of a field the page itself gave the focus, the browser's own question for a name and a password
+ * (HTTP Basic), and a hidden frame of a used site that signs in to the page around it. A host that has cookies for
+ * itself alone counts only by its own.
  */
 export class SignedIn {
   private record: Kept;
@@ -88,7 +94,7 @@ export class SignedIn {
     if (fresh) this.save();
   }
 
-  /** The owner used a page by hand: its site counts from now on. */
+  /** The owner may have signed in on a page by hand: its site counts from now on. */
   usedByHand(address: string): void {
     this.add(publicHost(address), 'used');
   }
@@ -96,6 +102,11 @@ export class SignedIn {
   /** A click or a redirect led to an address from a site that counts. */
   ledTo(address: string): void {
     this.add(publicHost(address), 'led');
+  }
+
+  /** Whether two sites (Site.key) are one by the cookies that signed-in sites have. */
+  isSame(a: string, b: string): boolean {
+    return same(Object.keys(this.record.domains), a, b);
   }
 
   /** Whether the owner used a site by hand, or one that shares its cookies' domain: where a click leads to others. */
@@ -124,9 +135,7 @@ export class SignedIn {
   }
 
   private add(host: string | undefined, how: How): void {
-    if (host === undefined) return;
-    const domain = ownDomain(host);
-    this.keep({ [host]: how }, domain === undefined ? {} : { [domain]: how });
+    if (host !== undefined) this.keep({ [host]: how }, {});
   }
 
   /**
@@ -154,7 +163,9 @@ export class SignedIn {
   /** Makes a new record in place of the one that was lost: every site that has a cookie. */
   private startOver(cookies: Cookie[]): true {
     const [hosts, domains] = [names(), names()];
-    for (const { domain } of cookies) (domain.startsWith('.') ? domains : hosts)[domain] = 'used';
+    for (const { domain } of cookies)
+      if (domain.startsWith('.')) domains[domain] = 'used';
+      else hosts[hostOfSite(domain) ?? domain] = 'used';
     this.keep(hosts, domains);
     this.lost = false;
     this.save();

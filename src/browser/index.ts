@@ -1,6 +1,8 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { browserDir } from '../paths';
 import { ScreenError } from '../screen/errors';
 import { normaliseNewlines } from '../screen/index';
+import type { Destination } from '../tools/registry';
 import { targetUrl } from '../tools/web';
 import { countOf } from '../util/count';
 import { rejectOnStop } from '../util/within';
@@ -19,8 +21,8 @@ import {
   lookLine,
   PAGE_WORDS_NOTE,
 } from './look';
-import type { SignedIn } from './signedin';
-import { addressRefusal, type Site, siteOf } from './site';
+import { type SignedIn, sameAsKept } from './signedin';
+import { addressRefusal, type Site, siteOf, USE_OPEN } from './site';
 import { type Frame, pageWords, shownAddress, type Tab, UNNAMED } from './tab';
 
 export { BrowserError } from './errors';
@@ -54,10 +56,10 @@ export interface RunOptions {
   /** The site the owner just said yes to, and whether for this call only. */
   approved?: { what: string; once: boolean };
   /**
-   * The site this call has to stay on: the conversation read a page there where the owner may be signed in, and nobody
-   * was asked, as going on in the same site needs no question.
+   * The sites whose pages the conversation read where the owner may be signed in. What this call does leads to no other
+   * than them and those with a yes (Browser.strays).
    */
-  staysOn?: string;
+  signedInRead?: readonly string[];
   canSeeImages: () => Promise<boolean>;
 }
 
@@ -104,6 +106,8 @@ const LOOK_FRAME_MS = 5000;
 const HIDE_MS = 3000;
 const MAX_FRAMES = 25;
 const CONSOLE_LINES = 40;
+/** How long a page may take to lead on after quail did something: by then a click's own redirects are through. */
+const LEADS_ON_MS = 30_000;
 
 const NO_PAGE = 'No page is open. Use open with an address.';
 const USES_ELEMENT = 'Give element, a number from the last look.';
@@ -138,8 +142,13 @@ export class Browser implements TabOwner {
   private last = 0;
   /** The site of the frame that had the focus when quail last looked: where a key would go. */
   private keysGoTo?: string;
-  /** Where the call that runs now has to stay (RunOptions.staysOn). */
-  private staysOn?: string;
+  /** The sites of the signed-in pages that were read before the last call that sent something (RunOptions). */
+  private signedInRead: readonly string[] = [];
+  /** The site that the yes for that call was about, also when it was for that call only. */
+  private lastYes?: string;
+  /** A call that sends something runs now, or when the last one was done. */
+  private sending = false;
+  private sentAt = 0;
   /** The addresses whose words the running call read, and the sites among them where the owner may be signed in. */
   private heard = new Set<string>();
   private signedIn = new Set<string>();
@@ -157,6 +166,30 @@ export class Browser implements TabOwner {
 
   allows(site: string): boolean {
     return this.yes.has(site) || this.once === site;
+  }
+
+  /**
+   * After a call that sent something, wherever in the conversation's windows it was: what quail read of a signed-in page
+   * can be in it, so a page leads to no site that is neither one of those nor has a yes. Another one gets a question of
+   * its own, by way of the address in the refusal. It holds for LEADS_ON_MS, and for no page that the owner uses by hand
+   * meanwhile (Tab.freed).
+   */
+  strays(tab: Tab, url: string): string | undefined {
+    if (tab.freed || !(this.sending || Date.now() - this.sentAt < LEADS_ON_MS)) return;
+    const from = this.news(siteOf(url)?.key);
+    if (from === undefined) return;
+    return `is another site than ${from}, where the user may be signed in: ${USE_OPEN} to ask them`;
+  }
+
+  /** The site of a signed-in page that was read and that would be news to `site`, which has no yes. */
+  private news(site: string | undefined): string | undefined {
+    if (site !== undefined && (this.allows(site) || site === this.lastYes)) return;
+    return this.signedInRead.find((read) => site === undefined || !this.isSame(site, read));
+  }
+
+  /** Whether two sites are one by the cookies they share, as far as the record knows; also before Chrome runs. */
+  private isSame(a: string, b: string): boolean {
+    return a === b || (this.record?.isSame(a, b) ?? sameAsKept(browserDir(), a, b));
   }
 
   opened(tab: Tab): void {
@@ -206,9 +239,15 @@ export class Browser implements TabOwner {
   /**
    * The site a call tells something, for the egress guard: `true` when quail can't say which, undefined for one that
    * tells none. Scrolling counts, as the page notices it. Where a click or a key then leads isn't known before; when it
-   * is another site and nobody was asked, the page doesn't get there (Tab.confined).
+   * is a further site, the page doesn't get there (strays).
    */
-  sendsTo(a: BrowserCall): string | true | undefined {
+  sendsTo(a: BrowserCall): Destination | true | undefined {
+    const site = this.goesTo(a);
+    if (typeof site !== 'string') return site;
+    return { site, allowed: this.allows(site), isSame: (other) => this.isSame(site, other) };
+  }
+
+  private goesTo(a: BrowserCall): string | true | undefined {
     if (a.action === 'look' || a.action === 'console' || a.action === 'screenshot' || a.action === 'close') return;
     if (a.action === 'open') return siteOf(addressToOpen(a.url ?? ''))?.key ?? true;
     if (a.action === 'scroll' && a.element !== undefined) return this.siteOfElement(a.element) ?? true;
@@ -256,25 +295,30 @@ export class Browser implements TabOwner {
     if (o.approved?.once) this.once = o.approved.what;
     else if (o.approved) this.yes.add(o.approved.what);
     this.chrome?.used(this);
-    this.staysOn = o.staysOn;
     // What only reads leaves it as it was: the page may still be on its way after the call before.
-    if (this.sendsTo(a) !== undefined) for (const tab of this.tabs) this.confine(tab);
+    this.sending = this.goesTo(a) !== undefined;
+    if (this.sending) this.confine(o);
     try {
       return await this.act(a, o);
     } catch (e) {
       throw e instanceof BrowserError ? this.withNotes(e) : e;
     } finally {
       this.once = undefined;
-      this.staysOn = undefined;
+      if (this.sending) this.sentAt = Date.now();
+      this.sending = false;
       await this.judgeHeard();
     }
   }
 
-  /** Keeps a page on the site this call has to stay on (Tab.confined), until its documents tell of the owner's hand. */
-  private confine(tab: Tab): void {
-    tab.confined = this.staysOn;
-    // They tell of it once each, which may have been before.
-    if (this.staysOn !== undefined) tab.openAll();
+  /** Lets no page lead on to a further site from now on (strays), until its documents tell of the owner's hand. */
+  private confine({ signedInRead = [], approved }: RunOptions): void {
+    this.signedInRead = signedInRead;
+    this.lastYes = approved?.what;
+    for (const tab of this.tabs) {
+      tab.freed = false;
+      // They tell of it once each, which may have been before.
+      if (signedInRead.length) tab.openAll();
+    }
   }
 
   /** The error with what the page did meanwhile (a crash, a dialog), which often says why. */
@@ -308,6 +352,8 @@ export class Browser implements TabOwner {
     this.keysGoTo = undefined;
     this.heard.clear();
     this.signedIn.clear();
+    this.signedInRead = [];
+    this.lastYes = undefined;
     const { tabs } = this;
     this.tabs = [];
     await Promise.all(tabs.map((tab) => this.chrome?.closeTab(tab)));
@@ -317,7 +363,7 @@ export class Browser implements TabOwner {
   private act(a: BrowserCall, o: RunOptions): Promise<Answer> {
     switch (a.action) {
       case 'open':
-        return this.open(this.addressOf(a), o.signal);
+        return this.open(this.addressOf(a), o);
       case 'look':
         return this.look(o.signal);
       case 'click':
@@ -423,7 +469,6 @@ export class Browser implements TabOwner {
         "Nothing was sent: quail can't tell which site that part of the page belongs to.",
         'refused',
       );
-    this.strayed(tab, frame);
     if (this.allows(site.key)) return site;
     throw new BrowserError(
       `Nothing was sent: it would go to ${site.key}, which the user hasn't allowed in this conversation. Call it again to ask them.`,
@@ -431,19 +476,20 @@ export class Browser implements TabOwner {
     );
   }
 
-  /** Refuses what nobody was asked about, as it was to stay on a site, when the page has gone to another since. */
-  private strayed(tab: Tab, frame: Frame): void {
+  /** Refuses what needs a yes only after a signed-in page was read, when the page has gone to a further site since. */
+  private permitScroll(tab: Tab, frame: Frame): void {
     const site = tab.siteOf(frame)?.key;
-    if (this.staysOn === undefined || site === this.staysOn) return;
+    const from = this.news(site);
+    if (from === undefined) return;
     throw new BrowserError(
-      `Nothing was sent: it would go to ${site ?? 'an unknown site'} by now, and you have read a page of ${this.staysOn}, where the user may be signed in. Call it again to ask them.`,
+      `Nothing was sent: it would go to ${site ?? 'an unknown site'} by now, and you have read a page of ${from}, where the user may be signed in. Call it again to ask them.`,
       'not-allowed',
     );
   }
 
   // The actions.
 
-  private async open(address: string, signal: AbortSignal): Promise<Answer> {
+  private async open(address: string, { signal, approved }: RunOptions): Promise<Answer> {
     const site = siteOf(address);
     if (!site || (site.local && !this.allows(site.key)))
       throw new BrowserError(`${site?.key ?? address} needs the user's yes first.`, 'not-allowed');
@@ -452,9 +498,9 @@ export class Browser implements TabOwner {
     this.record = chrome.signedIn;
     if (!this.current) this.tabs.push(await rejectOnStop(signal, chrome.openWindow(this)));
     const tab = this.page();
-    this.confine(tab);
     return this.doing(tab, signal, { leaving: true, ms: OPEN_MS }, async () => {
-      tab.asked = address;
+      // Whoever was asked about the address just now has said yes to where it leads.
+      tab.asked = { address, free: approved !== undefined };
       const sent = chrome.pipe.send<{ errorText?: string }>(
         'Page.navigate',
         { url: address },
@@ -585,7 +631,7 @@ export class Browser implements TabOwner {
     let moved = false;
     const answer = await this.doing(tab, signal, { ms: SCROLL_MS, whole: true }, async () => {
       const frame = at?.frame ?? tab.top;
-      this.strayed(tab, frame);
+      this.permitScroll(tab, frame);
       const how = { id: at?.at.id, up };
       ({ moved } = await tab.call<{ moved: boolean }>(frame, 'scroll', how, { document: at?.at.document }));
       const way = up ? 'up' : 'down';
@@ -603,7 +649,8 @@ export class Browser implements TabOwner {
       }>('Page.getNavigationHistory', {}, { session: tab.session });
       const before = entries.slice(0, currentIndex).findLast((e) => siteOf(e.url));
       if (!before) throw new BrowserError('There is no page before this one. Use open to go to another.', 'usage');
-      tab.asked = before.url;
+      // It was there before, so going back tells it nothing new.
+      tab.asked = { address: before.url, free: false };
       await pipe.send('Page.navigateToHistoryEntry', { entryId: before.id }, { session: tab.session });
       await wait(150);
       return 'Went back.';
@@ -690,7 +737,6 @@ export class Browser implements TabOwner {
       throw e;
     } finally {
       tab.acting = false;
-      tab.actedAt = Date.now();
       tab.leaving = false;
       tab.asked = undefined;
     }

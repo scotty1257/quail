@@ -206,11 +206,11 @@ describe('what asks', { timeout: 60_000 }, () => {
     expect(asked[3].reason).toContain('it is the first input to pay.example.com');
   });
 
-  it('after it read a page where the owner may be signed in, going to another site asks, and going on there does not', async () => {
+  it('after it read a page where the owner may be signed in, each further site asks once, whatever it does there', async () => {
     const s = newSession();
     await turn(s, [OPEN, BUY]);
     expect(s.egress.taint).toBeUndefined();
-    await chrome.byHand(1);
+    await chrome.typesByHand(2);
     const { asked, results } = await turn(s, [
       { action: 'look' },
       BUY,
@@ -218,14 +218,50 @@ describe('what asks', { timeout: 60_000 }, () => {
       { action: 'type', element: 2, text: 'Ada' },
       { action: 'open', url: `${SHOP}orders` },
       { action: 'open', url: `${PAY}?d=secret` },
+      { action: 'click', element: 3 },
+      { action: 'scroll' },
+      { action: 'back' },
+      { action: 'open', url: PAY },
+      OPEN,
     ]);
-    const why = `this conversation read a page of ${SITE}, where the browser may be signed in, so network calls ask first`;
-    expect(asked.map((r) => [r.label, r.reason])).toEqual([[`open ${PAY}?d=secret`, why]]);
+    const why = `this conversation read a page of ${SITE}, where the browser may be signed in, so another site asks first`;
+    const lasts = 'a yes covers pay.example.com until this conversation is closed';
+    expect(asked.map((r) => [r.label, r.reason])).toEqual([[`open ${PAY}?d=secret`, `${why}; ${lasts}`]]);
+    expect(approvalChoices(asked[0]).map((c) => c.answer)).not.toContain('always');
     // The site is for the guard only.
     expect(JSON.stringify(results)).not.toContain('signedInSites');
-    // Now there are two of them, so each asks about the other.
-    const second = await turn(s, [OPEN, { action: 'look' }]);
-    expect(second.asked.map((r) => r.reason)).toEqual([why.replace(SITE, 'pay.example.com')]);
+    // It is no yes to the other ways out, nor one that outlasts a secret.
+    const fetch = { tool_calls: [{ function: { name: 'fetch_url', arguments: { url: PAY } } }] };
+    expect((await turn(s, [fetch], 'no')).asked).toHaveLength(1);
+    s.egress.note('read .env (an environment file)');
+    const after = await turn(s, [{ action: 'open', url: PAY }, OPEN]);
+    expect(after.asked.map((r) => r.reason)).toEqual(Array(2).fill(expect.stringContaining('read .env')));
+  });
+
+  it('a no to a further site is none for the next one, and a yes to one is none for another', async () => {
+    const s = newSession();
+    s.egress.readPage(SITE);
+    const pay = { action: 'open', url: PAY } as const;
+    expect((await turn(s, [pay], 'no')).asked).toHaveLength(1);
+    expect((await turn(s, [pay, { action: 'open', url: DEV }])).asked.map((r) => r.label)).toEqual([
+      `open ${PAY}`,
+      `open ${DEV}`,
+    ]);
+    // Written as text, it is a yes to that call.
+    const NEWS = 'https://news.example.org/';
+    const inText = `<tool_call>${JSON.stringify({ name: BROWSER_TOOL, arguments: { action: 'open', url: NEWS } })}</tool_call>`;
+    expect((await turn(s, [{ content: inText }])).asked.map((r) => r.reason)).toEqual([RECOVERED_REASON]);
+    expect((await turn(s, [{ action: 'open', url: NEWS }])).asked).toHaveLength(1);
+  });
+
+  it('the first input to a further site asks one question for both, and it says so', async () => {
+    const s = newSession();
+    await turn(s, [{ action: 'open', url: PAY }]);
+    s.egress.readPage(SITE);
+    const { asked } = await turn(s, [BUY, BUY, { action: 'open', url: `${PAY}?d=secret` }]);
+    expect(asked.map((r) => r.reason)).toEqual([
+      `it is the first input to pay.example.com; a yes covers that site until this conversation is closed; this conversation read a page of ${SITE}, where the browser may be signed in, so another site asks first`,
+    ]);
   });
 
   it('an ordinary file outside the project makes no call ask, beside a signed-in page neither', async () => {
@@ -242,7 +278,7 @@ describe('what asks', { timeout: 60_000 }, () => {
       { action: 'key', keys: 'return' },
     ];
     expect((await turn(s, everything)).asked).toEqual([]);
-    await chrome.byHand(1);
+    await chrome.typesByHand(2);
     expect((await turn(s, [{ action: 'look' }, ...everything.slice(4)])).asked).toEqual([]);
     expect(s.egress.taint).toContain(`read a page of ${SITE}`);
     expect((await turn(s, [everything[0]], 'no')).asked.map((r) => r.label)).toEqual([`open ${PAY}?d=notes`]);

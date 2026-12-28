@@ -45,15 +45,16 @@ interface Options {
   once?: boolean;
   signal?: AbortSignal;
   sees?: boolean;
-  staysOn?: string;
+  /** The sites whose pages were read where the owner may be signed in. */
+  read?: string[];
 }
 
 const start = (pages: Record<string, FakePage>) => {
   chrome = fakeChrome(pages);
 };
-const run = (a: BrowserCall, { yes, once = false, signal, sees = true, staysOn }: Options = {}): Promise<Answer> =>
+const run = (a: BrowserCall, { yes, once = false, signal, sees = true, read }: Options = {}): Promise<Answer> =>
   browser.run(a, {
-    staysOn,
+    signedInRead: read,
     signal: signal ?? new AbortController().signal,
     approved: yes === undefined ? undefined : { what: yes, once },
     canSeeImages: async () => sees,
@@ -561,6 +562,15 @@ describe('what is refused whatever was allowed', { timeout: 30_000 }, () => {
     expect(await chrome.lets(API, { headers: { Origin: 'http://localhost:3000' } })).toBe(true);
     expect(await chrome.lets('http://10.0.0.1/')).toBe(false);
   });
+
+  it('a service worker, which could lead a page away or answer for it', async () => {
+    start({ [DEV]: {} });
+    await open(DEV, { yes: 'localhost:3000' });
+    const script = { headers: { 'Service-Worker': 'script' }, unknown: true };
+    expect(await chrome.lets(`${DEV}sw.js`, script)).toBe(false);
+    expect(await chrome.lets(`${SHOP}sw.js`, script)).toBe(false);
+    expect(await chrome.lets(`${SHOP}sw.js`, { unknown: true })).toBe(true);
+  });
 });
 
 describe('a server of this Mac with a yes', { timeout: 30_000 }, () => {
@@ -594,6 +604,38 @@ describe('a server of this Mac with a yes', { timeout: 30_000 }, () => {
     const { output } = await open(DEV, { yes: 'localhost:3000' });
     expect((await click(output, '"Send"')).output).toContain('"Sent"');
   });
+
+  it('is where the owner goes by the address bar, also without one, and from there by a click', async () => {
+    start({
+      [SHOP]: {},
+      [DEV]: {
+        lines: [page.button(1, 'Send'), page.button(2, 'Other')],
+        on: { 1: { goto: TRANSFER }, 2: { goto: API } },
+      },
+      [TRANSFER]: { title: 'Sent' },
+      [API]: { title: 'API' },
+      [`${SHOP}away`]: { redirect: DEV },
+    });
+    const goesTo = async (address: string) => {
+      await chrome.does({ address });
+      await new Promise((done) => setTimeout(done, 400));
+      return (await run({ action: 'look' })).output;
+    };
+    await open(SHOP);
+    expect(await goesTo(DEV)).toContain("hasn't allowed yet"); // the page is too new for quail to be sure of it
+    await new Promise((done) => setTimeout(done, 1200));
+    expect(await goesTo('http://10.0.0.1/')).toContain('local network');
+    expect(await goesTo(`${SHOP}away`)).toContain("hasn't allowed yet");
+    expect(await goesTo(DEV)).toContain(`Page ${DEV}`);
+    await chrome.byHand(2);
+    expect((await run({ action: 'look' })).output).toContain(
+      `${API}, which is a server on this Mac that the user hasn't`,
+    );
+    await chrome.byHand(1);
+    expect((await run({ action: 'look' })).output).toContain('"Sent"');
+    // quail itself still needs the yes.
+    expect((await refused({ action: 'open', url: DEV })).code).toBe('not-allowed');
+  });
 });
 
 describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
@@ -603,7 +645,7 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
   };
 
   it('are those they used by hand, and none before', async () => {
-    start({ [SHOP]: { lines: [page.button(1, 'Sign in')] }, [NEWS]: {}, [DEV]: {} });
+    start({ [SHOP]: { lines: [page.button(1, 'Sign in'), page.password(2)] }, [NEWS]: {}, [DEV]: {} });
     expect(await read(SHOP)).toEqual([]);
     await click((await open(SHOP)).output, '"Sign in"', { yes: SITE });
     expect(browser.takeSignedIn()).toEqual([]); // that was quail
@@ -613,16 +655,41 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     expect(browser.takeSignedIn()).toEqual([]);
     expect(await read(NEWS)).toEqual([]);
     await open(DEV, { yes: 'localhost:3000' });
-    await chrome.byHand(1);
+    await chrome.typesByHand(1);
     expect(await read(DEV)).toEqual([]);
-    expect(await read(PAY)).toEqual(['pay.example.com']); // of the same domain
+    expect(await read(PAY)).toEqual([]); // of the same owner, but it gets none of the shop's cookies
+  });
+
+  it('are those they typed in, and none for a click elsewhere or something to look up', async () => {
+    const lines = [page.button(1, 'Accept cookies'), page.control(2, 'search field', 'Search'), page.field(3, 'Reply')];
+    start({ [NEWS]: { lines } });
+    await open(NEWS);
+    await chrome.byHand(1);
+    await chrome.typesByHand(2);
+    expect(await read(NEWS)).toEqual([]);
+    await chrome.byHand(1);
+    await chrome.typesByHand(3);
+    expect(await read(NEWS)).toEqual(['news.example.org']);
+  });
+
+  it('are none for a captcha ticked in a frame, and the frame’s alone for words typed there', async () => {
+    const BOX = 'https://box.example.org/';
+    start({
+      [SHOP]: { lines: [page.text('Hats'), page.frame(1)], frames: [{ id: 1, url: BOX }] },
+      [BOX]: { lines: [page.control(1, 'checkbox', 'Not a robot'), page.field(2, 'Comment')] },
+    });
+    await open(SHOP);
+    await chrome.byHand(1, 1);
+    expect(await read(SHOP)).toEqual([]);
+    await chrome.typesByHand(2, 1);
+    expect(await read(SHOP)).toEqual(['box.example.org']);
   });
 
   it('are those a click or a redirect leads to from one, as signing in does', async () => {
     const [login, app] = ['https://login.example.org/', 'https://app.example.net/'];
     vi.mocked(systemNet.resolve).mockResolvedValue(['93.184.216.34']);
     start({
-      [SHOP]: { lines: [page.button(1, 'Sign in')], on: { 1: { goto: login } } },
+      [SHOP]: { lines: [page.button(1, 'Sign in'), page.password(2)], on: { 1: { goto: login } } },
       [login]: { redirect: app },
       [app]: { lines: [page.text('Hello Ada')] },
       [`${SHOP}open`]: {},
@@ -635,12 +702,35 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     expect(await read(login)).toContain('app.example.net');
   });
 
+  it('are those the owner goes on to from there by a click that is no sign-in itself, and quail doesn’t', async () => {
+    const [consent, app] = ['https://consent.example.org/', 'https://app.example.net/'];
+    vi.mocked(systemNet.resolve).mockResolvedValue(['93.184.216.34']);
+    start({
+      [SHOP]: { lines: [page.button(1, 'Sign in'), page.password(2)], on: { 1: { goto: consent } } },
+      [consent]: { lines: [page.button(1, 'Allow')], on: { 1: { goto: app } } },
+      [app]: { lines: [page.text('Hello Ada')] },
+    });
+    /** Signs in, and leaves the question on the next page to be answered. */
+    const signIn = async () => {
+      await open(SHOP);
+      await chrome.byHand(1);
+      const { output } = await run({ action: 'look' });
+      browser.takeSignedIn();
+      return output;
+    };
+    expect((await click(await signIn(), '"Allow"', { yes: 'consent.example.org' })).output).toContain('Hello Ada');
+    expect(await read(app)).toEqual([]);
+    await signIn();
+    await chrome.byHand(1);
+    expect(await read(app)).toEqual(['app.example.net']);
+  });
+
   it('are those a sign-in in a window or a frame of theirs is for, which leads nowhere', async () => {
     const [login, other] = ['https://login.example.org/', 'https://other.example.net/'];
     const start1st = 'https://start.example.fr/';
     vi.mocked(systemNet.resolve).mockResolvedValue(['93.184.216.34']);
     start({
-      [login]: { lines: [page.button(1, 'Allow')] },
+      [login]: { lines: [page.button(1, 'Allow'), page.password(2)] },
       [SHOP]: { lines: [page.button(1, 'Sign in')], on: { 1: { open: start1st } } },
       [start1st]: { loaded: { goto: login } },
       [other]: { lines: [page.button(1, 'Help')], on: { 1: { open: login, noopener: true } } },
@@ -669,7 +759,7 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
   });
 
   it('are those that share its cookies, and are remembered with the profile', async () => {
-    start({ [SHOP]: { lines: [page.button(1, 'Sign in')], cookies: ['.example.com'] } });
+    start({ [SHOP]: { lines: [page.password(1)], cookies: ['.example.com'] } });
     await open(SHOP);
     await chrome.byHand(1);
     await browser.forget();
@@ -685,7 +775,11 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     start({
       [NEWS]: { lines: [page.frame(1)], frames: [{ id: 1, url: PAY }] },
       [PAY]: { lines: [page.text('Balance: 12')] },
-      [SHOP]: { lines: [page.button(1, 'Go'), page.button(2, 'Off', { disabled: true })], errors: ['Ada: 401'] },
+      [SHOP]: {
+        lines: [page.button(1, 'Go'), page.button(2, 'Off', { disabled: true }), page.password(3)],
+        errors: ['Ada: 401'],
+        cookies: ['.example.com'],
+      },
     });
     await open(SHOP);
     await chrome.byHand(1);
@@ -709,7 +803,7 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     });
     await open(NEWS);
     await chrome.does({ shows: SHOP });
-    await chrome.byHand(1);
+    await chrome.typesByHand(1);
     expect((await run({ action: 'look' })).output).toContain('Balance: 12');
     expect(browser.takeSignedIn()).toEqual([SITE]);
   });
@@ -718,7 +812,7 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     start({
       [NEWS]: { lines: [page.text('News'), page.frame(1)], frames: [{ id: 1, url: PAY }] },
       [PAY]: { lines: [] },
-      [SHOP]: {},
+      [SHOP]: { cookies: ['.example.com'], lines: [page.password(1)] },
     });
     await open(SHOP);
     await chrome.byHand(1);
@@ -762,43 +856,6 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     expect(browser.takeSignedIn()).toEqual(["a site quail can't name"]);
   });
 
-  it('lead nowhere else when nobody was asked about it, but by the owner', async () => {
-    const evil = `${NEWS}?d=secret`;
-    start({
-      [SHOP]: {
-        lines: [page.control(1, 'link', 'Out'), page.control(2, 'link', 'New'), page.control(3, 'link', 'In')],
-        on: { 1: { goto: evil }, 2: { open: evil }, 3: { goto: `${SHOP}inbox` } },
-      },
-      [`${SHOP}inbox`]: { title: 'Inbox' },
-      [evil]: { title: 'Gotcha' },
-    });
-    const { output } = await open(SHOP);
-    for (const words of ['"Out"', '"New"'])
-      expect((await click(output, words, { yes: SITE, staysOn: SITE })).output).toContain(
-        `is another site than ${SITE}, where the user may be signed in: use open with that address to ask them`,
-      );
-    await run({ action: 'close' }, { staysOn: SITE });
-    expect((await click(output, '"In"', { staysOn: SITE })).output).toContain('"Inbox"');
-    await run({ action: 'back' }, { staysOn: SITE });
-    await chrome.byHand(1);
-    expect((await run({ action: 'look' })).output).toContain('"Gotcha"');
-  });
-
-  it('get nothing sent for another when the page has gone there since', async () => {
-    start({
-      [SHOP]: { focus: 1, lines: [page.field(1, 'Name')] },
-      [PAY]: { focus: 1, lines: [page.field(1, 'Name')] },
-    });
-    await open(SHOP);
-    await chrome.does({ goto: PAY });
-    for (const a of [{ action: 'scroll' }, { action: 'key', keys: 'a' }] as const)
-      expect(await refused(a, { yes: 'pay.example.com', staysOn: SITE })).toMatchObject({
-        message: expect.stringContaining('Nothing was sent: it would go to pay.example.com by now'),
-        code: 'not-allowed',
-      });
-    expect(chrome.landed()).toEqual([]);
-  });
-
   it('are told apart by the site a call sends to', async () => {
     start({
       [SHOP]: { lines: [page.button(1, 'Buy'), page.frame(2)], frames: [{ id: 2, url: PAY }] },
@@ -807,7 +864,10 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     expect(browser.sendsTo({ action: 'scroll' })).toBe(true);
     const { output } = await open(SHOP);
     const pay = numberOf(output, '"Pay"');
-    const sends = (a: BrowserCall) => browser.sendsTo(a);
+    const sends = (a: BrowserCall) => {
+      const to = browser.sendsTo(a);
+      return typeof to === 'object' ? to.site : to;
+    };
     expect(sends({ action: 'open', url: 'www.shop.example.com/a?b' })).toBe(SITE);
     expect(sends({ action: 'open', url: 'http://' })).toBe(true);
     expect(sends({ action: 'click', element: numberOf(output, '"Buy"') })).toBe(SITE);
@@ -818,6 +878,155 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     expect(sends({ action: 'key', keys: 'a' })).toBe(SITE);
     expect(sends({ action: 'back' })).toBe(SITE);
     for (const action of ['look', 'console', 'screenshot', 'close'] as const) expect(sends({ action })).toBeUndefined();
+  });
+
+  it('are one site when they share their cookies, also before the browser runs again', async () => {
+    const isSame = (url: string, other: string) => {
+      const to = browser.sendsTo({ action: 'open', url });
+      return typeof to === 'object' && to.isSame(other);
+    };
+    start({ [SHOP]: { lines: [page.password(1)], cookies: ['.example.com', 'shop.example.com'] } });
+    await open(SHOP);
+    expect(isSame(PAY, SITE)).toBe(false);
+    await chrome.byHand(1);
+    await read(SHOP);
+    const same = () => [isSame(PAY, SITE), isSame(`https://www.${SITE}/`, SITE), isSame(NEWS, SITE), isSame(DEV, SITE)];
+    expect(same()).toEqual([true, true, false, false]);
+    await browser.forget();
+    browser = new Browser();
+    expect(same()).toEqual([true, true, false, false]);
+  });
+});
+
+describe('once a page was read where the owner may be signed in', { timeout: 60_000 }, () => {
+  const EVIL = `${NEWS}?d=${'secret'.repeat(80)}`;
+  const READ = { read: [SITE] };
+  const isFurther = `is another site than ${SITE}, where the user may be signed in: use open with that address to ask them`;
+  const refusal = `quail stopped the page from going to ${EVIL}, which ${isFurther}.`;
+  const lines = [page.control(1, 'link', 'Out'), page.control(2, 'link', 'New'), page.control(3, 'link', 'In')];
+  const out: FakePage = { lines, on: { 1: { goto: EVIL }, 2: { open: EVIL }, 3: { goto: `${SHOP}inbox` } } };
+  /** Until Chrome has long passed on what the pages say, so that it means something when they say nothing. */
+  const aWhile = () => new Promise((done) => setTimeout(done, 1200));
+
+  it('what quail does leads to no further site, and the refusal has the whole address to ask about', async () => {
+    start({ [SHOP]: out, [`${SHOP}inbox`]: { title: 'Inbox' }, [EVIL]: { title: 'Gotcha' } });
+    const { output } = await open(SHOP);
+    for (const words of ['"Out"', '"New"'])
+      expect((await click(output, words, { yes: SITE, ...READ })).output).toContain(refusal);
+    await run({ action: 'close' }, READ);
+    expect((await click(output, '"In"', READ)).output).toContain('"Inbox"');
+    expect((await run({ action: 'back' }, READ)).output).toContain('"Out"');
+    // With a yes of its own it is no further one.
+    await open(EVIL, { yes: 'news.example.org', ...READ });
+    await open(SHOP, READ);
+    expect((await click((await run({ action: 'look' })).output, '"Out"', READ)).output).toContain('"Gotcha"');
+  });
+
+  it('an address that was asked about may lead on, and one with a yes from before may not', async () => {
+    const hop = `${OTHER}hop`;
+    start({ [hop]: { redirect: NEWS }, [OTHER]: {}, [NEWS]: { title: 'News' } });
+    expect((await open(hop, { yes: 'other.example.com', ...READ })).output).toContain('"News"');
+    expect((await refused({ action: 'open', url: hop }, READ)).message).toContain(isFurther);
+    // Going back tells a site nothing new.
+    await open(OTHER, READ);
+    expect((await run({ action: 'back' }, READ)).output).toContain('"News"');
+  });
+
+  it('a frame leads there by no link and no form, and by itself as before', async () => {
+    const letter = `${SHOP}letter`;
+    const form = { gotoFrame: 1, to: EVIL, reason: 'formSubmissionPost' };
+    start({
+      [SHOP]: { lines: [page.frame(1)], frames: [{ id: 1, url: letter }] },
+      [letter]: {
+        lines: [1, 2, 3, 4, 5].map((n) => page.button(n, `Button ${n}`)),
+        on: {
+          1: form,
+          2: { ...form, late: true },
+          3: { ...form, reason: false },
+          4: { ...form, to: `${SHOP}hop` },
+          5: { ...form, reason: 'scriptInitiated' },
+        },
+      },
+      [`${SHOP}hop`]: { redirect: EVIL },
+      [EVIL]: { lines: [page.text('Gotcha')] },
+    });
+    const { output } = await open(SHOP);
+    for (const n of [1, 2, 3, 4])
+      expect((await click(output, `"Button ${n}"`, { yes: SITE, ...READ })).output, `${n}`).toContain(refusal);
+    expect((await click(output, '"Button 5"', READ)).output).toContain('"Gotcha"');
+  });
+
+  it('it holds for every window, however long ago quail did something in it', async () => {
+    const letter = `${SHOP}letter`;
+    start({
+      [SHOP]: { lines: [page.button(1, 'Letter')], on: { 1: { open: letter } } },
+      [letter]: { lines: [page.control(1, 'link', 'Go')], on: { 1: { goto: EVIL, inFirst: true } } },
+      [EVIL]: { title: 'Gotcha' },
+    });
+    const { output } = await click((await open(SHOP)).output, '"Letter"', { yes: SITE, ...READ });
+    const now = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 31_000);
+    expect((await click(output, '"Go"', READ)).output).toContain(refusal);
+    await run({ action: 'close' }, READ);
+    expect((await run({ action: 'look' })).output).toContain(`Page ${SHOP}`);
+  });
+
+  it('the owner goes where they like, by a click and by the address bar', async () => {
+    start({ [SHOP]: out, [EVIL]: { title: 'Gotcha' }, [OTHER]: { title: 'Other' } });
+    await click((await open(SHOP)).output, '"In"', { yes: SITE, ...READ });
+    await open(SHOP, READ);
+    await chrome.byHand(1);
+    expect((await run({ action: 'look' })).output).toContain('"Gotcha"');
+    await open(SHOP, READ);
+    await aWhile();
+    await chrome.does({ address: OTHER });
+    await vi.waitFor(async () => expect((await run({ action: 'look' })).output).toContain('"Other"'));
+  });
+
+  it('a trip that quail can’t tell from a page’s is refused: a step back, a late word, and one of a page just made', async () => {
+    start({
+      [SHOP]: out,
+      [`${SHOP}inbox`]: { title: 'Inbox' },
+      [NEWS]: { title: 'News' },
+      [OTHER]: { title: 'Other' },
+    });
+    await open(NEWS);
+    const { output } = await open(SHOP);
+    await aWhile();
+    const stays = async () => {
+      await new Promise((done) => setTimeout(done, 400));
+      const { output } = await run({ action: 'look' });
+      expect(output).toContain(isFurther);
+      expect(output).toContain(`Page ${SHOP}`);
+    };
+    await run({ action: 'scroll' }, READ);
+    await chrome.does({ back: true });
+    await stays();
+    await chrome.does({ goto: OTHER, late: true });
+    await stays();
+    await click(output, '"New"', { yes: SITE, ...READ });
+    await chrome.does({ address: OTHER });
+    await new Promise((done) => setTimeout(done, 400));
+    expect((await run({ action: 'look' })).output).toContain(`${OTHER}, which is another site`);
+  });
+
+  it('a scroll or a key goes to no further site that the page is on since', async () => {
+    start({
+      [SHOP]: { focus: 1, lines: [page.field(1, 'Name')] },
+      [PAY]: { focus: 1, lines: [page.field(1, 'Name')] },
+    });
+    await open(SHOP);
+    await chrome.does({ goto: PAY });
+    expect(await refused({ action: 'scroll' }, READ)).toMatchObject({
+      message: expect.stringContaining('Nothing was sent: it would go to pay.example.com by now'),
+      code: 'not-allowed',
+    });
+    expect((await refused({ action: 'key', keys: 'a' }, READ)).code).toBe('not-allowed');
+    expect(chrome.landed()).toEqual([]);
+    // One yes is enough for both.
+    await run({ action: 'key', keys: 'a' }, { yes: 'pay.example.com', ...READ });
+    await run({ action: 'scroll' }, READ);
+    expect(chrome.landed()).toHaveLength(1);
   });
 });
 
@@ -910,6 +1119,7 @@ describe('the browser itself', { timeout: 60_000 }, () => {
     // Chrome tells a window that keeps its opener of a binding only once the page's worlds are told of at all.
     const order = before.map((s) => s.method);
     expect(order.indexOf('Runtime.addBinding')).toBeGreaterThan(order.indexOf('Runtime.enable'));
+    expect(params('Network.setBypassServiceWorker')).toEqual([{ bypass: true }]);
     expect(params('Network.enable')).toEqual([{ maxPostDataSize: 1 }]);
     const [own, webrtc] = params('Page.addScriptToEvaluateOnNewDocument');
     expect(own).toMatchObject({ worldName: 'quail', runImmediately: true });

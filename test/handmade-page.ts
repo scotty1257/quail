@@ -162,6 +162,7 @@ export class FakeElement {
 export interface FakeEvent {
   type: string;
   isTrusted: boolean;
+  key?: string;
   composedPath(): FakeElement[];
   preventDefault(): void;
   stopImmediatePropagation(): void;
@@ -249,15 +250,16 @@ export class HandmadePage {
     return id;
   }
 
-  /** An input event at an element; whether it got through to the page. */
-  input(type: string, at: FakeElement, isTrusted = true): boolean {
+  /** An input event at an element, with its key if it is one's; whether it got through to the page. */
+  input(type: string, at: FakeElement, isTrusted = true, key?: string): boolean {
     let through = true;
     const path: FakeElement[] = [];
     for (let e: FakeElement | null = at; e; e = e.parentNode) path.push(e);
     const stop = () => {
       through = false;
     };
-    this.dispatch({ type, isTrusted, composedPath: () => path, preventDefault() {}, stopImmediatePropagation: stop });
+    const e = { type, isTrusted, key, composedPath: () => path, preventDefault() {}, stopImmediatePropagation: stop };
+    this.dispatch(e);
     return through;
   }
 

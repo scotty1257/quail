@@ -469,7 +469,7 @@ describe.runIf(process.platform === 'darwin')('a picture of a web page', TURNS, 
     vi.spyOn(systemNet, 'resolve').mockResolvedValue(['93.184.216.34']);
     const picture = PICTURES.browser;
     chrome = fakeChrome({
-      [SHOP]: { lines: [page.button(1, 'Sign in')], picture },
+      [SHOP]: { lines: [page.button(1, 'Sign in'), page.password(2)], picture },
       [NEWS]: { lines: [page.text('News')], cookies: ['.example.org'], picture },
       [FRAMED]: { lines: [page.text('Shops'), page.frame(1)], frames: [{ id: 1, url: SHOP }], picture },
       [MADE]: { lines: [page.text('Balance: 12')], picture },

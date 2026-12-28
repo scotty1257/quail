@@ -356,6 +356,7 @@ export class ToolRunner {
     let askedAbout: AskedAbout | undefined;
     let approvedFiles: readonly string[] | undefined;
     let shownFiles: ToolContext['shownFiles'];
+    let { covers } = need;
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -392,8 +393,11 @@ export class ToolRunner {
           return;
         }
         args = edited.args;
-        // Unset when the change changed nothing.
-        if (edited.judged) ({ risk, egress } = edited.judged);
+        // Unset when the change changed nothing. Otherwise the yes is to the site they wrote, and to no other.
+        if (edited.judged) {
+          ({ risk, egress } = edited.judged);
+          ({ covers } = edited.judged.need);
+        }
         answer.risk = risk;
         answer.label = tool.label?.(args as never) ?? answer.label;
         editNote = editedNote(asked.edit);
@@ -449,8 +453,8 @@ export class ToolRunner {
         envAtStart: before?.values[0],
         askedAbout,
         shownFiles,
-        approvedFor: need.ask && need.covers !== undefined ? { what: need.covers, once: !!need.once } : undefined,
-        staysOn: this.host.policy.staysOn(egress),
+        approvedFor: need.ask && covers !== undefined ? { what: covers, once: !!need.once } : undefined,
+        signedInRead: this.host.policy.signedInRead(),
       };
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =

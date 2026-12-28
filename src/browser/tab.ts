@@ -21,13 +21,40 @@ export interface Frame {
   /** The number of the frame's element in its parent's world (see inpage.ts), once known. */
   element?: number;
   /** A document on its way that the network rules let through: its request, and whether it is `led` (see below). */
-  coming?: { request?: string; url: string; led: boolean; done?: boolean };
+  coming?: SetOff & { request?: string; url: string; led: boolean; done?: boolean };
+  /** What pages asked of this frame, by Chrome's word, until the request comes (Tab.setOff). */
+  words?: Word[];
+  /** Where Chrome said last that the frame is setting off to, and whether to another document. */
+  starts?: { address: string; type?: string };
   /** A click or redirect led to the document it shows now from a site the owner used by hand (see SignedIn). */
   led?: boolean;
-  /** Input landed in that document, quail's or the owner's: where it goes next is a click's doing and no redirect's. */
-  touched?: boolean;
+  /**
+   * Whose input landed in that document last: where it goes next is a click's doing and no redirect's. The owner's leads
+   * on from a site as a redirect does, since it may be the yes to a question that belongs to signing in.
+   */
+  touched?: 'quail' | 'owner';
   /** When a public page made way for one of this Mac in this frame. */
   wasPublicAt?: number;
+}
+
+/** A page's word for a trip of a frame: Chrome passes it on before the trip's request. */
+interface Word {
+  /** Where to (`bare`). */
+  address: string;
+  /** A link or a form was the reason, and no script. */
+  byInput: boolean;
+  at: number;
+}
+
+/** What sent a frame to a document, and what that means for the rules about signed-in pages (Browser.strays). */
+export interface SetOff {
+  /**
+   * The `owner`, by the address bar or a bookmark; `quail`; a `page` by itself; or `input`, which is a link or a form,
+   * and whatever can't be told.
+   */
+  by: 'owner' | 'quail' | 'page' | 'input';
+  /** The owner chose the address, or was asked about it just now: its redirects may lead on to any site. */
+  free: boolean;
 }
 
 /** How long after a public page left a frame a request without an origin may still be that page's (requestRefusal). */
@@ -36,13 +63,20 @@ const LEFT_BEHIND_MS = 2000;
 /** Whether a public page made way in this frame only just now. */
 export const wasPublic = (frame: Frame): boolean => Date.now() - (frame.wasPublicAt ?? 0) < LEFT_BEHIND_MS;
 
-/** How long a page that quail clicked in may take to lead on: by then a click's own redirects are through. */
-const CONFINED_MS = 30_000;
-
 /** Stands for the site of a page that names none (Tab.readFrom), as the egress guard tells the owner of it. */
 export const UNNAMED = "a site quail can't name";
 
 const withoutHash = (address: string) => address.replace(/#.*$/s, '');
+/** An address without what Chrome may change of it between a page's word and the request: `http` can become `https`. */
+const bare = (address: string) => withoutHash(address).replace(/^https?:/, '');
+
+/** How late a page's word may come after the request it belongs to. It was always seen to come before. */
+const LATE_MS = 150;
+/** How long a word may belong to a request for another address than its own. For its own it stands until that comes. */
+const WORD_MS = 5000;
+const MAX_WORDS = 20;
+/** What Chrome gives as the reason for a trip when a link or a form was it. */
+const BY_INPUT = /^(anchorClick|formSubmission)/;
 
 /** What the page did that the model must hear of, as sentences; kept until the next answer. */
 const MAX_NOTES = 8;
@@ -58,9 +92,12 @@ export const pageWords = (text: string, max = PAGE_WORDS_CHARS): string => {
   return JSON.stringify(line.length > max ? `${line.slice(0, max)}…` : line);
 };
 
-/** An address as quail shows it: one line and one word without unseen characters, cut when it is long. */
+/** An address as one line and one word without unseen characters, whole: to go on with. */
+export const wholeAddress = (url: string): string => plainLine(url).replace(/\s/gu, '%20');
+
+/** An address as quail shows it: as wholeAddress, but cut when it is long. */
 export const shownAddress = (url: string): string => {
-  const line = plainLine(url).replace(/\s/gu, '%20');
+  const line = wholeAddress(url);
   return line.length > PAGE_WORDS_CHARS ? `${line.slice(0, PAGE_WORDS_CHARS)}…` : line;
 };
 
@@ -73,6 +110,8 @@ export interface TabBrowser {
    * the local network is not noticed then.
    */
   readonly proxied: boolean;
+  /** Whether every page and frame has long been one that Chrome passes on the words of (Tab.setOff). */
+  hearsAll(): boolean;
 }
 
 /**
@@ -96,20 +135,16 @@ export class Tab {
   leaving = false;
   /** quail is sending input: every document that loads now stays shut, as it starts out (see braced in input.ts). */
   shut = false;
-  /**
-   * The one site the page may be on after what quail does in it: the conversation has read a page there that may be
-   * private, and nobody was asked about going to another (Browser.run). It ends when the owner uses the page by hand,
-   * and CONFINED_MS after quail was done, so that they can go elsewhere by the address bar.
-   */
-  confined?: string;
-  /** When quail was done with what it did in the page last. */
-  actedAt = 0;
+  /** The owner used the page by hand since quail last did something in one: it may lead anywhere (Browser.strays). */
+  freed = false;
   /** What became of the input quail sent last, as the page's documents told it. */
   met: { landed?: boolean; stopped?: Stopped } = {};
-  /** The address quail itself asked for and Chrome hasn't yet: whatever else the page goes to is a page's doing. */
-  asked?: string;
+  /** The address quail itself asked for and Chrome hasn't yet, and whether its redirects may lead on to any site. */
+  asked?: { address: string; free: boolean };
   /** The page that opened this one, as it was then: where this one comes from, until it shows a site itself. */
   from: { addresses: string[]; led: boolean } = { addresses: [], led: false };
+  /** A page opened it, also when that one is gone or can't reach it: nobody chose where it goes first. */
+  byPage = false;
   /** It can speak to the page that opened it, as a window for signing in does to hand over who it was. */
   tellsOpener = false;
   /** The sites that were on the page as it logged something or had something noted: whose words those may be. */
@@ -336,12 +371,55 @@ export class Tab {
   }
 
   /** The rules let a document for a frame through: notes where it comes from, by its request. */
-  expect(frame: Frame, { requestId: request, redirectedRequestId }: EventParams, url: string): void {
+  expect(frame: Frame, { requestId: request, redirectedRequestId }: EventParams, url: string, setOff: SetOff): void {
     const { coming } = frame;
     const isHop = coming !== undefined && redirectedRequestId !== undefined && coming.request === redirectedRequestId;
-    const led = isHop ? coming.led || this.browser.signedIn.isUsed(coming.url) : this.isLed(frame, url);
+    const goesOn = () => setOff.by !== 'owner' && this.isLed(frame, url);
+    const led = isHop ? coming.led || this.browser.signedIn.isUsed(coming.url) : goesOn();
     if (led) this.browser.signedIn.ledTo(url);
-    frame.coming = { request, url, led };
+    if (setOff.by === 'owner') this.freed = true;
+    frame.coming = { ...setOff, request, url, led };
+  }
+
+  /** A page asked for a trip of this frame, in this window or in another. */
+  wants(frame: Frame, { url = '', reason = '' }: EventParams): void {
+    const word = { address: bare(url), byInput: BY_INPUT.test(reason), at: Date.now() };
+    frame.words = [...(frame.words ?? []), word].slice(-MAX_WORDS);
+  }
+
+  /** What sent a frame to the document it asks for with this request. */
+  async setOff(frame: Frame, { redirectedRequestId }: EventParams, url: string): Promise<SetOff> {
+    const { coming } = frame;
+    if (redirectedRequestId !== undefined)
+      return coming?.request === redirectedRequestId
+        ? { by: coming.by, free: coming.free }
+        : { by: 'input', free: false };
+    const isTop = frame === this.top;
+    if (isTop && this.isAsked(url)) return { by: 'quail', free: !!this.asked?.free };
+    // Chrome has no word for the first trip of a window that can't reach its opener.
+    if (isTop && this.byPage && this.isBlank()) return { by: 'input', free: false };
+    if (!this.wordsFor(frame, url).length) await wait(LATE_MS);
+    const words = this.wordsFor(frame, url);
+    const first = words.find((w) => w.address === bare(url));
+    frame.words = frame.words?.filter((w) => w !== first);
+    if (words.length) return { by: words.some((w) => w.byInput) ? 'input' : 'page', free: false };
+    return isTop && this.isOwners(url) ? { by: 'owner', free: true } : { by: 'input', free: false };
+  }
+
+  /** The words that a request can go back to: those for its address, or else all of the last moments. */
+  private wordsFor({ words = [] }: Frame, url: string): Word[] {
+    const same = words.filter((w) => w.address === bare(url));
+    return same.length ? same : words.filter((w) => Date.now() - w.at < WORD_MS);
+  }
+
+  /**
+   * Whether the owner themselves set the page off to an address no page has a word for. Two more trips come without
+   * one: a step back or forward, which a page can take too, and that of a page or frame so new that Chrome doesn't pass
+   * its words on yet. (A service worker could take a third, and there are none: Chrome.judge.)
+   */
+  private isOwners(url: string): boolean {
+    const { starts } = this.top;
+    return starts?.type === 'differentDocument' && starts.address === bare(url) && this.browser.hearsAll();
   }
 
   /**
@@ -351,7 +429,7 @@ export class Tab {
    */
   private isLed(frame: Frame, url: string): boolean {
     if (this.isAsked(url)) return false;
-    const leads = (f: Frame) => (f.led && !f.touched) || this.browser.signedIn.isUsed(this.speaker(f) ?? '');
+    const leads = (f: Frame) => (f.led && f.touched !== 'quail') || this.browser.signedIn.isUsed(this.speaker(f) ?? '');
     if (frame !== this.top) return !!siteOf(frame.url) && this.chain(frame).some(leads);
     const leading = [...this.frames.values()].filter((f) => f === frame || f.touched);
     return leading.some(leads) || (this.isBlank() && this.from.led);
@@ -364,7 +442,7 @@ export class Tab {
 
   /** Whether this is the address quail is going to right now, which it is once. */
   isAsked(url: string): boolean {
-    return this.asked !== undefined && withoutHash(this.asked) === withoutHash(url);
+    return this.asked !== undefined && withoutHash(this.asked.address) === withoutHash(url);
   }
 
   /**
@@ -377,13 +455,6 @@ export class Tab {
       return { from: [coming?.request === redirectedRequestId ? coming.url : 'an unknown address'] };
     if (this.isAsked(url)) return { from: [] };
     return { from: this.asOpener().addresses, wasPublic: wasPublic(this.top) };
-  }
-
-  /** Why the page may not go to an address though the rules let it (Tab.confined), as a phrase like theirs. */
-  strays(url: string): string | undefined {
-    if (this.confined === undefined || siteOf(url)?.key === this.confined) return;
-    if (!this.acting && Date.now() - this.actedAt > CONFINED_MS) return;
-    return `is another site than ${this.confined}, where the user may be signed in: use open with that address to ask them`;
   }
 
   /** Where this page comes from, for one it opens. */
@@ -418,7 +489,7 @@ export class Tab {
     // Frames inside went with the old document; they are told of again when the new one has them.
     for (const f of [...this.frames.values()]) if (f.parent === info.id) this.dropFrame(f.id);
     if (frame.session !== session) Object.assign(frame, { world: undefined, pageWorld: undefined });
-    Object.assign(frame, { session, url, coming: undefined, led, touched: false });
+    Object.assign(frame, { session, url, coming: undefined, led, touched: undefined });
     this.frames.set(info.id, frame);
     if (info.id === this.target) this.visits++;
     if (info.id === this.target && siteOf(url)) this.handOver();
@@ -471,15 +542,17 @@ export class Tab {
       (f) => f.session === session && f.world?.n !== undefined && f.world.n === p.executionContextId,
     );
     if ('stopped' in what) this.met.stopped ??= what.stopped;
-    else if (frame) frame.touched = true;
+    else if (frame) frame.touched = 'hand' in what ? 'owner' : 'quail';
     if ('landed' in what) this.met.landed = true;
     if (!('hand' in what)) return;
-    this.confined = undefined;
+    this.freed = true;
+    if (!what.as) return;
     // By the address it was in: that document may be gone by now, and another one in its place.
     const at = siteOf(what.hand) ? what.hand : frame && this.speaker(frame);
     this.browser.signedIn.usedByHand(at ?? this.speaker(this.top) ?? '');
     // A frame for signing in signs in to the page around it.
-    for (const f of frame ? this.chain(frame) : [this.top]) this.browser.signedIn.usedByHand(this.speaker(f) ?? '');
+    const around = what.as === 'signIn' ? (frame ? this.chain(frame) : [this.top]) : [];
+    for (const f of around) this.browser.signedIn.usedByHand(this.speaker(f) ?? '');
     this.handOver();
   }
 
@@ -574,6 +647,10 @@ const describeArgs = (p: EventParams) =>
 /** What each event of a page's session changes. */
 const HANDLERS: Record<string, (this: Tab, p: EventParams, session: string) => void> = {
   'Page.frameAttached': Tab.prototype.frameAttached,
+  'Page.frameStartedNavigating'(p) {
+    const frame = p.frameId ? this.frames.get(p.frameId) : undefined;
+    if (frame) frame.starts = { address: bare(p.url ?? ''), type: p.navigationType };
+  },
   'Page.frameNavigated': Tab.prototype.frameNavigated,
   'Page.navigatedWithinDocument'(p) {
     const frame = p.frameId ? this.frames.get(p.frameId) : undefined;

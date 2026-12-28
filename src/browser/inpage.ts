@@ -65,11 +65,20 @@ export type Focus = Partial<ElementFacts> & { id?: number; frame?: number; close
 export type Stopped = 'site' | 'moved' | 'secret';
 
 /**
+ * What the owner's hand says of a sign-in: they `typed` something, which may have been a name or a password, or used a
+ * document with a field to `signIn` with, which is then what they were there for. Neither for any other click or key,
+ * such as one that closes a cookie banner, ticks a captcha or looks something up. A search box that doesn't call itself
+ * one counts as any field does.
+ */
+export type HandUse = 'typed' | 'signIn';
+
+/**
  * What the script reports by itself, through a binding that only quail's world has (TOLD), so that it is out before a
  * click makes the document go away: an input event that quail let through or stopped, and the first one in a document
- * that quail didn't send, which is the owner's own `hand`, with the address it was in.
+ * that quail didn't send, which is the owner's own `hand`, with the address it was in. That one is told again when a
+ * later one says more (`as`).
  */
-export type Told = { landed: true } | { stopped: Stopped } | { hand: string };
+export type Told = { landed: true } | { stopped: Stopped } | { hand: string; as?: HandUse };
 
 /** The name of the binding the script reports through. */
 export const TOLD = 'quailTold';
@@ -278,6 +287,8 @@ interface Style {
 interface PageEvent {
   type: string;
   isTrusted: boolean;
+  /** Of a key: the character it stands for, or its name. */
+  key?: string;
   composedPath(): PageNode[];
   preventDefault(): void;
   stopImmediatePropagation(): void;
@@ -816,13 +827,8 @@ function install(secretOf: typeof secretKind): void {
   /** The fields for a secret that hold something, in this document and in what its elements show of their inside. */
   const secretsHeld = (): El[] => {
     const found: El[] = [];
-    const search = (root: { querySelectorAll(selector: string): Iterable<El> }) => {
-      for (const el of root.querySelectorAll('*')) {
-        if (editable(el) && secret(el) && (el.value ?? shownText(el))) found.push(el);
-        if (el.shadowRoot) search(el.shadowRoot);
-      }
-    };
-    search(document);
+    for (const el of everyElement(document))
+      if (editable(el) && secret(el) && (el.value ?? shownText(el))) found.push(el);
     return found;
   };
   /** How a field is hidden: as dots, or whole where its parts are drawn by the browser (a month), which has no dots. */
@@ -861,6 +867,51 @@ function install(secretOf: typeof secretKind): void {
     return all;
   };
 
+  /** Every element of a document or of a part with a shadow root, and of the open parts in it. */
+  function* everyElement(root: { querySelectorAll(selector: string): Iterable<El> }): Generator<El> {
+    for (const el of root.querySelectorAll('*')) {
+      yield el;
+      if (el.shadowRoot) yield* everyElement(el.shadowRoot);
+    }
+  }
+
+  const SIGN_IN_WORDS =
+    /\b(user ?(name|id)?|login|log ?in|identifier|benutzer ?name|nutzername|usuario|utente|identifiant)\b/;
+  /** Whether a field is one to sign in with: for a password, a code, a user name or a passkey. */
+  const isSignInField = (el: El): boolean => {
+    if (el.localName !== 'input' || !editable(el)) return false;
+    if (/\b(username|webauthn)\b/.test((el.getAttribute('autocomplete') ?? '').toLowerCase())) return true;
+    const kind = secret(el);
+    if (kind || isSearch(el)) return kind === 'password' || kind === 'one-time code';
+    const words = ['name', 'id', 'placeholder', 'aria-label'].map((name) => el.getAttribute(name) ?? '');
+    const plain = [...words, labelText(el)].join(' ').replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2');
+    return SIGN_IN_WORDS.test(plain.replace(/[^\p{L}\p{N}]+/gu, ' ').toLowerCase());
+  };
+  const isDrawn = (el: El) => [...el.getClientRects()].length > 0 && styleOf(el).visibility === 'visible';
+  const signsIn = (): boolean => {
+    for (const el of everyElement(document))
+      if (el.localName === 'input' && isDrawn(el) && isSignInField(el)) return true;
+    return false;
+  };
+  /** Whether a field is one to look something up with, as far as the page says so itself: nobody signs in with it. */
+  const isSearch = (el: El): boolean =>
+    typeOf(el) === 'search' ||
+    el.getAttribute('role') === 'searchbox' ||
+    /^(q|query|search|search_?query)$/i.test(el.getAttribute('name') ?? '') ||
+    !!el.closest('search,[role=search]');
+
+  /** What an event of the owner's says of a sign-in. */
+  const handUse = (e: PageEvent): HandUse | undefined => {
+    const at = e.composedPath()[0];
+    const el = at && isElement(at) ? at : undefined;
+    const isKey = e.type === 'keydown';
+    // Looking through the whole page is for what may send a form, and for no key of a text.
+    const sends = e.type === 'pointerdown' || e.type === 'click' || (isKey && (e.key === 'Enter' || e.key === ' '));
+    if ((isKey && el && isSignInField(el)) || (sends && signsIn())) return 'signIn';
+    const types = e.type === 'beforeinput' || (e.type === 'keypress' && e.key?.length === 1 && e.key !== ' ');
+    return types && !(el && isSearch(el) && !signsIn()) ? 'typed' : undefined;
+  };
+
   /**
    * Which events get through; every document starts with none, before the page's own scripts run, and quail opens it to
    * the owner's hand (`unbrace`) when it isn't sending anything itself. So one that loads while quail acts is shut.
@@ -869,11 +920,17 @@ function install(secretOf: typeof secretKind): void {
   let landed = false;
   /** What was reported already: of what quail sent last, and of the owner's hand in this document. */
   const reported = new Set<string>();
-  const report = (what: Told) => {
-    const kind = Object.keys(what)[0];
+  const report = (what: Told, kind = Object.keys(what)[0]) => {
     if (reported.has(kind) || !world.quailTold) return;
     reported.add(kind);
     world.quailTold(JSON.stringify(what));
+  };
+  /** Reports the owner's hand, unless as much or more was reported of it since quail opened the document to them. */
+  const reportHand = (e: PageEvent) => {
+    if (reported.has('signIn')) return;
+    const as = handUse(e);
+    if (!as && reported.has('typed')) return;
+    report({ hand: window.origin === 'null' ? window.location.href : window.origin, as }, as ?? 'hand');
   };
 
   const judge = (e: PageEvent, brace: Brace): Stopped | undefined => {
@@ -895,7 +952,7 @@ function install(secretOf: typeof secretKind): void {
     if (!e.isTrusted || typing) return;
     // Before the page's own scripts hear it: the click may be the one that shows a password.
     for (const at of e.composedPath()) if (at.host && !isElement(at)) watchPart(at);
-    if (!braced) return report({ hand: window.origin === 'null' ? window.location.href : window.origin });
+    if (!braced) return reportHand(e);
     const why = judge(e, braced);
     if (!why) {
       landed = true;
@@ -955,7 +1012,7 @@ function install(secretOf: typeof secretKind): void {
     brace,
     unbrace: () => {
       braced = undefined;
-      reported.delete('hand');
+      for (const kind of ['hand', 'typed', 'signIn']) reported.delete(kind);
     },
     hide,
     unhide,

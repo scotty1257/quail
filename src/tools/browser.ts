@@ -116,8 +116,8 @@ export function browserTool(browser: Browser): ToolDef {
     fixArgs: (a) => fixBrowserArgs(a as BrowserCall),
     alwaysAsk: (a) => siteQuestion(a as BrowserCall, browser),
     covered: (a) => {
-      const site = browser.siteFor(a as BrowserCall);
-      return site !== undefined && browser.allows(site);
+      const to = browser.sendsTo(a as BrowserCall);
+      return typeof to === 'object' && to.allowed;
     },
     refusal: async (a) => {
       const problem = await browser.problem(a as BrowserCall);
@@ -133,7 +133,7 @@ export function browserTool(browser: Browser): ToolDef {
         const answer = await browser.run(args as BrowserCall, {
           signal: ctx.signal,
           approved: ctx.approvedFor,
-          staysOn: ctx.staysOn,
+          signedInRead: ctx.signedInRead,
           canSeeImages: ctx.canSeeImages ?? (async () => false),
         });
         return withSites(browser, answer);

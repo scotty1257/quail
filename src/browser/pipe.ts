@@ -16,6 +16,8 @@ export interface EventParams {
   frame?: FrameInfo;
   url?: string;
   reason?: string;
+  /** Of a trip that starts: to another document (`differentDocument`), a reload, or a step back or forward. */
+  navigationType?: string;
   type?: string;
   message?: string;
   sessionId?: string;

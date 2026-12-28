@@ -135,6 +135,16 @@ describe('which requests of a page go out', () => {
     expect(ask({ ...page, from: [PAGE], allowed: () => false })).toContain("hasn't allowed yet");
   });
 
+  it('lets a page of this Mac lead on in its own site without a yes, as the owner went there', () => {
+    const page = { ...LOCAL, kind: 'page' } as const;
+    expect(ask({ ...page, from: [DEV] })).toBeUndefined();
+    expect(ask({ ...page, from: ['http://127.0.0.1:3000/a'], says: [DEV] })).toBeUndefined();
+    expect(ask({ ...page, from: ['http://localhost:4000/'] })).toContain("hasn't allowed yet");
+    expect(ask({ ...page, from: [DEV], says: [PAGE] })).toContain("hasn't allowed yet");
+    expect(ask({ ...page, from: [DEV], wasPublic: true })).toContain("hasn't allowed yet");
+    expect(ask({ ...page, from: [DEV, PAGE] })).toContain("hasn't allowed yet");
+  });
+
   it('lets a page of this Mac use its other servers', () => {
     expect(ask({ ...LOCAL, from: [DEV] })).toBeUndefined();
     expect(ask({ ...LOCAL, kind: 'frame', from: [DEV] })).toBeUndefined();

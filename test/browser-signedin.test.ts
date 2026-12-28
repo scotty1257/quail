@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { usesProxy } from '../src/browser/proxy';
-import { recordFile, SignedIn } from '../src/browser/signedin';
+import { recordFile, SignedIn, sameAsKept } from '../src/browser/signedin';
 import { tempDir } from './helpers';
 
 /** The sites where the owner may be signed in, by what they did in quail's window. */
@@ -32,14 +32,33 @@ describe('a site counts as signed in', () => {
     ]);
   });
 
-  it('with the other hosts of its domain, and those its cookies go to', async () => {
+  it('with the hosts its cookies go to, and with no other of its domain', async () => {
     const r = record();
     r.usedByHand('https://www.shop.co.uk');
+    expect(await counts(r, 'https://shop.co.uk/')).toBe(true); // a yes for one is a yes for the other
+    expect(await counts(r, 'https://api.shop.co.uk/')).toBe(false);
+    cookies = ['.shop.co.uk'];
     expect(await counts(r, 'https://api.shop.co.uk/')).toBe(true);
     expect(await counts(r, 'https://bank.co.uk/')).toBe(false);
     expect(await counts(r, 'https://notshop.co.uk/')).toBe(false);
-    r.usedByHand('https://a.b.city.kawasaki.jp');
-    expect(await counts(r, 'https://c.city.kawasaki.jp/')).toBe(true);
+  });
+
+  it('as one with another when both get the cookies of one domain', async () => {
+    const r = record();
+    r.usedByHand('https://www.mail.example.com');
+    r.usedByHand('https://docs.example.com');
+    cookies = ['.www.mail.example.com'];
+    await r.readCookies();
+    expect(r.isSame('mail.example.com', 'docs.example.com')).toBe(false);
+    cookies = ['.example.com'];
+    await r.readCookies();
+    expect(r.isSame('mail.example.com', 'docs.example.com:8443')).toBe(true);
+    expect(r.isSame('mail.example.com', 'example.org')).toBe(false);
+    expect(sameAsKept(profile, 'mail.example.com', 'docs.example.com')).toBe(true);
+    expect(sameAsKept(join(profile, 'none'), 'mail.example.com', 'docs.example.com')).toBe(false);
+    // Neither this Mac's servers nor what names no site are one with anything else.
+    expect(r.isSame('localhost:3000', 'localhost:4000')).toBe(false);
+    expect(r.isSame("a site quail can't name", 'mail.example.com')).toBe(false);
   });
 
   it('by a cookie that is set only after the hand was seen', async () => {

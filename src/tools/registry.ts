@@ -100,10 +100,10 @@ export interface ToolContext {
    */
   approvedFor?: { what: string; once: boolean };
   /**
-   * The one site the browser may be on in this call: the conversation read a page there that may be signed in, and the
-   * owner was not asked about any other (EgressPolicy.staysOn).
+   * The sites whose pages the conversation read where the owner may be signed in: the browser's pages go to no further
+   * one in this call without a yes (EgressPolicy.signedInRead).
    */
-  staysOn?: string;
+  signedInRead?: readonly string[];
   /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
   openable?: Openable;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
@@ -302,6 +302,16 @@ export interface AlwaysAsk {
   covers: string;
 }
 
+/** The one site a call sends something to (ToolDef.sendsTo), as the egress guard judges it. */
+export interface Destination {
+  /** Its name, which a yes is kept under. */
+  site: string;
+  /** The owner said yes to it in this conversation. */
+  allowed: boolean;
+  /** Whether another site is the same one to its owner, as the two share their cookies. */
+  isSame(other: string): boolean;
+}
+
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   name: string;
   description: string;
@@ -327,9 +337,9 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   /**
    * The site a call sends something to, for the egress guard: `true` when that can't be told, undefined for a call that
    * sends nothing. For a tool that sends to one site at a time (browser): going on in a site whose page the
-   * conversation read tells no other one, so only that needs no question (EgressGuard.taintBeside).
+   * conversation read tells no other one, and one yes to a further site is enough (EgressGuard.taintBeside).
    */
-  sendsTo?: (args: Record<string, unknown>) => string | true | undefined;
+  sendsTo?: (args: Record<string, unknown>) => Destination | true | undefined;
   /**
    * The call reads state that other calls change (screen look): the repeated-call guard restarts its per-turn count
    * whenever a call that changes something succeeds, so checking after every action isn't taken for a loop.

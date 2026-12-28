@@ -34,7 +34,7 @@ describe('the guard of a page', () => {
     expect(dom.input('pointerdown', buy)).toBe(true);
     expect(dom.input('click', buy)).toBe(true);
     // Once for a document, and once more for each time quail opens it.
-    expect(dom.told).toEqual([{ stopped: 'site' }, { hand: 'https://example.com' }]);
+    expect(dom.told).toEqual([{ stopped: 'site' }, { hand: 'https://example.com', as: 'signIn' }]);
     dom.call('unbrace');
     dom.input('keydown', buy);
     expect(dom.told).toHaveLength(3);
@@ -93,7 +93,7 @@ describe('a document that a script opened anew', () => {
     dom.openAnew();
     dom.writes();
     dom.input('click', buy);
-    expect(dom.told).toEqual([{ hand: 'https://example.com' }]);
+    expect(dom.told).toEqual([{ hand: 'https://example.com', as: 'signIn' }]);
     // The page's own scripts may have listened first, so that stays known.
     expect(dom.call<Braced>('brace', { let: 'none' })).toEqual({ late: true });
   });
@@ -102,6 +102,95 @@ describe('a document that a script opened anew', () => {
     const { dom } = form();
     dom.writes();
     expect(dom.call<Braced>('brace', { let: 'none' })).toEqual({ late: false });
+  });
+});
+
+describe('what the owner’s hand says of a sign-in', () => {
+  type Fields = Record<string, Record<string, string>>;
+  /** A page with a button and these fields, open to the owner, and what they do there: each event at an element. */
+  function page(fields: Fields, css: Record<string, string> = {}) {
+    const at: Record<string, FakeElement> = {};
+    const dom = new HandmadePage((el) => {
+      at.button = el('button').add('OK');
+      for (const [name, attributes] of Object.entries(fields)) at[name] = el('input', attributes, { css });
+      return Object.values(at);
+    });
+    dom.call('unbrace');
+    const said = () => dom.told.map((t) => ('hand' in t ? t.as : t));
+    const does = (type: string, name: string, key?: string) => {
+      dom.input(type, at[name], true, key);
+      return said();
+    };
+    return { dom, does };
+  }
+  /** What the script tells of a key: one that goes down, and the character it writes. */
+  const types = ({ does }: ReturnType<typeof page>, name: string) => {
+    does('keydown', name, 'a');
+    does('keypress', name, 'a');
+    return does('beforeinput', name);
+  };
+
+  it.each<[string, Record<string, string>]>([
+    ['a password', { type: 'password' }],
+    ['a code', { autocomplete: 'one-time-code' }],
+    ['a user name', { autocomplete: 'section-a username' }],
+    ['a passkey', { autocomplete: 'email webauthn' }],
+    ['a user name by its label', { 'aria-label': 'Username or email' }],
+    ['a user name by its name', { name: 'userName' }],
+    ['a login', { placeholder: 'Log in' }],
+  ])('a click counts beside a field for %s', (_, field) => {
+    expect(page({ field }).does('pointerdown', 'button')).toEqual(['signIn']);
+    expect(page({ field }).does('click', 'button')).toEqual(['signIn']);
+    // Such a field needs no click when it has the focus from the start.
+    expect(page({ field }).does('keydown', 'field', 'Tab')).toEqual(['signIn']);
+    expect(page({ field }).does('keydown', 'button', 'Enter')).toEqual(['signIn']);
+  });
+
+  it.each<[string, Fields]>([
+    ['no field', {}],
+    ['a field for an address to send news to', { news: { type: 'email', name: 'email', 'aria-label': 'Your e-mail' } }],
+    ['a card’s field', { card: { autocomplete: 'cc-number' } }],
+    ['a search box', { search: { type: 'search', placeholder: 'Search users by login' } }],
+    ['a hidden field', { token: { type: 'hidden', name: 'user' } }],
+  ])('a click counts for nothing on a page with %s', (_, fields) => {
+    const { does } = page(fields);
+    does('pointerdown', 'button');
+    expect(does('click', 'button')).toEqual([undefined]);
+    expect(does('keydown', 'button', 'Enter')).toEqual([undefined]);
+  });
+
+  it('a click counts for nothing beside a sign-in that isn’t shown', () => {
+    expect(page({ word: { type: 'password' } }, { visibility: 'hidden' }).does('click', 'button')).toEqual([undefined]);
+  });
+
+  it('what is typed counts, but for a key that writes nothing and what is looked up', () => {
+    expect(types(page({ field: { name: 'comment' } }), 'field')).toEqual([undefined, 'typed']);
+    const { does } = page({ field: { name: 'comment' } });
+    for (const key of ['Tab', 'ArrowDown', ' ', 'Enter']) does('keydown', 'field', key);
+    for (const key of [' ', 'Enter']) does('keypress', 'field', key);
+    expect(does('keyup', 'field')).toEqual([undefined]);
+    const boxes: Fields = {
+      a: { type: 'search' },
+      b: { name: 'q' },
+      c: { role: 'searchbox' },
+      d: { name: 'search_query' },
+    };
+    for (const name of Object.keys(boxes)) expect(types(page(boxes), name), name).toEqual([undefined]);
+    // One that doesn't say what it is counts, and so does one beside a sign-in.
+    expect(types(page({ search: { placeholder: 'Where to?' } }), 'search')).toEqual([undefined, 'typed']);
+    expect(types(page({ search: { type: 'search' }, word: { type: 'password' } }), 'search')).toContain('typed');
+  });
+
+  it('is told again when a later use says more, and only then', () => {
+    const { dom, does } = page({ field: { name: 'comment' }, word: { type: 'text' } });
+    does('click', 'button');
+    does('beforeinput', 'field');
+    does('click', 'button');
+    // The page asks for the password only now.
+    const [word] = dom.root.querySelectorAll('input[type=text]');
+    word.attributes.type = 'password';
+    does('click', 'button');
+    expect(does('beforeinput', 'field')).toEqual([undefined, 'typed', 'signIn']);
   });
 });
 

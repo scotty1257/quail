@@ -115,17 +115,21 @@ export function requestRefusal(r: PageRequest): string | undefined {
   if (r.reach === 'public') return;
   const named = r.says?.length ? r.says : undefined;
   if (r.kind === 'page') {
-    if (!r.allowed(site.key)) return NEEDS_YES;
+    const byPublic = (named ? !named.every(isLocal) : r.wasPublic) || !r.from.every(isLocal);
+    // It is there with a yes, or because the owner went there: its own links lead them on.
+    const goesOn = r.from.length > 0 && r.from.every((from) => siteOf(from)?.key === site.key);
+    if (!r.allowed(site.key) && (byPublic || !goesOn)) return NEEDS_YES;
     // The yes was for quail and its owner: a page from the internet could send that server a form of its own making.
-    const byPublic = named ? !named.every(isLocal) : r.wasPublic;
-    return byPublic || !r.from.every(isLocal) ? OPENED_FROM_PUBLIC : undefined;
+    return byPublic ? OPENED_FROM_PUBLIC : undefined;
   }
   const known = r.from.length > 0 && r.from.every(isLocal);
   if (named ? !named.every(isLocal) : !known || r.wasPublic) return LOCAL_FROM_PUBLIC;
   if (r.from.length > 0 && !known) return LOCAL_FROM_PUBLIC;
 }
 
-const NEEDS_YES = "is a server on this Mac that the user hasn't allowed yet: use open with that address to ask them";
-const OPENED_FROM_PUBLIC =
-  "is a server on this Mac, and a page from the internet can't lead there: use open with that address";
+/** What a refusal says when the address in it is one to go on with, which then has to be there as a whole. */
+export const USE_OPEN = 'use open with that address';
+
+const NEEDS_YES = `is a server on this Mac that the user hasn't allowed yet: ${USE_OPEN} to ask them`;
+const OPENED_FROM_PUBLIC = `is a server on this Mac, and a page from the internet can't lead there: ${USE_OPEN}`;
 const LOCAL_FROM_PUBLIC = "is a server on this Mac, and a page from the internet can't use those";
