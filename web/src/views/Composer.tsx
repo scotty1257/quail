@@ -50,11 +50,12 @@ import {
 import { type ComposerAsk, composerAskStep, composerAsks } from '../composerask';
 import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
-import { desktopBridge } from '../desktop';
+import { desktopBridge, MAX_MENTIONED_FILES } from '../desktop';
 import { blankIn } from '../draft';
 import { insertUndoable } from '../editinsert';
 import { watchEscape } from '../escape';
-import { carriesFiles, takeDroppedFiles } from '../filedrop';
+import { carriesFiles, dropHint, takeDroppedFiles } from '../filedrop';
+import { type Dropped, mentionsOf, namesOnly, sortDropped, withMentions } from '../filemention';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
 import { isChord, justAnswered } from '../questionfocus';
@@ -521,9 +522,8 @@ function editBox(box: HTMLTextAreaElement, next: Indented, fallback: () => void)
 /** Whether dragged text is only an address: what a picture dragged from a page brings with it. */
 const isAddress = (text: string): boolean => /^(?:https?|data|blob|file):\S*$/i.test(text.trim());
 
-/** The place in the box's text under the pointer, or undefined where the browser can't tell. */
-function offsetUnder(e: { currentTarget: HTMLTextAreaElement; clientX: number; clientY: number }): number | undefined {
-  const box = e.currentTarget;
+/** The place in the box's text under the pointer, or undefined off the box and where the browser can't tell. */
+function offsetUnder(box: HTMLTextAreaElement, e: { clientX: number; clientY: number }): number | undefined {
   const under = box.ownerDocument.caretPositionFromPoint?.(e.clientX, e.clientY);
   return under?.offsetNode === box ? under.offset : undefined;
 }
@@ -533,8 +533,9 @@ function offsetUnder(e: { currentTarget: HTMLTextAreaElement; clientX: number; c
  * queue. Up in an empty box brings the last waiting message back, or goes through the ones sent before
  * (senthistory.ts). `/` lists the commands, `@` completes paths in the conversation's folder, and images come in by
  * paste, drop or the plus at the left of the box, which opens the picker (in the app, a menu that also offers
- * Screenshot…). An attached image opens in the viewer, where it can be marked up before it is sent (ImageViewer). Stop,
- * or Escape when nothing else has a use for it (watchEscape), interrupts the turn.
+ * Screenshot…). Any other file dropped in the app is mentioned by its path (mentionDropped). An attached image opens in
+ * the viewer, where it can be marked up before it is sent (ImageViewer). Stop, or Escape when nothing else has a use
+ * for it (watchEscape), interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
  * conversation's folder) and no commands that need a conversation (offeredCommands), and `onSend` takes each line in
@@ -545,6 +546,7 @@ export function Composer({
   connection,
   controller,
   sessionId,
+  folder,
   busy = false,
   turnRuns = false,
   canStop = busy,
@@ -572,6 +574,8 @@ export function Composer({
   controller?: ComposerController;
   /** The conversation it writes to; none on the home page. */
   sessionId?: string;
+  /** The conversation's folder, which a file dropped in the app is named from. */
+  folder?: string;
   busy?: boolean;
   /** What keeps quail busy is a turn, which a waiting message can be sent into; not a command (/compact). */
   turnRuns?: boolean;
@@ -753,17 +757,20 @@ export function Composer({
   }
 
   /**
-   * Files dropped on the box, or beside it: the composer attaches the pictures and names the rest. The browser would
-   * have opened them, so the text that came with them is put in here, at `place` (offsetUnder) or the caret; but not
-   * the address of a picture dragged from a page.
+   * Files dropped on the box, or beside it: the composer attaches the pictures and names the rest, which in the app it
+   * mentions (mentionDropped). The browser would have opened them, so the text that came with them is put in here, at
+   * `place` (offsetUnder) or the caret; but not the address of a picture dragged from a page, nor in the app the names
+   * of files it mentions.
    */
   function onFiles(data: DataTransfer, place?: number) {
     const files = [...data.files];
     // A field keeps every line break as \n.
     const words = data.getData('text/plain').replace(/\r\n?/g, '\n');
-    void composer.attach(files);
+    if (bridge) takeInApp(sortDropped(data.items));
+    else void composer.attach(files);
     const box = area.current;
     if (!box || held || !words || (files.some(isPicture) && isAddress(words))) return;
+    if (bridge && namesOnly(words, files)) return;
     box.focus();
     const selection = { start: place ?? box.selectionStart, end: place ?? box.selectionEnd };
     const next = pastedText(box.value, selection, words);
@@ -772,7 +779,64 @@ export function Composer({
   }
   const dropped = useRef(onFiles);
   dropped.current = onFiles;
-  useEffect(() => takeDroppedFiles((data) => dropped.current(data)), []);
+  // In the app what the box doesn't take is the main process's, so a held one takes none (catchDroppedFiles).
+  const takesFiles = !(bridge && held);
+  useEffect(() => {
+    if (!takesFiles) return;
+    return takeDroppedFiles((data, e) => {
+      const box = area.current;
+      dropped.current(data, box && e.target === box ? offsetUnder(box, e) : undefined);
+    });
+  }, [takesFiles]);
+  const dropWords = useSyncExternalStore(dropHint.subscribe, dropHint.get, () => undefined);
+
+  /** A drop in the app: the pictures are attached and the other files mentioned. A folder beside them is left out. */
+  function takeInApp(drop: Dropped) {
+    void composer.attach(drop.pictures);
+    if (drop.files.length > 0) return void mentionDropped(drop);
+    const { refusal } = mentionsOf(drop, []);
+    if (refusal) onError(refusal);
+  }
+
+  /**
+   * Mentions dropped files by the paths the main process has for them, and says which it left out. An Enter pressed
+   * meanwhile waits, as for a pasted picture, and the words going in stop it: the owner sees them before they go.
+   */
+  async function mentionDropped(drop: Dropped) {
+    const asked = Promise.resolve(bridge?.droppedPaths?.(drop.files.slice(0, MAX_MENTIONED_FILES), folder));
+    const found = asked.then(
+      (paths) => mentionsOf(drop, paths ?? []),
+      () => mentionsOf(drop, []),
+    );
+    let paths: string[] = [];
+    const coming = found.then((mentions) => {
+      paths = mentions.paths;
+      return [];
+    });
+    await composer.attachPasted(coming, () => {
+      if (paths.length > 0 && putMentions(paths)) paths = [];
+      return undefined;
+    });
+    // The box went or was held meanwhile: they follow the draft, wherever that is now.
+    if (paths.length > 0) composer.hear(withMentions('', 0, paths).value);
+    const { pathless, refusal } = await found;
+    void composer.attach(pathless);
+    if (refusal) onError(refusal);
+  }
+
+  /** Puts mentions in the box, at the caret or after the words when it isn't there; false once the box is gone. */
+  function putMentions(paths: string[]): boolean {
+    const box = area.current;
+    if (!box) return false;
+    const isHere = box.ownerDocument.activeElement === box;
+    const next = withMentions(box.value, isHere ? box.selectionEnd : box.value.length, paths);
+    box.focus();
+    editBox(box, { value: next.value, start: next.caret, end: next.caret }, () =>
+      composer.type(next.value, next.caret),
+    );
+    requestAnimationFrame(() => showCaret(box, mirror.current));
+    return true;
+  }
 
   /** A screenshot picked goes on the message like a pasted image, and the keyboard back to the box. */
   function attachShot(file: File) {
@@ -1066,7 +1130,7 @@ export function Composer({
         }
         input={
           // The box has its line to itself; the plus starts the row under it, and the mic sits beside Send.
-          <div className="composer-row">
+          <div className="composer-row" data-dropping={dropWords ? '' : undefined}>
             {/* A label element rather than aria-label, so the box is named the way every other field is. */}
             <label htmlFor={areaId} className="sr-only">
               Message
@@ -1099,14 +1163,15 @@ export function Composer({
                 composer.blurred(menuRef.current?.contains(e.relatedTarget) ?? false);
               }}
               onFocus={(e) => composer.focused(e.currentTarget.selectionStart ?? text.length)}
+              // In the app files are the window's to take, here as beside the box (catchDroppedFiles).
               onDragOver={(e: DragEvent) => {
-                if (carriesFiles(e.dataTransfer)) e.preventDefault();
+                if (!bridge && carriesFiles(e.dataTransfer)) e.preventDefault();
               }}
               onDrop={(e: DragEvent<HTMLTextAreaElement>) => {
                 // Dropped text is the box's own to put in, at the drop point and with its undo.
-                if (!carriesFiles(e.dataTransfer)) return;
+                if (bridge || !carriesFiles(e.dataTransfer)) return;
                 e.preventDefault();
-                onFiles(e.dataTransfer, offsetUnder(e));
+                onFiles(e.dataTransfer, offsetUnder(e.currentTarget, e));
               }}
               onPaste={onPaste}
               onScroll={(e) => {
@@ -1114,6 +1179,12 @@ export function Composer({
               }}
             />
             {hints.length > 0 && <KeyCaps id={hintsId} hints={hints} />}
+            {/* Only a pointer drags files here, so there is nothing in it for a screen reader. */}
+            {dropWords && (
+              <div className="composer-drop" aria-hidden="true">
+                {dropWords}
+              </div>
+            )}
           </div>
         }
         footerActions={

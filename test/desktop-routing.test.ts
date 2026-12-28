@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: a fake of Electron and a page script, typed loosely like test/desktop-quit.test.ts
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { IPC } from '../electron/ipc';
 
@@ -10,7 +10,15 @@ const fake = await vi.hoisted(async () => {
   const { EventEmitter } = await import('node:events');
   const posted: string[] = [];
   const windows: any[] = [];
-  const state = { focused: undefined as any, dialogChoice: 1, template: [] as any[], nextId: 1 };
+  const state = {
+    focused: undefined as any,
+    dialogChoice: 1,
+    template: [] as any[],
+    nextId: 1,
+    /* What brought the app or a window of it forward, and what was opened outside it. */
+    forward: [] as unknown[],
+    outside: [] as string[],
+  };
   const listeners = new Map<string, (...a: any[]) => void>();
   class Contents extends EventEmitter {
     id = state.nextId++;
@@ -25,7 +33,11 @@ const fake = await vi.hoisted(async () => {
     getURL() {
       return this.url;
     }
-    setWindowOpenHandler() {}
+    /* What the page asks to open: a link outside it, and what was dropped on it. */
+    open: (o: { url: string; disposition?: string }) => unknown = () => {};
+    setWindowOpenHandler(open: (o: { url: string; disposition?: string }) => unknown) {
+      this.open = open;
+    }
     setWebRTCIPHandlingPolicy() {}
   }
   class BrowserWindow extends EventEmitter {
@@ -52,7 +64,9 @@ const fake = await vi.hoisted(async () => {
       return true;
     }
     show() {}
-    focus() {}
+    focus() {
+      state.forward.push(this.webContents.id);
+    }
     restore() {}
     isDestroyed = () => false;
     isMinimized = () => false;
@@ -72,7 +86,7 @@ const fake = await vi.hoisted(async () => {
     whenReady: () => Promise.resolve(),
     addRecentDocument() {},
     setBadgeCount() {},
-    focus() {},
+    focus: (o?: { steal?: boolean }) => state.forward.push(o?.steal ? 'the app, over another' : 'the app'),
     exit() {},
     dock: { bounce() {}, hide() {}, setMenu() {} },
     /* Electron's order: before-quit, then every window is asked to close, and one that refuses ends the Quit. */
@@ -116,7 +130,7 @@ const fake = await vi.hoisted(async () => {
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     screen: { getAllDisplays: () => [] },
     session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
-    shell: {},
+    shell: { openExternal: async (url: string) => state.outside.push(url) },
     systemPreferences: {},
     utilityProcess: { fork: forkChild },
   };
@@ -130,7 +144,9 @@ vi.mock('../electron/shellenv', () => ({
 }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
-  const realpathSync = (p: string) => (p.endsWith('/electron/web') ? p : fs.realpathSync(p));
+  const realpathSync = Object.assign((p: string) => (p.endsWith('/electron/web') ? p : fs.realpathSync(p)), {
+    native: fs.realpathSync.native,
+  });
   return { ...fs, realpathSync };
 });
 
@@ -179,20 +195,32 @@ describe('a folder dropped on a window', () => {
     expect(home.options.webPreferences.navigateOnDragDrop).toBe(true);
   });
 
-  it('starts a conversation there; a dropped file goes nowhere', async () => {
+  /* Chromium opens what is dropped on a page as a new tab would, so the window's own page is never asked to leave. */
+  const drop = (win: any, path: string) =>
+    win.webContents.open({ url: `file://${path}`, disposition: 'foreground-tab' });
+
+  it('starts a conversation there; a dropped file goes nowhere, and neither opens a window', async () => {
     const home = await launchApp();
+    const { length } = fake.windows;
     home.webContents.sent.length = 0;
     const folder = newFolder();
     const file = join(folder, 'x', 'a.txt');
     writeFileSync(file, 'hi');
-    const drop = (path: string) => {
-      let prevented = false;
-      home.webContents.emit('will-navigate', { url: `file://${path}`, preventDefault: () => (prevented = true) });
-      return prevented;
-    };
-    expect(drop(file)).toBe(true);
+    expect(drop(home, file)).toEqual({ action: 'deny' });
     expect(commandsTo(home)).toEqual([]);
-    expect(drop(folder)).toBe(true);
+    expect(drop(home, folder)).toEqual({ action: 'deny' });
+    expect(commandsTo(home)).toEqual(['openFolder']);
+    expect(fake.windows).toHaveLength(length);
+    expect(fake.state.outside).toEqual([]);
+  });
+
+  it('starts one there too when the drop comes as a navigation of the page', async () => {
+    const home = await launchApp();
+    home.webContents.sent.length = 0;
+    let prevented = false;
+    const event = { url: `file://${newFolder()}`, preventDefault: () => (prevented = true) };
+    home.webContents.emit('will-navigate', event);
+    expect(prevented).toBe(true);
     expect(commandsTo(home)).toEqual(['openFolder']);
   });
 
@@ -200,9 +228,68 @@ describe('a folder dropped on a window', () => {
     const home = await launchApp();
     const doc = focusedDocument();
     home.webContents.sent.length = 0;
-    doc.webContents.emit('will-navigate', { url: `file://${newFolder()}`, preventDefault() {} });
+    drop(doc, newFolder());
     expect(commandsTo(doc)).toEqual([]);
     expect(commandsTo(home)).toEqual(['openFolder']);
+  });
+
+  it('leaves a link to the web to the browser', async () => {
+    const home = await launchApp();
+    home.webContents.sent.length = 0;
+    expect(home.webContents.open({ url: 'https://example.com/' })).toEqual({ action: 'deny' });
+    expect(fake.state.outside).toEqual(['https://example.com/']);
+    expect(commandsTo(home)).toEqual([]);
+  });
+});
+
+describe('files dropped on a window', () => {
+  /* The app with a project in the home folder, and what a page of it hears of dropped files. */
+  async function dropping() {
+    const win = await launchApp();
+    const project = mkdtempSync(join(realpathSync(process.env.HOME as string), 'proj-'));
+    const file = join(project, 'notes.md');
+    writeFileSync(file, 'hi');
+    fake.state.forward.length = 0;
+    const ask = (...args: unknown[]) => fromPage(win, IPC.droppedPaths, ...args) as unknown;
+    return { win, project, file, ask };
+  }
+
+  it('are named from the conversation’s folder or the home folder, and the window comes forward', async () => {
+    const { win, project, file, ask } = await dropping();
+    expect(ask([file], project)).toEqual(['notes.md']);
+    expect(fake.state.forward).toEqual(['the app, over another', win.webContents.id]);
+    expect(ask([file, ''], undefined)).toEqual([`~/${basename(project)}/notes.md`, undefined]);
+    // A folder that is no text is none, and says nothing of the file.
+    for (const folder of [7, null, { toString: () => project }, [project]])
+      expect(ask([file], folder)).toEqual([`~/${basename(project)}/notes.md`]);
+  });
+
+  it('bring no window forward when none of them is on the disk', async () => {
+    const { ask, project } = await dropping();
+    expect(ask([''], project)).toEqual([undefined]);
+    expect(ask([], project)).toEqual([]);
+    expect(fake.state.forward).toEqual([]);
+  });
+
+  it('are not looked for when the page asks for anything else', async () => {
+    const { ask, project } = await dropping();
+    const many = Array.from({ length: 21 }, () => project);
+    for (const odd of [undefined, project, ['notes.md'], ['../notes.md'], [{ path: project }], many, [project, 7]])
+      expect(ask(odd, project), JSON.stringify(odd)?.slice(0, 40)).toEqual([]);
+    expect(fake.state.forward).toEqual([]);
+  });
+
+  it('are a page of the app’s to ask about, never a frame’s in one or another site’s', async () => {
+    const { win, project, file } = await dropping();
+    const ask = (senderFrame: unknown) =>
+      fake.listeners.get(IPC.droppedPaths)?.({ sender: win.webContents, senderFrame }, [file], project);
+    for (const frame of [
+      { parent: { parent: null }, url: 'quail://app/mockup-frame' },
+      { parent: null, url: 'https://evil.example/' },
+      null,
+    ])
+      expect(() => ask(frame)).toThrow('Quail answers only its own pages.');
+    expect(fake.state.forward).toEqual([]);
   });
 });
 

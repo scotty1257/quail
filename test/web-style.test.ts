@@ -1503,6 +1503,7 @@ describe("the mode's colour", () => {
       '.exchange-divider::before',
       '.exchange-divider::after',
       '.astryx-chat-composer > :has(.composer-text[data-keyboard-focus])',
+      '.astryx-chat-composer > :has(.composer-drop)',
       SEND,
       '.astryx-chat-send-button[aria-disabled="true"]',
       '.home .composer-pick.mode-pick',

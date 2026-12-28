@@ -605,6 +605,7 @@ function ConversationView({
                   connection={connection}
                   controller={composer}
                   sessionId={sessionId}
+                  folder={state.status.cwd}
                   busy={state.status.busy}
                   turnRuns={state.status.busy && state.running !== undefined}
                   canStop={stopWorks(state.status)}

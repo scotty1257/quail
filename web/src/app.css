@@ -8985,6 +8985,27 @@ button.row-title:disabled {
 }
 
 /*
+ * While files are dragged over the app's window (filedrop.ts), what a drop would do stands in the placeholder's place,
+ * and the field's own words step aside for it. The field stays there to be dropped on, and nothing moves or grows.
+ */
+.composer-drop {
+  position: absolute;
+  inset: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  overflow: hidden;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+[data-dropping] > .composer-text,
+[data-dropping] > .composer-mirror,
+[data-dropping] > .composer-keys {
+  opacity: 0;
+}
+
+/*
  * The composer's box stands off the page by its fill and a hairline alone, in a conversation and on home alike: the
  * surface colour (--quail-composer-fill) edged in the theme's border colour (--quail-composer-border), with no shadow,
  * as the depth is outlined. ChatComposer's elevation="none" draws the border inside its padding; this unlayered rule
@@ -9012,9 +9033,11 @@ button.row-title:disabled {
  * so. Only from the keyboard (markKeyboardFocus marks the field): a page opens with the box focused, and a press or a
  * tap focuses it, and the edge at rest says enough then; a textarea matches :focus-visible on any focus, so that
  * cannot tell them apart. It is the edge the box already has, so nothing moves or grows, and each mode's
- * colour stands 3:1 off the glass and off the page in both themes. The buttons in the box ring themselves.
+ * colour stands 3:1 off the glass and off the page in both themes. The buttons in the box ring themselves. Files
+ * dragged over the window turn it too, since the box is where they go.
  */
-.astryx-chat-composer > :has(.composer-text[data-keyboard-focus]) {
+.astryx-chat-composer > :has(.composer-text[data-keyboard-focus]),
+.astryx-chat-composer > :has(.composer-drop) {
   border-color: var(--quail-mode, var(--color-accent));
 }
 

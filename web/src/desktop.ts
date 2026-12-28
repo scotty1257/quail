@@ -223,6 +223,13 @@ export interface DesktopBridge {
    * the clipboard's image, as PNGs. For a paste whose event carries no image the page can read.
    */
   clipboardImages?(): Promise<ImageFile[]>;
+  /**
+   * Files dropped on the page, at most MAX_MENTIONED_FILES: how a message names each one (electron/droppaths.ts), from
+   * `folder`, the conversation's, when the file is in it; undefined for one that is not on the disk. It takes the File
+   * objects of a drop and never a path, so the page can learn of no file but those it was given. The window comes
+   * forward, since the drop came from another app.
+   */
+  droppedPaths?(files: File[], folder?: string): Promise<(string | undefined)[]>;
   /** The windows and screens Screenshot… offers, with small thumbnails, or why it can't (Screen Recording is off). */
   captureSources?(): Promise<CaptureList>;
   /** A full-size screenshot of a source from this page's latest `captureSources` list. */
@@ -243,6 +250,9 @@ export interface KeyStatus {
 
 /** The outcome of setting or removing a key: done, or the sentence that says why not. */
 export type KeySaved = { ok: true } | { ok: false; error: string };
+
+/** How many files one drop mentions. The engine attaches 60,000 characters in all, so more would mostly be left out. */
+export const MAX_MENTIONED_FILES = 20;
 
 /** An image file from the main process: its name, MIME type and bytes (a Uint8Array crosses the bridge as itself). */
 export interface ImageFile {

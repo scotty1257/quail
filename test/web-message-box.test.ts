@@ -1189,7 +1189,221 @@ describe('the message box on the page', () => {
     });
   });
 
+  describe('dropped on the app’s window', () => {
+    type Paths = (string | undefined)[];
+    const FOLDER = '/Users/me/work';
+    const png = () => new File(['png'], 'shot.png', { type: 'image/png' });
+    const text = (name: string) => new File(['x'], name, { type: 'text/plain' });
+
+    /** The box in the app with "first last" in it and the caret after "first", and a window files are dropped on. */
+    async function inApp(props: Record<string, unknown> = {}) {
+      vi.stubGlobal(
+        'FileReader',
+        class {
+          result = 'data:image/png;base64,iVBORw0KGgo=';
+          onload = () => {};
+          readAsDataURL = () => queueMicrotask(() => this.onload());
+        },
+      );
+      const asked: { files: File[]; folder?: string }[] = [];
+      let answer: (paths: Paths | Error) => void = () => {};
+      const droppedPaths = (files: File[], folder?: string) => {
+        asked.push({ files, folder });
+        return new Promise((resolve, reject) => {
+          answer = (paths) => (paths instanceof Error ? reject(paths) : resolve(paths));
+        });
+      };
+      vi.stubGlobal('quailDesktop', { droppedPaths, onCommand: () => () => {} });
+      const errors: string[] = [];
+      const p = await mount({ folder: FOLDER, onError: (m: string) => errors.push(m), ...props });
+      const box = p.node.querySelector('.composer-text') as FakeNode & { selectionStart: number; selectionEnd: number };
+      // The browser's own editing, which Command+Z undoes: the text goes in place of the selection, as a key's would.
+      const edits: string[] = [];
+      const execCommand = (command: string, _: boolean, insert: string) => {
+        if (win.document.activeElement !== box) return false;
+        edits.push(`${command} ${insert}`);
+        const { selectionStart: start, selectionEnd: end } = box;
+        box.value = box.value.slice(0, start) + insert + box.value.slice(end);
+        box.setSelectionRange(start + insert.length, start + insert.length);
+        box.dispatchEvent(new FakeEvent('input'));
+        return true;
+      };
+      Object.assign(win.document, { execCommand });
+      await act(async () => {
+        box.focus();
+        box.value = 'first last';
+        box.setSelectionRange(5, 5);
+        box.dispatchEvent(new FakeEvent('input'));
+      });
+      const page = Object.assign(new EventTarget(), { document: { querySelector: () => null } });
+      catchDroppedFiles(page as unknown as Window, { app: true });
+      const drag = async (type: 'dragover' | 'drop', files: (File | string)[], words = '') => {
+        const list = files.map((f) => (typeof f === 'string' ? new File([], f) : f));
+        const items = files.map((f, i) => ({
+          kind: 'file',
+          type: list[i].type,
+          getAsFile: () => list[i],
+          webkitGetAsEntry: () => ({ isDirectory: typeof f === 'string' }),
+        }));
+        const dataTransfer = { types: ['Files'], items, files: list, getData: () => words };
+        const e = Object.assign(new Event(type, { cancelable: true }), { dataTransfer });
+        await act(async () => void page.dispatchEvent(e));
+        return e.defaultPrevented;
+      };
+      const paths = (given: Paths | Error) =>
+        act(async () => {
+          answer(given);
+          await new Promise((r) => setTimeout(r, 20));
+        });
+      const pictures = () => p.node.querySelectorAll('.attachment').length;
+      return { ...p, box, drag, paths, asked, errors, pictures, edits };
+    }
+    afterEach(() => vi.stubGlobal('quailDesktop', undefined));
+
+    it('mentions each file at the caret, by the path the app gives, and attaches the pictures', async () => {
+      const p = await inApp();
+      const [notes, plan] = [text('notes.md'), text('my plan.txt')];
+      expect(await p.drag('drop', [notes, png(), plan])).toBe(true);
+      expect(p.asked).toEqual([{ files: [notes, plan], folder: FOLDER }]);
+      expect(p.box.value).toBe('first last');
+      await p.paths(['notes.md', '~/my plan.txt']);
+      expect(p.box.value).toBe('first @notes.md @~/my\\ plan.txt last');
+      expect(p.box.selectionEnd).toBe('first @notes.md @~/my\\ plan.txt '.length);
+      expect(p.edits).toHaveLength(1);
+      expect(p.pictures()).toBe(1);
+      expect(p.errors).toEqual([]);
+    });
+
+    it('mentions them after the words when the caret is not in the box, which gets it', async () => {
+      const p = await inApp();
+      p.box.blur();
+      await p.drag('drop', [text('notes.md')]);
+      await p.paths(['notes.md']);
+      expect(p.box.value).toBe('first last @notes.md ');
+      expect(win.document.activeElement).toBe(p.box);
+    });
+
+    it('puts them below a quote the caret is in, and at the caret on the line under one', async () => {
+      const p = await inApp();
+      const dropWith = async (value: string, caret?: number) => {
+        await act(async () => {
+          p.box.value = value;
+          p.box.dispatchEvent(new FakeEvent('input'));
+          if (caret === undefined) p.box.blur();
+          else p.box.setSelectionRange(caret, caret);
+        });
+        await p.drag('drop', [text('a.txt')]);
+        await p.paths(['a.txt']);
+        return p.box.value;
+      };
+      expect(await dropWith('> their words\n> and more', 4)).toBe('> their words\n> and more\n@a.txt ');
+      expect(await dropWith('> their words\n', 14)).toBe('> their words\n@a.txt ');
+      // The caret is elsewhere, so they go after the message, which ends in a quote.
+      expect(await dropWith('> their words')).toBe('> their words\n@a.txt ');
+    });
+
+    it('asks for no path when all of them are pictures', async () => {
+      const p = await inApp();
+      await p.drag('drop', [png(), png()]);
+      expect(p.asked).toEqual([]);
+      expect(p.pictures()).toBe(2);
+      expect(p.box.value).toBe('first last');
+    });
+
+    it('says why a file was left out, and leaves a folder among files out too', async () => {
+      const p = await inApp();
+      await p.drag('drop', [text('a.txt'), text('b\u202etxt.sh'), 'docs']);
+      await p.paths(['a.txt', 'b\u202etxt.sh']);
+      expect(p.box.value).toBe('first @a.txt last');
+      expect(p.errors).toHaveLength(1);
+      expect(p.errors[0]).toContain('“b\\u202etxt.sh” was not mentioned');
+      expect(p.errors[0]).toContain('“docs” was not mentioned, because it is a folder.');
+    });
+
+    it('says that a folder was left out beside a picture too', async () => {
+      const p = await inApp();
+      await p.drag('drop', [png(), 'docs']);
+      expect(p.pictures()).toBe(1);
+      expect(p.asked).toEqual([]);
+      expect(p.errors).toEqual([
+        '“docs” was not mentioned, because it is a folder. Drop it by itself to start a conversation there.',
+      ]);
+    });
+
+    it('treats a file that is not on the disk as a browser does, and so any file when the app can’t say', async () => {
+      const p = await inApp();
+      await p.drag('drop', [text('made.txt')]);
+      await p.paths([undefined]);
+      await p.drag('drop', [text('other.txt')]);
+      await p.paths(new Error('no answer'));
+      expect(p.box.value).toBe('first last');
+      expect(p.errors.map((e) => e.split(',')[0])).toEqual([
+        '“made.txt” was not attached',
+        '“other.txt” was not attached',
+      ]);
+    });
+
+    it('puts the text that came with them in, unless it only names them', async () => {
+      const p = await inApp();
+      await p.drag('drop', [text('a.txt')], '/Users/me/work/a.txt');
+      await p.paths(['a.txt']);
+      expect(p.box.value).toBe('first @a.txt last');
+      await p.drag('drop', [text('b.txt')], 'and ');
+      await p.paths(['b.txt']);
+      expect(p.box.value).toBe('first @a.txt and @b.txt last');
+    });
+
+    it('holds an Enter pressed before the paths are here, so no message goes without them', async () => {
+      const p = await inApp();
+      await p.drag('drop', [text('a.txt')]);
+      await act(async () => void p.box.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' })));
+      expect(p.methods).not.toContain('turn.submit');
+      await p.paths(['a.txt']);
+      expect(p.methods).not.toContain('turn.submit');
+      expect(p.box.value).toBe('first @a.txt last');
+    });
+
+    it('keeps them for the conversation they were dropped on when the owner has gone to another', async () => {
+      const p = await inApp();
+      await p.drag('drop', [text('a.txt')]);
+      for (const { root } of mounted) await act(async () => root.render(null));
+      await p.paths(['a.txt']);
+      expect(unsentStore.get('s1')?.text).toContain('@a.txt');
+      forgetUnsent();
+    });
+
+    it('takes nothing while the box is held, and shows nothing', async () => {
+      const p = await inApp({ held: true });
+      for (const type of ['dragover', 'drop'] as const) {
+        expect(await p.drag(type, [text('a.txt')])).toBe(false);
+        expect(await p.drag(type, [png()])).toBe(false);
+      }
+      expect(p.node.querySelector('.composer-drop')).toBeNull();
+      expect(p.asked).toEqual([]);
+      expect(p.pictures()).toBe(0);
+      await p.show({ held: false });
+      expect(await p.drag('dragover', [text('a.txt')])).toBe(true);
+      await p.drag('drop', [png()]);
+    });
+
+    it('says in the box what a drop will do, and leaves a drop on the box itself to the window', async () => {
+      const p = await inApp();
+      const said = () => p.node.querySelector('.composer-drop')?.textContent;
+      expect(said()).toBeUndefined();
+      await p.drag('dragover', [text('a.txt')]);
+      expect(said()).toBe('Drop to mention');
+      await p.drag('drop', [png()]);
+      expect(said()).toBeUndefined();
+      const onBox = Object.assign(new FakeEvent('drop'), { dataTransfer: { types: ['Files'], files: [png()] } });
+      await act(async () => void p.box.dispatchEvent(onBox));
+      expect(onBox.defaultPrevented).toBe(false);
+      expect(p.pictures()).toBe(1);
+    });
+  });
+
   describe('pasted a file copied in Finder, in the app', () => {
+    afterEach(() => vi.stubGlobal('quailDesktop', undefined));
+
     /** The box with words in it, a paste of a file the page can't read, and Enter pressed at once. */
     async function pasted(images: unknown[], words: string) {
       let answer: (images: unknown[]) => void = () => {};

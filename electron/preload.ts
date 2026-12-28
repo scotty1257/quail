@@ -1,4 +1,4 @@
-import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
+import { contextBridge, type IpcRendererEvent, ipcRenderer, webUtils } from 'electron';
 import {
   type Captured,
   type CaptureList,
@@ -24,6 +24,18 @@ import { IPC } from './ipc';
  * page (`window.quailDesktop`): never ipcRenderer itself, so the page can reach no channel but these. The main
  * process checks every request's sender and shape again; this side only passes them along.
  */
+
+/**
+ * Where a dropped file is; '' for one a script made, and for anything that is no File, which getPathForFile throws at.
+ * A path the page wrote itself is a string, so it is never one of these.
+ */
+function pathOf(file: unknown): string {
+  try {
+    return webUtils.getPathForFile(file as File);
+  } catch {
+    return '';
+  }
+}
 
 const bridge: DesktopBridge = {
   requestPort: () => ipcRenderer.send(IPC.requestPort),
@@ -64,6 +76,10 @@ const bridge: DesktopBridge = {
   setKey: (name, value) => ipcRenderer.invoke(IPC.setKey, name, value) as Promise<KeySaved>,
   removeKey: (name) => ipcRenderer.invoke(IPC.removeKey, name) as Promise<KeySaved>,
   clipboardImages: () => ipcRenderer.invoke(IPC.clipboardImages) as Promise<ImageFile[]>,
+  droppedPaths: (files, folder) => {
+    const paths = Array.isArray(files) ? files.map(pathOf) : [];
+    return ipcRenderer.invoke(IPC.droppedPaths, paths, folder) as ReturnType<Required<DesktopBridge>['droppedPaths']>;
+  },
   captureSources: () => ipcRenderer.invoke(IPC.captureSources) as Promise<CaptureList>,
   capture: (id) => ipcRenderer.invoke(IPC.capture, id) as Promise<Captured>,
 };

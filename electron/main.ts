@@ -70,6 +70,7 @@ import { readClipboardImages, ScreenCapture } from './capture';
 import { onlyChanges } from './changes';
 import { type ContextDeed, contextMenuTemplate } from './contextmenu';
 import { asSaveRequest, DocumentGrants, documentPagePath, isMarkdownFile } from './documents';
+import { asDroppedPaths, pathsToMention } from './droppaths';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { glassPanel, loadGlass } from './glass';
 import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from './glyphs';
@@ -499,6 +500,14 @@ function bringToFront(win: BrowserWindow): void {
   win.focus();
 }
 
+/** Brings a page's window in front of every app's. */
+function comeForward(contents: WebContents): void {
+  const win = BrowserWindow.fromWebContents(contents);
+  if (!win) return;
+  app.focus({ steal: true });
+  bringToFront(win);
+}
+
 function windowWithContents(id: number): BrowserWindow | undefined {
   return BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && win.webContents.id === id);
 }
@@ -554,8 +563,8 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
       sandbox: true,
       nodeIntegration: false,
       webviewTag: false,
-      // Without this Electron ignores a file dropped outside the page's own drop targets, and guardNavigation never
-      // hears of a folder dropped on the window (docs/desktop/app.md). Files and images still go nowhere there.
+      // Without this Electron ignores what the page doesn't take of a drop, and guardNavigation never hears of a folder
+      // dropped on the window (docs/desktop/app.md). A file the page leaves still goes nowhere.
       navigateOnDragDrop: true,
       additionalArguments: titleBar.args,
     },
@@ -708,7 +717,9 @@ function openDocument(path: string): void {
  */
 function guardNavigation(contents: WebContents): void {
   contents.setWindowOpenHandler(({ url }) => {
-    openOutside(url);
+    // Chromium opens what is dropped on a page as a new tab would, so a folder comes here and not to will-navigate. No
+    // link or script gets this far with a file: address: Chromium refuses one to a page that is no file itself.
+    if (!openDroppedFolder(contents, url)) openOutside(url);
     return { action: 'deny' };
   });
   // A frame in the page (the mockup frame) may only ever load the mockup frame: a mockup's script can't send its
@@ -720,13 +731,19 @@ function guardNavigation(contents: WebContents): void {
   contents.on('will-navigate', (event) => {
     if (linkAction(event.url) === 'internal') return;
     event.preventDefault();
-    const folder = droppedFolder(event.url, isFolder);
-    if (!folder) return openOutside(event.url);
-    // A document window can't start a conversation, so a folder dropped on one opens in an app window.
-    const win = BrowserWindow.fromWebContents(contents);
-    if (win && !isDocumentWindow(win)) inbox.send(contents.id, folderCommand(recentFolders(), folder));
-    else openInFrontWindow(folderCommand(recentFolders(), folder));
+    if (!openDroppedFolder(contents, event.url)) openOutside(event.url);
   });
+}
+
+/** Starts a conversation in the folder dropped on a window; false when `url` is not one's. */
+function openDroppedFolder(contents: WebContents, url: string): boolean {
+  const folder = droppedFolder(url, isFolder);
+  if (!folder) return false;
+  // A document window can't start a conversation, so a folder dropped on one opens in an app window.
+  const win = BrowserWindow.fromWebContents(contents);
+  if (win && !isDocumentWindow(win)) inbox.send(contents.id, folderCommand(recentFolders(), folder));
+  else openInFrontWindow(folderCommand(recentFolders(), folder));
+  return true;
 }
 
 function openOutside(url: string): void {
@@ -838,6 +855,13 @@ function listenToPages(): void {
     return documents.save(event.sender.id, save);
   });
   answer(IPC.chooseFolder, (event) => chooseFolder(event.sender));
+  answer(IPC.droppedPaths, (event, files, folder) => {
+    const paths = asDroppedPaths(files);
+    if (!paths) return [];
+    // They came from another app, and the owner goes on writing here.
+    if (paths.some(Boolean)) comeForward(event.sender);
+    return pathsToMention(paths, { folder: typeof folder === 'string' ? folder : undefined, home: homedir() });
+  });
   answer(IPC.recentFolders, () => recentFolders().filter((f) => existsSync(f.path)));
   answer(IPC.forgetFolder, (_event, path) => {
     if (typeof path !== 'string') return;

@@ -31,6 +31,7 @@ export const IPC = {
   setKey: 'quail:set-key',
   removeKey: 'quail:remove-key',
   clipboardImages: 'quail:clipboard-images',
+  droppedPaths: 'quail:dropped-paths',
   captureSources: 'quail:capture-sources',
   capture: 'quail:capture',
 } as const;
