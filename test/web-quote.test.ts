@@ -476,6 +476,28 @@ describe.runIf(process.platform === 'darwin')('the Quote button', () => {
     });
   }, 60_000);
 
+  it('comes for words selected in an answer that was still coming, once that has ended', async () => {
+    const got = await page(`
+      p.asks(3); p.busy(); p.says(3, 'It hunts voles in long grass.\\n\\n');
+      // Words that have faded in are not drawn again as more come after them.
+      for (const word of 'Beetles too, and now and then a small bird that is slow'.split(' ')) { p.says(3, word + ' '); await soon(); }
+      await later();
+      await pick(find('hunts voles', '.assistant.streaming'));
+      const coming = !!button();
+      p.says(3, 'to leave.'); await later();
+      const still = !!button();
+      p.ends(3); await later();
+      const ended = [getSelection().toString(), !!button()];
+      // Not for a selection that is gone by then.
+      p.asks(4); p.says(4, 'More of it'); await wait();
+      await pick(find('More of', '.assistant.streaming'));
+      getSelection().removeAllRanges();
+      p.ends(4); await later();
+      return { coming, still, ended, gone: !!button() };
+    `);
+    expect(got).toEqual({ coming: false, still: false, ended: ['hunts voles', true], gone: false });
+  }, 60_000);
+
   it('goes with the words it was for, when the answer is drawn again or the page changes', async () => {
     const got = await page(`
       await pick(find('hovers over'), find('open ground'));

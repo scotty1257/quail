@@ -56,6 +56,14 @@ export function quotable(): Quotable | undefined {
   return found;
 }
 
+/** The answers still coming that the selection reaches into. Their words can be quoted once they have ended. */
+function comingAnswers(): Element[] {
+  const selection = document.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return [];
+  const range = selection.getRangeAt(0);
+  return [...document.querySelectorAll('.transcript .assistant.streaming')].filter((a) => range.intersectsNode(a));
+}
+
 /** The words of the selection that can be quoted, if there is one. */
 export const quotableWords = (): string | undefined => quotable()?.words;
 
@@ -320,8 +328,9 @@ const SETTLES_MS = 250;
 
 /**
  * Calls `show` with the selection once it has settled, and with nothing as soon as there is none or the primary button
- * goes down to draw another. A selection that grows from the keyboard keeps what is shown until it settles too. A press
- * for which `isOwn` holds is the Quote button's. Returns the way to stop.
+ * goes down to draw another. A selection that grows from the keyboard keeps what is shown until it settles too. Words
+ * selected in an answer that is still coming are looked at again once it has ended. A press for which `isOwn` holds is
+ * the Quote button's. Returns the way to stop.
  */
 export function watchQuotable(
   show: (now: Quotable | undefined) => void,
@@ -330,11 +339,22 @@ export function watchQuotable(
   let pressed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const settle = () => {
+    forget();
+    timer = setTimeout(look, SETTLES_MS);
+  };
+  const ended = new MutationObserver(settle);
+  const look = () => {
+    if (pressed) return;
+    const now = quotable();
+    if (!now) for (const answer of comingAnswers()) ended.observe(answer, { attributeFilter: ['class'] });
+    show(now);
+  };
+  const forget = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => !pressed && show(quotable()), SETTLES_MS);
+    ended.disconnect();
   };
   const hide = () => {
-    clearTimeout(timer);
+    forget();
     show(undefined);
   };
   const onSelection = () => (document.getSelection()?.isCollapsed === false ? settle() : hide());
@@ -354,7 +374,7 @@ export function watchQuotable(
   window.addEventListener('pointerdown', onDown, true);
   for (const type of ends) window.addEventListener(type, onUp, true);
   return () => {
-    clearTimeout(timer);
+    forget();
     document.removeEventListener('selectionchange', onSelection);
     window.removeEventListener('pointerdown', onDown, true);
     for (const type of ends) window.removeEventListener(type, onUp, true);
