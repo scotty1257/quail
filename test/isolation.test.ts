@@ -22,7 +22,17 @@ import { afterEach, describe, expect, inject, it, vi } from 'vitest';
 import type { TestProject } from 'vitest/node';
 // @ts-expect-error: a plain .mjs script with no type declarations.
 import { exitCodeOf, guardedFolders, guardProblem, guardProfile, testRun } from '../scripts/run-tests.mjs';
-import { configDir, configPath, credentialsPath, dataDir, dbPath, historyPath, profilesDir } from '../src/paths';
+import {
+  configDir,
+  configPath,
+  credentialsPath,
+  dataDir,
+  dbPath,
+  epochPath,
+  historyPath,
+  profilesDir,
+  stateDir,
+} from '../src/paths';
 import { sandboxProfile } from '../src/sandbox';
 import setup, { ownTempFolder, withoutKeeperFiles } from './global-setup';
 import { changedPaths, realQuailDirs, snapshotTrees } from './home-guard';
@@ -36,8 +46,8 @@ describe('test isolation', () => {
     expect(homedir().startsWith(tmpdir())).toBe(true);
     for (const p of [configDir(), dataDir(), configPath(), credentialsPath(), dbPath(), historyPath(), profilesDir()])
       expect(inside(p, homedir()), p).toBe(true);
-    // Read from the environment: a quail that a test starts as a program of its own gets these two as they are.
-    expect(inside(process.env.QUAIL_STATE_DIR ?? '', homedir())).toBe(true);
+    expect(inside(stateDir(), homedir())).toBe(true);
+    // Read from the environment: a test that clears QUAIL_STATE_DIR falls back to this one.
     expect(inside(process.env.XDG_STATE_HOME ?? '', homedir())).toBe(true);
   });
 
@@ -49,7 +59,7 @@ describe('test isolation', () => {
   it("never resolves a quail path into the developer's real folders", () => {
     const real = inject('realQuailDirs');
     expect(real.length).toBeGreaterThan(2); // the settings, the data and the state
-    for (const p of [configDir(), dataDir(), dbPath(), credentialsPath(), process.env.QUAIL_STATE_DIR ?? ''])
+    for (const p of [configDir(), dataDir(), dbPath(), credentialsPath(), stateDir()])
       for (const r of real) expect(inside(p, r), `${p} is inside ${r}`).toBe(false);
   });
 });
@@ -112,6 +122,8 @@ describe('the sandbox `npm test` puts around the run', () => {
       vi.stubEnv('HOME', '/home/me');
       for (const name of Object.keys({ ...own, ...xdg })) vi.stubEnv(name, (set as Record<string, string>)[name] ?? '');
       expect(guardedFolders().sort()).toEqual([...realQuailDirs(), ...state].sort());
+      // The script can't load src/paths.ts, so it works the folder out by itself: the two have to agree.
+      expect(guardedFolders()).toContain(stateDir());
     }
   });
 
@@ -359,8 +371,9 @@ describe('home guard', () => {
     writeFileSync(join(data, 'quail.db'), 'ab');
     writeFileSync(join(data, 'quail.db-wal'), 'x');
     writeFileSync(join(state, 'keeper-0a1b2c3d.lock'), '');
-    writeFileSync(join(config, 'assistant-0a1b2c3d.json.new'), '{}');
-    renameSync(join(config, 'assistant-0a1b2c3d.json.new'), join(config, 'assistant-0a1b2c3d.json'));
+    const epoch = join(config, basename(epochPath()));
+    writeFileSync(`${epoch}.new`, '{}');
+    renameSync(`${epoch}.new`, epoch);
     // A folder's own time changes with what is made in it.
     for (const folder of [config, data, dirname(state), state]) utimesSync(folder, new Date(0), new Date(1000));
     expect(changes()).toEqual([]);
