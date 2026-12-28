@@ -5,7 +5,7 @@
 import { type Dirent, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { realTarget } from '../pathutil';
-import { isEnvFile } from './sensitive';
+import { isSecretFileName } from './sensitive';
 
 /** One step of a pattern: a test for a single character, or any run of characters (`*`). */
 type Step = ((char: string) => boolean) | 'any';
@@ -134,7 +134,7 @@ export interface SecretFiles {
 }
 
 /**
- * Whether a folder has an environment file or a link that `isSecret`, with `isDeep` also below it, hidden folders and
+ * Whether a folder has a file of a secret's name (isSecretFileName) or a link that `isSecret`, with `isDeep` also below it, hidden folders and
  * linked ones included. node_modules and .git aren't gone into. Undefined when that is too much to look through.
  */
 export function holdsFile(folder: string, { isDeep, isSecret, isRead, until }: SecretFiles): boolean | undefined {
@@ -144,7 +144,7 @@ export function holdsFile(folder: string, { isDeep, isSecret, isRead, until }: S
     for (const e of entries(from)) {
       const path = join(from, e.name);
       const isLink = e.isSymbolicLink();
-      if ((isLink || isEnvFile(e.name)) && isRead(e.name, false) && isSecret(path)) return true;
+      if ((isLink || isSecretFileName(e.name)) && isRead(e.name, false) && isSecret(path)) return true;
       if (!isDeep || !isRead(e.name, true) || e.name === 'node_modules' || e.name === '.git') continue;
       if (e.isDirectory()) folders.add(path);
       else if (isLink) folders.add(realTarget(path) ?? path);

@@ -295,6 +295,13 @@ function secretReason(abs: string, real: string | undefined, cwd: string, search
 /** Whether a file of this name is an environment file that may hold secrets (`.env.local`, not `.env.example`). */
 export const isEnvFile = (name: string): boolean => ENV_FILE.test(name) && !ENV_EXAMPLE.test(name);
 
+/** Names of files that programs keep logins in, wherever they are; `.npmrc` isn't one, since most hold only settings. */
+const LOGIN_FILE =
+  /^(?:\.netrc|\.pypirc|\.pgpass|\.git-credentials|\.?credentials(?:\.(?:json|ini|ya?ml|toml|txt|csv))?)$/i;
+
+/** Whether a file is likely to hold secrets by its name alone, for a look through a folder (holdsFile). */
+export const isSecretFileName = (name: string): boolean => isEnvFile(name) || LOGIN_FILE.test(name);
+
 /** Whether a file of this name is an example of an environment file (`.env.example`). */
 export const isEnvExample = (name: string): boolean => ENV_FILE.test(name) && ENV_EXAMPLE.test(name);
 

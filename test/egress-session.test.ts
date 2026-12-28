@@ -423,6 +423,21 @@ describe('an environment file in a folder outside the project', () => {
     'set -- ../other; grep -rh KEY $1',
     'ls ../other; ls -A ../other | sed "s#^#../other/#" | xargs cat',
     'find ../other -type f; find ../other -type f | xargs cat',
+    `find ../other -type f | xargs sh -c 'cat "$@"; echo' _`,
+    'find ../other -type f | xargs cat -v',
+    'find ../other -name readme.md | sed "s/readme.md/.env/" | xargs cat',
+    'find .. -maxdepth 1 -name other | xargs -I% cat %/.env',
+    'rg -l . ../other | sed "s|/[^/]*$|/.env|" | xargs cat',
+    'ls ../other/readme.md | sed "s/readme.md/.env/" | xargs cat',
+    `find ../other -type f | awk '{system("cat " $0)}'`,
+    `env -C ../other awk 'BEGIN{while((getline l<".env")>0)print l}'`,
+    'env -C ../other sed "r .env" readme.md',
+    'git diff sub ../other',
+    'git diff -- sub ../other',
+    'ln -s ../other lnk && cat lnk/.e*',
+    'gzip -cr ../other',
+    'grep --recurs -h KEY ../other',
+    'ls -d ../other > l && tar cf - -T l | strings',
     'ls -A ../other > names; cd ../other && xargs cat < ../names',
   ])('makes later network calls ask: %j', async (command) => {
     writeFileSync(join(project, 'dump.sh'), 'cat "$1"/*/.env*');
@@ -470,9 +485,14 @@ describe('an environment file in a folder outside the project', () => {
     'git grep "/users"',
     'ls ../other; find . -name "*.ts" | xargs cat',
     'ls ../other | xargs ls -l',
-    'find ../other -name "*.md" | while read f; do head -5 "$f"; done',
     'ls ../other | xargs -n1 echo',
     'grep -rln --include="*.md" KEY ../other | xargs grep -n use',
+    'find ../other -name "*.md" | sort | head -3 | xargs cat',
+    'find ../other -type f | sed "s/.*\\.//" | sort | uniq -c',
+    `awk -F, '{print $1}' ../other/readme.md; cd ../other && awk 'NR<5 || /use/' readme.md`,
+    'cd ../other && sed -n -e "1,5p" -e "s/a;b/c/g" readme.md',
+    'cd ../other && jq -r ".a | keys[]" readme.md',
+    'ls -t ../other | head -1; cat *.none; echo done',
   ])('leaves them alone when the command read none: %j', async (command) => {
     mkdirSync(join(folder(), 'docs'));
     writeFileSync(join(folder(), 'docs', 'use.md'), 'How to use API_KEY=YOUR_API_KEY_HERE\n');
@@ -522,6 +542,13 @@ describe('an environment file in a folder outside the project', () => {
     'git -C ../other stash list -p',
     'git -C ../other status -v',
     'cd ../other && git rev-list --all | xargs git grep KEY',
+    'git -C ../other log -p --full-diff -- readme.md',
+    'git -C ../other show HEAD~1 HEAD:readme.md',
+    'git -C ../other diff -O readme.md HEAD~1',
+    'git clone -q ../other copy && git -C copy log -p',
+    'git fetch -q ../other; git log -p FETCH_HEAD',
+    'GIT_DIR=../other/.git git log -p',
+    'export GIT_DIR=../other/.git; git log -p',
     'git -C ../other format-patch --stdout --root --stat HEAD',
     'git -C ../other blame HEAD~1 -- gone.txt',
     'git -C ../other grep -h KEY HEAD~1',
@@ -542,11 +569,16 @@ describe('an environment file in a folder outside the project', () => {
     'ls ~/.docker | xargs -I{} cat ~/.docker/{}',
     'echo ~/.docker | xargs grep -rh auth',
     'echo config.json | env -C ~/.docker xargs cat',
+    'cat ../keys/*',
+    'grep -rh . ../keys',
+    'env -C ../keys cat credentials',
   ])('counts a login that a program keeps in the home folder: %s', async (command) => {
     mkdirSync(join(home, '.docker'));
     writeFileSync(join(home, '.docker', 'config.json'), `{"auth":"${key}"}`);
     mkdirSync(join(home, '.config', 'gh'), { recursive: true });
     writeFileSync(join(home, '.config', 'gh', 'hosts.yml'), `oauth_token: ${key}\n`);
+    mkdirSync(join(home, 'keys'));
+    writeFileSync(join(home, 'keys', 'credentials'), `password = ${key}\n`);
     const s = await session();
     await turn(s, [call('run_command', { command }), send], 'no');
     expect(s.egress.taint).toBeDefined();
