@@ -127,6 +127,7 @@ describe('what is private', () => {
     `${dbPath()}.corrupt-2027-01-01T10-00-00-000Z`,
     epochPath(),
     mailPasswordPath(),
+    join(dirname(mailPasswordPath()), '.mail-password.4711.0a1b2c3d.tmp'),
     join(recallDir(), 'recall.db'),
     join(demosDir(), '1', 'step.json'),
     join(keptDir(), 'a'),

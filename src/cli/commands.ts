@@ -6,6 +6,7 @@ import { configCommand } from './config';
 import { doctorCommand } from './doctor';
 import { evalCommand } from './eval';
 import { HELP } from './help';
+import { mailCommand } from './mail';
 import { memoryCommand } from './memory';
 import { modelsCommand } from './models';
 import { profileCommand } from './profile';
@@ -47,6 +48,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   trust: trustCommand,
   web: webCommand,
   remote: remoteCommand,
+  mail: mailCommand,
 };
 
 /** The subcommands that start a session; any other first word is the start of a chat prompt. */

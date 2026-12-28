@@ -249,6 +249,19 @@
     }
   },
   {
+    "id": "cli:mail",
+    "kind": "cli",
+    "label": "mail",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "The account and its password stay on the Mac whose assistant reads the mail, never on a server."
+    }
+  },
+  {
     "id": "cli:memories",
     "kind": "cli",
     "label": "memories",
@@ -2170,6 +2183,19 @@
     "web": {
       "status": "not-in-browser",
       "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
+  },
+  {
+    "id": "flag:--send",
+    "kind": "flag",
+    "label": "--send",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "The account and its password stay on the Mac whose assistant reads the mail, never on a server."
     }
   },
   {

@@ -27,6 +27,8 @@ const FLAGS: Readonly<Record<string, readonly Flag[]>> = {
   eval: ['models', 'record', 'runs', 'suggest', 'suite', 'tasks'],
   'eval compare': ['metric'],
   help: [],
+  mail: [],
+  'mail test': ['send'],
   memories: [],
   memory: [],
   models: [],

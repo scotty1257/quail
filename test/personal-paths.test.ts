@@ -435,6 +435,7 @@ describe("quail's own records", () => {
       'quail.db.corrupt-',
       basename(epochPath()),
       'mail-password',
+      '.mail-password.',
       'recall',
       'demos',
       'kept',
@@ -450,6 +451,10 @@ describe("quail's own records", () => {
     for (const name of [setAside, 'quail.db.c*', '*Z', 'quail.db.corrupt-2027*'])
       expectGuarded(`cat ~/.local/share/quail/${name}`);
     expectGuarded('cat .local/share/*/quail.db', home);
+    // What a crash in the middle of writing the password leaves.
+    const halfWritten = '~/.config/quail/.mail-password.4711.0a1b2c3d.tmp';
+    expect(ask(readFileTool, { path: halfWritten })).toMatch(/holds the password of your mail/);
+    expectGuarded(`cat ${halfWritten}`);
     // A search of the home folder, once allowed, passes them by.
     const isPassedBy = secretsIn(home, home);
     for (const name of ['quail.db', setAside]) expect(isPassedBy(join(dataDir(), name)), name).toBe(true);
@@ -468,6 +473,7 @@ describe("quail's own records", () => {
     expect(ownPrivatePaths().map(({ path }) => basename(path))).toEqual([
       basename(epochPath()),
       'mail-password',
+      '.mail-password.',
       'recall',
       'demos',
       'kept',

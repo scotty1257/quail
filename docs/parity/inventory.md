@@ -81,6 +81,7 @@ Classifications:
 | cli:doctor | cli | doctor |  |
 | cli:eval | cli | eval |  |
 | cli:help | cli | help |  |
+| cli:mail | cli | mail |  |
 | cli:memories | cli | memories |  |
 | cli:memory | cli | memory |  |
 | cli:models | cli | models |  |
@@ -203,6 +204,7 @@ Classifications:
 | flag:--remove | flag | --remove |  |
 | flag:--resume | flag | --resume |  |
 | flag:--runs | flag | --runs |  |
+| flag:--send | flag | --send |  |
 | flag:--suggest | flag | --suggest |  |
 | flag:--suite | flag | --suite |  |
 | flag:--tasks | flag | --tasks |  |
@@ -561,6 +563,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:bench | cli | Measures local models from the command line; nothing to measure from a browser. |
 | cli:cmd | cli | Suggests a command for your shell prompt; the ?? widget from shell-init calls it. |
 | cli:eval | cli | Measures local models from the command line; nothing to measure from a browser. |
+| cli:mail | cli | The account and its password stay on the Mac whose assistant reads the mail, never on a server. |
 | cli:profile | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | cli:pull | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | cli:schedule | cli | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
@@ -603,6 +606,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--record | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--remove | flag | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | flag:--runs | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--send | flag | The account and its password stay on the Mac whose assistant reads the mail, never on a server. |
 | flag:--suggest | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--suite | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--tasks | flag | Measures local models from the command line; nothing to measure from a browser. |

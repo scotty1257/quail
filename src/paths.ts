@@ -127,6 +127,8 @@ export function ownPrivatePaths(): PrivatePath[] {
     ...databaseFiles(),
     { path: epochPath(), holds: 'what you allowed quail to do by itself' },
     { path: mailPasswordPath(), holds: 'the password of your mail' },
+    // What a crash in the middle of writing it leaves beside it (writePrivateFile).
+    { path: join(configDir(), '.mail-password.'), holds: 'the password of your mail', isStart: true },
     { path: recallDir(), holds: 'what you saw and wrote on this Mac' },
     { path: demosDir(), holds: 'what you showed quail' },
     { path: keptDir(), holds: 'the files quail kept so that it can undo what it did' },

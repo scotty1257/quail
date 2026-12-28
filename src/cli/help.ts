@@ -33,6 +33,8 @@ ${chalk.bold('Usage')}
   quail web token <device>       on the server: print a bearer token for a machine without a browser
   quail remote login <address>   link this Mac to quail web (approve it in the browser) so memory syncs both ways
   quail remote status|logout     sync memory now and say how it went, or forget this Mac's token
+  quail mail setup               connect your mail account: asks for an app password, checks it and keeps it on this Mac
+  quail mail test|remove         sign in again and say how it went (--send mails you), or forget the account and password
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
   quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling

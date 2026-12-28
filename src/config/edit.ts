@@ -64,6 +64,22 @@ export function removeTomlKey(text: string, table: string, key: string): string 
   return out;
 }
 
+/**
+ * Take the header of `[table]` out when nothing is left under it, with the blank lines there. A table with a key or a
+ * comment stays as it is, and so does a text where this would change anything else.
+ */
+export function removeEmptyTable(text: string, table: string): string {
+  const lines = text.split('\n');
+  const region = tableRegion(lines, table);
+  if (!region || lines[region.start - 1].includes('#')) return text;
+  if (lines.slice(region.start, region.end).some((line) => line.trim())) return text;
+  const wanted = parse(text) as Record<string, unknown>;
+  delete wanted[table];
+  lines.splice(region.start - 1, region.end - region.start + 1);
+  const out = lines.join('\n');
+  return saysTheSame(out, wanted) ? out : text;
+}
+
 /** Whether `text` parses to exactly `wanted`. */
 function saysTheSame(text: string, wanted: Record<string, unknown>): boolean {
   try {
