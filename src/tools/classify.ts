@@ -3849,17 +3849,6 @@ export function commandNetworkReason(cmd: string): string | undefined {
   return inline === undefined ? undefined : commandNetworkReason(inline);
 }
 
-/**
- * commandNetworkReason for a line that takes a picture of the screen (takesScreenPicture): whether it can send it out.
- * `open` counts there since it opens web addresses too, but a line like this brings up an app with it, or the picture.
- */
-export function sendsPicture(cmd: string): boolean {
-  if (!commandNetworkReason(cmd)) return false;
-  const uses = parseShellLine(cmd).commands.filter(({ argv }) => commandNetworkUse(argv));
-  const opensHere = ([program, ...args]: string[]) => programName(program) === 'open' && !/[:$`]/.test(args.join(' '));
-  return !uses.length || !uses.every(({ argv }) => opensHere(argv));
-}
-
 /** Programs that run code quail can't see: build tools, test runners and script runners. */
 const CODE_PROGRAMS = new Set([
   ...['deno', 'bun', 'php', 'make', 'gmake', 'just', 'rake', 'gradle', 'gradlew', 'mvn', 'ant', 'pytest', 'tox'],

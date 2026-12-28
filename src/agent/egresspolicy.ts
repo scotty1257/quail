@@ -4,9 +4,8 @@ import type { Config } from '../config';
 import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
-import { sendsPicture } from '../tools/classify';
 import { scratchRoot } from '../tools/output';
-import { type Destination, type ToolDef, traitsOf } from '../tools/registry';
+import type { Destination, ToolDef } from '../tools/registry';
 import type { Reads } from '../tools/sensitive';
 import {
   callReads,
@@ -45,9 +44,9 @@ export class EgressPolicy {
   /**
    * What a call is judged under: the secret the conversation read, or a page where the owner may be signed in, or else
    * what this call reads itself (`curl -d @../x`). An ordinary file outside the project counts for the call that reads
-   * it and no other. So does a picture of the screen, but only where the line itself says that it sends something: any
-   * other runs as it would have, with the network on in the sandbox, since nobody has tried whether `screencapture`
-   * works there without it. `reads` is what the call reads, for a caller that has looked.
+   * it and no other. A picture of the screen asks nothing, also in a line that sends something: `open` on a local page
+   * or an install before `screencapture` is everyday work. It only keeps later picture files here (isShareable).
+   * `reads` is what the call reads, for a caller that has looked.
    *
    * For a call that sends to one site only, the signed-in pages of that site are left out, and all of them once the
    * owner said yes to the site; until then the question is one for the site (Egress.covers).
@@ -59,11 +58,9 @@ export class EgressPolicy {
     // Where there is no secret, and somebody to ask, a page is what it is about.
     const isPage = typeof to === 'object' && !this.s.egress.secret && !this.s.unattended;
     if (known) return { read: known, ...(isPage && { covers: to.site }) };
-    const { secret, outside, screen } = reads ?? this.readsOfCall(t, args);
+    const { secret, outside } = reads ?? this.readsOfCall(t, args);
     if (secret) return { read: secret };
-    if (outside) return { read: outside, thisCall: true };
-    const isSent = screen && (traitsOf(t).sendsOut || sendsPicture(String(args.command)));
-    return isSent ? { read: 'took a picture of the screen', thisCall: true } : undefined;
+    return outside ? { read: outside, thisCall: true } : undefined;
   }
 
   /**
