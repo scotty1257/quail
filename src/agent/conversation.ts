@@ -4,7 +4,7 @@ import type { CompactedCount } from '../store/db';
 import { keptTurns, type PinnedFacts, renderPinned, withSummary } from './compaction';
 import { kindOf } from './kind';
 import { withReadReasoning } from './ownreasoning';
-import { alwaysHolds, type StoredMessage, withoutReasoning, withText } from './request';
+import { alwaysHolds, type StoredMessage, withoutReasoning, withReasoningGone, withText } from './request';
 import { ownerTurnCount } from './revise';
 import { type Owed, owedIn } from './steer';
 import { INTERRUPTED_BY_USER } from './toolcall';
@@ -284,7 +284,7 @@ export class Conversation {
         const gone = s.messages.slice(0, c.cut);
         const tail = s.messages.slice(c.cut);
         // What comes before the kept replies changes, so their models take none of their reasoning back (carriedReasoning).
-        const tailLeft = c.cut || summary ? tail.map(withoutReasoning) : tail;
+        const tailLeft = c.cut || summary ? tail.map(withReasoningGone) : tail;
         const kept: StoredMessage[] = summary && tail.length ? keptTurns(tailLeft, summary, c.tokensOf) : [...tailLeft];
         const owes = tail.some((m) => m.owes) ? undefined : owedIn(gone);
         if (owes && kept.length) kept[0] = { ...kept[0], owes };

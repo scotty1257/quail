@@ -17,10 +17,22 @@ import { StuckWatch } from './stuck';
  */
 export const PLAN_REMINDER_GAP = 4;
 
+/**
+ * A size of the conversation as it was last counted: `tokens` for its first `messages` messages, as `model` got them.
+ * `reasoning` is how much of the tokens is the model's own reasoning (CarriedReasoning), in detailChars: it stops going
+ * back when anything before it changes, and the rest of the count still holds.
+ */
+export interface CountedSize {
+  tokens: number;
+  messages: number;
+  model: string;
+  reasoning: number;
+}
+
 /** A conversation before room was made in it, and what the session knew of its size. */
 export interface BeforeRoom {
   view: View;
-  counted: { tokens: number; messages: number; model: string };
+  counted: CountedSize;
   sinceCompaction: number;
 }
 

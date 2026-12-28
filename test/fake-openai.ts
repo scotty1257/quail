@@ -159,6 +159,7 @@ export class FakeOpenAI {
   async start(port = 0) {
     this.server = createServer((req, res) => {
       let raw = '';
+      req.setEncoding('utf8'); // a character may be split between two chunks
       req.on('data', (c) => (raw += c));
       req.on('end', async () => {
         const body = raw ? JSON.parse(raw) : {};

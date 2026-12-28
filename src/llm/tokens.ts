@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Message } from 'ollama';
 import type { ChatRequest } from './backend';
 import { blend, type ContentKind, calibration, updateCalibration } from './calibration';
-import { detailChars, type ReasoningDetail } from './reasoningdetails';
+import { allDetails, detailChars, type ReasoningDetail } from './reasoningdetails';
 
 /**
  * Token accounting. Exact where the server can tokenize (llama-server /tokenize, cached by content hash);
@@ -41,12 +41,16 @@ export function estimateTokens(
   return Math.ceil((text.length / cpt) * (1 + (o.headroom ?? 0.15)));
 }
 
-/** The tokens of reasoning that goes back to its model; `headroom` as in estimateTokens. */
+/** The tokens of reasoning that goes back to its model, by its detailChars; `headroom` as in estimateTokens. */
+export const reasoningTokens = (model: string, chars: number, o: { headroom?: number } = {}): number =>
+  Math.ceil((chars / charsPerToken('prose', model)) * (1 + (o.headroom ?? 0.15)));
+
+/** reasoningTokens of `details`. */
 export const estimateDetails = (
   model: string,
   details: readonly ReasoningDetail[],
   o: { headroom?: number } = {},
-): number => Math.ceil((detailChars(details) / charsPerToken('prose', model)) * (1 + (o.headroom ?? 0.15)));
+): number => reasoningTokens(model, detailChars(details), o);
 
 type Said = Pick<Message, 'content' | 'thinking' | 'tool_calls'>;
 
@@ -70,8 +74,8 @@ export function estimatePrompt(
   const tools = req.tools?.length ? estimateTokens(JSON.stringify(req.tools), { model, headroom: 0 }) : 0;
   const own = req.ownReasoning;
   const sent = req.messages.map((m, at) => (req.replayThinking && !own?.has(at) ? m : { ...m, thinking: undefined }));
-  const details = [...(own?.values() ?? [])].flat();
-  return sent.reduce((a, m) => a + estimateReply(model, m), tools + estimateDetails(model, details, { headroom: 0 }));
+  const details = estimateDetails(model, allDetails(own), { headroom: 0 });
+  return sent.reduce((a, m) => a + estimateReply(model, m), tools + details);
 }
 
 /**

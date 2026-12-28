@@ -124,6 +124,13 @@ export function remoteModel(model: string): RemoteModel | undefined {
 }
 
 /**
+ * Whether `model` gets the reasoning of its replies back as it came (ChatRequest.ownReasoning): only what is asked
+ * through OpenRouter. Asked for every message of a request, so it doesn't look up a key as remoteModel does.
+ */
+export const takesReasoningBack = (model: string): boolean =>
+  model.startsWith('openrouter/') && !!providers.openrouter?.baseUrl;
+
+/**
  * Whether a request to this provider would be refused for want of a key. llama.cpp's server and any server on this
  * machine (e.g. `mlx_lm.server` on 127.0.0.1) run without one; a hosted provider needs one.
  */

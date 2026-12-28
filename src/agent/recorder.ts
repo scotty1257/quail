@@ -3,7 +3,7 @@ import { cacheUnknown, measuredPrefill, type SpentOn } from '../interaction/turn
 import { measuresCache, type RequestMetrics, type Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
 import { unsaidCost } from '../llm/providers';
-import { detailChars, type SentReasoning } from '../llm/reasoningdetails';
+import { allDetails, detailChars, type SentReasoning } from '../llm/reasoningdetails';
 import { calibrateTokens, estimateTokens } from '../llm/tokens';
 import { resolveToolName } from '../llm/toolnames';
 import { fromMetrics, record, recordSide, type SessionPerf, type StepType, type TelemetryRecord } from '../telemetry';
@@ -74,7 +74,7 @@ function countParseFailures(
 function requestChars(msgs: Message[], toolsJson: string, own?: SentReasoning): number {
   return (
     toolsJson.length +
-    detailChars([...(own?.values() ?? [])].flat()) +
+    detailChars(allDetails(own)) +
     msgs.reduce(
       (a, m) =>
         a + m.content.length + (m.thinking?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0),

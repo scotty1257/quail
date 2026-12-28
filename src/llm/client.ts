@@ -86,7 +86,10 @@ export interface ChatOptions {
   replayThinking?: boolean;
   /** Reasoning that goes back to the hosted model that wrote it (ChatRequest.ownReasoning). */
   ownReasoning?: SentReasoning;
-  /** Called when the server refused `ownReasoning`; the request then goes once more without it. */
+  /**
+   * Called when the server refused the request and answers it without `ownReasoning`, so that it was the reasoning. Not
+   * when it fails without it too.
+   */
   onReasoningRefused?: () => void;
   templateKwargs?: Record<string, unknown>;
   /** Tools the model may call that aren't declared (the long tail): recognized when written as text. */
@@ -151,6 +154,10 @@ export function forgetThinkMarks(): void {
 }
 const noTools = new Set<string>();
 
+/** What a request to `model` carries of `tools`: none once its server said that it takes none. */
+export const toolsSentTo = (model: string, tools: Tool[] | undefined): Tool[] | undefined =>
+  tools?.length && !noTools.has(model) ? tools : undefined;
+
 /** One request to `o.model`, as its reply arrives. While /tune reloads a local model, a request to one waits for it. */
 export function chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
   return pastReload(o.model, o.signal, () => onceThereIsRoom(o.model, o.signal, () => noted(host, o)));
@@ -173,7 +180,7 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
   // Off is not sent to a model that can't be turned off: it would be refused.
   const unsendable = noThink.has(o.model) || (o.think === false && alwaysThinksSet.has(o.model));
   const useThink = o.think !== undefined && !unsendable ? o.think : undefined;
-  const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
+  const useTools = toolsSentTo(o.model, o.tools);
   let emitted = false;
   // With tools on, a call the model writes as text is held back from the stream, so its wrapper never shows.
   const known = knownTools(useTools && [...useTools, ...(o.extraTools ?? [])]);
@@ -250,27 +257,45 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
       if (tail) yield { type: 'text', text: tail };
       throw abortError();
     }
-    // Retry without a feature the model rejected — only if nothing was streamed yet.
+    // Retry without what the server refused, only if nothing was streamed yet. What is remembered of it waits for the
+    // reply: words about thinking can stand in an error about anything.
     if (!emitted && e instanceof BackendError) {
-      // Before no_think, which lasts: words about thinking are more likely about the reasoning the request carried. Not
-      // when it asked for Off, which some models refuse.
-      const refusesOwn = e.kind === 'bad_reasoning' || (e.kind === 'no_think' && useThink !== false);
-      if (refusesOwn && o.ownReasoning?.size) {
-        o.onReasoningRefused?.();
-        return yield* streamed(host, { ...o, ownReasoning: undefined });
+      if (e.kind === 'no_tools' && useTools) {
+        noTools.add(o.model);
+        // Reasoning holds only for the tools it was written with. What comes with this reply is written without them,
+        // which the caller, who keeps it with the request it made, doesn't know: so there is nothing to send back.
+        for await (const ev of streamed(host, { ...o, ownReasoning: undefined }))
+          yield ev.type === 'done' && ev.reasoningDetails ? { ...ev, reasoningDetails: [] } : ev;
+        return;
       }
       if (e.kind === 'no_think' && useThink !== undefined) {
         // Off refused: the model reasons whatever is asked. A level refused: it takes no thinking field at all.
-        if (useThink === false) alwaysThinksSet.add(o.model);
-        else noThink.add(o.model);
-        return yield* streamed(host, o);
+        const refusers = useThink === false ? alwaysThinksSet : noThink;
+        let wasReasoning = false; // it took the reasoning out of the request to get an answer
+        const onReasoningRefused = () => {
+          wasReasoning = true;
+          o.onReasoningRefused?.();
+        };
+        const retry = streamed(host, { ...o, think: undefined, onReasoningRefused });
+        return yield* onceAnswered(retry, () => wasReasoning || refusers.add(o.model));
       }
-      if (e.kind === 'no_tools' && useTools) {
-        noTools.add(o.model);
-        return yield* streamed(host, o);
-      }
+      // Any reason a 400 gives may be about the reasoning: each provider words its own.
+      if (e.status === 400 && !e.overflow && o.ownReasoning?.size)
+        return yield* onceAnswered(streamed(host, { ...o, ownReasoning: undefined }), () => o.onReasoningRefused?.());
     }
     throw e;
+  }
+}
+
+/** `stream`, with `then` called before the first of its reply: the server took the request. */
+async function* onceAnswered(stream: AsyncGenerator<StreamEvent>, then: () => unknown): AsyncGenerator<StreamEvent> {
+  let answered = false;
+  for await (const ev of stream) {
+    if (!answered && ev.type !== 'waiting' && ev.type !== 'reading') {
+      answered = true;
+      then();
+    }
+    yield ev;
   }
 }
 

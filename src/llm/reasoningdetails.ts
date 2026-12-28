@@ -32,12 +32,15 @@ function isDetail(v: unknown): v is ReasoningDetail {
 const isSigned = (d: Readonly<Record<string, unknown>>) => typeof d.signature === 'string' && d.signature !== '';
 
 /**
- * A list of entries from a reply or a save; undefined when it is empty or any of it can't be read. All or nothing: a
- * model refuses its reasoning when a part of it is missing.
+ * A list of entries from a reply or a save; undefined when any of it can't be read. All or nothing: a model refuses its
+ * reasoning when a part of it is missing. An empty list is one too: some models want it back on the reply that had it.
  */
 export function readDetails(value: unknown): ReasoningDetail[] | undefined {
-  return Array.isArray(value) && value.length && value.every(isDetail) ? value : undefined;
+  return Array.isArray(value) && value.every(isDetail) ? value : undefined;
 }
+
+/** All the entries a request carries, in no order that matters. */
+export const allDetails = (own: SentReasoning | undefined): ReasoningDetail[] => [...(own?.values() ?? [])].flat();
 
 /**
  * Adds the entries of one streamed chunk to those before it, as OpenRouter's own SDK does: a text goes on until its
@@ -68,12 +71,14 @@ function filledFrom(piece: ReasoningDetail, entry: ReasoningDetail): ReasoningDe
 
 /**
  * The entries a server takes back: Claude refuses a text of its own without its signature (a reply cut off in the
- * middle of it), and Gemini any text, which is only a summary for people beside the encrypted entries it reads.
+ * middle of it), and Gemini any text, which is only a summary for people beside the encrypted entries it reads. A text
+ * without a format is taken for Claude's, as OpenRouter's own SDK does.
  */
 export function sendableDetails(details: readonly ReasoningDetail[]): readonly ReasoningDetail[] {
   const isRefused = (d: ReasoningDetail) => {
     const format = typeof d.format === 'string' ? d.format : '';
-    return d.type === TEXT && (format.startsWith('google-gemini') || (format.startsWith('anthropic') && !isSigned(d)));
+    const isClaudes = !format || format.startsWith('anthropic');
+    return d.type === TEXT && (format.startsWith('google-gemini') || (isClaudes && !isSigned(d)));
   };
   return details.some(isRefused) ? details.filter((d) => !isRefused(d)) : details;
 }
@@ -89,17 +94,9 @@ export function detailChars(details: readonly ReasoningDetail[]): number {
   return details.reduce((sum, d) => sum + chars(d), 0);
 }
 
-/** How servers refuse reasoning that came back to them: Claude (the first three), OpenAI, Gemini. */
-const REFUSALS = [
-  /bound to a different conversation/i,
-  /invalid `?signature`? in `?(?:redacted_)?thinking`? block/i,
-  /thinking`? blocks? in the latest assistant message cannot be modified/i,
-  /encrypted content .{0,400}could not be verified/i,
-  /thought.?signature is not valid|(?:invalid|corrupted) thought.?signature/i,
-];
-
 /**
- * Whether an error is about reasoning sent back, and not about whether the model can reason. `error` is the server's
- * whole answer: OpenRouter's own words are "Provider returned error", with the provider's beside them.
+ * Whether an error is Claude's refusal of the reasoning sent back to it. `error` is the server's whole answer:
+ * OpenRouter's own words are "Provider returned error", with the provider's beside them.
  */
-export const refusesReasoning = (error: string): boolean => REFUSALS.some((r) => r.test(error));
+export const refusesReasoning = (error: string): boolean =>
+  /bound to a different conversation|invalid `?signature`? in `?(?:redacted_)?thinking`? block/i.test(error);

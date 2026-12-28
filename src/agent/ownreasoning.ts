@@ -1,21 +1,32 @@
 import { createHash } from 'node:crypto';
 import type { Message } from 'ollama';
+import { toolsSentTo } from '../llm/client';
 import { toOpenAIMessages } from '../llm/openai';
-import { remoteModel } from '../llm/providers';
+import { takesReasoningBack } from '../llm/providers';
 import { type ReasoningDetail, readDetails, type SentReasoning, sendableDetails } from '../llm/reasoningdetails';
-import { type BuiltRequest, type OwnReasoning, type StoredMessage, withoutReasoning } from './request';
+import {
+  type BuiltRequest,
+  type OwnReasoning,
+  type StoredMessage,
+  withoutReasoning,
+  withReasoningGone,
+} from './request';
 
 /**
  * Which of a hosted model's own reasoning goes back to it. Claude works on from its reasoning between tool calls, but
- * refuses the whole request when the system prompt, the tools or a message before the reasoning is no longer what it
- * was, or when a piece between others is missing. So each reply keeps a hash of the request it answered.
+ * each piece holds only for what came before it in the request that produced it: the system prompt, the tools and the
+ * messages. (The model, the effort, `max_tokens`, `tool_choice` and `response_format` don't count.) Opus 5.6, Sonnet
+ * 5.6 and Fable 5.2 refuse a request where any of that changed. Older ones may take it without a word and go on from
+ * reasoning about something else, so quail can't leave it to them: each reply keeps a hash of the request it answered.
+ *
+ * What goes must also be an unbroken run: the oldest pieces may be missing, or all of them, but not one between others.
  */
 
 /** What goes with a request to a model that takes its reasoning back. */
 export interface CarriedReasoning {
   details: SentReasoning;
-  /** The replies whose reasoning that is, as the conversation holds them. */
-  replies: ReadonlySet<Message>;
+  /** The same by the replies it belongs to, as the conversation holds them. */
+  replies: ReadonlyMap<Message, readonly ReasoningDetail[]>;
   /** The request without any reasoning, as a hash: what its reply is kept with (OwnReasoning.answered). */
   answered: string;
 }
@@ -25,46 +36,55 @@ export interface CarriedReasoning {
  * newest reply that has any, each by the same model and with everything before it as it was. Undefined for a model that
  * is not asked through OpenRouter, whose requests stay as they are.
  *
- * What is hashed is what the server gets, tool-call ids included. Reasoning is left out of it: a model takes a request
- * with the oldest of its reasoning gone, so its absence must not count as a change.
+ * What is hashed is what the server gets, tool-call ids included, and no tools for a model that turned out to take none.
+ * Reasoning is left out of it: a model takes a request with the oldest of its reasoning gone, so its absence must not
+ * count as a change.
  */
 export function carriedReasoning(
   req: BuiltRequest,
   history: readonly StoredMessage[],
   model: string,
 ): CarriedReasoning | undefined {
-  if (remoteModel(model)?.provider !== 'openrouter') return undefined;
-  const sent = createHash('sha256').update(JSON.stringify(req.tools ?? []));
+  if (!takesReasoningBack(model)) return undefined;
+  const sent = createHash('sha256').update(JSON.stringify(toolsSentTo(model, req.tools) ?? []));
   /** Places in the request of the replies that everything before is still the same for. */
   const unchanged = new Set<number>();
   for (const [at, message] of toOpenAIMessages(req.messages).entries()) {
-    const own = history[at - 1]?.ownReasoning; // the system prompt comes first
+    const own = keptReasoning(history[at - 1]); // the system prompt comes first
     if (own && own.answered === sent.copy().digest('hex')) unchanged.add(at);
     sent.update(`\n${JSON.stringify(message)}`);
   }
   const details = new Map<number, readonly ReasoningDetail[]>();
-  const replies = new Set<Message>();
+  const replies = new Map<Message, readonly ReasoningDetail[]>();
   for (let at = history.length; at > 0; at--) {
     const reply = history[at - 1];
-    const own = reply.ownReasoning && sendableDetails(reply.ownReasoning.details);
-    if (!own?.length) continue;
-    if (reply.by !== model || !unchanged.has(at)) break;
-    details.set(at, own);
-    replies.add(reply);
+    const own = keptReasoning(reply);
+    if (!own) continue;
+    const goes = sendableDetails(own.details);
+    const fits = reply.by === model && unchanged.has(at);
+    // An empty list goes back too, for the models that want it, but nothing is missing without it.
+    if (!fits && goes.length) break;
+    if (!fits || (own.details.length && !goes.length)) continue;
+    details.set(at, goes);
+    replies.set(reply, goes);
   }
   return { details, replies, answered: sent.digest('hex') };
 }
 
+const keptReasoning = (m: StoredMessage | undefined): OwnReasoning | undefined =>
+  m?.ownReasoning === 'gone' ? undefined : m?.ownReasoning;
+
 /** `history` once a server refused the reasoning of `replies`: it is never sent again, also after a save. */
 export const withReasoningRefused = (
   history: readonly StoredMessage[],
-  replies: ReadonlySet<Message>,
-): StoredMessage[] => history.map((m) => (replies.has(m) ? withoutReasoning(m) : m));
+  replies: CarriedReasoning['replies'],
+): StoredMessage[] => history.map((m) => (replies.has(m) ? withReasoningGone(m) : m));
 
-/** A saved message with its reasoning as strictly read as anything that goes to a server: without it when it is damaged. */
+/** A saved message with its reasoning as strictly read as anything that goes to a server: gone when it is damaged. */
 export function withReadReasoning(m: StoredMessage): StoredMessage {
   if (m.ownReasoning === undefined) return m;
-  return m.role === 'assistant' && readOwnReasoning(m.ownReasoning) ? m : withoutReasoning(m);
+  if (m.role !== 'assistant') return withoutReasoning(m);
+  return m.ownReasoning === 'gone' || readOwnReasoning(m.ownReasoning) ? m : { ...m, ownReasoning: 'gone' };
 }
 
 function readOwnReasoning(value: unknown): OwnReasoning | undefined {

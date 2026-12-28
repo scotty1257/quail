@@ -9,9 +9,11 @@ import { resolveToolName } from '../llm/toolnames';
 import { ASK_USER } from '../tools/ask';
 import { headText, tailText } from '../util/text';
 import { isHarnessMessage, kindOf } from './kind';
+import type { CarriedReasoning } from './ownreasoning';
 import {
   asSent,
   type ReasoningReplay,
+  replayedThinking,
   type SentTexts,
   type StoredMessage,
   sending,
@@ -247,20 +249,23 @@ export function compactionPoint(budget: number, c: Config['compaction']): number
 }
 
 /**
- * A message's size as the model will see it: thinking counts only when reasoning is replayed, or by what goes back of it
- * to the model that wrote it. `headroom` as in estimateTokens: left out, the size errs on the large side.
+ * A message's size as the model will see it: thinking counts only when reasoning is replayed. `headroom` as in
+ * estimateTokens: left out, the size errs on the large side. `carried` is the reasoning that goes back with replies of
+ * the conversation (carriedReasoning): without it, a reply is taken for its words, which is all of it that a compaction
+ * leaves.
  */
-export function messageTokens(model: string, reasoning: ReasoningReplay, headroom?: number): (m: Message) => number {
+export function messageTokens(
+  model: string,
+  reasoning: ReasoningReplay,
+  headroom?: number,
+  carried?: CarriedReasoning['replies'],
+): (m: Message) => number {
   return (m) => {
-    const { content, thinking, tool_calls, ownReasoning, by } = asSent(m, model) as StoredMessage;
-    const own = by === model ? ownReasoning : undefined;
-    const words = estimateTokens(
-      content +
-        (reasoning === 'preserve' && thinking && !own ? thinking : '') +
-        (tool_calls ? JSON.stringify(tool_calls) : ''),
-      { model, headroom },
-    );
-    return own ? words + estimateDetails(model, own.details, { headroom }) : words;
+    const { content, tool_calls } = asSent(m, model);
+    const thinking = reasoning === 'preserve' ? replayedThinking(m, model) : undefined;
+    const words = content + (thinking ?? '') + (tool_calls ? JSON.stringify(tool_calls) : '');
+    const own = carried?.get(m);
+    return estimateTokens(words, { model, headroom }) + (own ? estimateDetails(model, own, { headroom }) : 0);
   };
 }
 

@@ -338,6 +338,36 @@ const NO_TOOLS =
  */
 const NOT_A_FEATURE = /context|too long|maximum.*length|token limit|rate.?limit|quota/i;
 
+const THINKING = '(?:think|reasoning)';
+/**
+ * How servers say that a model doesn't take the thinking field as it was sent: "does not support thinking", "Unsupported
+ * parameter: 'reasoning.effort'", "Reasoning is mandatory for this endpoint and cannot be disabled". Only the word is
+ * no such sign: "`max_tokens` must be greater than `thinking.budget_tokens`".
+ */
+const NO_THINK = new RegExp(
+  [
+    `(?:not|n't) (?:support|accept|allow)\\b.{0,60}${THINKING}`,
+    `${THINKING}.{0,60}(?:not (?:supported|permitted|allowed|available)|unsupported|mandatory|required)`,
+    `(?:unsupported|not supported|unknown|unrecognized|unexpected|extra)\\b.{0,60}${THINKING}`,
+    `${THINKING}.{0,60}(?:cannot|can't|can not) be (?:disabled|turned off)`,
+  ].join('|'),
+  'i',
+);
+
+/** A trouble with something else that thinking doesn't go with: "`temperature` is not supported when thinking is on". */
+const WHILE_THINKING =
+  /\b(?:when|while|with|if)\s+(?:\w+\s+)?`?(?:thinking|reasoning)`?\s+(?:is\s+)?(?:enabled|active|on)\b/gi;
+
+/** Whether `text` says that the model with this id doesn't take the thinking field as it was sent. */
+const refusesThinking = (text: string, id: string): boolean =>
+  NO_THINK.test(withoutModelId(text, id).replace(WHILE_THINKING, ' '));
+
+/** `text` without the model's id, which can hold any word ("kimi-k2-thinking"), however much of it the server names. */
+function withoutModelId(text: string, id: string): string {
+  const name = (id.split('/').at(-1) ?? id).split(':')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(`(?<![\\w-])(?:[\\w.-]+/)*${name}(?:[-:@.][\\w.-]+)*(?!\\w)`, 'gi'), ' ');
+}
+
 /** The sizes llama-server puts beside the message of a refused request; builds that word it without them have these. */
 function overflowFields(error: unknown): ContextOverflow {
   const { n_prompt_tokens: tokens, n_ctx: window } = (error ?? {}) as Record<string, unknown>;
@@ -389,7 +419,8 @@ function waitWords(ms: number): string {
   return minutes % 60 ? `${hours} ${count(minutes % 60, 'minute')}` : hours;
 }
 
-async function fail(res: Response, r: RemoteModel): Promise<never> {
+/** Throws what a refused request to `model` (its id) means. */
+async function fail(res: Response, r: RemoteModel, model: string): Promise<never> {
   const body = withoutOwnKey(await res.text().catch(() => ''), r.baseUrl);
   const s = res.status;
   const retryAfterMs = retryAfter(res);
@@ -417,9 +448,8 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   // llama-server's router answers a model whose server exited while loading with a bare "failed to load".
   let text = explainRouterError(`${r.provider} ${s}: ${msg.slice(0, 400)}`);
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
-  if (s >= 400 && s < 500 && refusesReasoning(body)) throw new BackendError(text, 'bad_reasoning', s);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
-  if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
+  if (feature && (s === 400 || s === 422) && refusesThinking(msg, model)) throw new BackendError(text, 'no_think', s);
   const overflow = s >= 400 && s < 500 ? contextOverflow(msg) : undefined;
   if (overflow)
     text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
@@ -561,9 +591,9 @@ function streamError(provider: string, error: unknown): BackendError {
   const overflow = contextOverflow(msg);
   if (overflow) return new RemoteError(text, 400, { overflow });
   if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
-  if (refusesReasoning(JSON.stringify(error))) return new BackendError(text, 'bad_reasoning', 400);
   const code = Number((error as { code?: unknown }).code);
-  return new RemoteError(text, code >= 400 && code < 600 ? code : 500);
+  if (code >= 400 && code < 600) return new RemoteError(text, code);
+  return new RemoteError(text, refusesReasoning(JSON.stringify(error)) ? 400 : 500);
 }
 
 /**
@@ -667,11 +697,11 @@ export class OpenAIBackend implements Backend {
       if (mayHaveArrived(e)) failed.cost = requestCost(r, {});
       throw failed;
     }
-    if (!res.ok || !res.body) await fail(res, r);
+    if (!res.ok || !res.body) await fail(res, r, req.model);
 
     const split = new ThinkSplitter();
     const calls: StreamedCall[] = [];
-    const details: ReasoningDetail[] = [];
+    let details: ReasoningDetail[] | undefined;
     let content = '';
     let thinking = '';
     const retract = (start: string, dropped = 0) => {
@@ -731,6 +761,7 @@ export class OpenAIBackend implements Backend {
         yield { type: 'thinking', text: reasoning };
       }
       if (r.provider === 'openrouter' && Array.isArray(d.reasoning_details)) {
+        details ??= [];
         if (delta) joinDetails(details, d.reasoning_details);
         else details.push(...d.reasoning_details); // a whole message has whole entries
       }

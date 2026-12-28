@@ -183,7 +183,6 @@ export type BackendErrorKind =
   | 'model_not_found'
   | 'no_think' // the model doesn't support thinking
   | 'no_tools' // the model doesn't support tools
-  | 'bad_reasoning' // the server refused the model's own reasoning, sent back to it
   | 'auth'
   | 'bad_request' // includes a prompt longer than the model's context window (BackendError.overflow)
   | 'rate_limit' // the provider answered 429: wait, or check the plan's limits

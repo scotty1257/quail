@@ -6,6 +6,7 @@ import { readShownImages } from '../interaction/images';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
 import type { TurnPins } from '../interaction/turnpins';
 import { readWeatherDisplay, type WeatherDisplay } from '../interaction/weather';
+import { takesReasoningBack } from '../llm/providers';
 import type { ReasoningDetail } from '../llm/reasoningdetails';
 import { CALL_TOOL } from '../tools/meta';
 import type { ShownImage } from '../tools/registry';
@@ -136,6 +137,7 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * where they were, so it does not answer about a picture it never got.
  *
  * `ownReasoning` is what a reply's model reasoned, as OpenRouter gave it, for that model alone (src/agent/ownreasoning.ts).
+ * It is 'gone' once it can't go back any more: `thinking`, which quail read from it, doesn't go in its place either.
  * Whatever hands messages on as they are, other than a save, takes it out first (Conversation.forReaders).
  *
  * `steers` marks a message that the turn before it ended for (src/agent/steer.ts): sent again, it still carries that work
@@ -165,7 +167,7 @@ export type StoredMessage = Message & {
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
   takenFor?: string;
-  ownReasoning?: OwnReasoning;
+  ownReasoning?: OwnReasoning | 'gone';
   steers?: true;
   owes?: Owed;
 };
@@ -183,6 +185,17 @@ export function withoutReasoning<M extends Message>(m: M): M {
   const { ownReasoning: _, ...rest } = m as M & StoredMessage;
   return rest as unknown as M;
 }
+
+/** `m` with the reasoning kept for its model marked as gone, if it has any: no request sends it again. */
+export const withReasoningGone = (m: StoredMessage): StoredMessage =>
+  m.ownReasoning ? { ...m, ownReasoning: 'gone' } : m;
+
+/**
+ * The text of a reply's reasoning, where requests to `model` may carry it. Not through OpenRouter for a reply that came
+ * with `reasoning_details`: those go back, or nothing does.
+ */
+export const replayedThinking = (m: Message, model: string | undefined): string | undefined =>
+  (m as StoredMessage).ownReasoning && model !== undefined && takesReasoningBack(model) ? undefined : m.thinking;
 
 /** What requests carry in place of a message's own text and calls. */
 export type SentTexts = Pick<Message, 'content' | 'tool_calls'>;
@@ -298,7 +311,8 @@ const imagesLost = (count: number) =>
 export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve', model?: string): Message {
   const { content, tool_calls } = asSent(m, model);
   const out: Message = { role: m.role, content: content ?? '' };
-  if (m.role === 'assistant' && reasoning === 'preserve' && m.thinking) out.thinking = m.thinking;
+  const thinking = m.role === 'assistant' && reasoning === 'preserve' && replayedThinking(m, model);
+  if (thinking) out.thinking = thinking;
   const leftOut = leftOutNote(m);
   if (leftOut) out.content += `\n${leftOut}`;
   else if (m.images?.length) out.images = m.images;

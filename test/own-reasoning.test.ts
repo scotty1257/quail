@@ -1,21 +1,37 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { AgentEvent, Session } from '../src/agent/session';
-import { type Config, DEFAULTS, type Mode } from '../src/config';
+import type { StoredMessage } from '../src/agent/request';
 import { runEval, type Task } from '../src/eval';
-import { switchMode } from '../src/interaction/lifecycle';
+import { forkSession, switchMode } from '../src/interaction/lifecycle';
 import { replayFrames } from '../src/interaction/replay';
 import { conversationFile } from '../src/interaction/share';
 import { forgetThinkMarks } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { startMcpServersFrom, stopMcp } from '../src/mcp';
 import { serverAddress, startServer } from '../src/serve';
 import * as store from '../src/store/db';
 import { onTelemetry } from '../src/telemetry';
-import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
+import {
+  BOUND,
+  CLAUDE,
+  call,
+  carriedBy,
+  extending,
+  GPT,
+  LOCAL,
+  messagesOf,
+  read,
+  run,
+  type SessionOptions,
+  sessionOn,
+  thought,
+  whole,
+  words,
+} from './reasoning-session';
 
 /** Claude's reasoning through a conversation: which of it goes back, and where it must never go. */
 
@@ -38,83 +54,12 @@ afterEach(() => {
   llama.reset();
 });
 
-const CLAUDE = 'openrouter/anthropic/claude-opus-5.6';
-const GPT = 'openrouter/openai/gpt-6';
-const LOCAL = 'local/magpie';
-
-async function session(o: { model?: string; mode?: Mode; patch?: Partial<Config>; saved?: string } = {}) {
-  const { createSession } = await import('../src/modes');
-  const { model = CLAUDE, mode = 'code' } = o;
-  const config: Config = {
-    ...structuredClone(DEFAULTS),
-    grounding: 'off',
-    checkpoints: false,
-    escalateAfter: 0,
-    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
-    local: { ...DEFAULTS.local, start: false },
-    models: { ...DEFAULTS.models, chat: model, code: model, work: model, heavy: '', fast: model, embed: '' },
-    ...o.patch,
-  };
-  config.providers = {
-    openrouter: { baseUrl: `${router.base}/v1`, apiKey: 'k' },
-    local: { kind: 'llama-server', baseUrl: `${llama.base}/v1` },
-  };
-  setProviders(config.providers);
-  const saved = o.saved === undefined ? undefined : store.loadSession(o.saved);
-  const cwd = saved?.cwd ?? mkdtempSync(join(tmpdir(), 'quail-own-project-'));
-  for (let i = 0; i < 12; i++) writeFileSync(join(cwd, `${i}.txt`), `alpha ${i}\n`);
-  const s = createSession({ config, mode, cwd, model, ...(saved ? { id: saved.id, messages: saved.messages } : {}) });
-  s.hostedRetryMs = 1;
-  return s;
-}
-
-async function run(s: Session, text: string) {
-  const events: AgentEvent[] = [];
-  for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' }))
-    events.push(e);
-  return events;
-}
-
-/** A reply that reasoned about `words`, signed as Claude signs it. */
-const thought = (words: string, reply: Reply = {}): Reply => ({
-  reasoningDetails: [
-    [{ type: 'reasoning.text', text: `${words} `, format: 'anthropic-claude-v1', index: 0 }],
-    [{ type: 'reasoning.text', signature: `signed-${words}`, format: 'anthropic-claude-v1', index: 0 }],
-  ],
-  ...reply,
-});
-const whole = (words: string) => [
-  { type: 'reasoning.text', text: `${words} `, format: 'anthropic-claude-v1', index: 0, signature: `signed-${words}` },
-];
-const call = (name: string, args: Record<string, unknown> = {}): Reply => ({
-  tool_calls: [{ function: { name, arguments: args } }],
-});
-let reads = 0;
-/** Reads another file each time: quail stops a call that repeats. */
-const read = (): Reply => call('read_file', { path: `${reads++ % 12}.txt` });
+const session = (o: SessionOptions = {}) => sessionOn({ router, llama }, o);
 /** An answer too long to stay through a compaction. */
-const LONG = Array.from({ length: 6000 }, (_, i) => `word${i}`).join(' ');
-
-type Sent = { role: string; content: unknown; reasoning_details?: { signature?: string }[] };
-const messagesOf = (request: Record<string, unknown>) => request.messages as Sent[];
-/** What each request to `fake` carried of the reasoning, by the words of it. */
-const carried = (fake = router) =>
-  fake.requests.map((r) =>
-    messagesOf(r).flatMap((m) => m.reasoning_details?.map((d) => d.signature?.replace('signed-', '')) ?? []),
-  );
-const kept = (messages: readonly Message[]) => messages.filter((m) => 'ownReasoning' in m).length;
-
-/** Whether each request starts with the bytes of the one before it. */
-const extending = (fake: FakeOpenAI) => {
-  const sent = fake.requests.map((r) => [r.tools, ...messagesOf(r)].map((m) => JSON.stringify(m)));
-  return sent.slice(1).map((now, i) => sent[i].every((m, k) => m === now[k]));
-};
-
-const BOUND = {
-  status: 400,
-  message: 'Provider returned error',
-  metadata: { raw: '{"error":{"message":"messages.1.content.0: The block is bound to a different conversation"}}' },
-};
+const LONG = words(6000);
+const carried = () => carriedBy(router);
+const kept = (messages: readonly Message[]) =>
+  messages.filter((m) => typeof (m as StoredMessage).ownReasoning === 'object').length;
 
 describe('requests in a long turn', () => {
   // Claude refuses its reasoning once an earlier message changes, so what quail adds to the newest one has to stay.
@@ -236,6 +181,82 @@ describe('a hosted model that signs its reasoning', () => {
     expect(kept(damaged.conversation.view.messages)).toBe(0);
     await run(damaged, 'and?');
     expect(carried()).toEqual([[]]);
+  });
+
+  it('gets it in a copy of the conversation and after a reopen, whose tool calls keep their ids', async () => {
+    const s = await session({ patch: { context: { default: 40_000 } } });
+    router.script = [thought('old', read()), { content: LONG }, { content: 'short' }];
+    await run(s, 'one');
+    await run(s, 'two');
+    router.script = [{ content: JSON.stringify({ task: 't', progress: 'p' }) }];
+    expect(await s.compact()).toBe('compacted');
+    const two = { tool_calls: [...read().tool_calls!, ...read().tool_calls!] };
+    router.script = [thought('one', two), thought('two', read()), thought('three', { content: 'done' })];
+    await run(s, 'look');
+    router.requests = [];
+    const reopened = await session({ patch: s.config, saved: s.savedId });
+    const copy = forkSession(s, s.conversation.view.messages.length);
+    copy.hostedRetryMs = 1;
+    for (const next of [s, reopened, copy]) {
+      router.script = [{ content: 'ok' }];
+      await run(next, 'and?');
+    }
+    expect(carried()).toEqual(Array.from({ length: 3 }, () => ['one', 'two', 'three']));
+    const ids = router.requests.map((r) => JSON.stringify(r.messages).match(/call_\d+/g));
+    expect(ids[0]).toEqual(['call_0', 'call_1', 'call_0', 'call_1', 'call_2', 'call_2']);
+    expect(ids[1]).toEqual(ids[0]);
+    expect(ids[2]).toEqual(ids[0]);
+  });
+
+  it('gets it while an MCP server connects, but not once the conversation is opened with its tools', async () => {
+    const s = await session();
+    router.script = [thought('one', read()), thought('two', { content: 'done' })];
+    await run(s, 'go');
+    router.requests = [];
+    try {
+      const script = join(__dirname, 'fixtures', 'fake-mcp.mjs');
+      await startMcpServersFrom({ late: { command: process.execPath, args: [script], env: {} } });
+      router.script = [thought('three', { content: 'ok' }), thought('four', { content: 'ok' }), { content: 'ok' }];
+      await run(s, 'still the same tools');
+      const again = await session({ saved: s.savedId });
+      await run(again, 'with its tools');
+      await run(again, 'and on');
+      expect(router.requests.map((r) => JSON.stringify(r.tools).includes('echo'))).toEqual([false, true, true]);
+      expect(carried()).toEqual([['one', 'two'], [], ['four']]);
+    } finally {
+      stopMcp();
+    }
+  });
+
+  it('gets it through a tool that tool_search finds, which changes none of the tools sent', async () => {
+    const s = await session();
+    const far = s.tools.find((t) => t.name === 'list_dir')!;
+    s.tools.push({ ...far, name: 'far_tool', description: 'Lists a far folder.', tier: 'extra' });
+    router.script = [
+      thought('one', call('tool_search', { query: 'far folder' })),
+      thought('two', call('call_tool', { name: 'far_tool', arguments: { path: '.' } })),
+      thought('three', { content: 'done' }),
+      { content: 'ok' },
+    ];
+    await run(s, 'look');
+    await run(s, 'and?');
+    expect(JSON.stringify(router.requests.at(-1)!.messages)).toContain('far_tool');
+    expect(carried()).toEqual([[], ['one'], ['one', 'two'], ['one', 'two', 'three']]);
+    expect(extending(router)).toEqual([true, true, true]);
+  });
+
+  it('gets an empty list back where a reply had one', async () => {
+    const s = await session({ model: 'openrouter/deepseek/deepseek-v4' });
+    const plain = [{ type: 'reasoning.text', text: 'hm', format: 'unknown', index: 0 }];
+    router.script = [
+      { ...read(), reasoningDetails: [plain] },
+      { ...read(), reasoningDetails: [[]] },
+      { ...read() },
+      { content: 'ok' },
+    ];
+    await run(s, 'go');
+    const replies = messagesOf(router.requests.at(-1)!).filter((m) => m.role === 'assistant');
+    expect(replies.map((m) => m.reasoning_details)).toEqual([plain, [], undefined]);
   });
 
   it('is asked once more without it when its server refuses it, and never gets that again', async () => {

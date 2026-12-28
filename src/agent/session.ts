@@ -37,6 +37,7 @@ import {
   makeRoomFor,
   modelSeesImages,
   type Stats,
+  toolsSentTo,
   visionAtOnce,
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelServer, modelsUsed, modelsUsedSince } from '../llm/modeluse';
@@ -50,8 +51,9 @@ import {
   remoteModel,
   runsHere,
   serverOf,
+  takesReasoningBack,
 } from '../llm/providers';
-import { type SentReasoning, sendableDetails } from '../llm/reasoningdetails';
+import { detailChars, type SentReasoning, sendableDetails } from '../llm/reasoningdetails';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { countLoad, prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import {
@@ -64,7 +66,7 @@ import {
   type ThinkLevel,
   thinkOf,
 } from '../llm/thinklevels';
-import { estimateDetails, estimateTokens } from '../llm/tokens';
+import { estimateDetails, estimateTokens, reasoningTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
@@ -160,7 +162,7 @@ import {
   tryItMessage,
 } from './finishnudges';
 import { applySetting, takeSettings } from './livesettings';
-import { carriedReasoning, withReasoningRefused } from './ownreasoning';
+import { type CarriedReasoning, carriedReasoning, withReasoningRefused } from './ownreasoning';
 import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
@@ -221,7 +223,7 @@ import {
   stoppedAnswerNotice,
   waitedNotice,
 } from './turn';
-import { type TurnGuard, TurnState } from './turnstate';
+import { type CountedSize, type TurnGuard, TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
 
 export { type Approval, approvalFor } from './approval';
@@ -411,6 +413,9 @@ export interface PromptHook {
 /** The notice when older tool output was compacted (digested, or removed where no digest came back) to make room. */
 export const TRIMMED_NOTICE = 'Context nearly full — compacted older tool output';
 
+/** The notice when a hosted model stops getting its own reasoning back (forgetReasoning) to make room. */
+const REASONING_LEFT_OUT = 'Context nearly full — left out what the model reasoned earlier';
+
 /** What to do about a model whose window the conversation, or quail's instructions alone, can't be made to fit. */
 const LARGER_WINDOW_ADVICE =
   'Switch to a model with a larger window with /model, or start its server with a larger one and set that under [context] in config.toml.';
@@ -477,12 +482,17 @@ export class Session {
    * many messages that count covers: what was added since is estimated on top (promptTokens). `model` is whose it is:
    * another may get more or less of a long message (countedTokens).
    */
-  private counted = { tokens: 0, messages: 0, model: '' };
+  private counted: CountedSize = { tokens: 0, messages: 0, model: '', reasoning: 0 };
   /**
    * The last count of each model's server, and the messages it covers: for when the model gets the conversation back.
    * `estimated` when the server's reply had no count, so the number is quail's.
    */
-  private countedBy = new Map<string, { tokens: number; messages: readonly StoredMessage[]; estimated: boolean }>();
+  private countedBy = new Map<
+    string,
+    { tokens: number; messages: readonly StoredMessage[]; reasoning: number; estimated: boolean }
+  >();
+  /** What carriedTo last found, and what it was asked about: it reads the whole conversation, pictures included. */
+  private lastCarried?: { about: unknown[]; carried: CarriedReasoning | undefined };
   /**
    * The context window a model's server named when it refused a request as too long, for one smaller than `[context]`
    * says: without it, compaction would aim at a size the server still refuses. Good until /tune has a server load a model
@@ -854,7 +864,8 @@ export class Session {
   }
 
   set lastPromptTokens(tokens: number) {
-    this.counted = { tokens, messages: this.conversation.view.messages.length, model: this.model };
+    const { length } = this.conversation.view.messages;
+    this.counted = { tokens, messages: length, model: this.model, reasoning: tokens ? this.carriedChars() : 0 };
   }
 
   /**
@@ -862,10 +873,46 @@ export class Session {
    * the middle of a turn is partly quail's estimate (snapshot), which must not pass for a count (summaryRoom).
    */
   private takeCount(tokens = 0) {
-    this.lastPromptTokens = tokens;
     const { messages } = this.conversation.view;
+    this.counted = { tokens, messages: messages.length, model: this.model, reasoning: 0 };
     if (tokens && messages.at(-1)?.role === 'assistant' && answeredBy(messages) === this.model)
-      this.countedBy.set(this.model, { tokens, messages, estimated: false });
+      this.countedBy.set(this.model, { tokens, messages, reasoning: 0, estimated: false });
+  }
+
+  /**
+   * The reasoning that a request to `model` with the whole conversation takes along now (carriedReasoning). Before the
+   * first request the instructions aren't settled, and one made for them as they were is good enough for a size.
+   */
+  private carriedTo(model = this.model): CarriedReasoning | undefined {
+    if (!takesReasoningBack(model)) return undefined;
+    const { messages, generation } = this.conversation.view;
+    const about = [generation, model, this.prefix, toolsSentTo(model, this.prefix?.tools)];
+    if (!this.lastCarried?.about.every((x, i) => x === about[i])) {
+      const prefix = this.prefix ?? this.buildPrefix().prefix;
+      const req = buildRequest({ prefix, history: messages, reasoning: 'drop', model });
+      this.lastCarried = { about, carried: carriedReasoning(req, messages, model) };
+    }
+    return this.lastCarried.carried;
+  }
+
+  /** The replies whose reasoning a request to `model` takes along now, with it; undefined when no reply has any. */
+  private reasoningTo(model = this.model): CarriedReasoning['replies'] | undefined {
+    const kept = this.conversation.view.messages.some((m) => m.ownReasoning && m.ownReasoning !== 'gone');
+    return kept ? this.carriedTo(model)?.replies : undefined;
+  }
+
+  /** How much reasoning goes along now with the first `count` messages (default: all), in detailChars. */
+  private carriedChars(count?: number): number {
+    const replies = this.reasoningTo();
+    if (!replies) return 0;
+    const { messages } = this.conversation.view;
+    return messages.slice(0, count).reduce((n, m) => n + detailChars(replies.get(m) ?? []), 0);
+  }
+
+  /** The tokens of `chars` of reasoning (carriedChars); below zero for less of it. */
+  private tokensOfReasoning(chars: number): number {
+    const tokens = reasoningTokens(this.model, Math.abs(chars), { headroom: 0 }) * this.underestimate;
+    return Math.sign(chars) * Math.round(tokens);
   }
 
   /** Share of the usable context the last request filled (0–1). */
@@ -1020,8 +1067,12 @@ export class Session {
     const { saved, generation } = this.conversation.view;
     return {
       generation,
-      // What was added since the count is estimated: the count is saved as one of the whole conversation.
-      words: { ...saved, promptTokens: this.lastPromptTokens && Math.round(this.promptTokens()) },
+      // What was added since the count is estimated: the count is saved as one of the whole conversation, without the
+      // reasoning that goes along, since that may not go any more where the conversation is opened (another day's date).
+      words: {
+        ...saved,
+        promptTokens: this.lastPromptTokens && Math.max(1, Math.round(this.promptTokens() - this.reasoningSize)),
+      },
       about: {
         mode: this.mode,
         model: this.ownModel,
@@ -1244,10 +1295,27 @@ export class Session {
     return Math.ceil(estimateTokens(text, { model, headroom }) * this.underestimate);
   }
 
-  /** The estimated size of a message on this session's model; `headroom` as in estimateTokens. */
-  private messageSizer(headroom?: number, model = this.model): (m: Message) => number {
-    const size = messageTokens(model, reasoningReplay(this.config, model), headroom);
+  /**
+   * The estimated size of a message on this session's model, by its words: what a compaction leaves of it. `headroom` as
+   * in estimateTokens.
+   */
+  private messageSizer(
+    headroom?: number,
+    model = this.model,
+    carried?: CarriedReasoning['replies'],
+  ): (m: Message) => number {
+    const size = messageTokens(model, reasoningReplay(this.config, model), headroom, carried);
     return (m) => Math.ceil(size(m) * this.underestimate);
+  }
+
+  /** messageSizer for a request as the conversation is now: with the reasoning that goes back with a reply. */
+  private requestSizer(headroom?: number, model = this.model): (m: Message) => number {
+    return this.messageSizer(headroom, model, this.reasoningTo(model));
+  }
+
+  /** The tokens of the reasoning that goes along now. */
+  private get reasoningSize(): number {
+    return this.tokensOfReasoning(this.carriedChars());
   }
 
   /** Estimated tokens of the system prompt and tool schemas. Looking doesn't freeze them. */
@@ -1259,18 +1327,25 @@ export class Session {
   /**
    * `counted`, for this session's model. Once something was left out of a message, another model's count says little:
    * it is then what this one's server last counted, while the messages that covers go to it as they did, or else the
-   * other's count with the difference in the long messages, which is rougher.
+   * other's count with the difference in the long messages, which is rougher. Reasoning that the count covers and that
+   * goes back no more is taken off it.
    */
   private get countedTokens(): number {
-    const { tokens, messages, model } = this.counted;
-    if (!tokens || model === this.model || !this.shortenedBefore) return tokens;
-    const sizeOf = this.messageSizer(0);
+    const { tokens, messages, model, reasoning } = this.counted;
+    if (!tokens) return 0;
+    const since = (chars: number, count: number) => this.tokensOfReasoning(this.carriedChars(count) - chars);
+    const change = since(reasoning, messages);
+    if (model === this.model || !this.shortenedBefore) return change ? Math.max(1, tokens + change) : tokens;
     const now = this.conversation.view.messages.slice(0, messages);
     const own = this.countedBy.get(this.model);
-    if (own?.messages.every((m, i) => now[i] && sameFor(this.model, m, now[i])))
-      return own.tokens + now.slice(own.messages.length).reduce((a, m) => a + sizeOf(m), 0);
+    if (own?.messages.every((m, i) => now[i] && sameFor(this.model, m, now[i]))) {
+      const sizeOf = this.requestSizer(0);
+      const known = own.tokens + since(own.reasoning, own.messages.length);
+      return Math.max(1, known) + now.slice(own.messages.length).reduce((a, m) => a + sizeOf(m), 0);
+    }
+    const sizeOf = this.messageSizer(0);
     const more = (m: StoredMessage) => (m.sentTo ? sizeOf(m) - sizeOf(asSent(m, model)) : 0);
-    return Math.max(1, tokens + now.reduce((a, m) => a + more(m), 0));
+    return Math.max(1, tokens + change + now.reduce((a, m) => a + more(m), 0));
   }
 
   /**
@@ -1280,7 +1355,7 @@ export class Session {
    */
   private promptTokens(count = this.conversation.view.messages.length): number {
     const { messages } = this.conversation.view;
-    const sizeOf = this.messageSizer(0);
+    const sizeOf = this.requestSizer(0);
     const size = (from: number, to: number) => messages.slice(from, to).reduce((a, m) => a + sizeOf(m), 0);
     const { counted, countedTokens } = this;
     if (!countedTokens) return this.prefixTokens(0) + size(0, count);
@@ -1383,8 +1458,17 @@ export class Session {
     if (leftOut) yield { type: 'notice', text: leftOut };
   }
 
-  /** Digest old tool output, or drop whole old turns when there is none or that was not enough. */
+  /**
+   * Leave out the reasoning that goes back to the model, digest old tool output, or drop whole old turns, each when the
+   * one before was not there or not enough. The reasoning goes first since it goes anyway with a change before it.
+   */
   private async *dropOldest(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    const reasoning = this.reasoningTo();
+    if (reasoning && this.reasoningSize > SUMMARY_SIZE) {
+      this.forgetReasoning(reasoning);
+      yield { type: 'notice', text: REASONING_LEFT_OUT };
+      if (!this.overWindow) return;
+    }
     if (await this.trimToolOutput(1, signal)) {
       yield { type: 'notice', text: TRIMMED_NOTICE };
       if (!this.overWindow) return;
@@ -1421,7 +1505,7 @@ export class Session {
     const prefix = this.prefixTokens(undefined, model);
     const { messages: some, room } = long ?? { messages, room: this.roomForMessages(model) };
     if (room <= 0) return undefined;
-    const sizeOf = this.messageSizer(undefined, model);
+    const sizeOf = this.requestSizer(undefined, model);
     const cut = shortenMessages(some, room, sizeOf, (t) => this.textTokens(t, undefined, model), model);
     if (!cut.left.length) return undefined;
     const shortened = new Map(some.map((m, i) => [m, cut.messages[i]]));
@@ -1429,7 +1513,11 @@ export class Session {
     const changed = next.some((m, i) => !sameFor(model, m, messages[i]));
     if (changed && !this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => next }).ok)
       return undefined;
-    if (model === this.model) this.lastPromptTokens = prefix + next.reduce((a, m) => a + sizeOf(m), 0);
+    // Sized anew: a message that was cut takes the reasoning after it out of the request.
+    if (model === this.model) {
+      const sizeNow = this.requestSizer();
+      this.lastPromptTokens = prefix + this.conversation.view.messages.reduce((a, m) => a + sizeNow(m), 0);
+    }
     return changed && state.leavesOut(cut.left) ? leftOutNotice(cut.left, model, window) : undefined;
   }
 
@@ -1450,7 +1538,7 @@ export class Session {
     const { messages } = this.conversation.view;
     const long = this.tooLongFor(model, messages);
     const all = this.roomForMessages(model);
-    const sizeOf = this.messageSizer(undefined, model);
+    const sizeOf = this.requestSizer(undefined, model);
     const room = all - messages.reduce((a, m) => a + (long.includes(m) ? 0 : sizeOf(m)), 0);
     return long.length && room >= all / 2 ? { messages: long, room } : undefined;
   }
@@ -1509,13 +1597,13 @@ export class Session {
   private noteOverflow(refused: ContextOverflow, sent: number): string | undefined {
     const known = this.numCtx;
     this.underestimate = 1;
-    const sizeOf = this.messageSizer();
+    const sizeOf = this.requestSizer();
     const estimate =
       this.prefixTokens() + this.conversation.view.messages.slice(0, sent).reduce((a, m) => a + sizeOf(m), 0);
     const window = Math.min(known, refused.window ?? estimate);
     const tokens = Math.max(refused.tokens ?? estimate, window + 1);
     this.underestimate = Math.max(1, tokens / estimate);
-    this.counted = { tokens, messages: sent, model: this.model };
+    this.counted = { tokens, messages: sent, model: this.model, reasoning: this.carriedChars(sent) };
     if (window >= known) return undefined;
     if (refused.window === undefined) {
       this.guessedWindow = { model: this.model, tokens: window };
@@ -1548,7 +1636,7 @@ export class Session {
 
   /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
   private promptEstimate(model: string): number {
-    const tokensOf = messageTokens(model, reasoningReplay(this.config, model));
+    const tokensOf = messageTokens(model, reasoningReplay(this.config, model), undefined, this.reasoningTo(model));
     return this.prefixTokens(undefined, model) + this.conversation.view.messages.reduce((a, m) => a + tokensOf(m), 0);
   }
 
@@ -1591,7 +1679,7 @@ export class Session {
       512,
       Math.floor(this.contextBudget * this.config.compaction.target) -
         estimateTokens(this.frozenPrefix.system, { model: this.model }) -
-        1500,
+        SUMMARY_SIZE,
     );
     const cut = keepFrom(messages, allowance, tokensOf);
     if (cut <= 0) return none;
@@ -1645,6 +1733,7 @@ export class Session {
   async trimToolOutput(keep = 1, signal?: AbortSignal): Promise<number> {
     const asked = this.conversation.view;
     const before = this.promptTokens();
+    const reasoning = this.carriedChars();
     const at = this.trimmable(asked.messages, keep);
     if (!at.length) return 0;
     const digests = await this.digestOutputs(asked.messages, at, signal);
@@ -1653,7 +1742,9 @@ export class Session {
     const { messages, freed } = withDigests(asked.messages, at, digests, 'to free context', size, this.model);
     const applied = this.conversation.apply({ kind: 'rewrite', basis: asked.generation, map: () => messages });
     if (!applied.ok) return 0;
-    this.lastPromptTokens = Math.max(0, before - freed);
+    const { length } = applied.view.messages;
+    // The reasoning after a removed output goes with it (countedTokens): `before` still has it.
+    this.counted = { tokens: Math.max(0, before - freed), messages: length, model: this.model, reasoning };
     return freed;
   }
 
@@ -1798,7 +1889,7 @@ export class Session {
   }
 
   /**
-   * messageSizer with the pictures a message carries, for what a compaction takes out: left out of the size, a
+   * messageSizer with the pictures a message carries, for what a compaction keeps and takes out: left out of the size, a
    * conversation full of them had nothing to take out and was sent past the window. Only the server knows what one
    * takes, so it is what the server counted above the words, shared among them; 0 when it has counted nothing.
    */
@@ -1808,7 +1899,8 @@ export class Session {
     const counted = this.conversation.view.messages.slice(0, this.counted.messages);
     const pictures = counted.reduce((n, m) => n + sent(m), 0);
     if (!pictures || !this.lastPromptTokens) return sizeOf;
-    const words = this.prefixTokens(0) + counted.reduce((n, m) => n + this.messageSizer(0)(m), 0);
+    const inWords = this.requestSizer(0);
+    const words = this.prefixTokens(0) + counted.reduce((n, m) => n + inWords(m), 0);
     const each = Math.max(0, this.lastPromptTokens - words) / pictures;
     return (m) => sizeOf(m) + Math.ceil(sent(m) * each);
   }
@@ -1833,15 +1925,18 @@ export class Session {
       512,
       Math.floor((budget ?? this.contextBudget) * this.config.compaction.target) -
         estimateTokens(system, { model: this.model }) -
-        1500,
+        SUMMARY_SIZE,
     );
     const cut = keepFrom(messages, allowance, tokensOf);
     const older = oldToolOutput(messages, { from: cut, keep: 3, big: (m) => tokensOf(m) > 300 });
     const plan = { cut, older, allowance };
     if (cut > 0 || older.length || this.overWindow) return plan;
-    // Over the target with nothing else to take, compact() still replaces all but the newest tool output.
-    const over = messages.reduce((a, m) => a + tokensOf(m), 0) > allowance;
-    return over && this.trimmable(messages, 1).length ? plan : undefined;
+    // Over the target with nothing else to take, compact() still replaces all but the newest tool output, and the
+    // summary takes the place of the reasoning that goes along, when that is the longer of the two.
+    const size = messages.reduce((a, m) => a + tokensOf(m), 0);
+    const reasoning = this.reasoningSize;
+    if (reasoning > SUMMARY_SIZE && size + reasoning > allowance) return plan;
+    return size > allowance && this.trimmable(messages, 1).length ? plan : undefined;
   }
 
   /**
@@ -2601,8 +2696,8 @@ export class Session {
     return { type: 'notice', text: what };
   }
 
-  /** The server refused the reasoning of these replies: none of it is sent again, so that later requests agree. */
-  private forgetReasoning(replies: ReadonlySet<Message>) {
+  /** The reasoning of these replies was refused, or takes too much room: it is never sent again, so requests agree. */
+  private forgetReasoning(replies: CarriedReasoning['replies']) {
     this.conversation.apply({ kind: 'rewrite', map: (messages) => withReasoningRefused(messages, replies) });
   }
 
@@ -2636,7 +2731,7 @@ export class Session {
     const reasoning = reasoningReplay(this.config, this.model);
     const { messages: history } = this.conversation.view;
     const req = buildRequest({ prefix: this.frozenPrefix, history, reasoning, model: this.model });
-    const carried = carriedReasoning(req, history, this.model);
+    const carried = this.carriedTo();
     let own = carried?.details;
     // The owner's level as this request read it: they may change it while the reply streams.
     const chosenThink = this.think;
@@ -3084,7 +3179,7 @@ export class Session {
     // evalTokens includes thinking; it stays in the context only when reasoning is replayed, or goes back as it came.
     const { thinking } = m;
     const { ownReasoning } = o;
-    const goesBack = o.reasoning === 'preserve' || (ownReasoning && sendableDetails(ownReasoning.details).length > 0);
+    const goesBack = ownReasoning ? sendableDetails(ownReasoning.details).length > 0 : o.reasoning === 'preserve';
     const thinkTokens = thinking && !goesBack ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
     // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
     // complete, for the transcript a client draws; it is never sent back.
@@ -3101,6 +3196,7 @@ export class Session {
     this.countedBy.set(this.model, {
       tokens: this.counted.tokens,
       messages: this.conversation.view.messages,
+      reasoning: this.counted.reasoning,
       estimated: !!stats.metrics.promptEstimated,
     });
     this.underestimate = 1;
@@ -3794,6 +3890,9 @@ const REPLY_ROOM = 8192;
  * room, which the server had to read anew.
  */
 const SUMMARY_ROOM = 4096;
+
+/** About the most tokens a summary takes in the conversation, for how much of it a compaction keeps beside it. */
+const SUMMARY_SIZE = 1500;
 
 /**
  * The share of the usual room that messages get when they are cut again for the same model, so the next cut is further

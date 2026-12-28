@@ -1,8 +1,15 @@
-import type { Message } from 'ollama';
+import type { Message, Tool } from 'ollama';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { messageTokens } from '../src/agent/compaction';
 import { carriedReasoning, withReadReasoning } from '../src/agent/ownreasoning';
-import { type BuiltRequest, buildRequest, type StoredMessage } from '../src/agent/request';
-import type { BackendError, ChatRequest } from '../src/llm/backend';
+import {
+  type BuiltRequest,
+  buildRequest,
+  canonicalMessage,
+  type OwnReasoning,
+  type StoredMessage,
+} from '../src/agent/request';
+import type { ChatRequest } from '../src/llm/backend';
 import { type ChatOptions, chatStream, forgetThinkMarks, type StreamEvent } from '../src/llm/client';
 import { LlamaServerBackend } from '../src/llm/llamaserver';
 import { OpenAIBackend, toOpenAIMessages } from '../src/llm/openai';
@@ -88,13 +95,13 @@ describe('joining streamed reasoning', () => {
 });
 
 describe('reading a list of entries', () => {
-  it('takes what OpenRouter sends, nulls included', () => {
+  it('takes what OpenRouter sends, nulls included, and an empty list, which some models want back', () => {
     const list = [text('a', { id: null, index: 0, signature: null }), encrypted('AA', { id: 'e1' }), { type: 'new' }];
     expect(readDetails(list)).toEqual(list);
+    expect(readDetails([])).toEqual([]);
   });
 
   it.each([
-    ['nothing', []],
     ['no list', { 0: text('a') }],
     ['an entry that is no object', [text('a'), 'b']],
     ['an entry without a type', [{ text: 'a' }]],
@@ -116,7 +123,9 @@ describe('what a server takes back', () => {
     expect(sendableDetails([text('a', { ...gemini, signature: 's' }), encrypted('AA', gemini)])).toEqual([
       encrypted('AA', gemini),
     ]);
-    const other = [{ type: 'reasoning.text', text: 'a' }, summary('b')];
+    // Without a format the text is taken for Claude's, as OpenRouter's own SDK does.
+    expect(sendableDetails([{ type: 'reasoning.text', text: 'a' }, summary('b')])).toEqual([summary('b')]);
+    const other = [{ type: 'reasoning.text', text: 'a', format: 'unknown' }, summary('b')];
     expect(sendableDetails(other)).toBe(other);
   });
 
@@ -160,6 +169,12 @@ describe('a reply from OpenRouter', () => {
     expect((await doneOf({ reasoningDetails: [entries], content: 'ok', whole: how })).reasoningDetails).toEqual(
       entries,
     );
+  });
+
+  it('has an empty list when the server sent one, and none when it sent none', async () => {
+    expect((await doneOf({ reasoningDetails: [[]], content: 'ok' })).reasoningDetails).toEqual([]);
+    expect((await doneOf({ reasoningDetails: [], content: 'ok', whole: 'json' })).reasoningDetails).toEqual([]);
+    expect(await doneOf({ content: 'ok' })).not.toHaveProperty('reasoningDetails');
   });
 
   it('has none when a piece could not be read', async () => {
@@ -270,7 +285,7 @@ describe('a server that refuses the reasoning', () => {
 
   it('is asked only once more', async () => {
     router.script = [{ error: passedOn(BOUND) }, { error: passedOn(BOUND) }];
-    await expect(ask()).rejects.toMatchObject({ kind: 'bad_reasoning' } satisfies Partial<BackendError>);
+    await expect(ask()).rejects.toThrow('Provider returned error');
     expect(router.requests).toHaveLength(2);
   });
 
@@ -288,10 +303,43 @@ describe('a server that refuses the reasoning', () => {
   });
 });
 
+describe('the text of reasoning that came as details', () => {
+  const claude = 'openrouter/anthropic/claude-opus-5.6';
+  const reply = (ownReasoning?: StoredMessage['ownReasoning']): StoredMessage => ({
+    role: 'assistant',
+    content: 'ok',
+    thinking: 'hm '.repeat(400),
+    by: claude,
+    ...(ownReasoning ? { ownReasoning } : {}),
+  });
+  const sent = (m: StoredMessage, to: string) => {
+    setProviders(DEFAULT_PROVIDERS);
+    return canonicalMessage(m, 'preserve', to).thinking;
+  };
+
+  it('never goes through OpenRouter, also when the details are gone, and is not counted there', () => {
+    for (const own of [{ details: [], answered: '0' }, 'gone'] as const)
+      for (const to of [claude, 'openrouter/openai/gpt-6']) {
+        expect(sent(reply(own), to)).toBeUndefined();
+        expect(messageTokens(to, 'preserve', 0)(reply(own))).toBeLessThan(5);
+      }
+    expect(sent(reply(), claude)).toBe(reply().thinking);
+  });
+
+  it('goes to any other model as it always did', () => {
+    for (const to of ['qwen3:4b', 'local/magpie', 'nous/Hermes-4-70B']) {
+      expect(sent(reply('gone'), to)).toBe(reply().thinking);
+      expect(canonicalMessage(reply('gone'), 'preserve', to)).toEqual(canonicalMessage(reply(), 'preserve', to));
+      expect(messageTokens(to, 'preserve', 0)(reply('gone'))).toBeGreaterThan(200);
+    }
+  });
+});
+
 describe('which reasoning goes back', () => {
   const model = 'openrouter/anthropic/claude-opus-5.6';
   const prefix = { system: 'sys', tools: [] };
-  const built = (history: StoredMessage[], over: Partial<{ system: string }> = {}, to = model) => {
+  type Prefix = { system: string; tools: Tool[] };
+  const built = (history: StoredMessage[], over: Partial<Prefix> = {}, to = model) => {
     setProviders(DEFAULT_PROVIDERS);
     const req: BuiltRequest = buildRequest({ prefix: { ...prefix, ...over }, history, reasoning: 'drop', model: to });
     return carriedReasoning(req, history, to);
@@ -311,14 +359,16 @@ describe('which reasoning goes back', () => {
     for (const q of ['one', 'two', 'three']) history = answered(history.concat(user(q)), { details: signed(q) });
     return history;
   };
-  const places = (history: StoredMessage[], ...rest: [Partial<{ system: string }>?, string?]) =>
+  const places = (history: StoredMessage[], ...rest: [Partial<Prefix>?, string?]) =>
     [...(built(history, ...rest)?.details.keys() ?? [])].sort();
 
   it('is all of it while nothing before it changed', () => {
     const history = [...three(), user('four')];
     expect(places(history)).toEqual([2, 4, 6]);
     expect(built(history)?.details.get(4)).toEqual(signed('two'));
-    expect(built(history)?.replies).toEqual(new Set([history[1], history[3], history[5]]));
+    expect(built(history)?.replies).toEqual(
+      new Map([1, 3, 5].map((at, i) => [history[at], signed(['one', 'two', 'three'][i])])),
+    );
   });
 
   it('is what came after a change, never with a piece missing in between', () => {
@@ -338,6 +388,20 @@ describe('which reasoning goes back', () => {
     expect(places(history)).toEqual([2, 8]);
   });
 
+  it('takes an empty list along with the rest, and goes on past one that no longer fits', () => {
+    const middle = answered([...answered([user('one')], { details: signed('one') }), user('two')], { details: [] });
+    const history = answered([...middle, user('three')], { details: signed('three') });
+    expect([...built(history)!.details].map(([at, d]) => [at, d.length]).sort()).toEqual([
+      [2, 1],
+      [4, 0],
+      [6, 1],
+    ]);
+    // An empty list holds nothing that could be missing.
+    const [q1, a1, q2, a2, ...rest] = history;
+    const moved = { ...a2, ownReasoning: { details: [], answered: '0'.repeat(64) } };
+    expect(places([q1, a1, q2, moved, ...rest])).toEqual([2, 6]);
+  });
+
   it('ends at a reply of another model that reasoned, and is none for that model', () => {
     const other = 'openrouter/openai/gpt-6';
     const history = answered([...three(), user('four')], { by: other, details: [encrypted('AA')] });
@@ -345,8 +409,11 @@ describe('which reasoning goes back', () => {
     expect(places(history, {}, other)).toEqual([8]);
   });
 
-  it('is none after the system prompt changed, and none at all for a model elsewhere', () => {
+  it('is none after the system prompt or the tools changed, and none at all for a model elsewhere', () => {
+    expect(places(three())).toEqual([2, 4, 6]);
     expect(places(three(), { system: 'other' })).toEqual([]);
+    const tools: Tool[] = [{ type: 'function', function: { name: 'ls', description: 'Lists files.' } }];
+    expect(places(three(), { tools })).toEqual([]);
     for (const elsewhere of ['nous/Hermes-4-70B', 'local/magpie', 'qwen3:4b'])
       expect(built(three(), {}, elsewhere)).toBeUndefined();
   });
@@ -362,22 +429,23 @@ describe('which reasoning goes back', () => {
     expect(places([...asked, { ...result, content: '[removed]' }, history[3]])).toEqual([]);
   });
 
-  it('reads a saved reply strictly: anything damaged is dropped', () => {
+  it('reads a saved reply strictly: anything damaged is gone', () => {
     const reply = three()[1];
-    expect(withReadReasoning(reply)).toBe(reply);
-    const good = reply.ownReasoning;
+    const good = reply.ownReasoning as OwnReasoning;
+    const gone: StoredMessage = { ...reply, ownReasoning: 'gone' };
+    for (const kept of [reply, gone, { ...reply, ownReasoning: { ...good, details: [] } }])
+      expect(withReadReasoning(kept)).toBe(kept);
     const damaged: unknown[] = [
       null,
       'x',
       {},
       { ...good, answered: undefined },
       { ...good, answered: 'abc' },
-      { ...good, details: [] },
       { ...good, details: [{ type: 'reasoning.text', text: 5 }] },
       { ...good, details: 'x' },
     ];
     for (const ownReasoning of damaged)
-      expect(withReadReasoning({ ...reply, ownReasoning } as StoredMessage)).not.toHaveProperty('ownReasoning');
+      expect(withReadReasoning({ ...reply, ownReasoning } as StoredMessage)).toEqual(gone);
     expect(withReadReasoning({ ...reply, role: 'user' })).not.toHaveProperty('ownReasoning');
   });
 });
