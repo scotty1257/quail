@@ -858,23 +858,31 @@ The answer, in `decision.answer` and back in `approval.answered`, is
 
 ## Protocol 1.32
 
-1.32 changes no earlier shape. It adds two methods and an optional field, for the Projects page. Any client of the hub
-may send both; the stdio helper serves neither.
+1.32 changes no earlier shape. It adds two methods and some optional fields, for the Projects page. Any client of the
+hub may send both methods; the stdio helper serves neither.
 
 - `projects.glance`: what a card says of each folder a client lists. It takes `{ paths }`, from 1 to 100 whole paths,
   and replies with `{ projects }`, one for each path, in the same order: `{ path, git?, total, conversations }`. `path`
   is as it was asked for. `total` is how many conversations are saved in that very folder, by this path or its real
-  one, and `conversations` are the three newest, as `sessions.list` sends them. `git` is `{ branch?, changed }` for the
-  repository the folder is in: `changed` counts the files changed, staged or untracked, without submodules, and
-  `branch` is left out when the head is detached.
-- There is no `git` for a folder in no repository, for one that is gone or outside the engine's roots, or when git
-  fails or takes over two seconds. The rest of the answer is there all the same. The engine looks at four folders at a
-  time and replies once, so the reply waits for the slow ones.
+  one, and `conversations` are the three newest, as `sessions.list` sends them. `git` is `{ branch?, changed }`:
+  `branch` is that of the repository the folder is in, left out when the head is detached, and `changed` counts the
+  files in the folder itself that are changed, staged or untracked, without submodules.
+- There is no `git` for a folder in no repository, for one that a repository above it ignores or keeps no file of, for
+  one that is gone or outside the engine's roots, or when git fails or takes over two seconds. The rest of the answer is
+  there all the same. The engine looks at four folders at a time and replies once, so the reply waits for the slow ones.
 - git runs nothing that the repository's own config names (fsmonitor, filters, hooks), fetches nothing and writes no
   index.
 - `projects.pin`: takes `{ name, pinned }`, a clone's name from `projects.list`, and replies with `{ pinned }`. A name
   that is not in the list is `notFound`. `projects.list` then sends the clone with `pinnedAt`, in ms, and in its usual
   place: the client puts the pinned ones first. Pinning one that is pinned keeps its time, and removing a clone drops
   its pin.
+
+- A row of `projects.list` also says when the clone was last used: `used`, in ms, is the time of its newest conversation
+  in any mode, and `mode` (`code` or `work`) that of its newest conversation in either. Each is left out when there is
+  none.
+- `sessions.list` takes an optional `folder`, a whole path. It then answers only for the conversations of that very
+  folder, matched as `projects.glance` matches them, so there are as many as its `total` (up to `limit`, at most 500).
+  The other params work as before, within the folder: a `query` is searched there before `limit` cuts it, and an
+  `include` of another folder adds no row.
 
 No frame tells the other clients of a pin. They have it when they read the list again.

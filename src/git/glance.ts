@@ -8,19 +8,23 @@ const run = promisify(execFile);
 export interface GitGlance {
   /** Left out when the head is detached. */
   branch?: string;
-  /** Files changed, staged or untracked, each once; a folder with nothing tracked in it is one, as in `git status`. */
+  /**
+   * The files in the folder that are changed, staged or untracked, each once. A folder in it with nothing tracked is one,
+   * as in `git status`.
+   */
   changed: number;
 }
 
-/** How long git may take over one folder, both its commands together. */
+/** How long git may take over one folder, all its commands together. */
 const GLANCE_MS = 2000;
 /** Room for the status of a repository with some 100,000 changed files. */
 const MAX_OUTPUT = 50_000_000;
 
 /**
- * The branch of the repository `folder` is in, and how many of its files are not as they were committed: of the whole
- * repository, also when the folder is below its top. Undefined when the folder is in no repository, and when git fails,
- * takes longer than `withinMs` or can't be kept from running what the repository names.
+ * The branch of the repository `folder` is in, and how many files in the folder are not as they were committed. What
+ * changed elsewhere in the repository is not the folder's. Undefined when the folder is in no repository, or in one above
+ * it that keeps none of its files, as a home folder's dotfiles do: that one's branch says nothing about it. Undefined
+ * also when git fails, takes longer than `withinMs` or can't be kept from running what the repository names.
  *
  * It is for a page that lists folders, so looking at one must neither change it nor run anything from it. `git status`
  * alone would: it starts the fsmonitor, the filters and, once it has written the index, the hook that .git/config names,
@@ -33,8 +37,10 @@ export function gitGlance(folder: string, withinMs = GLANCE_MS): Promise<GitGlan
   return inTurn(async () => {
     const late = AbortSignal.timeout(withinMs);
     try {
-      const itsOwn = await ownConfigKeys(folder, late);
-      return glanceOf(await git(folder, STATUS, [NO_FSMONITOR, ...withoutPrograms(itsOwn)], late));
+      const settings = [NO_FSMONITOR, ...withoutPrograms(await ownConfigKeys(folder, late))];
+      const ask = (...args: string[]) => git(folder, args, settings, late);
+      const status = (await ask(...STATUS)).split('\0');
+      return (await isKept(status, ask)) ? glanceOf(status) : undefined;
     } catch {
       return undefined;
     }
@@ -43,11 +49,12 @@ export function gitGlance(folder: string, withinMs = GLANCE_MS): Promise<GitGlan
 
 /**
  * Submodules are left out altogether: to say whether one has changes git starts another `git status` in it, which
- * follows the submodule's own config. Without renames git need not read the files' contents to pair them up.
+ * follows the submodule's own config. Without renames git need not read the files' contents to pair them up. The `.` is
+ * the folder, where git starts; its name would be read as a pattern.
  */
 const STATUS = [
   ...['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z'],
-  ...['--no-renames', '--ignore-submodules=all'],
+  ...['--no-renames', '--ignore-submodules=all', '--', '.'],
 ];
 
 /** A setting for one run of git, which wins over every config file. */
@@ -135,13 +142,22 @@ function withoutPrograms(keys: string[]): Setting[] {
   ];
 }
 
+/**
+ * Whether the repository keeps anything of the folder: a file in it, or the folder is the repository's own top, however
+ * new. The status doesn't say of one with no changes, which looks the same as an ignored one.
+ */
+async function isKept(status: string[], ask: (...args: string[]) => Promise<string>): Promise<boolean> {
+  if (status.some((line) => /^[12u] /.test(line))) return true;
+  const isTop = (await ask('rev-parse', '--show-prefix')).trim() === '';
+  return isTop || (await ask('ls-files', '-z', '--', '.')) !== '';
+}
+
 /** What `git status --porcelain=v2 -z` says: headers (`# branch.head main`), then an entry for each file. */
-function glanceOf(status: string): GitGlance {
-  const lines = status.split('\0');
-  const head = lines.find((line) => line.startsWith(BRANCH))?.slice(BRANCH.length);
+function glanceOf(status: string[]): GitGlance {
+  const head = status.find((line) => line.startsWith(BRANCH))?.slice(BRANCH.length);
   if (head === undefined) throw new Error('git left out the branch.');
   // Changed, renamed, unmerged and untracked.
-  const changed = lines.filter((line) => /^[12u?] /.test(line)).length;
+  const changed = status.filter((line) => /^[12u?] /.test(line)).length;
   return { ...(head !== DETACHED && { branch: head }), changed };
 }
 

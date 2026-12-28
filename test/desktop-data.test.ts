@@ -65,6 +65,12 @@ function saveSession(id: string, title: string, text = 'hello') {
   store.saveSession({ id, mode: 'chat', model: 'small', title, cwd: project }, [{ role: 'user', content: text }]);
 }
 
+/** Saves a conversation in a folder, last active `at`. */
+function saveIn(cwd: string, id: string, at: number, mode = 'code') {
+  store.saveSession({ id, mode, model: 'small', title: id, cwd }, [{ role: 'user', content: `about ${id}` }]);
+  store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(at, id);
+}
+
 describe('sessions', () => {
   it('lets a running turn stream on while it searches', async () => {
     for (let i = 0; i < 40; i++) saveSession(`s-${i}`, 'Trip', 'two nights in Lisbon');
@@ -979,6 +985,49 @@ describe('projects', () => {
   });
 });
 
+describe('when projects.list says a project was last used', () => {
+  let projects = '';
+  const rows = async () =>
+    Object.fromEntries(((await result('projects.list')).projects as ProjectRow[]).map((p) => [p.name, p]));
+
+  beforeEach(() => {
+    projects = join(realpathSync(mkdtempSync(join(tmpdir(), 'quail-data-ws-'))), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    for (const name of ['app', 'site']) mkdirSync(join(projects, name), { recursive: true });
+  });
+
+  it('is the time of its newest conversation in any mode, with the mode of its newest code or work one', async () => {
+    const site = join(projects, 'site');
+    saveIn(site, 'u-code', 1000, 'code');
+    saveIn(site, 'u-work', 2000, 'work');
+    saveIn(site, 'u-chat', 3000, 'chat');
+    saveIn(join(site, 'src'), 'u-below', 9000, 'code');
+    expect((await rows()).site).toMatchObject({ used: 3000, mode: 'work' });
+    saveIn(site, 'u-code', 4000, 'code');
+    expect((await rows()).site).toMatchObject({ used: 4000, mode: 'code' });
+  });
+
+  it('is left out for a project with no conversation, and its mode for one with neither code nor work', async () => {
+    saveIn(join(projects, 'app'), 'u-chat', 3000, 'chat');
+    const { app, site } = await rows();
+    expect(app.used).toBe(3000);
+    expect(app).not.toHaveProperty('mode');
+    expect(site).not.toHaveProperty('used');
+    expect(site).not.toHaveProperty('mode');
+  });
+
+  it('goes by the same paths as its card: also the real one, when the projects folder is a symlink', async () => {
+    const link = `${projects}-link`;
+    symlinkSync(projects, link);
+    vi.stubEnv('QUAIL_PROJECTS_DIR', link);
+    saveIn(join(projects, 'site'), 'u-real', 1000, 'work');
+    const { site } = await rows();
+    expect(site).toMatchObject({ path: join(link, 'site'), used: 1000, mode: 'work' });
+    const [card] = (await result('projects.glance', { paths: [site.path] })).projects as ProjectGlance[];
+    expect(card.conversations.map((c) => c.updated)).toEqual([site.used]);
+  });
+});
+
 describe('projects.pin', () => {
   let projects = '';
   const listed = async () => (await result('projects.list')).projects as ProjectRow[];
@@ -1041,12 +1090,6 @@ describe('projects.glance', () => {
     git(dir, 'init', '-q', '-b', 'main');
     writeFileSync(join(dir, 'new.txt'), '');
     return dir;
-  };
-  /** Saves a conversation in a folder, last active `at`. */
-  const saveIn = (cwd: string, id: string, at: number, mode = 'code') => {
-    const words = { role: 'user' as const, content: `about ${id}` };
-    store.saveSession({ id, mode, model: 'small', title: id, cwd }, [words]);
-    store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(at, id);
   };
   const ids = (glance: ProjectGlance) => glance.conversations.map((c) => c.id);
 
@@ -1136,6 +1179,69 @@ describe('projects.glance', () => {
     expect(Date.now() - started).toBeLessThan(8000);
     expect(first).toEqual({ path: stuck, total: 1, conversations: [expect.objectContaining({ id: 'g-stuck' })] });
     expect(second.git).toEqual({ branch: 'main', changed: 1 });
+  });
+});
+
+describe('the list of one folder', () => {
+  const listed = async (params: Record<string, unknown>) =>
+    ((await result('sessions.list', params)).sessions as { id: string }[]).map((s) => s.id);
+  const totalOf = async (folder: string) =>
+    ((await result('projects.glance', { paths: [folder] })).projects as ProjectGlance[])[0].total;
+
+  it('has all of its conversations, however many newer ones there are elsewhere: as many as its card says', async () => {
+    store.inTransaction(() => {
+      for (let i = 0; i < 205; i++) saveIn('/elsewhere', `e-${i}`, 10_000 + i);
+      for (let i = 0; i < 5; i++) saveIn(project, `p-${i}`, 1000 + i);
+      saveIn(join(project, 'src'), 'p-below', 20_000);
+      saveIn(`${project}-2`, 'p-beside', 20_001);
+    });
+    expect((await listed({ limit: 200 })).filter((id) => id.startsWith('p-'))).toEqual(['p-beside', 'p-below']);
+    const ids = await listed({ folder: project, limit: 200 });
+    expect(ids).toEqual(['p-4', 'p-3', 'p-2', 'p-1', 'p-0']);
+    expect(await totalOf(project)).toBe(ids.length);
+    expect(await listed({ folder: join(project, 'gone') })).toEqual([]);
+  });
+
+  it("finds those saved under the folder's real path by a symlink to it, as the card does", async () => {
+    const link = join(mkdtempSync(join(tmpdir(), 'quail-data-link-')), 'link');
+    symlinkSync(project, link);
+    saveIn(project, 'p-real', 1000);
+    saveIn(link, 'p-link', 2000);
+    for (const [folder, ids] of [
+      [link, ['p-link', 'p-real']],
+      [project, ['p-real']],
+      [`${project}/`, ['p-real']],
+    ] as const) {
+      expect(await listed({ folder }), folder).toEqual(ids);
+      expect(await totalOf(folder), folder).toBe(ids.length);
+    }
+  });
+
+  it('puts its own pinned ones first, and keeps to the limit and the mode', async () => {
+    for (let i = 0; i < 5; i++) saveIn(project, `p-${i}`, 1000 + i, i % 2 ? 'chat' : 'code');
+    saveIn('/elsewhere', 'e-pinned', 9000);
+    for (const id of ['p-0', 'e-pinned']) store.pinSession(id, true);
+    expect(await listed({ folder: project })).toEqual(['p-0', 'p-4', 'p-3', 'p-2', 'p-1']);
+    expect(await listed({ folder: project, limit: 3 })).toEqual(['p-0', 'p-4', 'p-3']);
+    expect(await listed({ folder: project, mode: 'chat' })).toEqual(['p-3', 'p-1']);
+  });
+
+  it('has the conversation the page has open however old it is, but not one of another folder', async () => {
+    for (let i = 0; i < 5; i++) saveIn(project, `p-${i}`, 1000 + i);
+    saveIn('/elsewhere', 'e-open', 9000);
+    expect(await listed({ folder: project, limit: 2, include: 'p-0' })).toEqual(['p-4', 'p-0']);
+    expect(await listed({ folder: project, include: 'e-open' })).toEqual(['p-4', 'p-3', 'p-2', 'p-1', 'p-0']);
+  });
+
+  it('is searched before the limit cuts it, in the messages and in the titles alone', async () => {
+    for (let i = 0; i < 25; i++) saveIn('/elsewhere', `trip ${i}`, 9000 + i);
+    saveIn(project, 'trip home', 1000);
+    saveIn(project, 'p-other', 2000);
+    for (const more of [{}, { titles: true }]) {
+      expect(await listed({ query: 'trip', limit: 5, ...more })).not.toContain('trip home');
+      expect(await listed({ folder: project, query: 'trip', limit: 5, ...more })).toEqual(['trip home']);
+    }
+    expect(await listed({ folder: project, query: 'about trip', limit: 5 })).toEqual(['trip home']);
   });
 });
 

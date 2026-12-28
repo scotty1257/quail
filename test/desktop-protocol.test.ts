@@ -137,6 +137,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-session-revise.json',
       'request-session-share.json',
       'request-sessions-inspect.json',
+      'request-sessions-list-folder.json',
       'request-sessions-list.json',
       'request-sessions-pin.json',
       'request-sessions-seen-turn.json',
@@ -324,6 +325,14 @@ describe('request params are checked against their method', () => {
     expect(glance([`/${'x'.repeat(4096)}`])).toBe(false);
     expect(glance([''])).toBe(false);
     expect(glance('/srv/1')).toBe(false);
+  });
+
+  it('takes the whole path of one folder for the list of its conversations (1.32)', () => {
+    const list = (folder: unknown) =>
+      decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r1', method: 'sessions.list', params: { folder } })).ok;
+    expect(list('/srv/site')).toBe(true);
+    for (const folder of ['site', './site', '~/site', '', `/${'x'.repeat(4096)}`, ['/srv/site'], null])
+      expect(list(folder), JSON.stringify(folder)).toBe(false);
   });
 
   it('takes a search of the titles alone, and nothing but yes or no for it (1.30)', () => {

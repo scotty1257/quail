@@ -196,7 +196,8 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'unseen_at', 'INTEGER');
     handle.exec('CREATE INDEX IF NOT EXISTS sessions_unseen ON sessions(unseen_at) WHERE unseen_at IS NOT NULL');
     // A folder's conversations, for its card on the Projects page (sessionsIn), and the newest of them for `quail -c`.
-    handle.exec('CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd, updated DESC)');
+    // The mode is in it so that lastUseIn reads the index alone.
+    handle.exec('CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd, updated DESC, mode)');
     // The clones pinned to the top of quail web's Projects page, and when (ms since the epoch).
     handle.exec('CREATE TABLE IF NOT EXISTS pinned_projects (name TEXT PRIMARY KEY, pinned_at INTEGER NOT NULL)');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
@@ -768,13 +769,29 @@ export function loadCheckpoints(id: string): SavedCheckpoint[] {
   }
 }
 
-export function listSessions(mode?: string, limit = 15): SessionRow[] {
+/** The newest saved sessions: of one mode when it is given, and of one folder when its `paths` are (heldTo). */
+export function listSessions(mode?: string, limit = 15, paths?: string[]): SessionRow[] {
+  const { where, values } = heldTo(mode, paths);
   const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions
-    ${mode ? 'WHERE mode = ?' : ''} ORDER BY updated DESC LIMIT ?`;
-  const args = mode ? [mode, limit] : [limit];
+    ${where} ORDER BY updated DESC LIMIT ?`;
   return getDb()
     .prepare(sql)
-    .all(...args) as unknown as SessionRow[];
+    .all(...values, limit) as unknown as SessionRow[];
+}
+
+/**
+ * The WHERE that holds a list to the sessions of one mode and to those saved in one folder, each only when it is given,
+ * after the tests in `also`; and what it binds. `paths` are the names the folder goes by (as it was opened, and its
+ * real path), each matched whole: a conversation in a folder below it is not its own.
+ */
+function heldTo(mode?: string, paths?: string[], also: string[] = []): { where: string; values: string[] } {
+  const tests = [...also];
+  if (mode) tests.push('mode = ?');
+  if (paths) tests.push(`cwd IN (${paths.map(() => '?').join(', ')})`);
+  return {
+    where: tests.length ? `WHERE ${tests.join(' AND ')}` : '',
+    values: [...(mode ? [mode] : []), ...(paths ?? [])],
+  };
 }
 
 /** The row listSessions would give the session saved under exactly this id, however old, or undefined for none. */
@@ -785,27 +802,32 @@ export function sessionRow(id: string): SessionRow | undefined {
   return row?.id === id ? row : undefined;
 }
 
-/** The queries of sessionsIn, with a `?` in `folders` for each folder; exported for the test that an index answers. */
-export const SESSIONS_IN = {
-  total: (folders: string) => `SELECT count(*) AS total FROM sessions WHERE cwd IN (${folders})`,
-  latest: (folders: string) => `SELECT id, mode, model, title, cwd, created, updated FROM sessions
-    WHERE cwd IN (${folders}) ORDER BY updated DESC LIMIT ?`,
-};
-
 /**
- * The conversations saved in one folder, in any mode: how many there are, and the rows of the newest `limit`. `paths`
- * are the names the folder goes by (as it was opened, and its real path), each matched whole: a conversation in a
- * folder below it is not its own.
+ * The conversations saved in one folder, by any of its `paths` (heldTo) and in any mode: how many there are, and the
+ * rows of the newest `limit`.
  */
 export function sessionsIn(paths: string[], limit: number): { total: number; latest: SessionRow[] } {
-  const folders = paths.map(() => '?').join(', ');
+  const { where, values } = heldTo(undefined, paths);
   const { total } = getDb()
-    .prepare(SESSIONS_IN.total(folders))
-    .get(...paths) as { total: number };
-  const latest = getDb()
-    .prepare(SESSIONS_IN.latest(folders))
-    .all(...paths, limit) as unknown as SessionRow[];
-  return { total, latest };
+    .prepare(`SELECT count(*) AS total FROM sessions ${where}`)
+    .get(...values) as { total: number };
+  return { total, latest: listSessions(undefined, limit, paths) };
+}
+
+/**
+ * When a folder, by any of its `paths` (heldTo), was last used: the time of its newest conversation, in any mode. And
+ * the mode of the newest that is code or work, the two a project is opened in. Each is left out when there is none.
+ */
+export function lastUseIn(paths: string[]): { used?: number; mode?: 'code' | 'work' } {
+  const all = heldTo(undefined, paths);
+  const { used } = getDb()
+    .prepare(`SELECT max(updated) AS used FROM sessions ${all.where}`)
+    .get(...all.values) as { used: number | null };
+  const working = heldTo(undefined, paths, ["mode IN ('code', 'work')"]);
+  const last = getDb()
+    .prepare(`SELECT mode FROM sessions ${working.where} ORDER BY updated DESC LIMIT 1`)
+    .get(...working.values) as { mode: 'code' | 'work' } | undefined;
+  return { ...(used !== null && { used }), ...(last && { mode: last.mode }) };
 }
 
 /**
@@ -1118,15 +1140,17 @@ export function pinSession(id: string, pinned: boolean): boolean {
 }
 
 /**
- * The pinned sessions, in `mode` or in any, most recently pinned first. They are found through the partial index
- * sessions_pinned, which holds only the pinned rows; no conversation's messages are read.
+ * The pinned sessions, in `mode` or in any, and of one folder when its `paths` are given (heldTo), most recently pinned
+ * first. They are found through the partial index sessions_pinned, which holds only the pinned rows, or the folder's
+ * index sessions_cwd; no conversation's messages are read.
  */
-export function pinnedSessions(mode?: string): PinnedSession[] {
+export function pinnedSessions(mode?: string, paths?: string[]): PinnedSession[] {
+  const { where, values } = heldTo(mode, paths, ['pinned_at IS NOT NULL']);
   const sql = `SELECT id, mode, model, title, cwd, created, updated, pinned_at AS pinnedAt FROM sessions
-    WHERE pinned_at IS NOT NULL ${mode ? 'AND mode = ?' : ''} ORDER BY pinned_at DESC`;
+    ${where} ORDER BY pinned_at DESC`;
   return getDb()
     .prepare(sql)
-    .all(...(mode ? [mode] : [])) as unknown as PinnedSession[];
+    .all(...values) as unknown as PinnedSession[];
 }
 
 /**
@@ -1363,16 +1387,25 @@ const SEARCHED_AT_ONCE = 10;
  *
  * A few sessions are searched at a time, from the newest, until `limit` are found, and the process does its other work
  * in between: SQLite runs on the thread that streams a turn, and one query over 5,000 long conversations held it for up
- * to a second. `signal` ends a search nobody waits for any more, which then rejects with the signal's reason.
+ * to a second. `signal` ends a search nobody waits for any more, which then rejects with the signal's reason. `paths`
+ * keeps to the sessions of one folder (heldTo), so none of another counts towards `limit`.
  */
-export async function searchSessions(q: string, limit = 20, signal?: AbortSignal): Promise<SearchHit[]> {
+export async function searchSessions(
+  q: string,
+  limit = 20,
+  signal?: AbortSignal,
+  paths?: string[],
+): Promise<SearchHit[]> {
   const words = matchedPart(q);
   const { operator, forms } = patternsFor(words);
   const { sql, values } = sessionSearch(operator, forms);
   // The handle this search began with: should the database be closed meanwhile, it fails, and does not open another.
   const handle = getDb();
   const search = handle.prepare(sql);
-  const newest = handle.prepare('SELECT id FROM sessions ORDER BY updated DESC').all() as { id: string }[];
+  const folder = heldTo(undefined, paths);
+  const newest = handle
+    .prepare(`SELECT id FROM sessions ${folder.where} ORDER BY updated DESC`)
+    .all(...folder.values) as { id: string }[];
   const hits: SearchHit[] = [];
   let since = performance.now();
   for (let next = 0; next < newest.length && hits.length < limit; next += SEARCHED_AT_ONCE) {
@@ -1391,18 +1424,18 @@ export async function searchSessions(q: string, limit = 20, signal?: AbortSignal
 /**
  * The saved sessions whose title holds every word of `q`, in any order, case and form of an accent: those it fits best
  * first, as the action search ranks its actions (rankActions), then the newest. One without a title has nothing to be
- * found by. `mode` keeps to the sessions of one.
+ * found by. `mode` keeps to the sessions of one, and `paths` to those of one folder (heldTo).
  *
  * Every title is read and folded here for each search, which no index would save: SQLite folds English letters only.
  * They stand before the messages in a row, so none of those is read. Measured with 5,000 sessions of 31,000 characters:
  * 8 ms, where searchSessions takes most of a second.
  */
-export function searchTitles(q: string, limit: number, mode?: string): SessionRow[] {
-  const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions
-    WHERE title IS NOT NULL ${mode ? 'AND mode = ?' : ''} ORDER BY updated DESC`;
+export function searchTitles(q: string, limit: number, mode?: string, paths?: string[]): SessionRow[] {
+  const { where, values } = heldTo(mode, paths, ['title IS NOT NULL']);
+  const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions ${where} ORDER BY updated DESC`;
   const newest = getDb()
     .prepare(sql)
-    .all(...(mode ? [mode] : [])) as unknown as SessionRow[];
+    .all(...values) as unknown as SessionRow[];
   return rankActions(newest, matchedPart(q), ({ title }) => ({ name: title ?? '', about: '' })).slice(0, limit);
 }
 

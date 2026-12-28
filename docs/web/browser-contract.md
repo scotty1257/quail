@@ -43,10 +43,10 @@ reply.
 ## The Projects page
 
 The page's cards ask the engine two things (protocol 1.32, in `docs/desktop/helper.md`), and any signed-in page may.
-`projects.glance` reads: for each folder the page lists, git's branch and how many files are changed, and the latest
-conversations, which `sessions.list` sends the page anyway. git is asked only about folders inside the engine's roots,
-where the page may open a conversation, and runs nothing that the repository's own config names. `projects.pin` changes
-only which clone comes first. The engine's database keeps it, so it shows on every device.
+`projects.glance` reads: for each folder the page lists, git's branch and how many files in it are changed, and the
+latest conversations, which `sessions.list` sends the page anyway. git is asked only about folders inside the engine's
+roots, where the page may open a conversation, and runs nothing that the repository's own config names. `projects.pin`
+changes only which clone comes first. The engine's database keeps it, so it shows on every device.
 
 ## The model list
 

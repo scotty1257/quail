@@ -80,14 +80,42 @@ describe('what git says of a folder', () => {
     expect(await glance(dir)).toEqual({ changed: 0 });
   });
 
-  it('is that of the whole repository in a folder below its top, and through a symlink', async () => {
+  it('counts what is changed in that very folder alone, when it is one below the top of its repository', async () => {
     const dir = repo();
-    mkdirSync(join(dir, 'web'));
+    // The first name, read as a pattern, fits the second.
+    for (const name of ['we[b]', 'web', 'deep']) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(dir, name, 'page.txt'), 'one\n');
+    }
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'pages');
     writeFileSync(join(dir, 'a.txt'), 'changed\n');
-    expect(await glance(join(dir, 'web'))).toEqual({ branch: 'main', changed: 1 });
+    writeFileSync(join(dir, 'web', 'page.txt'), 'changed\n');
+    writeFileSync(join(dir, 'web', 'new.txt'), 'new\n');
+    expect(await glance(dir)).toEqual({ branch: 'main', changed: 3 });
+    expect(await glance(join(dir, 'web'))).toEqual({ branch: 'main', changed: 2 });
+    expect(await glance(join(dir, 'we[b]'))).toEqual({ branch: 'main', changed: 0 });
     const link = join(tempDir('glance-link'), 'link');
-    symlinkSync(dir, link);
-    expect(await glance(link)).toEqual({ branch: 'main', changed: 1 });
+    symlinkSync(join(dir, 'web'), link);
+    expect(await glance(link)).toEqual({ branch: 'main', changed: 2 });
+    rmSync(join(dir, 'deep', 'page.txt'));
+    expect(await glance(join(dir, 'deep'))).toEqual({ branch: 'main', changed: 1 });
+  });
+
+  it('is nothing for a folder that the repository above it keeps nothing of: new, ignored or empty', async () => {
+    // As with a home folder that keeps its dotfiles in git.
+    const home = repo();
+    writeFileSync(join(home, '.gitignore'), 'ignored/\n');
+    git(home, 'add', '.');
+    git(home, 'commit', '-q', '-m', 'ignore');
+    for (const folder of ['ignored', 'new', 'empty']) mkdirSync(join(home, folder, 'below'), { recursive: true });
+    for (const folder of ['ignored', 'new']) writeFileSync(join(home, folder, 'below', 'a.txt'), 'one\n');
+    for (const folder of ['ignored', 'new', 'empty', 'new/below', 'ignored/below'])
+      expect(await glance(join(home, folder)), folder).toBeUndefined();
+    expect(await glance(home)).toEqual({ branch: 'main', changed: 1 });
+    // One that was added is kept, whatever .gitignore says.
+    git(home, 'add', '--force', 'ignored/below/a.txt');
+    expect(await glance(join(home, 'ignored'))).toEqual({ branch: 'main', changed: 1 });
   });
 
   it('is nothing for a folder in no repository, a folder that is gone, a file and a relative path', async () => {

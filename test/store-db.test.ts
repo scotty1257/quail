@@ -1127,12 +1127,30 @@ describe('the conversations of one folder', () => {
   // A page asks for up to a hundred folders at once, and a look through the table reads a page of every row.
   it('are found by an index, not by looking through them all', () => {
     store.getDb(tempDb());
-    for (const sql of Object.values(store.SESSIONS_IN)) {
-      const plan = store
-        .getDb()
-        .prepare(`EXPLAIN QUERY PLAN ${sql('?, ?')}`)
-        .all() as { detail: string }[];
+    const prepare = vi.spyOn(store.getDb(), 'prepare');
+    store.sessionsIn(['/x', '/real/x'], 3);
+    const asked = prepare.mock.calls.map(([sql]) => sql);
+    prepare.mockRestore();
+    expect(asked).toHaveLength(2);
+    for (const sql of asked) {
+      const plan = store.getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
       expect(plan.map((step) => step.detail).join()).toMatch(/SEARCH sessions USING (COVERING )?INDEX sessions_cwd/);
+    }
+  });
+});
+
+describe('when a folder was last used', () => {
+  // The list of projects asks it of each, and a row holds the whole conversation.
+  it('is read from the index alone', () => {
+    store.getDb(tempDb());
+    const prepare = vi.spyOn(store.getDb(), 'prepare');
+    expect(store.lastUseIn(['/x', '/real/x'])).toEqual({});
+    const asked = prepare.mock.calls.map(([sql]) => sql);
+    prepare.mockRestore();
+    expect(asked).toHaveLength(2);
+    for (const sql of asked) {
+      const plan = store.getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
+      expect(plan.map((step) => step.detail).join()).toMatch(/SEARCH sessions USING COVERING INDEX sessions_cwd/);
     }
   });
 });

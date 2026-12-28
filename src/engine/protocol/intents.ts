@@ -239,6 +239,8 @@ function dataMethodSchemas() {
       include: z.string().min(1).optional(),
       /** 1.30: with a `query`, only the titles that hold its words count, best first, and the rows say no more. */
       titles: z.boolean().optional(),
+      /** 1.32: only the conversations of this very folder, by this path or its real one, as projects.glance counts. */
+      folder: absolutePath.max(4096).optional(),
     }),
     /** 1.3: one saved conversation at a glance (its row, a message count, its first and last messages). Read-only. */
     'sessions.inspect': z.strictObject({ sessionId }),

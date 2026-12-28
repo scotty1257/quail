@@ -410,24 +410,27 @@ async function modelsUnload(ctx: DataContext): Promise<DataResult> {
  * one named by `include` is among them however old it is, if it is saved. A search's hits stay in their own order,
  * and one found in its messages carries `snippet`, the text round the words. A pinned row carries `pinnedAt`, when it
  * was pinned, and one with messages waiting unsent says how many. Only the rows that are sent are described, after
- * the limit and the mode filter (see describeSessions for what a description costs). A search its client typed over
+ * the limit and the mode filter (see describeSessions for what a description costs). With a `folder` all of this is
+ * of the conversations of that very folder alone, as its card counts them (namesOf). A search its client typed over
  * ends, and is answered as `stale`. A search of the `titles` alone is the action search's, one for each key: it reads
  * no messages, so its rows are sent as they are, and it ends no other search.
  */
 async function sessionsList(
   ctx: DataContext,
-  params: { mode?: string; query?: string; limit?: number; include?: string; titles?: boolean },
+  params: { mode?: string; query?: string; limit?: number; include?: string; titles?: boolean; folder?: string },
 ): Promise<DataResult> {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
-  if (query && params.titles) return ok<'sessions.list'>({ sessions: store.searchTitles(query, limit, params.mode) });
-  const pinned = store.pinnedSessions(params.mode);
+  const paths = params.folder === undefined ? undefined : namesOf(params.folder);
+  if (query && params.titles)
+    return ok<'sessions.list'>({ sessions: store.searchTitles(query, limit, params.mode, paths) });
+  const pinned = store.pinnedSessions(params.mode, paths);
   const pinnedAt = pinTimes(pinned);
   let rows: store.SearchHit[];
   if (query) {
     const typedOver = ctx.searching?.();
     try {
-      rows = await store.searchSessions(query, limit, typedOver);
+      rows = await store.searchSessions(query, limit, typedOver, paths);
     } catch (e) {
       if (typedOver?.aborted) return failure('stale', 'A newer search took the place of this one.');
       throw e;
@@ -435,11 +438,11 @@ async function sessionsList(
     if (params.mode) rows = rows.filter((r) => r.mode === params.mode);
   } else {
     // Asked for as many more as are pinned, so the rest still fill the limit once the pinned ones are taken out.
-    const rest = store.listSessions(params.mode, limit + pinned.length).filter((r) => !pinnedAt.has(r.id));
+    const rest = store.listSessions(params.mode, limit + pinned.length, paths).filter((r) => !pinnedAt.has(r.id));
     const { include } = params;
     const known = include === undefined || pinnedAt.has(include) || rest.some((r) => r.id === include);
     const older = known ? undefined : store.sessionRow(include);
-    if (older) rest.push(older);
+    if (older && (paths?.includes(older.cwd) ?? true)) rest.push(older);
     rows = cutSessionRows<store.SearchHit>(
       pinned.map(({ pinnedAt: _, ...row }) => row),
       rest,
@@ -449,6 +452,12 @@ async function sessionsList(
   }
   return ok<'sessions.list'>({ sessions: asListed(rows, pinnedAt) });
 }
+
+/**
+ * The paths a folder's conversations are saved under: a conversation keeps its folder's real path, and a page may know
+ * the folder by a symlink to it. Every answer about one folder goes by these, so that they agree.
+ */
+const namesOf = (folder: string) => [folder, realTarget(folder) ?? folder];
 
 /** When each pinned conversation was pinned, by its id. */
 const pinTimes = (pinned: store.PinnedSession[]) => new Map(pinned.map((p) => [p.id, p.pinnedAt]));
@@ -579,7 +588,7 @@ async function projectsList(): Promise<DataResult> {
   return ok<'projects.list'>({
     projects: projects.map((project) => {
       const pinnedAt = pins.get(project.name);
-      return { ...project, ...(pinnedAt === undefined ? {} : { pinnedAt }) };
+      return { ...project, ...(pinnedAt === undefined ? {} : { pinnedAt }), ...store.lastUseIn(namesOf(project.path)) };
     }),
   });
 }
@@ -599,8 +608,7 @@ async function projectsGlance(ctx: DataContext, paths: string[]): Promise<DataRe
   // Read once git is done, so that they are as they stand when the page gets them.
   const pinnedAt = pinTimes(store.pinnedSessions());
   const projects = paths.map((path, i) => {
-    // A conversation keeps its folder's real path, and the page may know the folder by a symlink to it.
-    const { total, latest } = store.sessionsIn([path, realTarget(path) ?? path], ON_A_CARD);
+    const { total, latest } = store.sessionsIn(namesOf(path), ON_A_CARD);
     return { path, ...(git[i] && { git: git[i] }), total, conversations: asListed(latest, pinnedAt) };
   });
   return ok<'projects.glance'>({ projects });
