@@ -145,7 +145,11 @@ function isItsOwn(common: string, root: string): boolean {
   return realRoot(ask(common, ['rev-parse', '--show-toplevel'], { GIT_DIR: common })) === root;
 }
 
-/** Where git-lfs keeps its files: its filters write there both ways. Nothing in there says what git runs. */
+/**
+ * Where git-lfs keeps its files, for a new worktree: it puts there what it fetches. Nothing in there says what git runs.
+ * A folder that the config names for them (`lfs.storage`) stays closed: a command can write the project's config, and one
+ * store for all repositories has the files of the others too. git-lfs only reads there when it has what it needs.
+ */
 const filterStores = (common: string, root: string): string[] => (isItsOwn(common, root) ? [join(common, 'lfs')] : []);
 
 /** Where git puts what a partial clone left out and a checkout needs. Not open for other clones, whose checkout only reads. */
@@ -324,14 +328,21 @@ interface InWorktree {
   repository: Repository;
 }
 
-/** Throws when git doesn't know the worktree (any more), or when a link is in its place. */
+/**
+ * Throws when git doesn't know the worktree (any more), or when a link is in its place.
+ *
+ * git-lfs writes a file to its store to say whether it has changed. It gets one in the worktree's own git folder, which
+ * goes with the worktree: the project's may be anywhere, and is closed to what a session may have planted.
+ */
 function gitIn(w: Worktree): InWorktree {
   refuseLink(w.path);
   const common = commonDir(w.root);
   const gitDir = gitDirOf(common, w.path);
   if (!gitDir) throw new Error("git doesn't list it as a worktree of the project");
   const repository = { GIT_DIR: gitDir, GIT_WORK_TREE: w.path };
-  const git = gitWithPrograms(w.path, [gitDir, ...filterStores(common, w.root)], { isNew: false });
+  const inSandbox = gitWithPrograms(w.path, [gitDir], { isNew: false });
+  const git: RunGit = (folder, args, repo) =>
+    inSandbox(folder, ['-c', `lfs.storage=${join(gitDir, 'lfs')}`, ...args], repo);
   return { ask: (args) => ask(w.path, args, repository), git, repository };
 }
 
@@ -382,10 +393,14 @@ function headNote(w: Worktree, { ask }: InWorktree): string {
   return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${w.path} branch <name> ${sha}`;
 }
 
-/** Why a filter may have failed that keeps files of its own, for a project whose repository lies elsewhere. */
+/** Why a filter may have failed that keeps files of its own in a folder that is closed to it. */
 function closedStoreNote(root: string): string {
   try {
     const common = commonDir(root);
+    const store = safely(() => ask(root, ['config', '--get', 'lfs.storage']));
+    // As git-lfs has it, which knows no `~`.
+    if (store)
+      return `\n  git-lfs keeps its files in ${resolve(common, store)}, and quail lets no filter write there. If some are missing, get them with: git lfs fetch`;
     if (isItsOwn(common, root)) return '';
     return `\n  the project's git folder is ${common}, outside the project, so quail lets no filter (git-lfs) write there`;
   } catch {
@@ -408,7 +423,7 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     ignored = ignoredFiles(w, inside);
   } catch (e) {
     return kept(
-      `worktree kept at ${w.path}: couldn't check it for changes (${gitReason(e)})${closedStoreNote(w.root)}\n  look at it yourself, then discard it if nothing's needed: ${discard}`,
+      `worktree kept at ${w.path}: couldn't check it for changes (${gitReason(e)})\n  look at it yourself, then discard it if nothing's needed: ${discard}`,
     );
   }
   if (!dirty && !ahead && ignored.length) {

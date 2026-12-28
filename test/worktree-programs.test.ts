@@ -64,10 +64,12 @@ const read = (...path: string[]) => readFileSync(join(...path), 'utf8');
 
 /**
  * Sets up filters that work as git-lfs does: a file is committed as a pointer, and what is in it lies in the
- * repository's own folder. One that can't read or write there fails, and git with it.
+ * repository's own folder, or in the one that lfs.storage names. One that can't read or write there fails, and git
+ * with it.
  */
 function keepOutside(dir: string): void {
-  const store = 'store="$(git rev-parse --path-format=absolute --git-common-dir)/lfs"';
+  const own = '"$(git rev-parse --path-format=absolute --git-common-dir)/lfs"';
+  const store = `store="$(git config lfs.storage)" || store=${own}`;
   const tools = tempDir('filter');
   const save = script(join(tools, 'clean'), [
     'set -e',
@@ -357,13 +359,47 @@ describe('a worktree on exit', () => {
       `the project's git folder is ${elsewhere}, outside the project, so quail lets no filter (git-lfs) write there`,
     );
     git(dir, 'worktree', 'prune');
-    git(dir, 'config', '--global', 'filter.outside.smudge', 'cat');
+    const reads = script(join(tempDir('filter'), 'smudge'), ['read -r sum', `cat "${elsewhere}/lfs/$sum"`]);
+    git(dir, 'config', '--global', 'filter.outside.smudge', reads);
     const w = createWorktree(dir, 'apart');
+    // At the end it keeps its files in the worktree's own git folder.
     touch(join(w.path, 'big.bin'));
-    expect(finishWorktree(w).message).toMatch(
-      /couldn't check it for changes[^\n]*\n {2}the project's git folder is .*, outside the project, so quail lets/,
-    );
+    expect(finishWorktree(w).removed).toBe(true);
   }, 60_000);
+
+  // Its own config or the project's: a command can write that, so none of the two has quail open the folder.
+  it.skipIf(!hasGitLfs()).each(['--global', '--local'])(
+    'is made, and removed when nothing was done in it, with one store of git-lfs for all repositories (%s)',
+    (scope) => {
+      vi.stubEnv('HOME', dirname(globalConfig));
+      const dir = clean();
+      const store = join(folder('store'), 'lfs');
+      git(dir, 'config', scope, 'lfs.storage', store);
+      git(dir, 'lfs', 'install');
+      git(dir, 'lfs', 'track', '*.bin');
+      writeFileSync(join(dir, 'big.bin'), 'a big file\n');
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-q', '-m', 'big');
+      const objects = () => readdirSync(join(store, 'objects'), { recursive: true });
+      const before = objects();
+      expect(before).toHaveLength(3);
+      const w = createWorktree(dir, 'shared');
+      expect(read(w.path, 'big.bin')).toBe('a big file\n');
+      // git asks the filter again.
+      touch(join(w.path, 'big.bin'));
+      expect(finishWorktree(w)).toEqual({ removed: true, message: 'no changes — removed worktree quail/shared' });
+      const changed = createWorktree(dir, 'changed');
+      writeFileSync(join(changed.path, 'big.bin'), 'another big file\n');
+      expect(finishWorktree(changed).message).toContain('worktree kept (uncommitted changes)');
+      expect(objects()).toEqual(before);
+      if (!canSandbox) return;
+      renameSync(join(store, 'objects'), join(store, 'away'));
+      expect(() => createWorktree(dir, 'missing')).toThrow(
+        `git-lfs keeps its files in ${store}, and quail lets no filter write there. If some are missing, get them with: git lfs fetch`,
+      );
+    },
+    60_000,
+  );
 
   it("is judged by the project's own repository, whatever is in the place of its .git", () => {
     const dir = clean();
