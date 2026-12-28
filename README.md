@@ -919,7 +919,7 @@ Other settings worth knowing:
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
-| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built: nothing uses them yet, except that `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
+| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do nothing you can see yet. `quail mail` keeps your account in `[mail]`. With `assistant.on` the Quail app, or `quail keep` in a terminal, stands by to do the assistant's work, but nothing can start that yet. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
 
