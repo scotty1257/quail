@@ -92,7 +92,7 @@ describe('a request that says nothing of a cache', () => {
     const vllm = 'vllm/anthropic/claude-sonnet-5.5';
     expect(await sentBody({ model: vllm, cacheKey: KEY })).toBe(plain('anthropic/claude-sonnet-5.5'));
     const llama = await sentBody({ model: 'llama/anthropic/claude', cacheKey: KEY });
-    expect(llama).toBe(plain('anthropic/claude', ',"cache_prompt":true'));
+    expect(llama).toBe(plain('anthropic/claude', ',"cache_prompt":true,"return_progress":true'));
   });
 
   it('is what it was, to Ollama', async () => {
