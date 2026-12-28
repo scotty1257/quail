@@ -599,9 +599,9 @@ const ON_A_CARD = 3;
 /**
  * What the Projects page's cards say of the folders asked about. Any client may ask, about any path. The conversations
  * are among those sessions.list sends it anyway, each with its folder. git is asked only inside the roots, where the
- * client may open a conversation that asks it the same, and says no more than a branch and a number; it changes nothing
- * and runs nothing that the folder names (gitGlance). A folder it says nothing of is one of several things, so the
- * answer tells nobody what is outside the roots.
+ * client may open a conversation that asks it the same, and says no more than a branch and a number; it starts no
+ * program that a config names (gitGlance). A folder it says nothing of is one of several things, so the answer tells
+ * nobody whether one outside the roots exists.
  */
 async function projectsGlance(ctx: DataContext, paths: string[]): Promise<DataResult> {
   // By the real path that was judged: a symlink may lead elsewhere by the time git follows it.

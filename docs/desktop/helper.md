@@ -872,9 +872,10 @@ hub may send both methods; the stdio helper serves neither.
   there all the same.
 - The engine looks at four folders at a time, and once for all who ask about the same one meanwhile. It replies after
   four seconds at the latest: a folder git has not answered for by then has no `git`, and is not looked at any more.
-- git runs nothing that the repository's own config names (fsmonitor, filters, hooks), fetches nothing and writes no
-  index. There is no `git` either where that can't be made sure of: a config that is not UTF-8, or one that gives
-  git-lfs an extension.
+- git starts no program that a config names (fsmonitor, hooks, filters, your git-lfs among them), fetches nothing and
+  writes no index. There is no `git` either where that can't be made sure of, as with a config that is not UTF-8, is
+  over 1 MB or has over 200 filters, or where `core.worktree` puts the repository's files outside the folder. Without
+  git-lfs, a file of its whose date changed since git last looked at it counts as changed.
 - `projects.pin`: takes `{ name, pinned }`, a clone's name from `projects.list`, and replies with `{ pinned }`. A name
   that is not in the list is `notFound`. `projects.list` then sends the clone with `pinnedAt`, in ms, and in its usual
   place: the client puts the pinned ones first. Pinning one that is pinned keeps its time, and removing a clone drops

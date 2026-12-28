@@ -4,6 +4,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -154,18 +155,32 @@ describe('what git says of a folder', () => {
     expect(readFileSync(join(dir, '.git', 'index'))).not.toEqual(index);
   });
 
-  it("keeps to your own git config: its ignored files don't count, and its filters run", async () => {
+  it('keeps to your own git config for its ignored files, and runs none of its filters either', async () => {
     const dir = repo();
     const ignored = join(tempDir('glance-ignore'), 'ignore');
     writeFileSync(ignored, '.DS_Store\n');
     const { file, ran } = program();
     git(dir, 'config', '--global', 'core.excludesFile', ignored);
     git(dir, 'config', '--global', 'filter.own.clean', file);
+    git(dir, 'config', '--global', 'filter.own.required', 'true');
     writeFileSync(join(dir, '.git', 'info', 'attributes'), '*.txt filter=own\n');
     writeFileSync(join(dir, '.DS_Store'), '');
     touch(join(dir, 'a.txt'));
     expect(await glance(dir)).toEqual({ branch: 'main', changed: 0 });
+    expect(ran()).toBe(false);
+    plainStatus(dir);
     expect(ran()).toBe(true);
+  });
+
+  it('is nothing when the config has the repository keep its files outside the folder', async () => {
+    const dir = repo();
+    const outside = realTempDir('glance-outside');
+    writeFileSync(join(outside, 'secret.txt'), 'one\n');
+    git(dir, 'config', 'core.worktree', outside);
+    expect(await glance(dir)).toBeUndefined();
+    // One that names the folder itself, as a submodule's does, is as good as none.
+    git(dir, 'config', 'core.worktree', dir);
+    expect(await glance(dir)).toEqual({ branch: 'main', changed: 0 });
   });
 
   it('answers for the folder, whatever repository the environment quail was started in names', async () => {
@@ -250,7 +265,11 @@ describe('a repository that has git run a program', () => {
   });
 
   // `git -c filter.a=b.clean=` would set `filter.a`: it splits at the first `=`.
-  it.each(['a=b', 'a.b', 'Ab', 'é\u202e"\\'])('does not run the filter called %j', async (name) => {
+  // And a regular expression's `.` fits none of the line ends of Unicode, two of which git takes in a name.
+  it.each([
+    ...['a=b', 'a.b', 'Ab', 'é\u202e"\\', '.', '..clean', 'x.clean', '\u0085', '\ufeff', '😀'],
+    ...['a\u2028b', 'a\u2029b', '\u2028', '\u2029.\u2028'],
+  ])('does not run the filter called %j', async (name) => {
     const dir = filtered(name, 'info');
     const { file, ran } = program();
     git(dir, 'config', `filter.${name}.clean`, file);
@@ -395,7 +414,8 @@ describe('a repository that has git run a program', () => {
     expect(ran()).toBe(true);
   });
 
-  it.skipIf(!hasGitLfs())('does not have your git-lfs run an extension from its config', async () => {
+  // git-lfs writes hooks and objects, and goes by the repository's config for where: core.hooksPath, lfs.storage.
+  it.skipIf(!hasGitLfs())('does not have your git-lfs write anything, or run an extension', async () => {
     const { file, ran } = program();
     for (const [key, value] of [
       ['clean', 'git-lfs clean -- %f'],
@@ -404,24 +424,50 @@ describe('a repository that has git run a program', () => {
     ])
       git('/', 'config', '--global', `filter.lfs.${key}`, value);
     const dir = repo({ '.gitattributes': '*.bin filter=lfs\n', 'big.bin': 'big\n', 'a.txt': 'one\n' });
+    const elsewhere = tempDir('glance-hooks');
+    git(dir, 'config', 'core.hooksPath', join(elsewhere, 'hooks'));
+    git(dir, 'config', 'lfs.storage', join(elsewhere, 'objects'));
+    git(dir, 'config', 'lfs.extension.x.clean', file);
+    git(dir, 'config', 'lfs.extension.x.smudge', 'cat');
+    git(dir, 'config', 'lfs.extension.x.priority', '0');
     touch(join(dir, 'big.bin'));
-    expect(await glance(dir)).toEqual({ branch: 'main', changed: 0 });
-    writeFileSync(
-      join(dir, '.git', 'config'),
-      `${read(dir, '.git/config')}[LFS "extension.X"]\n\tclean = "${file}"\n\tsmudge = cat\n\tpriority = 0\n`,
-    );
-    expect(await glance(dir)).toBeUndefined();
+    const config = read(dir, '.git/config');
+    // git finds the file itself where git-lfs left a pointer to it, and can't tell that it is the same one.
+    expect(await glance(dir)).toEqual({ branch: 'main', changed: 1 });
     expect(ran()).toBe(false);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(read(dir, '.git/config')).toBe(config);
     plainStatus(dir);
     expect(ran()).toBe(true);
-    const text = read(dir, '.git/config');
-    writeFileSync(join(dir, '.git', 'config'), text.replace('"extension.X"', '"extension.\xff"'), 'latin1');
-    touch(join(dir, 'big.bin'));
-    expect(await glance(dir)).toBeUndefined();
-    expect(ran()).toBe(false);
-    plainStatus(dir);
-    expect(ran()).toBe(true);
+    expect(readdirSync(elsewhere)).not.toEqual([]);
   });
+
+  it.each([
+    ['many megabytes', 100_000, 'x'],
+    ['a thousand filters', 1000, 'filter'],
+  ])('makes nothing of a config of %s, which would hold quail itself up', async (_, length, section) => {
+    const dir = repo();
+    configure(dir, Array.from({ length }, (_, i) => `[${section} "name-${i}"]\n\tclean = cat\n`).join(''));
+    const asked = watchedCommands();
+    expect(await glance(dir)).toBeUndefined();
+    // The listing alone.
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('still answers for a config with hundreds of branches and a few filters', async () => {
+    const dir = repo();
+    const branches = Array.from({ length: 800 }, (_, i) => `[branch "topic/${i}"]\n\tremote = origin\n`);
+    configure(dir, `${branches.join('')}[filter "a"]\n\tclean = cat\n[filter "b"]\n\tclean = cat\n`);
+    expect(await glance(dir)).toEqual({ branch: 'main', changed: 0 });
+  });
+
+  /** Has git say what it was asked. Gives the lines so far. */
+  function watchedCommands(): () => string[] {
+    const log = join(tempDir('glance-log'), 'log');
+    writeFileSync(log, '');
+    gitThrough((real) => `echo "$*" >> '${log}'\nexec ${real} "$@"`);
+    return () => readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  }
 });
 
 const read = (dir: string, file: string) => readFileSync(join(dir, file), 'utf8');
@@ -454,6 +500,13 @@ describe('a repository git is slow in', () => {
 
   it('is stopped, not left behind', async () => {
     const dir = stuck();
+    expect(await gitGlance(dir, 300)).toBeUndefined();
+    await vi.waitFor(() => expect(gitsIn(dir)).toEqual([]), 5000);
+  });
+
+  it('is stopped in a way that no git can put off', async () => {
+    const dir = repo();
+    gitThrough(() => `trap '' TERM\nwhile :; do sleep 0.05; done # "$@"`);
     expect(await gitGlance(dir, 300)).toBeUndefined();
     await vi.waitFor(() => expect(gitsIn(dir)).toEqual([]), 5000);
   });

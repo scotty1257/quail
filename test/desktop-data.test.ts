@@ -1182,14 +1182,17 @@ describe('projects.glance', () => {
     expect((await glances(link))[0]).toMatchObject({ path: link, git: { branch: 'main', changed: 1 } });
   });
 
-  it('answers after four seconds however many folders git is stuck in, and holds the list of projects no longer', async () => {
+  it('answers after four seconds however many folders git is stuck in, and so does the list of projects', async () => {
     const projects = join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects');
     vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
-    mkdirSync(join(projects, 'site'), { recursive: true });
-    git(join(projects, 'site'), 'init', '-q', '-b', 'main');
-    // Two seconds for each four: ten in all.
+    // Two seconds for each four: ten in all, for the cards and for the clones alike.
     const stuck = Array.from({ length: 20 }, repository);
-    for (const dir of stuck) execFileSync('mkfifo', [join(dir, '.gitignore')]);
+    const clones = Array.from({ length: 20 }, (_, i) => join(projects, `site-${i + 10}`));
+    for (const dir of clones) {
+      mkdirSync(dir, { recursive: true });
+      git(dir, 'init', '-q', '-b', 'main');
+    }
+    for (const dir of [...stuck, ...clones]) execFileSync('mkfifo', [join(dir, '.gitignore')]);
     saveIn(stuck[19], 'g-last', 1000);
     const started = Date.now();
     const [cards, listed] = await Promise.all([glances(...stuck), result('projects.list')]);
@@ -1197,7 +1200,7 @@ describe('projects.glance', () => {
     expect(Date.now() - started).toBeLessThan(8000);
     expect(cards.filter((card) => card.git)).toEqual([]);
     expect(cards[19]).toMatchObject({ total: 1, conversations: [{ id: 'g-last' }] });
-    expect(listed.projects).toMatchObject([{ name: 'site', branch: 'main' }]);
+    expect(listed.projects).toMatchObject(clones.map((path) => ({ path, branch: '?', dirty: false })));
   }, 20_000);
 
   it('answers without a line for a folder git is stuck in, two seconds later at most', async () => {

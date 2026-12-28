@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { gitGlance } from '../git/glance';
+import { gitGlances } from '../git/glance';
 import { projectsDir } from '../paths';
 import { realTarget } from '../pathutil';
 
@@ -142,16 +142,17 @@ export type Project = { name: string; path: string; branch: string; dirty: boole
  * is someone else's repository, so git runs nothing that it names (gitGlance). The branch is `HEAD` when the head is
  * detached, and `?` when git could not say.
  */
-export function listProjects(): Promise<Project[]> {
-  return Promise.all(
-    projectNames().map(async (name) => {
-      const path = join(projectsDir(), name);
-      const updated = statSync(path).mtimeMs;
-      // By its real path, so that a card asked for at the same time shares the look (projects.glance).
-      const git = await gitGlance(realTarget(path) ?? path);
-      return { name, path, branch: git ? (git.branch ?? 'HEAD') : '?', dirty: (git?.changed ?? 0) > 0, updated };
-    }),
-  );
+export async function listProjects(): Promise<Project[]> {
+  const paths = projectNames().map((name) => join(projectsDir(), name));
+  // By their real paths, so that a card asked for at the same time shares the look (projects.glance).
+  const git = await gitGlances(paths.map((path) => realTarget(path) ?? path));
+  return paths.flatMap((path, i) => {
+    // One may have been removed while git looked.
+    const updated = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+    if (updated === undefined) return [];
+    const { branch = 'HEAD', changed = 0 } = git[i] ?? { branch: '?' };
+    return [{ name: basename(path), path, branch, dirty: changed > 0, updated }];
+  });
 }
 
 /**
