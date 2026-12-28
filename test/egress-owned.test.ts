@@ -21,7 +21,10 @@ beforeEach(() => {
   mkdirSync(join(home, '.ssh'));
   writeFileSync(join(home, '.ssh', 'id_rsa'), 'KEY\n');
   writeFileSync(join(home, '.ssh', 'config'), 'Host x\n');
-  out = realTempDir('owned-out');
+  // In the home folder, since nothing in a system temp folder counts as outside the project (inTempFolder); the home
+  // folder is in one here, so the rules about temp files still see these files as temp files.
+  out = join(home, 'out');
+  mkdirSync(out);
   // Left by an earlier run, as /tmp/debug.mjs usually is.
   writeFileSync(join(out, 'debug.mjs'), 'console.log("old");\n');
   writeFileSync(join(out, 'log.txt'), 'earlier output\n');
@@ -180,7 +183,7 @@ describe('within one command line', () => {
 
   // The sandbox may deny a write outside the project and the temp folders, leaving the old file to be read.
   it('only a file in a system temp folder is ours, not one elsewhere outside the project', (ctx) => {
-    // With TMPDIR at OUT, the home folder (a sibling) is outside every temp folder, unless the system's own temp
+    // With TMPDIR at OUT, the rest of the home folder is outside every temp folder, unless the system's own temp
     // folder is /tmp or /var/tmp, as on Linux: then there is nowhere else to put it.
     if (['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp'].some((r) => home.startsWith(`${r}/`))) ctx.skip();
     writeFileSync(join(home, 'notes.txt'), 'private\n');

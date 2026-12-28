@@ -725,13 +725,14 @@ describe('queueToSave and savedQueue', () => {
     const typed: Input = { id: 'a', text: 'look', images: ['aGk='], spoken: true, mentions: { mentionRoots: ['/w'] } };
     const pins = { model: 'big', think: true };
     const command: Input = { id: 'b', text: 'Quail wrote this.', line: '/standup', pins, read: 'read .env' };
+    const outside: Input = { ...command, id: 'g', read: { outside: 'read ~/a.txt (a file outside the project)' } };
     const again: Input = { id: 'd', text: 'Quail wrote this.', typedLine: '/standup', pins };
     const briefing: Input = { id: 'e', text: 'Quail wrote this.', typedLine: '', label: "Today's briefing" };
     const now = 'Quail wrote this. Now.';
     const edited: Input = { id: 'f', text: now, ownWords: now, typedLine: '/standup\nNow' };
     const retried: Input = { id: 'c', text: 'hi', attached: 'hi + file', ownWords: 'hi', unread: ['a.png'] };
     const retry: Input = { ...retried, hooked: {} as never, heldWith: Symbol('held'), kept: true };
-    const kept = [typed, command, again, briefing, edited];
+    const kept = [typed, command, outside, again, briefing, edited];
     expect(savedQueue(queueToSave([...kept, retry]))).toEqual([...kept, retried]);
     expect(queueToSave([])).toBeNull();
     expect(savedQueue(null)).toEqual([]);
@@ -751,8 +752,10 @@ describe('queueToSave and savedQueue', () => {
   });
 
   it('a note of what a command read that can’t be read still says that it read a secret', () => {
-    const [{ read }] = savedQueue('[{"id": "a", "text": "kept", "line": "/x", "read": 7}]');
-    expect(read).toBe('ran a command that read a secret');
+    for (const saved of ['7', '{}', '{"other": "x"}', '{"outside": "x", "secret": 7}']) {
+      const [{ read }] = savedQueue(`[{"id": "a", "text": "kept", "line": "/x", "read": ${saved}}]`);
+      expect(read, saved).toBe('ran a command that read a secret');
+    }
   });
 
   it('a mention limit that cannot be read allows no folder, and the words are kept', () => {

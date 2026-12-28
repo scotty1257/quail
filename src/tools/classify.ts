@@ -7,7 +7,7 @@
 import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { inOneLook, realRoot, realTarget, within } from '../pathutil';
+import { inOneLook, realRoot, realTarget, scratchRoots, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
 import { changesJobs, installFolders, positionals, schedulesText, valuesOf } from './installs';
 import { filesNamed, type NamedFile } from './namedfiles';
@@ -15,6 +15,7 @@ import {
   couldBeEnvFileName,
   isEnvFile,
   isToolPicturePath,
+  type ReadTaintOptions,
   RUNS_LATER_NAMES,
   readTaintReason,
   runsLaterReason,
@@ -1888,22 +1889,6 @@ function parentRealPath(abs: string): string | undefined {
   return parent === undefined ? undefined : join(parent, basename(abs));
 }
 
-/** The per-user temp folder macOS gives each user (`/private/var/folders/xx/<hash>/T`), and none of its neighbours. */
-const MAC_USER_TEMP = /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/;
-
-/**
- * The real paths of the temp folders an rm may clear scratch files from unasked: /tmp, and os.tmpdir() when it is
- * a temp folder too (inside /tmp, or the per-user MAC_USER_TEMP), so a TMPDIR set to home, a project, or another
- * folder under /private/var/folders doesn't count. The sandbox lets commands write in both (sandbox.ts). Read when
- * called, since TMPDIR can change.
- */
-function scratchRoots(): string[] {
-  const tmp = realTarget('/tmp') ?? '/tmp';
-  const temp = realTarget(resolve(tmpdir()));
-  const isTemp = temp !== undefined && (within(tmp, temp) || MAC_USER_TEMP.test(temp));
-  return isTemp ? [tmp, temp] : [tmp];
-}
-
 /**
  * Whether an rm operand (relative to `cwd`) names a scratch file: a plain path (PLAIN_OPERAND, no `..`, no trailing
  * `/` or `.`) whose folder is, by real path, inside a temp folder (scratchRoots) and outside the project at `top`,
@@ -2432,7 +2417,7 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
 }
 
 /**
- * What a command line put in front of the model that it should not send out, for the egress guard: it reads a
+ * What a command line put in front of the model that is more than the project, for the egress guard: it reads a
  * secret (the same path checks and text backstop classifyCommand asks about), it shows environment variables
  * (environmentTaint), or a word names a file or folder outside the project, a `.env` file, or a path quail can't
  * follow (readTaintReason). Every argument of every command counts, nested and unwrapped ones included, and so does
@@ -2442,14 +2427,10 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
  * project is followed as classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason). A word
  * that is exactly the file the line first writes with a here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't
  * count as outside the project; a secret or an environment file still does. A log that the line's first command writes
- * with `>` and a later statement reads back counts as the line's own too (outputLog).
+ * with `>` and a later statement reads back counts as the line's own too (outputLog). With `secretsOnly`, an ordinary
+ * file outside the project is left out (readsOf).
  */
-export function commandReadTaint(
-  cmd: string,
-  cwd: string,
-  scratch?: string,
-  owns?: (real: string) => boolean,
-): string | undefined {
+export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions = {}): string | undefined {
   const start = leadingCd(cmd, cwd);
   const here = start?.cwd ?? cwd;
   const rest = start?.rest ?? cmd;
@@ -2467,10 +2448,9 @@ export function commandReadTaint(
     // the line's writer and reader depend on the folder, so only a line without one may count it.
     const log = start ? undefined : outputLog(line);
     const words = parseShellLine(withoutProgramBody(rest));
-    if (!log) return wordsReadTaint(words, here, cwd, { scratch, owns });
+    if (!log) return wordsReadTaint(words, here, cwd, o);
     return wordsReadTaint(words, here, cwd, {
-      scratch,
-      owns,
+      ...o,
       script: { word: log, mine: (real) => ownsScript(real, log, here) },
     });
   }
@@ -2480,8 +2460,8 @@ export function commandReadTaint(
   const writing = parseShellLine(`${script.head}\n${bodyIsProgramText(script) ? script.delimiter : script.body}`);
   const mine = (real: string) => ownsScript(real, script.path, cwd);
   return (
-    wordsReadTaint(writing, here, cwd, { scratch, owns }) ??
-    wordsReadTaint(parseShellLine(script.after), here, cwd, { scratch, owns, script: { word: script.path, mine } })
+    wordsReadTaint(writing, here, cwd, o) ??
+    wordsReadTaint(parseShellLine(script.after), here, cwd, { ...o, script: { word: script.path, mine } })
   );
 }
 
@@ -2523,10 +2503,11 @@ function outputLog(line: ShellLine): string | undefined {
   return parseShellLine(bare).opaqueOther ? undefined : target;
 }
 
+/** What commandReadTaint can be told: what is left out as nobody's secret (see ReadTaintOptions). */
+type CommandReadOptions = Pick<ReadTaintOptions, 'scratch' | 'owns' | 'secretsOnly'>;
+
 /** What wordsReadTaint needs besides the line. */
-interface WordsTaintOptions {
-  scratch?: string;
-  owns?: (real: string) => boolean;
+interface WordsTaintOptions extends CommandReadOptions {
   /** A word spelled exactly `word` whose real path passes `mine` doesn't count (see heredocScript). */
   script?: { word: string; mine: (real: string) => boolean };
 }
@@ -2536,7 +2517,7 @@ interface WordsTaintOptions {
  * commandReadTaint describes. Undefined when every word stays in the project, or names a file the conversation owns.
  */
 function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTaintOptions): string | undefined {
-  const { scratch, owns, script } = o;
+  const { scratch, owns, script, secretsOnly } = o;
   const words = [
     ...line.commands.flatMap(({ argv }) => {
       const search = readsRecursively(argv);
@@ -2562,13 +2543,19 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
       const above =
         isSearched &&
         MATCHES_PARENT.test(w.slice(w.lastIndexOf('/') + 1)) &&
-        readTaintReason(dirname(word.folder), cwd, { search });
+        readTaintReason(dirname(word.folder), cwd, { search, secretsOnly });
       if (above) return `ran a command that reads ${above}`;
       const lexical = !/(^|\/)\.\.(\/|$)/.test(word.known);
       const path = lexical ? word.path : physicalPath(here, word.known);
       if (path === '/dev' || path.startsWith('/dev/')) continue;
       if (!partial && !existsSync(path)) continue;
-      const read = readTaintReason(path, cwd, { search: search || partial, scratch, lexical, owns: owned });
+      const read = readTaintReason(path, cwd, {
+        search: search || partial,
+        scratch,
+        lexical,
+        owns: owned,
+        secretsOnly,
+      });
       if (read) return `ran a command that reads ${read}`;
     }
     if (picksNone) continue;

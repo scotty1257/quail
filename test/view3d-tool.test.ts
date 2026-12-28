@@ -206,22 +206,26 @@ describe('view3d', () => {
     expect(s.viewer3d?.part).toBeUndefined();
   });
 
-  it('open outside the session folder taints the conversation', async () => {
+  it('open outside the session folder is noted as such, and is no secret', async () => {
     const elsewhere = temp('quail-view3d-elsewhere-');
+    vi.stubEnv('HOME', elsewhere); // a temp folder is nobody's; a home folder in one is
     copyFileSync(fixture('cube.stl'), join(elsewhere, 'part.stl'));
     const s = await session();
     expect(s.egress.taint).toBeUndefined();
     await turn(s, { action: 'open', path: join(elsewhere, 'part.stl') });
-    expect(s.egress.taint).toMatch(/part\.stl \(a file outside the project\)/);
+    expect(s.egress.anyRead).toMatch(/part\.stl \(a file outside the project\)/);
+    expect(s.egress.taint).toBeUndefined();
   });
 
-  it('a later call on a part opened by hand from outside the folder taints too', async () => {
+  it('a later call on a part opened by hand from outside the folder is noted too', async () => {
     const elsewhere = temp('quail-view3d-elsewhere-');
+    vi.stubEnv('HOME', elsewhere); // a temp folder is nobody's; a home folder in one is
     copyFileSync(fixture('cube.stl'), join(elsewhere, 'part.stl'));
     const s = await session();
     await s.viewer3d!.open(join(elsewhere, 'part.stl'));
     await turn(s, { action: 'info' });
-    expect(s.egress.taint).toMatch(/part\.stl \(a file outside the project\)/);
+    expect(s.egress.anyRead).toMatch(/part\.stl \(a file outside the project\)/);
+    expect(s.egress.taint).toBeUndefined();
   });
 
   it("taints a saved call on the open part when quail can't tell which part it was", async () => {
@@ -834,8 +838,9 @@ describe('view3d', () => {
       expect(next.egress.taint).toBeUndefined();
     });
 
-    it('a part outside the project, opened by hand, taints the resumed conversation', async () => {
+    it('a part outside the project, opened by hand, is noted in the resumed conversation', async () => {
       const elsewhere = temp('quail-view3d-elsewhere-');
+      vi.stubEnv('HOME', elsewhere); // a temp folder is nobody's; a home folder in one is
       copyFileSync(fixture('cube.stl'), join(elsewhere, 'part.stl'));
       const s = await session();
       await s.viewer3d!.open(join(elsewhere, 'part.stl'));
@@ -855,7 +860,8 @@ describe('view3d', () => {
       });
       s.egress.reset();
       const next = await saveAndResume(s);
-      expect(next.egress.taint).toMatch(/part\.stl \(a file outside the project\)/);
+      expect(next.egress.anyRead).toMatch(/part\.stl \(a file outside the project\)/);
+      expect(next.egress.taint).toBeUndefined();
     });
 
     it('view3d calls in a history with no saved scene taint', async () => {

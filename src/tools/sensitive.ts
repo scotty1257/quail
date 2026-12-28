@@ -2,7 +2,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
-import { oncePerLook, realRoot, realTarget, within } from '../pathutil';
+import { inTempFolder, oncePerLook, realRoot, realTarget, within } from '../pathutil';
 import { TOOL_IMAGE_DIR } from './toolimages';
 
 /**
@@ -197,8 +197,28 @@ function dependencyByName(abs: string, roots: string[]): boolean {
   return roots.some((root) => within(root, abs) && relative(root, abs).split(sep).includes('node_modules'));
 }
 
+/**
+ * What was read, as phrases for the egress guard (src/agent/egress.ts): a secret, or else an ordinary file outside the
+ * project. The two are kept apart, since only a secret makes the calls after it ask.
+ */
+export interface Reads {
+  secret?: string;
+  outside?: string;
+}
+
+/**
+ * What `judge` says was read. It is asked for the secrets alone first, so a line that reads an ordinary file before a
+ * secret one (`cat ../notes.txt .env`) counts as reading the secret.
+ */
+export function readsOf(judge: (secretsOnly: boolean) => string | undefined): Reads {
+  const secret = judge(true);
+  return secret ? { secret } : { outside: judge(false) };
+}
+
 /** Options for readTaintReason. */
 export interface ReadTaintOptions {
+  /** Leave out an ordinary file outside the project (see readsOf). */
+  secretsOnly?: boolean;
   /** A folder read (grep, list_dir): one that holds a secret location counts as secret. */
   search?: boolean;
   /** This session's scratch folder, where long tool output is saved for read_file to page through: never a taint. */
@@ -219,23 +239,23 @@ export interface ReadTaintOptions {
 }
 
 /**
- * What reading `abs` put in front of the model that it should not send out, as a phrase for the egress guard
+ * What reading `abs` put in front of the model that is more than the project, as a phrase for the egress guard
  * (src/agent/egress.ts): `~/.zshrc (a secret file)`, `.env (an environment file)`, `/etc/hosts (a file outside the
- * project)`. Undefined for an ordinary project file. It uses the read approvals' own classifiers (secretPathReason,
- * searchSecretReason, both on the real path, so a symlink into ~/.ssh counts) and adds two cases those leave alone
- * because reading them needs no human: a `.env` file inside the project (`.env.example` and the like excepted), and a
- * path outside the project by its real path (a dependency under node_modules excepted, see `lexical`). A path quail can't follow counts as secret
- * (fails closed).
+ * project)`. Undefined for an ordinary project file, and for one in a system temp folder (inTempFolder). It uses the
+ * read approvals' own classifiers (secretPathReason, searchSecretReason, both on the real path, so a symlink into
+ * ~/.ssh counts) and adds two cases those leave alone because reading them needs no human: a `.env` file inside the
+ * project (`.env.example` and the like excepted), and a path outside the project by its real path (a dependency under
+ * node_modules excepted, see `lexical`). A path quail can't follow counts as secret (fails closed).
  */
 export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = {}): string | undefined {
   const real = realTarget(abs);
   const secret = secretReason(abs, real, cwd, o.search);
-  if (secret || real === undefined) return secret;
+  if (secret || real === undefined || o.secretsOnly) return secret;
   const shown = displayPath(cwd, abs);
   const root = realRoot(cwd);
   const inProject = within(root, real) || (o.lexical !== false && dependencyByName(abs, [resolve(cwd), root]));
   const inScratch = o.scratch !== undefined && within(realTarget(o.scratch) ?? o.scratch, real);
-  if (inProject || inScratch || (!o.search && o.owns?.(real))) return;
+  if (inProject || inScratch || inTempFolder(real) || (!o.search && o.owns?.(real))) return;
   return `${shown} (${o.search ? 'a folder' : 'a file'} outside the project)`;
 }
 

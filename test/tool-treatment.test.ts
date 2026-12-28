@@ -157,7 +157,7 @@ function approvals(t: ToolDef, reasons: string[]): string {
     for (const args of Object.values(argSets))
       for (const r of Object.values(ruleSets))
         for (const auto of [false, true])
-          for (const egress of [undefined, 'read a secret'])
+          for (const egress of [undefined, { read: 'read a secret' }])
             for (const egressOffline of [true, false])
               for (const recovered of [false, true]) {
                 try {

@@ -829,7 +829,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # allow = ["run_command(npm test*)", "edit_file(src/**)"]
 # deny  = ["run_command(git push*)", "read_file(.env*)"]
 # ask   = ["write_file"]
-# askNetworkAfterSecrets = true  # after a secret or outside-the-project read, network calls ask even in auto mode
+# askNetworkAfterSecrets = true  # after a secret is read, network calls ask first, even in auto mode
 
 [checks]                       # code mode; also per project in .quail/settings.toml
 # afterEdit = "npx tsc --noEmit"   # after every edit; failures are shown to the model

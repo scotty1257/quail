@@ -512,7 +512,7 @@ export class Session {
    * a matching auto-run command runs unsandboxed from the start (see matchesRerunPrefix).
    */
   unsandboxed: string[][] = [];
-  /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
+  /** The secret this conversation has read, and apart from it an outside file (shared with its subagents). */
   egress = new EgressGuard();
   /** The folder the saved messages' calls ran in, when it isn't `cwd` (SessionInit.savedIn). */
   readonly savedIn?: string;
@@ -1068,7 +1068,7 @@ export class Session {
   catchUp(o: { reopened?: boolean } = {}): string | undefined {
     if (this.ephemeral) return;
     const before = this.snapshot();
-    const hadRead = this.policy.egressTaint() !== undefined;
+    const hadRead = this.policy.anyRead() !== undefined;
     const saved = this.savedCopy.newer(before, o.reopened ? this.id : undefined);
     if (!saved) return;
     const newer = { ...saved, messages: sessionImages(saved.id, saved.messages) };
@@ -1085,7 +1085,7 @@ export class Session {
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
     this.noteRead(newer.egress);
-    if (!hadRead && this.egress.taint) this.egress.fromElsewhere = true;
+    if (!hadRead && this.egress.anyRead) this.egress.fromElsewhere = true;
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.takeCount(newer.promptTokens);
     this.savedCopy.read(newer, this.snapshot(), before);
@@ -1921,7 +1921,7 @@ export class Session {
     t: ToolDef,
     args: Record<string, unknown>,
     risk: Risk,
-    taint = this.policy.callEgress(t, args),
+    egress = this.policy.callEgress(t, args),
     recovered = false,
   ): Approval {
     return approvalFor(t, args, risk, {
@@ -1932,8 +1932,8 @@ export class Session {
       auto: this.auto,
       allowed: this.allowed,
       autoApproveNetwork: this.config.autoApproveNetwork,
-      egress: taint,
-      egressOffline: taint ? this.policy.canRunOffline() : undefined,
+      egress,
+      egressOffline: egress ? this.policy.canRunOffline() : undefined,
     });
   }
 
@@ -3384,32 +3384,34 @@ export class Session {
     if (to === own || runsHere(host, to)) return;
     const server = serverOf(host, to);
     if (server !== undefined && server === serverOf(host, own)) return;
-    const taint = this.policy.egressTaint();
+    const taint = this.policy.anyRead();
     // Said in a notice, and it may name a file.
     return taint ? { taint: nameInOneLine(taint), place: placeOf(host, to) } : undefined;
   }
 
   /**
-   * Asks Ollama where its models run, once the conversation has read a secret: until it has said so, sendsOutTo takes
-   * them to run elsewhere. For a command's model and a subagent's; the heavy one is looked up on its way (escalationTarget).
+   * Asks Ollama where its models run, once the conversation has read what sendsOutTo keeps from other machines: until
+   * it has said so, sendsOutTo takes them to run elsewhere. For a command's model and a subagent's; the heavy one is
+   * looked up on its way (escalationTarget).
    * A stop, or an Ollama that takes too long, ends the wait, and what it hasn't said stays unknown.
    */
   async learnWhereModelsRun(signal?: AbortSignal): Promise<void> {
-    if (!this.policy.egressTaint()) return;
+    if (!this.policy.anyRead()) return;
     const listed = listModels(this.config.host).catch(() => undefined);
     await within(this.whereLimitMs, listed, signal);
   }
 
   /**
    * Why nothing goes to this session's model until the owner chooses one with /model or /heavy: another window read a
-   * secret with a model of its own, and this one runs elsewhere. Nobody chose to send the secret there.
+   * secret or a file outside the project with a model of its own, and this one runs elsewhere. Nobody chose to send
+   * that there.
    */
   async secretHeldBack(signal?: AbortSignal): Promise<string | undefined> {
     if (!this.egress.fromElsewhere) return;
     await this.learnWhereModelsRun(signal);
     const { host } = this.config;
     const model = routeModel(this.config, this.model);
-    const taint = this.policy.egressTaint();
+    const taint = this.policy.anyRead();
     if (!taint || runsHere(host, model)) return;
     const server = serverOf(host, model);
     const last = answeredBy(this.conversation.view.messages);

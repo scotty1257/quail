@@ -221,6 +221,18 @@ describe('a command that names a hosted model once the conversation has read a s
     expect(readyOn(s, { model }).model).toBe('small');
   });
 
+  it('stays on the conversation’s model after an ordinary read outside the project too', async () => {
+    const s = session('small');
+    const outside = 'read ~/notes.txt (a file outside the project)';
+    s.egress.note({ outside });
+    await s.learnWhereModelsRun();
+    expect(s.egress.taint).toBeUndefined();
+    expect(s.sendsOutTo('hosted/m1')).toMatchObject({ taint: outside });
+    const { unpin, kept: said } = pinForTurn(s, { model: 'hosted/m1' });
+    unpin();
+    expect(said).toContain(`this conversation ${outside}, and hosted/m1 runs at hosted.`);
+  });
+
   it('names the file it read on one line', () => {
     const s = session('small');
     s.egress.note('read a secret (~/.ssh/one\ntwo)');

@@ -382,8 +382,9 @@ describe('snapshot in a session', () => {
     expect(line).toMatch(/, and 5 more\.$/);
   });
 
-  it('snapshot taints the conversation when the part is outside the session folder', async () => {
+  it('a snapshot of a part outside the session folder is noted as one, and is no secret', async () => {
     const elsewhere = temp('quail-snap-elsewhere-');
+    vi.stubEnv('HOME', elsewhere); // a temp folder is nobody's; a home folder in one is
     copyFileSync(cube, join(elsewhere, 'part.stl'));
     const s = await session();
     await s.viewer3d!.open(join(elsewhere, 'part.stl'));
@@ -393,7 +394,8 @@ describe('snapshot in a session', () => {
     };
     expect(s.egress.taint).toBeUndefined();
     await runSnapshot(s);
-    expect(s.egress.taint).toMatch(/looked at .*part\.stl \(a file outside the project\) in view3d/);
+    expect(s.egress.anyRead).toMatch(/looked at .*part\.stl \(a file outside the project\) in view3d/);
+    expect(s.egress.taint).toBeUndefined();
   });
 });
 

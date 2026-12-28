@@ -1,4 +1,5 @@
 import { mkdirSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { userTaint } from '../src/agent/egress';
@@ -193,7 +194,7 @@ describe('prepareMessage', () => {
 
   it('says where an image from outside the project came from, so the egress guard sees it', () => {
     const cwd = project();
-    const passport = join(tempDir('private'), 'passport.png');
+    const passport = join(homedir(), 'passport.png'); // a temp folder would not count (inTempFolder)
     writeFileSync(passport, PNG);
     const got = prepareMessage(own(`what is ${passport}`), reader(cwd), TERMINAL);
     expect(got.images).toHaveLength(1);

