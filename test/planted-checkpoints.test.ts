@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Checkpoint, Checkpoints } from '../src/git/checkpoints';
 import { checkpointsDir, ownPrivatePaths } from '../src/paths';
@@ -45,6 +45,10 @@ const storeOf = (cps: Checkpoints) => (cps as unknown as { gitDir: string }).git
 /** The mode of a path in a checkpoint: 160000 for a repository, which is held by its commit. */
 const modeOf = async (cps: Checkpoints, cp: Checkpoint, path: string) =>
   git(storeOf(cps), 'ls-tree', '--format=%(objectmode)', cp.sha, '--', path).trim();
+
+/** All that a checkpoint holds, each path after its mode. */
+const heldIn = (cps: Checkpoints, cp: Checkpoint) =>
+  git(storeOf(cps), 'ls-tree', '-r', '--format=%(objectmode) %(path)', cp.sha).trim().split('\n');
 
 /** One tool call of quail's, which stages the work tree before and after it. */
 async function toolCall(cps: Checkpoints, run: () => void) {
@@ -417,6 +421,153 @@ describe('a nested repository that stops being one', () => {
     expect(cwd).toBeDefined();
   });
 
+  /** A repository `app` that is broken and repaired with `between` in the meantime, and then has a commit more. */
+  async function repairedAfter(
+    between: (cwd: string, cps: Checkpoints) => Promise<Checkpoints>,
+    isBrokenFirst = false,
+  ) {
+    const cwd = realTempDir('planted-repaired');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    mkdirSync(join(cwd, 'app'));
+    const app = repository(join(cwd, 'app'));
+    const [head, away] = ['HEAD', 'away'].map((name) => join(app, '.git', name)) as [string, string];
+    let cps = new Checkpoints(cwd);
+    if (isBrokenFirst) renameSync(head, away);
+    expect(await cps.snapshot('turn', 0)).toBeDefined();
+    await cps.settle();
+    if (!isBrokenFirst) renameSync(head, away);
+    cps = await between(cwd, cps);
+    renameSync(away, head);
+    const cp = (await cps.snapshot('turn', 2))!;
+    writeFileSync(join(app, 'a.txt'), 'committed since\n');
+    writeFileSync(join(app, 'new.txt'), 'new\n');
+    git(app, 'add', '.');
+    git(app, 'commit', '-q', '-m', 'since');
+    const { changed, untouched } = await cps.restore(cp);
+    return { held: heldIn(cps, cp), changed, nested: untouched.nested, status: git(app, 'status', '--short') };
+  }
+  const leftAsRepository = {
+    held: ['160000 app', '100644 top.txt'],
+    changed: [],
+    nested: ['app'],
+    status: '',
+  };
+
+  it('is a repository again once it is repaired, also when quail was started again before that', async () => {
+    const restart = async (cwd: string, cps: Checkpoints) => {
+      const between = (await cps.snapshot('turn', 1))!;
+      expect(heldIn(cps, between)).toContain('100644 app/a.txt');
+      await cps.settle();
+      const next = new Checkpoints(cwd);
+      await next.resume(cps.saved);
+      return next;
+    };
+    expect(await repairedAfter(restart)).toEqual(leftAsRepository);
+  });
+
+  it('is a repository again once it is repaired, also when it was broken before the first checkpoint', async () => {
+    expect(await repairedAfter(async (_, cps) => cps, true)).toEqual(leftAsRepository);
+  });
+
+  it('is a repository again once it is repaired, also when its files could not be taken in at first', async () => {
+    const failOnce = async (_: string, cps: Checkpoints) => {
+      // It fails once: the first add after the one that found the repository broken.
+      const left = join(tempDir('planted-failing'), 'left');
+      writeFileSync(left, '');
+      gitThrough(
+        (real) =>
+          `case " $* " in *' --force-remove '*) [ -e '${left}' ] && mv '${left}' '${left}.now' ;; esac\n` +
+          `case " $* " in *' add -A '*) [ -e '${left}.now' ] && rm '${left}.now' && echo 'fatal: no space left' >&2 && exit 128 ;; esac\n` +
+          `exec ${real} "$@"`,
+      );
+      expect(await cps.snapshot('turn', 1)).toBeUndefined();
+      expect(readdirSync(dirname(left))).toEqual([]);
+      // The staging before the call takes the files in. The call has no mark: that takes no path that became a folder.
+      await cps.endTool(await cps.beginTool());
+      return cps;
+    };
+    expect(await repairedAfter(failOnce)).toEqual(leftAsRepository);
+  });
+
+  it('is not taken in anew at every turn while it is broken', async () => {
+    const { cwd, cps } = await broken((app) => rmSync(join(app, '.git', 'HEAD')));
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    const said = join(tempDir('planted-said'), 'ran');
+    gitThrough((real) => `echo "$*" >> '${said}'\nexec ${real} "$@"`);
+    writeFileSync(join(cwd, 'top.txt'), 'two\n');
+    const cp = (await cps.snapshot('turn', 2))!;
+    await cps.restore(cp);
+    expect(ranIn(said).filter((words) => words.includes('update-index'))).toEqual([]);
+  });
+
+  it('is held by its files still when a fresh repository without a commit is in its place', async () => {
+    const { app, cps } = await broken((app) => rmSync(join(app, '.git', 'HEAD')));
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    rmSync(join(app, '.git'), { recursive: true });
+    git(app, 'init', '-q');
+    const cp = (await cps.snapshot('turn', 2))!;
+    expect(cp.leftOut).toBeUndefined();
+    expect(heldIn(cps, cp)).toContain('100644 app/a.txt');
+    writeFileSync(join(app, 'a.txt'), 'changed\n');
+    await cps.restore(cp);
+    expect(readFileSync(join(app, 'a.txt'), 'utf8')).toBe('one\n');
+  });
+
+  // As the owner makes one of a folder that quail wrote: what is in it goes on being covered.
+  it('is not taken for one when a folder that was none becomes a repository', async () => {
+    const cwd = realTempDir('planted-becomes');
+    mkdirSync(join(cwd, 'app'));
+    writeFileSync(join(cwd, 'app', 'a.txt'), 'by quail\n');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('turn', 0)).toBeDefined();
+    git(join(cwd, 'app'), 'init', '-q');
+    writeFileSync(join(cwd, 'app', 'b.txt'), 'by quail\n');
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    git(join(cwd, 'app'), 'add', '.');
+    git(join(cwd, 'app'), 'commit', '-q', '-m', 'first');
+    const cp = (await cps.snapshot('turn', 2))!;
+    expect(heldIn(cps, cp)).toEqual(['100644 app/a.txt', '100644 app/b.txt']);
+  });
+
+  it.each<[string, (cwd: string) => void]>([
+    [
+      'its folder has another name in other letters',
+      (cwd) => {
+        renameSync(join(cwd, 'app'), join(cwd, 'away'));
+        renameSync(join(cwd, 'away'), join(cwd, 'App'));
+        rmSync(join(cwd, 'App', '.git'), { recursive: true });
+      },
+    ],
+    [
+      'its folder is moved',
+      (cwd) => {
+        rmSync(join(cwd, 'app', '.git'), { recursive: true });
+        renameSync(join(cwd, 'app'), join(cwd, 'App'));
+      },
+    ],
+  ])('has its files in the next checkpoint when it is a plain folder and %s', async (_, change) => {
+    const { cwd, cps } = await broken(() => {});
+    await toolCall(cps, () => change(cwd));
+    await cps.settle();
+    const cp = (await cps.snapshot('turn', 1))!;
+    expect(heldIn(cps, cp)).toEqual(['100644 App/a.txt', '100644 App/b.txt', '100644 App/c.txt', '100644 top.txt']);
+  });
+
+  it('has its files in the next checkpoint, or is named with it, when its folder is in another repository now', async () => {
+    const cwd = realTempDir('planted-above');
+    mkdirSync(join(cwd, 'app', 'in'), { recursive: true });
+    repository(join(cwd, 'app', 'in'));
+    const cps = new Checkpoints(cwd);
+    expect(heldIn(cps, (await cps.snapshot('turn', 0))!)).toEqual(['160000 app/in']);
+    git(join(cwd, 'app'), 'init', '-q');
+    git(join(cwd, 'app'), 'commit', '-q', '--allow-empty', '-m', 'first');
+    rmSync(join(cwd, 'app', 'in', '.git'), { recursive: true });
+    cps.takeWarning();
+    const cp = (await cps.snapshot('turn', 1))!;
+    expect(heldIn(cps, cp)).toEqual(['160000 app']);
+    expect(cps.takeWarning()).toContain("Checkpoints don't cover app/");
+  });
+
   it('is a repository still when it was broken for one tool call only', async () => {
     const { app, cps } = await broken(() => {});
     await toolCall(cps, () => renameSync(join(app, '.git', 'HEAD'), join(app, '.git', 'away')));
@@ -457,6 +608,181 @@ describe('a nested repository that stops being one', () => {
     appendFileSync(join(around, '.git', 'info', 'exclude'), '*\n');
     gitThrough((real) => `case " $* " in *' config --list '*) rm -f '${app}/.git/HEAD' ;; esac\nexec ${real} "$@"`);
     expect((await cps.planRestore(cp)).untouched.nested).toEqual(['app']);
+  });
+});
+
+// One line that a command in the sandbox writes. git dies of it, whatever else it was asked to add.
+describe('a nested repository whose config git can not read', () => {
+  const spoil = (app: string) => appendFileSync(join(app, '.git', 'config'), 'no line of a config\n');
+
+  /** A project with a checkpoint, and the repository `app` in it from the start or not. */
+  async function project(hasApp: boolean) {
+    const cwd = realTempDir('planted-spoilt');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    const makeApp = () => {
+      mkdirSync(join(cwd, 'app'));
+      return repository(join(cwd, 'app'));
+    };
+    if (hasApp) makeApp();
+    const cps = new Checkpoints(cwd);
+    const first = (await cps.snapshot('turn', 0))!;
+    cps.takeWarning();
+    return { cwd, cps, first, makeApp };
+  }
+
+  it.each([
+    ['that a checkpoint has', true],
+    ['that is new', false],
+  ])('is left out, by name, and the rest of the project goes on: one %s', async (_, hasApp) => {
+    const { cwd, cps, first, makeApp } = await project(hasApp);
+    await toolCall(cps, () => {
+      spoil(hasApp ? join(cwd, 'app') : makeApp());
+      writeFileSync(join(cwd, 'top.txt'), 'by quail\n');
+    });
+    await toolCall(cps, () => writeFileSync(join(cwd, 'new.txt'), 'by quail\n'));
+    await cps.settle();
+    const cp = (await cps.snapshot('turn', 1))!;
+    expect(cp).toMatchObject({ leftOut: ['app/'], ignored: expect.any(String) });
+    expect(heldIn(cps, cp)).toEqual(['100644 new.txt', '100644 top.txt']);
+    expect(cps.takeWarning()).toMatch(/^Checkpoints leave out app\/ because git could not add it \(.*can't read/);
+    // What quail did is told from what the owner did, also in the turn that spoilt it.
+    const { changed, conflicts } = await cps.planRestore(first);
+    expect({ changed, conflicts }).toEqual({ changed: ['A\tnew.txt', 'M\ttop.txt'], conflicts: [] });
+    writeFileSync(join(cwd, 'app', 'a.txt'), 'the only copy\n');
+    await cps.restore(first);
+    expect(readFileSync(join(cwd, 'top.txt'), 'utf8')).toBe('one\n');
+    expect(existsSync(join(cwd, 'new.txt'))).toBe(false);
+    expect(readFileSync(join(cwd, 'app', 'a.txt'), 'utf8')).toBe('the only copy\n');
+  });
+
+  it('is held by its commit again once it is repaired', async () => {
+    const { cwd, cps } = await project(true);
+    const config = readFileSync(join(cwd, 'app', '.git', 'config'));
+    spoil(join(cwd, 'app'));
+    expect((await cps.snapshot('turn', 1))?.leftOut).toEqual(['app/']);
+    writeFileSync(join(cwd, 'app', '.git', 'config'), config);
+    const cp = (await cps.snapshot('turn', 2))!;
+    expect(cp.leftOut).toBeUndefined();
+    expect(heldIn(cps, cp)).toEqual(['160000 app', '100644 top.txt']);
+  });
+
+  it('is left out too when it lies in one that is held by its files', async () => {
+    const { cwd, cps } = await project(true);
+    mkdirSync(join(cwd, 'app', 'in'));
+    spoil(repository(join(cwd, 'app', 'in')));
+    rmSync(join(cwd, 'app', '.git', 'HEAD'));
+    const cp = (await cps.snapshot('turn', 1))!;
+    expect(cp.leftOut).toEqual(['app/in/']);
+    expect(heldIn(cps, cp)).toEqual(['100644 app/a.txt', '100644 app/b.txt', '100644 app/c.txt', '100644 top.txt']);
+  });
+
+  it('is left out too when a folder above it, which is held by its files, has become a repository', async () => {
+    const { cwd, cps } = await project(false);
+    mkdirSync(join(cwd, 'app', 'in'), { recursive: true });
+    writeFileSync(join(cwd, 'app', 'b.txt'), 'two\n');
+    const inner = repository(join(cwd, 'app', 'in'));
+    expect(heldIn(cps, (await cps.snapshot('turn', 1))!)).toContain('160000 app/in');
+    git(join(cwd, 'app'), 'init', '-q');
+    git(join(cwd, 'app'), 'commit', '-q', '--allow-empty', '-m', 'first');
+    spoil(inner);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'top.txt'), 'by quail\n'));
+    await cps.settle();
+    const cp = (await cps.snapshot('turn', 2))!;
+    expect(cp.leftOut).toEqual(['app/in/']);
+    expect(heldIn(cps, cp)).toEqual(['100644 app/b.txt', '100644 top.txt']);
+    expect(readdirSync(storeOf(cps)).filter((name) => name.startsWith('closed-index'))).toEqual([]);
+  });
+
+  it("has the owner's files in it asked about where a checkpoint has files", async () => {
+    const cwd = realTempDir('planted-spoilt-files');
+    mkdirSync(join(cwd, 'app'));
+    writeFileSync(join(cwd, 'app', 'a.txt'), 'old words\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await toolCall(cps, () => rmSync(join(cwd, 'app'), { recursive: true }));
+    await toolCall(cps, () => {
+      mkdirSync(join(cwd, 'app'));
+      spoil(repository(join(cwd, 'app')));
+    });
+    writeFileSync(join(cwd, 'app', 'a.txt'), 'new words\n');
+    await cps.settle();
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['app/a.txt']);
+  });
+});
+
+// git makes room for a file that it brings back: it deletes the folder in its place, with the `.git` that it never lists.
+describe('a rewind that would put a file where a git repository is now', () => {
+  const PLACES: [name: string, make: (cwd: string) => void][] = [
+    ['a file', (cwd) => writeFileSync(join(cwd, 'p'), 'a file\n')],
+    ['a link', (cwd) => symlinkSync('top.txt', join(cwd, 'p'))],
+  ];
+  /** The ways a folder with a repository comes to stand at `p` that the checkpoints hold by its files. */
+  const WAYS_THERE: [name: string, go: (cwd: string, cps: Checkpoints) => Promise<string>][] = [
+    [
+      'the owner makes one of a folder of quail’s',
+      async (cwd, cps) => {
+        await toolCall(cps, () => {
+          rmSync(join(cwd, 'p'));
+          mkdirSync(join(cwd, 'p'));
+          writeFileSync(join(cwd, 'p', 'a.txt'), 'by quail\n');
+        });
+        await cps.settle();
+        expect(await cps.snapshot('turn', 1)).toBeDefined();
+        return repository(join(cwd, 'p'));
+      },
+    ],
+    [
+      'the owner makes one further down in a folder of quail’s',
+      async (cwd, cps) => {
+        await toolCall(cps, () => {
+          rmSync(join(cwd, 'p'));
+          mkdirSync(join(cwd, 'p', 'deep', 'er'), { recursive: true });
+          writeFileSync(join(cwd, 'p', 'deep', 'er', 'a.txt'), 'by quail\n');
+        });
+        await cps.settle();
+        expect(await cps.snapshot('turn', 1)).toBeDefined();
+        return repository(join(cwd, 'p', 'deep', 'er'));
+      },
+    ],
+    [
+      'one is there that breaks',
+      async (cwd, cps) => {
+        rmSync(join(cwd, 'p'));
+        mkdirSync(join(cwd, 'p'));
+        const p = repository(join(cwd, 'p'));
+        expect(await cps.snapshot('turn', 1)).toBeDefined();
+        await toolCall(cps, () => renameSync(join(p, '.git', 'HEAD'), join(p, '.git', 'away')));
+        await cps.settle();
+        return p;
+      },
+    ],
+  ];
+  const cases = WAYS_THERE.flatMap(([way, go]) =>
+    PLACES.map(([place, make]): [string, string, typeof make, typeof go] => [place, way, make, go]),
+  );
+
+  it.each(cases)('touches nothing, for %s, when %s', async (place, _way, make, go) => {
+    const cwd = realTempDir('planted-room');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    make(cwd);
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    const repo = await go(cwd, cps);
+    writeFileSync(join(cwd, 'top.txt'), 'two\n');
+    const objects = readdirSync(join(repo, '.git', 'objects'), { recursive: true });
+    const { conflicts } = await cps.planRestore(cp);
+    const seen = await cps.conflicts(cp, conflicts);
+    const name = repo.slice(cwd.length + 1);
+    await expect(cps.restore(cp, { seen })).rejects.toThrow(
+      `Nothing was rewound: p can't be restored while the git repository ${name}/ is in the way`,
+    );
+    expect(readdirSync(join(repo, '.git', 'objects'), { recursive: true })).toEqual(objects);
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+    expect(readFileSync(join(cwd, 'top.txt'), 'utf8')).toBe('two\n');
+    // With the repository out of the way it goes on.
+    renameSync(join(cwd, 'p'), join(tempDir('planted-room-away'), 'p'));
+    await cps.restore(cp);
+    expect(readFileSync(join(cwd, 'p'), 'utf8')).toBe(place === 'a file' ? 'a file\n' : 'one\n');
   });
 });
 
@@ -535,20 +861,74 @@ describe('a repository without a commit that stands where a checkpoint has files
     expect(readFileSync(join(cwd, 'd', 'a.txt'), 'utf8')).toBe('old words\n');
   });
 
-  it('has a file asked about that quail did not write, and not one that it did', async () => {
+  /** A project with a checkpoint of d/a.txt, in which `d` is a repository without a commit now, with the owner's file. */
+  async function withOwnersFile() {
     const cwd = realTempDir('planted-unborn-own');
+    const file = join(cwd, 'd', 'a.txt');
     mkdirSync(join(cwd, 'd'));
-    writeFileSync(join(cwd, 'd', 'a.txt'), 'old words\n');
+    writeFileSync(file, 'old words\n');
     const cps = new Checkpoints(cwd);
     const cp = (await cps.snapshot('turn', 0))!;
     await toolCall(cps, () => {
       rmSync(join(cwd, 'd'), { recursive: true });
       mkdirSync(join(cwd, 'd'));
       git(join(cwd, 'd'), 'init', '-q');
-      writeFileSync(join(cwd, 'd', 'a.txt'), 'by quail\n');
     });
     await cps.settle();
-    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+    writeFileSync(file, 'the only copy\n');
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    return { cwd, file, cps, cp };
+  }
+
+  /** The ways quail changes a file: both write a new one and give it the name of the old. */
+  const EDITS: [name: string, edit: (cps: Checkpoints, file: string) => Promise<void>][] = [
+    [
+      'a file tool',
+      async (cps, file) => {
+        const mark = await cps.beginTool();
+        await cps.adoptIgnored(file);
+        writeFileSync(`${file}.new`, `${readFileSync(file, 'utf8')}by quail\n`);
+        renameSync(`${file}.new`, file);
+        await cps.noteWritten(file);
+        await cps.endTool(mark);
+      },
+    ],
+    [
+      'a command',
+      (cps, file) =>
+        toolCall(cps, () => {
+          writeFileSync(`${file}.new`, `${readFileSync(file, 'utf8')}by quail\n`);
+          renameSync(`${file}.new`, file);
+        }),
+    ],
+  ];
+
+  it.each(EDITS)("has the owner's file asked about also after %s of quail's changed it", async (_, edit) => {
+    const { file, cps, cp } = await withOwnersFile();
+    await edit(cps, file);
+    await cps.settle();
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['d/a.txt']);
+    // And a turn later.
+    expect(await cps.snapshot('turn', 2)).toBeDefined();
+    await cps.settle();
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['d/a.txt']);
+  });
+
+  it.each(EDITS)('has it asked about when %s changed it and a command took the .git away', async (_, edit) => {
+    const { cwd, file, cps, cp } = await withOwnersFile();
+    await edit(cps, file);
+    await toolCall(cps, () => rmSync(join(cwd, 'd', '.git'), { recursive: true }));
+    await cps.settle();
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['d/a.txt']);
+  });
+
+  // Nobody could bring back what is there, not even from the checkpoint that a rewind takes first.
+  it('has a file asked about that quail wrote as well', async () => {
+    const { file, cps, cp } = await withOwnersFile();
+    rmSync(file);
+    await toolCall(cps, () => writeFileSync(file, 'by quail\n'));
+    await cps.settle();
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['d/a.txt']);
   });
 });
 

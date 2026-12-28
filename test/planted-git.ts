@@ -9,10 +9,14 @@ import { realTempDir, tempDir } from './helpers';
  * them behind. Each program only adds its name to files that the test names.
  */
 
-/** Keeps the owner's git config out of a test: git gets one of the test's own. Undone by vi.unstubAllEnvs. */
+/**
+ * Keeps the owner's git config out of a test: git gets one of the test's own. Undone by vi.unstubAllEnvs. A commit
+ * leaves no maintenance running that comes and goes in the repository meanwhile.
+ */
 export function stubGitConfig(): string {
   const file = join(tempDir('git-config'), 'gitconfig');
-  writeFileSync(file, '[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n');
+  const user = '[user]\n\tname = t\n\temail = t@example.com\n';
+  writeFileSync(file, `${user}[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n`);
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
   vi.stubEnv('GIT_CONFIG_GLOBAL', file);
   return file;
