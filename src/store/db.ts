@@ -18,6 +18,7 @@ import { ASSISTANT_SCHEMA } from './assistant-schema';
 import { IMAGES_SCHEMA, restoreImages, saveImages, withoutImages } from './images';
 import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
+import { INITIATIVE_SCHEMA } from './nudges-schema';
 import { allowReclaim, reclaimSoon } from './reclaim';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
@@ -141,6 +142,7 @@ function initSchema(handle: DB): void {
     handle.exec(SCHEMA);
     handle.exec(IMAGES_SCHEMA);
     handle.exec(ASSISTANT_SCHEMA);
+    handle.exec(INITIATIVE_SCHEMA);
     addColumn(handle, 'memories', 'embedding', 'BLOB');
     // The egress guard's taint; NULL for sessions saved before it was kept.
     addColumn(handle, 'sessions', 'egress', 'TEXT');
