@@ -93,6 +93,9 @@ enum Methods {
         "projects.list": [],
         "projects.clone": [req("url", .nonEmptyString), opt("name", .nonEmptyString)],
         "projects.remove": [req("name", .nonEmptyString)],
+        // 1.32: the Projects page: what a card says of each folder (git, the saved conversations), and a clone's pin.
+        "projects.glance": [req("paths", .arrayOf(.absolutePath, min: 1, max: 100))],
+        "projects.pin": [req("name", .text(min: 1, max: 64)), req("pinned", .bool)],
         // 1.12, hub only: the Extensions page. All but list and a skill's get are for the operator (the desktop app);
         // the engine checks names and origins against what is on disk. extensions.get of a skill sends origin (and
         // optionally sessionId); of a server, only name: the zod schema refuses the other mix, which this list can't say.

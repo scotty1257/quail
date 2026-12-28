@@ -19,6 +19,7 @@ import {
   EditPencil as EditPencilGlyph,
   Eye as EyeGlyph,
   Folder as FolderGlyph,
+  GitBranch as GitBranchGlyph,
   GitCompare as GitCompareGlyph,
   GitFork as GitForkGlyph,
   Globe as GlobeGlyph,
@@ -41,6 +42,7 @@ import {
   PageSearch as PageSearchGlyph,
   Pin as PinGlyph,
   PinSlash as PinSlashGlyph,
+  PinSolid as PinSolidGlyph,
   Plus as PlusGlyph,
   Puzzle as PuzzleGlyph,
   Quote as QuoteGlyph,
@@ -115,6 +117,7 @@ export const Download = iconoir(DownloadGlyph, 'download');
 export const EditPencil = iconoir(EditPencilGlyph, 'edit-pencil');
 export const Eye = iconoir(EyeGlyph, 'eye');
 export const Folder = iconoir(FolderGlyph, 'folder');
+export const GitBranch = iconoir(GitBranchGlyph, 'git-branch');
 export const GitCompare = iconoir(GitCompareGlyph, 'git-compare');
 export const GitFork = iconoir(GitForkGlyph, 'git-fork');
 export const Globe = iconoir(GlobeGlyph, 'globe');
@@ -136,6 +139,7 @@ export const Page = iconoir(PageGlyph, 'page');
 export const PageSearch = iconoir(PageSearchGlyph, 'page-search');
 export const Pin = iconoir(PinGlyph, 'pin');
 export const PinSlash = iconoir(PinSlashGlyph, 'pin-slash');
+export const PinSolid = iconoir(PinSolidGlyph, 'pin-solid');
 export const Plus = iconoir(PlusGlyph, 'plus');
 export const Puzzle = iconoir(PuzzleGlyph, 'puzzle');
 export const Quote = iconoir(QuoteGlyph, 'quote');

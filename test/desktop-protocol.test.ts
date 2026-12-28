@@ -121,6 +121,8 @@ describe('valid and invalid frame fixtures', () => {
       'request-mockup-point.json',
       'request-models-unload.json',
       'request-projects-clone.json',
+      'request-projects-glance.json',
+      'request-projects-pin.json',
       'request-prompt-answer.json',
       'request-schedules-add.json',
       'request-schedules-list.json',
@@ -135,6 +137,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-session-revise.json',
       'request-session-share.json',
       'request-sessions-inspect.json',
+      'request-sessions-list-folder.json',
       'request-sessions-list.json',
       'request-sessions-pin.json',
       'request-sessions-seen-turn.json',
@@ -241,7 +244,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(80);
+    expect(Object.keys(methodSchemas)).toHaveLength(82);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -258,6 +261,8 @@ describe('request params are checked against their method', () => {
         'tune.set',
         'tune.reload',
         'models.unload',
+        'projects.glance',
+        'projects.pin',
         'schedules.list',
         'schedules.add',
         'schedules.run',
@@ -307,6 +312,27 @@ describe('request params are checked against their method', () => {
         line('extensions.skill.save', { name: 'a', description: 'd', body: 'b'.repeat(262_145), create: true }),
       ).ok,
     ).toBe(false);
+  });
+
+  it('takes from one to a hundred folders for the project cards, each by a whole path of a sane length (1.32)', () => {
+    const glance = (paths: unknown) =>
+      decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r1', method: 'projects.glance', params: { paths } }))
+        .ok;
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `/srv/${i}`);
+    expect(glance(many(1))).toBe(true);
+    expect(glance(many(100))).toBe(true);
+    expect(glance(many(101))).toBe(false);
+    expect(glance([`/${'x'.repeat(4096)}`])).toBe(false);
+    expect(glance([''])).toBe(false);
+    expect(glance('/srv/1')).toBe(false);
+  });
+
+  it('takes the whole path of one folder for the list of its conversations (1.32)', () => {
+    const list = (folder: unknown) =>
+      decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r1', method: 'sessions.list', params: { folder } })).ok;
+    expect(list('/srv/site')).toBe(true);
+    for (const folder of ['site', './site', '~/site', '', `/${'x'.repeat(4096)}`, ['/srv/site'], null])
+      expect(list(folder), JSON.stringify(folder)).toBe(false);
   });
 
   it('takes a search of the titles alone, and nothing but yes or no for it (1.30)', () => {
@@ -429,8 +455,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.31 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 31 });
+  it('is 1.32 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 32 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

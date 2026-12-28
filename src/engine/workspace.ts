@@ -1,7 +1,8 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { gitGlances } from '../git/glance';
 import { projectsDir } from '../paths';
 import { realTarget } from '../pathutil';
 
@@ -118,27 +119,39 @@ export function cloneFailure(e: unknown, url: string): string {
   return `${reason}. Check the repository address and that this server can reach it.`;
 }
 
-/** The cloned projects, by name, with their branch, whether they have uncommitted changes, and when they changed. */
-export function listProjects(): { name: string; path: string; branch: string; dirty: boolean; updated: number }[] {
-  const root = projectsDir();
-  let names: string[];
+/** The names of the cloned projects, in order. A symlink in the projects folder is none, wherever it leads. */
+function projectNames(): string[] {
   try {
-    names = readdirSync(root, { withFileTypes: true })
+    return readdirSync(projectsDir(), { withFileTypes: true })
       .filter((e) => e.isDirectory() && NAME.test(e.name))
       .map((e) => e.name)
       .sort();
   } catch {
     return [];
   }
-  return names.map((name) => {
-    const path = join(root, name);
-    return {
-      name,
-      path,
-      branch: gitOut(path, ['rev-parse', '--abbrev-ref', 'HEAD']) || '?',
-      dirty: isDirty(path),
-      updated: statSync(path).mtimeMs,
-    };
+}
+
+/** Whether there is a cloned project called `name`, exactly as projects are listed. */
+export const hasProject = (name: string): boolean => projectNames().includes(name);
+
+/** A cloned project as listProjects gives it. */
+export type Project = { name: string; path: string; branch: string; dirty: boolean; updated: number };
+
+/**
+ * The cloned projects, by name, with their branch, whether they have uncommitted changes, and when they changed. A clone
+ * is someone else's repository, so git runs nothing that it names (gitGlance). The branch is `HEAD` when the head is
+ * detached, and `?` when git could not say.
+ */
+export async function listProjects(): Promise<Project[]> {
+  const paths = projectNames().map((name) => join(projectsDir(), name));
+  // By their real paths, so that a card asked for at the same time shares the look (projects.glance).
+  const git = await gitGlances(paths.map((path) => realTarget(path) ?? path));
+  return paths.flatMap((path, i) => {
+    // One may have been removed while git looked.
+    const updated = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+    if (updated === undefined) return [];
+    const { branch = 'HEAD', changed = 0 } = git[i] ?? { branch: '?' };
+    return [{ name: basename(path), path, branch, dirty: changed > 0, updated }];
   });
 }
 
@@ -196,23 +209,6 @@ function urlRefusal(url: string, allowFile: boolean): string | undefined {
   if (parsed.protocol === 'https:' && parsed.hostname) return undefined;
   if (allowFile && parsed.protocol === 'file:') return undefined;
   return refuse;
-}
-
-function gitOut(cwd: string, args: string[]): string {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 5000,
-    }).trim();
-  } catch {
-    return '';
-  }
-}
-
-function isDirty(cwd: string): boolean {
-  return gitOut(cwd, ['status', '--porcelain']) !== '';
 }
 
 function exists(path: string): boolean {

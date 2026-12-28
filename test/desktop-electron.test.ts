@@ -42,7 +42,7 @@ import {
   type EngineToMain,
   type MainToEngine,
 } from '../electron/messages';
-import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder } from '../electron/recent';
+import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder, withPinned } from '../electron/recent';
 import { APP_ORIGIN, APP_SECURITY_HEADERS, schemeTarget, schemeTile } from '../electron/scheme';
 import {
   asWindowState,
@@ -65,6 +65,7 @@ import {
   type DesktopCommand,
   HIDDEN_TITLE_BAR_ARG,
   LIQUID_GLASS_ARG,
+  type RecentFolder,
   type WindowState,
 } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
@@ -275,8 +276,9 @@ describe('restorable', () => {
       { path: 42 },
       {},
       { path: '/sessions?q=x' },
+      { path: '/sessions?folder=%2Fw%2Fsite' },
     ];
-    expect(restorable(saved)).toEqual([{ path: '/sessions?q=x' }]);
+    expect(restorable(saved)).toEqual([{ path: '/sessions?q=x' }, { path: '/sessions?folder=%2Fw%2Fsite' }]);
   });
 
   it('keeps the window but not bounds that are malformed', () => {
@@ -432,6 +434,76 @@ describe('recent folders', () => {
     expect(asOpenedFolder({ path: '/w', mode: 'code', extra: 1 })).toEqual({ path: '/w', mode: 'code' });
     for (const bad of [null, { path: 'w', mode: 'code' }, { path: '/w', mode: 'root' }, { path: 1, mode: 'chat' }])
       expect(asOpenedFolder(bad)).toBeUndefined();
+  });
+
+  describe('that are pinned', () => {
+    const a = { path: '/a', mode: 'code' as const, openedAt: 2 };
+    const b = { path: '/b', mode: 'work' as const, openedAt: 1 };
+    /* The list as the next launch reads it from recent.json. */
+    const saved = (list: RecentFolder[]) => recentFrom(JSON.parse(JSON.stringify(list)));
+    /* `count` folders opened one after the other from `from` on, none of them pinned. */
+    const openedAfter = (list: RecentFolder[], count: number, from: number) => {
+      let next = list;
+      for (let i = 0; i < count; i++) next = withOpened(next, { path: `/f${i}`, mode: 'code' }, from + i);
+      return next;
+    };
+
+    it('stay pinned over a restart, and when opened again in the same mode or another', () => {
+      let list = withPinned([a, b], '/b', true, 5);
+      expect(saved(list)).toEqual([a, { ...b, pinnedAt: 5 }]);
+      list = withOpened(list, { path: '/b', mode: 'work' }, 6);
+      expect(list).toEqual([{ ...b, openedAt: 6, pinnedAt: 5 }, a]);
+      list = withOpened(list, { path: '/b', mode: 'ask' }, 7);
+      expect(saved(list)).toEqual([{ path: '/b', mode: 'ask', openedAt: 7, pinnedAt: 5 }, a]);
+    });
+
+    it('keep their place in the list, which stays newest opened first', () => {
+      const list = withPinned(withPinned([a, b], '/b', true, 5), '/a', true, 6);
+      expect(list.map((f) => f.path)).toEqual(['/a', '/b']);
+      expect(saved(list)).toEqual(list);
+    });
+
+    it('are not pinned any more once unpinned or forgotten', () => {
+      const list = withPinned([a, b], '/b', true, 5);
+      const unpinned = withPinned(list, '/b', false, 6);
+      expect(unpinned).toEqual([a, b]);
+      expect(unpinned[1]).not.toHaveProperty('pinnedAt');
+      const again = withOpened(withoutFolder(list, '/b'), { path: '/b', mode: 'work' }, 7);
+      expect(again[0]).toEqual({ ...b, openedAt: 7 });
+    });
+
+    it('change nothing for a path the list does not hold', () => {
+      const list = [a, b];
+      for (const path of ['/c', '/a/', '/a/b', '']) {
+        expect(withPinned(list, path, true, 5)).toBe(list);
+        expect(withPinned(list, path, false, 5)).toBe(list);
+      }
+    });
+
+    it('stay however many were opened since, beside as many others as the list keeps', () => {
+      const list = openedAfter(withPinned([b], '/b', true, 5), MAX_RECENT + 5, 10);
+      expect(list).toHaveLength(MAX_RECENT + 1);
+      expect(list.at(-1)).toEqual({ ...b, pinnedAt: 5 });
+      expect(list.at(-2)?.path).toBe('/f5');
+      expect(saved(list)).toEqual(list);
+    });
+
+    it('leave the list once unpinned when enough others were opened since', () => {
+      const list = openedAfter(withPinned([b], '/b', true, 5), MAX_RECENT, 10);
+      expect(withPinned(list, '/b', false, 50)).toEqual(list.slice(0, MAX_RECENT));
+    });
+
+    it('lose a pin the file has wrong, and stay in the list', () => {
+      for (const pinnedAt of ['5', null, true, {}, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const [folder] = recentFrom([{ ...a, pinnedAt }]);
+        expect(folder).toEqual(a);
+        expect(folder).not.toHaveProperty('pinnedAt');
+      }
+    });
+
+    it('are pinned by withPinned alone: a page that says it opened one can’t pin it that way', () => {
+      expect(asOpenedFolder({ path: '/w', mode: 'code', pinnedAt: 5 })).toEqual({ path: '/w', mode: 'code' });
+    });
   });
 });
 
@@ -1272,6 +1344,15 @@ describe('menuTemplate', () => {
       { kind: 'openFolder', path: '/Users/me/src/quail', mode: 'code' },
       { kind: 'openFolder', path: '/Volumes/data/notes', mode: 'chat' },
     ]);
+  });
+
+  it('keeps Open Recent to the newest twenty, though pins make the saved list longer', () => {
+    const folder = (i: number) => ({ path: `/w/${i}`, mode: 'code' as const, openedAt: 100 - i });
+    const recent = Array.from({ length: MAX_RECENT + 3 }, (_, i) =>
+      i % 2 ? folder(i) : { ...folder(i), pinnedAt: i },
+    );
+    const openRecent = menu({ recent }).find('Open Recent').submenu as MenuItemConstructorOptions[];
+    expect(openRecent.map((i) => i.label)).toEqual(recent.slice(0, MAX_RECENT).map((f) => f.path));
   });
 
   it('shows a recent folder’s & as itself, which Electron takes out of a label on its own', () => {

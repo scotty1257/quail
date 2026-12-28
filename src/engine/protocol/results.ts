@@ -284,7 +284,32 @@ export type ModelStatsRow = {
 };
 
 /** A project folder, as projects.list sends it. */
-export type ProjectRow = { name: string; path: string; branch: string; dirty: boolean };
+export type ProjectRow = {
+  name: string;
+  path: string;
+  branch: string;
+  dirty: boolean;
+  /** When it was pinned, in ms, while it is (1.32). */
+  pinnedAt?: number;
+  /** When its newest conversation, in any mode, was last active, in ms (1.32). Left out when it has none. */
+  used?: number;
+  /** The mode of its newest code or work conversation (1.32). Left out when it has neither. */
+  mode?: 'code' | 'work';
+};
+
+/** What a card of the Projects page says of the folder at `path`, which is as it was asked for (1.32). */
+export type ProjectGlance = {
+  path: string;
+  /**
+   * Left out when the folder is in no repository, or in one above it that keeps none of its files, and when nobody can
+   * say: it is gone, outside the engine's roots, or git failed or took too long. Without a `branch` the head is
+   * detached. `changed` counts the files in this folder that are changed, staged or untracked.
+   */
+  git?: { branch?: string; changed: number };
+  /** The conversations saved in this very folder, not in one below it, and the three newest of them. */
+  total: number;
+  conversations: SessionRow[];
+};
 
 /** One skill on the Extensions page (src/extensions/catalog.ts CatalogSkill). */
 export type ExtensionSkillRow = {
@@ -506,6 +531,9 @@ export type MethodResults = {
   'projects.list': { projects: ProjectRow[] };
   'projects.clone': { project: { name: string; path: string } };
   'projects.remove': { removed: true };
+  /** One for each path asked about, in the same order. */
+  'projects.glance': { projects: ProjectGlance[] };
+  'projects.pin': { pinned: boolean };
   'extensions.list': ExtensionsList;
   'extensions.get': ExtensionDetail;
   'extensions.skill.save': { saved: true; file: string };

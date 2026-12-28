@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,10 +55,10 @@ describe('cloneProject', () => {
     const cloned = await cloneProject(url, undefined, undefined, { allowFileUrls: true });
     expect(cloned).toEqual({ name: 'demo', path: join(projectsDir(), 'demo') });
     expect(existsSync(join(cloned.path, 'README.md'))).toBe(true);
-    const [listed] = listProjects();
+    const [listed] = await listProjects();
     expect(listed).toMatchObject({ name: 'demo', path: cloned.path, branch: 'main', dirty: false });
     writeFileSync(join(cloned.path, 'new.txt'), 'x');
-    expect(listProjects()[0].dirty).toBe(true);
+    expect((await listProjects())[0].dirty).toBe(true);
     await expect(cloneProject(url, undefined, undefined, { allowFileUrls: true })).rejects.toThrow(/already/);
   });
 
@@ -64,7 +73,39 @@ describe('cloneProject', () => {
       'https://user:token@github.com/me/x.git',
     ];
     for (const url of bad) await expect(cloneProject(url), url).rejects.toThrow(/https/);
-    expect(listProjects()).toEqual([]);
+    expect(await listProjects()).toEqual([]);
+  });
+});
+
+describe('listProjects', () => {
+  it("runs neither a project's fsmonitor nor its filters", async () => {
+    const { path } = await cloneProject(bareRepo(), 'evil', undefined, { allowFileUrls: true });
+    const out = mkdtempSync(join(tmpdir(), 'quail-ws-ran-'));
+    const program = (name: string) => {
+      const file = join(out, `${name}.sh`);
+      writeFileSync(file, `#!/bin/sh\ntouch '${join(out, name)}'\nexit 1\n`);
+      chmodSync(file, 0o755);
+      return file;
+    };
+    git(path, 'config', 'filter.x.clean', program('filter'));
+    git(path, 'config', 'core.fsmonitor', program('fsmonitor'));
+    writeFileSync(join(path, '.git', 'info', 'attributes'), '*.md filter=x\n');
+    // Its time says that it may have changed, so git reads it again.
+    utimesSync(join(path, 'README.md'), new Date(), new Date(Date.now() - 60_000));
+    expect(await listProjects()).toMatchObject([{ name: 'evil', branch: 'main', dirty: false }]);
+    expect(['filter', 'fsmonitor'].filter((name) => existsSync(join(out, name)))).toEqual([]);
+    git(path, 'status');
+    expect(['filter', 'fsmonitor'].filter((name) => existsSync(join(out, name)))).toEqual(['filter', 'fsmonitor']);
+  });
+
+  it('names no branch for a head that is on none, nor for a folder that is no repository', async () => {
+    const { path } = await cloneProject(bareRepo(), 'detached', undefined, { allowFileUrls: true });
+    git(path, 'checkout', '-q', '--detach');
+    mkdirSync(join(projectsDir(), 'empty'));
+    expect(await listProjects()).toMatchObject([
+      { name: 'detached', branch: 'HEAD', dirty: false },
+      { name: 'empty', branch: '?', dirty: false },
+    ]);
   });
 });
 

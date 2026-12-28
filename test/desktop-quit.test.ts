@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeQuestion } from '../electron/attention';
 import { IPC } from '../electron/ipc';
 import { APP_ORIGIN } from '../electron/scheme';
+import type { RecentFolder } from '../web/src/desktop';
 import { THEME_COLOR } from '../web/src/theme';
 
 /*
@@ -859,6 +860,64 @@ describe('The Dock icon’s menu', () => {
     expect(fake.state.dockMenus).toHaveLength(set);
     fromPage(home, IPC.opened, { path: folder, mode: 'chat' });
     expect(fake.state.dockMenus).toHaveLength(set + 1);
+  });
+});
+
+describe('Pinning a folder', () => {
+  const recentFile = () => join(process.env.HOME as string, 'recent.json');
+
+  /* The app with two folders opened, the second one last, and what a page is told of them. */
+  async function withFolders() {
+    const older = mkdtempSync(join(tmpdir(), 'q-older-'));
+    const newer = mkdtempSync(join(tmpdir(), 'q-newer-'));
+    const home = await launchApp();
+    fromPage(home, IPC.opened, { path: older, mode: 'work' });
+    fromPage(home, IPC.opened, { path: newer, mode: 'code' });
+    const listed = () => fromPage(home, IPC.recentFolders) as unknown as RecentFolder[];
+    const pins = () => listed().map((f) => [f.path, typeof f.pinnedAt]);
+    return { home, older, newer, pins };
+  }
+
+  it('is saved in the recent list, whose order it leaves alone, until it is unpinned', async () => {
+    const { home, older, newer, pins } = await withFolders();
+    fromPage(home, IPC.pinFolder, older, true);
+    expect(pins()).toEqual([
+      [newer, 'undefined'],
+      [older, 'number'],
+    ]);
+    fromPage(home, IPC.opened, { path: older, mode: 'code' });
+    expect(pins()[0]).toEqual([older, 'number']);
+    fromPage(home, IPC.pinFolder, older, false);
+    expect(pins()).toEqual([
+      [older, 'undefined'],
+      [newer, 'undefined'],
+    ]);
+  });
+
+  it('writes nothing for a folder the list does not hold, or for what is no path and choice', async () => {
+    const { home, older } = await withFolders();
+    // Another spacing than the app writes, so a write that changed no folder would show too.
+    const untouched = `${readFileSync(recentFile(), 'utf8')}\n\n`;
+    writeFileSync(recentFile(), untouched);
+    const asks = [
+      [tmpdir(), true],
+      [`${older}/`, true],
+      [older],
+      [older, 'yes'],
+      [older, 1],
+      [[older], true],
+      [],
+      [{}, {}],
+    ];
+    for (const ask of asks) fromPage(home, IPC.pinFolder, ...ask);
+    expect(readFileSync(recentFile(), 'utf8')).toBe(untouched);
+  });
+
+  it('is asked only by a page of the app', async () => {
+    const { home, older, pins } = await withFolders();
+    const elsewhere = { sender: home.webContents, senderFrame: { parent: null, url: 'https://example.com/' } };
+    expect(() => fake.listeners.get(IPC.pinFolder)?.(elsewhere, older, true)).toThrow('only its own pages');
+    expect(pins()[1]).toEqual([older, 'undefined']);
   });
 });
 

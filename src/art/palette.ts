@@ -243,3 +243,16 @@ export interface EggColours {
 
 export const EGG_DARK: EggColours = { shell: '#e9dcc4', spot: '#3b2a20', shade: '#2a241e', shine: '#ffffff' };
 export const EGG_LIGHT: EggColours = { shell: '#efe3cc', spot: '#4a3226', shade: '#8a7b68', shine: '#ffffff' };
+
+/**
+ * The shells a project's egg may have (projectEgg), as real quail lay them: cream, olive, blue-green, grey and tan,
+ * each under blotches of its own. One set serves both themes: the shade is darker than the light theme's card and
+ * lighter than the dark one's, so an egg's shadow side is seen on either.
+ */
+export const PROJECT_SHELLS: readonly EggColours[] = [
+  { shell: '#efe3cc', spot: '#4a3226', shade: '#5d5048', shine: '#ffffff' },
+  { shell: '#c9c79b', spot: '#3d3a22', shade: '#4a4a35', shine: '#fdfde8' },
+  { shell: '#b5d3cb', spot: '#3a4640', shade: '#3f5650', shine: '#f4fffc' },
+  { shell: '#cfd0d6', spot: '#3f3a42', shade: '#4b4c56', shine: '#ffffff' },
+  { shell: '#dcb891', spot: '#5a2f1c', shade: '#5f4433', shine: '#fff3e2' },
+];

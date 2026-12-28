@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RequestCost } from '../src/util/cost';
 import { takeDraft } from '../web/src/draft';
 import { GREETINGS, greeting } from '../web/src/greeting';
+import { folderProject } from '../web/src/projects';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
 import { savedStore } from '../web/src/saved';
 import { dayGroups, NO_FILTER, pageState, type SessionRow, timeOfDay } from '../web/src/sessions';
@@ -36,14 +37,8 @@ import {
   rebuildProfile,
 } from '../web/src/views/Memory';
 import { NothingYet } from '../web/src/views/Nest';
-import {
-  cloneParams,
-  LocalProjectsPage,
-  LocalProjectsView,
-  ProjectItem,
-  ProjectsPage,
-  ProjectsView,
-} from '../web/src/views/Projects';
+import { ProjectCard } from '../web/src/views/ProjectCard';
+import { CloneForm, cloneParams, LocalProjectsPage, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
 import {
@@ -155,16 +150,8 @@ describe('labels, loading and empty states', () => {
       createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }),
       createElement(SessionsPage, { request: never, saved: neverSaved, query: '', onQuery: () => {} }),
       createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }),
-      // The clone form is shut until the page's egg is pressed; this is the page with it open.
-      createElement(ProjectsView, {
-        projects: [],
-        cloneOpen: true,
-        onToggleClone: () => {},
-        cloning: false,
-        onClone: async () => {},
-        onOpen: async () => {},
-        onRemove: async () => {},
-      }),
+      // The clone form is shut until the page's main button is pressed.
+      createElement(CloneForm, { cloning: false, onClone: async () => {}, underNest: true }),
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
       // The Extensions page, and its new-skill and new-server forms, opened.
       createElement(ExtensionsView, { list: extensionsList(), actions: { enable: never, restart: never } as never }),
@@ -215,7 +202,9 @@ describe('labels, loading and empty states', () => {
     expect(loading(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }))).toBe(
       'Loading memory…',
     );
-    expect(loading(createElement(ProjectsPage, { request: never, onOpen: async () => {} }))).toBe('Loading projects…');
+    expect(loading(createElement(ProjectsPage, { request: never, saved: neverSaved, onOpen: async () => {} }))).toBe(
+      'Loading projects…',
+    );
     expect(loading(createElement(SettingsPage, { request: never }))).toBe('Loading settings…');
     expect(loading(createElement(ExtensionsPage, { request: never }))).toBe('Loading extensions…');
     expect(loading(createElement(HealthPage, { request: never }))).toBe('Running checks…');
@@ -872,14 +861,17 @@ describe('rows on the Conversations and Projects pages', () => {
     expect((SessionItem as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
   });
 
-  it('nest validly in both states of a project row', () => {
-    const project = { name: 'site', path: '/p/site', branch: 'main', dirty: true };
+  it('nest validly in both states of a project’s card', () => {
+    const conversations = [{ id: 'a', mode: 'code', model: 'm', title: 'A', cwd: '/p/site', created: 1, updated: 1 }];
+    const glance = { path: '/p/site', git: { branch: 'main', changed: 3 }, total: 1, conversations };
+    const project = folderProject({ path: '/p/site', mode: 'code', openedAt: 1, pinnedAt: 1 }, glance);
+    const acts = { open: async () => {}, remove: async () => {} };
+    const activities = new Map([['a', 'running' as const]]);
     for (const startConfirming of [false, true]) {
-      const out = inList(
-        createElement(ProjectItem, { project, onOpen: async () => {}, onRemove: async () => {}, startConfirming }),
-      );
+      const card = { project, subject: 'site', activities, now: 1, acts, startConfirming };
+      const out = html(createElement('ul', null, createElement(ProjectCard, card)));
       expect(badNesting(out)).toEqual([]);
-      expect(out).toContain('row-actions');
+      expect(out.includes('row-actions')).toBe(startConfirming);
     }
   });
 });
@@ -1463,14 +1455,6 @@ describe('a failed save keeps the form open', () => {
   });
 });
 
-/** The React elements under `node` that have a prop named `prop`, found without rendering. */
-function elementsWith(node: unknown, prop: string): { props: Record<string, unknown> }[] {
-  if (Array.isArray(node)) return node.flatMap((n) => elementsWith(n, prop));
-  if (typeof node !== 'object' || node === null || !('props' in node)) return [];
-  const el = node as { props: Record<string, unknown> };
-  return [...(prop in el.props ? [el] : []), ...elementsWith(el.props.children, prop)];
-}
-
 describe("the desktop app's pages", () => {
   const configPath = '/Users/me/.config/quail/config.toml';
   const recents = [
@@ -1504,37 +1488,13 @@ describe("the desktop app's pages", () => {
     expect(unlabelledFields(out)).toEqual([]);
   });
 
-  it('LocalProjectsPage lists recent folders with Open, Continue, Reveal in Finder and Forget, and says so when empty', () => {
-    const noop = async () => {};
-    const out = html(
-      createElement(LocalProjectsView, {
-        folders: recents,
-        onOpen: noop,
-        onChoose: noop,
-        onReveal: () => {},
-        onForget: noop,
-      }),
-    );
-    expect(out).toContain('site');
-    expect(out).toContain('<span title="/Users/me/My Projects/site">~/My Projects/site</span>');
-    expect(out.match(/>Continue</g)).toHaveLength(2);
-    expect(out.match(/>Reveal in Finder</g)).toHaveLength(2);
-    expect(out.match(/>Forget</g)).toHaveLength(2);
-    expect(out.match(/>Open</g)).toHaveLength(2);
-    expect(out).toContain('<span class="nest-label">Open a folder</span>');
-    expect(badNesting(out)).toEqual([]);
-    const empty = html(
-      createElement(LocalProjectsView, {
-        folders: [],
-        onOpen: noop,
-        onChoose: noop,
-        onReveal: () => {},
-        onForget: noop,
-      }),
-    );
-    expect(empty).toContain('No folders yet. Open a folder to work in it.');
-    const page = html(createElement(LocalProjectsPage, { desktop: bridge, onOpen: noop }));
-    expect(page).toContain('Projects');
+  it('LocalProjectsPage begins with its title and the button that opens a folder', () => {
+    // Its cards are tested mounted, with its loads run (test/web-projects-page.test.ts).
+    const o = { desktop: bridge, request: never, saved: neverSaved, onOpen: async () => {} };
+    const page = html(createElement(LocalProjectsPage, o));
+    expect(page).toMatch(/<h1[^>]*>Projects/);
+    expect(page).toContain('Open a folder');
+    expect(badNesting(page)).toEqual([]);
   });
 
   it('Settings in the app shows the engine section and no devices', () => {
@@ -1589,27 +1549,6 @@ describe("the desktop app's pages", () => {
     expect(out).toContain(configPath);
     expect(out).toContain('applies when Quail restarts');
     expect(out).toContain('[providers]');
-  });
-
-  it("Projects' Open and Continue start in the mode each folder was last opened in", async () => {
-    const started: unknown[] = [];
-    const view = LocalProjectsView({
-      folders: recents,
-      onOpen: async (start) => void started.push(start),
-      onChoose: async () => {},
-      onReveal: () => {},
-      onForget: async () => {},
-    });
-    const rows = elementsWith(view, 'folder') as { props: { onOpen: (o: { continue?: boolean }) => Promise<void> } }[];
-    expect(rows).toHaveLength(2);
-    await rows[1].props.onOpen({});
-    await rows[1].props.onOpen({ continue: true });
-    await rows[0].props.onOpen({ continue: true });
-    expect(started).toEqual([
-      { cwd: '/Users/me/notes', mode: 'chat' },
-      { cwd: '/Users/me/notes', mode: 'chat', continue: true },
-      { cwd: '/Users/me/My Projects/site', mode: 'code', continue: true },
-    ]);
   });
 
   it('operator-only settings render editable when config.fields says so', () => {

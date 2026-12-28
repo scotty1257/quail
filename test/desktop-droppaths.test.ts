@@ -126,4 +126,14 @@ describe('the bridge a page has', () => {
     for (const list of ['/etc/passwd', undefined, { 0: made, length: 1 }]) await droppedPaths?.(list as never, '/etc');
     expect(invoke.mock.calls.slice(1)).toEqual(Array(3).fill([IPC.droppedPaths, [], '/etc']));
   });
+
+  it('asks the app to pin a folder, and to unpin it', async () => {
+    const { pinFolder } = await bridge();
+    await pinFolder?.('/Users/me/work', true);
+    await pinFolder?.('/Users/me/work', false);
+    expect(invoke.mock.calls).toEqual([
+      [IPC.pinFolder, '/Users/me/work', true],
+      [IPC.pinFolder, '/Users/me/work', false],
+    ]);
+  });
 });

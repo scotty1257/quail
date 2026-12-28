@@ -119,6 +119,8 @@ export const LATE = {
   'projects.list': 'reads',
   'projects.clone': 'safe',
   'projects.remove': press('remove the project', 'Press Remove again'),
+  'projects.glance': 'reads',
+  'projects.pin': press('pin or unpin the project', 'Do it again'),
 
   // Extensions.
   'extensions.list': 'reads',

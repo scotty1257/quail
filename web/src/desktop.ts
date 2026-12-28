@@ -18,7 +18,12 @@ export interface RecentFolder {
   path: string;
   mode: Mode;
   openedAt: number;
+  /** When it was pinned, for one that is. The list keeps its order, and never drops the folder. */
+  pinnedAt?: number;
 }
+
+/** What a page says of a folder it opened; the app adds when, and keeps the pin. */
+export type OpenedFolder = Pick<RecentFolder, 'path' | 'mode'>;
 
 /** What the app's menus ask the focused window to do. */
 export type DesktopCommand =
@@ -161,8 +166,10 @@ export interface DesktopBridge {
   chooseFolder(): Promise<string | undefined>;
   recentFolders(): Promise<RecentFolder[]>;
   forgetFolder(path: string): Promise<void>;
+  /** Pins a folder of the recent list, or unpins it. One the list does not hold is left alone. */
+  pinFolder?(path: string, pinned: boolean): Promise<void>;
   /** Records that a conversation started in a folder, for the recent list. */
-  opened(folder: Omit<RecentFolder, 'openedAt'>): void;
+  opened(folder: OpenedFolder): void;
   state(s: WindowState): void;
   /** Reveal in Finder (Show in Folder elsewhere). */
   reveal(path: string): void;

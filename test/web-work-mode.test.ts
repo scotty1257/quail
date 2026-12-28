@@ -7,16 +7,12 @@ import { modeSchema } from '../src/engine/protocol/intents';
 import type { Connection, EventFrame } from '../web/src/connection';
 import { commandAction } from '../web/src/desktop';
 import { MODES, pickMode, projectFor, showsProject } from '../web/src/pickers';
+import { folderProject } from '../web/src/projects';
 import { applyFrame, Conversations, emptyConversation } from '../web/src/store';
 import { CODE_SUGGESTIONS, EmptyConversation, emptyLine, SUGGESTIONS, WORK_SUGGESTIONS } from '../web/src/views/Brand';
 import { folderChoices, HomePage } from '../web/src/views/Home';
-import {
-  chosenFolderStart,
-  folderStart,
-  LocalProjectsView,
-  ProjectItem,
-  projectOpenActions,
-} from '../web/src/views/Projects';
+import { ProjectCards, projectMenu } from '../web/src/views/ProjectCard';
+import { chosenFolderStart } from '../web/src/views/Projects';
 import { SessionItem } from '../web/src/views/Sessions';
 import { StatusBar } from '../web/src/views/StatusBar';
 
@@ -176,48 +172,23 @@ describe('an empty work conversation', () => {
 });
 
 describe('opening a project in work mode', () => {
-  it('a cloned project offers Open in work mode beside Open in code mode', () => {
-    const project = { name: 'notes', path: '/srv/notes', branch: 'main', dirty: false };
-    const row = html(
-      createElement(
-        List,
-        null,
-        createElement(ProjectItem, { project, onOpen: async () => {}, onRemove: async () => {} }),
-      ),
-    );
-    expect(row).toContain('Open in code mode');
-    expect(row).toContain('Open in work mode');
-    expect(row.indexOf('Open in code mode')).toBeLessThan(row.indexOf('Open in work mode'));
-  });
+  const project = (mode: 'code' | 'work' | 'chat') => folderProject({ path: '/Users/me/notes', mode, openedAt: 1 });
 
-  it('each open button starts the mode its label names, and the one pressed says Opening…', () => {
-    expect(projectOpenActions()).toEqual([
-      { mode: 'code', label: 'Open in code mode' },
-      { mode: 'work', label: 'Open in work mode' },
-    ]);
-    expect(projectOpenActions('work')).toEqual([
-      { mode: 'code', label: 'Open in code mode' },
-      { mode: 'work', label: 'Opening…' },
-    ]);
-    expect(projectOpenActions('code').map((a) => a.label)).toEqual(['Opening…', 'Open in work mode']);
-  });
-
-  it('wraps that row on a phone, where its three actions are wider than the screen, so the name stays readable', () => {
-    const project = { name: 'notes', path: '/srv/notes', branch: 'main', dirty: false };
-    const row = html(
-      createElement(
-        List,
-        null,
-        createElement(ProjectItem, { project, onOpen: async () => {}, onRemove: async () => {} }),
-      ),
-    );
-    expect(row).toMatch(/<li[^>]*class="[^"]*\bproject-row\b/);
-  });
-
-  it("the app's Projects page opens and continues a folder last opened in work mode in work mode", () => {
-    const folder = { path: '/Users/me/notes', mode: 'work' as const, openedAt: 1 };
-    expect(folderStart(folder, {})).toEqual({ cwd: '/Users/me/notes', mode: 'work' });
-    expect(folderStart(folder, { continue: true })).toEqual({ cwd: '/Users/me/notes', mode: 'work', continue: true });
+  it('a project’s menu opens it in the mode New conversation does not start, and starts the one its label names', () => {
+    const started: string[] = [];
+    const acts = { open: async () => {} };
+    const o = { acts, opening: false, onOpen: (mode: string) => void started.push(mode), onRemove: () => {} };
+    const modes = (mode: 'code' | 'work' | 'chat', opening = false) =>
+      projectMenu(project(mode), { ...o, opening }).flatMap((item) =>
+        'label' in item && /mode$/.test(String(item.label)) ? [item as { label: string; onClick: () => void }] : [],
+      );
+    expect(modes('code').map((item) => item.label)).toEqual(['Open in work mode']);
+    expect(modes('work').map((item) => item.label)).toEqual(['Open in code mode']);
+    expect(modes('chat').map((item) => item.label)).toEqual(['Open in code mode', 'Open in work mode']);
+    for (const item of modes('chat')) item.onClick();
+    expect(started).toEqual(['code', 'work']);
+    // One is on its way: a second press would start another.
+    for (const item of modes('chat', true)) expect(item).toMatchObject({ isDisabled: true });
   });
 
   it("the app's Open Recent opens a work folder in work mode", () => {
@@ -249,19 +220,24 @@ describe('opening a project in work mode', () => {
       expect(await chosenFolderStart(bridge(undefined))).toBeUndefined();
     });
 
-    it('says on each row which mode Open and Continue use, before the path', () => {
-      const noop = async () => {};
+    it('says on each card which mode New conversation starts, before what git says', () => {
+      const projects = recent.map((folder) => ({ ...folderProject(folder), git: { branch: 'main', changed: 0 } }));
       const page = html(
-        createElement(LocalProjectsView, {
-          folders: recent,
-          onOpen: noop,
-          onChoose: noop,
-          onReveal: () => {},
-          onForget: noop,
-        }),
+        createElement(ProjectCards, { projects, activities: new Map(), acts: { open: async () => {} } }),
       );
-      expect(page).toContain('work · <span title="/Users/me/notes">~/notes</span>');
-      expect(page).toContain('code · <span title="/Users/me/src/site">~/src/site</span>');
+      const facts = [...page.matchAll(/<div class="project-facts">(.*?)<\/div>/gs)].map(([, line]) => line);
+      expect(
+        facts.map((line) =>
+          line
+            .replace(/<[^>]*>/g, ' ')
+            .trim()
+            .split(/\s+/),
+        ),
+      ).toEqual([
+        ['Work', 'main'],
+        ['Code', 'main'],
+      ]);
+      expect(facts[0]).toContain('data-mode="work"');
     });
   });
 });

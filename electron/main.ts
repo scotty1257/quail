@@ -92,7 +92,7 @@ import {
   trayState,
   wakeLockStep,
 } from './presence';
-import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
+import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder, withPinned } from './recent';
 import {
   APP_ORIGIN,
   APP_SECURITY_HEADERS,
@@ -866,6 +866,14 @@ function listenToPages(): void {
   answer(IPC.forgetFolder, (_event, path) => {
     if (typeof path !== 'string') return;
     writeJson(recentFile(), withoutFolder(recentFolders(), path));
+    updateMenu();
+  });
+  answer(IPC.pinFolder, (_event, path, pinned) => {
+    if (typeof path !== 'string' || typeof pinned !== 'boolean') return;
+    const list = recentFolders();
+    const changed = withPinned(list, path, pinned, Date.now());
+    if (changed === list) return;
+    writeJson(recentFile(), changed);
     updateMenu();
   });
   answer(IPC.terminalOpen, (event, value): TerminalOpened => {

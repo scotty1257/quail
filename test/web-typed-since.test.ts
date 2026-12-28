@@ -5,6 +5,7 @@ import type { KeySaved } from '../web/src/desktop';
 import { CLONED_SINCE_TEXT } from '../web/src/views/Projects';
 import { TYPED_SINCE_TEXT } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+import { projectsWorld } from './projects-support';
 
 /*
  * Words typed while a save is out: the answer closes the form, which must not take them along. The Extensions page's
@@ -30,12 +31,12 @@ vi.stubGlobal('MutationObserver', Observer);
 
 let createRoot: typeof import('react-dom/client').createRoot;
 let KeyRow: typeof import('../web/src/views/Settings').KeyRow;
-let ProjectsPage: typeof import('../web/src/views/Projects').ProjectsPage;
+let views: typeof import('../web/src/views/Projects');
 let root: Root | undefined;
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ KeyRow } = await import('../web/src/views/Settings'));
-  ({ ProjectsPage } = await import('../web/src/views/Projects'));
+  views = await import('../web/src/views/Projects');
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -137,10 +138,8 @@ describe('the clone form on Projects', () => {
   const SECOND = 'https://github.com/you/second.git';
   async function cloning() {
     const clone = held({});
-    const projects = [{ name: 'demo', path: '/projects/demo', branch: 'main', dirty: false }];
-    const request = (method: string, params: unknown) =>
-      method === 'projects.clone' ? clone.call(params) : Promise.resolve({ projects });
-    const page = await mount(createElement(ProjectsPage, { request: request as never, onOpen: async () => {} }));
+    const world = projectsWorld({ clones: ['demo'], before: { 'projects.clone': clone.call } });
+    const page = await mount(world.web(views));
     await page.press('Clone a repository');
     await page.type(FIRST);
     await page.submit();

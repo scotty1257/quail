@@ -1,8 +1,11 @@
-/** The pages, as the address bar names them. A search page keeps its query in `q`, so a refresh or Back keeps it. */
+/**
+ * The pages, as the address bar names them. A search page keeps its query in `q`, so a refresh or Back keeps it, and
+ * Conversations the project it shows in `folder`, by the folder's path.
+ */
 export type Route =
   | { page: 'home' }
   | { page: 'conversation'; id: string }
-  | { page: 'sessions'; q?: string }
+  | { page: 'sessions'; q?: string; folder?: string }
   | { page: 'projects' }
   | { page: 'memory'; q?: string }
   /** `section` is the section to open it at, by its title; it is not in the address, so a reload starts at the top. */
@@ -37,7 +40,7 @@ const ID = /^[\w-]{1,128}$/;
 
 /**
  * The route for an address: a path, with or without its ?query. Anything it does not know, including a conversation
- * id of another shape, is notFound. Only the search pages read the query, and only its q.
+ * id of another shape, is notFound. Only the search pages read the query: its q, and Conversations its folder.
  */
 export function parseRoute(address: string): Route {
   const [pathname, search = ''] = address.split('?', 2);
@@ -49,11 +52,13 @@ export function parseRoute(address: string): Route {
     return ID.test(conversation[1]) ? { page: 'conversation', id: conversation[1] } : { page: 'notFound' };
   const page = PAGES.find((p) => path === `/${p}`);
   if (!page) return { page: 'notFound' };
-  const q = SEARCHABLE.has(page) ? new URLSearchParams(search).get('q') : null;
-  return q ? ({ page, q } as Route) : { page };
+  if (!SEARCHABLE.has(page)) return { page };
+  const query = new URLSearchParams(search);
+  const [q, folder] = [query.get('q'), page === 'sessions' ? query.get('folder') : null];
+  return { page, ...(q ? { q } : {}), ...(folder?.startsWith('/') ? { folder } : {}) } as Route;
 }
 
-/** The address for a route, with ?q= when a search page has a query; the inverse of parseRoute. */
+/** The address for a route, with a search page's query and project when it has them; the inverse of parseRoute. */
 export function routePath(route: Route): string {
   switch (route.page) {
     case 'home':
@@ -64,11 +69,18 @@ export function routePath(route: Route): string {
     case 'document':
       return `/doc?${new URLSearchParams({ path: route.path })}`;
     case 'sessions':
+      return withQuery('/sessions', { q: route.q, folder: route.folder });
     case 'memory':
-      return route.q ? `/${route.page}?${new URLSearchParams({ q: route.q })}` : `/${route.page}`;
+      return withQuery('/memory', { q: route.q });
     default:
       return `/${route.page}`;
   }
+}
+
+/** `path` with the ones of `params` that say something as its ?query. */
+function withQuery(path: string, params: Record<string, string | undefined>): string {
+  const said = Object.entries(params).filter((param): param is [string, string] => Boolean(param[1]));
+  return said.length > 0 ? `${path}?${new URLSearchParams(said)}` : path;
 }
 
 /**
@@ -81,8 +93,8 @@ function documentRoute(path: string | null): Route {
 
 /**
  * What makes a route a different page to look at: the page, and the open conversation. The shell's main area is one
- * scroller that lives across routes, so it goes back to the top when this changes. A search page's `q` is left out,
- * since typing in the search box must not jump the page.
+ * scroller that lives across routes, so it goes back to the top when this changes. A search page's `q` and `folder`
+ * are left out, since typing in the search box or choosing a project must not jump the page.
  */
 export function scrollKey(route: Route): string {
   if (route.page === 'conversation') return `conversation:${route.id}`;

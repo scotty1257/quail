@@ -831,8 +831,8 @@ device. The marks are kept with the saved conversations: they outlive the engine
 deleted.
 
 A scheduled question marks its own conversation, and the terminal takes the mark off a conversation it opens. Both are
-other processes, so the hub reads the marks again when a client asks `session.live` or `sessions.list`, and on a Mac
-every 30 seconds as well. It sends nothing when none came or went.
+other processes, so the hub reads the marks again when a client asks `session.live`, `sessions.list` or
+`projects.glance`, and on a Mac every 30 seconds as well. It sends nothing when none came or went.
 
 A client sends `sessions.seen` when the conversation opens, when a turn ends in it and when its window comes back into
 view, once it has all of the conversation: while a replay is still on its way, or when it could not open the
@@ -855,3 +855,38 @@ The answer, in `decision.answer` and back in `approval.answered`, is
 - An empty list, a repeat, a number past the options, anything that is not a whole number or a field beside these two is
   refused, and so are `picks` for a question that takes one option and `pick` for one that takes several. The decision
   keeps waiting.
+
+## Protocol 1.32
+
+1.32 changes no earlier shape. It adds two methods and some optional fields, for the Projects page. Any client of the
+hub may send both methods; the stdio helper serves neither.
+
+- `projects.glance`: what a card says of each folder a client lists. It takes `{ paths }`, from 1 to 100 whole paths,
+  and replies with `{ projects }`, one for each path, in the same order: `{ path, git?, total, conversations }`. `path`
+  is as it was asked for. `total` is how many conversations are saved in that very folder, by this path or its real
+  one, and `conversations` are the three newest, as `sessions.list` sends them. `git` is `{ branch?, changed }`:
+  `branch` is that of the repository the folder is in, left out when the head is detached, and `changed` counts the
+  files in the folder itself that are changed, staged or untracked, without submodules.
+- There is no `git` for a folder in no repository, for one that a repository above it ignores or keeps no file of, for
+  one that is gone or outside the engine's roots, or when git fails or takes over two seconds. The rest of the answer is
+  there all the same.
+- The engine looks at four folders at a time, and once for all who ask about the same one meanwhile. It replies after
+  four seconds at the latest: a folder git has not answered for by then has no `git`, and is not looked at any more.
+- git starts no program that a config names (fsmonitor, hooks, filters, your git-lfs among them), fetches nothing and
+  writes no index. There is no `git` either where that can't be made sure of, as with a config that is not UTF-8, is
+  over 1 MB or has over 200 filters, or where `core.worktree` puts the repository's files outside the folder. Without
+  git-lfs, a file of its whose date changed since git last looked at it counts as changed.
+- `projects.pin`: takes `{ name, pinned }`, a clone's name from `projects.list`, and replies with `{ pinned }`. A name
+  that is not in the list is `notFound`. `projects.list` then sends the clone with `pinnedAt`, in ms, and in its usual
+  place: the client puts the pinned ones first. Pinning one that is pinned keeps its time, and removing a clone drops
+  its pin.
+
+- A row of `projects.list` also says when the clone was last used: `used`, in ms, is the time of its newest conversation
+  in any mode, and `mode` (`code` or `work`) that of its newest conversation in either. Each is left out when there is
+  none.
+- `sessions.list` takes an optional `folder`, a whole path. It then answers only for the conversations of that very
+  folder, matched as `projects.glance` matches them, so there are as many as its `total` (up to `limit`, at most 500).
+  The other params work as before, within the folder: a `query` is searched there before `limit` cuts it, and an
+  `include` of another folder adds no row.
+
+No frame tells the other clients of a pin. They have it when they read the list again.

@@ -45,6 +45,8 @@ textarea,
 .shell-title,
 .shell-recent-title > *,
 .row-title,
+.project-title,
+.project-chat-title,
 .session-description,
 .session-snippet,
 .tool-card-title,
@@ -77,6 +79,8 @@ textarea[dir="ltr"] {
 .question-tick label,
 .shell-recent-title > *,
 .row-title,
+.project-title,
+.project-chat-title,
 .session-description,
 .session-snippet,
 .tool-card-title,
@@ -445,8 +449,9 @@ textarea[dir="ltr"] {
   --quail-pixel: calc(var(--spacing-0-5) * 2);
 }
 
-/* The small empty nest of an empty page, 144 by 60, at 3px an art pixel. */
-.nest-sm {
+/* The small empty nest of an empty page, 144 by 60, and a project's own egg, 42 by 48, at 3px an art pixel. */
+.nest-sm,
+.project-egg {
   --quail-pixel: calc(var(--spacing-0-5) * 1.5);
 }
 
@@ -1875,28 +1880,22 @@ button.context-meter[aria-expanded="true"] {
 }
 
 /*
- * A project row's three actions (open in code mode, open in work mode, remove), a fact's (edit, history, forget) and a
- * scheduled question's (run now, open answer, remove) leave a phone's row little or no room for its words. The row
- * wraps there: the words keep a share of the line, which sends the actions under them, where they wrap among
- * themselves. Unlayered, so the actions may shrink though Astryx's layered rule for a row's end says they do not.
+ * A fact's three actions (edit, history, forget) and a scheduled question's (run now, open answer, remove) leave a
+ * phone's row little or no room for its words. The row wraps there: the words keep a share of the line, which sends the
+ * actions under them, where they wrap among themselves. Unlayered, so the actions may shrink though Astryx's layered
+ * rule for a row's end says they do not.
  */
-.project-row,
 .fact-row,
 .schedule-row {
   flex-wrap: wrap;
 }
 
-.project-row > :first-child {
-  min-width: 40%;
-}
-
-/* A fact or a question is a sentence, not a name, so it keeps more: at 40% the largest phones left it 155px. */
+/* A fact or a question is a sentence, not a name, so it keeps half: at 40% the largest phones left it 155px. */
 .fact-row > :first-child,
 .schedule-row > :first-child {
   min-width: 50%;
 }
 
-.project-row > :last-child,
 .fact-row > :last-child,
 .schedule-row > :last-child {
   flex-shrink: 1;
@@ -2407,7 +2406,7 @@ button.row-title:disabled {
 }
 
 /*
- * A toggle chip, a ToggleButton with the chip class (the mode chips on Conversations, Local and Remote in the
+ * A toggle chip, a ToggleButton with the chip class (the mode chips on Conversations and Projects, Local and Remote in the
  * model picker), is filled in the muted fill when it is off, as every chip is, so it reads as something to press
  * without an outline. On, it is a selected choice: the accent, so on and off differ by more than the weight of the label.
  */
@@ -2952,6 +2951,230 @@ button.row-title:disabled {
 .session-glance-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+/*
+ * The Projects page: the search box and the mode chips on one line, then a card for each project, in as many columns of
+ * at least 300px as fit, and in one on a phone.
+ */
+.project-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-block: var(--spacing-1);
+}
+
+.project-tools > .session-search {
+  flex: 1 1 calc(var(--spacing-10) * 7);
+  max-width: calc(var(--spacing-10) * 11.5);
+}
+
+/* The line while the conversations are searched, where the one that says nothing matches will stand, and as tall. */
+.project-searching {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--size-element-sm) + var(--spacing-3) * 2);
+  padding-inline: var(--spacing-2);
+}
+
+.project-searching:empty {
+  position: absolute;
+  min-height: 0;
+}
+
+.project-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--spacing-10) * 7.5)), 1fr));
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A card fills its row's height, so the buttons at the foot of a row stand on one line. */
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+  padding: var(--spacing-4);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+}
+
+.project-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+
+/* The ⋯ stands in the card's corner: its icon, not its press area, keeps the padding. */
+.project-more {
+  align-self: start;
+  margin-block-start: calc(var(--spacing-1) * -1);
+  margin-inline-end: calc(var(--spacing-1-5) * -1);
+}
+
+.project-id {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.project-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  margin: 0;
+  font-size: var(--quail-section-md-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--quail-heading-leading);
+}
+
+/* A name takes two lines at most: one of 300 letters would push its card down the page. */
+.project-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.project-pinned {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.project-pinned > svg,
+.project-git > svg {
+  display: block;
+  flex: none;
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+}
+
+/* What may be longer than its line is cut there: the tooltip has it whole. */
+.project-path,
+.project-branch,
+.project-chat-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * A path is cut at its start, since its end is what tells two folders of one name apart: a line that runs from right to
+ * left is cut on its left. The path in it reads from left to right all the same.
+ */
+.project-path {
+  direction: rtl;
+  text-align: end;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.project-path > span {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* The mode's tag and git, on one line whatever git says, so the card keeps its height when that comes. */
+.project-facts {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+}
+
+.project-git {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.project-changed {
+  flex: none;
+  margin-inline-start: var(--spacing-1);
+  color: var(--color-text-warning);
+}
+
+/*
+ * The conversations keep room for three from the start, so the cards stand still while the engine is asked what is in
+ * them. Under a finger each is a whole target tall.
+ */
+.project-chats {
+  flex: 1;
+  min-height: calc(var(--spacing-1-5) * 15);
+}
+
+.project-chat > .row-title,
+.project-none {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--spacing-1-5) * 5);
+}
+
+@media (pointer: coarse) {
+  .project-chats {
+    min-height: calc(var(--spacing-10) * 3);
+  }
+
+  .project-chat > .row-title,
+  .project-none {
+    min-height: var(--spacing-10);
+  }
+}
+
+.project-chats > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/*
+ * A title is in ink, as on Conversations; under the pointer the link fills its line. The fill reaches past the words to
+ * either side, so the words line up with the rest of the card.
+ */
+.project-chat > .row-title {
+  gap: var(--spacing-2);
+  margin-inline: calc(var(--spacing-2) * -1);
+  padding-inline: var(--spacing-2);
+  border-radius: var(--radius-element);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+}
+
+.project-chat > .row-title:hover {
+  background-color: var(--color-overlay-hover);
+}
+
+/* A new reply: the title is bold, as in the other lists. */
+.project-chat[data-unseen] .project-chat-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.project-chat-when {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The question before a removal has a line of its own in a card this narrow, over its two buttons. */
+.project-foot > .row-actions > :first-child {
+  flex-basis: 100%;
+}
+
+.project-none {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 /* A Markdown document window in the desktop app: a bar with the file and its buttons, then the rendered page, or an

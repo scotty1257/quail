@@ -9,13 +9,13 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 
 import {
   Fragment,
   memo,
   type ReactNode,
   type Ref,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -25,19 +25,7 @@ import {
 } from 'react';
 import { type DesktopBridge, desktopBridge } from '../desktop';
 import type { Next } from '../focus';
-import {
-  AppWindow,
-  ChatBubble,
-  ChatPlusIn,
-  EditPencil,
-  Eye,
-  Folder,
-  Pin,
-  PinSlash,
-  Search,
-  Trash,
-  Xmark,
-} from '../icons';
+import { AppWindow, ChatBubble, ChatPlusIn, EditPencil, Eye, Folder, Pin, PinSlash, Trash, Xmark } from '../icons';
 import type { Activities } from '../live';
 import { type SavedStore, savedRows, useSaved } from '../saved';
 import {
@@ -48,7 +36,6 @@ import {
   dayLabel,
   deleteReport,
   findDefaultFolders,
-  focusesSearch,
   type GroupBy,
   type GroupSays,
   inspectSession,
@@ -87,11 +74,13 @@ import {
   timeOfDay,
   toggleMode,
   toggleSelected,
+  without,
   writeGroupBy,
 } from '../sessions';
 import { browserStorage } from '../theme';
 import { ActivityMark } from './ActivityMark';
 import { useDeleteQuestion } from './deleteQuestion';
+import { CountChip, SearchBox } from './Filters';
 import { NothingYet } from './Nest';
 import {
   Dismiss,
@@ -147,14 +136,13 @@ const GROUP_BY_OPTIONS: { value: GroupBy; label: string }[] = [
  * conversations are in, each with its count, and the projects when they are in more than one folder. After them, and
  * outside their group since it narrows nothing, Group by (when the page passes onGroupBy). The box filters
  * the loaded rows as it is typed in and asks the engine to search the messages too (shownSessions has the rule); it
- * spans the list it filters. It is one field, a magnifier and a placeholder that says what it searches, as Settings'
- * is; its label is for a screen reader. While it is empty its end shows its key, /, which the page listens for
- * (focusesSearch). Clear filters releases the chips and the project, not the box, and is there whenever a filter is
- * on: after the last conversation of a project or a mode is deleted there are no choices left to draw, and the list
- * must not be left empty with no way back.
+ * spans the list it filters. Clear filters releases the chips and the project, not the box, and is there whenever a
+ * filter is on: after the last conversation of a project or a mode is deleted there are no choices left to draw, and
+ * the list must not be left empty with no way back.
  */
 export function SessionFilters({
   rows,
+  elsewhere,
   query,
   filter,
   groupBy = 'day',
@@ -165,39 +153,30 @@ export function SessionFilters({
 }: {
   /** The page's conversations before any filter or search (conversationPool): what there is to choose among. */
   rows: SessionRow[];
+  /** While `rows` are all of the chosen project's, the ones of the other projects there are to choose. */
+  elsewhere?: SessionRow[];
   query: string;
   filter: SessionFilter;
   groupBy?: GroupBy;
-  /** The search box's input, for the page's / key. */
-  searchRef?: Ref<HTMLInputElement>;
+  /** The search box's input, for the page to put the keyboard in. */
+  searchRef?: RefObject<HTMLInputElement | null>;
   onQuery: (query: string) => void;
   onFilter: (filter: SessionFilter) => void;
   onGroupBy?: (by: GroupBy) => void;
 }): ReactNode {
   const modes = modeChoices(rows, filter.modes);
-  const projects = projectChoices(rows, filter.project);
+  const projects = projectChoices(elsewhere ?? rows, filter.project);
   const narrows = modes.length > 0 || projects.length > 0 || isFiltered(filter);
+  const ownRef = useRef<HTMLInputElement>(null);
   return (
     <>
-      <div className="session-search">
-        <TextInput
-          ref={searchRef}
-          type="search"
-          label="Search conversations"
-          isLabelHidden
-          placeholder="Search titles and messages"
-          startIcon={Search}
-          value={query}
-          onChange={onQuery}
-          aria-keyshortcuts="/"
-        />
-        {/* The key is said by aria-keyshortcuts; this is its picture. A typed query takes the room. */}
-        {!query && (
-          <span className="session-search-key" aria-hidden="true">
-            /
-          </span>
-        )}
-      </div>
+      <SearchBox
+        label="Search conversations"
+        placeholder="Search titles and messages"
+        value={query}
+        onChange={onQuery}
+        inputRef={searchRef ?? ownRef}
+      />
       {(narrows || onGroupBy) && (
         <div className="session-filters">
           {narrows && (
@@ -238,27 +217,21 @@ function SessionFilterChips({
     <div className="session-filter-group" role="group" aria-label="Filter conversations">
       {modes.length > 0 && (
         // Pressed, it stays pressed: it is the absence of a mode, so pressing a mode is what lets it go.
-        <ToggleButton
-          className="chip"
-          size="sm"
-          label={`All ${rows.length}`}
+        <CountChip
+          label="All"
+          count={rows.length}
           isPressed={filter.modes.length === 0}
-          onPressedChange={() => onFilter(allModes(filter))}
-        >
-          All <span className="filter-count">{rows.length}</span>
-        </ToggleButton>
+          onPress={() => onFilter(allModes(filter))}
+        />
       )}
       {modes.map((mode) => (
-        <ToggleButton
+        <CountChip
           key={mode.value}
-          className="chip"
-          size="sm"
-          label={`${mode.label} ${mode.count}`}
+          label={mode.label}
+          count={mode.count}
           isPressed={filter.modes.includes(mode.value)}
-          onPressedChange={() => onFilter(toggleMode(filter, mode.value))}
-        >
-          {mode.label} <span className="filter-count">{mode.count}</span>
-        </ToggleButton>
+          onPress={() => onFilter(toggleMode(filter, mode.value))}
+        />
       ))}
       {projects.length > 0 && (
         <Selector
@@ -958,6 +931,26 @@ function sessionRow(id: string): HTMLElement | undefined {
   );
 }
 
+/**
+ * The conversations of the project the page is filtered on (`folder`, or '' for none), as the engine picks them: the
+ * `loaded` ones are only the newest of every project's. They are read again whenever those are. `rows` is undefined for
+ * no project, until they come, and on an engine that can't pick them: then the loaded ones in the folder are shown.
+ */
+function useProjectRows(
+  saved: SavedStore,
+  folder: string,
+  loaded: SessionRow[] | undefined,
+): { rows?: SessionRow[]; error?: string; isWaiting: boolean; reload: () => void } {
+  const asked = loaded && folder;
+  // `loaded` is a new list each time it is read, which is when this one is read again.
+  const { data, error, reload } = useLoad(
+    async () => (asked ? { folder: asked, rows: await saved.inFolder(asked) } : undefined),
+    [saved, asked, loaded],
+  );
+  const answer = data?.folder === folder ? data : undefined;
+  return { rows: answer?.rows, error, reload, isWaiting: folder !== '' && !answer && error === undefined };
+}
+
 /** The ⋯ button of a conversation's row on the page. */
 function rowMenuButton(id: string): HTMLElement | undefined {
   return sessionRow(id)?.querySelector<HTMLElement>('.session-more') ?? undefined;
@@ -967,9 +960,10 @@ function rowMenuButton(id: string): HTMLElement | undefined {
  * The Conversations page: New conversation beside its title, the search box and filters, the selection row, then the
  * list by day or by project, with Preview beside it as a panel where there is room. Opening a row resumes it (the
  * conversation page attaches or reopens). The query comes from the address (?q=) and goes back to it through onQuery,
- * so a refresh or Back keeps the search. The engine decides what may be deleted (a conversation that is open may
- * not): each delete is its own request, and the page says how many went and why the rest did not. With nothing saved
- * there is only the empty state.
+ * so a refresh or Back keeps the search. With a project picked, its own conversations are the list (useProjectRows):
+ * what the chips count and the search looks through. The engine decides what may be deleted (a conversation that is
+ * open may not): each delete is its own request, and the page says how many went and why the rest did not. With nothing
+ * saved there is only the empty state.
  */
 export function SessionsPage({
   request,
@@ -977,6 +971,8 @@ export function SessionsPage({
   activities,
   query,
   onQuery,
+  folder = '',
+  onFolder = nothing,
 }: {
   /** For what the store does not cover: the default folders and Preview's glance. */
   request: Request;
@@ -986,10 +982,19 @@ export function SessionsPage({
   activities?: Activities;
   query: string;
   onQuery: (query: string) => void;
+  /** The project the address picks, by its folder: the selector shows it, and one chosen there is told to `onFolder`. */
+  folder?: string;
+  onFolder?: (folder: string) => void;
 }): ReactNode {
   const { isMobile } = useAppShellMobile();
   const [error, setError] = useState<string>();
-  const [filter, setFilter] = useState(NO_FILTER);
+  const [filter, setFilter] = useState<SessionFilter>({ ...NO_FILTER, project: folder });
+  // Back, or a link to another project's conversations, changes the address under a page that stays.
+  useEffect(() => setFilter((now) => (now.project === folder ? now : { ...now, project: folder })), [folder]);
+  const chooseFilter = (next: SessionFilter) => {
+    setFilter(next);
+    if (next.project !== filter.project) onFolder(next.project);
+  };
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   // The row whose checkbox was touched last: where a Shift-click's range starts.
   const anchor = useRef<string>(undefined);
@@ -1017,30 +1022,26 @@ export function SessionsPage({
   const text = query.trim();
   const view = useSaved(saved, SESSIONS_LIMIT);
   const loadedRows = savedRows(view, SESSIONS_LIMIT);
+  const { project } = filter;
+  const inProject = useProjectRows(saved, project, loadedRows);
+  const listRows = inProject.rows ?? loadedRows;
   // Where a conversation without a project opens; a row in one names no folder. Until they come, or if they don't,
   // every row names its folder.
   const folders = useLoad(() => findDefaultFolders(request), [request]);
-  // / puts the focus in the search box from anywhere on the page, unless it is being typed somewhere.
   const searchBox = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const box = searchBox.current;
-      if (!box || !focusesSearch(e)) return;
-      e.preventDefault();
-      box.focus();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
-  // The engine's search of every conversation's messages. It is asked once the typing pauses, not on each key, and
-  // its answer is kept with its text, so one for earlier words is not shown (searchRunner has the rules).
-  const [found, setFound] = useState<SearchAnswer<SessionRow[]>>();
+  // The engine's search of every conversation's messages, or of the project's. It is asked once the typing pauses, not
+  // on each key, and its answer is kept with its text, so one for earlier words is not shown (searchRunner has the
+  // rules), and with its project.
+  const [found, setFound] = useState<SearchAnswer<SessionRow[]> & { project: string }>();
   const [search, setSearch] = useState<SearchRunner>();
   useEffect(() => {
-    const runner = searchRunner<SessionRow[]>({ search: (words) => saved.search(words), deliver: setFound });
+    const runner = searchRunner<SessionRow[]>({
+      search: (words) => saved.search(words, project),
+      deliver: (answer) => setFound({ ...answer, project }),
+    });
     setSearch(runner);
     return () => runner.stop();
-  }, [saved]);
+  }, [saved, project]);
   useEffect(() => search?.ask(text), [search, text]);
   const searchAgain = useCallback(() => search?.again(), [search]);
   // A rename, pin or delete made through the store leaves the search's hits as they were before it: ask again.
@@ -1054,11 +1055,14 @@ export function SessionsPage({
   const actions = useMemo(() => sessionActions(saved, setError), [saved]);
   const renames = useRenameKeeper((lost) => setError(renameLostText(lost, view)));
 
-  const answer = found?.text === text ? found : undefined;
+  const answer = found?.text === text && found.project === project ? found : undefined;
   const hits = answer?.rows;
+  // The engine's pick of a project's conversations is not picked over again here: one reached through a link carries
+  // its folder's real path, and not the one the address names.
+  const isPicked = inProject.rows !== undefined;
   const shown = useMemo(
-    () => shownSessions({ loaded: loadedRows ?? [], hits, text, filter }),
-    [loadedRows, hits, text, filter],
+    () => shownSessions({ loaded: listRows ?? [], hits, text, filter: isPicked ? { ...filter, project: '' } : filter }),
+    [listRows, hits, text, filter, isPicked],
   );
   // The headings are worded for the day the list was last worked out on; any change to the list works them out again.
   const [groups, now] = useMemo(() => {
@@ -1125,7 +1129,7 @@ export function SessionsPage({
     searchBox.current?.focus();
   };
   const clearFilters = () => {
-    setFilter(NO_FILTER);
+    chooseFilter(NO_FILTER);
     searchBox.current?.focus();
   };
   // A pin moves the row under another heading, where it is drawn anew, and the focus on its ⋯ would drop to the top
@@ -1174,8 +1178,9 @@ export function SessionsPage({
     setInspecting((open) => (open && gone.has(open.id) ? undefined : open));
   };
 
-  const state = pageState(loadedRows);
-  const rows = loadedRows ?? [];
+  const saysNothingYet = inProject.isWaiting && shown.length === 0;
+  const state = saysNothingYet ? 'loading' : pageState(loadedRows);
+  const rows = listRows ?? [];
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
   const newest = onlyNewest(rows, text);
   // Where the focus goes from a dismissed banner: the search box, or New conversation once nothing is left to search.
@@ -1194,17 +1199,25 @@ export function SessionsPage({
         {state !== 'empty' && (
           <SessionFilters
             rows={pool}
+            // The project stands for its own conversations, whatever path they carry.
+            elsewhere={inProject.rows && without(loadedRows ?? [], inProject.rows)}
             query={query}
             filter={filter}
             groupBy={groupBy}
             searchRef={searchBox}
             onQuery={onQuery}
-            onFilter={setFilter}
+            onFilter={chooseFilter}
             onGroupBy={chooseGroupBy}
           />
         )}
         <ErrorLine text={error} onDismiss={() => setError(undefined)} next={afterBanner} />
         <LoadError what="conversations" error={view.error} onRetry={saved.refresh} next={afterBanner} />
+        <LoadError
+          what="the project's conversations"
+          error={inProject.error}
+          onRetry={inProject.reload}
+          next={afterBanner}
+        />
         <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} next={afterBanner} />
         <DeleteResult result={done} onDismiss={() => setDone(undefined)} next={afterBanner} />
         {state === 'loading' && !view.error && <Loading text="Loading conversations…" />}

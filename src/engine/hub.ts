@@ -527,7 +527,7 @@ export class SessionHub {
       // A conversation closed for a change that was then refused still needs its pages told: they ask for it again.
       if (changed || held.length > 0) this.tellSaved(deleted);
       // A deleted conversation's mark went with it. A list that is read may show one that another process marked.
-      if (changed || frame.method === 'sessions.list') this.unseen.read();
+      if (changed || LISTS.has(frame.method)) this.unseen.read();
     }
   }
 
@@ -650,6 +650,10 @@ export class SessionHub {
       closeIdle: (sessionId) => this.closeIdle(sessionId, held, { isDeleting: true }),
       closeIdleIn: (folder) => this.closeIdleIn(folder, held),
       liveCwds: () => this.live().map((c) => c.cwd),
+      usableFolder: (folder) => {
+        const { real, missing, outside } = this.folderProblems(folder);
+        return missing || outside ? undefined : real;
+      },
       searching: () => {
         client.search?.abort();
         client.search = new AbortController();
@@ -1124,9 +1128,9 @@ export class SessionHub {
 
   /**
    * What keeps a folder from hosting a conversation: it is gone, or it is not one quail may use, or both. A path that
-   * can't be resolved is both.
+   * can't be resolved is both. `real` is the path that was judged, with its symlinks followed when it is there.
    */
-  private folderProblems(cwd: string): { missing: boolean; outside: boolean } {
+  private folderProblems(cwd: string): { real: string; missing: boolean; outside: boolean } {
     let real = cwd;
     let missing = false;
     try {
@@ -1134,7 +1138,7 @@ export class SessionHub {
     } catch {
       missing = true;
     }
-    return { missing, outside: !this.roots.some((root) => isInside(root, real)) };
+    return { real, missing, outside: !this.roots.some((root) => isInside(root, real)) };
   }
 
   /** Why a new conversation may not open in a folder, or undefined when it may. */
@@ -1174,6 +1178,9 @@ export class SessionHub {
     return `outside the folders quail may use here (${this.roots.join(', ')})`;
   }
 }
+
+/** The data methods whose answers list saved conversations, which a page shows with their marks. */
+const LISTS: ReadonlySet<string> = new Set(['sessions.list', 'projects.glance']);
 
 /** Said to every request once the hub is closing for good. */
 const STOPPING = 'Quail is stopping. Try again once it is running again.';

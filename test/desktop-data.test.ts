@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { type DataContext, serveData } from '../src/engine/data';
 import { type HubConnection, SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
+import type { ProjectGlance, ProjectRow } from '../src/engine/protocol/results';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import { DEFAULT_PROVIDERS, localBaseUrl, localProvider, remoteModel, setProviders } from '../src/llm/providers';
 import { storeEpisode } from '../src/memory/episodes';
@@ -61,6 +63,12 @@ async function result(method: string, params: Record<string, unknown> = {}) {
 
 function saveSession(id: string, title: string, text = 'hello') {
   store.saveSession({ id, mode: 'chat', model: 'small', title, cwd: project }, [{ role: 'user', content: text }]);
+}
+
+/** Saves a conversation in a folder, last active `at`. */
+function saveIn(cwd: string, id: string, at: number, mode = 'code') {
+  store.saveSession({ id, mode, model: 'small', title: id, cwd }, [{ role: 'user', content: `about ${id}` }]);
+  store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(at, id);
 }
 
 describe('sessions', () => {
@@ -974,6 +982,301 @@ describe('projects', () => {
     expect(busy.ok === false && busy.error.code).toBe('busy');
     ctx.liveCwds = () => [];
     expect(await result('projects.remove', { name: 'site' })).toEqual({ removed: true });
+  });
+});
+
+describe('when projects.list says a project was last used', () => {
+  let projects = '';
+  const rows = async () =>
+    Object.fromEntries(((await result('projects.list')).projects as ProjectRow[]).map((p) => [p.name, p]));
+
+  beforeEach(() => {
+    projects = join(realpathSync(mkdtempSync(join(tmpdir(), 'quail-data-ws-'))), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    for (const name of ['app', 'site']) mkdirSync(join(projects, name), { recursive: true });
+  });
+
+  it('is the time of its newest conversation in any mode, with the mode of its newest code or work one', async () => {
+    const site = join(projects, 'site');
+    saveIn(site, 'u-code', 1000, 'code');
+    saveIn(site, 'u-work', 2000, 'work');
+    saveIn(site, 'u-chat', 3000, 'chat');
+    saveIn(join(site, 'src'), 'u-below', 9000, 'code');
+    expect((await rows()).site).toMatchObject({ used: 3000, mode: 'work' });
+    saveIn(site, 'u-code', 4000, 'code');
+    expect((await rows()).site).toMatchObject({ used: 4000, mode: 'code' });
+  });
+
+  it('is left out for a project with no conversation, and its mode for one with neither code nor work', async () => {
+    saveIn(join(projects, 'app'), 'u-chat', 3000, 'chat');
+    const { app, site } = await rows();
+    expect(app.used).toBe(3000);
+    expect(app).not.toHaveProperty('mode');
+    expect(site).not.toHaveProperty('used');
+    expect(site).not.toHaveProperty('mode');
+  });
+
+  it('goes by the same paths as its card: also the real one, when the projects folder is a symlink', async () => {
+    const link = `${projects}-link`;
+    symlinkSync(projects, link);
+    vi.stubEnv('QUAIL_PROJECTS_DIR', link);
+    saveIn(join(projects, 'site'), 'u-real', 1000, 'work');
+    const { site } = await rows();
+    expect(site).toMatchObject({ path: join(link, 'site'), used: 1000, mode: 'work' });
+    const [card] = (await result('projects.glance', { paths: [site.path] })).projects as ProjectGlance[];
+    expect(card.conversations.map((c) => c.updated)).toEqual([site.used]);
+  });
+});
+
+describe('projects.pin', () => {
+  let projects = '';
+  const listed = async () => (await result('projects.list')).projects as ProjectRow[];
+  const pinnedAt = async (name: string) => (await listed()).find((p) => p.name === name)?.pinnedAt;
+
+  beforeEach(() => {
+    projects = join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    for (const name of ['app', 'site']) mkdirSync(join(projects, name), { recursive: true });
+  });
+
+  it('pins a project, which keeps the time it was first pinned, and unpins it', async () => {
+    const before = Date.now();
+    expect(await result('projects.pin', { name: 'site', pinned: true })).toEqual({ pinned: true });
+    const at = await pinnedAt('site');
+    expect(at).toBeGreaterThanOrEqual(before);
+    expect((await listed()).find((p) => p.name === 'app')).not.toHaveProperty('pinnedAt');
+    vi.spyOn(Date, 'now').mockReturnValue(before + 60_000);
+    // A second window that pins it too leaves it where it was.
+    await result('projects.pin', { name: 'site', pinned: true });
+    vi.mocked(Date.now).mockRestore();
+    expect(await pinnedAt('site')).toBe(at);
+    expect(await result('projects.pin', { name: 'site', pinned: false })).toEqual({ pinned: false });
+    expect((await listed()).find((p) => p.name === 'site')).not.toHaveProperty('pinnedAt');
+  });
+
+  it('finds no project under a name that is none of the listed ones', async () => {
+    symlinkSync(project, join(projects, 'link'));
+    writeFileSync(join(projects, 'file'), '');
+    for (const name of ['gone', '..', '../projects/site', 'Site', 'link', 'file']) {
+      const refused = await call('projects.pin', { name, pinned: true });
+      expect(refused, name).toEqual({
+        ok: false,
+        error: { code: 'notFound', message: `There is no project called ${name}.` },
+      });
+    }
+    expect((await listed()).filter((p) => p.pinnedAt !== undefined)).toEqual([]);
+  });
+
+  it('goes with the project: a new clone under the name of a removed one is not pinned', async () => {
+    await result('projects.pin', { name: 'site', pinned: true });
+    ctx.liveCwds = () => [realpathSync(join(projects, 'site'))];
+    expect((await call('projects.remove', { name: 'site' })).ok).toBe(false);
+    expect(await pinnedAt('site')).toBeDefined();
+    ctx.liveCwds = () => [];
+    await result('projects.remove', { name: 'site' });
+    mkdirSync(join(projects, 'site'));
+    expect(await pinnedAt('site')).toBeUndefined();
+  });
+});
+
+describe('projects.glance', () => {
+  const glances = async (...paths: string[]) =>
+    (await result('projects.glance', { paths })).projects as ProjectGlance[];
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, stdio: 'pipe' });
+  /** A new folder on the branch main, with one file git doesn't know yet. */
+  const repository = () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-data-repo-')));
+    git(dir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(dir, 'new.txt'), '');
+    return dir;
+  };
+  const ids = (glance: ProjectGlance) => glance.conversations.map((c) => c.id);
+
+  beforeEach(() => {
+    ctx.usableFolder = (folder) => realpathSync(folder);
+  });
+
+  it('answers for each folder in the order asked, with its branch and its changed files', async () => {
+    const [one, two] = [repository(), repository()];
+    git(two, 'switch', '-q', '-c', 'cards');
+    git(two, 'add', '.');
+    git(two, 'commit', '-q', '-m', 'first');
+    const nothing = { total: 0, conversations: [] };
+    expect(await glances(two, project, one, two)).toEqual([
+      { path: two, git: { branch: 'cards', changed: 0 }, ...nothing },
+      { path: project, ...nothing },
+      { path: one, git: { branch: 'main', changed: 1 }, ...nothing },
+      { path: two, git: { branch: 'cards', changed: 0 }, ...nothing },
+    ]);
+  });
+
+  it('has the three newest conversations of that very folder, in any mode, and how many there are', async () => {
+    saveIn(project, 'g-1', 1000);
+    saveIn(project, 'g-4', 4000, 'chat');
+    saveIn(project, 'g-2', 2000, 'work');
+    saveIn(project, 'g-3', 3000);
+    saveIn(join(project, 'src'), 'g-below', 9000);
+    saveIn(`${project}-2`, 'g-beside', 9000);
+    // A pin says where it stands among all the conversations, not which are the latest here.
+    store.pinSession('g-1', true);
+    const [glance] = await glances(project);
+    expect(glance.total).toBe(4);
+    expect(ids(glance)).toEqual(['g-4', 'g-3', 'g-2']);
+  });
+
+  it('sends each conversation as the list of them does: described, pinned, and with what waits in it', async () => {
+    saveIn(project, 'g-plain', 1000);
+    saveIn(project, 'g-pinned', 2000);
+    store.pinSession('g-pinned', true);
+    const queue = JSON.stringify([{ id: 'q1', text: 'and then this' }]);
+    store.getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queue, 'g-plain');
+    const [glance] = await glances(project);
+    const rows = (await result('sessions.list', {})).sessions;
+    expect(glance.conversations).toEqual(rows);
+    expect(glance.conversations[0]).toMatchObject({ id: 'g-pinned', pinnedAt: expect.any(Number) });
+    expect(glance.conversations[1]).toMatchObject({ id: 'g-plain', waiting: 1, description: expect.any(String) });
+  });
+
+  it("finds a conversation saved under the folder's real path by a symlink to it, and counts it once", async () => {
+    const link = join(mkdtempSync(join(tmpdir(), 'quail-data-link-')), 'link');
+    symlinkSync(project, link);
+    saveIn(project, 'g-real', 1000);
+    saveIn(link, 'g-link', 2000);
+    const [byLink, byName, bySlash] = await glances(link, project, `${project}/`);
+    expect([byLink.path, byLink.total, ids(byLink)]).toEqual([link, 2, ['g-link', 'g-real']]);
+    expect([byName.total, ids(byName)]).toEqual([1, ['g-real']]);
+    expect([bySlash.total, ids(bySlash)]).toEqual([1, ['g-real']]);
+  });
+
+  it('still has the conversations of a folder that is gone, or that quail may not use, and asks git nothing', async () => {
+    const [gone, outside, inside] = [repository(), repository(), repository()];
+    saveIn(gone, 'g-gone', 1000);
+    saveIn(outside, 'g-outside', 1000);
+    rmSync(gone, { recursive: true });
+    ctx.usableFolder = (folder) => (folder === inside ? folder : undefined);
+    const [first, second, third] = await glances(gone, outside, inside);
+    expect(first).toMatchObject({ total: 1, conversations: [{ id: 'g-gone' }] });
+    expect(second).toMatchObject({ total: 1, conversations: [{ id: 'g-outside' }] });
+    expect(first).not.toHaveProperty('git');
+    expect(second).not.toHaveProperty('git');
+    expect(third.git).toEqual({ branch: 'main', changed: 1 });
+  });
+
+  it('asks git nothing when nobody says which folders quail may use', async () => {
+    delete ctx.usableFolder;
+    expect(await glances(repository())).toEqual([{ path: expect.any(String), total: 0, conversations: [] }]);
+  });
+
+  it('asks git about the very folder that quail may use, wherever a link to it leads by then', async () => {
+    const [judged, other] = [repository(), repository()];
+    git(other, 'switch', '-q', '-c', 'other');
+    const link = join(mkdtempSync(join(tmpdir(), 'quail-data-link-')), 'link');
+    symlinkSync(judged, link);
+    ctx.usableFolder = (folder) => {
+      const real = realpathSync(folder);
+      rmSync(link);
+      symlinkSync(other, link);
+      return real;
+    };
+    expect((await glances(link))[0]).toMatchObject({ path: link, git: { branch: 'main', changed: 1 } });
+  });
+
+  it('answers after four seconds however many folders git is stuck in, and so does the list of projects', async () => {
+    const projects = join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    // Two seconds for each four: ten in all, for the cards and for the clones alike.
+    const stuck = Array.from({ length: 20 }, repository);
+    const clones = Array.from({ length: 20 }, (_, i) => join(projects, `site-${i + 10}`));
+    for (const dir of clones) {
+      mkdirSync(dir, { recursive: true });
+      git(dir, 'init', '-q', '-b', 'main');
+    }
+    for (const dir of [...stuck, ...clones]) execFileSync('mkfifo', [join(dir, '.gitignore')]);
+    saveIn(stuck[19], 'g-last', 1000);
+    const started = Date.now();
+    const [cards, listed] = await Promise.all([glances(...stuck), result('projects.list')]);
+    // Four seconds, and room for a loaded machine.
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(cards.filter((card) => card.git)).toEqual([]);
+    expect(cards[19]).toMatchObject({ total: 1, conversations: [{ id: 'g-last' }] });
+    expect(listed.projects).toMatchObject(clones.map((path) => ({ path, branch: '?', dirty: false })));
+  }, 20_000);
+
+  it('answers without a line for a folder git is stuck in, two seconds later at most', async () => {
+    const [stuck, fine] = [repository(), repository()];
+    saveIn(stuck, 'g-stuck', 1000);
+    // git waits for someone to write to it.
+    execFileSync('mkfifo', [join(stuck, '.gitignore')]);
+    const started = Date.now();
+    const [first, second] = await glances(stuck, fine);
+    // Two seconds, and room for a loaded machine.
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(first).toEqual({ path: stuck, total: 1, conversations: [expect.objectContaining({ id: 'g-stuck' })] });
+    expect(second.git).toEqual({ branch: 'main', changed: 1 });
+  });
+});
+
+describe('the list of one folder', () => {
+  const listed = async (params: Record<string, unknown>) =>
+    ((await result('sessions.list', params)).sessions as { id: string }[]).map((s) => s.id);
+  const totalOf = async (folder: string) =>
+    ((await result('projects.glance', { paths: [folder] })).projects as ProjectGlance[])[0].total;
+
+  it('has all of its conversations, however many newer ones there are elsewhere: as many as its card says', async () => {
+    store.inTransaction(() => {
+      for (let i = 0; i < 205; i++) saveIn('/elsewhere', `e-${i}`, 10_000 + i);
+      for (let i = 0; i < 5; i++) saveIn(project, `p-${i}`, 1000 + i);
+      saveIn(join(project, 'src'), 'p-below', 20_000);
+      saveIn(`${project}-2`, 'p-beside', 20_001);
+    });
+    expect((await listed({ limit: 200 })).filter((id) => id.startsWith('p-'))).toEqual(['p-beside', 'p-below']);
+    const ids = await listed({ folder: project, limit: 200 });
+    expect(ids).toEqual(['p-4', 'p-3', 'p-2', 'p-1', 'p-0']);
+    expect(await totalOf(project)).toBe(ids.length);
+    expect(await listed({ folder: join(project, 'gone') })).toEqual([]);
+  });
+
+  it("finds those saved under the folder's real path by a symlink to it, as the card does", async () => {
+    const link = join(mkdtempSync(join(tmpdir(), 'quail-data-link-')), 'link');
+    symlinkSync(project, link);
+    saveIn(project, 'p-real', 1000);
+    saveIn(link, 'p-link', 2000);
+    for (const [folder, ids] of [
+      [link, ['p-link', 'p-real']],
+      [project, ['p-real']],
+      [`${project}/`, ['p-real']],
+    ] as const) {
+      expect(await listed({ folder }), folder).toEqual(ids);
+      expect(await totalOf(folder), folder).toBe(ids.length);
+    }
+  });
+
+  it('puts its own pinned ones first, and keeps to the limit and the mode', async () => {
+    for (let i = 0; i < 5; i++) saveIn(project, `p-${i}`, 1000 + i, i % 2 ? 'chat' : 'code');
+    saveIn('/elsewhere', 'e-pinned', 9000);
+    for (const id of ['p-0', 'e-pinned']) store.pinSession(id, true);
+    expect(await listed({ folder: project })).toEqual(['p-0', 'p-4', 'p-3', 'p-2', 'p-1']);
+    expect(await listed({ folder: project, limit: 3 })).toEqual(['p-0', 'p-4', 'p-3']);
+    expect(await listed({ folder: project, mode: 'chat' })).toEqual(['p-3', 'p-1']);
+  });
+
+  it('has the conversation the page has open however old it is, but not one of another folder', async () => {
+    for (let i = 0; i < 5; i++) saveIn(project, `p-${i}`, 1000 + i);
+    saveIn('/elsewhere', 'e-open', 9000);
+    expect(await listed({ folder: project, limit: 2, include: 'p-0' })).toEqual(['p-4', 'p-0']);
+    expect(await listed({ folder: project, include: 'e-open' })).toEqual(['p-4', 'p-3', 'p-2', 'p-1', 'p-0']);
+  });
+
+  it('is searched before the limit cuts it, in the messages and in the titles alone', async () => {
+    for (let i = 0; i < 25; i++) saveIn('/elsewhere', `trip ${i}`, 9000 + i);
+    saveIn(project, 'trip home', 1000);
+    saveIn(project, 'p-other', 2000);
+    for (const more of [{}, { titles: true }]) {
+      expect(await listed({ query: 'trip', limit: 5, ...more })).not.toContain('trip home');
+      expect(await listed({ folder: project, query: 'trip', limit: 5, ...more })).toEqual(['trip home']);
+    }
+    expect(await listed({ folder: project, query: 'about trip', limit: 5 })).toEqual(['trip home']);
   });
 });
 

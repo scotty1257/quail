@@ -40,7 +40,8 @@ function fakeEngine(rows: SessionRow[]) {
     switch (method) {
       case 'sessions.list': {
         const query = typeof params.query === 'string' ? params.query.toLowerCase() : '';
-        const hits = ordered().filter((r) => (r.title ?? '').toLowerCase().includes(query));
+        const isIn = (r: SessionRow) => params.folder === undefined || r.cwd === params.folder;
+        const hits = ordered().filter((r) => isIn(r) && (r.title ?? '').toLowerCase().includes(query));
         return { sessions: hits.slice(0, (params.limit as number | undefined) ?? 50) };
       }
       case 'sessions.rename':
@@ -143,6 +144,35 @@ describe('the saved-conversations store', () => {
     expect((await store.search('  parser ')).map((r) => r.id)).toEqual(['a']);
     expect(engine.sent.at(-1)).toEqual(['sessions.list', { query: 'parser', limit: SESSIONS_LIMIT }]);
     expect(l.rows()).toEqual(['a', 'b']);
+  });
+
+  it('lists and searches one folder, and leaves the list every page shares as it is', async () => {
+    const here = { cwd: '/p/site' };
+    const engine = fakeEngine([row('new', 9), row('a', 2, { ...here, title: 'Fix the parser' }), row('b', 1, here)]);
+    const store = savedStore(engine.request);
+    const l = listen(store, RECENT_LIMIT);
+    await settle();
+    expect((await store.inFolder('/p/site'))?.map((r) => r.id)).toEqual(['a', 'b']);
+    expect(engine.sent.at(-1)).toEqual(['sessions.list', { folder: '/p/site', limit: SESSIONS_LIMIT }]);
+    expect((await store.search(' parser ', '/p/site')).map((r) => r.id)).toEqual(['a']);
+    const params = { folder: '/p/site', query: 'parser', limit: SESSIONS_LIMIT };
+    expect(engine.sent.at(-1)).toEqual(['sessions.list', params]);
+    store.refresh();
+    await settle();
+    expect(l.rows()).toEqual(['new', 'a', 'b']);
+  });
+
+  it('can’t list one folder on an older engine, which it asks once, and searches every conversation there', async () => {
+    const engine = fakeEngine([row('a', 2, { cwd: '/p/site' }), row('b', 1)]);
+    let refused = 0;
+    const store = savedStore((async (method: string, params: Record<string, unknown>) => {
+      if (!('folder' in params)) return (engine.request as (m: string, p: unknown) => Promise<unknown>)(method, params);
+      refused += 1;
+      throw new RequestError('invalid', 'The page sent a request the engine could not read.');
+    }) as never);
+    expect((await store.search('title', '/p/site')).map((r) => r.id)).toEqual(['a', 'b']);
+    expect(await store.inFolder('/p/site')).toBeUndefined();
+    expect(refused).toBe(1);
   });
 
   it('gives a search its hits once the connection is back when it dropped before the answer', async () => {

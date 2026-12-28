@@ -41,8 +41,9 @@ It now shows what quail already knows about each project, one click from any rec
 
 ## Rules
 
-- **Looking runs nothing from the folder.** Git is asked without fsmonitor, hooks, lazy fetches or any filter the
-  repository's own config defines, writes nothing, and has two seconds. If that can't be made sure of, no git line.
+- **Looking runs nothing from the folder.** Git is asked without fsmonitor, hooks, lazy fetches or any filter,
+  whoever's config defines it, writes nothing, and has two seconds a folder and four for them all. If that can't be
+  made sure of, no git line. Changed files are counted in the project's own folder, not the whole repository.
 - Git is asked only for folders inside the engine's roots, whoever asks.
 - The cards stand at once from the list of folders; conversations and git fill in without moving anything.
 - What the cards say is read again when the saved conversations change and when the window comes back into view.

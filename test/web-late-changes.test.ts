@@ -130,6 +130,7 @@ const PRESSES: Partial<Record<Method, string>> = {
   'tune.set': late('change the value', 'Change it again'),
   'tune.reload': late('reload the model', 'Press Reload model again'),
   'models.unload': late('unload the model', 'Press Unload again'),
+  'projects.pin': late('pin or unpin the project', 'Do it again'),
   'projects.remove': late('remove the project', 'Press Remove again'),
   'extensions.skill.save': late('save the skill', 'Press Save again'),
   'extensions.skill.delete': late('delete the skill', 'Press Delete again'),
@@ -328,6 +329,15 @@ describe('a request made while the connection is away', () => {
       expect(page.methods()).toEqual(['turn.submit']);
     },
   );
+
+  it('a message goes though a project was pinned before it, which names no conversation', async () => {
+    const page = away();
+    const pin = ask(page, 'projects.pin', { name: 'site', pinned: true });
+    ask(page, 'turn.submit', { sessionId: 's1', text: 'make the handle longer' }).catch(() => {});
+    page.back(HOUR);
+    expect(await failedWith(pin)).toMatchObject({ code: 'late' });
+    expect(page.methods()).toEqual(['turn.submit']);
+  });
 
   it('a message pressed just as the connection is back stays behind the change that waits for its conversation', async () => {
     const page = away();

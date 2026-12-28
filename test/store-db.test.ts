@@ -1102,6 +1102,59 @@ describe('a reply its owner has not seen', () => {
   });
 });
 
+describe('the conversations of one folder', () => {
+  const save = (id: string, cwd: string, updated: number) => {
+    store.saveSession({ id, mode: 'chat', model: 'm', title: id, cwd }, [{ role: 'user', content: 'hi' }]);
+    store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(updated, id);
+  };
+
+  it('are those saved under any of its paths, the newest first, with how many there are', () => {
+    store.getDb(tempDb());
+    for (const [id, cwd, at] of [
+      ['cwd00001', '/x', 1],
+      ['cwd00002', '/real/x', 2],
+      ['cwd00003', '/x', 3],
+      ['cwd00004', '/x/y', 4],
+      ['cwd00005', '/X', 5],
+    ] as const)
+      save(id, cwd, at);
+    const { total, latest } = store.sessionsIn(['/x', '/real/x'], 2);
+    expect([total, latest.map((s) => s.id)]).toEqual([3, ['cwd00003', 'cwd00002']]);
+    expect(store.sessionsIn(['/x', '/x'], 5).total).toBe(2);
+    expect(store.sessionsIn(['/nowhere'], 5)).toEqual({ total: 0, latest: [] });
+  });
+
+  // A page asks for up to a hundred folders at once, and a look through the table reads a page of every row.
+  it('are found by an index, not by looking through them all', () => {
+    store.getDb(tempDb());
+    const prepare = vi.spyOn(store.getDb(), 'prepare');
+    store.sessionsIn(['/x', '/real/x'], 3);
+    const asked = prepare.mock.calls.map(([sql]) => sql);
+    prepare.mockRestore();
+    expect(asked).toHaveLength(2);
+    for (const sql of asked) {
+      const plan = store.getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
+      expect(plan.map((step) => step.detail).join()).toMatch(/SEARCH sessions USING (COVERING )?INDEX sessions_cwd/);
+    }
+  });
+});
+
+describe('when a folder was last used', () => {
+  // The list of projects asks it of each, and a row holds the whole conversation.
+  it('is read from the index alone', () => {
+    store.getDb(tempDb());
+    const prepare = vi.spyOn(store.getDb(), 'prepare');
+    expect(store.lastUseIn(['/x', '/real/x'])).toEqual({});
+    const asked = prepare.mock.calls.map(([sql]) => sql);
+    prepare.mockRestore();
+    expect(asked).toHaveLength(2);
+    for (const sql of asked) {
+      const plan = store.getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
+      expect(plan.map((step) => step.detail).join()).toMatch(/SEARCH sessions USING COVERING INDEX sessions_cwd/);
+    }
+  });
+});
+
 describe('pinning a conversation to the top of the lists', () => {
   const save = (id: string, mode = 'chat') =>
     store.saveSession({ id, mode, model: 'm', title: id, cwd: '/x' }, [{ role: 'user', content: 'hi' }]);

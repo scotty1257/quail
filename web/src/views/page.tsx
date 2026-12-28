@@ -91,6 +91,17 @@ export function useBackOnline(connection: Pick<Connection, 'onState'> | undefine
   }, [connection, then]);
 }
 
+/** Calls `then` each time the window comes back into view, for a page to read again what may have changed meanwhile. */
+export function useBackInView(then: () => void): void {
+  useEffect(() => {
+    const onShow = () => {
+      if (document.visibilityState === 'visible') then();
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, [then]);
+}
+
 /**
  * A page's frame: its heading, any buttons beside it, and the body, in a column left-aligned in the shell's content
  * area. `form` (the default) is a reading width for lists and forms; `wide` gives tables and transcripts more room.

@@ -40,6 +40,14 @@ A page counts as shown only while the browser says it is visible (not in a backg
 locked) and it holds the whole conversation: one that could not open it, or lost the connection half way, has shown no
 reply.
 
+## The Projects page
+
+The page's cards ask the engine two things (protocol 1.32, in `docs/desktop/helper.md`), and any signed-in page may.
+`projects.glance` reads: for each folder the page lists, git's branch and how many files in it are changed, and the
+latest conversations, which `sessions.list` sends the page anyway. git is asked only about folders inside the engine's
+roots, where the page may open a conversation, and starts no program that a config names. `projects.pin`
+changes only which clone comes first. The engine's database keeps it, so it shows on every device.
+
 ## The model list
 
 The page's model picker (Model on the home page, or the model's name under a conversation's composer) lists the

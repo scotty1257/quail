@@ -69,13 +69,16 @@ Open With all start a conversation in that folder. One folder dropped by itself 
 window, wherever in the window it falls. Several at once open nothing, and neither does a package, such as a `.app` or
 an `.rtfd`, which Finder shows as a file: a line above the message box says so. While an open picture, or anything else
 that holds what you did in it, is over the page, nothing you drop is taken, so your marks stay. Each of these, and
-Projects ▸ Open a folder (the egg in the nest), opens a folder in the mode it was last opened in, and a folder new to
+Projects ▸ Open a folder, opens a folder in the mode it was last opened in, and a folder new to
 the app in code mode. To start a new folder in work mode, pick Work on Home and choose the folder there: Home's Mode
 picker offers Chat, Code, Work and Ask, and for Code and Work its folder picker lists recent folders and Choose folder…;
 a conversation with no folder starts in your home folder. Home opens in the mode and folder you last started a
 conversation with, across a relaunch (today's briefing doesn't count); a folder that is gone, or that you made Quail
-forget, goes back to No project. Projects lists the folders you opened, each with the mode it opens in, Open, Continue
-(its latest conversation, as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder
+forget, goes back to No project. Projects shows a card for each folder you opened: its
+own quail egg, the mode it opens in, its git branch and how many files changed, its latest three conversations and New
+conversation. The card's ⋯ menu, or a right-click, has the other mode, all its conversations, Reveal in Finder, Pin to
+top and Forget. The app keeps your 20 latest folders and every pinned one, so a folder you unpin after opening 20 others
+leaves the page. Conversations run inside your home folder
 only: a folder on another volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder
 quail may use.
 

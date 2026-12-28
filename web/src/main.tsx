@@ -622,14 +622,21 @@ function Body({
           saved={saved}
           activities={activities}
           query={route.q ?? ''}
-          onQuery={(q) => search({ page: 'sessions', q })}
+          onQuery={(q) => search({ ...route, q })}
+          folder={route.folder}
+          onFolder={(folder) => search({ ...route, folder })}
         />
       );
     case 'projects':
       return bridge ? (
-        <LocalProjectsPage desktop={bridge} onOpen={open} />
+        <LocalProjectsPage desktop={bridge} request={request} saved={saved} activities={activities} onOpen={open} />
       ) : (
-        <ProjectsPage request={request} onOpen={(cwd, mode) => open({ cwd, mode })} />
+        <ProjectsPage
+          request={request}
+          saved={saved}
+          activities={activities}
+          onOpen={(cwd, mode) => open({ cwd, mode })}
+        />
       );
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;

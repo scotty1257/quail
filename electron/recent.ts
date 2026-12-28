@@ -1,35 +1,69 @@
 import { isAbsolute } from 'node:path';
-import type { DesktopCommand, RecentFolder } from '../web/src/desktop';
+import type { DesktopCommand, OpenedFolder, RecentFolder } from '../web/src/desktop';
 
 /**
  * The folders opened in the app, newest first, as saved in userData/recent.json. Home and Projects list them. A
  * folder appears once, with the mode it was last opened in, as the Mac app's recent targets did.
  */
 
-/** How many folders the list keeps. */
+/** How many folders the list keeps besides the pinned ones, which it never drops. */
 export const MAX_RECENT = 20;
 
 const MODES = new Set<RecentFolder['mode']>(['code', 'work', 'chat', 'ask']);
 
-/** The saved list, newest first: malformed entries and repeats of a folder are dropped, and it keeps MAX_RECENT. */
+/** Every pinned folder and the first MAX_RECENT of the others, in the order they came. */
+function kept(list: RecentFolder[]): RecentFolder[] {
+  let others = 0;
+  return list.filter((f) => f.pinnedAt !== undefined || ++others <= MAX_RECENT);
+}
+
+/**
+ * The saved list, newest first, pinned or not: malformed entries and repeats of a folder are dropped, and it is cut to
+ * what the app keeps. A pin the file has wrong is dropped on its own, since the folder is still one that was opened.
+ */
 export function recentFrom(saved: unknown): RecentFolder[] {
   if (!Array.isArray(saved)) return [];
   const folders = saved.flatMap((item: unknown) => {
     const folder = asOpenedFolder(item);
     if (!folder) return [];
     // asOpenedFolder accepts only an object, so a null or a string in the file never gets this far.
-    const openedAt = (item as { openedAt?: unknown }).openedAt;
-    return typeof openedAt === 'number' && Number.isFinite(openedAt) ? [{ ...folder, openedAt }] : [];
+    const { openedAt, pinnedAt } = item as { openedAt?: unknown; pinnedAt?: unknown };
+    if (!isTime(openedAt)) return [];
+    return [{ ...folder, openedAt, ...(isTime(pinnedAt) ? { pinnedAt } : {}) }];
   });
   folders.sort((a, b) => b.openedAt - a.openedAt);
   const seen = new Set<string>();
-  return folders.filter((f) => !seen.has(f.path) && seen.add(f.path)).slice(0, MAX_RECENT);
+  return kept(folders.filter((f) => !seen.has(f.path) && seen.add(f.path)));
 }
 
-/** `folder` first, opened at `now`; the same folder in another mode is replaced. */
-export function withOpened(list: RecentFolder[], folder: Omit<RecentFolder, 'openedAt'>, now: number): RecentFolder[] {
-  const entry = { path: folder.path, mode: folder.mode, openedAt: now };
-  return [entry, ...list.filter((f) => f.path !== folder.path)].slice(0, MAX_RECENT);
+const isTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+/** `folder` first, opened at `now`; the same folder in another mode is replaced, and keeps its pin. */
+export function withOpened(list: RecentFolder[], folder: OpenedFolder, now: number): RecentFolder[] {
+  const pinnedAt = list.find((f) => f.path === folder.path)?.pinnedAt;
+  const entry = {
+    path: folder.path,
+    mode: folder.mode,
+    openedAt: now,
+    ...(pinnedAt === undefined ? {} : { pinnedAt }),
+  };
+  return kept([entry, ...list.filter((f) => f.path !== folder.path)]);
+}
+
+/**
+ * The list with the folder at `path` pinned at `now`, or no longer pinned. Its place stays, since the list is in the
+ * order folders were opened; one unpinned with MAX_RECENT others opened since leaves the list. A path the list does
+ * not hold gives back the very same list, so a page can't add a folder by pinning it, and the caller has nothing to save.
+ */
+export function withPinned(list: RecentFolder[], path: string, pinned: boolean, now: number): RecentFolder[] {
+  if (!list.some((f) => f.path === path)) return list;
+  return kept(
+    list.map((f) => {
+      if (f.path !== path) return f;
+      const { pinnedAt: _before, ...folder } = f;
+      return pinned ? { ...folder, pinnedAt: now } : folder;
+    }),
+  );
 }
 
 /**
@@ -59,7 +93,7 @@ export function withoutFolder(list: RecentFolder[], path: string): RecentFolder[
  * A folder a page says it opened (DesktopBridge.opened), or undefined unless it is an absolute path and a known mode.
  * Only those two fields are kept, so nothing else a renderer sends reaches the file.
  */
-export function asOpenedFolder(value: unknown): Omit<RecentFolder, 'openedAt'> | undefined {
+export function asOpenedFolder(value: unknown): OpenedFolder | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const { path, mode } = value as { path?: unknown; mode?: unknown };
   if (typeof path !== 'string' || !isAbsolute(path)) return undefined;
