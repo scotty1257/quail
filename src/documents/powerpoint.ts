@@ -69,7 +69,6 @@ class SlideReader implements Handlers {
   text = (text: string): void => {
     if (this.equation) this.equation.text(text);
     else if (this.inText) this.paragraph?.text.write(text, this.raise);
-    this.out.hold(text.length);
   };
 
   close = (name: string): void => {
@@ -151,12 +150,12 @@ export function readPowerPoint(pack: OfficePackage, main: string): DocumentText 
     if (!isThere) out.add('(This slide is missing from the file.)');
     const lines = reader.whole();
     if (isThere && !lines.length) out.add('(This slide has no text.)');
-    for (const line of lines) out.add(line);
     out.release();
+    for (const line of lines) out.add(line);
     const notes = isThere ? notesOf(pack, part, out) : [];
+    out.release();
     if (notes.length) out.add('Notes:');
     for (const line of notes) out.add(line);
-    out.release();
   }
   return { what: `a PowerPoint presentation with ${countOf(slides.length, 'slide')}`, lines: out.all() };
 }

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 /**
  * Runs a script that has macOS open a file from anywhere: PDFKit for a PDF, ImageIO for a picture. Both have had holes
  * that a file could use to take over the program that opens it. So the script gets the file through its input and
- * answers through its output, and the sandbox around it lets it do nothing else.
+ * answers through its output, and the sandbox around it keeps it from all files, the network and other programs.
  */
 
 const SANDBOX = '/usr/bin/sandbox-exec';
@@ -62,8 +62,10 @@ const failed = () => new MacScriptError('The script failed.', false);
 const slow = () => new MacScriptError('The script took too long.', true);
 
 /**
- * What both ways to run a script hand to Node. The environment is empty, since quail's own holds keys. SIGKILL is the
- * one signal a program that was taken over can't ignore.
+ * What both ways to run a script hand to Node. The environment is empty, since quail's own holds keys and a script has
+ * no use for them. That is no wall: one that was taken over can still ask the kernel for its parent's (the sysctl
+ * KERN_PROCARGS2), which no rule of the sandbox was found to stop. All it could do with it is to put it in its answer.
+ * SIGKILL is the one signal such a program can't ignore.
  */
 function command({ script, args, timeoutMs = TIMEOUT_MS }: MacScript) {
   if (!hasMacScripts()) throw new MacScriptError('Only macOS can run this script.', false);

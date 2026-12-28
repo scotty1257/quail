@@ -60,41 +60,39 @@ const COMPARISONS: Readonly<Record<string, (n: number, to: number) => boolean>> 
   '<>': (n, to) => n !== to,
 };
 
-/** Reads one format code from start to end. `sections` is undefined for a code with something in it quail doesn't know. */
+/**
+ * Reads one format code from start to end. What quail doesn't know in it is taken for text that is shown as it is: a
+ * program other than Excel may write `yyyy-mm-ddThh:mm` or `0.00 USD`, and the rest still says what the number is.
+ */
 class CodeReader {
-  private readonly found: Section[] = [];
+  readonly sections: Section[] = [];
   private section: Section = { ...NOTHING };
   /** The letters of dates and times in the section, and the text that is shown as it is since the last other sign. */
   private letters = '';
   private shown = '';
   private isElapsed = false;
-  readonly sections: NumberFormat | undefined;
 
   constructor(code: string) {
-    let at = 0;
-    while (at < code.length) {
-      const length = this.read(code, at);
-      if (length === undefined) return;
-      at += length;
-    }
+    for (let at = 0; at < code.length; ) at += this.read(code, at);
     this.endSection();
-    this.sections = this.found;
   }
 
-  /** Reads what starts at `at`, and returns its length; undefined for something unknown. */
-  private read(code: string, at: number): number | undefined {
+  /** Reads what starts at `at`, and returns its length. */
+  private read(code: string, at: number): number {
     const sign = code[at];
     if (sign === '"') return this.readQuoted(code, at);
     if (sign === '\\') return this.show(code.slice(at + 1, at + 2), 2);
     if (/\p{Sc}/u.test(sign)) return this.show(sign, 1);
+    if (/[a-z]/i.test(sign)) return this.readWord(code.slice(at));
     this.endShown();
     if (sign === '[') return this.readBrackets(code, at);
     // The width of a character, and one that fills the cell: both only move the number.
     if (sign === '_' || sign === '*') return 2;
     if (sign === ';') this.endSection();
     if (sign === '%') this.section.percents++;
-    if (/[0#?]/.test(sign)) this.section.hasDigits = true;
-    return /[a-z]/i.test(sign) ? this.readLetters(code.slice(at)) : 1;
+    // After the letters of a date they are a part of it, such as the thousandths of ss.000.
+    if (/[0#?]/.test(sign) && !this.letters && !this.isElapsed) this.section.hasDigits = true;
+    return 1;
   }
 
   private show(text: string, length: number): number {
@@ -102,38 +100,42 @@ class CodeReader {
     return length;
   }
 
-  private readQuoted(code: string, at: number): number | undefined {
+  private readQuoted(code: string, at: number): number {
     const end = code.indexOf('"', at + 1);
-    return end < 0 ? undefined : this.show(code.slice(at + 1, end), end + 1 - at);
+    return end < 0 ? code.length - at : this.show(code.slice(at + 1, end), end + 1 - at);
   }
 
-  private readBrackets(code: string, at: number): number | undefined {
+  private readBrackets(code: string, at: number): number {
     const end = code.indexOf(']', at);
-    if (end < 0) return undefined;
+    if (end < 0) return 1;
     const inside = code.slice(at + 1, end);
     const currency = /^\$([^-]*)/.exec(inside);
-    const condition = /^(<=|>=|<>|<|>|=)(-?\d+(?:\.\d+)?)$/.exec(inside);
+    const condition = /^(<=|>=|<>|<|>|=)(-?[\d.]+(?:e[+-]?\d+)?)$/i.exec(inside);
     if (currency) this.addCurrency(currency[1].trim());
     else if (condition) this.section.isFor = (n) => COMPARISONS[condition[1]](n, Number(condition[2]));
     else if (/^(?:h+|m+|s+)$/i.test(inside)) this.isElapsed = true;
-    else if (!/^(?:black|blue|cyan|green|magenta|red|white|yellow|color ?\d+|dbnum\d)$/i.test(inside)) return undefined;
     return end + 1 - at;
   }
 
-  /** Reads the word that `rest` starts with: `General`, the E of 1E+3, or letters that stand for parts of a date. */
-  private readLetters(rest: string): number | undefined {
-    const [general] = /^general/i.exec(rest) ?? [];
-    const [exponent] = /^e[+-]/i.exec(rest) ?? [];
-    if (general || exponent) {
+  /** Reads the word that `rest` starts with: `General`, the E of 1E+3, the parts of a date, a currency or a text. */
+  private readWord(rest: string): number {
+    const [number] = /^(?:general|e[+-])/i.exec(rest) ?? [];
+    if (number) {
+      this.endShown();
       this.section.hasDigits = true;
-      return (general ?? exponent)?.length;
+      return number.length;
     }
     const [noon] = /^(?:am\/pm|a\/p)/i.exec(rest) ?? [];
-    // g and e are the years of an emperor, b those of the Buddhist calendar, and aaa is the day of the week.
-    const [letters] = noon ? ['h'] : (/^(?:[ymdhsgeb]+|a{3,4})/i.exec(rest) ?? []);
-    if (!letters) return undefined;
-    this.letters += letters.toLowerCase();
-    return (noon ?? letters).length;
+    if (noon) return noon.length;
+    const [word] = /^[a-z]+?(?=am\/pm|a\/p|[^a-z]|$)/i.exec(rest) ?? [rest];
+    // g and e are the years of an emperor, and b those of the Buddhist calendar. In a word with any other letter only
+    // the ones that are there twice stand for a part of a date: the days and hours of ddThh, but no d of "Standard".
+    const isDate = /^[ymdhsgeb]+$/i.test(word) && !CURRENCY_NAMES.has(word);
+    const parts = isDate ? word : (word.match(/([ymdhs])\1+/gi) ?? []).join('');
+    this.letters += parts.toLowerCase();
+    if (isDate) this.endShown();
+    else this.show(word, 0);
+    return word.length;
   }
 
   private endShown(): void {
@@ -149,13 +151,15 @@ class CodeReader {
   private endSection(): void {
     this.endShown();
     this.section.date = this.dateFormat();
-    this.found.push(this.section);
+    this.sections.push(this.section);
     this.section = { ...NOTHING };
     this.letters = '';
     this.isElapsed = false;
   }
 
   private dateFormat(): DateFormat | undefined {
+    // Letters after the digits of a number are its unit: 0.0 h is no time.
+    if (this.section.hasDigits) return undefined;
     if (this.isElapsed) return 'elapsed';
     const time = /[hs]/.test(this.letters);
     // An m beside hours or seconds is minutes: only with a day or a year is it a date too.

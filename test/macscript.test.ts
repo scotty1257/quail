@@ -62,7 +62,8 @@ function run() { return String($.NSFileHandle.fileHandleWithStandardInput.readDa
     expect((await runMacScript({ script: 'function run() { return 1; }', args: [], input }, never())).trim()).toBe('1');
   });
 
-  it('knows nothing of quail’s environment', async () => {
+  // It can still find its parent's by asking the kernel: see `command` in src/util/macscript.ts.
+  it('is started with an empty environment, and not with quail’s', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'secret');
     const script = `ObjC.import('Foundation');
 function run() { return Object.keys(ObjC.deepUnwrap($.NSProcessInfo.processInfo.environment)).join(' '); }`;

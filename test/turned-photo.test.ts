@@ -5,10 +5,12 @@ import { type Draft, readyMessage, type Sender } from '../src/agent/ready';
 import { DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
+import { uprightPhoto } from '../src/util/convertpicture';
 import { photoTurn, withMetadataOf } from '../src/util/exif';
 import { FakeOpenAI } from './fake-openai';
 import { exif, jpegSize, PHOTO, taggedPhoto, withApp1 } from './fake-photo';
 import { realTempDir } from './helpers';
+import { greyJpeg } from './picture-files';
 
 /**
  * A phone saves a photo with its pixels as the sensor lies and an EXIF tag for how to turn them. A model server reads
@@ -97,6 +99,11 @@ describe('a photo named by its path', () => {
 
   it.each(WAYS)('goes byte for byte when it is upright already (%s)', { timeout: 30_000 }, async (_, text, sender) => {
     for (const photo of [PHOTO, taggedPhoto(1)]) expect(await sentPhoto(photo, text, sender)).toEqual(photo);
+  });
+
+  it.runIf(onMac)('is turned at the 200 megapixels that phones take too', { timeout: 30_000 }, () => {
+    const photo = withApp1(greyJpeg(16_320, 12_240), exif(6));
+    expect(jpegSize(uprightPhoto(photo))).toEqual([3072, 4096]);
   });
 
   it('goes as it is where quail has nothing to turn it with', { timeout: 30_000 }, async () => {

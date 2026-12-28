@@ -202,6 +202,14 @@ describe('a Word document as text', () => {
   });
 });
 
+it('goes on after a long table, whose text is counted once', async () => {
+  const cell = `<w:tc>${para('some words that fill a cell of a long table '.repeat(2).trim())}</w:tc>`;
+  const table = `<w:tbl>${`<w:tr>${cell.repeat(6)}</w:tr>`.repeat(5500)}</w:tbl>`;
+  const lines = await linesOf(table + para('After the table'));
+  expect(lines.join('\n').length).toBeGreaterThan(2_800_000);
+  expect(lines.at(-1)).toBe('After the table');
+});
+
 describe('numbers that a Word document writes above or below the line', () => {
   const raised = (text: string, props: string) =>
     `<w:r><w:rPr>${props}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
@@ -215,7 +223,37 @@ describe('numbers that a Word document writes above or below the line', () => {
       para(run('x') + up('n+1') + run(' and H') + down('2') + run('O')) +
       para(run('2') + up('3') + run('5')) +
       para(run('the 1') + up('st') + run(' of May'));
-    expect(await linesOf(body)).toEqual(['10^6 cells', '10^-3 m', 'x^(n+1) and H_2 O', '2^3 5', 'the 1st of May']);
+    expect(await linesOf(body)).toEqual(['10^6 cells', '10^-3 m', 'x^(n+1) and H2O', '2^3 5', 'the 1st of May']);
+  });
+
+  it('are left as they are where that can be read in one way only', async () => {
+    const plain = {
+      CO2: run('CO') + down('2'),
+      C6H12O6: run('C') + down('6') + run('H') + down('12') + run('O') + down('6'),
+      'x1 + x2 = 8': run('x') + down('1') + run(' + x') + down('2') + run(' = 8'),
+      'PM2.5': run('PM') + down('2.5'),
+      'SO4^(2-)': run('SO') + down('4') + up('2-'),
+      'le 1er mai': run('le 1') + up('er') + run(' mai'),
+      'le 2e jour': run('le 2') + up('e') + run(' jour'),
+      'the 22nd': run('the 22') + up('nd'),
+    };
+    const marked = {
+      'log_2 8': run('log') + down('2') + run('8'),
+      '101_2': run('101') + down('2'),
+      v_max: run('v') + down('max'),
+      '20 m^2': run('20 m') + up('2'),
+      'x^12': run('x') + up('12'),
+      'T2^eff': run('T') + down('2') + up('eff'),
+      '2^n': run('2') + up('n'), // 2n is another number
+    };
+    const wanted = { ...plain, ...marked };
+    expect(
+      await linesOf(
+        Object.values(wanted)
+          .map((runs) => para(runs))
+          .join(''),
+      ),
+    ).toEqual(Object.keys(wanted));
   });
 
   it('are known by their style too, and a mark of a note there stays a mark of a note', async () => {

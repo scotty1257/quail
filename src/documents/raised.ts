@@ -1,6 +1,6 @@
 /**
  * Text that a document writes above or below the line. Taken as it comes, 10⁶ would read 106 and nothing would show it,
- * so it is marked: `10^6`, `H_2 O`, `x^(n+1)`.
+ * so it is marked: `10^6`, `x^(n+1)`, `log_2 8`. What can be read in one way only stays as it is: `H2O`, `2nd`.
  */
 
 /** Above the line or below it. */
@@ -16,8 +16,18 @@ export function raiseOf(align: string | undefined): Raise | undefined {
 const SIMPLE = /^[-+−–]?[\p{L}\p{N}.,]+$/u;
 const STARTS_AS_WORD = /^[\p{L}\p{N}]/u;
 const HAS_WORD = /[\p{L}\p{N}]/u;
-/** The end of `1st`, which many write above the line. It is as clear without a mark. */
-const ORDINAL = /^(?:st|nd|rd|th)$/i;
+const LETTER_AT_END = /\p{L}$/u;
+const DIGIT_AT_END = /\d$/;
+const NUMBER = /^\d+(?:\.\d+)?$/;
+/** What `1st`, `1er` and `2e` end in, but no other single letter: 2ⁿ is a number of its own, and not 2n. */
+const ORDINAL_END = /^(?:\p{L}{2,}|[aeo])$/iu;
+
+/** Whether `text`, raised by `mark`, can't be misread without the mark, between what is `before` it and `after` it. */
+function isPlainWithout(mark: Raise, text: string, before: string, after: string): boolean {
+  if (!HAS_WORD.test(text)) return true;
+  if (mark === '^') return DIGIT_AT_END.test(before) && ORDINAL_END.test(text);
+  return LETTER_AT_END.test(before) && NUMBER.test(text) && !/^\d/.test(after);
+}
 
 /** `text` with the mark that says where it stands; nothing for no text. */
 export function raised(mark: Raise, text: string): string {
@@ -52,11 +62,12 @@ export class RaisedText {
   /** The raised text that is still being written: it can go on in the next run. */
   private open: { mark: Raise; text: string } | undefined;
   private isAfterRaised = false;
-  private isAfterDigit = false;
+  /** The last character written, if it is on the line. The end of `text` would do, but looking at it copies it all. */
+  private last = '';
 
   write(text: string, raise?: Raise): void {
     if (!text) return;
-    if (raise !== this.open?.mark) this.closeRaised();
+    if (raise !== this.open?.mark) this.closeRaised(raise ?? text);
     if (raise) {
       this.open ??= { mark: raise, text: '' };
       this.open.text += text;
@@ -64,7 +75,7 @@ export class RaisedText {
     }
     this.text += this.isAfterRaised && STARTS_AS_WORD.test(text) ? ` ${text}` : text;
     this.isAfterRaised = false;
-    this.isAfterDigit = /\d/.test(text.slice(-1));
+    this.last = text.slice(-1);
   }
 
   /** Writes an equation, whose powers are marked already. */
@@ -73,21 +84,23 @@ export class RaisedText {
     this.isAfterRaised = endsRaised(text);
   }
 
-  private closeRaised(): void {
+  /** Writes what was raised, now that it is known what comes after it. */
+  private closeRaised(next: string): void {
     const { open } = this;
     this.open = undefined;
     if (!open) return;
     const text = open.text.trim();
-    const isPlain = !HAS_WORD.test(text) || (ORDINAL.test(text) && this.isAfterDigit);
     const before = open.text.slice(0, open.text.length - open.text.trimStart().length);
     const after = open.text.slice(open.text.trimEnd().length);
+    const isPlain = isPlainWithout(open.mark, text, before || this.last, after || next);
     this.text += isPlain ? open.text : before + raised(open.mark, text) + after;
     this.isAfterRaised = !isPlain && !after && SIMPLE.test(text);
+    this.last = '';
   }
 
   /** All that was written. */
   whole(): string {
-    this.closeRaised();
+    this.closeRaised('');
     return this.text;
   }
 }

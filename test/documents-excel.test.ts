@@ -158,6 +158,37 @@ it('tells the formats of dates from those of numbers that have the letters of on
   expect(shown('h:mm AM/PM')).toBe('06:00');
 });
 
+describe('a format with something in it that quail does not know', () => {
+  const shown = (code: string, value = '45292.75') => shownNumber(value, numberFormat(164, code), false);
+
+  it('is still the format of a date', () => {
+    for (const code of [
+      'yyyy-mm-ddThh:mm:ss',
+      'yyyy-MM-ddTHH:mm:ss.fffZ',
+      'dd/MM/yyyy hh:mm tt',
+      'dd/mm/yyyy hh:mm:ss.fff',
+      'hh:mm:ss.000 dd/mm/yyyy',
+      '[ENG]dd/mm/yyyy hAM/PM',
+    ])
+      expect(shown(code), code).toBe('2024-01-01 18:00');
+    expect(shown('[NatNum1]yyyy-mm-dd')).toBe('2024-01-01');
+    expect(shown('yyyy-mm-dd 00:00:00')).toBe('2024-01-01');
+    expect(shown('[unknown]hh:mm Uhr')).toBe('18:00');
+    expect(shown('[>=4.5E4]yyyy;0%')).toBe('2024-01-01');
+  });
+
+  it('is still that of an amount or a share, also with a name that has the letters of a date', () => {
+    expect(shown('#,##0.00 USD', '12.5')).toBe('12.5 USD');
+    expect(shown('CHF 0.00', '12.5')).toBe('CHF 12.5');
+    expect(shown('[NatNum1]0% x', '0.255')).toBe('25.5%');
+  });
+
+  it('is not taken for one because a word in it has a letter of a date', () => {
+    for (const code of ['0.0 h', '0 days', 'Standard', 'Normal', 'Page 0', '0.00 kg', '"no end'])
+      expect(shown(code, '12.5'), code).toBe('12.5');
+  });
+});
+
 describe('a number that its format shows as something else', () => {
   const shown = async (value: string, code: string) =>
     (await rowsOf(row(1, c('A1', value, ' s="0"')), { styles: stylesOf([164], { 164: code }) }))[0].replace('1: ', '');
@@ -199,7 +230,6 @@ describe('a number that its format shows as something else', () => {
   });
 
   it('is shown as it is stored where quail does not know the format', async () => {
-    expect(await shown('45000', '[=x]yyyy;0%')).toBe('45000');
     expect(await shown('0.25', '# ?/?')).toBe('0.25');
     expect(await shown('0.25', '[Blue')).toBe('0.25');
     expect(await shown('0.25', `0%${' '.repeat(300)}`)).toBe('0.25'); // longer than Excel lets one be
@@ -219,5 +249,5 @@ it('marks what a cell writes above or below the line', async () => {
     `<r><rPr>${align && `<vertAlign val="${align}"/>`}</rPr><t>${text}</t></r>`;
   const strings = `<si>${part('10')}${part('6', 'superscript')}</si>`;
   const inline = `<c r="B1" t="inlineStr"><is>${part('CO')}${part('2', 'subscript')}</is></c>`;
-  expect(await rowsOf(row(1, '<c r="A1" t="s"><v>0</v></c>', inline), { strings })).toEqual(['1: 10^6 | CO_2']);
+  expect(await rowsOf(row(1, '<c r="A1" t="s"><v>0</v></c>', inline), { strings })).toEqual(['1: 10^6 | CO2']);
 });

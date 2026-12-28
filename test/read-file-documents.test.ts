@@ -14,7 +14,7 @@ import { photoTurn } from '../src/util/exif';
 import { jpegSize, taggedPhoto } from './fake-photo';
 import { realTempDir, toolCtx } from './helpers';
 import { docx, docxEntries, para, pdf, xlsx, zip } from './office-files';
-import { GIF, LOSSLESS_WEBP, png, pngOfSize, pngSize, WEBP } from './picture-files';
+import { GIF, inkPng, LOSSLESS_WEBP, png, pngOfSize, pngPoints, pngSize, WEBP } from './picture-files';
 
 const HEAD =
   "[The text of a Word document. These are not the file's own lines: don't change it with edit_file or write_file.]";
@@ -262,6 +262,56 @@ describe('read_file on a picture', () => {
     spawnSync('/usr/bin/sips', ['-s', 'format', 'heic', join(cwd, 'from.png'), '--out', heic]);
     const jpeg = (await shown(readFileSync(heic))) ?? Buffer.alloc(0);
     expect(jpegSize(jpeg)).toEqual([40, 30]);
+  });
+
+  /** `bytes` as another type of picture, by macOS. */
+  function savedAs(type: string, bytes: Buffer): Buffer {
+    const [from, to] = [join(cwd, 'from'), join(cwd, `to.${type}`)];
+    writeFileSync(from, bytes);
+    spawnSync('/usr/bin/sips', ['-s', 'format', type, from, '--out', to]);
+    return readFileSync(to);
+  }
+
+  /** What the model gets of an inkPng: how light the ink is, and the page beside it. */
+  async function inkAndPage(bytes: Buffer): Promise<[ink: number, page: number]> {
+    const got = (await shown(bytes)) ?? Buffer.alloc(0);
+    const point = pngPoints(got.toString('latin1', 1, 4) === 'PNG' ? got : savedAs('png', got));
+    return [point(5, 15)[0], point(35, 15)[0]];
+  }
+
+  // macOS writes black where a picture can be seen through, and a model's server doesn't look at how far it can.
+  it.skipIf(!onMac)('puts black ink that has nothing behind it on a white page', { timeout: 60_000 }, async () => {
+    const pictures = {
+      colour: inkPng(0),
+      grey: inkPng(0, 'grey'),
+      palette: inkPng(0, 'palette'),
+      HEIC: savedAs('heic', inkPng(0)),
+      AVIF: savedAs('avif', inkPng(0)),
+    };
+    for (const [what, bytes] of Object.entries(pictures)) {
+      const [ink, page] = await inkAndPage(bytes);
+      expect(ink, what).toBeLessThan(10);
+      expect(page, what).toBeGreaterThan(245);
+    }
+  });
+
+  it.skipIf(!onMac)('puts white ink on a dark one, on which black can be read too', { timeout: 60_000 }, async () => {
+    for (const how of ['colour', 'grey', 'palette'] as const) {
+      const [ink, page] = await inkAndPage(inkPng(255, how));
+      expect(ink, how).toBeGreaterThan(245);
+      expect(page, how).toBeGreaterThan(60);
+      expect(page, how).toBeLessThan(110);
+    }
+  });
+
+  it.skipIf(!onMac)('leaves the points of a picture without any such place as they are', async () => {
+    const [before, after] = [pngPoints(PNG), pngPoints((await shown(PNG)) ?? Buffer.alloc(0))];
+    for (const [x, y] of [
+      [0, 0],
+      [17, 12],
+      [39, 29],
+    ])
+      expect(after(x, y).slice(0, 3)).toEqual(before(x, y));
   });
 
   it.skipIf(!onMac)('turns a photo upright', { timeout: 60_000 }, async () => {

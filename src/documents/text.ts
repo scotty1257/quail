@@ -65,7 +65,7 @@ export class TextLines {
     this.stopWhenFull();
   }
 
-  /** What was held has been added, or thrown away. */
+  /** What was held is added next, or was thrown away. Released any later, it would count twice. */
   release(): void {
     this.held = 0;
   }

@@ -218,11 +218,11 @@ class WordReader implements Handlers {
   private closeNote(): void {
     const { note } = this;
     this.note = undefined;
-    if (note?.id !== undefined && note.lines.length) this.out.add(`[^${note.id}]: ${note.lines.join(' ')}`);
     this.release();
+    if (note?.id !== undefined && note.lines.length) this.out.add(`[^${note.id}]: ${note.lines.join(' ')}`);
   }
 
-  /** What was held is in the document now, when nothing is open that is still to come. */
+  /** What was held goes into the document now, when nothing is open that is still to come. */
   private release(): void {
     if (!this.tables.length && !this.note) this.out.release();
   }
@@ -235,11 +235,11 @@ class WordReader implements Handlers {
     // Asked for an empty paragraph too: Word numbers it, and the ones after it count on.
     const label = this.lists.next(paragraph.list ?? look.list ?? '', level);
     const text = paragraph.text.whole().trim();
+    this.release();
     if (!text) return;
     const heading = paragraph.heading ?? look.heading;
     if (heading) this.put(`${'#'.repeat(Math.min(heading, MAX_HEADING))} ${numberOf(label)}${text}`);
     else this.put(label === undefined ? text : `${'  '.repeat(level)}${label} ${text}`);
-    this.release();
   }
 
   private closeTable(name: string): void {
@@ -256,8 +256,8 @@ class WordReader implements Handlers {
     if (name === 'tr') this.closeRow(table);
     if (name !== 'tbl') return;
     this.tables.pop();
-    for (const line of linesOfTable(table.rows, this.tables.length > 0)) this.put(line);
     this.release();
+    for (const line of linesOfTable(table.rows, this.tables.length > 0)) this.put(line);
   }
 
   private closeRow(table: Table): void {

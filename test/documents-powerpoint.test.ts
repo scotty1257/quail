@@ -75,5 +75,12 @@ it('marks what a slide writes above or below the line, and keeps the parts of an
     `<a:p>${run('10')}${run('6', up)}${run(' of CO')}${run('2', ' baseline="-25000"')}<a:fld><a:t>, 2027</a:t></a:fld></a:p>`,
     `<a:p>${run('half is ')}${math}</a:p>`,
   );
-  expect(await linesOf([{ boxes }])).toEqual(['── slide 1 of 1 ──', '10^6 of CO_2, 2027', 'half is (1)/(2)']);
+  expect(await linesOf([{ boxes }])).toEqual(['── slide 1 of 1 ──', '10^6 of CO2, 2027', 'half is (1)/(2)']);
+});
+
+it('goes on after a slide with much text, which is counted once', async () => {
+  const words = Array.from({ length: 28_000 }, () => 'some words that fill a line of a long slide '.repeat(2).trim());
+  const lines = await linesOf([{ boxes: box('body', ...words) }, { boxes: box('body', 'After the long one') }]);
+  expect(lines.join('\n').length).toBeGreaterThan(2_400_000);
+  expect(lines.at(-1)).toBe('After the long one');
 });
