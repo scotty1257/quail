@@ -333,15 +333,26 @@ export function pathRunsFromWritable(cwd: string): boolean {
  * Throws like a start of a program that isn't there.
  */
 export function trustedProgram(name: string, project: string): string {
-  const open = [...(sandboxRootProblem(project) ? [] : [realish(project)]), ...sharedAreas()];
+  const file = installedProgram(name, { project });
+  if (file) return file;
+  const problem = `${name} is not on PATH in a folder that is closed to the commands quail runs in its sandbox`;
+  throw Object.assign(new Error(problem), { code: 'ENOENT' });
+}
+
+/**
+ * trustedProgram for one that quail can do without: undefined when there is none. `project` is left out where the
+ * program has nothing to do with one, and `also` are folders to look in after those on PATH.
+ */
+export function installedProgram(name: string, o: { project?: string; also?: string[] } = {}): string | undefined {
+  const own = o.project === undefined || sandboxRootProblem(o.project) ? [] : [realish(o.project)];
+  const open = [...own, ...sharedAreas()];
   const isOpen = (path: string) => PROJECT_TOOL_BINS.test(dirname(path)) || open.some((area) => inside(area, path));
-  for (const entry of (process.env.PATH ?? '/usr/bin:/bin').split(':')) {
+  for (const entry of [...(process.env.PATH ?? '/usr/bin:/bin').split(':'), ...(o.also ?? [])]) {
     if (!entry.startsWith('/') || !mayRun(join(entry, name))) continue;
     const file = join(realish(entry), name);
     if (!isOpen(file) && !isOpen(realish(file))) return file;
   }
-  const problem = `${name} is not on PATH in a folder that is closed to the commands quail runs in its sandbox`;
-  throw Object.assign(new Error(problem), { code: 'ENOENT' });
+  return undefined;
 }
 
 /** The devices sandboxProfile lets every command write: /dev/null, /dev/zero, /dev/dtracehelper, terminals, /dev/fd. */

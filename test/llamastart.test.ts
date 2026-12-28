@@ -19,6 +19,7 @@ import {
 } from '../src/models/llamastart';
 import { slotsDir } from '../src/paths';
 import { gguf } from './gguf-builder';
+import { closedFolder } from './helpers';
 
 const servers: Server[] = [];
 afterEach(() => {
@@ -151,8 +152,8 @@ describe('the [local] llama-server command line', () => {
   });
 
   it('finds the binary on PATH', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'quail-bin-'));
-    writeFileSync(join(dir, 'llama-server'), '');
+    const dir = closedFolder();
+    writeFileSync(join(dir, 'llama-server'), '', { mode: 0o755 });
     const old = process.env.PATH;
     try {
       process.env.PATH = dir;

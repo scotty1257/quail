@@ -21,13 +21,21 @@ export const tempDir = (name: string) => mkdtempSync(join(tmpdir(), `quail-${nam
 export const realTempDir = (name: string) => realpathSync(tempDir(name));
 
 /**
+ * A folder that is no temp one, gone after the test, for programs that quail is to start itself: it takes none from a
+ * folder that a command in the sandbox can write in (trustedProgram in src/sandbox.ts).
+ */
+export function closedFolder(): string {
+  const dir = mkdtempSync(join(__dirname, '.closed-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/**
  * For the rest of a test, puts a shell script in the place of git, made from the real one's path as a word for the
- * shell. Its folder is not a temp one: quail starts no program of its own from there (trustedProgram in
- * src/sandbox.ts), as a command in the sandbox can write in it. Undo the PATH with vi.unstubAllEnvs.
+ * shell. Undo the PATH with vi.unstubAllEnvs.
  */
 export function gitThrough(script: (real: string) => string): void {
-  const bin = mkdtempSync(join(__dirname, '.bin-'));
-  onTestFinished(() => rmSync(bin, { recursive: true, force: true }));
+  const bin = closedFolder();
   const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script(`'${real}'`)}\n`);
   chmodSync(join(bin, 'git'), 0o755);

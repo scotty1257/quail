@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
 import { voiceDir } from '../paths';
+import { installedProgram } from '../sandbox';
 import { speakable } from './speakable';
 
 /**
@@ -91,7 +92,9 @@ export function resolveSpeech(v: VoiceConfig): { ok: true; plan: SpeechPlan } | 
   const needed = ['caramel.py', 'weights/model.safetensors'];
   const missing = needed.filter((f) => !existsSync(join(model, f)));
   if (!missing.length) {
-    const python = existsSync(join(model, '.venv/bin/python')) ? join(model, '.venv/bin/python') : 'python3';
+    const own = join(model, '.venv/bin/python');
+    // Without any python3 this one isn't there either, and the start says so.
+    const python = existsSync(own) ? own : (installedProgram('python3') ?? '/usr/bin/python3');
     return { ok: true, plan: { model, python, voice, tone, bestOf: v.bestOf } };
   }
   if (v.ttsModel) {

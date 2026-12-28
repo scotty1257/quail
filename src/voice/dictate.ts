@@ -1,20 +1,12 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import {
-  accessSync,
-  closeSync,
-  constants,
-  existsSync,
-  mkdtempSync,
-  openSync,
-  readSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Config } from '../config';
 import { voiceDir } from '../paths';
+import { installedProgram } from '../sandbox';
 import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
+import { mayRun } from '../util/program';
 
 /**
  * Voice input: record from the microphone with sox (`rec`) or ffmpeg, then transcribe on this machine with
@@ -130,21 +122,13 @@ export function cleanTranscript(out: string): string {
     .trim();
 }
 
-/** An executable file on PATH (or at the path given), or undefined. */
+/**
+ * An executable file on PATH, or undefined: quail runs it outside the sandbox, so none that a command can have left
+ * there (installedProgram). A path is the owner's own word (`[voice] whisper`) and is taken as it is.
+ */
 export function findExecutable(name: string): string | undefined {
-  const runnable = (p: string) => {
-    try {
-      accessSync(p, constants.X_OK);
-      return statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  };
-  if (name.includes('/')) return runnable(name) ? name : undefined;
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (dir && runnable(join(dir, name))) return join(dir, name);
-  }
-  return undefined;
+  if (name.includes('/')) return mayRun(name) ? name : undefined;
+  return installedProgram(name);
 }
 
 const expandHome = (p: string) => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p);

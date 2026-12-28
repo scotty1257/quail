@@ -1,19 +1,30 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
 import { gitCheck } from '../src/doctor/system';
 import { cloneProject } from '../src/engine/workspace';
+import { lintCount } from '../src/eval/lint';
+import { SYSTEM_TOOLS } from '../src/eval/preflight';
+import { nodeTest, pythonTest } from '../src/eval/task';
 import { Checkpoints } from '../src/git/checkpoints';
 import { gitGlance } from '../src/git/glance';
 import { gitSnapshot } from '../src/git/snapshot';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { readChanges } from '../src/interaction/changes';
+import { findLlamaServer } from '../src/models/llamastart';
+import { findOllama } from '../src/models/ollamastart';
+import { ollamaServerProcess } from '../src/models/profile';
 import { checkpointsDir } from '../src/paths';
 import { listProjectFiles } from '../src/repo/project';
 import { canSandbox, spawnSandboxed, trustedProgram } from '../src/sandbox';
 import { sweepCheckpoints } from '../src/telemetry/housekeeping';
-import { tempDir } from './helpers';
+import { grepTool } from '../src/tools/fs';
+import type { ToolResult } from '../src/tools/registry';
+import { findExecutable } from '../src/voice/dictate';
+import { resolveSpeech } from '../src/voice/tts';
+import { closedFolder, tempDir, toolCtx } from './helpers';
 import { git, ranIn, repository, stubGitConfig } from './planted-git';
 
 /*
@@ -23,13 +34,6 @@ import { git, ranIn, repository, stubGitConfig } from './planted-git';
 
 beforeEach(() => void stubGitConfig());
 afterEach(() => vi.unstubAllEnvs());
-
-/** A folder that commands of other projects may not write, gone after the test. */
-function closedFolder(): string {
-  const dir = mkdtempSync(join(__dirname, '.closed-'));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 /** Puts a program called `name` in the folder. */
 function program(folder: string, name = 'tool', code = 'exit 0'): string {
@@ -174,6 +178,79 @@ describe('a git that is planted first on PATH, in the project', () => {
     expect(finishWorktree(w).removed).toBe(true);
     vi.stubEnv('QUAIL_PROJECTS_DIR', tempDir('projects'));
     await cloneProject(`file://${dir}`, 'copy', undefined, { allowFileUrls: true });
+    expect(ranIn(marker)).toEqual([]);
+  }, 60_000);
+});
+
+describe('any other program that is planted first on PATH, in the project', () => {
+  let dir: string;
+  let marker: string;
+  let planted: string;
+  const search = async () => (await grepTool.run({ pattern: 'two' }, toolCtx(dir))) as ToolResult;
+  /** Puts programs in the project's `.venv/bin` that only say that they ran. */
+  const plant = (...names: string[]) => {
+    for (const name of names) program(planted, name, `echo '${name}' >> '${marker}'`);
+  };
+  beforeEach(() => {
+    dir = repository();
+    marker = join(tempDir('planted-marker'), 'ran');
+    planted = join(dir, '.venv', 'bin');
+    vi.stubEnv('PATH', `${planted}:${process.env.PATH}`);
+  });
+  // Else the test would show nothing.
+  afterEach(() => {
+    plant('probe');
+    execFileSync('probe');
+    expect(ranIn(marker)).toEqual(['probe']);
+  });
+
+  it('is not the rg that searches', async () => {
+    plant('rg');
+    expect((await search()).output).toContain('b.txt:1:two');
+    expect(ranIn(marker)).toEqual([]);
+  });
+
+  it('is not taken for want of another rg: the search is as without one', async () => {
+    vi.stubEnv('PATH', '/nonexistent');
+    const without = await search();
+    expect(without.output).toContain('two');
+    plant('rg');
+    vi.stubEnv('PATH', `${planted}:/nonexistent`);
+    expect(await search()).toEqual(without);
+    vi.stubEnv('PATH', `${planted}:/usr/bin:/bin`);
+    expect(ranIn(marker)).toEqual([]);
+  });
+
+  it('is not the one that is asked about the processes', () => {
+    plant('pgrep', 'ps');
+    ollamaServerProcess();
+    expect(ranIn(marker)).toEqual([]);
+  });
+
+  it('is not the server of the models, nor one that hears or speaks', () => {
+    const names = ['llama-server', 'ollama', 'rec', 'ffmpeg', 'whisper-cli', 'play', 'afplay', 'say'];
+    plant(...names, 'python3');
+    vi.stubEnv('QUAIL_OLLAMA_BIN', '');
+    vi.stubEnv('PATH', `${planted}:/usr/bin:/bin`);
+    const model = tempDir('caramel');
+    mkdirSync(join(model, 'weights'));
+    for (const file of ['caramel.py', 'weights/model.safetensors']) writeFileSync(join(model, file), 'x');
+    const speech = resolveSpeech({ ...DEFAULTS.voice, ttsModel: model });
+    const found = [findLlamaServer([]), findOllama(), ...names.map(findExecutable)];
+    expect(found.filter((path) => path?.startsWith(dir))).toEqual([]);
+    expect(speech).toMatchObject({ ok: true, plan: { python: '/usr/bin/python3' } });
+  });
+
+  it('is not the one that checks what a model wrote in an eval', () => {
+    plant('node', 'python3');
+    writeFileSync(join(dir, 'bad.js'), 'let = = 1;\n');
+    writeFileSync(join(dir, 'bad.py'), 'def (:\n');
+    writeFileSync(join(dir, 'bad.test.js'), "throw new Error('fails');\n");
+    expect(lintCount('node-check', dir)).toBe(1);
+    expect(lintCount('py-compile', dir)).toBe(1);
+    expect(SYSTEM_TOOLS.hasPython()).toBe(true);
+    expect(nodeTest(dir)).toBe(false);
+    expect(pythonTest(tempDir('empty'))).toBeDefined();
     expect(ranIn(marker)).toEqual([]);
   }, 60_000);
 });

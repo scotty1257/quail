@@ -160,7 +160,7 @@ describe('resolveSpeech', () => {
       ok: true,
       plan: {
         model,
-        python: 'python3',
+        python: expect.stringMatching(/^\/.*\/python3$/),
         voice: 'caramel-2-female',
         tone: 'normal',
         bestOf: 1,

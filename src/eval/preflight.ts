@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { installedProgram } from '../sandbox';
 import type { Task } from './task';
 
 /** What the machine can run, as functions so a test can stub them instead of depending on the real environment. */
@@ -22,7 +23,9 @@ export function nodeStripsTypes(version: string, feature: unknown): boolean {
 /** The real machine: `python3 --version` runs, and this Node strips types. */
 export const SYSTEM_TOOLS: Tools = {
   hasPython: () => {
-    const r = spawnSync('python3', ['--version'], { stdio: 'ignore', timeout: 10_000 });
+    const python = installedProgram('python3');
+    if (!python) return false;
+    const r = spawnSync(python, ['--version'], { stdio: 'ignore', timeout: 10_000 });
     return !r.error && r.status === 0;
   },
   stripsTypes: () =>
