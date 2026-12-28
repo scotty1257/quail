@@ -12,9 +12,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Checkpoint, Checkpoints } from '../src/git/checkpoints';
 import { tempDir } from './helpers';
+import { git, repository, stubGitConfig } from './planted-git';
 
 /**
  * What the owner wrote stays theirs when one of quail's commands moves it to another name: a rewind asks before it
@@ -24,6 +25,9 @@ import { tempDir } from './helpers';
 
 // Several turns each, with some ten git commands a turn: past vitest's 5 s limit on a busy Mac.
 vi.setConfig({ testTimeout: 60_000 });
+
+beforeEach(() => void stubGitConfig());
+afterEach(() => vi.unstubAllEnvs());
 
 /** The option of `cp` that keeps the most of a file's dates. */
 const CLONE = process.platform === 'darwin' ? '-c' : '-p';
@@ -50,6 +54,12 @@ class Project {
   move(from: string, to: string) {
     mkdirSync(dirname(this.at(to)), { recursive: true });
     renameSync(this.at(from), this.at(to));
+  }
+
+  /** A git repository in the project, with a.txt and b.txt committed. */
+  repository(path: string) {
+    mkdirSync(this.at(path), { recursive: true });
+    repository(this.at(path));
   }
 
   /** As `sed -i` changes a file: a new one takes its place. */
@@ -363,6 +373,70 @@ describe('a rewind asks about an ignored file that quail took away in more than 
   });
 });
 
+// The checkpoints hold such a repository by its commit alone.
+describe('a rewind asks about a file that quail took out of a git repository in the project', () => {
+  const WAYS: [name: string, calls: ((p: Project) => void)[]][] = [
+    [
+      'moved and changed in one command',
+      [
+        (p) => {
+          p.move('lib/draft.md', 'draft.md');
+          p.sed('draft.md');
+        },
+      ],
+    ],
+    [
+      'changed first, and moved by a later command',
+      [(p) => p.sed('lib/draft.md'), (p) => p.move('lib/draft.md', 'draft.md')],
+    ],
+    [
+      'copied first, and deleted later',
+      [(p) => p.write('draft.md', `# Draft\n${p.read('lib/draft.md')}`), (p) => rmSync(p.at('lib/draft.md'))],
+    ],
+  ];
+
+  it.each(WAYS)('%s', async (_, calls) => {
+    // Its HEAD may go after the checkpoint, as when the owner makes it anew: nothing takes its files in until the next.
+    for (const isBroken of [false, true]) {
+      const p = new Project();
+      const first = await p.turn(() => {});
+      p.repository('lib');
+      p.write('lib/draft.md', 'three hours of mine');
+      await p.turnStarts();
+      if (isBroken) rmSync(p.at('lib/.git/HEAD'));
+      for (const call of calls) await p.quail(() => call(p));
+      await p.cps.settle();
+      expect(await p.rewindKeeping(first), isBroken ? 'broken' : 'whole').toContain('draft.md');
+      expect(p.read('draft.md')).toContain('three hours of mine');
+    }
+  });
+
+  it('and put into a file that the checkpoint holds', async () => {
+    const p = new Project({ 'README.md': 'About this project' });
+    p.repository('lib');
+    p.write('lib/draft.md', 'three hours of mine');
+    const first = await p.turnStarts();
+    await p.quail(() => {
+      p.write('README.md', `About this project\n${p.read('lib/draft.md')}`);
+      rmSync(p.at('lib/draft.md'));
+    });
+    await p.cps.settle();
+    expect(await p.rewindKeeping(first)).toEqual(['README.md']);
+  });
+
+  // quail looks at a limited number of files before a call, and a repository can have any number.
+  it('and as before about an ignored one beside a large repository', async () => {
+    const p = new Project({ '.gitignore': 'notes/\n', 'notes/deep/plan.md': 'mine' });
+    p.repository('lib');
+    for (let i = 0; i < 2100; i++) writeFileSync(p.at(`lib/f${i}`), '');
+    const first = await p.turn(() => {
+      p.move('notes/deep/plan.md', 'plan.md');
+      p.sed('plan.md');
+    });
+    expect(await p.conflicts(first)).toEqual(['plan.md']);
+  });
+});
+
 describe('a rewind asks before it puts a file back where the owner filled one in that quail ignored', () => {
   /** Quail sets the project's `.env` aside, ignores the name and, in `made`, writes a new one there. */
   async function envIgnored(made: boolean) {
@@ -492,6 +566,46 @@ describe('everyday work brings no question', () => {
       expect(await p.conflicts(cp), name).toEqual([]);
     }
     for (const cp of p.cps.list) expect(await p.conflicts(cp), `back to before ${cp.label}`).toEqual([]);
+  });
+
+  it('nor does work in a git repository in the project', async () => {
+    const p = new Project();
+    p.repository('lib');
+    const rest = 'const parts = split(input);\nfor (const part of parts) handle(part, options);\n';
+    p.write('lib/api.ts', `import { read } from "node:fs";\n${rest}return result;\n`);
+    git(p.at('lib'), 'add', '.');
+    git(p.at('lib'), 'commit', '-q', '-m', 'api');
+    const turns: [name: string, run: () => void][] = [
+      // Code has lines that are in many a file.
+      ['a new file', () => p.write('made.ts', 'import { read } from "node:fs";\nreturn result;\n')],
+      ['lines taken out of a file there', () => p.write('lib/api.ts', rest)],
+      ['a file changed there', () => p.sed('lib/a.txt')],
+      ['a file made there and moved out', () => p.write('lib/gen.ts', 'gen')],
+      ['the same', () => p.move('lib/gen.ts', 'gen.ts')],
+      ['a commit there', () => git(p.at('lib'), 'commit', '-q', '-a', '-m', 'by quail')],
+      ['another branch there', () => git(p.at('lib'), 'checkout', '-q', '-b', 'next', 'HEAD~1')],
+      ['a new file in a folder', () => p.write('src/made.ts', 'made by quail')],
+    ];
+    for (const [name, run] of turns) {
+      const cp = await p.turn(run);
+      expect(await p.conflicts(cp), name).toEqual([]);
+    }
+    for (const cp of p.cps.list) expect(await p.conflicts(cp)).toEqual([]);
+  });
+
+  // Its `.git` is a file, and none of the owner's.
+  it('nor does a file that quail makes as it turns a submodule into a plain folder', async () => {
+    const p = new Project();
+    p.repository('lib');
+    renameSync(p.at('lib/.git'), join(tempDir('moved-git'), 'lib.git'));
+    git(p.cwd, 'init', '-q', '--separate-git-dir', join(tempDir('moved-git'), 'sub.git'), 'lib');
+    git(p.at('lib'), 'add', '.');
+    git(p.at('lib'), 'commit', '-q', '-m', 'first');
+    const cp = await p.turn(() => {
+      rmSync(p.at('lib/.git'));
+      p.write('made.ts', 'made by quail');
+    });
+    expect(await p.conflicts(cp)).toEqual([]);
   });
 
   it('but an edit of the owner’s in a file quail generated does', async () => {

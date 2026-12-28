@@ -151,8 +151,11 @@ interface ToolMark {
   tree: string;
   /** When the call began (see Checkpoints.moment). */
   began: BigIntStats;
-  /** The ignored files on disk that quail did not make (see Checkpoints.hiddenFiles), and what the small ones say. */
+  /** What the staging before the call could not add (see Checkpoints.foundNotMade). */
+  leftOut: string[];
+  /** The files on disk that no snapshot has and quail did not make (see Checkpoints.hiddenFiles). */
   hidden: HiddenFiles;
+  /** What the small ones of those say. */
   hiddenTexts: Map<string, HiddenText>;
 }
 
@@ -162,7 +165,7 @@ interface ToolSpan {
   until: BigIntStats;
 }
 
-/** Project paths of ignored files; `more` when there were too many to look at them all. */
+/** Project paths of files that no snapshot has; `more` when there were too many to look at them all. */
 interface HiddenFiles {
   paths: string[];
   more: boolean;
@@ -667,9 +670,14 @@ export class Checkpoints {
    * After an add that skipped files: whether the index holds a file whose content on disk it could not take. Such a
    * path shows in `git diff-files`; staging it once more tells a file git still can't read from one that merely
    * changed in the moment between the two commands (a log a running server writes).
+   *
+   * An entry for a nested repository is no copy of a file: nothing is restored from it, so an old one does no harm. git
+   * can't bring it up to date when the repository was made anew with hashes of another kind (sha256).
    */
   private async holdsStaleCopy(): Promise<boolean> {
-    const stale = await this.names(['diff-files', '--ignore-submodules=dirty']);
+    const diff = ['diff-files', '--raw', '--no-renames', '--ignore-submodules=dirty', '-z'];
+    const changes = rawChanges((await this.git(diff)).stdout);
+    const stale = changes.filter((c) => c.was !== GITLINK_MODE).map((c) => c.path);
     try {
       for (const chunk of chunks(stale))
         await this.git(['--literal-pathspecs', 'add', '--ignore-errors', '--', ...chunk]);
@@ -1210,7 +1218,7 @@ export class Checkpoints {
         const hidden = this.hiddenFiles();
         this.hiddenTexts = await this.readHidden(hidden.paths);
         // The moment last: what the owner saves while quail reads those is not the call's.
-        return { tree, hidden, hiddenTexts: this.hiddenTexts, began: this.moment() };
+        return { tree, leftOut: this.leftOut, hidden, hiddenTexts: this.hiddenTexts, began: this.moment() };
       } catch {
         return; // unattributed: the call's changes look like the user's, so a rewind asks about them
       }
@@ -1224,7 +1232,7 @@ export class Checkpoints {
   private async markUserChanges(now: string): Promise<void> {
     const base = this.turnTree;
     if (!base) return;
-    const fresh = (await this.names(['diff', base, now])).filter((p) => !this.userTouched.has(p));
+    const fresh = (await this.names([base, now])).filter((p) => !this.userTouched.has(p));
     if (!fresh.length) return;
     const marker = await this.markerBlob();
     const env = { GIT_INDEX_FILE: join(this.gitDir, `user-index-${process.pid}`) };
@@ -1287,39 +1295,54 @@ export class Checkpoints {
   }
 
   /**
-   * The ignored files on disk that quail did not make, so that endTool sees when a call took one away: moved into view
-   * and changed in the same command, it is a new file with new content, and nothing else tells it from quail's own
-   * (#494). So are the files in what git can't add, as a repository without a commit, which no snapshot has either. This
-   * runs before every tool call, so it looks at MAX_HIDDEN_SEEN names at most, the outer ones first, and leaves out what
-   * is no place for the owner's words: build folders, the folders of tools (`.idea`, `.svelte-kit`) and the kinds of
-   * file no snapshot takes. And adopted files, which snapshots do hold. It starts from what the turn's snapshot found
-   * ignored.
+   * The files on disk that no snapshot has and quail did not make, so that endTool sees when a call took one away: moved
+   * into view and changed in the same command, it is a new file with new content, and nothing else tells it from
+   * quail's own (#494). They are the ignored ones, those in what git can't add, as a repository without a commit, and
+   * those in a nested repository, of which a snapshot has the commit and not what the owner has written since.
+   *
+   * This runs before every tool call, so it looks at MAX_HIDDEN_SEEN names at most. The nested repositories come last:
+   * a large one takes no room from the others. It starts from what the turn's snapshot found ignored and nested.
    */
   private hiddenFiles(): HiddenFiles {
+    const roots = [...this.leftOut.map((path) => path.replace(/\/$/, '')), ...this.ignored];
+    const first = this.filesNotMade(roots, MAX_HIDDEN_SEEN);
+    const nested = this.nested.filter((path) => !roots.includes(path));
+    const last = this.filesNotMade(nested, MAX_HIDDEN_SEEN - first.seen);
+    return { paths: [...first.paths, ...last.paths], more: first.more || last.more };
+  }
+
+  /**
+   * The files at and below these paths that quail did not make, the outer ones first, and how many names it has looked
+   * at, `limit` at most. It leaves out what is no place for the owner's words: build folders, the folders of tools
+   * (`.idea`, `.svelte-kit`) and the kinds of file no snapshot takes. And adopted files, which snapshots do hold.
+   */
+  private filesNotMade(roots: string[], limit: number): HiddenFiles & { seen: number } {
     const paths: string[] = [];
-    const queue = [...this.leftOut.map((path) => path.replace(/\/$/, '')), ...this.ignored];
+    const queue = [...roots];
     let seen = 0;
     // The queue grows with the content of each folder in it, up to one name past the limit.
     for (const path of queue) {
-      if (seen++ >= MAX_HIDDEN_SEEN) return { paths, more: true };
+      if (seen >= limit) return { paths, seen, more: true };
+      seen++;
       const name = basename(path);
-      if (isNeverHeld(name) || this.adopted.has(path)) continue;
+      // The `.git` of a submodule is a file.
+      if (name === '.git' || isNeverHeld(name) || this.adopted.has(path)) continue;
       try {
         if (!lstatSync(join(this.cwd, path)).isDirectory()) {
           if (!this.madeByCalls(path)) paths.push(path);
         } else if (!name.startsWith('.') && !isRegenerable(name)) {
-          const room = MAX_HIDDEN_SEEN + 1 - queue.length;
+          const room = limit + 1 - queue.length;
           if (room > 0) for (const child of firstNames(join(this.cwd, path), room)) queue.push(`${path}/${child}`);
         }
       } catch {
         // gone since the snapshot, or closed to quail and so to its commands
       }
     }
-    return { paths, more: false };
+    return { paths, seen, more: false };
   }
 
   /**
-   * What the small ones of these ignored files say, for the time after a tool call has deleted or emptied one (see
+   * What the small ones of these files say, for the time after a tool call has deleted or emptied one (see
    * withHiddenWords). In memory only: they are ignored for a reason, as a file with keys is, so no checkpoint gets
    * them. A file is read again only when it changed since the last call.
    */
@@ -1344,7 +1367,8 @@ export class Checkpoints {
   /**
    * Those of these texts that a tool call took out of their file: it deleted the file, or half of the text or more is
    * not in it now (#549). Only a file that changed is read, so a call that left them alone costs a look at each.
-   * Of a file that keeps more than half, the lines that were taken out of it, each by itself (#553).
+   * Of a file that keeps more than half, the lines that were taken out of it, each by itself (#553). But not in a nested
+   * repository: that is code, and lines like `return result` are in many a file.
    *
    * What a file said that many calls write anew is not looked for after the first few times: it is a status or a
    * report, and the search costs up to a second when a thousand files changed. A deleted file always counts, and so
@@ -1357,7 +1381,7 @@ export class Checkpoints {
         left = versionOf(lstatSync(join(this.cwd, path), { bigint: true }));
         if (left === version) return [];
         const now = textOf(await readSide(join(this.cwd, path), MAX_MERGED_BYTES));
-        if (tookOneOf([text])('', now)) return linesTakenOut(text, now);
+        if (tookOneOf([text])('', now)) return this.isInNested(path) ? [] : linesTakenOut(text, now);
       } catch {
         return [text];
       }
@@ -1405,7 +1429,10 @@ export class Checkpoints {
     span: ToolSpan | undefined,
   ): Promise<string[]> {
     const added = changes.filter((c) => c.status === 'A' && c.now !== GITLINK_MODE);
-    const found = [...(await this.foundNotMade(changes, added)), ...(await this.replacedByFound(changes))];
+    const found = [
+      ...(await this.foundNotMade(changes, added, before.leftOut)),
+      ...(await this.replacedByFound(changes)),
+    ];
     if (!span) return found;
     const taken = await this.takenTo(before.tree, changes, this.userTouched);
     const fromHidden = await this.takenFromHidden(added, before.hidden, span);
@@ -1418,9 +1445,13 @@ export class Checkpoints {
    * from around it. It may be the owner's. A file the call renamed is one that this turn's checkpoint held (the same
    * inode), when some path went. That a file with the same content went says nothing: it may have been a copy of the
    * owner's. One the owner changed this turn is not told here (see takenTo).
+   *
+   * One that is in what git could not add before the call (`leftOut`) may be the owner's also when a call made it: an
+   * edit puts a new file in the place of the old, and noteReplaced knows only of those that hiddenFiles came to.
    */
-  private async foundNotMade(changes: Change[], added: Change[]): Promise<string[]> {
-    const found = added.map((c) => c.path).filter((path) => !this.madeByCalls(path));
+  private async foundNotMade(changes: Change[], added: Change[], leftOut: string[]): Promise<string[]> {
+    const wasLeftOut = (path: string) => leftOut.some((name) => isUnder(path, name));
+    const found = added.map((c) => c.path).filter((path) => wasLeftOut(path) || !this.madeByCalls(path));
     return changes.some((c) => c.status === 'D') ? this.notHeld(found) : found;
   }
 
@@ -1739,9 +1770,28 @@ export class Checkpoints {
     return !this.inNestedRepo(rel) && !folders.some((folder) => this.onDisk(folder)?.isSymbolicLink());
   }
 
-  /** The nested repositories that the last staging left out: without a commit, or with a config git can't parse. */
-  private leftOutRepos(): string[] {
-    return this.leftOut.map((name) => name.replace(/\/$/, '')).filter((path) => this.onDisk(`${path}/.git`));
+  /** Whether a path is in a repository that the last snapshot has by its commit. */
+  private isInNested(path: string): boolean {
+    return this.nested.some((repo) => isUnder(path, repo));
+  }
+
+  /**
+   * The git repositories that stand at these paths or in a folder above one, but for those that the index holds: the ones
+   * that git could not add, and the ones that the project ignores. A folder with a `.git` that git can't read, or whose
+   * files the index holds, is a folder like any other. Each is asked about by itself: when one in another is named too,
+   * git says nothing of the outer one.
+   */
+  private async reposAround(paths: string[]): Promise<string[]> {
+    const listings: Listings = new Map();
+    const withGit = [...new Set(paths.flatMap(withParents))].filter((path) => this.onDisk(`${path}/.git`));
+    // As the disk spells it: that is the name git lists it under.
+    const folders = [...new Set(withGit.map((path) => this.diskSpelling(path, listings) ?? path))];
+    const isRepo = await mapLimit(folders, MAX_REPOS_ASKED, async (folder) => {
+      const { stdout } = await this.git(['--literal-pathspecs', 'ls-files', '--others', '-z', '--', folder]);
+      // Of an untracked folder git lists the files. It lists the folder, with a slash, when it is a repository.
+      return stdout.split('\0').some((name) => name.endsWith('/') && nameKey(name) === nameKey(folder));
+    });
+    return folders.filter((_, i) => isRepo[i]);
   }
 
   /** What stands at a project path: a link itself, not what it leads to. Undefined for nothing, and below a file. */
@@ -1770,8 +1820,7 @@ export class Checkpoints {
     await this.stage({ takesBroken: true });
     await this.noteNestedRepos();
     // -z: git quotes unusual names without it (`"caf\303\251.txt"`), and no quoting keeps names as they are.
-    const diff = async () =>
-      rawChanges((await this.git(['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z', cp.sha])).stdout);
+    const diff = () => this.changesBetween('--cached', cp.sha);
     const changes = await diff();
     // An index can still hold both names of one file: from an older quail, or a rename in the middle of a staging.
     const added = changes.filter((c) => c.status === 'A').map((c) => c.path);
@@ -1783,9 +1832,10 @@ export class Checkpoints {
    * are the ones the changes name (their commit moved, or they are new) and, of the others the index holds, the ones
    * with uncommitted work: a repository whose own commit did not move shows in no diff, however many of its files
    * changed. One that is clean and where the checkpoint left it has nothing a rewind could have restored, and is
-   * not named: a submodule nobody touched would get the line on every rewind and retry. One that git could not add
-   * shows in no diff either. It is named when the checkpoint has files in its place: a rewind would write them into the
-   * repository, and the checkpoints would take it for a plain folder from then on.
+   * not named: a submodule nobody touched would get the line on every rewind and retry. One that git could not add, or
+   * that the project ignores, shows in no diff either. It is named when the checkpoint has files in its place: a rewind
+   * would write them into the repository, over work that nothing has a copy of, and the checkpoints would take it for a
+   * plain folder from then on.
    *
    * Then the files a rewind would delete as "made since": each path staged now that the checkpoint lacks. That is
    * only right for a file that did not exist when the checkpoint was taken, and a file can be on disk and in no
@@ -1810,9 +1860,9 @@ export class Checkpoints {
     const nested = new Set<string>();
     const former: string[] = [];
     const lost: string[] = [];
-    const leftOutRepos = this.leftOutRepos();
+    const repos = await this.reposAround(changes.filter((c) => c.status === 'D').map((c) => c.path));
     for (const c of changes) {
-      const around = leftOutRepos.find((repo) => isUnder(c.path, repo));
+      const around = repos.find((repo) => isUnder(c.path, repo));
       if (c.now === GITLINK_MODE) nested.add(c.path);
       else if (c.was === GITLINK_MODE) (existsSync(join(this.cwd, c.path)) ? former : lost).push(c.path);
       else if (around) nested.add(around);
@@ -1911,8 +1961,7 @@ export class Checkpoints {
   diffSince(cp: Checkpoint): Promise<string> {
     return this.exclusive(async () => {
       await this.stage();
-      const { stdout } = await this.git(['diff', '--cached', '--no-color', '--no-ext-diff', '--find-renames', cp.sha]);
-      return stdout;
+      return this.diff(['--cached', '--no-color', '--no-ext-diff', '--find-renames', cp.sha]);
     });
   }
 
@@ -2071,7 +2120,7 @@ export class Checkpoints {
       // No record of how the turn ended (its settle failed, or the conversation was reopened after it): everything
       // since it began may be the user's, quail's own edits included, and what went may be quail's doing. Asking about
       // too much beats overwriting silently.
-      for (const path of await this.names(['diff', end ?? start, later])) {
+      for (const path of await this.names([end ?? start, later])) {
         owned.add(path);
         if (end) deleted.delete(path); // the owner deleted it, or has made it again
       }
@@ -2081,9 +2130,9 @@ export class Checkpoints {
 
   /** The paths that went between two trees and whose file has another name in the second, changed or not. */
   private async renamedBetween(from: string, to: string): Promise<string[]> {
-    const { stdout } = await this.git(['diff', '-M', '--diff-filter=R', '--name-status', '-z', from, to]);
+    const renames = await this.diff(['-M', '--diff-filter=R', '--name-status', '-z', from, to]);
     // `R<similarity>`, NUL, the old name, NUL, the new one, NUL.
-    return stdout.split('\0').filter((_, i) => i % 3 === 1);
+    return renames.split('\0').filter((_, i) => i % 3 === 1);
   }
 
   /**
@@ -2108,8 +2157,8 @@ export class Checkpoints {
    * ignored file under a name quail freed (it moved `config.json` away and ignored the name, and the owner wrote a
    * new one), a folder with ignored files in it where the checkpoint has a file, or an ignored file where it has a
    * folder. No snapshot holds a copy, not even the one a rewind takes first. A file quail's calls made there is not
-   * listed: quail generated again what it had deleted. What stands in a repository that git can't add does not come
-   * here: the rewind leaves that alone (see untouchedBy).
+   * listed: quail generated again what it had deleted. What stands in a repository of its own does not come here: git
+   * would not list it, and the rewind leaves that alone (see untouchedBy).
    */
   private async unsavedInTheWay(changes: Change[]): Promise<string[]> {
     const listings: Listings = new Map();
@@ -2213,15 +2262,22 @@ export class Checkpoints {
     });
   }
 
-  /** What differs between two trees, renames split into a delete and an add, with the full id of each content. */
-  private async changesBetween(from: string, to: string): Promise<Change[]> {
-    return rawChanges((await this.git(['diff', '--raw', '--no-abbrev', '--no-renames', '-z', from, to])).stdout);
+  /**
+   * What `git diff` prints. A nested repository is compared by its commit alone, and always: without the words for that
+   * git goes by the project's .gitmodules, and says nothing of one that has `ignore = all` there.
+   */
+  private async diff(args: string[]): Promise<string> {
+    return (await this.git(['diff', '--ignore-submodules=dirty', ...args])).stdout;
+  }
+
+  /** What a diff of these `sides` finds, renames split into a delete and an add, with the full id of each content. */
+  private async changesBetween(...sides: string[]): Promise<Change[]> {
+    return rawChanges(await this.diff(['--raw', '--no-abbrev', '--no-renames', '-z', ...sides]));
   }
 
   /** The paths a diff names, renames split into a delete and an add so each side can be compared on its own. */
-  private async names(diff: string[]): Promise<string[]> {
-    const { stdout } = await this.git([...diff, '--name-only', '--no-renames', '-z']);
-    return stdout.split('\0').filter(Boolean);
+  private async names(args: string[]): Promise<string[]> {
+    return (await this.diff([...args, '--name-only', '--no-renames', '-z'])).split('\0').filter(Boolean);
   }
 
   /**
@@ -2249,7 +2305,7 @@ export class Checkpoints {
     const gone = targets.filter((c) => c.status === 'D').map((c) => c.path);
     const stood = gone.map((path) => standing(join(this.cwd, path)));
     return async (keep) => {
-      const saved = (await this.names(['diff', '--ignore-submodules=all'])).some((p) => paths.has(p) && !keep.has(p));
+      const saved = (await this.names(['--ignore-submodules=all'])).some((p) => paths.has(p) && !keep.has(p));
       const isNew = (path: string, i: number) => !keep.has(path) && standing(join(this.cwd, path)) !== stood[i];
       if (saved || gone.some(isNew)) throw new FilesChanged();
     };
@@ -2331,8 +2387,8 @@ export class Checkpoints {
 
   /**
    * Put back the last copies of the kept files that quail deleted, before the rewind does anything else: from then on
-   * they are kept files like any other. When something stands in the place of one, nothing is rewound. A repository that
-   * the checkpoints hold by its commit, or leave out, does: with a file of it in the index it would be a plain folder.
+   * they are kept files like any other. When something stands in the place of one, nothing is rewound. A repository does,
+   * unless the checkpoints hold it by its files: with a file of it in the index it would be a plain folder.
    */
   private async putBackCopies(cp: Checkpoint, keep: string[]) {
     const bySha = this.lastCopiesOf(keep, this.planned.get(cp.sha)?.lastCopies);
@@ -2340,7 +2396,7 @@ export class Checkpoints {
       throw new RestoreError(why, [], [], '', this.gitDir, true);
     };
     const back = [...bySha.values()].flat();
-    const repos = [...(await this.gitlinks()), ...this.leftOutRepos()];
+    const repos = [...(await this.gitlinks()), ...(await this.reposAround(back))];
     for (const path of back) {
       const around = repos.find((repo) => isUnder(path, repo));
       if (around)
@@ -2429,7 +2485,7 @@ export class Checkpoints {
     let still: Set<string>;
     try {
       await this.stage();
-      still = new Set(await this.names(['diff', '--cached', cp.sha]));
+      still = new Set(await this.names(['--cached', cp.sha]));
     } catch {
       still = new Set(targets); // can't tell: say nothing was restored rather than claim too much
     }
@@ -2452,8 +2508,8 @@ export class Checkpoints {
     before: string,
     lastLook: ReturnType<Checkpoints['lastLook']>,
   ) {
-    const { stdout } = await this.git(['diff', '--cached', '--name-status', '--no-renames', '-z', cp.sha]);
-    const fields = stdout.split('\0').filter(Boolean);
+    const status = await this.diff(['--cached', '--name-status', '--no-renames', '-z', cp.sha]);
+    const fields = status.split('\0').filter(Boolean);
     const added: string[] = [];
     const back: string[] = [];
     for (let i = 0; i + 1 < fields.length; i += 2) {
