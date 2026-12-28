@@ -487,6 +487,20 @@ describe('keptTurns', () => {
   });
 });
 
+describe("the user's answer to a question", () => {
+  const long = `The user chose these options:\n- ${'one long option '.repeat(30)}`;
+  // Asked by its name, by another spelling of it, and through call_tool, which the result's first line says.
+  const answers = [tool(long, 'ask_user'), tool(long, 'Ask_User'), tool(`(ran as ask_user)\n${long}`, 'call_tool')];
+
+  it('is never removed or digested: nothing can fetch it again but asking the user twice', () => {
+    const tail = [user(withSummary('old', 'task')), ...answers, tool(long), tool('a'), tool('b'), tool('c')];
+    const kept = keptTurns(tail, 'new', chars);
+    expect(kept.slice(1, 4).map((m) => m.content)).toEqual(answers.map((m) => m.content));
+    expect(isCompacted(kept[4].content)).toBe(true);
+    expect(oldToolOutput(tail, { keep: 3, big: (m) => m.content.length >= 200 })).toEqual([4]);
+  });
+});
+
 describe('pinned facts', () => {
   const none = { task: '', constraints: [], decisions: [], files: [], progress: '' };
   it('keeps constraints written in a non-Latin script', () => {
