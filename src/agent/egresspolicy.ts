@@ -7,7 +7,17 @@ import type { Settings } from '../settings';
 import { sendsPicture } from '../tools/classify';
 import { scratchRoot } from '../tools/output';
 import { type ToolDef, traitsOf } from '../tools/registry';
-import { callReads, type Egress, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
+import type { Reads } from '../tools/sensitive';
+import {
+  callReads,
+  callTookScreen,
+  type Egress,
+  type EgressGuard,
+  localServicePorts,
+  offlineNote,
+  readsBeforeRun,
+  type TaintContext,
+} from './egress';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
 export interface EgressHost {
@@ -37,16 +47,35 @@ export class EgressPolicy {
    * (`curl -d @../x`). An ordinary file outside the project counts for the call that reads it and no other. So does a
    * picture of the screen, but only where the line itself says that it sends something: any other runs as it would have,
    * with the network on in the sandbox, since nobody has tried whether `screencapture` works there without it.
+   * `reads` is what the call reads, for a caller that has looked.
    */
-  callEgress(t: ToolDef, args: Record<string, unknown>): Egress | undefined {
+  callEgress(t: ToolDef, args: Record<string, unknown>, reads?: Reads): Egress | undefined {
     if (!this.guardOn()) return undefined;
     const known = this.egressTaint();
     if (known) return { read: known };
-    const { secret, outside, screen } = callReads(t.name, args, this.taintContext(t));
+    const { secret, outside, screen } = reads ?? this.readsOfCall(t, args);
     if (secret) return { read: secret };
     if (outside) return { read: outside, thisCall: true };
     const isSent = screen && (traitsOf(t).sendsOut || sendsPicture(String(args.command)));
     return isSent ? { read: 'took a picture of the screen', thisCall: true } : undefined;
+  }
+
+  /**
+   * What a call reads as the disk is now (callReads), also when the guard's questions are off. Once a secret is known,
+   * only a picture of the screen adds to it, and the disk isn't looked at.
+   */
+  readsOfCall(t: ToolDef, args: Record<string, unknown>): Reads {
+    this.scan();
+    const context = this.taintContext(t);
+    return this.s.egress.taint ? callTookScreen(t.name, args, context) : callReads(t.name, args, context);
+  }
+
+  /**
+   * Notes what a call that starts now reads. `found` is what readsOfCall said of it when it was judged: once it has
+   * run, a file that it moved away can't be found any more.
+   */
+  noteBeforeRun(t: ToolDef, args: Record<string, unknown>, found: Reads): void {
+    this.s.egress.note(readsBeforeRun(t.name, args, this.taintContext(t), found));
   }
 
   /**

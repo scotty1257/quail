@@ -8,7 +8,13 @@ import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
-import { commandNetworkReason, commandReadTaint, commandRunsCode, takesScreenPicture } from '../tools/classify';
+import {
+  commandNetworkReason,
+  commandReadTaint,
+  commandRunsCode,
+  mayDelete,
+  takesScreenPicture,
+} from '../tools/classify';
 import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
@@ -164,6 +170,8 @@ export interface TaintContext {
   cwd: string;
   /** Leave out an ordinary file outside the project (see callReads). */
   secretsOnly?: boolean;
+  /** Leave out a file that a command only deletes (see readsBeforeRun). */
+  deletesAside?: boolean;
   /** This session's scratch folder (long tool output, paged through with read_file): reading it never taints. */
   scratch?: string;
   /**
@@ -187,7 +195,7 @@ export interface TaintContext {
  * environment file or a path outside the project.
  */
 export function callTaint(name: string, args: Record<string, unknown>, c: TaintContext): string | undefined {
-  const { cwd, scratch, owns, secretsOnly } = c;
+  const { cwd, scratch, owns, secretsOnly, deletesAside } = c;
   // view3d's reads depend on the part open in the conversation's viewer, which only the context knows; without it
   // (a saved conversation scanned on resume) a call on the open part taints (fails closed).
   if (name === VIEW3D_TOOL) return view3dReadTaint(args, cwd, c.viewer3d, secretsOnly);
@@ -198,7 +206,7 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
   if (traits.runsCommand) {
     const read =
       typeof args.command === 'string'
-        ? commandReadTaint(args.command, cwd, { scratch, owns, secretsOnly })
+        ? commandReadTaint(args.command, cwd, { scratch, owns, secretsOnly, deletesAside })
         : undefined;
     if (read || !opaque) return read;
   }
@@ -233,8 +241,23 @@ export const callReads = (name: string, args: Record<string, unknown>, c: TaintC
   ...callTookScreen(name, args, c),
 });
 
+/**
+ * What counts as read of a call that is about to run, where `found` is what callReads says of it now. Once it has run, a
+ * file that it moved away is no longer there to be found (`mv .env x`, `cp .env x && rm .env`). A file that it only
+ * deletes doesn't count: nobody saw it, and `rm .env` must not make every web search after it ask.
+ */
+export function readsBeforeRun(name: string, args: Record<string, unknown>, c: TaintContext, found: Reads): Reads {
+  const { command } = args;
+  if ((!found.secret && !found.outside) || typeof command !== 'string' || !mayDelete(command)) return found;
+  return callReads(name, args, { ...c, deletesAside: true });
+}
+
 /** Whether a call ran a command that took a picture of the screen; the `screen` tool's own pictures never go anyway. */
-function callTookScreen(name: string, args: Record<string, unknown>, c: Pick<TaintContext, 'cwd' | 'tool'>): Reads {
+export function callTookScreen(
+  name: string,
+  args: Record<string, unknown>,
+  c: Pick<TaintContext, 'cwd' | 'tool'>,
+): Reads {
   const { command } = args;
   if (typeof command !== 'string' || !traitsOf(c.tool ?? builtinTool(name)).runsCommand) return {};
   return takesScreenPicture(command, c.cwd) ? { screen: true } : {};

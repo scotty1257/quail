@@ -8,6 +8,7 @@ import {
   callTaint,
   EgressGuard,
   outputTaint,
+  readsBeforeRun,
   sendsOut,
   type TaintContext,
   userTaint,
@@ -249,6 +250,52 @@ describe('a command that takes a picture of the screen', () => {
       g.scan([{ ...took }], project, noTools);
       expect(g.tookScreen).toBe(true);
     }
+  });
+});
+
+describe('readsBeforeRun: what counts of a command that is about to run', () => {
+  const counted = (command: string) => {
+    const context = { cwd: project };
+    return readsBeforeRun('run_command', { command }, context, callReads('run_command', { command }, context));
+  };
+
+  it.each([
+    'rm .env',
+    '/bin/rm -rf .env src',
+    'rm rc link.txt ~/notes.txt',
+    'unlink .env',
+    'trash .env',
+    'git rm -f .env',
+    'git -C . rm .env',
+    'cd docs && rm ../.env',
+    '[ -f .env ] && rm .env',
+    'if test -e .env; then rm .env; fi',
+    'ls -la .env; rm .env; ls',
+    "sh -c 'rm .env'",
+    'rm -rf ~/Documents/private && mkdir out',
+  ])('nothing that it only deletes: %s', (command) => {
+    expect(callReads('run_command', { command }, { cwd: project })).not.toEqual({ outside: undefined });
+    expect(counted(command)).toEqual({ outside: undefined });
+  });
+
+  it.each([
+    'mv .env x',
+    'git mv .env x',
+    'cp .env x && rm .env',
+    'rm x; cat .env; rm .env',
+    'rm $(cat .env)',
+    'rm x < .env',
+    './rm .env',
+    'rm() { cp "$1" x; }; rm .env',
+    "alias rm='cp -t out'; rm .env",
+    'function rm { cp "$1" x; }\nrm .env',
+    'find . -name x -o -name rm; tar c .env',
+  ])('a secret that it may do more with: %s', (command) => {
+    expect(counted(command).secret).toBeDefined();
+  });
+
+  it('an ordinary file outside the project that it moves', () => {
+    expect(counted('mv ~/notes.txt n.txt').outside).toMatch(/notes\.txt \(a file outside the project\)/);
   });
 });
 

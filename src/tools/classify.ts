@@ -2564,6 +2564,27 @@ function runsScreencapture(cmd: string, cwd: string): boolean {
   return invocations(line.commands).some((forms) => forms.some(isIt) && !forms.some(looksFor));
 }
 
+/** Programs that show nothing of what is in the files they name: they take them away, or only ask about them. */
+const SHOWS_NO_CONTENT = new Set([
+  ...['rm', '/bin/rm', 'unlink', '/bin/unlink', 'rmdir', '/bin/rmdir', 'trash'],
+  ...['test', '[', '[[', 'ls'],
+]);
+
+/** Whether a line names a program that deletes: only then does commandReadTaint's `deletesAside` change anything. */
+export const mayDelete = (cmd: string): boolean => /\b(?:rm|unlink|rmdir|trash)\b/.test(cmd);
+
+/**
+ * A line without the commands that show nothing of the files they name (SHOWS_NO_CONTENT). A command is judged as it is
+ * written: behind a wrapper it stays, and so does every one of a line that gives a name a meaning of its own.
+ */
+function withoutDeletes(line: ShellLine): ShellLine {
+  if (line.functions.length || line.commands.some(({ argv }) => programName(argv[0] ?? '') === 'alias')) return line;
+  const showsNothing = new Set<number>();
+  for (const [invocation, [argv]] of formsByInvocation(line.commands))
+    if (SHOWS_NO_CONTENT.has(argv[0]) || gitSubcommand(argv)?.subcommand === 'rm') showsNothing.add(invocation);
+  return { ...line, commands: line.commands.filter((c) => !showsNothing.has(c.invocation)) };
+}
+
 /**
  * What a command line put in front of the model that is more than the project, for the egress guard: it reads a
  * secret (the same path checks and text backstop classifyCommand asks about), it shows environment variables
@@ -2577,13 +2598,14 @@ function runsScreencapture(cmd: string, cwd: string): boolean {
  * here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't count as outside the project; a
  * secret or an environment file still does. A log that the line's first command writes with `>` and a later statement
  * reads back counts as the line's own too (outputLog). With `secretsOnly`, an ordinary file outside the project is
- * left out (readsOf).
+ * left out (readsOf). With `deletesAside`, so is a file that the line only deletes (withoutDeletes).
  */
 export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions = {}): string | undefined {
   const start = leadingCd(cmd, cwd);
   const here = start?.cwd ?? cwd;
   const rest = start?.rest ?? cmd;
-  const line = parseShellLine(rest);
+  const parse = (text: string) => (o.deletesAside ? withoutDeletes(parseShellLine(text)) : parseShellLine(text));
+  const line = parse(rest);
   const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
   const printed = line.commands.map((c) => secretPrinter(c.argv)).find(Boolean);
@@ -2599,7 +2621,7 @@ export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions
     // A log the line's own first command writes with `>` is that command's output (outputLog). A leading `cd` makes
     // the line's writer and reader depend on the folder, so only a line without one may count it.
     const log = start ? undefined : outputLog(line);
-    const words = parseShellLine(withoutProgramBody(rest));
+    const words = parse(withoutProgramBody(rest));
     if (!log) return wordsReadTaint(words, here, cwd, o);
     return wordsReadTaint(words, here, cwd, {
       ...o,
@@ -2609,11 +2631,11 @@ export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions
   // The first line and the body run before or while the file is written (an unquoted body's `$(cat PATH)` sees the
   // old file), and even a quoted body is the script that runs next (`sh /tmp/x.sh` after `cat /etc/hosts` in it), so
   // their words get the full check and only the lines after the terminator may count the script as the line's own.
-  const writing = parseShellLine(`${script.head}\n${bodyIsProgramText(script) ? script.delimiter : script.body}`);
+  const writing = parse(`${script.head}\n${bodyIsProgramText(script) ? script.delimiter : script.body}`);
   const mine = (real: string) => ownsScript(real, script.path, cwd);
   return (
     wordsReadTaint(writing, here, cwd, o) ??
-    wordsReadTaint(parseShellLine(script.after), here, cwd, { ...o, script: { word: script.path, mine } })
+    wordsReadTaint(parse(script.after), here, cwd, { ...o, script: { word: script.path, mine } })
   );
 }
 
@@ -2656,7 +2678,9 @@ function outputLog(line: ShellLine): string | undefined {
 }
 
 /** What commandReadTaint can be told: what is left out as nobody's secret (see ReadTaintOptions). */
-type CommandReadOptions = Pick<ReadTaintOptions, 'scratch' | 'owns' | 'secretsOnly'>;
+interface CommandReadOptions extends Pick<ReadTaintOptions, 'scratch' | 'owns' | 'secretsOnly'> {
+  deletesAside?: boolean;
+}
 
 /** What wordsReadTaint needs besides the line. */
 interface WordsTaintOptions extends CommandReadOptions {

@@ -23,22 +23,14 @@ import {
   type ToolResult,
   traitsOf,
 } from '../tools/registry';
+import type { Reads } from '../tools/sensitive';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
 import type { FilePlace } from '../util/plainfile';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
-import {
-  callReads,
-  type Egress,
-  type EgressGuard,
-  egressReason,
-  lookBefore,
-  outputTaint,
-  printedTaint,
-  sendsOut,
-} from './egress';
+import { type Egress, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint, sendsOut } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
@@ -175,6 +167,8 @@ interface Judged {
   risk: Risk;
   /** What the call is judged under (EgressPolicy.callEgress): what it could send out, when it sends anything. */
   egress: Egress | undefined;
+  /** What the call reads (EgressPolicy.readsOfCall), for the guard to note once it runs. */
+  reads: Reads;
   need: Approval;
 }
 
@@ -304,7 +298,7 @@ export class ToolRunner {
     }
 
     const judged = this.judge(tool, args, isText || state.sentBack !== undefined, opts.signal);
-    let { risk, egress } = judged;
+    let { risk, egress, reads } = judged;
     answer.risk = risk;
     const label = answer.label;
     if (this.planModeStops(name, risk)) {
@@ -396,7 +390,7 @@ export class ToolRunner {
         }
         args = edited.args;
         // Unset when the change changed nothing.
-        if (edited.judged) ({ risk, egress } = edited.judged);
+        if (edited.judged) ({ risk, egress, reads } = edited.judged);
         answer.risk = risk;
         answer.label = tool.label?.(args as never) ?? answer.label;
         editNote = editedNote(asked.edit);
@@ -453,6 +447,7 @@ export class ToolRunner {
         shownSend,
         approvedFor: need.ask && need.covers !== undefined ? { what: need.covers, once: !!need.once } : undefined,
       };
+      if (!refused) this.host.policy.noteBeforeRun(tool, args, reads);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
         refused ??
@@ -477,7 +472,8 @@ export class ToolRunner {
         result = r.result;
         stopAfter = r.stop;
       }
-      this.host.egress.note(callReads(name, args, this.host.policy.taintContext(tool)));
+      // What the call made can be a way to a secret too: a link, a copy of a folder.
+      this.host.egress.note(this.host.policy.readsOfCall(tool, args));
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
@@ -687,8 +683,9 @@ export class ToolRunner {
   private judge(tool: ToolDef, args: Record<string, unknown>, recovered: boolean, signal: AbortSignal): Judged {
     return inOneLook(() => {
       const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(signal)) : tool.risk;
-      const egress = this.host.policy.callEgress(tool, args);
-      return { risk, egress, need: this.host.approval(tool, args, risk, egress, recovered) };
+      const reads = this.host.policy.readsOfCall(tool, args);
+      const egress = this.host.policy.callEgress(tool, args, reads);
+      return { risk, egress, reads, need: this.host.approval(tool, args, risk, egress, recovered) };
     });
   }
 
