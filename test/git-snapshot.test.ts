@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   mkdirSync,
@@ -11,9 +12,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gitSnapshot } from '../src/git/snapshot';
 import { type ChangesSource, readChanges } from '../src/interaction/changes';
+import { canSandbox, spawnSandboxed } from '../src/sandbox';
 import { realTempDir, tempDir } from './helpers';
 import { git, repository, stubGitConfig, touch } from './planted-git';
 
@@ -45,6 +48,15 @@ function setUpFilter(dir: string, name = 'big'): void {
   git(dir, 'config', '--global', `filter.${name}.clean`, program('clean', "sed 's/^/pointer to /'"));
   git(dir, 'config', '--global', `filter.${name}.smudge`, program('smudge', "sed 's/^pointer to //'"));
   git(dir, 'config', '--global', `filter.${name}.required`, 'true');
+}
+
+/** Gives a file and the index the same time, and has git know the file: it may have changed since without a trace. */
+function makeAsOldAsTheIndex(dir: string, file: string): void {
+  const second = new Date(Date.UTC(2026, 1, 1));
+  git(dir, 'config', 'core.trustctime', 'false');
+  utimesSync(join(dir, file), second, second);
+  git(dir, 'update-index', '--refresh', '--', file);
+  utimesSync(join(dir, '.git', 'index'), second, second);
 }
 
 /** Commits these files, and has git take them for possibly changed, as right after a clone. */
@@ -189,17 +201,135 @@ describe('a file that a filter rewrites', () => {
     expect(git(dir, 'show', ':secret.bin')).toBe('pointer to as it is\n');
   });
 
+  // Right after a clone that is every such file, and all of them would be called changed.
+  it('is not called changed when it is as old as the index', async () => {
+    const dir = filtered();
+    git(dir, 'status');
+    expect(told(dir)).toEqual(['working tree clean']);
+    makeAsOldAsTheIndex(dir, 'one.bin');
+    expect(told(dir)).toEqual(['no uncommitted changes seen', unknown('one.bin')]);
+    expect((await diff(dir)).patch).toBe('');
+  });
+
+  it('is in the list when it is to be added later, and when it has a conflict', () => {
+    const dir = filtered();
+    writeFileSync(join(dir, 'later.bin'), 'later\n');
+    git(dir, 'add', '-N', 'later.bin');
+    git(dir, 'status');
+    expect(told(dir)).toEqual(['uncommitted changes:', ' A later.bin']);
+    git(dir, 'rm', '-q', '--cached', 'later.bin');
+    rmSync(join(dir, 'later.bin'));
+    for (const branch of ['other', 'main']) {
+      git(dir, 'switch', '-q', ...(branch === 'other' ? ['-c'] : []), branch);
+      writeFileSync(join(dir, 'one.bin'), `on ${branch}\n`);
+      git(dir, 'commit', '-q', '-a', '-m', branch);
+    }
+    expect(() => git(dir, 'merge', '-q', 'other')).toThrow();
+    expect(told(dir)).toEqual(['uncommitted changes:', 'UU one.bin']);
+  });
+
+  it('is not named when the owner told git not to look at it', async () => {
+    const dir = filtered(['one.bin', 'two.bin', 'three.bin']);
+    git(dir, 'update-index', '--skip-worktree', 'one.bin');
+    git(dir, 'update-index', '--assume-unchanged', 'two.bin');
+    for (const file of ['one.bin', 'two.bin', 'three.bin']) writeFileSync(join(dir, file), 'the owner knows\n');
+    expect(told(dir)).toEqual(['no uncommitted changes seen', unknown('three.bin')]);
+    expect((await diff(dir)).heading).toContain(`; ${unknown('three.bin')})`);
+  });
+
   it('leaves git to see another file that changed in the second of the last commit', () => {
     const dir = filtered();
+    makeAsOldAsTheIndex(dir, 'a.txt');
     const second = new Date(Date.UTC(2026, 1, 1));
-    git(dir, 'config', 'core.trustctime', 'false');
-    utimesSync(join(dir, 'a.txt'), second, second);
-    git(dir, 'update-index', '--refresh', 'a.txt');
-    utimesSync(join(dir, '.git', 'index'), second, second);
     writeFileSync(join(dir, 'a.txt'), 'two\n');
     utimesSync(join(dir, 'a.txt'), second, second);
     touch(join(dir, 'one.bin'));
     expect(told(dir)).toEqual(['uncommitted changes:', ' M a.txt', unknown('one.bin')]);
+  });
+});
+
+describe('a project whose index quail can not copy', () => {
+  /** A repository with a changed file and one of a filter that may have changed, and a folder in it. */
+  function changed(): string {
+    const dir = repository();
+    setUpFilter(dir);
+    writeFileSync(join(dir, '.gitattributes'), '*.bin filter=big\n');
+    commit(dir, ['one.bin', 'gone.bin']);
+    rmSync(join(dir, 'gone.bin'));
+    writeFileSync(join(dir, 'a.txt'), 'changed\n');
+    mkdirSync(join(dir, 'below'));
+    return dir;
+  }
+  const unseen = 'not known to have changed, as quail does not run their git filter: one.bin';
+
+  it.each<[string, () => string]>([
+    [
+      'closed to it',
+      () => {
+        const folder = tempDir('snapshot-closed');
+        chmodSync(folder, 0o500);
+        return folder;
+      },
+    ],
+    [
+      'no folder',
+      () => {
+        const file = join(tempDir('snapshot-file'), 'file');
+        writeFileSync(file, '');
+        return join(file, 'quail');
+      },
+    ],
+  ])('is told and shown the same, with its data folder %s', async (_, data) => {
+    const dir = changed();
+    const index = readFileSync(join(dir, '.git', 'index'));
+    const ask = async () => [told(dir), told(join(dir, 'below')), await diff(dir), await diff(join(dir, 'below'))];
+    const open = process.env.QUAIL_DATA_DIR;
+    vi.stubEnv('QUAIL_DATA_DIR', data());
+    const without = await ask();
+    expect(without[0]).toEqual(['uncommitted changes:', ' M a.txt', ' D gone.bin', unseen]);
+    expect(readFileSync(join(dir, '.git', 'index')).equals(index)).toBe(true);
+    vi.stubEnv('QUAIL_DATA_DIR', open);
+    expect(without).toEqual(await ask());
+  });
+
+  /** A quail that asks the same, as a program of its own. */
+  async function innerQuail(): Promise<string> {
+    const quail = join(realTempDir('inner-quail'), 'changes.mjs');
+    await build({
+      entryPoints: [join(__dirname, 'fixtures', 'inner-changes.ts')],
+      outfile: quail,
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      logLevel: 'error',
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+    });
+    return quail;
+  }
+
+  it.runIf(canSandbox)("is told the same by a quail that a command in quail's sandbox started", async () => {
+    vi.stubEnv('SHELL', '/bin/sh');
+    const [dir, quail] = [changed(), await innerQuail()];
+    const run = spawnSandboxed(`'${process.execPath}' '${quail}' '${dir}'`, { cwd: dir, sandbox: true });
+    let output = '';
+    run.child.stdout.on('data', (text) => (output += text));
+    run.child.stderr.on('data', (text) => (output += text));
+    await new Promise<void>((resolve) => run.onEnded(() => resolve()));
+    const { heading, patch } = await diff(dir);
+    expect(output).toBe(`${['branch: main', ...told(dir)!, heading, patch].join('\n')}\n`);
+  });
+
+  // macOS starts no sandbox within another one, and without it nothing keeps a filter that comes late from running.
+  it.runIf(canSandbox)("is said not to be looked at in another program's sandbox", async () => {
+    const [dir, quail] = [changed(), await innerQuail()];
+    const profile = '(version 1)(allow default)(deny file-write* (subpath "/Library"))';
+    const words = ['-p', profile, process.execPath, quail, dir];
+    const { QUAIL_IN_SANDBOX: _, ...env } = process.env;
+    const output = execFileSync('/usr/bin/sandbox-exec', words, { encoding: 'utf8', env });
+    const why = "quail runs in another program's sandbox, where it can't have git look at files";
+    expect(output).toBe(
+      `branch: main\nuncommitted changes: unknown (${why})\nthe files could not be compared (${why})\n`,
+    );
   });
 });
 

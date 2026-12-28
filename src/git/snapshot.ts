@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitSays } from '../repo/project';
+import { isInAnotherSandbox } from '../sandbox';
 import { gitlinkPaths, nameList } from './checkpoints';
 import { comparisonFor } from './indexcopy';
 
@@ -29,6 +30,12 @@ export function unseenClauses({ filtered, submodules }: Unseen): string[] {
     ...(submodules.length ? [`not looked at: changes inside ${kind} ${nameList(submodules)}`] : []),
   ];
 }
+
+/** Why there is no answer to a question for which git has to look into files (`command`). */
+export const whyUnknown = (command: string): string =>
+  isInAnotherSandbox()
+    ? "quail runs in another program's sandbox, where it can't have git look at files"
+    : `${command} failed or took too long`;
 
 /** The words to ask git for all that the index holds, for submodulesIn. */
 export const LIST_INDEX = ['ls-files', '--stage', '-z', '--', ':/'];
@@ -66,7 +73,7 @@ const STATUS = [
 function changesIn(cwd: string, gitDir: string): Seen | undefined {
   const by = comparisonFor(cwd, gitDir);
   if (!by) return;
-  const status = gitSays(cwd, STATUS, { index: by.index });
+  const status = gitSays(cwd, [...STATUS, ...by.paths], { index: by.index });
   const held = gitSays(cwd, LIST_INDEX);
   if (status === undefined || held === undefined) return;
   return { lines: status.split('\n').filter(Boolean), filtered: by.filtered, submodules: submodulesIn(cwd, held) };
@@ -77,7 +84,7 @@ const MAX_SHOWN = 20;
 
 /** What the model is told of the changes. */
 function changesText(seen: Seen | undefined): string {
-  if (!seen) return 'uncommitted changes: unknown (git status failed or took too long)';
+  if (!seen) return `uncommitted changes: unknown (${whyUnknown('git status')})`;
   const { lines } = seen;
   const unseen = unseenClauses(seen);
   if (!lines.length)

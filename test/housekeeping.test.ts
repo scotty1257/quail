@@ -11,10 +11,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { housekeeping, sweepCheckpoints, sweepIndexCopies, sweepTelemetry } from '../src/telemetry/housekeeping';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'qhk-'));
+afterEach(() => vi.useRealTimers());
 
 describe('housekeeping', () => {
   it('drops telemetry older than the limit', () => {
@@ -51,6 +52,17 @@ describe('housekeeping', () => {
     expect(sweepIndexCopies(dir, Date.now() + 2 * 86_400_000)).toBe(3);
     expect(readdirSync(dir).sort()).toEqual(['index', 'notes.index', 'one.git']);
     expect(sweepIndexCopies(join(dir, 'nowhere'))).toBe(0);
+  });
+
+  it('removes them at startup too, also when checkpoints are kept for ever', async () => {
+    const data = tmp();
+    const copy = join(data, 'checkpoints', `${'0a'.repeat(20)}.4711.index`);
+    mkdirSync(join(data, 'checkpoints'));
+    writeFileSync(copy, '');
+    // Two days on: the time of the last change to a file can't be set.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * 86_400_000 });
+    await housekeeping({ telemetryDays: 0, checkpointDays: 0 }, data, tmp());
+    expect(existsSync(copy)).toBe(false);
   });
 
   it("tightens quail's data and config directories at startup", async () => {

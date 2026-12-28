@@ -716,8 +716,12 @@ let isRefusedProfile: boolean | undefined;
  * The variable alone proves nothing, since an app that a command opened has it and no sandbox. In a sandbox that isn't
  * quail's nothing is known to be closed, so there the command fails.
  */
-function isInQuailsSandbox(): boolean {
-  if (!process.env[IN_SANDBOX]) return false;
+const isInQuailsSandbox = (): boolean => !!process.env[IN_SANDBOX] && refusesProfiles();
+
+/** Whether this quail runs in a sandbox that isn't quail's. What confinement() is for can't be started there. */
+export const isInAnotherSandbox = (): boolean => canSandbox && !process.env[IN_SANDBOX] && refusesProfiles();
+
+function refusesProfiles(): boolean {
   isRefusedProfile ??= /sandbox_apply: Operation not permitted/.test(
     spawnSync(SANDBOX_EXEC, ['-p', readingProfile(), '/usr/bin/true'], { encoding: 'utf8' }).stderr,
   );

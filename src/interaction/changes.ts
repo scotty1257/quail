@@ -1,7 +1,7 @@
 import type { FileHistory } from '../agent/filehistory';
 import { askGit, type Repository } from '../git/ask';
 import { comparisonFor } from '../git/indexcopy';
-import { LIST_INDEX, submodulesIn, unseenClauses } from '../git/snapshot';
+import { LIST_INDEX, submodulesIn, unseenClauses, whyUnknown } from '../git/snapshot';
 import { tailText } from '../util/text';
 
 /**
@@ -69,17 +69,18 @@ async function againstHead(cwd: string): Promise<{ patch: string; unseen: string
   try {
     const by = comparisonFor(cwd, gitDir);
     if (!by) throw new Error('git could not say which files a filter rewrites');
-    const patch = tailText(await ask(DIFF, by.index ? { GIT_INDEX_FILE: by.index } : {}), 400_000);
+    const patch = tailText(await ask([...DIFF, ...by.paths], by.index ? { GIT_INDEX_FILE: by.index } : {}), 400_000);
     const submodules = submodulesIn(cwd, await ask(LIST_INDEX));
     return { patch, unseen: unseenClauses({ filtered: by.filtered, submodules }) };
   } catch {
-    throw new Error('the files could not be compared (git diff failed or took too long)');
+    throw new Error(`the files could not be compared (${whyUnknown('git diff')})`);
   }
 }
 
+/** No program and no second git makes the patch (src/git/ask.ts). */
 const DIFF = [
-  ...['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=dirty', '--find-renames'],
-  'HEAD',
+  ...['diff', '--no-ext-diff', '--no-textconv', '--submodule=short', '--ignore-submodules=dirty'],
+  ...['--no-color', '--find-renames', 'HEAD'],
 ];
 
 /** A patch headed by what it covers; a blank one is no patch, and its heading says so. */

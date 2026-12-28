@@ -31,10 +31,12 @@ import { filtersIn } from './ask';
  * that is wrong: gigabytes, right after a clone with git-lfs. The mark (`--assume-unchanged`) keeps it from looking.
  */
 export interface Comparison {
-  /** The copy; undefined where there is no index yet, or when quail can't keep a copy and needs none. */
+  /** The copy; undefined where there is no index yet, or when quail can't keep a copy. */
   index?: string;
   /** The files that a filter rewrites and that may have changed, by the path from the folder that was asked about. */
   filtered: string[];
+  /** Words for the end of the question. Without a copy to mark those files in, they keep git from looking at them. */
+  paths: string[];
 }
 
 /** The copies that this process made, by the folder and the index they are for, and what each was made from. */
@@ -45,24 +47,27 @@ const NANOSECONDS = 1_000_000_000n;
 /**
  * How to compare the files of `cwd`, whose repository is at `gitDir`. Undefined when that could not be worked out: git
  * failed or took too long, or something writes the index at this moment.
+ *
+ * quail can't always write a copy: not when its data folder is closed or the disk is full, and not in a sandbox of its
+ * own (`quail -p` from a command in auto mode). Then git goes by the owner's index, which it only reads. It takes
+ * longer, and of a filtered file that was added or renamed and may have changed since the list says only the latter.
  */
 export function comparisonFor(cwd: string, gitDir: string): Comparison | undefined {
   try {
     const own = join(realRoot(gitDir), 'index');
     const state = statSync(own, { bigint: true, throwIfNoEntry: false });
-    if (!state) return { filtered: [] };
+    if (!state) return { filtered: [], paths: [] };
     const filtered = filteredInDoubt(cwd, state.mtimeNs / NANOSECONDS);
     if (!filtered) return undefined;
     const from = [stateOf(state), ...filtered].join('\0');
     const id = `${cwd}\0${own}`;
     const known = copies.get(id);
-    if (known?.from === from && existsSync(known.file)) return { index: known.file, filtered };
+    if (known?.from === from && existsSync(known.file)) return { index: known.file, filtered, paths: [] };
     const file = makeCopy(cwd, { own, state, filtered, id });
-    // Every answer is right without one where no file is in doubt. It only takes longer.
-    if (!file) return filtered.length ? undefined : { filtered };
+    if (!file) return isStill(own, state) ? { filtered, paths: allBut(filtered) } : undefined;
     if (!copies.size) process.once('exit', removeCopies);
     copies.set(id, { file, from });
-    return { index: file, filtered };
+    return { index: file, filtered, paths: [] };
   } catch {
     return undefined;
   }
@@ -70,6 +75,14 @@ export function comparisonFor(cwd: string, gitDir: string): Comparison | undefin
 
 /** What tells one state of an index from the next. */
 const stateOf = ({ ino, size, mtimeNs, ctimeNs }: BigIntStats): string => [ino, size, mtimeNs, ctimeNs].join(' ');
+
+/** Whether the index is as it was looked at. */
+const isStill = (own: string, state: BigIntStats): boolean =>
+  stateOf(statSync(own, { bigint: true })) === stateOf(state);
+
+/** The words that have git look at every file of the repository but for these, by their paths from where it is asked. */
+const allBut = (files: string[]): string[] =>
+  files.length ? ['--', ':/', ...files.map((file) => `:(exclude,literal)${file}`)] : [];
 
 /** A name that no other process has, for the copy for `id`. */
 const copyName = (id: string): string => `${createHash('sha1').update(id).digest('hex')}.${process.pid}.index`;
@@ -93,14 +106,13 @@ interface Source {
  * (src/sandbox.ts): one could put a link in its place, and quail would write to where that leads.
  */
 function makeCopy(cwd: string, { own, state, filtered, id }: Source): string | undefined {
-  const folder = realRoot(checkpointsDir());
-  const file = join(folder, copyName(id));
+  const file = join(realRoot(checkpointsDir()), copyName(id));
   const draft = `${file}.new`;
   try {
     ensurePrivateDir(checkpointsDir());
     for (const left of [`${file}.lock`, draft, `${draft}.lock`]) rmSync(left, { force: true });
     writeFileSync(draft, readPlainFileSync(own), { mode: PRIVATE_FILE_MODE, flag: 'wx' });
-    if (stateOf(statSync(own, { bigint: true })) !== stateOf(state)) return undefined;
+    if (!isStill(own, state)) return undefined;
     if (filtered.length) {
       // To write an index git reads each file that is as new as it, to see whether that changed since. None is now.
       utimesSync(draft, FAR_OFF, FAR_OFF);
@@ -116,7 +128,7 @@ function makeCopy(cwd: string, { own, state, filtered, id }: Source): string | u
   } catch {
     return undefined;
   } finally {
-    rmSync(draft, { force: true });
+    removeQuietly(draft);
   }
 }
 
@@ -124,12 +136,14 @@ function makeCopy(cwd: string, { own, state, filtered, id }: Source): string | u
 const FAR_OFF = 4_102_444_800;
 
 function removeCopies(): void {
-  for (const { file } of copies.values())
-    for (const left of [file, `${file}.lock`]) {
-      try {
-        rmSync(left, { force: true });
-      } catch {}
-    }
+  for (const { file } of copies.values()) for (const left of [file, `${file}.lock`]) removeQuietly(left);
+}
+
+/** Removes a file if it can: rmSync throws when a folder on the way is none or is closed, `force` or not. */
+function removeQuietly(file: string): void {
+  try {
+    rmSync(file, { force: true });
+  } catch {}
 }
 
 // ── the files in doubt ──────────────────────────────────────────────────────
@@ -217,13 +231,16 @@ function statOf(path: string): BigIntStats | undefined {
   }
 }
 
-/** git's flag for a file that is to be added later (`git add -N`): it is new, whatever is in it. */
-const INTENT_TO_ADD = 0x20000000;
+/**
+ * git's flags for the entries whose files it does not compare: one that is to be added later (`git add -N`) is new,
+ * whatever is in it, and the owner can tell git not to look (`git update-index --assume-unchanged`, `--skip-worktree`).
+ */
+const NOT_COMPARED = 0x20000000 | 0x8000 | 0x40000000;
 
 /** Whether git would read this file to tell whether it has changed (its ie_match_stat and is_racy_timestamp). */
 function isInDoubt(entry: Entry, now: BigIntStats | undefined, second: bigint): boolean {
   // An entry in a stage is one of a conflict, which git reports as that.
-  const isFile = entry.mode.startsWith('100') && entry.stage === '0' && !(entry.flags & INTENT_TO_ADD);
+  const isFile = entry.mode.startsWith('100') && entry.stage === '0' && !(entry.flags & NOT_COMPARED);
   if (!isFile || !now?.isFile()) return false;
   // The index has 32 bits for each number, and 0 where a git keeps no nanoseconds.
   const isSame = (a: bigint, b: bigint) => a === BigInt.asUintN(32, b);

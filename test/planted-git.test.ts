@@ -210,6 +210,32 @@ describe('what a turn says of the project', () => {
   }, 60_000);
 });
 
+describe('a submodule that names programs', () => {
+  // git compares a submodule's files by a second git in there then, which hears nothing of how the first one was asked.
+  it.each(['diff', 'log'])(
+    'starts none for /diff when the project has git show submodules as a %s',
+    async (form) => {
+      const dir = repository();
+      git(dir, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', repository(), 'lib');
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-q', '-m', 'lib');
+      git(dir, 'config', 'diff.submodule', form);
+      writeFileSync(join(dir, 'lib', 'a.txt'), 'changed\n');
+      git(join(dir, 'lib'), 'commit', '-q', '-a', '-m', 'newer');
+      const marker = join(tempDir('planted-marker'), 'ran');
+      execFileSync('/bin/sh', ['-c', plantScript(join(dir, '.git', 'modules', 'lib'), [marker])]);
+      const { patch } = await readChanges(withoutCheckpoints(dir), 'git');
+      expect(ranIn(marker)).toEqual([]);
+      expect(patch).toContain('+Subproject commit');
+      // Else the test would show nothing.
+      if (form !== 'diff') return;
+      git(dir, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', 'HEAD');
+      expect(ranIn(marker)).toContain('external');
+    },
+    60_000,
+  );
+});
+
 // The whole way: the planting is a command's, in the sandbox that auto mode runs it in.
 describe.runIf(canSandbox)('a command in the sandbox that plants programs', () => {
   it('gets none of them started outside it', async () => {

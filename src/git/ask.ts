@@ -20,7 +20,8 @@ const run = promisify(execFile);
  * nothing that it didn't have. Where there is no sandbox this is left.
  *
  * git also compares and prints by the programs of `diff.external` and of the diff drivers: who asks for a diff gives
- * `--no-ext-diff` and `--no-textconv`.
+ * `--no-ext-diff` and `--no-textconv`. Neither gets to the second git that `diff.submodule = diff` has it start in a
+ * submodule, which goes by the config there: `--submodule=short` rules that out.
  */
 
 /** The repository and index to ask, in place of those git finds from the folder. */
