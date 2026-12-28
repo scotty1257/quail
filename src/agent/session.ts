@@ -3875,6 +3875,9 @@ export class Session {
       get searchOff() {
         return s.searchOff;
       },
+      get ephemeral() {
+        return s.ephemeral;
+      },
       get unattended() {
         return s.unattended;
       },

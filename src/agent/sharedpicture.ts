@@ -68,8 +68,9 @@ function isProjectFile({ real, links }: FilePlace, cwd: string): boolean {
  * chat without a project no file goes: it runs in the home folder, where being inside the folder says nothing.
  *
  * Known limit: a copy in the project goes when the guard holds nothing against the command that made it. That is so for
- * a picture that an MCP server left (`cp .quail/images/a.png b.png`) and for one that lay in a temp folder before. It is
- * so as well for what the guard can't see in a command: a script that copies a file, or `screencapture`.
+ * a picture that an MCP server left (`cp .quail/images/a.png b.png`), for one that lay in a temp folder before, and for
+ * any copy that was made in another conversation. It is so as well for what the guard can't see in a command: a script
+ * that copies a file, or `curl file://`.
  */
 export function isShareable(
   name: string,

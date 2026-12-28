@@ -8,7 +8,7 @@ import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
-import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
+import { commandNetworkReason, commandReadTaint, commandRunsCode, SCREEN_PICTURE } from '../tools/classify';
 import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
@@ -503,7 +503,7 @@ const isSavedText = (saved: string): boolean =>
 /** What a saved phrase says was read; nothing for one that quail wouldn't save now, so the messages alone tell. */
 function savedReads(saved: string | null | undefined): Reads | undefined {
   if (!saved || isSavedText(saved)) return;
-  return SAVED_OUTSIDE.test(saved) ? { outside: saved } : { secret: saved };
+  return saved === SCREEN_PICTURE || SAVED_OUTSIDE.test(saved) ? { outside: saved } : { secret: saved };
 }
 
 /** The taint saved with a command's output while the look at it (printedTaint) is under way (fails closed). */
@@ -524,6 +524,13 @@ export class EgressGuard {
    * line (see commandReadTaint). Never saved: a resumed conversation owns nothing (fails closed).
    */
   private owned = new Map<string, WrittenFile>();
+
+  /**
+   * A picture file or 3D view would have gone to a hosted model but for what was read (ToolRunner.mayShowHosted): the
+   * owner is to be told, or was. Here, since a subagent shares it and leaves the telling to the conversation that sent
+   * it: nobody sees a subagent's notices.
+   */
+  picturesStay?: 'untold' | 'told';
 
   /** Another window's turns brought the taint, and the owner has not chosen a model since (Session.secretHeldBack). */
   fromElsewhere = false;
@@ -664,6 +671,7 @@ export class EgressGuard {
   /** A fresh conversation (/clear). */
   reset() {
     this.fromElsewhere = false;
+    this.picturesStay = undefined;
     this.unrecorded = false;
     this.secret = undefined;
     this.outside = undefined;

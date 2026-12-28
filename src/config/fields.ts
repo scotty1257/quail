@@ -285,7 +285,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'share.toolPictures',
     section: 'Sharing',
     label: 'Share tools’ pictures',
-    help: 'Pictures of web pages, mockups, 3D views and picture files may go to a hosted model. Never those of your screen.',
+    help: 'Pictures of web pages, mockups, 3D views and picture files may go to a hosted model. The screen tool’s never do.',
     kind: 'bool',
     applies: 'now',
   },

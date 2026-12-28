@@ -2539,6 +2539,35 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
     return 'inline code that reads environment variables';
 }
 
+/** What commandReadTaint says of a line that takes a picture of the screen; the guard saves it as it is (savedReads). */
+export const SCREEN_PICTURE = 'took a picture of the screen';
+
+/** The Mac's own program that does, where macOS keeps it and lets nothing replace it. */
+const SCREENCAPTURE = '/usr/sbin/screencapture';
+
+/** A here-doc whose delimiter isn't quoted, so the shell runs the `$(…)` in its body. */
+const EXPANDS_HEREDOC = /(?<!<)<<-?\s*\w/;
+
+/**
+ * Whether a line takes a picture of the screen, whatever the program is wrapped in (parseShellLine) and also when a
+ * variable of the line names it. `command -v` only looks for it. A comment doesn't count, nor does the body of a
+ * here-doc, unless the line may run it: it is a shell's input or the script that runs next, or the shell expands it.
+ */
+function takesScreenPicture(text: string, line: ShellLine, here: string): boolean {
+  if (!runsScreencapture(line, here)) return false;
+  const runnable = runnableText(text);
+  if (runnable === text || runsScreencapture(parseShellLine(runnable), here)) return true;
+  return EXPANDS_HEREDOC.test(runnable) || commandRunsCode(runnable) !== undefined;
+}
+
+function runsScreencapture(line: ShellLine, here: string): boolean {
+  const fillIn = fillsIn(line, here);
+  const isIt = ([program = '']: string[]) =>
+    (fillIn(program) ?? [program]).some((path) => programName(path) === programName(SCREENCAPTURE));
+  const looksFor = ([program, option = '']: string[]) => program === 'command' && /^-p?[vV]/.test(option);
+  return invocations(line.commands).some((forms) => forms.some(isIt) && !forms.some(looksFor));
+}
+
 /**
  * What a command line put in front of the model that is more than the project, for the egress guard: it reads a
  * secret (the same path checks and text backstop classifyCommand asks about), it shows environment variables
@@ -2551,8 +2580,8 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
  * session's scratch folder (see readTaintReason). A word that is exactly the file the line first writes with a
  * here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't count as outside the project; a
  * secret or an environment file still does. A log that the line's first command writes with `>` and a later statement
- * reads back counts as the line's own too (outputLog). With `secretsOnly`, an ordinary file outside the project is
- * left out (readsOf).
+ * reads back counts as the line's own too (outputLog). A picture of the screen counts as an ordinary file outside the
+ * project does (takesScreenPicture). With `secretsOnly`, both are left out (readsOf).
  */
 export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions = {}): string | undefined {
   const start = leadingCd(cmd, cwd);
@@ -2565,6 +2594,7 @@ export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions
   if (printed) return `ran a command that prints a saved secret (${printed})`;
   const env = environmentTaint(line, cmd);
   if (env) return `ran a command that reads environment variables (${env}), where API keys often are`;
+  if (!o.secretsOnly && takesScreenPicture(rest, line, here)) return SCREEN_PICTURE;
   const inline = asInlineCode(cmd);
   const shown = inline === undefined ? undefined : commandReadTaint(inline, cwd, o);
   if (shown) return shown;
@@ -3821,7 +3851,7 @@ const CODE_SUBCOMMANDS = subcommandMap([
 function codeRunUse([path, ...args]: string[]): string | undefined {
   const program = programName(path);
   if (loadsFile([program, ...args])) return `${program} loads a script into the shell`;
-  if (path.includes('/')) return `runs ${path}`;
+  if (path.includes('/') && path !== SCREENCAPTURE) return `runs ${path}`;
   const runner = CODE_RUNNERS.get(program);
   if (runner) {
     if (args.length === 1 && runner.versionQuery.test(args[0])) return;

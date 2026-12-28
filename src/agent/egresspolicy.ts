@@ -4,9 +4,18 @@ import type { Config } from '../config';
 import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
+import { SCREEN_PICTURE } from '../tools/classify';
 import { scratchRoot } from '../tools/output';
 import type { ToolDef } from '../tools/registry';
-import { callReads, type Egress, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
+import {
+  callReads,
+  type Egress,
+  type EgressGuard,
+  localServicePorts,
+  offlineNote,
+  sendsOut,
+  type TaintContext,
+} from './egress';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
 export interface EgressHost {
@@ -33,7 +42,9 @@ export class EgressPolicy {
 
   /**
    * What a call is judged under: the secret the conversation read, or else what this call reads itself
-   * (`curl -d @../x`). An ordinary file outside the project counts for the call that reads it and no other.
+   * (`curl -d @../x`). An ordinary file outside the project counts for the call that reads it and no other. So does a
+   * picture of the screen, but only for a call that can send it out: any other runs as it would have, with the network
+   * on in the sandbox, since quail doesn't know that `screencapture` works there without it.
    */
   callEgress(t: ToolDef, args: Record<string, unknown>): Egress | undefined {
     if (!this.guardOn()) return undefined;
@@ -41,6 +52,7 @@ export class EgressPolicy {
     if (known) return { read: known };
     const { secret, outside } = callReads(t.name, args, this.taintContext(t));
     if (secret) return { read: secret };
+    if (outside === SCREEN_PICTURE && !sendsOut(t, args, 'exec')) return undefined;
     return outside ? { read: outside, thisCall: true } : undefined;
   }
 

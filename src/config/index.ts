@@ -793,7 +793,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # remote = ""         # your quail web address; set by quail remote login, and memory syncs with it
 
 [share]                        # what may go to a model that isn't on this Mac
-# toolPictures = false # pictures quail's tools take: web pages, mockups, 3D views, picture files (never the screen)
+# toolPictures = false # pictures of web pages, mockups, 3D views and picture files (the screen tool's never go)
 
 [ui]
 # fullscreen = true   # take over the whole terminal (alternate screen); false = inline, transcript in scrollback

@@ -190,6 +190,60 @@ describe('callTaint: what a call read that should not leave the machine', () => 
   });
 });
 
+describe('a command that takes a picture of the screen', () => {
+  const PICTURE = 'took a picture of the screen';
+  const reads = (command: string) => callReads('run_command', { command }, { cwd: project });
+
+  it.each([
+    'screencapture -x b.png',
+    '/usr/sbin/screencapture -x b.png',
+    'sudo screencapture b.png',
+    'env A=1 /usr/sbin/screencapture b.png',
+    'timeout 5 screencapture b.png',
+    'cd src && screencapture b.png',
+    'sleep 2; screencapture b.png',
+    'screencapture -c | cat',
+    'echo b.png | xargs screencapture',
+    "sh -c 'sleep 1; screencapture b.png'",
+    'echo $(screencapture b.png)',
+    'for i in 1 2; do screencapture $i.png; done',
+    's=screencapture; $s b.png',
+    "sh <<'EOF'\nscreencapture b.png\nEOF",
+    "cat > x.sh <<'EOF'\nscreencapture b.png\nEOF\nsh x.sh",
+    'cat <<EOF\n$(screencapture b.png)\nEOF',
+    'command -v screencapture && screencapture b.png',
+  ])('read something outside the project, and no secret: %j', (command) => {
+    expect(reads(command)).toEqual({ outside: PICTURE });
+  });
+
+  it.each([
+    'cat screencapture',
+    'ls -l screencapture.png src/screencapture',
+    'rg screencapture src',
+    'man screencapture',
+    'which screencapture',
+    'command -v screencapture',
+    'echo "run screencapture -x b.png"',
+    "git commit -m 'Take it with `screencapture b.png`'",
+    'ls # screencapture b.png',
+    "cat > notes.md <<'EOF'\nscreencapture -x b.png\nor `screencapture b.png`\nEOF\ngit push",
+  ])('only names it, which counts for nothing: %j', (command) => {
+    writeFileSync(join(project, 'screencapture'), 'my notes\n');
+    expect(reads(command)).toEqual({});
+  });
+
+  it('is a secret when the line read one as well', () => {
+    expect(reads('cat .env; screencapture b.png').secret).toMatch(/\.env/);
+  });
+
+  it('counts as much when the owner ran it with !', () => {
+    const msg = `<user_shell command=${JSON.stringify('screencapture -x b.png')} exit="0">\n</user_shell>`;
+    const g = new EgressGuard();
+    g.scan([{ role: 'user', content: msg }], project);
+    expect([g.taint, g.anyRead]).toEqual([undefined, PICTURE]);
+  });
+});
+
 describe('callTaint for MCP tools', () => {
   const mcp = { traits: UNKNOWN_TRAITS };
 
@@ -378,12 +432,21 @@ describe('commandRunsCode: commands that run code quail cannot read', () => {
     expect(commandRunsCode(command)).toBeTruthy();
   });
 
-  it.each(['ls', 'git status', 'cat src/a.ts', "sh -c 'ls src'", 'node --version', 'mkdir -p out'])(
-    'not %s',
-    (command) => {
-      expect(commandRunsCode(command)).toBeUndefined();
-    },
-  );
+  it.each([
+    'ls',
+    'git status',
+    'cat src/a.ts',
+    "sh -c 'ls src'",
+    'node --version',
+    'mkdir -p out',
+    '/usr/sbin/screencapture -x b.png',
+  ])('not %s', (command) => {
+    expect(commandRunsCode(command)).toBeUndefined();
+  });
+
+  it('but a program of the project with the name of the Mac’s own is one', () => {
+    expect(commandRunsCode('./screencapture b.png')).toBeTruthy();
+  });
 });
 
 const netTool = defineTool({

@@ -27,7 +27,7 @@ import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
 import type { FilePlace } from '../util/plainfile';
-import { normalizeText } from '../util/text';
+import { nameInOneLine, normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
 import {
   callReads,
@@ -111,6 +111,8 @@ export interface ToolRunnerHost {
   readonly allowedTools?: Set<string>;
   /** The owner turned web search off, though the model may still have the tool (Session.offersSearch). */
   readonly searchOff: boolean;
+  /** A subagent's session: the owner doesn't see its notices. */
+  readonly ephemeral: boolean;
   /** Nobody is there to answer (a scheduled run): only a call that looks something up runs (src/agent/unattended.ts). */
   readonly unattended: boolean;
   /** Then: the addresses it may open. */
@@ -506,6 +508,8 @@ export class ToolRunner {
       // Not for the model or the owner.
       result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined, pictureOf: undefined };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
+      const stay = this.picturesStayNotice();
+      if (stay) yield { type: 'notice', text: stay };
       result = { ...result, ownerNotice: undefined };
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
@@ -618,14 +622,36 @@ export class ToolRunner {
   }
 
   /** Whether a picture this call takes may ever go to a hosted model. `file`: the one it is of (ToolResult.pictureOf). */
-  private isShareable(tool: ToolDef, args: Record<string, unknown>, file: FilePlace | undefined): boolean {
-    const { policy } = this.host;
-    return isShareable(tool.name, args, policy.taintContext(tool), { file, hasRead: () => policy.hasRead() });
+  private isShareable(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    file: FilePlace | undefined,
+    hasRead = () => this.host.policy.hasRead(),
+  ): boolean {
+    return isShareable(tool.name, args, this.host.policy.taintContext(tool), { file, hasRead });
   }
 
-  /** Whether the session's model is a hosted one that may have the picture this call is about to take. */
+  /**
+   * Whether the session's model is a hosted one that may have the picture this call is about to take. One that it would
+   * have had but for what the conversation read is noted, for picturesStayNotice.
+   */
   private mayShowHosted(tool: ToolDef, args: Record<string, unknown>, file: FilePlace | undefined): boolean {
-    return sharesWith(pictureSharing(this.host.config, this.host.model)) && this.isShareable(tool, args, file);
+    if (!sharesWith(pictureSharing(this.host.config, this.host.model))) return false;
+    if (this.isShareable(tool, args, file)) return true;
+    if (this.isShareable(tool, args, file, () => false)) this.host.egress.picturesStay ??= 'untold';
+    return false;
+  }
+
+  /**
+   * What the owner is told, once a conversation, when what it read first keeps a picture here. Not while an output that
+   * is still being judged is all there is (EgressGuard.noteLater): then pictures may go again.
+   */
+  private picturesStayNotice(): string | undefined {
+    const { egress, ephemeral } = this.host;
+    const read = egress.anyRead;
+    if (ephemeral || !read || egress.picturesStay !== 'untold') return undefined;
+    egress.picturesStay = 'told';
+    return `This conversation ${nameInOneLine(read)}, so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.`;
   }
 
   /** Counts a failed or refused call of the tool towards the heavy model, unless it asks that model itself. */

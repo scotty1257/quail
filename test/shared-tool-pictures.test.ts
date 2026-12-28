@@ -6,7 +6,8 @@ import { z } from 'zod';
 import type { StoredMessage } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { isShareable } from '../src/agent/sharedpicture';
-import { type Config, DEFAULTS, type Mode, readConfig } from '../src/config';
+import { CONFIG_TEMPLATE, type Config, DEFAULTS, type Mode, readConfig } from '../src/config';
+import { CONFIG_FIELDS } from '../src/config/fields';
 import { openedPicture } from '../src/documents/picture';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
@@ -631,6 +632,28 @@ describe('once the egress guard holds something against the conversation', TURNS
     expect(carried(lastSent(router))).toEqual(['mockup']);
   });
 
+  it.each(['screencapture -x shot.png', "sleep 1; sh -c '/usr/sbin/screencapture -x shot.png'"])(
+    'a picture of the screen that a command took stays, and a mockup still goes: %s',
+    async (command) => {
+      const s = session();
+      // The command itself doesn't run: a test must not take a picture of the Mac's screen.
+      const run = async () => {
+        writeFileSync(join(cwd, 'shot.png'), FILE);
+        return { output: 'Exit code: 0', summary: 'exit 0' };
+      };
+      replaceTool(s, { ...(builtinTool('run_command') as ToolDef), run });
+      router.script = [
+        call('run_command', { command }),
+        call('read_file', { path: 'shot.png' }),
+        ...LOOKS.mockup,
+        { content: 'No.' },
+      ];
+      await say(s, 'Take a picture of it, then look.');
+      expect(router.requests).toHaveLength(4);
+      expect(carried(lastSent(router))).toEqual(['mockup']);
+    },
+  );
+
   it('one that went before still goes, in its place', async () => {
     const s = session();
     await look(s, 'read_file');
@@ -639,6 +662,74 @@ describe('once the egress guard holds something against the conversation', TURNS
     await say(s, 'Sure?');
     expect(carried(lastSent(router))).toEqual(['read_file']);
     expect(new Set(extending(router))).toEqual(new Set([true]));
+  });
+});
+
+describe('the owner is told once why picture files stay', TURNS, () => {
+  /** Has the model read a file of the Desktop, which is held against the conversation from then on. */
+  const readNotes = (): Reply => {
+    mkdirSync(join(home, 'Desktop'), { recursive: true });
+    writeFileSync(join(home, 'Desktop', 'notes.txt'), 'hello\n');
+    return call('read_file', { path: join(home, 'Desktop', 'notes.txt') });
+  };
+  const STAY = /picture files and 3D views stay on this Mac/;
+
+  it.each(['read_file', 'view3d'] as const)('when the first one would have gone, and not again: %s', async (who) => {
+    const s = session();
+    router.script = [readNotes(), { content: 'Hello.' }];
+    expect(await say(s, 'Read my notes.')).toEqual([]);
+    const told = await look(s, who);
+    expect(told).toEqual([
+      'This conversation read ~/Desktop/notes.txt (a file outside the project), so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.',
+    ]);
+    for (const again of kinds) expect(await look(s, again), again).toEqual([]);
+    s.model = GPT;
+    expect(await look(s, 'read_file')).toEqual([]);
+  });
+
+  it('anew in the conversation that /clear starts', async () => {
+    const s = session();
+    router.script = [readNotes(), ...LOOKS.read_file, { content: 'No.' }];
+    expect((await say(s, 'Look.')).join()).toMatch(STAY);
+    s.clear();
+    expect(await look(s, 'read_file')).toEqual([]);
+    expect(carried(lastSent(router))).toEqual(['read_file']);
+    router.script = [readNotes(), ...LOOKS.read_file, { content: 'No.' }];
+    expect((await say(s, 'Look again.')).join()).toMatch(STAY);
+  });
+
+  it.each<[string, Options, Reply[]]>([
+    ['the setting is off', { on: false }, LOOKS.read_file],
+    ['quail doesn’t know that the model takes pictures', { model: 'openrouter/blind/m1' }, LOOKS.read_file],
+    ['it is a mockup, which goes', {}, LOOKS.mockup],
+    ['the file is not the project’s own', {}, [call('read_file', { path: '.quail/images/shot.png' })]],
+  ])('but not when %s', async (_, options, looks) => {
+    mkdirSync(join(cwd, '.quail', 'images'), { recursive: true });
+    writeFileSync(join(cwd, '.quail', 'images', 'shot.png'), FILE);
+    const s = session(options);
+    router.script = [readNotes(), ...looks, { content: 'No.' }];
+    expect((await say(s, 'Look.')).join()).not.toMatch(STAY);
+    expect(router.requests).toHaveLength(looks.length + 2);
+  });
+
+  it('nor when a local model sees it', async () => {
+    const s = session({ model: LOCAL });
+    local.script = [readNotes(), ...LOOKS.read_file, { content: 'Yes.' }];
+    expect(await say(s, 'Look.')).toEqual([]);
+    expect(lastSent(local)).toContain('image_url');
+  });
+
+  it('by the conversation that sent a subagent, whose own notices nobody sees', async () => {
+    const s = session({ patch: { host: local.base } });
+    const report = [
+      { content: 'No.' },
+      { content: JSON.stringify({ conclusion: 'No.', evidence: [], files: [] }) },
+      { content: 'Done.' },
+    ];
+    router.script = [readNotes(), call('task', { task: 'Look.', agent: 'general' }), ...LOOKS.read_file, ...report];
+    const told = await say(s, 'Have it looked at.');
+    expect(told.filter((text) => STAY.test(text))).toHaveLength(1);
+    expect(await look(s, 'read_file')).toEqual([]);
   });
 });
 
@@ -1095,6 +1186,12 @@ describe('the setting', () => {
       'share = true\n',
     ])
       expect(read(toml), toml).toBe(false);
+  });
+
+  it('promises of the screen only that the screen tool’s pictures never go', () => {
+    const help = CONFIG_FIELDS.find((f) => f.key === 'share.toolPictures')?.help ?? '';
+    const template = CONFIG_TEMPLATE.split('\n').find((line) => line.includes('toolPictures')) ?? '';
+    for (const text of [help, template]) expect(text).toMatch(/the screen tool['’]s/i);
   });
 
   it('is not a project’s to turn on, trusted or not', () => {
