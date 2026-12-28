@@ -25,6 +25,8 @@ const SERVER_SETTINGS: (keyof McpServerConfig)[] = [
   'headers',
   'enabled',
   'trust',
+  'permissions',
+  'sandbox',
   'startup_timeout',
 ];
 

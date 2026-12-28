@@ -19,6 +19,16 @@ export interface McpServerConfig {
   /** Tools from this server run without asking (default: only those the server marks read-only). */
   trust?: boolean;
   /**
+   * stdio, on a Mac: 'quail' gives the server the permissions that macOS gave quail, such as the calendar or the
+   * screen. Without it the server has to be given its own.
+   */
+  permissions?: 'quail';
+  /**
+   * stdio, on a Mac: false starts the server outside the sandbox that keeps it from quail's own files and the owner's
+   * mail (mcpProfile). For one that lives in a quail folder, or that starts a browser, which can't start in a sandbox.
+   */
+  sandbox?: boolean;
+  /**
    * Seconds the server gets to answer its initialize handshake at start (default: the 10 s start-up wait). For a
    * server that downloads or loads something first, such as an `npx -y` package on its first run.
    */
@@ -67,6 +77,8 @@ export interface McpTransport {
   /** The initialize handshake finished. */
   initialized(): void;
   send(body: OutgoingMessage): void;
+  /** What the owner can change when a tool failed with `error`, if the way quail runs the server may be the reason. */
+  adviceOn?(error: string): string | undefined;
   /** Close every connection and stop the server. */
   stop(): void;
 }

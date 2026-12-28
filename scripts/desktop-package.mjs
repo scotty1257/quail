@@ -32,8 +32,9 @@ export const APP_ICON = 'dist/Quail.icns';
 /**
  * What the app runs from dist/: the main process, the preload, the engine, the sidebar's Liquid Glass add-on, the CAD
  * reader's worker, the screen helper's Swift source (the engine compiles it on first use), the Caramel-2 voice's Python
- * helper (the engine runs it beside its bundle) and the web client. Nothing else from the checkout goes
- * in: not the sources, the tests, macos/, the CLI bundles or the source maps.
+ * helper (the engine runs it beside its bundle), what starts an MCP server without the app's permissions (signed with
+ * the app's other native code) and the web client. Nothing else from the checkout goes in: not the sources, the tests,
+ * macos/, the CLI bundles or the source maps.
  */
 const APP_FILES = [
   MAIN,
@@ -43,6 +44,7 @@ const APP_FILES = [
   'dist/cad-worker.js',
   'dist/screen-helper.swift',
   'dist/quail_tts.py',
+  'dist/quail-disclaim',
   'dist/web',
 ];
 

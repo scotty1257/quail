@@ -922,7 +922,8 @@ type McpSaveParams = Extract<DataRequest, { method: 'extensions.mcp.save' }>['pa
  * file may have been edited by hand). A new server may not take a name a plugin server already runs under:
  * config.toml's would win and the plugin's would silently stop. An edit that says nothing of `enabled` leaves the
  * server switched off or on as it is by now: the switch is on the row, and may have been pressed while the form was
- * open. Nothing starts until Restart servers.
+ * open. Nor does the form know what the server is kept away from (`permissions`, `sandbox`), so a program keeps that
+ * too. Nothing starts until Restart servers.
  */
 function extensionsMcpSave(params: McpSaveParams): DataResult {
   const { name, create, ...fields } = params;
@@ -940,8 +941,12 @@ function extensionsMcpSave(params: McpSaveParams): DataResult {
       );
     }
   }
-  const switched = exists ? config.mcp?.servers?.[name]?.enabled : undefined;
-  if (switched !== undefined) cfg.enabled ??= switched;
+  const saved = exists ? config.mcp?.servers?.[name] : undefined;
+  if (saved?.enabled !== undefined) cfg.enabled ??= saved.enabled;
+  if (cfg.command !== undefined) {
+    if (saved?.permissions !== undefined) cfg.permissions = saved.permissions;
+    if (saved?.sandbox !== undefined) cfg.sandbox = saved.sandbox;
+  }
   const problem = mcpServerProblem(name, cfg);
   if (problem) return failure('invalid', problem);
   return sentenceOnThrow(() => {
@@ -969,9 +974,10 @@ const SKILL_ORIGIN = /^(user|claude|agents|project|plugin:[^\s/]{1,300})$/;
 
 /**
  * Turns a skill, MCP server or plugin on or off for new conversations. A config.toml server's switch is its
- * `enabled` key there; a plugin server's and a skill's are in extensions.json. Ids are checked against their forms
- * and, for servers and plugins, against what is installed: an id nothing knows is refused, not saved. The reply to a
- * server's or a plugin's waits for the servers it starts, so the list the page reads next shows how they run.
+ * `enabled` key there; a plugin server's and a skill's are in extensions.json. A plugin server that config.toml has
+ * switched off is switched on there as well. Ids are checked against their forms and, for servers and plugins, against
+ * what is installed: an id nothing knows is refused, not saved. The reply to a server's or a plugin's waits for the
+ * servers it starts, so the list the page reads next shows how they run.
  */
 async function extensionsEnable(ctx: DataContext, params: EnableParams): Promise<DataResult> {
   const saved = saveSwitch(params);
@@ -1008,13 +1014,21 @@ function saveSwitch({ kind, id, enabled }: EnableParams): DataResult {
     readConfig(configPath());
     return save(() => setPluginEnabled(id, enabled));
   }
-  const server = effectiveMcpServers(readConfig(configPath())).find((s) => s.name === id);
+  const config = readConfig(configPath());
+  const server = effectiveMcpServers(config).find((s) => s.name === id);
   if (!server) return failure('notFound', `There is no MCP server named ${id}.`);
-  if (server.origin !== 'config') return save(() => setItemEnabled(mcpItemId(id), enabled));
+  const saveInConfig = () => saveConfigValue(configPath(), `mcp.servers.${id}`, 'enabled', enabled);
+  if (server.origin !== 'config') {
+    const isOffInConfig = config.mcp.servers[id]?.enabled === false;
+    return save(() => {
+      if (isOffInConfig) saveInConfig();
+      setItemEnabled(mcpItemId(id), enabled);
+    });
+  }
   if (!MCP_SERVER_NAME.test(id)) {
     return failure('invalid', `The server ${id} has a name quail can't write; edit config.toml by hand.`);
   }
-  return save(() => saveConfigValue(configPath(), `mcp.servers.${id}`, 'enabled', enabled));
+  return save(saveInConfig);
 }
 
 /**

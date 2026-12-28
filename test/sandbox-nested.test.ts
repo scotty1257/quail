@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error: a plain .mjs script with no type declarations.
+import { buildLauncher } from '../scripts/sense-build.mjs';
 import { canSandbox } from '../src/sandbox';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
@@ -19,7 +21,9 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
   let quail: string;
 
   beforeAll(async () => {
-    quail = join(realTempDir('inner-quail'), 'quail.mjs');
+    const folder = realTempDir('inner-quail');
+    quail = join(folder, 'quail.mjs');
+    buildLauncher(join(folder, 'quail-disclaim'));
     await build({
       entryPoints: [join(__dirname, 'fixtures', 'inner-quail.ts')],
       outfile: quail,
@@ -46,20 +50,18 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
 
   const run = async (command: string, sandbox: ToolContext['sandbox']) =>
     (await runCommandTool.run({ command } as never, { ...toolCtx(project), sandbox } as never)) as ToolResult;
-  /** The words that start a quail which runs `command` as one that only reads. */
-  const innerQuail = (command: string) => [
-    process.execPath,
-    quail,
-    JSON.stringify({ command, cwd: project, sandbox: 'reads' }),
-  ];
-  /** What such a quail answers when a command starts it in auto mode. */
-  const inner = (command: string) =>
-    run(
-      innerQuail(command)
-        .map((word) => `'${word}'`)
-        .join(' '),
-      true,
-    );
+  /** The words that start a quail which does as it is told (test/fixtures/inner-quail.ts). */
+  const quailWith = (told: Record<string, unknown>) => [process.execPath, quail, JSON.stringify(told)];
+  /** Those for one which runs `command` as one that only reads. */
+  const innerQuail = (command: string) => quailWith({ command, cwd: project, sandbox: 'reads' });
+  /** What a quail answers when a command starts it in auto mode. */
+  const inAutoMode = (words: string[]) => run(words.map((word) => `'${word}'`).join(' '), true);
+  const inner = (command: string) => inAutoMode(innerQuail(command));
+  /** The words for one which starts an MCP server that tries to read the messages, itself and through a shell. */
+  const quailWithServer = () => {
+    const args = [join(__dirname, 'fixtures', 'nosy-server.mjs'), join(home, 'Library/Messages/chat.db'), project];
+    return quailWith({ server: { command: process.execPath, args } });
+  };
 
   it('runs the commands that only read', async () => {
     const { output, sandboxBlocked } = await inner('cat README.md | head -1');
@@ -88,5 +90,17 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
     const { stdout } = spawnSync('/usr/bin/sandbox-exec', anyone, { encoding: 'utf8' });
     expect(stdout).toMatch(/sandbox_apply: Operation not permitted[\s\S]*\[exit 71\]/);
     expect(stdout).not.toContain('PRIVATE');
+  }, 30_000);
+
+  it('starts an MCP server, which is kept from what is private by the same sandbox', async () => {
+    const { output } = await inAutoMode(quailWithServer());
+    const tried = { read: 'EPERM', write: 'written', shellRead: 'refused', shellWrite: 'written' };
+    expect(output).toBe(`${JSON.stringify(tried)}\n[exit 0]`);
+  }, 30_000);
+
+  it("starts none in a sandbox that isn't quail's, and doesn't blame a browser for it", () => {
+    const anyone = ['-p', '(version 1)(allow default)', ...quailWithServer()];
+    const { stdout } = spawnSync('/usr/bin/sandbox-exec', anyone, { encoding: 'utf8' });
+    expect(stdout).toBe('exited with code 71: sandbox-exec: sandbox_apply: Operation not permitted\n');
   }, 30_000);
 });

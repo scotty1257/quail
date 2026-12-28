@@ -22,10 +22,21 @@ export interface ShadowedServer extends EffectiveServer {
 }
 
 /**
+ * What config.toml may say of a plugin's server, in a table of that name without a command or url: what the server is
+ * not kept away from, which its plugin can't say itself, and that it is off. What it runs is the plugin's to say.
+ */
+const PLUGIN_SERVER_SETTINGS = ['permissions', 'sandbox', 'enabled'] as const;
+
+/** Those of `cfg` that are set. */
+const settingsIn = (cfg: McpServerConfig): Partial<McpServerConfig> =>
+  Object.fromEntries(PLUGIN_SERVER_SETTINGS.filter((key) => cfg[key] !== undefined).map((key) => [key, cfg[key]]));
+
+/**
  * Every server, config first (in its order), then each enabled plugin's (by plugin id), and the plugin servers a
  * config server of the same name keeps out. A config server keeps its own `enabled`; a plugin server is off when
- * turned off on the Extensions page (`mcp:<name>` in `state.disabled`). A plugin server is never trusted, whatever
- * its definition says: its tools ask like any server's. Disabled servers are listed, with `enabled: false`.
+ * turned off on the Extensions page (`mcp:<name>` in `state.disabled`) or in config.toml, which can also let it out of
+ * its sandbox (PLUGIN_SERVER_SETTINGS). A plugin server is never trusted, whatever its definition or config.toml says:
+ * its tools ask like any server's. Disabled servers are listed, with `enabled: false`.
  */
 export function mergeMcpServers(
   config: Config,
@@ -33,16 +44,26 @@ export function mergeMcpServers(
   plugins: Plugin[] = enabledPlugins(state),
 ): { servers: EffectiveServer[]; shadowed: ShadowedServer[] } {
   const off = new Set(state.disabled);
-  const servers: EffectiveServer[] = Object.entries(config.mcp?.servers ?? {}).map(([name, cfg]) => ({
-    name,
-    cfg,
-    origin: 'config',
-  }));
+  const configured = config.mcp?.servers ?? {};
+  const fromPlugins = new Set(plugins.flatMap((p) => Object.keys(p.mcp)));
+  /** The table of a plugin's server, when it only has settings for it. */
+  const settings = (name: string) => {
+    const cfg = fromPlugins.has(name) && Object.hasOwn(configured, name) ? configured[name] : undefined;
+    return cfg && !cfg.command && !cfg.url ? cfg : undefined;
+  };
+  const servers: EffectiveServer[] = Object.entries(configured)
+    .filter(([name]) => !settings(name))
+    .map(([name, cfg]) => ({ name, cfg, origin: 'config' }));
   const taken = new Set(servers.map((s) => s.name));
   const shadowed: ShadowedServer[] = [];
   for (const p of plugins) {
     for (const [name, def] of Object.entries(p.mcp)) {
-      const cfg: McpServerConfig = { ...def, trust: false, ...(off.has(mcpItemId(name)) ? { enabled: false } : {}) };
+      const cfg: McpServerConfig = {
+        ...def,
+        ...settingsIn(settings(name) ?? {}),
+        trust: false,
+        ...(off.has(mcpItemId(name)) ? { enabled: false } : {}),
+      };
       const server: EffectiveServer = { name, cfg, origin: `plugin:${p.id}` };
       if (taken.has(name)) {
         shadowed.push({ ...server, reason: `config.toml has a server named ${name}, which is used instead` });

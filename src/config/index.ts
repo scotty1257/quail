@@ -176,7 +176,8 @@ export interface Config {
   };
   /**
    * MCP servers: [mcp.servers.<name>] with command, args, env (stdio) or url, headers (HTTP), and enabled, trust,
-   * startup_timeout.
+   * startup_timeout. On a Mac, one with a command also takes permissions and sandbox, for what quail keeps it away
+   * from; those two and `enabled = false` work for a plugin's server too, in a table of its name without a command.
    */
   mcp: { servers: Record<string, McpServerConfig> };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
@@ -942,6 +943,8 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # env = { }
 # trust = false
 # startup_timeout = 10         # seconds to answer the start-up handshake (raise it for a slow first npx download)
+# sandbox = false              # Mac: let it read quail's own files and your mail; needed to start a browser
+# permissions = "quail"        # Mac: give it the permissions macOS gave quail, such as your calendar or screen
 # [mcp.servers.remote]         # or a streamable-HTTP server
 # url = "https://example.com/mcp"
 # headers = { Authorization = "Bearer $REMOTE_MCP_TOKEN" }   # $NAME is read from the environment

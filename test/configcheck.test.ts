@@ -419,9 +419,11 @@ describe('parseConfigText', () => {
     },
   );
   it('takes a server’s setting in capitals for the setting, not for a variable', () => {
-    const { skipped } = parseConfigText('[mcp.servers.gh]\nCOMMAND = "gh-mcp"\nENABLED = false\nTRUST = true\n');
+    const { skipped } = parseConfigText(
+      '[mcp.servers.gh]\nCOMMAND = "gh-mcp"\nENABLED = false\nTRUST = true\nPERMISSIONS = "quail"\nSANDBOX = false\n',
+    );
     expect(skipped).toEqual(
-      ['command', 'enabled', 'trust'].map((key) => ({
+      ['command', 'enabled', 'trust', 'permissions', 'sandbox'].map((key) => ({
         path: `mcp.servers.gh.${key.toUpperCase()}`,
         message: `unknown setting — did you mean \`mcp.servers.gh.${key}\`?`,
       })),

@@ -1,6 +1,7 @@
 import { chmodSync, copyFileSync, writeFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { launcher } from './launcher.mjs';
+import { buildLauncher } from './sense-build.mjs';
 import { buildMockupFrame, copyWebStatic, webBuildOptions } from './web-build.mjs';
 
 // The app bundle. Dependencies stay external (node_modules).
@@ -55,6 +56,9 @@ copyFileSync('src/screen/helper.swift', 'dist/screen-helper.swift');
 
 // The Caramel-2 TTS helper's Python source, run as a subprocess (src/voice/tts.ts looks for it beside the bundle).
 copyFileSync('src/voice/quail_tts.py', 'dist/quail_tts.py');
+
+// On a Mac, what starts an MCP server without quail's permissions (src/sandbox.ts looks for it beside the bundle).
+buildLauncher();
 
 // The launcher (see scripts/launcher.mjs for why it is a separate module).
 writeFileSync('dist/quail.js', launcher('./app.js'));

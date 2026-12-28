@@ -32,6 +32,8 @@ export interface Plugin {
   agentsDir?: string;
   /** Already translated and named `<plugin>-<server>`. */
   mcp: Record<string, McpServerConfig>;
+  /** The file inside the plugin that plugin.json names for its servers, whether or not it is there. */
+  mcpFile?: string;
   /** What quail ignores or couldn't use, one sentence each. */
   problems: string[];
 }
@@ -136,6 +138,7 @@ function readPlugin(base: string, id: string, entries: unknown): Plugin | { reas
     problems.push('hooks are not supported in quail; they are ignored');
 
   const mcp = readPluginMcp(name, root, m.mcpServers, problems);
+  const mcpFile = typeof m.mcpServers === 'string' ? join(root, m.mcpServers) : undefined;
 
   const author = typeof m.author === 'string' ? m.author : m.author?.name;
   return {
@@ -149,6 +152,7 @@ function readPlugin(base: string, id: string, entries: unknown): Plugin | { reas
     ...folder('commandsDir', subdir(root, 'commands')),
     ...folder('agentsDir', subdir(root, 'agents')),
     mcp,
+    ...(mcpFile && inside(mcpFile, root) ? { mcpFile } : {}),
     problems,
   };
 }

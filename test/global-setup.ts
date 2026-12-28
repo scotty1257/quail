@@ -3,6 +3,8 @@ import { basename, dirname, join, sep } from 'node:path';
 import type { TestProject } from 'vitest/node';
 // @ts-expect-error: a plain .mjs script with no type declarations.
 import { stateFolders } from '../scripts/run-tests.mjs';
+// @ts-expect-error: the same.
+import { buildLauncher } from '../scripts/sense-build.mjs';
 import { changedPaths, realQuailDirs, snapshotTrees, type TreeSnapshot } from './home-guard';
 
 declare module 'vitest' {
@@ -77,6 +79,8 @@ export function withoutKeeperFiles(tree: TreeSnapshot, roots: string[], state: s
 export default function setup(project: TestProject) {
   const dirs = realQuailDirs();
   const state: string[] = stateFolders();
+  // Without it no MCP server starts, and a checkout that was never built has none.
+  buildLauncher();
   project.provide('realQuailDirs', [...dirs, ...state]);
   const removeTemp = ownTempFolder();
   if (process.env.QUAIL_TESTS_GUARDED) return removeTemp;

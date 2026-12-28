@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFile, readFileSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error: a plain .mjs script with no type declarations.
+import { buildLauncher } from '../scripts/sense-build.mjs';
 import { canSandbox, KILL_GRACE_MS, LOOK_AGAIN_MS } from '../src/sandbox';
 import { runHooks, runShell } from '../src/settings';
 import { jobsTool, killAllJobs, killJob, runCommandTool, runningJobs, startJob } from '../src/tools/shell';
@@ -52,7 +54,10 @@ afterEach(() => {
 describe('when quail ends', () => {
   let quail: string;
   beforeAll(async () => {
-    quail = join(tempDir('command-quail'), 'quail.mjs');
+    const folder = tempDir('command-quail');
+    quail = join(folder, 'quail.mjs');
+    // Beside the bundle, as scripts/build.mjs has it: what starts an MCP server.
+    buildLauncher(join(folder, 'quail-disclaim'));
     await build({
       entryPoints: [join(__dirname, 'fixtures', 'command-quail.ts')],
       outfile: quail,

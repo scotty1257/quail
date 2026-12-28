@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rerunQuestion } from '../src/agent/rerun';
@@ -16,10 +25,20 @@ import {
   recallDir,
 } from '../src/paths';
 import { PRIVATE_LIBRARY } from '../src/privatepaths';
-import { canSandbox, sandboxBlocksWrite, sandboxProfile, sandboxRootProblem } from '../src/sandbox';
+import {
+  canSandbox,
+  isClosedToServers,
+  mcpProfile,
+  readingProfile,
+  sandboxBlocksWrite,
+  sandboxProfile,
+  sandboxRootProblem,
+  spawnGuarded,
+} from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
+import { entry, install, installPlugins, makePlugin } from './fake-plugins';
 import { realTempDir } from './helpers';
 
 const ctx = (cwd: string, sandbox: boolean | 'reads' = false) => ({
@@ -189,6 +208,13 @@ describe('what is private', () => {
     },
     30_000,
   );
+
+  it.runIf(canSandbox)('leaves /dev/null open when one of its folders is a link to it', () => {
+    rmSync(recallDir(), { recursive: true });
+    symlinkSync('/dev/null', recallDir());
+    for (const profile of [sandboxProfile(project), readingProfile()])
+      expect(spawnSync('/usr/bin/sandbox-exec', ['-p', profile, '/bin/cat', '/dev/null']).status).toBe(0);
+  });
 
   it.runIf(canSandbox)(
     "leaves ~/.ssh and the rest of the home folder readable, and the size of quail's own files in sight",
@@ -713,5 +739,322 @@ describe('the home folder as the project', () => {
     expect(result.isError).toBe(true);
     expect(result.output).toMatch(/project folder/);
     expect(existsSync(join(home, 'marker'))).toBe(false);
+  });
+});
+
+describe.runIf(canSandbox)('the sandbox of MCP servers', () => {
+  const DOTFILES = 'dotfiles/quail.toml';
+
+  beforeEach(() => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', join(home, '.config/quail'));
+    vi.stubEnv('QUAIL_DATA_DIR', join(home, '.local/share/quail'));
+    vi.stubEnv('QUAIL_STATE_DIR', join(home, '.local/state/quail'));
+    vi.stubEnv('QUAIL_DB', join(home, 'elsewhere/mine.db'));
+    write(DOTFILES);
+    for (const file of ['persona.md', 'commands/deploy.md']) write(join('.config/quail', file));
+    for (const file of ['.local/share/quail/history.jsonl', 'Library/Mail/inbox', 'elsewhere/mine.db']) write(file);
+    // As people keep their settings in a repository of their own, and large things on another disk.
+    for (const file of ['dotfiles/own.md', 'disk/old.jsonl']) write(file);
+    symlinkSync(join(home, DOTFILES), configPath());
+    symlinkSync(join(home, 'dotfiles/own.md'), join(home, '.config/quail/commands/own.md'));
+    symlinkSync(join(home, 'disk/old.jsonl'), join(home, '.local/share/quail/old.jsonl'));
+    for (const file of ['dotfiles/zshrc', '.config/other/settings', 'elsewhere/notes']) write(file, 'open');
+  });
+
+  const write = (path: string, text = 'PRIVATE') => {
+    mkdirSync(dirname(join(home, path)), { recursive: true });
+    writeFileSync(join(home, path), `${text}\n`);
+  };
+  const run = (command: string, ...before: string[]) => {
+    const [program, ...args] = [...before, '/bin/sh', '-c', command];
+    const { status, stdout } = spawnSync(program!, args, { cwd: home, encoding: 'utf8' });
+    return { worked: status === 0, stdout };
+  };
+  const asServer = (command: string, profile = mcpProfile()) => run(command, '/usr/bin/sandbox-exec', '-p', profile);
+  /** That a server is refused a command which works for anyone else. */
+  const expectRefused = (command: string, profile?: string) => {
+    expect(asServer(command, profile), command).toEqual({
+      worked: false,
+      stdout: expect.not.stringContaining('PRIVATE'),
+    });
+    expect(run(command).worked, `${command}, outside the sandbox`).toBe(true);
+  };
+  /** Copies a whole folder in one call, as `cp -c` does a file. */
+  const clone = (from: string, to: string) =>
+    `perl -e 'exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) != 0)' ${from} ${to}`;
+
+  it.each([
+    ['cat .config/quail/persona.md'],
+    ['cat .config/quail/config.toml'],
+    [`cat ${DOTFILES}`],
+    ['cat dotfiles/own.md'],
+    ['cat disk/old.jsonl'],
+    ['cat .CONFIG/Quail/persona.md'],
+    ['cat .local/share/quail/history.jsonl'],
+    ['cat elsewhere/mine.db'],
+    ['cat Library/Mail/inbox'],
+    ['ls .config/quail'],
+    ['ls Library/Mail'],
+    ['ln .config/quail/persona.md copy && cat copy'],
+    ['cp -R .config copy-$$; cat copy-$$/quail/persona.md'],
+  ])('refuses to read what is private: %s', expectRefused);
+
+  it.each([
+    ['echo "sandbox = false" >> .config/quail/config.toml'],
+    [`echo "sandbox = false" >> ${DOTFILES}`],
+    ['echo new > .config/quail/commands/new.md'],
+    ['echo new > .local/share/quail/new'],
+    ['mkdir -p .local/state/quail'],
+    ['echo new > elsewhere/mine.db-wal'],
+    ['rm .config/quail/persona.md'],
+    ['chmod 777 .config/quail'],
+  ])('refuses to change it: %s', expectRefused);
+
+  it.each([
+    ['mv .config old && cat old/quail/persona.md'],
+    ['mv .local/share old && cat old/quail/history.jsonl'],
+    ['mv Library old && cat old/Mail/inbox'],
+    ['mv elsewhere old && cat old/mine.db'],
+    [`mv dotfiles old && cat old/quail.toml`],
+    [`${clone('.config', 'copy')} && cat copy/quail/persona.md`],
+    [`${clone('Library', 'copy')} && cat copy/Mail/inbox`],
+    [`${clone('.', '../copy-$$')} && cat ../copy-$$/.config/quail/persona.md`],
+    ['mkdir -p mine && ln -s "$PWD/mine" .local/state'],
+    ['mkdir -p mine/quail && mv mine .local/state'], // not there yet
+  ])('refuses to move, copy or exchange a folder above it: %s', expectRefused);
+
+  it.each([
+    ['cat dotfiles/zshrc .config/other/settings elsewhere/notes'],
+    ['echo new > .config/other/new && mv .config/other .config/another'],
+    ['echo new > elsewhere/new && rm elsewhere/notes'],
+    ['mkdir -p .local/share/other/new .config && ls .local/share .config Library'],
+    ['mkdir a && mv a b && ln -s "$PWD/b" c'],
+    ['ps -p $$'],
+  ])('leaves the rest open: %s', (command) => {
+    expect(asServer(command).worked).toBe(true);
+  });
+
+  it.each([['mkdir -p mine/quail && ln -sfh mine .config'], ['mv dotfiles/config old && cat old/quail/persona.md']])(
+    'refuses to exchange a link on the way to it, or what it leads to: %s',
+    (command) => {
+      renameSync(join(home, '.config'), join(home, 'dotfiles/config'));
+      symlinkSync('dotfiles/config', join(home, '.config'));
+      expectRefused(command);
+    },
+  );
+
+  it('keeps the commands of Claude Code’s plugins as they are, which quail runs as the owner’s', () => {
+    const { sp, bare } = installPlugins({
+      sp: { commands: { 'deploy.md': 'Deploy it.' } },
+      bare: { skills: { tdd: 'Test first.' } },
+    });
+    const plugins = join(home, '.claude/plugins');
+    expect(asServer(`cat ${sp}/commands/deploy.md ${plugins}/installed_plugins.json`).worked).toBe(true);
+    expect(asServer(`mkdir ${sp}/node_modules && echo {} > ${bare}/.cache`).worked).toBe(true);
+    expectRefused(`echo new > ${sp}/commands/deploy.md`);
+    expectRefused(`mkdir ${bare}/commands`);
+    expectRefused(`cp -R ${sp} mine && mv ${sp} old && mv mine ${sp}`);
+    expectRefused(`cp ${plugins}/installed_plugins.json mine && mv mine ${plugins}/installed_plugins.json`);
+  });
+
+  it('and a command of theirs that is a link to another file of the plugin', () => {
+    const { sp } = installPlugins({ sp: { commands: { 'plain.md': 'Go.' } } });
+    write('.claude/plugins/cache/market/sp/1.0.0/shared/deploy.md', 'Deploy it.');
+    symlinkSync('../shared/deploy.md', join(sp, 'commands/deploy.md'));
+    expect(asServer(`cat ${sp}/commands/deploy.md && echo new > ${sp}/shared/other.md`).worked).toBe(true);
+    expectRefused(`echo new > ${sp}/shared/deploy.md`);
+    expectRefused(`mv ${sp}/shared old && cp -R old ${sp}/shared`);
+  });
+
+  it('and which servers they bring, wherever a plugin says so', () => {
+    const { sp } = installPlugins({ sp: { mcp: { db: { command: 'node' } } } });
+    const named = makePlugin('named', {}, { name: 'named', mcpServers: './config/servers.json' });
+    const broad = makePlugin('broad', {}, { name: 'broad', mcpServers: '../../../../../../..' });
+    install({ 'sp@market': [entry(sp)], 'named@market': [entry(named)], 'broad@market': [entry(broad)] });
+    write('.claude/plugins/cache/market/named/1.0.0/config/servers.json', '{}');
+    expect(asServer(`cat ${sp}/.mcp.json && echo new > ${named}/config/other.json`).worked).toBe(true);
+    for (const file of [`${sp}/.mcp.json`, `${sp}/.claude-plugin/plugin.json`, `${named}/config/servers.json`])
+      expectRefused(`echo {} > ${file}`);
+    expectRefused(`echo {} > ${named}/.mcp.json`); // not there yet
+  });
+
+  it('and the file for that in a folder which is not there yet', () => {
+    const named = makePlugin('named', {}, { name: 'named', mcpServers: './config/servers.json' });
+    install({ 'named@market': [entry(named)] });
+    expectRefused(`mkdir -p mine && echo {} > mine/servers.json && mv mine ${named}/config`);
+  });
+
+  it('and all that of a plugin, or a version of one, that is installed while a server runs', () => {
+    installPlugins({ sp: { commands: { 'deploy.md': 'Deploy it.' } } });
+    const profile = mcpProfile();
+    const cache = join(home, '.claude/plugins/cache');
+    const next = join(cache, 'market/sp/1.1.0');
+    for (const file of ['commands/deploy.md', '.claude-plugin/plugin.json', '.mcp.json', 'node_modules/a/commands/b'])
+      write(join('.claude/plugins/cache/market/sp/1.1.0', file), '{}');
+    mkdirSync(join(cache, 'other/new/1.0.0'), { recursive: true });
+    expect(asServer(`cat ${next}/commands/deploy.md && mkdir ${next}/data`, profile).worked).toBe(true);
+    expect(asServer(`echo new > ${next}/node_modules/a/commands/b`, profile).worked).toBe(true);
+    for (const file of ['commands/deploy.md', 'commands/new.md', '.claude-plugin/plugin.json', '.mcp.json'])
+      expectRefused(`echo new > ${next}/${file}`, profile);
+    expectRefused(`mkdir ${cache}/other/new/1.0.0/Commands`, profile);
+    expectRefused(`cp -R ${next} mine && mv ${next} old && mv mine ${next}`, profile);
+    expectRefused(`mkdir -p early/commands && mv early ${cache}/market/sp/1.2.0`, profile);
+  });
+
+  it.each([['.claude'], ['.claude/plugins/cache']])('and all that where %s is a link', (link) => {
+    installPlugins({ sp: { commands: { 'deploy.md': 'Deploy it.' } } });
+    mkdirSync(join(home, 'big'));
+    renameSync(join(home, link), join(home, 'big/claude'));
+    symlinkSync(join(home, 'big/claude'), join(home, link));
+    const profile = mcpProfile();
+    write('.claude/plugins/cache/market/sp/1.1.0/commands/deploy.md', 'Deploy it.');
+    const next = '.claude/plugins/cache/market/sp/1.1.0';
+    expect(asServer(`cat ${next}/commands/deploy.md && mkdir ${next}/data`, profile).worked).toBe(true);
+    expectRefused(`echo new > ${next}/commands/deploy.md`, profile);
+    // quail follows a link to any folder in ~/.claude/plugins, so one that a server filled would do.
+    expectRefused(`mkdir -p .claude/plugins/mine && ln -sfn "$PWD/.claude/plugins/mine" ${link}`, profile);
+    expectRefused('mkdir -p ready/claude && mv big old && mv ready big', profile);
+  });
+
+  it('and that where the path of the home folder has signs of a pattern in it', () => {
+    vi.stubEnv('HOME', join(home, 'Mac+ (old) [1] {2} $x'));
+    const [bare, sp] = [makePlugin('bare'), makePlugin('sp', { commands: { 'deploy.md': 'Deploy it.' } })];
+    expect(asServer(`echo new > '${bare}/notes'`).worked).toBe(true);
+    expectRefused(`echo new > '${sp}/commands/deploy.md'`);
+    expectRefused(`mv '${bare}' old`);
+  });
+
+  describe('what decides which programs quail runs outside it', () => {
+    beforeEach(() => {
+      vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'));
+      vi.stubEnv('PATH', [join(home, '.local/bin'), '/usr/bin', '/bin'].join(':'));
+      for (const file of ['.gitconfig', '.config/git/config', '.zshrc', 'dotfiles/zprofile']) write(file, 'open');
+      symlinkSync('dotfiles/zprofile', join(home, '.zprofile'));
+      mkdirSync(join(home, '.local/bin'));
+    });
+
+    it.each([
+      ['echo new >> .gitconfig'],
+      ['rm .gitconfig'],
+      ['echo new > mine && mv mine .gitconfig'],
+      ['ln .gitconfig mine && echo new >> mine'],
+      ['echo new >> .config/git/config'],
+      ['mv .config/git old && mkdir .config/git'],
+      ['echo new >> .zshrc'],
+      ['echo new > .zshenv'], // not there yet
+      ['echo new > .zshrc.zwc'], // zsh takes this one when it is newer
+      ['echo new > .bash_profile'],
+      ['echo new >> dotfiles/zprofile'],
+      ['ln -sf mine .zprofile'],
+      ['echo new > .local/bin/git'],
+      ['mv .local/bin old && mkdir .local/bin'],
+    ])('stays as it is: %s', expectRefused);
+
+    it.each([
+      ['mkdir -p mine/bin && echo new > mine/bin/git && mv mine .new'],
+      ['mkdir -p mine/bin && mv mine .New'], // the same place on this disk
+      ['mkdir .new'],
+      ['mkdir -p mine/er/bin && mv mine .config/deep'],
+    ])('stays without a PATH folder that is not there yet: %s', (command) => {
+      vi.stubEnv('PATH', [join(home, '.new/bin'), join(home, '.config/deep/er/bin'), '/usr/bin', '/bin'].join(':'));
+      expectRefused(command);
+    });
+
+    it('can be read, and what lies beside it changed', () => {
+      expect(asServer('cat .gitconfig .config/git/config .zshrc .zprofile && ls .local/bin').worked).toBe(true);
+      expect(asServer('echo new > .zsh_history && echo new > dotfiles/vimrc && mkdir .local/lib').worked).toBe(true);
+    });
+
+    it('stays so where a variable names another place for it', () => {
+      vi.stubEnv('GIT_CONFIG_GLOBAL', join(home, 'elsewhere/gitconfig'));
+      vi.stubEnv('GIT_CONFIG_SYSTEM', join(home, 'elsewhere/system'));
+      vi.stubEnv('GIT_EXEC_PATH', join(home, 'elsewhere/git-core'));
+      vi.stubEnv('BASH_ENV', join(home, 'elsewhere/bashenv'));
+      vi.stubEnv('ZDOTDIR', join(home, 'zsh'));
+      for (const folder of ['zsh', 'elsewhere/git-core']) mkdirSync(join(home, folder));
+      expectRefused('echo new > elsewhere/gitconfig');
+      expectRefused('echo new > elsewhere/system');
+      expectRefused('echo new > elsewhere/git-core/git'); // `git status` starts one for a submodule
+      expectRefused('echo new > elsewhere/bashenv');
+      expectRefused('echo new > zsh/.zshrc');
+      expectRefused('echo new > .zshenv'); // zsh reads this one before it knows
+    });
+
+    it.each([
+      ['GIT_CONFIG_GLOBAL', '/dev/null'], // no such settings
+      ['GIT_CONFIG_GLOBAL', ''],
+      ['GIT_CONFIG_GLOBAL', 'gitconfig'],
+      ['GIT_CONFIG_SYSTEM', '/dev/null'],
+      ['BASH_ENV', ''],
+      ['ZDOTDIR', '/dev/null'],
+      ['ZDOTDIR', ''],
+    ])('closes nothing more where %s is no place for it: %j', (name, value) => {
+      vi.stubEnv(name, undefined);
+      const without = mcpProfile();
+      vi.stubEnv(name, value);
+      expect(mcpProfile()).toBe(without);
+      expect(asServer('echo new > /dev/null').worked).toBe(true);
+    });
+
+    it.each([['.zlogout'], ['.config/git'], ['.local/share/quail/history.jsonl']])(
+      'leaves /dev/null open where %s is a link to it, and the link as it is',
+      (link) => {
+        rmSync(join(home, link), { recursive: true, force: true });
+        symlinkSync('/dev/null', join(home, link));
+        expect(asServer('echo new > /dev/null && cat /dev/null').worked).toBe(true);
+        expect(isClosedToServers('/dev/null')).toBe(false);
+        expectRefused(`ln -sfn "$PWD/mine" ${link}`);
+      },
+    );
+
+    describe('the tools of a project on PATH', () => {
+      const inFolder = (folder: string) => vi.spyOn(process, 'cwd').mockReturnValue(folder);
+      const onPath = (tools: string) => {
+        mkdirSync(join(home, tools), { recursive: true });
+        vi.stubEnv('PATH', [join(home, tools), '/usr/bin', '/bin'].join(':'));
+      };
+      afterEach(() => vi.restoreAllMocks());
+
+      it.each([['proj/node_modules/.bin'], ['proj/.venv/bin']])(
+        'are open to an install in that project: %s',
+        (tools) => {
+          onPath(tools);
+          inFolder(project);
+          expect(asServer(`echo new > ${tools}/tsc`).worked).toBe(true);
+        },
+      );
+
+      it.each([
+        ['.venv/bin', 'proj'], // turned on by .zshrc, say, and there in every project
+        ['tools/node_modules/.bin', 'proj'],
+        ['.venv/bin', '.'], // where the app runs quail
+        ['proj/node_modules/.bin', '.'],
+        ['proj/node_modules/.bin', '..'],
+      ])('stay as they are when quail is in no project that has them: %s, in ~/%s', (tools, folder) => {
+        onPath(tools);
+        inFolder(join(home, folder));
+        expectRefused(`echo new > ${tools}/git`);
+      });
+    });
+
+    // Not tried: a profile that left it open would change this Mac's own.
+    it("holds the config of Homebrew's git", () => {
+      expect(mcpProfile()).toContain('(subpath "/opt/homebrew/etc/gitconfig")');
+    });
+  });
+});
+
+describe.runIf(canSandbox)('a program that is to have permissions of its own', () => {
+  it('is not started when the launcher is not there', async () => {
+    vi.stubEnv('QUAIL_DISCLAIM_BIN', join(home, 'no-launcher'));
+    const env = { PATH: '/usr/bin:/bin' };
+    // One that is there, and one that comes to be there between the look for it and the start.
+    for (const command of ['/usr/bin/touch', 'no-such-program']) {
+      const { child, onEnded } = spawnGuarded(command, [join(home, 'started')], { env, ownPermissions: true });
+      child.on('error', () => {});
+      expect(await new Promise((resolve) => onEnded(resolve))).not.toBe(0);
+      expect(child.spawnfile).toBe('/bin/bash');
+    }
+    expect(existsSync(join(home, 'started'))).toBe(false);
   });
 });

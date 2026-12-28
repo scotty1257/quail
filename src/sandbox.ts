@@ -1,9 +1,21 @@
 import { type ChildProcessByStdio, spawn, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import { configPath, ownPrivatePaths, type PrivatePath } from './paths';
+import { fileURLToPath } from 'node:url';
+import { discoverPlugins } from './extensions/plugins';
+import {
+  claudePluginsDir,
+  commandsDir,
+  configDir,
+  configPath,
+  dataDir,
+  ownPrivatePaths,
+  type PrivatePath,
+  stateDir,
+} from './paths';
 import { inOneLook, oncePerLook, onTheWay, realTarget, within } from './pathutil';
 import { PRIVATE_LIBRARY } from './privatepaths';
 import { childEnv } from './util/childenv';
@@ -12,8 +24,9 @@ import { startProblem } from './util/program';
 /**
  * The macOS sandbox that auto mode runs shell commands in (and every mode those that only read, see readingProfile),
  * and the one way quail spawns a shell command: run_command, background jobs, hooks and checks all go through
- * spawnSandboxed, so they share the process-group stop and the Seatbelt profile. MCP servers share the stop alone
- * (spawnGuarded). It lives outside src/tools so settings.ts (hooks and checks) doesn't depend on a tool.
+ * spawnSandboxed, so they share the process-group stop and the Seatbelt profile. MCP servers share the stop
+ * (spawnGuarded) and have a profile of their own (mcpProfile). It lives outside src/tools so settings.ts (hooks and
+ * checks) doesn't depend on a tool.
  */
 
 // ── the sandbox profile ─────────────────────────────────────────────────────
@@ -43,12 +56,17 @@ const inside = (root: string, p: string) => within(root.toLowerCase(), p.toLower
 /** Package-manager bin folders inside the project that installs must be able to write (see protectedPathDirs). */
 const PROJECT_TOOL_BINS = /\/(?:node_modules\/\.bin|\.?venv\/bin)$/;
 
+/** Whether a PATH folder, by its real path, holds the project's own tools. */
+const isProjectTools = (project: string, dir: string) => inside(project, dir) && PROJECT_TOOL_BINS.test(dir);
+
+/** The folders on PATH, as they are written there. */
+const pathEntries = () => (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
+
 function protectedPathDirs(writable: string[], project: string): string[] {
-  const entries = (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
   const dirs = new Set<string>();
-  for (const dir of entries.map(realish)) {
+  for (const dir of pathEntries().map(realish)) {
     if (!writable.some((area) => inside(area, dir))) continue;
-    if (inside(project, dir) && PROJECT_TOOL_BINS.test(dir)) continue;
+    if (isProjectTools(project, dir)) continue;
     dirs.add(dir);
   }
   return [...dirs];
@@ -105,8 +123,12 @@ type Area = Pick<PrivatePath, 'path' | 'isStart'>;
 /** The folders of PRIVATE_LIBRARY. */
 const privateLibrary = (): Area[] => PRIVATE_LIBRARY.map(({ path }) => ({ path: join(homedir(), 'Library', path) }));
 
-/** The areas by real path, which is the one that macOS goes by. */
-const reallyAt = (areas: Area[]): Area[] => areas.map(({ path, isStart }) => ({ path: realish(path), isStart }));
+/**
+ * The areas by real path, which is the one that macOS goes by. Without those that lead to a device: a history or
+ * settings that are a link to /dev/null aren't there, and a rule for them would close /dev/null to every program.
+ */
+const reallyAt = (areas: Area[]): Area[] =>
+  areas.map(({ path, isStart }) => ({ path: realish(path), isStart })).filter(({ path }) => !inside('/dev', path));
 
 /** What no command changes without a question: what is private, and the settings that say what quail may do by itself. */
 const guardedAreas = (): Area[] =>
@@ -187,6 +209,150 @@ function privateRules(): string {
 export function readingProfile(): string {
   const areas = reallyAt([...privateLibrary(), ...ownPrivatePaths()]);
   return `(version 1)\n(allow default)\n(deny file-read-data\n  ${areas.map(filterFor).join('\n  ')})`;
+}
+
+/** What the links right in a folder of quail's lead to: with dotfiles, config.toml itself is in another folder. */
+function linkedFrom(folder: string): Area[] {
+  try {
+    const entries = readdirSync(folder, { withFileTypes: true });
+    return entries.filter((entry) => entry.isSymbolicLink()).map(({ name }) => ({ path: join(folder, name) }));
+  } catch {
+    return []; // not there yet
+  }
+}
+
+/**
+ * What is closed to an MCP server: what is private, and quail's own folders whole, wherever the variables and links of
+ * this Mac put them. The database holds what quail may do by itself, and the settings name programs that quail starts
+ * outside any sandbox (hooks, the shell parts of commands, `sandbox = false` itself).
+ */
+const closedToServers = (): Area[] => [
+  ...privateLibrary(),
+  ...ownPrivatePaths(),
+  ...[configDir(), dataDir(), stateDir()].map((path) => ({ path })),
+  ...[configDir(), commandsDir(), dataDir()].flatMap(linkedFrom),
+];
+
+/** Whether a path is in what is closed to MCP servers, so that one which needs it can be told so. */
+export const isClosedToServers = (path: string): boolean =>
+  inOneLook(() => reallyAt(closedToServers()).some((area) => isInArea(area, realish(path))));
+
+/** What the owner's shell runs as it starts, bash's files too. zsh prefers a compiled one (.zwc) that is newer. */
+const SHELL_STARTUP = [
+  ...['.zshenv', '.zprofile', '.zshrc', '.zlogin', '.zlogout'].flatMap((name) => [name, `${name}.zwc`]),
+  ...['.bash_profile', '.bash_login', '.profile', '.bashrc'],
+];
+
+/**
+ * The settings of the programs that quail starts for itself, which name programs in their turn: git's (its `status`
+ * runs what `core.fsmonitor` says) and the shell's (the app asks a login shell for the environment, and every command
+ * runs in one). Homebrew's git has a file of its own that needs no administrator.
+ */
+function programSettings(): Area[] {
+  const { GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_EXEC_PATH, XDG_CONFIG_HOME } = process.env;
+  const { BASH_ENV, ZDOTDIR } = process.env;
+  // Nothing for a relative path, which is another place in every folder.
+  const places = (...paths: (string | undefined)[]) => paths.flatMap((path) => (path?.startsWith('/') ? [path] : []));
+  const git = [
+    ...[join(homedir(), '.gitconfig'), join(XDG_CONFIG_HOME || join(homedir(), '.config'), 'git')],
+    // The last of these is no file: git takes its own programs from that folder.
+    ...['/opt/homebrew/etc/gitconfig', ...places(GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_EXEC_PATH)],
+  ];
+  const shell = [homedir(), ...places(ZDOTDIR)].flatMap((folder) => SHELL_STARTUP.map((name) => join(folder, name)));
+  // bash reads the file that BASH_ENV names before it runs a command.
+  return [...git, ...shell, ...places(BASH_ENV)].map((path) => ({ path }));
+}
+
+/**
+ * What quail itself runs from, and the launcher: the whole app when its code is in one, since the package.json there
+ * names what starts and Electron lies beside it, or else the folder of its code and the packages beside that.
+ */
+function ownPrograms(): Area[] {
+  const app = /^.*?\.app(?=\/Contents\/)/.exec(codeFolder())?.[0];
+  const code = app ? [app] : [codeFolder(), join(codeFolder(), '..', 'node_modules')];
+  return [...code, launcherPath()].map((path) => ({ path }));
+}
+
+/**
+ * What Claude Code's plugins lend quail that says what runs: their list, their commands, whose shell parts run as the
+ * owner's own do, without a question, and the files that define their MCP servers.
+ */
+const pluginSettings = (): Area[] => [
+  { path: join(claudePluginsDir(), 'installed_plugins.json') },
+  ...discoverPlugins().plugins.flatMap(({ root, mcpFile }) => {
+    const files = ['commands', '.claude-plugin', '.mcp.json'].map((name) => ({ path: join(root, name) }));
+    return [...files, ...linkedFrom(join(root, 'commands')), ...(mcpFile ? [{ path: mcpFile }] : [])];
+  }),
+];
+
+/** Where Claude Code installs its plugins. */
+const pluginCache = () => join(claudePluginsDir(), 'cache');
+
+/**
+ * The same of any plugin in Claude Code's cache, as filters: one may be installed, or get a new version, while a server
+ * runs. `settings` is what says what runs; `folders` are those above that, down to the one of a version, which is
+ * <marketplace>/<plugin>/<version>. Each name is written out, since a `{3}` in a filter matches nothing, without an error.
+ */
+function cachedPlugins(): { settings: string; folders: string } {
+  const cache = realish(pluginCache()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const name = '/[^/]+';
+  return {
+    settings: `(regex ${quoted(`^${cache}${name}${name}${name}/(commands|\\.claude-plugin|\\.mcp\\.json)(/|$)`)})`,
+    folders: `(regex ${quoted(`^${cache}(${name})?(${name})?(${name})?$`)})`,
+  };
+}
+
+/**
+ * The folders on PATH that no MCP server changes, since a program put there would be taken for the real one: all but the
+ * tools of the project that quail runs in, which installs fill. The app runs quail in the home folder, which is no
+ * project: a `.venv/bin` on PATH is then there whatever the owner works on.
+ */
+function keptPathDirs(): Area[] {
+  const folder = process.cwd();
+  const isInProject = !sandboxRootProblem(folder);
+  const isOpen = (dir: string) => isInProject && isProjectTools(realish(folder), realish(dir));
+  return pathEntries().flatMap((path) => (isOpen(path) ? [] : [{ path }]));
+}
+
+/** What an MCP server may read but not change: all that decides which programs quail runs outside its sandbox. */
+const keptFromServers = (): Area[] => [...ownPrograms(), ...keptPathDirs(), ...programSettings(), ...pluginSettings()];
+
+/**
+ * The profile an MCP server runs in, with all it starts: somebody else's program, running as the owner. Everything is
+ * open to it but what is private and quail's own (closedToServers), which it can't list, read or change, and what
+ * decides which programs quail runs (keptFromServers), which it can't change.
+ *
+ * The folders above those stay open, but as they are: none is moved, copied whole (`clonefile` gives a readable copy of
+ * all that is in one, whatever is closed in there) or exchanged for another. One that isn't there is not made: what a
+ * server prepared elsewhere could be moved there with all that is in it, such as a `bin/git` for a folder on PATH. `ps`
+ * and `top` run outside, since macOS starts neither in any sandbox and servers look at their processes with them.
+ *
+ * This stops a server that looks around, not one that is written against quail. Still open to it are the files that
+ * what is kept names in its turn (what a git config includes, what a link on PATH leads to, such as Homebrew's
+ * programs), a project's own .git/config and tools, the program of a server that runs outside this sandbox, and macOS
+ * itself, which starts programs for anyone (`open`, a launch agent). Links are followed as the server starts: what a
+ * later one leads to is open, and so is a file for its servers that only the plugin.json of a later plugin names.
+ */
+export function mcpProfile(): string {
+  return inOneLook(() => {
+    const [closed, kept] = [closedToServers(), keptFromServers()];
+    // The cache stays open itself, but for what cachedPlugins names in it.
+    const areas = [...closed, ...kept, { path: pluginCache() }];
+    const ways = waysTo(areas.map((area) => ({ ...area, path: resolve(area.path) })));
+    const places = [...reallyAt(areas).map(({ path }) => path), ...ways];
+    const fixed = [...ways, ...writableAncestors(places, ['/'])].map((path) => `(literal ${quoted(path)})`);
+    const plugins = cachedPlugins();
+    const listed = (filters: string[]) => [...new Set(filters)].join('\n  ');
+    return `(version 1)
+(allow default)
+(deny file-read* file-write*
+  ${listed(reallyAt(closed).map(filterFor))})
+(deny file-write*
+  ${listed([...reallyAt(kept).map(filterFor), plugins.settings])})
+(deny file-write-create file-write-unlink file-clone
+  ${listed([...fixed, plugins.folders])})
+(allow process-exec* (with no-sandbox) (literal "/bin/ps") (literal "/usr/bin/top"))`;
+  });
 }
 
 /**
@@ -361,6 +527,13 @@ const guardScript = (leaderFirst: boolean) =>
     `echo killed >&${GUARD_FD}`,
   ].join('\n');
 
+/** Sets the variables among its arguments, up to a --, then becomes the command after it. */
+const BECOME = [
+  'while [ "$1" != -- ]; do export "$1"; shift; done; shift',
+  // Its own --: the name of a program may begin with a dash.
+  'exec -- "$@"',
+];
+
 /**
  * Leaves the guard ($1), then becomes the command (after the --), so the command keeps the process id and exit code
  * quail waits for. `set -m` puts the guard in a process group of its own: the command's group is empty once the command
@@ -385,10 +558,7 @@ const START = [
   // An exec of its own: with these on the last one, the bash of macOS leaves the program a copy of the pipe.
   `exec 2>&4 4>&- ${GUARD_FD}<&-`,
   'shift',
-  // Variables to set, up to a --: see spawnGuarded.
-  'while [ "$1" != -- ]; do export "$1"; shift; done; shift',
-  // Its own --: the name of a program may begin with a dash.
-  'exec -- "$@"',
+  ...BECOME,
 ].join('\n');
 
 /**
@@ -506,6 +676,50 @@ export class CommandGroup {
   }
 }
 
+// ── programs without quail's permissions ────────────────────────────────────
+
+/** The folder of the code that runs: that of the bundle, or src/ when quail runs from its sources. */
+const codeFolder = () => dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Where the launcher is that starts a program without quail's permissions (native/quail-disclaim.c): beside the bundle,
+ * or in dist/ when quail runs from its sources. QUAIL_DISCLAIM_BIN is for tests: when set, it names another.
+ */
+function launcherPath(): string {
+  const beside = join(codeFolder(), 'quail-disclaim');
+  const built = join(codeFolder(), '..', 'dist', 'quail-disclaim');
+  return process.env.QUAIL_DISCLAIM_BIN || (existsSync(beside) ? beside : built);
+}
+
+/** Whether the launcher is there to be run; without it no program with `ownPermissions` can start. */
+export const hasLauncher = (): boolean => startProblem(launcherPath()) === undefined;
+
+/** The exit code of the launcher when this macOS can't start a program without quail's permissions. */
+export const CANT_DISCLAIM = 126;
+
+/** What a program may be kept away from; both only on a Mac. */
+interface Confinement {
+  /**
+   * Makes the program answer to macOS for itself: it gets none of the permissions that quail, or the terminal quail is
+   * in, was given (Full Disk Access, the calendar, the screen).
+   */
+  ownPermissions?: boolean;
+  /** The sandbox profile it runs in, with all it starts (mcpProfile). */
+  profile?: string;
+}
+
+/**
+ * The words that go before a program to confine it. A quail that is itself in quail's sandbox can give it no other
+ * (isInQuailsSandbox): the program is then in that one.
+ */
+function confining({ ownPermissions, profile }: Confinement): string[] {
+  if (!canSandbox) return [];
+  return [
+    ...(profile !== undefined && !isInQuailsSandbox() ? [SANDBOX_EXEC, '-p', profile] : []),
+    ...(ownPermissions ? [launcherPath()] : []),
+  ];
+}
+
 /** A program started by spawnGuarded. */
 export interface GuardedProcess {
   /** Its `close` event also waits for the guard, so use onEnded. */
@@ -519,7 +733,8 @@ export interface GuardedProcess {
 /**
  * Start a program as the leader of its own process group, so a stop reaches every process it starts, and with a guard
  * that stops the group when quail is gone (guardScript). One that can't be started gives the child an `error` event, as
- * with Node's own spawn.
+ * with Node's own spawn. One that is to be confined and can't be is never started: what should confine it then ends with
+ * an exit code of its own.
  */
 export function spawnGuarded(
   command: string,
@@ -530,15 +745,24 @@ export function spawnGuarded(
     stdin?: 'pipe' | 'ignore';
     /** Stops the program itself first, and what it started once it has ended: for one that may pass the signal on. */
     leaderFirst?: boolean;
-  },
+  } & Confinement,
 ): GuardedProcess {
+  const before = confining(o);
   // macOS takes these from a program of its own such as the shell, which sets them again.
   const kept = Object.entries(o.env).flatMap(([name, value]) => (/^DYLD_\w+$/.test(name) ? [`${name}=${value}`] : []));
   // -p: bash leaves BASH_ENV and the functions in the environment to the program.
   const guard = guardScript(!!o.leaderFirst);
-  const start = [GUARD_SHELL, '-p', '-c', START, 'quail', guard, ...kept, '--', command, ...args];
-  // A program that can't be started is asked for by itself, for Node's own error: bash's words would name bash.
-  const [file, ...rest] = startProblem(command, o.env.PATH, o.cwd) ? [command, ...args] : start;
+  // What is confined gets them from a shell of its own instead, after the words that confine it: sandbox-exec is such a
+  // program too, and a library that a server names in them must not be loaded into the launcher, which still has quail's
+  // permissions.
+  const again =
+    before.length && kept.length ? [GUARD_SHELL, '-p', '-c', BECOME.join('\n'), 'quail', ...kept, '--'] : [];
+  const words = [...before, ...again, command, ...args];
+  const start = [GUARD_SHELL, '-p', '-c', START, 'quail', guard, ...(again.length ? [] : kept), '--', ...words];
+  // A program that can't be started is asked for by itself, for Node's own error: bash's words would name bash. Never one
+  // that is to be confined: it may be there by now.
+  const alone = !before.length && startProblem(command, o.env.PATH, o.cwd) !== undefined;
+  const [file, ...rest] = alone ? [command, ...args] : start;
   const child = spawn(file!, rest, {
     cwd: o.cwd,
     detached: true,
@@ -638,8 +862,9 @@ let isRefusedProfile: boolean | undefined;
 
 /**
  * Whether this quail runs in the sandbox of another (`quail -p` or quail's own tests, started by a command in auto
- * mode). macOS applies no second profile in there but the very same one. A command that only reads then runs as it is:
- * the sandbox it is in keeps it from what is private already, as it does the command that started this quail.
+ * mode). macOS applies no second profile in there but the very same one. A command that only reads, or an MCP server,
+ * then runs as it is: the sandbox it is in keeps it from what is private already, and from changing quail's settings,
+ * as it does the command that started this quail.
  *
  * The variable alone proves nothing, since an app that a command opened has it and no sandbox. In a sandbox that isn't
  * quail's nothing is known to be closed, so there the command fails.

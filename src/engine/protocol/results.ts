@@ -396,6 +396,8 @@ export type McpServerDefinition = {
   cwd?: string;
   enabled?: boolean;
   trust?: boolean;
+  permissions?: 'quail';
+  sandbox?: boolean;
   startup_timeout?: number;
 };
 

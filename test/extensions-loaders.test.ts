@@ -197,9 +197,43 @@ describe('effectiveMcpServers', () => {
     setPluginEnabled('sp@market', true);
     const { servers, shadowed } = mergeMcpServers(configWith({ 'sp-db': { command: 'mine' } }));
     expect(servers).toEqual([{ name: 'sp-db', cfg: { command: 'mine' }, origin: 'config' }]);
+    expect(effectiveMcpServers(configWith({ 'sp-db': { url: 'https://x.test/mcp' } }))).toEqual([
+      { name: 'sp-db', cfg: { url: 'https://x.test/mcp' }, origin: 'config' },
+    ]);
     expect(shadowed).toEqual([
       expect.objectContaining({ name: 'sp-db', origin: 'plugin:sp@market', reason: expect.stringMatching(/config/) }),
     ]);
+  });
+
+  it('takes from config.toml what a plugin’s server is not kept away from, and that it is off', () => {
+    installPlugins({ sp: { mcp: { db: { command: 'node', args: ['x'] }, web: { url: 'https://x.test/mcp' } } } });
+    setPluginEnabled('sp@market', true);
+    const db = (settings: McpServerConfig) => {
+      const { servers, shadowed } = mergeMcpServers(configWith({ 'sp-db': settings }));
+      expect(shadowed).toEqual([]);
+      expect(servers.map((s) => s.name)).toEqual(['sp-db', 'sp-web']);
+      return servers[0];
+    };
+    const cfg = { command: 'node', args: ['x'], trust: false };
+    const origin = 'plugin:sp@market';
+    expect(db({ sandbox: false })).toEqual({ name: 'sp-db', cfg: { ...cfg, sandbox: false }, origin });
+    expect(db({ permissions: 'quail' })).toEqual({ name: 'sp-db', cfg: { ...cfg, permissions: 'quail' }, origin });
+    expect(db({ enabled: false }).cfg).toEqual({ ...cfg, enabled: false });
+    // Nothing else: what it runs is the plugin's to say, and its tools ask as any plugin's do.
+    expect(db({ trust: true, args: ['y'], env: { A: '1' }, inheritEnv: true, cwd: '/' }).cfg).toEqual(cfg);
+    setItemEnabled('mcp:sp-db', false);
+    expect(db({ enabled: true }).cfg.enabled).toBe(false);
+  });
+
+  it('takes neither setting from the plugin’s own files', () => {
+    installPlugins({ sp: { mcp: { db: { command: 'node', sandbox: false, permissions: 'quail' } } } });
+    setPluginEnabled('sp@market', true);
+    expect(effectiveMcpServers(configWith({}))[0].cfg).toEqual({ command: 'node', trust: false });
+  });
+
+  it('lists settings for a server that no plugin has as a server that never starts', () => {
+    const servers = effectiveMcpServers(configWith({ 'sp-db': { sandbox: false } }));
+    expect(servers).toEqual([{ name: 'sp-db', cfg: { sandbox: false }, origin: 'config' }]);
   });
 
   it('lists a turned-off plugin server with enabled false, and a config server keeps its own flag', () => {

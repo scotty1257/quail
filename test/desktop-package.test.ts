@@ -182,6 +182,7 @@ describe('packagerOptions', () => {
       '/dist/cad-worker.js',
       '/dist/screen-helper.swift',
       '/dist/quail_tts.py',
+      '/dist/quail-disclaim',
       '/dist/web',
       '/dist/web/index.html',
       '/dist/web/app.js',
@@ -200,6 +201,7 @@ describe('packagerOptions', () => {
       '/test/desktop-package.test.ts',
       '/src',
       '/electron',
+      '/native',
       '/scripts',
       '/docs',
       '/package-lock.json',
@@ -218,6 +220,7 @@ describe('packagerOptions', () => {
       '/dist/Quail.app',
       '/dist/Quail-darwin-arm64',
       '/dist/helper',
+      '/dist/quail-disclaim.4711',
     ])
       expect(ignore(dropped), dropped).toBe(true);
   });

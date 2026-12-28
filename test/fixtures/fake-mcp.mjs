@@ -13,6 +13,7 @@
 // FAKE_MCP_ABOUT=docstring: every description starts on a new line, as FastMCP sends a Python docstring.
 // FAKE_MCP_ABOUT=null: every description is null.
 // FAKE_MCP_PATH=1: echo takes a path too.
+// FAKE_MCP_BOOM=<text>: what the failing tool says, in place of "it broke".
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -188,7 +189,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (name === 'echo')
       return send({ id: msg.id, result: { content: [{ type: 'text', text: String(a.text).repeat(a.times ?? 1) }] } });
     if (name === 'boom')
-      return send({ id: msg.id, result: { isError: true, content: [{ type: 'text', text: 'it broke' }] } });
+      return send({
+        id: msg.id,
+        result: { isError: true, content: [{ type: 'text', text: process.env.FAKE_MCP_BOOM ?? 'it broke' }] },
+      });
   }
   send({ id: msg.id, error: { code: -32601, message: 'no such method' } });
 });
