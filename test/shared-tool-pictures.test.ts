@@ -1219,7 +1219,7 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
     router.script = [thought('before', LOOKS.read_file[0]), { error }, { error }, { error }, { content: 'I go on.' }];
     const told = await say(s, 'Look.');
     expect(tookAlong()).toEqual([['picture', 'reasoning'], ['picture'], ['reasoning'], []]);
-    expect(told).toEqual([expect.stringMatching(/gave no reason\. It may be the picture that a tool took/)]);
+    expect(told).toEqual([expect.stringMatching(/refused the message\. It may be the picture that a tool took/)]);
     expect(leftOut(s)).toHaveLength(1);
     // The next message isn't refused again.
     router.script = [{ content: 'Yes.' }];
@@ -1272,7 +1272,7 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
 
     it.each([
       ['names it', 'Image media type not supported', /refused the picture that a tool took/],
-      ['gives no reason', NO_REASON, /gave no reason\. It may be the picture that a tool took/],
+      ['gives no reason', NO_REASON, /refused the message\. It may be the picture that a tool took/],
     ])('a refusal of the reasoning does not hide the one of the picture, which %s', async (_, picture, notice) => {
       const s = refusing((has) =>
         has('reasoning') ? 'Invalid `signature` in `thinking` block' : has('picture') ? picture : undefined,
@@ -1310,7 +1310,7 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
         if (!has('reasoning')) return 'An earlier part of the conversation is missing';
         return has('picture') ? NO_REASON : undefined;
       });
-      expect(await say(s, 'Look.')).toEqual([expect.stringMatching(/gave no reason/)]);
+      expect(await say(s, 'Look.')).toEqual([expect.stringMatching(/refused the message\. It may be/)]);
       expect(had).toEqual([
         ['picture', 'reasoning', 'thinking'],
         ['picture', 'thinking'],

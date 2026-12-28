@@ -451,8 +451,9 @@ function errorWords(j: { error?: unknown; message?: unknown; detail?: unknown })
 }
 
 /**
- * `said` with what the provider itself answered, which OpenRouter puts beside its own "Provider returned error". Only for
- * the owner to read: what kind of error it is goes by OpenRouter's words.
+ * `said` with what the provider itself answered, which OpenRouter puts beside its own "Provider returned error". It is
+ * for the owner to read: what kind of error it is goes by OpenRouter's words (BackendError.said), but for a picture that
+ * the provider names (pictureFault).
  */
 function withProvidersWords(said: string, error: unknown): string {
   const raw = (error as { metadata?: { raw?: unknown } } | undefined)?.metadata?.raw;
@@ -532,6 +533,7 @@ async function fail(res: Response, r: RemoteModel, model: string): Promise<never
     retryAfterMs,
     overflow: overflow && { ...overflow, ...sizes },
     ...(refusesRequest(s) ? aboutThinking(r, body, model) : {}),
+    ...(shown !== msg && { said: `${r.provider} ${s}: ${msg.slice(0, 400)}` }),
   });
 }
 
@@ -686,11 +688,15 @@ function streamStatus(r: RemoteModel, error: unknown, model: string): number {
 function streamError(r: RemoteModel, error: unknown, model: string): BackendError {
   const msg = errorWords({ error }) ?? JSON.stringify(error).slice(0, 400);
   const status = streamStatus(r, error, model);
-  const text = `${r.provider}: ${refusesRequest(status) ? withProvidersWords(msg, error) : msg}`;
+  const shown = refusesRequest(status) ? withProvidersWords(msg, error) : msg;
+  const text = `${r.provider}: ${shown}`;
   const overflow = contextOverflow(msg);
   if (overflow) return new RemoteError(text, 400, { overflow });
   if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
-  return new RemoteError(text, status, refusesRequest(status) ? aboutThinking(r, JSON.stringify(error), model) : {});
+  return new RemoteError(text, status, {
+    ...(refusesRequest(status) ? aboutThinking(r, JSON.stringify(error), model) : {}),
+    ...(shown !== msg && { said: `${r.provider}: ${msg}` }),
+  });
 }
 
 /**

@@ -77,13 +77,21 @@ function namesPicture(message: string): boolean {
  * What an error says about the pictures in the request; undefined when it is about something else. llama-server names
  * them ("Failed to load image or audio file"), whatever the status: 500 when the model has no projector, and
  * OpenRouter answers 404 when no endpoint takes images. A provider's 400 often gives no reason at all. Any reason that
- * names no picture (a parameter, a full context) is taken at its word.
+ * names no picture (a parameter, a full context) is taken at its word, unless only the provider behind OpenRouter gave
+ * it: many word a picture they don't take as a fault of the message ("Input should be a valid string"). Of an error that
+ * tells several refusals, each is judged, and one that names a picture counts most.
  */
 export function pictureFault(e: unknown): PictureFault | undefined {
-  if (!(e instanceof BackendError) || contextOverflow(e.message)) return undefined;
+  if (!(e instanceof BackendError)) return undefined;
+  if (e.refusals) {
+    const faults = e.refusals.map(pictureFault);
+    return faults.find((fault) => fault === 'refused') ?? faults.find(Boolean);
+  }
+  const said = e.said ?? e.message;
+  if (contextOverflow(said)) return undefined;
   if (e.kind !== 'bad_request' && e.kind !== 'server' && e.kind !== 'model_not_found') return undefined;
   if (namesPicture(e.message)) return 'refused';
-  return e.status !== undefined && AT_FAULT.has(e.status) && givesNoReason(e.message) ? 'unexplained' : undefined;
+  return e.status !== undefined && AT_FAULT.has(e.status) && givesNoReason(said) ? 'unexplained' : undefined;
 }
 
 /** Whether a message's pictures go with requests. */
@@ -180,7 +188,7 @@ const UNSEEN_AFTER_ALL: Record<PictureFault, string> = {
   refused:
     'The pictures sent earlier in this conversation are left out of the next messages, because the server refused them. Use /retry to send your message again.',
   unexplained:
-    "The server didn't say why. It may be the pictures sent earlier in this conversation, so they are left out of what this model reads. Use /retry to send your message again.",
+    'It may be the pictures sent earlier in this conversation, so they are left out of what this model reads. Use /retry to send your message again.',
 };
 
 /** `inLast`: they came with the last message, the only one /retry sends again. */
@@ -190,7 +198,7 @@ function refusedSays(fault: PictureFault, count: number, inLast: boolean): strin
   const kept =
     fault === 'refused'
       ? `The ${pictures} ${stay} in this conversation but ${are} left out of the next messages, so you can go on without ${them}.`
-      : `The server didn't say why. It may be the ${pictures}, so ${they} ${are} left out of the next messages but ${stay} in this conversation.`;
+      : `It may be the ${pictures}, so ${they} ${are} left out of the next messages but ${stay} in this conversation.`;
   return `${kept} To send ${them} again, ${inLast ? 'use /retry' : `attach ${them} to a new message`}.`;
 }
 
@@ -221,7 +229,7 @@ export function goOnWithout(
   const says =
     fault === 'refused'
       ? `The server of ${name} refused the ${pictures} that a tool took, so ${they} ${are} left out of what it reads`
-      : `The server of ${name} refused the message and gave no reason. It may be the ${pictures} that a tool took, so ${they} ${are} left out of what it reads`;
+      : `The server of ${name} refused the message. It may be the ${pictures} that a tool took, so ${they} ${are} left out of what it reads`;
   return { messages: messages.map((m) => (refused.includes(m) ? { ...m, picturesLeftOut: mark } : m)), says, mark };
 }
 

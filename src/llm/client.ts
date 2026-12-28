@@ -385,13 +385,17 @@ async function* onceAnswered(
   }
 }
 
-/** The error of a request that was refused twice: the first, about what the owner asked, then the other if it differs. */
+/**
+ * The error of a request that was refused twice: the first, about what the owner asked, then the other if it differs.
+ * It keeps both, since what either says about a picture can't be told from the two texts in one (pictureFault).
+ */
 function bothRefusals(first: BackendError, then: BackendError): BackendError {
   const words = (e: BackendError) => e.message.replace(/^\S+(?: \d{3})?: /, '');
-  if (then.message.includes(words(first))) return then;
-  if (first.message.includes(words(then))) return first;
-  const text = `${first.message.replace(/\.$/, '')} — quail asked again in another way and got: ${then.message}`;
-  return new BackendError(text, first.kind, first.status);
+  const [tellsBoth] = [then, first].filter((e) => e.message.includes(words(e === then ? first : then)));
+  if (tellsBoth && !tellsBoth.refusals) return tellsBoth;
+  const joined = `${first.message.replace(/\.$/, '')} — quail asked again in another way and got: ${then.message}`;
+  const refusals = [first, then].flatMap((e) => e.refusals ?? [e]);
+  return new BackendError(tellsBoth?.message ?? joined, first.kind, first.status, undefined, { refusals });
 }
 
 /** The tools a reply may call, each with the arguments it takes; none when the request declares no tools. */

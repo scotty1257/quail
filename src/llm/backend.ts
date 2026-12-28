@@ -210,6 +210,10 @@ export interface ErrorDetail {
   namesThinking?: boolean;
   /** Set beside namesThinking when what the server wants is the reasoning of an earlier reply, which it didn't get. */
   lacksReasoning?: boolean;
+  /** The error in OpenRouter's words alone, where the message also has those of the provider behind it. */
+  said?: string;
+  /** The errors this one tells together: a request that was refused, and refused again with something left out. */
+  refusals?: BackendError[];
 }
 
 export class BackendError extends Error {
@@ -217,6 +221,8 @@ export class BackendError extends Error {
   readonly retryAfterMs?: number;
   readonly namesThinking?: boolean;
   readonly lacksReasoning?: boolean;
+  readonly said?: string;
+  readonly refusals?: BackendError[];
   /** What the request cost all the same; absent, or with nothing in it, when there was nothing to pay for. */
   cost?: RequestCost;
 
@@ -234,6 +240,8 @@ export class BackendError extends Error {
     this.retryAfterMs = detail.retryAfterMs;
     this.namesThinking = detail.namesThinking;
     this.lacksReasoning = detail.lacksReasoning;
+    this.said = detail.said;
+    this.refusals = detail.refusals;
   }
 }
 
