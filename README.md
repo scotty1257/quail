@@ -45,6 +45,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` (up to 10 million characters). Piped text is never taken for your own words: it isn't remembered, searched for or read for `@` mentions |
 | `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather. It takes no words of its own |
 | `quail schedule [add\|run\|rm]` | Have quail ask itself something at set times, such as `today` every weekday at 8 (see [Ask something at set times](#ask-something-at-set-times-quail-schedule)) |
+| `quail mail [setup\|test\|remove]` | Connect your mail account, for the assistant that is still being built (see [Your mail account](#your-mail-account-quail-mail)) |
 | `quail cmd "…"` | Suggest a shell command. It uses the first 8,000 characters of piped text. Better: the `??` widget (below) |
 | `quail code --auto -p "…"` | Headless run for scripts, cron or git hooks. The answer goes to stdout, tool activity to stderr. Add `--output-format json` or `stream-json` for machine-readable output (`"estimated": true` in its usage marks token counts the provider didn't report). The prompt needs no quotes and may start with a dash, and piped text goes with it. In a `while read` loop or a git hook, add `< /dev/null`, or quail reads the loop's input |
 | `quail code --worktree[=name]` | Work in an isolated git worktree on branch `quail/<name>` |
@@ -714,6 +715,26 @@ you which model it was.
 A run doesn't see keys that only your shell has: save them with `quail setup`. A schedule runs the quail it was made with,
 so rebuilding a linked checkout changes what the next run executes. `quail doctor` says why one doesn't run.
 
+### Your mail account: `quail mail`
+
+```sh
+quail mail setup         # connect your account
+quail mail test          # sign in again and say how it went
+quail mail test --send   # and send yourself a mail, after asking
+quail mail remove        # forget the account and its password
+```
+
+This is for the assistant that is still being built: quail doesn't read or answer your mail yet. Setup knows the servers
+of Gmail, iCloud and Fastmail by your address, and asks for those of any other provider. These three want an app
+password, not the one you sign in with; setup says where to make one. It signs in to read and to send, looks at the
+senders of your newest mails to see whether your server says who a mail is really from, and saves nothing unless both
+work. It marks, moves and sends nothing.
+
+The account goes to `[mail]` in config.toml, and the password to `~/.config/quail/mail-password`, which only you can
+read. quail signs in over an encrypted connection or not at all, except to a server on this Mac. The password is only for
+the address and the servers it was saved with: after changing one of them in config.toml, run `quail mail setup` again.
+An app password still works at the provider after `quail mail remove`, until you delete it there.
+
 ### MCP servers
 
 quail can use tools from [MCP](https://modelcontextprotocol.io) servers, local (stdio) or remote (streamable HTTP). Add them to the config, or from the Extensions page in the Quail app (see "Extensions"):
@@ -898,7 +919,7 @@ Other settings worth knowing:
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
-| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built: nothing uses them yet. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
+| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built: nothing uses them yet, except that `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
 
