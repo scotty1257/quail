@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { rerunQuestion } from '../src/agent/rerun';
 import { approvalFor } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
+import { LspClient } from '../src/lsp/client';
 import {
   configPath,
   dbPath,
@@ -39,6 +40,7 @@ import {
 import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
+import { closeSpeech, synthesize } from '../src/voice/tts';
 import { attachDevice, diskImage, fatImageFile, mountOn, mountsIn, unmountAll } from './disk-image';
 import { realTempDir } from './helpers';
 import { git, stubGitConfig } from './planted-git';
@@ -49,6 +51,25 @@ const ctx = (cwd: string, sandbox: boolean | 'reads' = false) => ({
   signal: new AbortController().signal,
   sandbox,
 });
+/** Runs shell code as quail runs git for itself, in the project at `cwd`. */
+function inConfinement(cwd: string, code: string): void {
+  const { words, env } = confinement(cwd, []);
+  const [program, ...args] = [...words, '/bin/sh', '-c', code];
+  spawnSync(program!, args, { env: { ...process.env, ...env } });
+}
+/** Runs shell code as a language server of the project at `cwd`. */
+async function inServer(cwd: string, code: string): Promise<void> {
+  const client = new LspClient({ id: 'typescript', command: ['/bin/sh', '-c', code], env: {} } as never, cwd);
+  await expect(client.initialize()).rejects.toThrow(/exited/);
+}
+/** Runs shell code as the Python that speaks an answer, with its files in `folder`. */
+async function asVoice(folder: string, code: string): Promise<void> {
+  onTestFinished(closeSpeech);
+  const python = join(folder, 'python');
+  writeFileSync(python, `#!/bin/sh\n${code}\nexit 1\n`, { mode: 0o755 });
+  const plan = { model: folder, python, voice: '', tone: '', bestOf: 1 };
+  await expect(synthesize(plan as never, 'Hello.')).rejects.toThrow(/helper stopped \(1\)/);
+}
 /** The rules that come after the allow list: the profile's denials of PATH folders. */
 const denials = (profile: string) => profile.slice(profile.lastIndexOf('(allow file-write*'));
 
@@ -752,6 +773,16 @@ describe("the project's own .git", () => {
     expect(sandboxBlocksWrite(project, join(project, '.git', 'config'))).toBe(false);
   });
 
+  it.runIf(canSandbox)('stays there under a language server too, which runs what a command planted', async () => {
+    const outer = mkdtempSync(join(__dirname, '.projects-'));
+    onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
+    init(outer);
+    const project = join(outer, 'inner');
+    init(project);
+    await inServer(project, 'mv .git was; rm -rf .git; echo ran > ran');
+    expect([existsSync(join(project, '.git')), existsSync(join(project, 'ran'))]).toEqual([true, true]);
+  });
+
   it.runIf(canSandbox)('can be removed where there is no repository above, and made anew', async () => {
     const project = realTempDir('alone');
     init(project);
@@ -838,12 +869,29 @@ describe.runIf(canSandbox)('a mount', () => {
     }
   }, 60_000);
 
-  it('is not made by a program that git starts for quail', () => {
-    const { words, env } = confinement(project, []);
-    const [program, ...args] = [...words, '/sbin/mount_devfs', 'devfs', closed];
-    spawnSync(program!, args, { env: { ...process.env, ...env } });
-    expect(mountsIn(place)).toEqual([]);
-  }, 60_000);
+  // Each kind of sandbox that quail has besides that of a command.
+  const starts: [string, (code: string) => unknown][] = [
+    [
+      'a command that only reads',
+      (command) => runCommandTool.run({ command } as never, ctx(project, 'reads') as never),
+    ],
+    ['a program that git starts for quail', (code) => inConfinement(project, code)],
+    ['a language server', (code) => inServer(project, code)],
+    ['the Python of the voice', (code) => asVoice(place, code)],
+  ];
+  it.each(starts)(
+    'is not made or taken away by %s',
+    async (_, start) => {
+      const other = join(place, 'other');
+      mkdirSync(other);
+      mountOn(closed, diskImage('owners'));
+      const marker = join(realTempDir('marker'), 'ran');
+      await start(`umount '${closed}'; /sbin/mount_devfs devfs '${other}'; echo ran > '${marker}'`);
+      expect(mountsIn(place)).toEqual([closed]);
+      expect(existsSync(marker)).toBe(true);
+    },
+    60_000,
+  );
 });
 
 describe('the home folder as the project', () => {

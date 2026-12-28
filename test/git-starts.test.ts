@@ -27,6 +27,7 @@ const MAY_START_GIT: Allowed = {
 /** The files that hand `git` over by its name as the program to start, or look as if they did. */
 const MAY_NAME_GIT: Allowed = {
   'git/program.ts': [1, 'looks up where git is, in the folders that no command may write'],
+  'git/readingstart.ts': [1, 'shell code that runs in the sandbox of the command that it goes before'],
   'tools/classify.ts': [4, 'reads the words of a command and starts nothing'],
   'tools/sensitive.ts': [1, 'looks for a folder of this name, ~/.config/git'],
   'settings.ts': [1, 'lists the tools whose second word is a subcommand, for "always allow"'],
@@ -45,9 +46,13 @@ function textOf(n: unknown): string {
 /** The functions that take a whole line for a shell, where `git status` is a start as well. */
 const TAKES_A_LINE = /^(?:exec|execSync|spawnSandboxed|runShell)$/;
 
+/** Shell code that takes what git answers: `x=$(git config …)`, also with variables for it. */
+const ASKS_IN_SHELL = /\$\(\s*(?:\w+=\S*\s+)*(?:\/\S*\/)?git\s/;
+
 /**
  * Whether this piece of a file hands `git` over: as an argument (`execFile('git', …)`, a helper's `run(cwd, 'git', …)`),
- * first in a list (`[...words, 'git', …]`), as a line for `sh -c`, or under a name (`const GIT = '/usr/bin/git'`).
+ * first in a list (`[...words, 'git', …]`), as a line for `sh -c`, in shell code that asks it, or under a name
+ * (`const GIT = '/usr/bin/git'`).
  */
 function namesGit(n: ESTree.Node): boolean {
   switch (n.type) {
@@ -63,6 +68,10 @@ function namesGit(n: ESTree.Node): boolean {
     }
     case 'VariableDeclarator':
       return isGit(textOf(n.init)) && !/\s/.test(textOf(n.init));
+    case 'Literal':
+      return typeof n.value === 'string' && ASKS_IN_SHELL.test(n.value);
+    case 'TemplateElement':
+      return ASKS_IN_SHELL.test(n.value.cooked ?? '');
     default:
       return false;
   }
@@ -116,6 +125,7 @@ describe('starting git', () => {
     "execSync('git status --short')",
     "spawn('/bin/sh', ['-c', 'git status'])",
     'spawnSandboxed(`git status -- ${file}`, { cwd })',
+    "const CODE = ['set -f', 'said=$(LC_ALL=C git -C \"$1\" config --list)'].join('\\n')",
   ])('is seen in %s', (code) => {
     expect(placesIn('a.ts', code, namesGit)).toBeGreaterThan(0);
   });
