@@ -1,4 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -126,6 +135,27 @@ describe.runIf(canSandbox)('the sandbox of a language server', () => {
     onTestFinished(() => stopLspIn(link));
     await expect(lspFor(link, 'a.ts', probe(await listener()))).rejects.toThrow(/code 3/);
     expect(probed()).toEqual({ outside: 'EPERM', network: 'none' });
+  });
+
+  it('does not open the home folder when the link that the project was opened through is led there meanwhile', async () => {
+    const link = join(realTempDir('links'), 'link');
+    symlinkSync(project, link);
+    vi.stubEnv('HOME', closed);
+    const look = realpathSync.native;
+    const looks = vi.spyOn(realpathSync, 'native').mockImplementation(((path: string) => {
+      const real = look(path);
+      if (path === link && real === project) {
+        rmSync(link);
+        symlinkSync(closed, link);
+      }
+      return real;
+    }) as typeof look);
+    onTestFinished(() => looks.mockRestore());
+    const command = ['/bin/sh', '-c', `echo ran > '${join(closed, 'ran')}'; exit 3`];
+    const client = new LspClient({ id: 'typescript', command, env: {} } as never, link);
+    await expect(client.initialize()).rejects.toThrow(/code 3/);
+    expect(look(link)).toBe(closed);
+    expect(existsSync(join(closed, 'ran'))).toBe(false);
   });
 
   it('leaves it the variable that has the app run as Node', async () => {

@@ -866,10 +866,13 @@ export function confinement(
   { isOffline = false, keepsProject = false } = {},
 ): Confinement {
   if (!canSandbox || isInQuailsSandbox()) return { words: [], env: {} };
-  const led = [cwd, ...also].find((path) => realTarget(path) !== path);
-  if (led) throw new Error(`${led} is a link, or lies in a folder that is a link`);
-  const areas = inOneLook(() => findWriteAreas(cwd, { also, keepsProject }));
-  const profile = writingProfile(areas, isOffline ? offlineRules(false) : '');
+  // In one look: a link that came after a first one would be followed by the second, which finds what to open.
+  const profile = inOneLook(() => {
+    const led = [cwd, ...also].find((path) => realTarget(path) !== path);
+    if (led) throw new Error(`${led} is a link, or lies in a folder that is a link`);
+    const areas = findWriteAreas(cwd, { also, keepsProject });
+    return writingProfile(areas, isOffline ? offlineRules(false) : '');
+  });
   return { words: [SANDBOX_EXEC, '-p', profile], env: { [IN_SANDBOX]: '1' } };
 }
 

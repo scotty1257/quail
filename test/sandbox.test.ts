@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -191,7 +192,8 @@ describe('what is private', () => {
     const lookups = vi.spyOn(realpathSync, 'native');
     onTestFinished(() => lookups.mockRestore());
     const places = PRIVATE_LIBRARY.map(({ path }) => join(home, 'Library', path));
-    for (const profileFor of [sandboxProfile, readingProfile]) {
+    const forOwnPrograms = (cwd: string) => confinement(cwd, []);
+    for (const profileFor of [sandboxProfile, readingProfile, ...(canSandbox ? [forOwnPrograms] : [])]) {
       lookups.mockClear();
       profileFor(project);
       const asked = lookups.mock.calls.map(([path]) => path);
@@ -680,6 +682,27 @@ describe('the project folder itself', () => {
     expect(readdirSync(own).sort()).toEqual(['.gradle', '.npm']);
     await run('echo x > ~/.npm/a; mkdir ~/.gradle/b; ln -s a ~/.npm/l');
     expect([readdirSync(join(own, '.npm')), readdirSync(join(own, '.gradle'))]).toEqual([['a', 'l'], ['b']]);
+  });
+
+  // quail gives such a program the folder by its real path, and has to see a link there in the look that opens it.
+  it.runIf(canSandbox)('is not exchanged for a link while quail makes the sandbox of a program of its own', () => {
+    const { project, outside } = closedProject();
+    const look = realpathSync.native;
+    const looks = vi.spyOn(realpathSync, 'native').mockImplementation(((path: string) => {
+      const real = look(path);
+      if (path === project && lstatSync(project).isDirectory()) {
+        rmdirSync(project);
+        symlinkSync(outside, project);
+      }
+      return real;
+    }) as typeof look);
+    onTestFinished(() => looks.mockRestore());
+    const { words, env } = confinement(project, []);
+    expect(lstatSync(project).isSymbolicLink()).toBe(true);
+    const [program, ...args] = [...words, '/bin/sh', '-c', 'echo x > "$1/x"; echo ran', 'sh', outside];
+    const { stdout } = spawnSync(program!, args, { env: { ...process.env, ...env }, encoding: 'utf8' });
+    expect(stdout).toBe('ran\n');
+    expect(readdirSync(outside)).toEqual([]);
   });
 
   it.runIf(canSandbox)('can be emptied, filled again and given another mode and time', async () => {

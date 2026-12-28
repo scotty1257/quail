@@ -1,7 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { realRoot } from '../pathutil';
+import { inOneLook, realRoot } from '../pathutil';
 import { type Confinement, canSandbox, confinement, tooBroadFolder } from '../sandbox';
 import { languageServerEnv } from '../util/childenv';
 import { readPlainFileSync } from '../util/plainfile';
@@ -39,13 +39,16 @@ export interface ServerLimits {
  */
 function serverSandbox(root: string, { isOffline = false, isSandboxed = true }: ServerLimits): Confinement {
   if (!canSandbox || !isSandboxed) return { words: [], env: {} };
-  const folder = tooBroadFolder(root);
-  if (folder)
-    throw new Error(
-      `quail runs it in the sandbox, where it can write anywhere in the project folder, and that is ${folder}`,
-    );
-  // By the real path, as for a command of the project: the owner may have opened it through a link.
-  return confinement(realRoot(root), [], { isOffline, keepsProject: true });
+  // In one look, so that the folder that is opened is the one that was judged.
+  return inOneLook(() => {
+    const folder = tooBroadFolder(root);
+    if (folder)
+      throw new Error(
+        `quail runs it in the sandbox, where it can write anywhere in the project folder, and that is ${folder}`,
+      );
+    // By the real path, as for a command of the project: the owner may have opened it through a link.
+    return confinement(realRoot(root), [], { isOffline, keepsProject: true });
+  });
 }
 
 /**
