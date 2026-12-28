@@ -24,7 +24,9 @@ import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { codeSpan } from '../util/mdtext';
 import { nameInOneLine } from '../util/text';
+import { askGit, askGitSync } from './ask';
 import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide, sameConflicts } from './fileside';
+import { prepareStore, storeCommand } from './store';
 import { hasAllWords, linesTakenOut, tookOneOf } from './words';
 
 const run = promisify(execFile);
@@ -138,35 +140,6 @@ const MAX_REPOS_ASKED = 8;
 /** A path as a gitignore line that matches only itself: anchored, with wildcard and comment characters escaped. */
 function literalPattern(path: string): string {
   return `/${path.replace(/[\\*?[\]!#]/g, '\\$&').replace(/ $/, '\\ ')}`;
-}
-
-/**
- * The shadow repository still reads the user's global git config. Signing would make every snapshot commit fail
- * when the key is locked or missing (--no-verify skips hooks, not signing), and a snapshot needs no signature.
- */
-/**
- * Options for every command on the shadow repository. Signing is off, and attributes come from the empty tree rather
- * than the project's .gitattributes, so a project can't route its files through a filter, diff or merge driver.
- */
-const UNSIGNED = [
-  '-c',
-  'commit.gpgsign=false',
-  '-c',
-  'tag.gpgsign=false',
-  // git's well-known empty tree: no attributes at all, so files are stored and restored byte for byte.
-  '--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904',
-];
-
-/**
- * The environment for the shadow repository's git: quail's own, without the user's system and global git config.
- * Those can define filters (git-lfs's clean and smudge), hooks (core.hooksPath), fsmonitor and line-ending rewrites,
- * which would run programs on every snapshot and change what a rewind writes back.
- *
- * The locale is C: quail reads git's messages (which files an add skipped, whether it died), and a git with
- * translations answers in the owner's language otherwise. File names are bytes to git and are not affected.
- */
-function shadowGitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  return { ...process.env, ...extra, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
 }
 
 /** What beginTool hands to endTool about the project as it was before a tool call. */
@@ -283,20 +256,19 @@ export class Checkpoints {
     this.gitDir = join(dataDir(), 'checkpoints', `${id}.git`);
   }
 
-  /** `env` adds variables for this one command (a separate index for settlePath). */
-  private git(args: string[], timeout = 20000, env: NodeJS.ProcessEnv = {}) {
-    return run('git', [...UNSIGNED, `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, ...args], {
-      cwd: this.cwd,
-      timeout,
-      maxBuffer: 50_000_000,
-      env: {
-        ...shadowGitEnv(env),
-        GIT_AUTHOR_NAME: 'quail',
-        GIT_AUTHOR_EMAIL: 'quail@localhost',
-        GIT_COMMITTER_NAME: 'quail',
-        GIT_COMMITTER_EMAIL: 'quail@localhost',
-      },
+  /**
+   * git on the shadow repository, which starts nothing that the project or a repository in it names (see storeCommand).
+   * `variables` are for this one command (a separate index for settlePath).
+   */
+  private async git(args: string[], timeout = 20000, variables: NodeJS.ProcessEnv = {}) {
+    const { program, rest, env } = storeCommand(this.gitDir, [`--work-tree=${this.cwd}`, ...args], {
+      ...variables,
+      GIT_AUTHOR_NAME: 'quail',
+      GIT_AUTHOR_EMAIL: 'quail@localhost',
+      GIT_COMMITTER_NAME: 'quail',
+      GIT_COMMITTER_EMAIL: 'quail@localhost',
     });
+    return run(program, rest, { cwd: this.cwd, timeout, maxBuffer: 50_000_000, env });
   }
 
   /**
@@ -334,9 +306,9 @@ export class Checkpoints {
     if (this.ready !== undefined) return this.ready;
     if (!this.eligible) return (this.ready = false);
     try {
+      prepareStore(this.gitDir);
       // HEAD, not the directory: a failed first attempt can leave the directory without a repository in it.
       if (!existsSync(join(this.gitDir, 'HEAD'))) {
-        ensurePrivateDir(this.gitDir);
         // 0600 overrides the umask for everything git writes here: snapshots hold the project's files.
         await this.git(['init', '--quiet', '--shared=0600']);
         await this.git(['config', 'core.autocrlf', 'false']);
@@ -518,7 +490,7 @@ export class Checkpoints {
    * changed in the moment between the two commands (a log a running server writes).
    */
   private async holdsStaleCopy(): Promise<boolean> {
-    const stale = await this.names(['diff-files']);
+    const stale = await this.names(['diff-files', '--ignore-submodules=dirty']);
     try {
       for (const chunk of chunks(stale))
         await this.git(['--literal-pathspecs', 'add', '--ignore-errors', '--', ...chunk]);
@@ -722,15 +694,16 @@ export class Checkpoints {
         const checkout = ['-C', dir, `--work-tree=${dir}`, '--literal-pathspecs', 'checkout', cp.sha, '--', ...chunk];
         await this.git(checkout, 20000, own);
       }
-      const args = [`--git-dir=${this.gitDir}`, `--work-tree=${dir}`, 'check-ignore', '--no-index', '--stdin', '-z'];
-      const check = spawnSync('git', [...UNSIGNED, ...args], {
+      const args = [`--work-tree=${dir}`, 'check-ignore', '--no-index', '--stdin', '-z'];
+      const { program, rest, env } = storeCommand(this.gitDir, args);
+      const check = spawnSync(program, rest, {
         cwd: dir,
         // The `./` keeps git from reading a name that starts with `:` as pathspec magic.
         input: paths.map((path) => `./${path}\0`).join(''),
         timeout: 20000,
         encoding: 'utf8',
         maxBuffer: 50_000_000,
-        env: shadowGitEnv(),
+        env,
       });
       // It exits 1 when none of them is ignored.
       if (check.error || check.stderr || (check.status !== 0 && check.status !== 1)) return paths;
@@ -1555,17 +1528,14 @@ export class Checkpoints {
   private disposable(rel: string): boolean {
     if (!isRegenerable(rel)) return false;
     if (this.inNestedRepo(rel)) return true;
-    const ls = spawnSync('git', ['--literal-pathspecs', 'ls-files', '-z', '--', rel], {
-      cwd: this.cwd,
-      timeout: 5000,
-      encoding: 'utf8',
-      maxBuffer: 50_000_000,
-      env: shadowGitEnv(),
-    });
-    // Not being in a repository means nothing is tracked. Any other failure (a timeout, a full buffer, a broken
-    // repository) is unknown, and unknown reads as tracked: auto mode then asks instead of deleting.
-    if (ls.error === undefined && ls.status !== 0 && /not a git repository/.test(ls.stderr)) return true;
-    return ls.error === undefined && ls.status === 0 && ls.stdout === '';
+    try {
+      const list = ['ls-files', '-z', '--', `:(literal)${rel}`];
+      return askGitSync(this.cwd, list, { timeoutMs: 5000, maxBuffer: 50_000_000 }) === '';
+    } catch (e) {
+      // Not being in a repository means nothing is tracked. Any other failure (a timeout, a full buffer, a broken
+      // repository) is unknown, and unknown reads as tracked: auto mode then asks instead of deleting.
+      return /not a git repository/.test(String((e as { stderr?: Buffer }).stderr));
+    }
   }
 
   /**
@@ -1574,11 +1544,14 @@ export class Checkpoints {
    * would read as "all held" when in truth nobody looked.
    */
   private gitSync(args: string[]): string {
-    const git = spawnSync(
-      'git',
-      [...UNSIGNED, `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, '--literal-pathspecs', ...args],
-      { cwd: this.cwd, timeout: 5000, encoding: 'utf8', maxBuffer: 50_000_000, env: shadowGitEnv() },
-    );
+    const command = storeCommand(this.gitDir, [`--work-tree=${this.cwd}`, '--literal-pathspecs', ...args]);
+    const git = spawnSync(command.program, command.rest, {
+      cwd: this.cwd,
+      timeout: 5000,
+      encoding: 'utf8',
+      maxBuffer: 50_000_000,
+      env: command.env,
+    });
     if (git.error) throw git.error;
     if (git.status !== 0 || git.stderr.trim() !== '') throw new Error(git.stderr.trim() || `git exited ${git.status}`);
     return git.stdout;
@@ -1741,17 +1714,19 @@ export class Checkpoints {
   }
 
   /**
-   * `git status --porcelain` in a nested repository. Read-only: no index refresh is written back, and no fsmonitor
-   * program is started. `git add -A` on the shadow repository already asks each nested repository the same.
+   * What a nested repository has that is in none of its commits, '' for nothing. A submodule that is checked out in it
+   * counts as well: whether that one has changes is not asked, as git would start a `git status` in it. It is this
+   * repository that answers, and not the one around it when its `.git` is broken.
    */
   private async repoStatus(repo: string): Promise<string> {
-    const args = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', join(this.cwd, repo)];
-    const { stdout } = await run('git', [...args, 'status', '--porcelain'], {
-      timeout: 5000,
-      maxBuffer: 1_000_000,
-      env: shadowGitEnv(),
-    });
-    return stdout;
+    const folder = join(this.cwd, repo);
+    const repository = { GIT_DIR: join(folder, '.git'), GIT_WORK_TREE: folder };
+    const signal = AbortSignal.timeout(5000);
+    const ask = (...args: string[]) => askGit(folder, args, { repository, signal, maxBuffer: 50_000_000 });
+    const status = await ask('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty');
+    if (status) return status;
+    const submodules = gitlinkPaths(await ask('ls-files', '--stage', '-z'));
+    return submodules.filter((path) => firstNames(join(folder, path), 1).length).join('\n');
   }
 
   /** The patch from a checkpoint to the current work tree (new files included). */
@@ -2765,10 +2740,8 @@ function catBlobs(gitDir: string, oids: string[]): Promise<Map<string, Buffer>> 
   const out = new Map<string, Buffer>();
   if (!oids.length) return Promise.resolve(out);
   return new Promise((resolve, reject) => {
-    const child = spawn('git', [`--git-dir=${gitDir}`, 'cat-file', '--batch'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: shadowGitEnv(),
-    });
+    const { program, rest, env } = storeCommand(gitDir, ['cat-file', '--batch']);
+    const child = spawn(program, rest, { stdio: ['pipe', 'pipe', 'pipe'], env });
     const parts: Buffer[] = [];
     let stderr = '';
     const timer = setTimeout(() => child.kill(), 60_000);

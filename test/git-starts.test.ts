@@ -17,8 +17,7 @@ const SRC = join(__dirname, '..', 'src');
 const MAY_NAME_GIT: Record<string, [places: number, why: string]> = {
   'git/ask.ts': [1, 'the one way to ask: it switches off every program that a config names'],
   'git/worktree.ts': [1, 'runs the programs that fill a worktree with files, in the sandbox'],
-  'git/checkpoints.ts': [6, 'the checkpoint store, a repository of its own that no command in the sandbox can write'],
-  'telemetry/housekeeping.ts': [1, 'packs that store'],
+  'git/store.ts': [2, 'the checkpoint store: a git that git starts there is a stand-in, but for the one that packs it'],
   'engine/workspace.ts': [1, 'clones a repository, before there is a project'],
   'doctor/system.ts': [1, 'asks for the version of git, in no repository'],
   'tools/classify.ts': [4, 'reads the words of a command and starts nothing'],

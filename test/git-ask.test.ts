@@ -42,6 +42,7 @@ describe.each(ASKS)('%s', (_, ask) => {
     ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--exclude=dist'],
     ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory'],
     ['ls-files', '-z', '--', '.'],
+    ['ls-files', '--stage', '-z'],
     ['ls-files', '--modified'],
     ['ls-files', '-mz'],
     ['symbolic-ref', '--quiet', '--short', 'HEAD'],

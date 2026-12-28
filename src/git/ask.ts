@@ -119,7 +119,7 @@ const NO_CONTENTS = [
 ];
 
 /** The words of `ls-files` for which that holds as well. With `--modified` it compares contents, through the filters. */
-const LISTS_ONLY = /^(?:-z|--(?:cached|others|ignored|directory|exclude-standard|exclude=.*))$/s;
+const LISTS_ONLY = /^(?:-z|--(?:cached|stage|others|ignored|directory|exclude-standard|exclude=.*))$/s;
 
 function readsNoContents(args: string[]): boolean {
   if (args[0] !== 'ls-files') return NO_CONTENTS.some((words) => words.every((word, i) => args[i] === word));
@@ -165,6 +165,8 @@ function askingEnv(settings: Setting[], repository: Repository = {}): NodeJS.Pro
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: '',
     GIT_TERMINAL_PROMPT: '0',
+    // git's own words tell an asker one failure from another, and are in the owner's language otherwise.
+    LC_ALL: 'C',
   };
 }
 
