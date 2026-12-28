@@ -140,17 +140,25 @@ interface WriteAreas {
   denied: Area[];
   /** The folders above that, and the links on the way: files can still be made in there, but none of them exchanged. */
   fixed: string[];
+  /**
+   * The writable areas themselves, with the folders above them and the links on the way. All is allowed there but putting
+   * a link in the place of one: the next sandbox goes by where they lead then, and would open the folder it leads to.
+   */
+  kept: string[];
 }
 
 /** The areas for the project at `cwd`, worked out once in a look: a log may name thousands of paths to compare. */
 const writeAreas = (cwd: string): WriteAreas =>
-  oncePerLook(`write areas ${cwd}`, () => inOneLook(() => findWriteAreas(cwd)));
+  oncePerLook(`write areas ${cwd}`, () => inOneLook(() => findWriteAreas(cwd, { keepsProject: true })));
 
 /** The folders that every command may write in, whatever its project: those for temp files and the caches. */
-const sharedAreas = (): string[] => [
-  ...[realish(tmpdir()), '/private/tmp', '/private/var/folders'],
-  ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
+const sharedFolders = (): string[] => [
+  ...[tmpdir(), '/private/tmp', '/private/var/folders'],
+  ...CACHE_DIRS.map((d) => join(homedir(), d)),
 ];
+
+/** The same by real path. */
+const sharedAreas = (): string[] => sharedFolders().map(realish);
 
 /**
  * What the profile lets a command write, and what it still denies in there: the PATH folders, what is private, quail's
@@ -158,8 +166,13 @@ const sharedAreas = (): string[] => [
  * config.toml leads to), the links on the way there, and the folders above all of these. A folder that could be renamed
  * would be readable under its new name (privateRules). `also` are folders to write in besides the project, by their
  * real paths.
+ *
+ * Without `keepsProject` the folder at `cwd` may be removed, as git does with a worktree.
  */
-function findWriteAreas(cwd: string, also: string[] = []): WriteAreas {
+function findWriteAreas(
+  cwd: string,
+  { also = [], keepsProject }: { also?: string[]; keepsProject: boolean },
+): WriteAreas {
   const project = realish(cwd);
   const writable = [project, ...also, ...sharedAreas()];
   const isWritable = (path: string) => writable.some((area) => inside(area, path));
@@ -168,7 +181,10 @@ function findWriteAreas(cwd: string, also: string[] = []): WriteAreas {
   const denied = [...protectedPathDirs(writable, project).map((path) => ({ path })), ...closed];
   const ways = waysTo(guarded).filter(isWritable);
   const above = writableAncestors([...denied.map(({ path }) => path), ...ways], writable);
-  return { writable, denied, fixed: [...new Set([...ways, ...above])] };
+  const opened = [...(keepsProject ? [resolve(cwd)] : []), ...sharedFolders()];
+  const places = [...opened.map(realish), ...waysTo(opened.map((path) => ({ path }))).filter(isWritable)];
+  const kept = [...new Set([...places, ...writableAncestors(places, writable)])];
+  return { writable, denied, fixed: [...new Set([...ways, ...above])], kept };
 }
 
 /** A path as the profile writes it. */
@@ -252,34 +268,46 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
   // The devices the profile allows (its literal and regex rules), checked by name: realpath would turn /dev/fd/1 into
   // whatever the descriptor is.
   if (DEVICE_WRITES.test(resolve(path))) return false;
-  const { writable, denied, fixed } = writeAreas(cwd);
+  const { writable, denied, fixed, kept } = writeAreas(cwd);
   const p = realish(path);
-  if (denied.some((d) => isInArea(d, p)) || fixed.some((f) => f.toLowerCase() === p.toLowerCase())) return true;
+  const isFixed = [...fixed, ...kept].some((f) => f.toLowerCase() === p.toLowerCase());
+  if (isFixed || denied.some((d) => isInArea(d, p))) return true;
   return !writable.some((area) => inside(area, p));
 }
 
 /**
  * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
- * package-manager caches, writes to PATH folders and to quail's settings and records inside those (writeAreas), and
- * reads of what is private (privateRules). Network stays on (installs need it) unless `offline` (offlineRules), which
- * the egress guard asks for once a conversation has read a secret. Seatbelt applies the last rule that matches, so what
- * is denied in the writable folders comes after the allow list, and what is private comes last of all.
+ * package-manager caches, writes to PATH folders and to quail's settings and records inside those, a link in the place
+ * of one of these areas (writeAreas), and reads of what is private (privateRules). Network stays on (installs need it)
+ * unless `offline` (offlineRules), which the egress guard asks for once a conversation has read a secret. Seatbelt
+ * applies the last rule that matches, so what is denied in the writable folders comes after the allow list, and what is
+ * private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
   return writingProfile(writeAreas(cwd), offline ? offlineRules(!offline.localPorts.length) : '');
 }
 
 /** The profile for these areas, with the rules for the `network` where it isn't on. */
-function writingProfile({ writable, denied, fixed }: WriteAreas, network: string): string {
-  const closed = [...denied.map(filterFor), ...fixed.map((p) => `(literal ${quoted(p)})`)];
-  const denyWrite = closed.length ? `\n(deny file-write*\n  ${closed.join('\n  ')})` : '';
+function writingProfile({ writable, denied, fixed, kept }: WriteAreas, network: string): string {
+  const literally = (paths: string[]) => paths.map((path) => `(literal ${quoted(path)})`);
+  const deny = (operation: string, filters: string[]) =>
+    filters.length ? `\n(deny ${operation}\n  ${filters.join('\n  ')})` : '';
+  const closed = [
+    deny('file-write*', [...denied.map(filterFor), ...literally(fixed)]),
+    deny('file-write-unlink', literally(kept)),
+    // One that isn't there yet may be made, as a folder.
+    deny(
+      'file-write-create',
+      literally(kept).map((path) => `(require-all ${path} (vnode-type SYMLINK))`),
+    ),
+  ].join('');
   return `(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write*
   ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyWrite}${network}${privateRules()}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${network}${privateRules()}`;
 }
 
 /**
@@ -708,16 +736,21 @@ export interface Confinement {
  * conversation may have read a secret, and its commands are offline then.
  *
  * All these folders are given by their real paths, and it throws when one of them isn't there: a command can put a link
- * in its place, and the sandbox would open the folder that the link leads to.
+ * in its place, and the sandbox would open the folder that the link leads to. A link that comes later opens nothing, as
+ * macOS goes by the real path of each write. With `keepsProject` the program can't put one in the place of `cwd`.
  *
  * Nothing where there is no sandbox. Nothing either when this quail is in quail's own already (isInQuailsSandbox): that
  * one holds the program too. In a sandbox that isn't quail's the program fails to start.
  */
-export function confinement(cwd: string, also: string[], { isOffline = false } = {}): Confinement {
+export function confinement(
+  cwd: string,
+  also: string[],
+  { isOffline = false, keepsProject = false } = {},
+): Confinement {
   if (!canSandbox || isInQuailsSandbox()) return { words: [], env: {} };
   const led = [cwd, ...also].find((path) => realTarget(path) !== path);
   if (led) throw new Error(`${led} is a link, or lies in a folder that is a link`);
-  const areas = inOneLook(() => findWriteAreas(cwd, also));
+  const areas = inOneLook(() => findWriteAreas(cwd, { also, keepsProject }));
   const profile = writingProfile(areas, isOffline ? offlineRules(false) : '');
   return { words: [SANDBOX_EXEC, '-p', profile], env: { [IN_SANDBOX]: '1' } };
 }

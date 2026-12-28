@@ -1,7 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { rerunQuestion } from '../src/agent/rerun';
 import { approvalFor } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
@@ -592,6 +602,69 @@ describe("quail's settings", () => {
     // `sed -i` names no file.
     const unnamed = sandboxDenial('sed: rename(): Operation not permitted', () => false, { from: dotfiles }) ?? {};
     expect(rerunQuestion(unnamed)).toContain("it tried to write where the sandbox doesn't let it.");
+  });
+});
+
+describe('the project folder itself', () => {
+  /** A project that is in no temp folder: every command may write in those. */
+  function closedProject(): { project: string; outside: string } {
+    const place = mkdtempSync(join(__dirname, '.projects-'));
+    onTestFinished(() => rmSync(place, { recursive: true, force: true }));
+    const [closed, outside] = [join(place, 'proj'), join(place, 'outside')];
+    mkdirSync(closed);
+    mkdirSync(outside);
+    return { project: closed, outside };
+  }
+
+  // The next command's sandbox would open the folder that the link leads to.
+  it.runIf(canSandbox).each([
+    ['removed', 'cd / && rm -rf "$P" && ln -s "$OUT" "$P"'],
+    ['moved to a temp folder', 'cd / && mv "$P" "$AWAY/p"; ln -sfn "$OUT" "$P"'],
+    ['removed by its parent when it is empty', 'cd / && rmdir "$P"; ln -s "$OUT" "$P"'],
+  ])('is not %s by a command and replaced by a link to another folder', async (_, exchange) => {
+    const { project, outside } = closedProject();
+    const run = async (command: string) =>
+      (await runCommandTool.run({ command } as never, ctx(project, true) as never)) as ToolResult;
+    const words = `P='${project}' OUT='${outside}' AWAY='${realTempDir('away')}'`;
+    const { sandboxBlocked } = await run(`export ${words}; ${exchange}`);
+    expect(lstatSync(project).isDirectory()).toBe(true);
+    expect(sandboxBlocked).toEqual({ path: project });
+    await run('echo x > after.txt');
+    expect(readdirSync(outside)).toEqual([]);
+    expect(existsSync(join(project, 'after.txt'))).toBe(true);
+  });
+
+  // The caches are closed to no command, and the sandbox goes by where a link in the place of one leads.
+  it.runIf(canSandbox)('is not the way out through a link in the place of a cache, there or not', async () => {
+    const { project, outside } = closedProject();
+    const own = join(dirname(project), 'home');
+    mkdirSync(join(own, '.npm'), { recursive: true });
+    vi.stubEnv('HOME', own);
+    const run = async (command: string) =>
+      (await runCommandTool.run({ command } as never, ctx(project, true) as never)) as ToolResult;
+    await run(`rm -rf ~/.npm && ln -s '${outside}' ~/.npm`);
+    await run(`mv ~/.npm '${realTempDir('away')}/npm' && ln -s '${outside}' ~/.npm`);
+    await run(`ln -s '${outside}' ~/.deno; ln -s '${outside}' "$TMPDIR/l"; mv "$TMPDIR/l" ~/.bun; mkdir ~/.gradle`);
+    await run(`echo x > '${outside}/after.txt'`);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(readdirSync(own).sort()).toEqual(['.gradle', '.npm']);
+    await run('echo x > ~/.npm/a; mkdir ~/.gradle/b; ln -s a ~/.npm/l');
+    expect([readdirSync(join(own, '.npm')), readdirSync(join(own, '.gradle'))]).toEqual([['a', 'l'], ['b']]);
+  });
+
+  it.runIf(canSandbox)('can be emptied, filled again and given another mode and time', async () => {
+    const { project } = closedProject();
+    mkdirSync(join(project, 'src'));
+    const command = 'rm -rf src && mkdir -p src/a && mv src lib && touch . && chmod 755 . && cp -R lib again && ls';
+    const result = (await runCommandTool.run({ command } as never, ctx(project, true) as never)) as ToolResult;
+    expect(result.output).toContain('again\nlib');
+    expect(result.sandboxBlocked).toBeUndefined();
+  });
+
+  it('is named as closed to a write, and what is in it is not', () => {
+    const { project } = closedProject();
+    expect(sandboxBlocksWrite(project, project)).toBe(true);
+    expect(sandboxBlocksWrite(project, join(project, 'a.txt'))).toBe(false);
   });
 });
 
