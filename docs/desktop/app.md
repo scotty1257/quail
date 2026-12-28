@@ -15,11 +15,12 @@ notarised or distributed. It is an Electron app; the SwiftUI app it replaces is 
 
 `npm run desktop:app` builds the CLI, the web client and the app's three bundles (`scripts/desktop-build.mjs`), then
 packages them with `@electron/packager` (`scripts/desktop-package.mjs`): Electron, `dist/desktop-main.mjs`,
-`dist/desktop-preload.cjs`, `dist/desktop-engine.mjs`, `dist/screen-helper.swift`, `dist/web` and quail's
-production dependencies (the same set `scripts/production-deps.mjs` finds for the Swift app's helper). Nothing else
-from the checkout goes in: no sources, source maps, tests, `macos/` or dev dependencies. It takes about ten seconds
-and makes an app of about 360 MB. Electron itself comes from the download cache in `~/Library/Caches/electron`; the
-first build downloads it there if `npm run desktop` hasn't already.
+`dist/desktop-preload.cjs`, `dist/desktop-engine.mjs`, `dist/screen-helper.swift`, `dist/quail-disclaim` (which starts
+MCP servers without the app's permissions), `dist/web` and quail's production dependencies (the same set
+`scripts/production-deps.mjs` finds for the Swift app's helper). Nothing else from the checkout goes in: no sources,
+source maps, tests, `macos/` or dev dependencies. It takes about ten seconds and makes an app of about 360 MB. Electron
+itself comes from the download cache in `~/Library/Caches/electron`; the first build downloads it there if
+`npm run desktop` hasn't already.
 
 The build signs the app with the "Quail Local Signing" certificate when your keychain has it. Without it the build
 signs ad hoc and prints a warning, and macOS will forget the app's permissions every time you rebuild; the next

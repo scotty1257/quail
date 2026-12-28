@@ -533,7 +533,8 @@ servers and Claude Code plugins. A search box filters all three.
 - **Plugins** are the Claude Code plugins in `~/.claude/plugins` (`installed_plugins.json`). They are off until you
   turn one on here, because a plugin can bring commands and MCP servers that run programs. A turned-on plugin's
   skills, commands (`/<plugin>:<command>`), agents (`<plugin>:<agent>`) and MCP servers (`<plugin>-<server>`) count
-  as your own; its servers never run tools without asking, and a server in your config.toml wins a name clash.
+  as your own; its servers never run tools without asking, and a server in your config.toml wins a name clash (a table
+  there without `command` or `url` only holds settings for the plugin's server, see "MCP servers").
   quail ignores plugin hooks, and skips a plugin MCP server that uses `${VAR}` in its command line or url, a bare
   `$NAME`, or a `${VAR:-default}` form, because quail would expand it differently from Claude Code. The page says
   which and why.
@@ -748,6 +749,8 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
 # trust = true                # run its tools without asking
 # enabled = false             # keep it here but don't start it
 # startup_timeout = 30        # seconds to answer at start (default 10), for a slow first npx download
+# sandbox = false             # let it read quail's own files and your mail; for a server that starts a browser
+# permissions = "quail"       # give it the permissions macOS gave quail, such as your calendar or screen
 
 [mcp.servers.remote]          # a server over streamable HTTP
 url = "https://example.com/mcp"
@@ -760,6 +763,24 @@ Tools the server marks read-only (and not also destructive) run straight away; t
 has `trust = true`. A tool whose name is already taken, by one of quail's own tools or another server's, is skipped
 with a warning; rename the server to use it. `/mcp` lists the servers with their tools, resources and prompts, and
 `quail doctor` checks that each one starts.
+
+**What a local server is kept from.** A server is somebody else's program, so on a Mac quail starts it without the
+permissions macOS gave quail or your terminal, such as your calendar, your screen or Full Disk Access; it has to be given
+its own. When quail can't do that, it doesn't start the server and says so. The server also runs in a sandbox:
+
+- It can't read or change quail's own folders, or those in `~/Library` that hold your messages, mail, browsing, contacts,
+  calendars, reminders, notes and calls.
+- It can read, but not change, what decides which programs quail runs: the Quail app or quail's code, the folders on your
+  PATH, git's and your shell's settings, and the commands and servers of your Claude Code plugins. Nor can it make a
+  folder that is missing above one of these, such as `~/.bun` when `~/.bun/bin` is on your PATH. The
+  `node_modules/.bin` and `.venv/bin` of the project quail runs in stay open, for installs.
+- The rest of your disk is open to it, `~/.ssh` too.
+
+`permissions = "quail"` gives one server quail's permissions. `sandbox = false` starts one outside the sandbox: a server
+that starts a browser needs it, and so does one that lives in a quail folder or installs programs into a PATH folder.
+`quail doctor` lists each server that has it, and quail tells you when a tool seems to have failed for lack of it. For a
+plugin's server, put either key, or `enabled = false`, in a `[mcp.servers.<plugin>-<server>]` table without `command` or
+`url`.
 
 **Resources.** When a server offers resources (documents, records, files), the model gets two more long-tail tools:
 `list_resources` lists each server's resources and URI templates, and `read_resource` reads one by its URI. Listing
@@ -775,17 +796,19 @@ usage, `/github:foo <owner> <repo> [state]`. The prompt's text becomes your mess
 #### Useful servers
 
 These four work with quail as written. The two browser servers overlap, so keep the one you use and set
-`enabled = false` on the other:
+`enabled = false` on the other. Both start a browser, which can't run in the sandbox of MCP servers:
 
 ```toml
 [mcp.servers.playwright]        # drive a browser through its accessibility snapshot (25 tools)
 command = "npx"
 args = ["-y", "@playwright/mcp@latest"]
+sandbox = false                 # it starts a browser
 startup_timeout = 60            # the first run downloads the package
 
 [mcp.servers.chrome]            # Chrome DevTools: pages, console, network, performance traces, Lighthouse (37 tools)
 command = "npx"
 args = ["-y", "chrome-devtools-mcp@latest"]
+sandbox = false
 startup_timeout = 60
 
 [mcp.servers.github]            # GitHub's hosted server: repositories, issues, pull requests, Actions

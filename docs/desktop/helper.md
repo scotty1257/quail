@@ -617,7 +617,7 @@ as soon as its name is typed. It takes one that doesn't say as needing them.
 
 An `extensions.mcp.save` with `create: false` and no `enabled` leaves the server switched off or on as it is by then.
 Before 1.25 that switched it on. A client with a form for a server sends no `enabled`, as the switch may be pressed while
-the form is open.
+the form is open. A server with a command also keeps its `permissions` and `sandbox`, which a save can't set.
 
 A `notice` event's optional `tone` (1.5) may also be `ok`, for what a slash command did ("Renamed to…"), and `error`,
 for what one could not do. A command's plain information has `info`. A notice without a `tone` is still a warning.

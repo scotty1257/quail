@@ -7,6 +7,8 @@ details live in the page each section links to.
 
 - Node 22.13 or later, and `npm ci` once after cloning or pulling (`npm run build:all` runs it for you when
   `node_modules` is older than `package-lock.json`).
+- On a Mac, the Command Line Tools (`xcode-select --install`): the build compiles `dist/quail-disclaim`, which starts MCP
+  servers without quail's permissions, with their `cc`.
 - For the desktop app: macOS. The Electron download is cached in `~/Library/Caches/electron` the first time.
 - For the SwiftUI app only: a full Xcode in `/Applications` (the Command Line Tools lack SwiftUI's macro plugin).
 - For deploying: `flyctl` (`brew install flyctl`) signed in with `fly auth login`. Docker is not needed: the image is
