@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTes
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { canSandbox } from '../src/sandbox';
+import { listJobs, runningJobs } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
@@ -109,6 +110,9 @@ async function turn(s: Session, script: Reply[], answer: ApprovalAnswer = 'no') 
   const messages = s.conversation.view.messages.slice(before);
   return { asked, results: messages.filter((m) => m.role === 'tool').map((m) => m.content) };
 }
+
+/** Waits for what was started in the background: a turn that starts it goes on after three seconds at the latest. */
+const jobsEnd = () => vi.waitFor(() => expect(runningJobs()).toEqual([]), 20_000);
 
 /** Puts a program in a folder of the project that its tools are found in, first on PATH. */
 function plantProgram(folder: string, name: string, script: string) {
@@ -208,7 +212,7 @@ describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git
   const seen = [
     ' A new.txt\n[exit 0]',
     expect.stringMatching(/^ sub\/new.txt \| 1 \+\n 1 file changed, 1 insertion\(\+\)\n\[exit 0\]$/),
-    expect.stringMatching(/^second\n[\s\S]*\+a picture\n\[exit 0\]$/),
+    expect.stringMatching(/^second\n\ndiff --git .*\n(?:(?!error:).*\n){5}\+a picture\n\[exit 0\]$/),
   ];
 
   for (const [by, isThere] of [
@@ -234,6 +238,15 @@ describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git
     ],
     ['that store is another folder of .git', 'proj', () => git(place, 'config', '--global', 'lfs.storage', 'kept')],
     ['the path has a colon', 'co:lon', () => {}],
+    [
+      'git keeps what the program of a diff has printed, in the repository',
+      'proj',
+      () => {
+        for (const driver of ['lfs', 'an "other".one'])
+          git(place, 'config', '--global', `diff.${driver}.cachetextconv`, 'true');
+        git(place, 'config', '--global', 'lfs.storage', join(place, 'the store'));
+      },
+    ],
   ])(
     'answers as before where %s',
     async (_, name, prepare) => {
@@ -266,6 +279,9 @@ describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git
     expect(asked).toEqual([]);
     const third = expect.stringMatching(/^third\n[\s\S]*\+another picture\n\[exit 0\]$/);
     expect(results).toEqual([third, third]);
+    await turn(await session('plan'), [command('cd proj && git log -1 -p --format=%s', { background: true })]);
+    await jobsEnd();
+    expect(listJobs(place).map(({ out, exitCode }) => `${out}[exit ${exitCode}]`)).toEqual([third]);
   }, 60_000);
 
   // Outside the sandbox, a link that a command puts in there at the right moment would lead `rm` out of it.
@@ -339,7 +355,8 @@ describe.runIf(canSandbox)('a planted program that a command which only reads st
       repository(project);
       writeFileSync(join(project, 'a.txt'), 'changed\n');
       git(project, 'commit', '-q', '-a', '-m', 'second');
-      writeFileSync(join(project, 'a.txt'), 'changed again\n');
+      // As long as the committed one: else git sees from the length that it differs, and starts no filter for it.
+      writeFileSync(join(project, 'a.txt'), 'altered\n');
       execFileSync('/bin/sh', ['-c', plantScript(join(project, '.git'), Object.values(marks()))]);
       for (const way of ['auto', 'ask', 'plan'] as const) {
         touch(join(project, 'a.txt'));
@@ -418,6 +435,7 @@ describe.runIf(canSandbox)('a planted program that a command which only reads st
     execFileSync('/bin/sh', ['-c', plantScript(join(project, '.git'), Object.values(marks()))]);
     const nowhere = { outside: [], project: [], temp: expect.arrayContaining(['fsmonitor']) };
     await turn(await session(), [command('git status', { background: true })]);
+    await jobsEnd();
     expect(ran()).toEqual(nowhere);
     await turn(await session(), [
       call('task', { task: 'look', agent: 'general' }),
@@ -496,6 +514,7 @@ describe.runIf(canSandbox)('the network of a command that only reads', () => {
         command('python3 --version | head -1'),
         command('python3 --version | head -2', { background: true }),
       ]);
+      await jobsEnd();
       expect(asked).toEqual([]);
       expect(heard, way).toEqual([]);
     }
@@ -551,6 +570,35 @@ describe.runIf(canSandbox)('a command that only reads', () => {
     expect(results[2]).toContain('[exit 0]');
     expect(results[3]).toMatch(/^\w+ second\n\w+ first\n\[exit 0\]/);
     expect(readFileSync(join(project, '.git', 'index')).equals(index)).toBe(true);
+  }, 60_000);
+
+  // git asks it over a socket in .git, which is closed with the rest of the network.
+  it('works as before beside the program of git that watches the files, also when it is offline', async () => {
+    repository(project);
+    writeFileSync(join(project, 'a.txt'), 'changed\n');
+    git(project, 'config', 'core.fsmonitor', 'true');
+    git(project, 'fsmonitor--daemon', 'start');
+    try {
+      const secret = secretInHome();
+      for (const reads of [[], [secret]]) {
+        const s = await session();
+        await turn(s, reads, 'yes');
+        const { asked, results } = await turn(s, [
+          command('git status --short'),
+          command('git diff --stat'),
+          command('git ls-files'),
+        ]);
+        expect(asked).toEqual([]);
+        expect(results).toEqual([
+          ' M a.txt\n?? c.txt\n[exit 0]',
+          ' a.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n[exit 0]',
+          'a.txt\nb.txt\n[exit 0]',
+        ]);
+      }
+      expect(git(project, 'fsmonitor--daemon', 'status')).toContain('is watching');
+    } finally {
+      git(project, 'fsmonitor--daemon', 'stop');
+    }
   }, 60_000);
 
   /** A clone that has the names of older files and not what they hold. */
