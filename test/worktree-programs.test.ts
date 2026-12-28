@@ -352,7 +352,7 @@ describe('a worktree on exit', () => {
     keepOutside(dir);
     const elsewhere = join(folder('elsewhere'), 'repository');
     git(dir, 'init', '-q', '--separate-git-dir', elsewhere);
-    const setting = `git --git-dir="${elsewhere}" config core.worktree "${dir}"`;
+    const setting = `git --git-dir='${elsewhere}' config core.worktree '${dir}'`;
     expect(() => createWorktree(dir, 'apart')).toThrow(setting);
     expect(git(dir, 'branch', '--list', 'quail/apart')).toBe('');
 

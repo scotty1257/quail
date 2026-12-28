@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
-import { confinement } from '../sandbox';
+import { confinement, isOpenToAll } from '../sandbox';
+import { singleQuoted } from '../tools/registry';
 import { childEnv } from '../util/childenv';
+import { readSmallFile } from '../util/smallfile';
 import { askGitSync, type Repository } from './ask';
-import { gitDirOf, knowsCheckout, worktreesIn } from './checkout';
+import { type Checkout, gitDirOf, isSetApart, knowsCheckout, worktreesIn, writtenPlace } from './checkout';
 import { gitProgram } from './program';
 
 /**
@@ -40,9 +42,13 @@ const BRANCH_STORES = [
   ...['config', 'config.lock'],
 ];
 
-/** The same for git's words that make or delete a branch. The hook that git has for it (reference-transaction) is off. */
-function changeBranch(root: string, args: string[]): string {
-  const changes = BRANCH_STORES.map((name) => join(commonDir(root), name));
+/**
+ * The same for git's words that make or delete a branch. The hook that git has for it (reference-transaction) is off.
+ * `common` is the repository's own folder as it was found to be the project's: a command that was left running can lead
+ * `.git` to another repository at any moment, and git may write in none but this one.
+ */
+function changeBranch(root: string, common: string, args: string[]): string {
+  const changes = BRANCH_STORES.map((name) => join(common, name));
   return askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changes }).trim();
 }
 
@@ -98,9 +104,16 @@ function gitWithPrograms(path: string, also: string[], { isNew }: { isNew: boole
   };
 }
 
-/** The repository's own folder, which the main checkout and all its worktrees share. */
-const commonDir = (root: string): string =>
-  realRoot(ask(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+/** A folder that git names for the checkout at `root`, by its real path. */
+const gitFolder = (root: string, word: '--git-common-dir' | '--absolute-git-dir'): string =>
+  realRoot(ask(root, ['rev-parse', '--path-format=absolute', word]));
+
+/** The checkout at `root`, as its `.git` has it now. */
+const checkoutAt = (root: string): Checkout => ({
+  root,
+  common: gitFolder(root, '--git-common-dir'),
+  gitDir: gitFolder(root, '--absolute-git-dir'),
+});
 
 /** Where git will keep a new worktree of that name: as git does, the first that is free of x, x1, x2 and so on. */
 function newGitDir(common: string, name: string): string {
@@ -122,10 +135,24 @@ const branchFiles = (common: string, branch: string): string[] =>
  * Whether the repository's own folder is this checkout's: it is in it, or it knows the checkout (knowsCheckout). A
  * command can replace `.git` by a file that leads to any repository of the owner's.
  */
-function isItsOwn(common: string, root: string): boolean {
-  if (within(root, common)) return true;
-  const gitDir = realRoot(ask(root, ['rev-parse', '--absolute-git-dir']));
-  return knowsCheckout({ root, common, gitDir }, GIT_TIMEOUT_MS);
+const isItsOwn = (checkout: Checkout): boolean =>
+  within(checkout.root, checkout.common) || knowsCheckout(checkout, GIT_TIMEOUT_MS);
+
+/**
+ * What the owner can do about a repository that doesn't have the folder as a checkout, if it was them who put one of the
+ * two where it is. Nothing where that would take the repository away from another checkout, its main one or the one it
+ * has this worktree for, nor where any command can have made it. The command is for the owner's shell to run.
+ */
+function ownersRemedy({ root, common, gitDir }: Checkout): string {
+  if (isOpenToAll(common)) return '';
+  const [repository, folder] = [singleQuoted(common), singleQuoted(root)];
+  if (gitDir === common) {
+    if (basename(common) === '.git') return '';
+    return `. Only if you keep this project's repository there yourself, tell it so: git --git-dir=${repository} config core.worktree ${folder}`;
+  }
+  const place = dirname(gitDir) === join(common, 'worktrees') ? writtenPlace(gitDir) : undefined;
+  if (!place || (existsSync(join(place, '.git')) && realRoot(place) !== root)) return '';
+  return `. Only if you moved this folder yourself, tell it so: git --git-dir=${repository} worktree repair ${folder}`;
 }
 
 /**
@@ -133,13 +160,13 @@ function isItsOwn(common: string, root: string): boolean {
  * A folder that the config names for them (`lfs.storage`) stays closed: a command can write the project's config, and one
  * store for all repositories has the files of the others too. git-lfs only reads there when it has what it needs.
  */
-const filterStores = (common: string, root: string): string[] => (isItsOwn(common, root) ? [join(common, 'lfs')] : []);
+const filterStores = (checkout: Checkout): string[] => (isItsOwn(checkout) ? [join(checkout.common, 'lfs')] : []);
 
 /** Where git puts what a partial clone left out and a checkout needs. Not open for other clones, whose checkout only reads. */
-function fetchedObjects(common: string, root: string): string[] {
-  const packs = join(common, 'objects', 'pack');
+function fetchedObjects(checkout: Checkout): string[] {
+  const packs = join(checkout.common, 'objects', 'pack');
   const isPartial = existsSync(packs) && readdirSync(packs).some((name) => name.endsWith('.promisor'));
-  return isPartial && isItsOwn(common, root) ? [join(common, 'objects')] : [];
+  return isPartial && isItsOwn(checkout) ? [join(checkout.common, 'objects')] : [];
 }
 
 function defaultWorktreeName(): string {
@@ -249,6 +276,12 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     throw new Error(
       `--worktree can't be used in ${cwd}: git is set up there as if its files are in ${root}. Take core.worktree out of its git config, or start quail in ${root}`,
     );
+  // git goes past a `.git` that it can't read, which a command can have broken, and the worktree would be another
+  // project's.
+  if (isSetApart(realRoot(cwd), root))
+    throw new Error(
+      `--worktree can't be used in ${cwd}: git can't read this project's .git, and takes it for a folder of the repository in ${root}. A command may have changed .git, so look at it first`,
+    );
   const all = worktreesIn(root);
   const safe = nameOnDisk(all, name.replace(/[^\w.-]/g, '-').replace(/^-+|-+$/g, '') || defaultWorktreeName());
   const branch = `quail/${safe}`;
@@ -257,14 +290,15 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   refuseLink(path);
   const sub = relative(root, cwd);
 
-  const common = commonDir(root);
+  const checkout = checkoutAt(root);
+  const { common } = checkout;
   // A worktree is written down there, with programs at work that a command may have chosen. They could have any folder
   // written down in its place, and the project would get the rules and the trust of the other repository.
-  if (!isItsOwn(common, root))
+  if (!isItsOwn(checkout))
     throw new Error(
-      `--worktree can't be used in ${root}: its .git leads to ${common}, and that repository doesn't have this folder as a checkout. A command may have changed .git, so look at it first. Only if you keep this project's repository there yourself, tell it so: git --git-dir="${common}" config core.worktree "${root}"`,
+      `--worktree can't be used in ${root}: its .git leads to ${common}, and that repository doesn't have this folder as a checkout. A command may have changed .git, so look at it first${ownersRemedy(checkout)}`,
     );
-  excludeWorktrees(common);
+  excludeWorktrees(checkout);
 
   let base: string;
   try {
@@ -281,13 +315,13 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   try {
     const also = [
       ...[newGitDir(common, safe), ...branchFiles(common, branch)],
-      ...[...filterStores(common, root), ...fetchedObjects(common, root)],
+      ...[...filterStores(checkout), ...fetchedObjects(checkout)],
     ];
     const git = gitWithPrograms(path, also, { isNew: true });
     // Both are git's to make, but in the sandbox it can't: they hold other worktrees too.
     const folders = [all, join(common, 'worktrees')];
     makeFolders([join(root, '.quail'), folders[1]!], folders);
-    makeBranch(root, branch);
+    makeBranch(checkout, branch);
     git(root, ['worktree', 'add', path, branch]);
   } catch (e) {
     // git takes back a worktree that it couldn't fill with files, but for the folder itself, which its sandbox keeps in
@@ -305,19 +339,26 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
  * Makes the session's branch at HEAD, unless it is there: `worktree add -b` would have git write the project's config for
  * it (branch.autoSetupMerge), which is closed in the sandbox.
  */
-function makeBranch(root: string, branch: string): void {
+function makeBranch({ root, common }: Checkout, branch: string): void {
   try {
     ask(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
   } catch {
-    changeBranch(root, ['--no-track', branch, 'HEAD']);
+    changeBranch(root, common, ['--no-track', branch, 'HEAD']);
   }
 }
 
+/** More than anyone writes by hand in a list of names. */
+const MAX_EXCLUDE = 1024 * 1024;
+
 /** Keeps the worktrees out of the main checkout's `git status`. */
-function excludeWorktrees(common: string): void {
+function excludeWorktrees({ root, common }: Checkout): void {
   const info = join(common, 'info');
   const exclude = join(info, 'exclude');
-  const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+  // A command can have put a pipe there, and quail would wait for good, deaf to Ctrl-C.
+  const found = readSmallFile(exclude, MAX_EXCLUDE) ?? { text: '' };
+  if ('problem' in found)
+    throw new Error(`--worktree can't be used in ${root}: quail adds a line to ${exclude}, and ${found.problem}`);
+  const current = found.text;
   if (current.split('\n').includes('.quail/worktrees/')) return;
   const line = `${current && !current.endsWith('\n') ? '\n' : ''}.quail/worktrees/`;
   writeWithin([info, exclude], '/bin/mkdir -p -- "$1" && printf "%s\\n" "$3" >> "$2"', [info, exclude, line]);
@@ -334,6 +375,8 @@ interface InWorktree {
   git: RunGit;
   /** The worktree's own repository, whatever the session did to the `.git` in it. */
   repository: Repository;
+  /** The folder of the repository that has the worktree, whatever the project's `.git` leads to by now. */
+  common: string;
 }
 
 /**
@@ -344,14 +387,14 @@ interface InWorktree {
  */
 function gitIn(w: Worktree): InWorktree {
   refuseLink(w.path);
-  const common = commonDir(w.root);
+  const common = gitFolder(w.root, '--git-common-dir');
   const gitDir = gitDirOf(common, w.path);
   if (!gitDir) throw new Error("git doesn't list it as a worktree of the project");
   const repository = { GIT_DIR: gitDir, GIT_WORK_TREE: w.path };
   const inSandbox = gitWithPrograms(w.path, [gitDir], { isNew: false });
   const git: RunGit = (folder, args, repo) =>
     inSandbox(folder, ['-c', `lfs.storage=${join(gitDir, 'lfs')}`, ...args], repo);
-  return { ask: (args) => ask(w.path, args, repository), git, repository };
+  return { ask: (args) => ask(w.path, args, repository), git, repository, common };
 }
 
 /** Whether something in the worktree isn't committed. Both options are the owner's to set otherwise, for their eyes. */
@@ -445,15 +488,22 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
 }
 
 /** Removes a worktree in which nothing was done. Git looks once more, and refuses one that is locked or has submodules. */
-function remove(w: Worktree, { git }: InWorktree, discard: string): { removed: boolean; message: string } {
+function remove(w: Worktree, { git, common }: InWorktree, discard: string): { removed: boolean; message: string } {
   try {
     git(w.root, ['worktree', 'remove', w.path]);
   } catch (e) {
     const message = `worktree kept at ${w.path}: git wouldn't remove it (${gitReason(e)})\n  it has no changes, so discard it if it isn't needed: ${discard}`;
     return { removed: false, message };
   }
-  safely(() => changeBranch(w.root, ['-D', w.branch]));
+  safely(() => changeBranch(w.root, common, ['-D', w.branch]));
+  return { removed: true, message: `no changes — removed worktree ${w.branch}${branchNote(w, common)}` };
+}
+
+/** What there is to say of the branch of a worktree that was removed: nothing when it is gone as well. */
+function branchNote(w: Worktree, common: string): string {
   const isLeft = safely(() => ask(w.root, ['for-each-ref', `refs/heads/${w.branch}`]));
-  const left = isLeft ? `, but not its branch: git branch -D ${w.branch}` : '';
-  return { removed: true, message: `no changes — removed worktree ${w.branch}${left}` };
+  // The owner would delete the branch of that name in the repository that .git leads to now.
+  if (safely(() => gitFolder(w.root, '--git-common-dir')) !== common)
+    return `, but the project's .git was changed meanwhile: look at it before you use git there. The branch may be left`;
+  return isLeft ? `, but not its branch: git branch -D ${w.branch}` : '';
 }

@@ -31,6 +31,7 @@ import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
 import { realTempDir } from './helpers';
+import { git, stubGitConfig } from './planted-git';
 
 const ctx = (cwd: string, sandbox: boolean | 'reads' = false) => ({
   cwd,
@@ -665,6 +666,55 @@ describe('the project folder itself', () => {
     const { project } = closedProject();
     expect(sandboxBlocksWrite(project, project)).toBe(true);
     expect(sandboxBlocksWrite(project, join(project, 'a.txt'))).toBe(false);
+  });
+});
+
+describe("the project's own .git", () => {
+  /** Runs a command in auto mode in the repository at `project`, and says what is there then. */
+  const run = async (project: string, command: string) => {
+    const result = (await runCommandTool.run({ command } as never, ctx(project, true) as never)) as ToolResult;
+    return { ...result, isThere: existsSync(join(project, '.git')) };
+  };
+  const init = (project: string) => git(dirname(project), 'init', '-q', project);
+  beforeEach(() => void stubGitConfig());
+
+  // git takes the folder for one of the repository above it then, and quail would give it what the owner saved for that.
+  it.runIf(canSandbox)('stays in a folder of another repository, and all in it can change', async () => {
+    const outer = mkdtempSync(join(__dirname, '.projects-'));
+    onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
+    init(outer);
+    const project = join(outer, 'inner');
+    init(project);
+    for (const command of ['mv .git was', 'rm -rf .git']) {
+      const { isThere, sandboxBlocked } = await run(project, command);
+      expect.soft(isThere, command).toBe(true);
+      expect.soft(sandboxBlocked, command).toBeDefined();
+    }
+    // Emptied by the last one.
+    const work =
+      'git init -q && touch a && git add a && git -c user.name=t -c user.email=t@t commit -qm a && git gc -q';
+    const result = await run(project, `${work} && git log --format=%s`);
+    expect(result.sandboxBlocked).toBeUndefined();
+    expect(result.output).toContain('a');
+    expect(sandboxBlocksWrite(project, join(project, '.git'))).toBe(true);
+    expect(sandboxBlocksWrite(project, join(project, '.git', 'config'))).toBe(false);
+  });
+
+  it.runIf(canSandbox)('can be removed where there is no repository above, and made anew', async () => {
+    const project = realTempDir('alone');
+    init(project);
+    expect(await run(project, 'rm -rf .git')).toMatchObject({ isThere: false, sandboxBlocked: undefined });
+    expect(await run(project, 'git init -q && rm -rf .git && git init -q')).toMatchObject({ isThere: true });
+  });
+
+  it.runIf(canSandbox)('can be made and removed by one command in a folder of a repository', async () => {
+    const outer = mkdtempSync(join(__dirname, '.projects-'));
+    onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
+    init(outer);
+    const project = join(outer, 'new');
+    mkdirSync(project);
+    const result = await run(project, 'git init -q && rm -rf .git');
+    expect(result).toMatchObject({ isThere: false, sandboxBlocked: undefined });
   });
 });
 

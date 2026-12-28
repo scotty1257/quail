@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { realRoot, within } from '../pathutil';
 import { isOpenToAll } from '../sandbox';
+import { smallFileText } from '../util/smallfile';
 import { askGitSync } from './ask';
 
 /**
@@ -12,6 +13,12 @@ import { askGitSync } from './ask';
  *
  * For that to hold, quail itself has git write there only for a checkout that the repository has already (createWorktree).
  * It says too much still where a command could write on both sides: one in a folder above both, or one in each of them.
+ *
+ * A folder inside a checkout needs no such word, and there git goes by what is missing: it takes a project whose `.git`
+ * is gone, or can't be read, for a part of the repository above it. So one with any `.git` of its own stands for itself
+ * (isSetApart), and the sandbox lets no command take away the one of its project (ownGit in src/sandbox.ts). Nothing
+ * tells such a project from a new folder once its `.git` is gone some other way: by a command in a folder above it or,
+ * in a temp folder, by any command. Nor does anything tell a bare repository there whose files are gone.
  */
 
 /** A checkout as its `.git` has it, by real paths. */
@@ -39,6 +46,15 @@ const isWritten = (written: string, path: string): boolean => {
 };
 
 /**
+ * Where the worktree is that git keeps in `gitDir`, as it was written down there. Undefined when nothing is that can be
+ * read: a command may have made the repository, with a pipe in there that would hold quail up for good.
+ */
+export function writtenPlace(gitDir: string): string | undefined {
+  const written = smallFileText(join(gitDir, 'gitdir'));
+  return written && dirname(resolve(gitDir, written));
+}
+
+/**
  * The folder in the repository's own where git keeps the worktree at the real path `path`, or undefined when it has none
  * there. It is looked up from that side, as the `.git` in a worktree is a file that any command in it can write.
  */
@@ -47,8 +63,8 @@ export function gitDirOf(common: string, path: string): string | undefined {
   if (!existsSync(all)) return undefined;
   const dirs = readdirSync(all).map((name) => join(all, name));
   return dirs.find((dir) => {
-    const link = join(dir, 'gitdir');
-    return existsSync(link) && isWritten(dirname(resolve(dir, readFileSync(link, 'utf8'))), path);
+    const place = writtenPlace(dir);
+    return place !== undefined && isWritten(place, path);
   });
 }
 
@@ -73,6 +89,16 @@ export function knowsCheckout({ root, common, gitDir }: Checkout, timeoutMs: num
   return files !== undefined && isWritten(files, root);
 }
 
+/**
+ * Whether `folder` or one between it and the checkout at `root` above it has a `.git` of any kind, all by real paths. It
+ * is, or was, a project of its own then: git looks further up only past one that it can't read.
+ */
+export function isSetApart(folder: string, root: string): boolean {
+  for (let at = folder; at !== root && within(root, at); at = dirname(at))
+    if (lstatSync(join(at, '.git'), { throwIfNoEntry: false })) return true;
+  return false;
+}
+
 const TIMEOUT_MS = 2000;
 
 /** What git says of the checkout that `folder` is in. Throws where there is none, as in a bare repository. */
@@ -94,7 +120,8 @@ export function knownCheckout(folder: string): Checkout | undefined {
   try {
     const checkout = claimedCheckout(folder);
     const { root, common } = checkout;
-    if (!within(root, realRoot(folder))) return undefined;
+    const real = realRoot(folder);
+    if (!within(root, real) || isSetApart(real, root)) return undefined;
     // The root is the folder itself or one above it, where a command here can't make a `.git` (but in a temp folder).
     if (common === join(root, '.git')) return existsSync(common) ? checkout : undefined;
     // Any other repository in the checkout is a project of its own, and a command here can write in it what it likes.

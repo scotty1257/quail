@@ -1,4 +1,5 @@
 import { type ChildProcessByStdio, spawn, spawnSync } from 'node:child_process';
+import { lstatSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -145,6 +146,7 @@ interface WriteAreas {
   /**
    * The writable areas themselves, with the folders above them and the links on the way. All is allowed there but putting
    * a link in the place of one: the next sandbox goes by where they lead then, and would open the folder it leads to.
+   * And the project's own `.git` where it has to stay (ownGit).
    */
   kept: string[];
 }
@@ -164,6 +166,30 @@ const sharedAreas = (): string[] => sharedFolders().map(realish);
 
 /** Whether every command in the sandbox may write at this real path, whatever its project. */
 export const isOpenToAll = (path: string): boolean => sharedAreas().some((area) => inside(area, path));
+
+/**
+ * The `.git` of the project at the real path `project`, when a folder above has one too. Without its own the project
+ * would be a part of that repository for git, and get the rules that the owner saved for it (src/git/checkout.ts).
+ * Elsewhere a command may remove it, as it may everywhere one that wasn't there when it started (`git init`).
+ */
+function ownGit(project: string): string[] {
+  const own = join(project, '.git');
+  return mayBeThere(own) && hasGitAbove(project) ? [own] : [];
+}
+
+function hasGitAbove(folder: string): boolean {
+  const up = dirname(folder);
+  return up !== folder && (mayBeThere(join(up, '.git')) || hasGitAbove(up));
+}
+
+/** Whether there is anything at `path`, a link that leads nowhere too, or no telling: a command can close the project. */
+function mayBeThere(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return true;
+  }
+}
 
 /**
  * What the profile lets a command write, and what it still denies in there: the PATH folders, what is private, quail's
@@ -187,7 +213,10 @@ function findWriteAreas(
   const ways = waysTo(guarded).filter(isWritable);
   const above = writableAncestors([...denied.map(({ path }) => path), ...ways], writable);
   const opened = [...(keepsProject ? [resolve(cwd)] : []), ...sharedFolders()];
-  const places = [...opened.map(realish), ...waysTo(opened.map((path) => ({ path }))).filter(isWritable)];
+  const places = [
+    ...[...opened.map(realish), ...waysTo(opened.map((path) => ({ path }))).filter(isWritable)],
+    ...(keepsProject ? ownGit(project) : []),
+  ];
   const kept = [...new Set([...places, ...writableAncestors(places, writable)])];
   const reopened = also.filter((path) => denied.some((area) => isInArea(area, path)));
   return { writable, denied, fixed: [...new Set([...ways, ...above])], reopened, kept };

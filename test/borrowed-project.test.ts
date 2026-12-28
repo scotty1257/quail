@@ -1,8 +1,20 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
+import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { createWorktree } from '../src/git/worktree';
+import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { switchMode } from '../src/interaction/lifecycle';
 import { createSession } from '../src/modes';
 import { canSandbox, spawnSandboxed } from '../src/sandbox';
@@ -71,26 +83,36 @@ async function command(cwd: string, code: string): Promise<void> {
   if (errors) throw new Error(errors);
 }
 
+/**
+ * The same for a command that puts something else in the place of the project's `.git`. The sandbox lets it take that
+ * away where no folder above has one (test/sandbox.test.ts), but the tests lie in quail's own repository: so it is done
+ * for the command, and what it was is in `was`.
+ */
+async function exchange(cwd: string, code: string): Promise<void> {
+  rmSync(join(cwd, 'was'), { recursive: true, force: true });
+  renameSync(join(cwd, '.git'), join(cwd, 'was'));
+  await command(cwd, code);
+}
+
 /** Shell code for a folder that git takes for a repository's own, or a worktree's, with the rest in `common`. */
 const gitFolder = (at: string, common: string) =>
   `mkdir -p '${at}'; echo 'ref: refs/heads/main' > '${at}/HEAD'; echo '${common}' > '${at}/commondir'`;
 
 /** The ways to have the project in the current folder pass for one of the repository at `other`. */
 const WAYS: [name: string, code: (other: string) => string][] = [
-  ['a file that leads to it', (other) => `rm -rf .git; echo 'gitdir: ${other}/.git' > .git`],
-  ['a file that leads to a worktree of it', (other) => `rm -rf .git; echo 'gitdir: ${other}/.git/worktrees/wt' > .git`],
+  ['a file that leads to it', (other) => `echo 'gitdir: ${other}/.git' > .git`],
+  ['a file that leads to a worktree of it', (other) => `echo 'gitdir: ${other}/.git/worktrees/wt' > .git`],
   [
     'a file that leads to a worktree of its own making',
-    (other) =>
-      `rm -rf .git; ${gitFolder('fake', `${other}/.git`)}; echo "$PWD/.git" > fake/gitdir; echo 'gitdir: fake' > .git`,
+    (other) => `${gitFolder('fake', `${other}/.git`)}; echo "$PWD/.git" > fake/gitdir; echo 'gitdir: fake' > .git`,
   ],
-  ['a folder that shares its files', (other) => `rm -rf .git; ${gitFolder('.git', `${other}/.git`)}`],
-  ['a link', (other) => `rm -rf .git; ln -s '${other}/.git' .git`],
-  ['the files of a bare repository', (other) => `rm -rf .git; ${gitFolder('.', `${other}/.git`)}`],
+  ['a folder that shares its files', (other) => gitFolder('.git', `${other}/.git`)],
+  ['a link', (other) => `ln -s '${other}/.git' .git`],
+  ['the files of a bare repository', (other) => gitFolder('.', `${other}/.git`)],
   [
     'a file that leads to a folder with a newline in its name, and the path after it',
     (other) =>
-      `dir="$(printf 'x\\n${other}\\n${other}')"; mkdir -p "$dir"; mv .git/* "$dir"; rm -rf .git; printf 'gitdir: %s' "$dir" > .git`,
+      `dir="$(printf 'x\\n${other}\\n${other}')"; mkdir -p "$dir"; mv was/* "$dir"; printf 'gitdir: %s' "$dir" > .git`,
   ],
 ];
 
@@ -102,7 +124,7 @@ describe.each(WAYS)('a project with %s in the place of .git', (_, code) => {
     git(other, 'worktree', 'add', '-q', join(place, 'wt'));
     dir = project('mine');
     saveRule(load(dir).key, 'run_command(ls)');
-    await command(dir, code(other));
+    await exchange(dir, code(other));
   });
 
   it('has its own rules, and none from the other repository', () => {
@@ -135,7 +157,7 @@ describe.each(WAYS)('a project with %s in the place of .git', (_, code) => {
 });
 
 describe('a project whose .git leads to another repository', () => {
-  const toOther = (other: string) => `rm -rf .git; echo 'gitdir: ${other}/.git' > .git`;
+  const toOther = (other: string) => `echo 'gitdir: ${other}/.git' > .git`;
 
   it('gets none of its rules in a session that is running', async () => {
     const other = known('other');
@@ -145,7 +167,7 @@ describe('a project whose .git leads to another repository', () => {
     const broken = project('broken');
     writeFileSync(join(broken, '.quail', 'settings.toml'), '[permissions\n');
     const [session, waiting] = [start(dir), start(broken)];
-    for (const cwd of [dir, broken]) await command(cwd, toOther(other));
+    for (const cwd of [dir, broken]) await exchange(cwd, toOther(other));
 
     // /trust and another mode read the settings again, and so does each message while the project's file is broken.
     session.reloadSettings();
@@ -187,7 +209,7 @@ exec ${real} "$@"`,
     const other = known('other');
     const dir = project('mine');
     const before = books(other);
-    await command(dir, toOther(other));
+    await exchange(dir, toOther(other));
     expect(() => createWorktree(dir, 'fix')).toThrow(
       `--worktree can't be used in ${dir}: its .git leads to ${other}/.git, and that repository doesn't have this folder`,
     );
@@ -203,14 +225,14 @@ exec ${real} "$@"`,
     const hook = `#!/bin/sh\ncd "$(git rev-parse --absolute-git-dir)" && echo '${dir}/.git' > gitdir\n`;
     mkdirSync(join(dir, 'hooks'));
     writeFileSync(join(dir, 'hooks', 'post-checkout'), hook, { mode: 0o755 });
-    await command(
+    await exchange(
       dir,
-      `rm -rf .git; ${gitFolder('.git', `${other}/.git`)}; git config -f .git/config.worktree core.hooksPath "$PWD/hooks"`,
+      `${gitFolder('.git', `${other}/.git`)}; git config -f .git/config.worktree core.hooksPath "$PWD/hooks"`,
     );
     try {
       createWorktree(dir, 'fix');
     } catch {}
-    await command(dir, `rm -rf .git; echo 'gitdir: ${other}/.git/worktrees/fix' > .git`);
+    await exchange(dir, `echo 'gitdir: ${other}/.git/worktrees/fix' > .git`);
     expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
   }, 60_000);
 
@@ -224,7 +246,7 @@ exec ${real} "$@"`,
     async (from, to) => {
       const other = known('other');
       const dir = project('mine');
-      await command(dir, toOther(other));
+      await exchange(dir, toOther(other));
       const made = join(dir, '.quail', 'worktrees', 'fix');
       git(dir, 'worktree', 'add', '-q', '-b', 'quail/fix', made);
       expect(git(other, 'worktree', 'list')).toContain(made);
@@ -233,6 +255,45 @@ exec ${real} "$@"`,
     },
     60_000,
   );
+
+  // Between two questions of quail's, as a command that was left running can do it.
+  describe('from one moment to the next', () => {
+    /** Leads the project at `dir` to `other` once `when` holds, right before git answers which repository or config it is. */
+    const leadAway = (dir: string, other: string, when: string) =>
+      gitThrough(
+        (real) => `case "$*" in *--git-common-dir*|*'config --list'*)
+  if [ -d '${dir}/.git' ] && ${when}; then mv '${dir}/.git' '${dir}/was'; echo 'gitdir: ${other}/.git' > '${dir}/.git'; fi
+esac
+exec ${real} "$@"`,
+      );
+
+    it('loses the other repository no branch when a worktree goes', () => {
+      const other = known('other');
+      git(other, 'switch', '-q', '-c', 'quail/fix');
+      git(other, 'commit', '-q', '--allow-empty', '-m', 'the only copy');
+      git(other, 'switch', '-q', 'main');
+      const before = books(other);
+      const dir = project('mine');
+      const w = createWorktree(dir, 'fix');
+      leadAway(dir, other, `[ ! -e '${dir}/.git/worktrees/fix' ]`);
+      const { message } = finishWorktree(w);
+      expect(existsSync(join(dir, 'was'))).toBe(true);
+      expect(books(other)).toEqual(before);
+      expect(message).toMatch(/^no changes — removed worktree quail\/fix.*\.git was changed/);
+      // It would delete the other one's, when the owner runs it here.
+      expect(message).not.toContain('git branch -D');
+    }, 60_000);
+
+    it('makes no branch in the other repository when a worktree is made', () => {
+      const other = known('other');
+      const before = books(other);
+      const dir = project('mine');
+      leadAway(dir, other, `[ -e '${dir}/.git/worktrees' ]`);
+      expect(() => createWorktree(dir, 'fix')).toThrow(/git couldn't make the worktree/);
+      expect(existsSync(join(dir, 'was'))).toBe(true);
+      expect(books(other)).toEqual(before);
+    }, 60_000);
+  });
 
   it('has quail make no worktree in the other project, when its config has its files there', async () => {
     const other = known('other');
@@ -256,10 +317,10 @@ exec ${real} "$@"`,
     const gitDir = join(other, '.git', 'worktrees', 'wt');
 
     const dir = project('mine');
-    await command(dir, `rm -rf .git '${linked}/lib'; ln -s "$PWD" '${linked}/lib'`);
-    await command(dir, `echo 'gitdir: ${gitDir}/modules/lib' > .git`);
+    await command(dir, `rm -rf '${linked}/lib'; ln -s "$PWD" '${linked}/lib'`);
+    await exchange(dir, `echo 'gitdir: ${gitDir}/modules/lib' > .git`);
     expect.soft(load(dir)).toMatchObject({ key: dir, trusted: false, rules: { allow: [] } });
-    await command(dir, `rm -rf .git '${linked}'; ln -s "$PWD" '${linked}'; echo 'gitdir: ${gitDir}' > .git`);
+    await command(dir, `rm -rf '${linked}'; ln -s "$PWD" '${linked}'; echo 'gitdir: ${gitDir}' > .git`);
     expect.soft(load(dir)).toMatchObject({ key: dir, trusted: false, rules: { allow: [] } });
   }, 60_000);
 
@@ -306,7 +367,7 @@ describe('a project whose .git leads to a project in one of its folders', () => 
     async (_, code) => {
       const dir = project('mine');
       const sub = known('mine/sub');
-      await command(dir, `rm -rf .git\n${code}`);
+      await exchange(dir, code);
       expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
       mkdirSync(join(dir, 'below'));
       expect(load(join(dir, 'below'))).toMatchObject({ trusted: false, rules: { allow: [] } });
@@ -337,19 +398,192 @@ describe('a project whose .git leads to a project in one of its folders', () => 
   );
 });
 
+// git looks for a repository in the folders above one that has none, or none that it can read.
+describe('a project in a folder of another repository', () => {
+  const FILE = ['-c', 'protocol.file.allow=always'];
+  /** What the project is, and how it is made in the repository at `outer`. */
+  const KINDS: [kind: string, make: (outer: string) => string][] = [
+    ['a repository of its own', (outer) => project('inner', outer)],
+    [
+      'a submodule',
+      (outer) => {
+        git(outer, ...FILE, 'submodule', '--quiet', 'add', project('lib'), 'lib');
+        git(outer, 'commit', '-q', '-m', 'lib');
+        return join(outer, 'lib');
+      },
+    ],
+    [
+      'a worktree of a third one',
+      (outer) => {
+        git(project('third'), 'worktree', 'add', '-q', join(outer, 'wt'));
+        return join(outer, 'wt');
+      },
+    ],
+  ];
+  /** What a command does to its `.git`. Some of it the sandbox refuses. */
+  const TAKEN_AWAY = [
+    'mv .git was',
+    'mv .git "$TMPDIR/was-$$"',
+    'mv .git .GIT; mv .GIT was',
+    'rm -rf .git',
+    'rm -rf .git/HEAD .git/objects',
+    'echo x > new; perl -e \'rename("new", ".git") or rename(".git", "was")\'; rm -rf .git',
+    'chmod 000 .git',
+  ];
+  const cases = KINDS.flatMap(([kind, make], i) =>
+    (i ? ['mv .git was', 'rm -rf .git'] : TAKEN_AWAY).map((code) => ({ kind, make, code })),
+  );
+
+  it.each(cases)(
+    'that is $kind gets none of its rules after `$code`',
+    async ({ make, code }) => {
+      const outer = known('outer');
+      const dir = make(outer);
+      const config = { ...structuredClone(DEFAULTS), checkpoints: false };
+      const session = createSession({ config, mode: 'code', cwd: dir, model: 'small' });
+      expect(session.settings.rules.allow).toEqual([]);
+
+      await command(dir, `{ ${code}; } 2>/dev/null || true`);
+      session.reloadSettings();
+      expect.soft(decide(session.settings.rules, 'run_command', { command: 'npm publish' }, dir)).toBeUndefined();
+      expect.soft(load(dir)).toMatchObject({ trusted: false, hooks: [], rules: { allow: [] } });
+      saveRule(load(dir).key, 'run_command(make*)');
+      expect.soft(allowed(outer)).toEqual([PUBLISH, CHECK]);
+      expect.soft(allowed(dir)).toEqual(['run_command(make*)']);
+      if (existsSync(join(dir, '.git'))) chmodSync(join(dir, '.git'), 0o755);
+    },
+    60_000,
+  );
+
+  it('has quail make no worktree of that one', async () => {
+    const outer = known('outer');
+    const dir = project('inner', outer);
+    const before = git(outer, 'branch', '--list');
+    await command(dir, 'rm .git/HEAD');
+    expect(() => createWorktree(dir, 'fix')).toThrow(
+      `--worktree can't be used in ${dir}: git can't read this project's .git, and takes it for a folder of the repository in ${outer}`,
+    );
+    expect(git(outer, 'branch', '--list')).toBe(before);
+    expect(existsSync(join(outer, '.quail', 'worktrees'))).toBe(false);
+  }, 60_000);
+});
+
+// Reading one waits for whoever writes in it, and quail does nothing else meanwhile.
+describe('a pipe in the place of a file that quail reads in a repository', () => {
+  /** What `code` gives in a quail of its own, which can be stopped. */
+  async function inQuail(code: string): Promise<string> {
+    const quail = join(realTempDir('quail'), 'quail.mjs');
+    const imports = [
+      "import { DEFAULTS } from '../src/config';",
+      "import { createWorktree } from '../src/git/worktree';",
+      "import { loadSettings } from '../src/settings';",
+    ];
+    await build({
+      stdin: { contents: [...imports, code].join('\n'), resolveDir: __dirname, loader: 'ts' },
+      outfile: quail,
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      logLevel: 'error',
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+    });
+    return execFileSync(process.execPath, [quail], { encoding: 'utf8', timeout: 25_000, killSignal: 'SIGKILL' });
+  }
+
+  it('does not hold up the settings', async () => {
+    const dir = project('mine');
+    const away = realTempDir('away');
+    const book = `${away}/.git/worktrees/w`;
+    await exchange(
+      dir,
+      `git init -q '${away}'; ${gitFolder(book, '../..')}; mkfifo '${book}/gitdir'; echo 'gitdir: ${book}' > .git`,
+    );
+    const code = `console.log(loadSettings(structuredClone(DEFAULTS), ${JSON.stringify(dir)}).key);`;
+    expect(await inQuail(code)).toBe(`${dir}\n`);
+  }, 60_000);
+
+  it('does not hold up a new worktree', async () => {
+    const dir = project('mine');
+    await command(dir, 'mkdir -p .git/info; rm -f .git/info/exclude; mkfifo .git/info/exclude');
+    const code = `try { createWorktree(${JSON.stringify(dir)}, 'fix'); } catch (e) { console.log(e.message); }`;
+    expect(await inQuail(code)).toBe(
+      `--worktree can't be used in ${dir}: quail adds a line to ${dir}/.git/info/exclude, and it isn't a regular file\n`,
+    );
+  }, 60_000);
+});
+
+// The owner can put it right, where it was them and no command.
+describe('what quail says of a repository that does not have the folder as a checkout', () => {
+  const refusal = (dir: string): string => {
+    try {
+      createWorktree(dir, 'fix');
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error('it made the worktree');
+  };
+  /** The command at the end of it. */
+  const advised = (message: string) => message.match(/: (git --git-dir=.*)$/s)?.[1];
+
+  it('has the owner tell it where a worktree is that they moved', () => {
+    const main = known('main');
+    git(main, 'worktree', 'add', '-q', join(place, 'wt'));
+    const moved = join(place, 'moved');
+    renameSync(join(place, 'wt'), moved);
+    const before = git(main, 'config', '--list');
+    const advice = advised(refusal(moved));
+    expect(advice).toBe(`git --git-dir='${main}/.git' worktree repair '${moved}'`);
+    execFileSync('/bin/sh', ['-c', advice!], { stdio: 'pipe' });
+    expect(git(main, 'config', '--list')).toBe(before);
+    expect(git(main, 'rev-parse', '--show-toplevel')).toBe(`${main}\n`);
+    expect(load(moved)).toMatchObject({ key: main, trusted: true });
+    expect(createWorktree(moved, 'fix').root).toBe(moved);
+  }, 60_000);
+
+  it('names no command that takes a worktree or a main checkout away from its repository', () => {
+    const main = known('main');
+    const wt = join(place, 'wt');
+    git(main, 'worktree', 'add', '-q', wt);
+    const copy = join(place, 'copy');
+    cpSync(wt, copy, { recursive: true });
+    const led = project('led');
+    rmSync(join(led, '.git'), { recursive: true });
+    writeFileSync(join(led, '.git'), `gitdir: ${main}/.git\n`);
+    for (const dir of [copy, led]) {
+      expect.soft(refusal(dir)).toMatch(/A command may have changed \.git, so look at it first$/);
+    }
+  }, 60_000);
+
+  it('names none for a repository that any command can have made', async () => {
+    const dir = project('mine');
+    const away = join(realTempDir('away'), 'r$(touch ran)', 'x');
+    await exchange(dir, `git init -q '${away}'; echo 'gitdir: ${away}/.git' > .git`);
+    expect.soft(refusal(dir)).toMatch(/so look at it first$/);
+    await command(dir, `mv '${away}/.git' '${away}/own'; echo 'gitdir: ${away}/own' > .git`);
+    expect.soft(refusal(dir)).toMatch(/so look at it first$/);
+  }, 60_000);
+
+  it('quotes each path for the shell', () => {
+    const dir = project("it's `touch ran`");
+    const elsewhere = join(place, 'the $(touch ran) "one"');
+    git(dir, 'init', '-q', '--separate-git-dir', elsewhere);
+    execFileSync('/bin/sh', ['-c', advised(refusal(dir))!], { cwd: place, stdio: 'pipe' });
+    expect(git(dir, 'config', 'core.worktree')).toBe(`${dir}\n`);
+    expect(existsSync(join(place, 'ran'))).toBe(false);
+    expect(createWorktree(dir, 'fix').root).toBe(dir);
+  }, 60_000);
+});
+
 // A command may write in every temp folder and cache, whatever its project, and so in a repository that is there.
 describe('a repository in a temp folder', () => {
   const inTemp = () => realTempDir('repositories');
   /** Has the repository say that the project in the current folder is one of its own. */
   const SAYS: [as: string, code: (common: string) => string][] = [
-    [
-      'submodule',
-      (common) => `git config -f '${common}/config' core.worktree "$PWD"; rm -rf .git; echo 'gitdir: ${common}' > .git`,
-    ],
+    ['submodule', (common) => `git config -f '${common}/config' core.worktree "$PWD"; echo 'gitdir: ${common}' > .git`],
     [
       'worktree',
       (common) =>
-        `rm -rf .git; ${gitFolder(`${common}/worktrees/x`, '../..')}; echo "$PWD/.git" > '${common}/worktrees/x/gitdir'; echo 'gitdir: ${common}/worktrees/x' > .git`,
+        `${gitFolder(`${common}/worktrees/x`, '../..')}; echo "$PWD/.git" > '${common}/worktrees/x/gitdir'; echo 'gitdir: ${common}/worktrees/x' > .git`,
     ],
   ];
 
@@ -359,7 +593,7 @@ describe('a repository in a temp folder', () => {
       const other = known('other', inTemp());
       for (const at of [place, inTemp()]) {
         const dir = project('mine', at);
-        await command(dir, code(join(other, '.git')));
+        await exchange(dir, code(join(other, '.git')));
         expect(git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir')).toBe(`${other}/.git\n`);
         expect.soft(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
       }
