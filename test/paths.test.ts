@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureConfigFile, loadConfig, readPersona } from '../src/config';
 import * as paths from '../src/paths';
-import { closeDb, getDb } from '../src/store/db';
+import { closeDb, getDb, takeDbRecovery } from '../src/store/db';
 import { realTempDir } from './helpers';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -85,26 +86,56 @@ describe('paths', () => {
     expect(paths.keptDir()).toBe('/d2/kept');
   });
 
-  it('keeps a damaged database private where only a link to it was set aside', () => {
+  it('keeps a damaged database private where quail.db is a link to it', () => {
     const base = realTempDir('set-aside');
+    const link = join(base, 'data', 'quail.db');
     mkdirSync(join(base, 'data'));
     writeFileSync(join(base, 'real.db'), 'no database');
-    symlinkSync('../real.db', join(base, 'data', 'quail.db'));
-    vi.stubEnv('QUAIL_DB', join(base, 'data', 'quail.db'));
-    const isPrivate = (path: string) => paths.ownPrivatePaths().some((own) => own.path === path);
+    symlinkSync('../real.db', link);
+    vi.stubEnv('QUAIL_DB', link);
+    const isPrivate = (path: string) =>
+      paths.ownPrivatePaths().some((own) => (own.isStart ? path.startsWith(own.path) : own.path === path));
     expect(isPrivate(join(base, 'real.db'))).toBe(true);
     try {
       getDb();
-      expect(readFileSync(join(base, 'real.db'), 'utf8')).toBe('no database');
-      expect(lstatSync(join(base, 'data', 'quail.db')).isSymbolicLink()).toBe(false);
-      for (const end of ['', '-wal', '-shm', '-journal'])
-        expect(isPrivate(join(base, `real.db${end}`)), end).toBe(true);
+      // What is set aside is the file, beside where it was: the link leads to the new database.
+      const [setAside, ...others] = readdirSync(base).filter((name) => name.startsWith('real.db.corrupt-'));
+      expect(others).toEqual([]);
+      expect(readFileSync(join(base, setAside), 'utf8')).toBe('no database');
+      expect(takeDbRecovery()).toContain(join(base, setAside));
+      expect(readlinkSync(link)).toBe('../real.db');
+      expect(readFileSync(join(base, 'real.db'), 'utf8')).toMatch(/^SQLite format 3/);
+      for (const name of [setAside, `${setAside}-wal`, 'real.db', 'real.db-wal', 'real.db-shm', 'real.db-journal'])
+        expect(isPrivate(join(base, name)), name).toBe(true);
+      expect(isPrivate(`${link}.corrupt-2027-01-01T10-00-00-000Z`)).toBe(true);
       // Another link in that folder leads to nothing of quail's (`voice` can be one to a folder of models).
       mkdirSync(join(base, 'models'));
       symlinkSync('../models', join(base, 'data', 'voice'));
       expect(isPrivate(join(base, 'models'))).toBe(false);
     } finally {
       closeDb();
+    }
+  });
+
+  it('sets the log of such a database aside with it, which is there while another quail has it open', () => {
+    const base = realTempDir('set-aside-log');
+    const file = join(base, 'real.db');
+    symlinkSync(file, join(base, 'quail.db'));
+    const other = new DatabaseSync(file);
+    try {
+      other.exec('PRAGMA journal_mode = WAL; CREATE TABLE a (b); PRAGMA wal_checkpoint(TRUNCATE)');
+      // The first page without its type, which SQLite calls malformed.
+      const damaged = readFileSync(file);
+      damaged.fill(0xff, 100, 112);
+      writeFileSync(file, damaged);
+      getDb(join(base, 'quail.db'));
+      const names = readdirSync(base).filter((name) => name.startsWith('real.db.corrupt-'));
+      expect(names.map((name) => /Z(.*)$/.exec(name)?.[1])).toEqual(['', '-shm', '-wal']);
+    } finally {
+      closeDb();
+      takeDbRecovery();
+      closeDb();
+      other.close();
     }
   });
 

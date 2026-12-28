@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, realpathSync, renameSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
@@ -300,11 +300,16 @@ function isCorrupt(e: unknown): boolean {
   );
 }
 
-/** Rename the database and its WAL files to `<path>.corrupt-<time>`; returns the new database path. */
+/**
+ * Rename the database and its WAL files to `<path>.corrupt-<time>`; returns the new database path. Where `path` is a
+ * link, that is the file it leads to, which has the WAL files beside it: the link stays, for the new database, and what
+ * is set aside keeps a name that counts as private (ownPrivatePaths).
+ */
 function setAside(path: string): string {
-  const backup = `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-  for (const suffix of ['-wal', '-shm']) if (existsSync(path + suffix)) renameSync(path + suffix, backup + suffix);
-  renameSync(path, backup);
+  const file = lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
+  const backup = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  for (const suffix of ['-wal', '-shm']) if (existsSync(file + suffix)) renameSync(file + suffix, backup + suffix);
+  renameSync(file, backup);
   return backup;
 }
 

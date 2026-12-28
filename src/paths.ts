@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -105,29 +105,17 @@ export interface PrivatePath {
   isStart?: true;
 }
 
-/** The links among the files whose path starts like this. */
-function linksStarting(start: string): string[] {
-  try {
-    const files = readdirSync(dirname(start), { withFileTypes: true });
-    const links = files.filter((file) => file.isSymbolicLink() && file.name.startsWith(basename(start)));
-    return links.map(({ name }) => join(dirname(start), name));
-  } catch {
-    return [];
-  }
-}
-
 /** The database's files, and what is left of a damaged one that was set aside (src/store/db.ts). */
 function databaseFiles(): PrivatePath[] {
   const holds = 'your conversations and what you allowed quail to do by itself';
   if (!dbPath() || dbPath() === ':memory:') return [];
   const path = resolve(dbPath());
-  const setAside = `${path}.corrupt-`;
-  // Where quail.db is a link, SQLite keeps the others beside the file it leads to, and only the link is set aside.
-  const databases = new Set([path, realPath(path), ...linksStarting(setAside).map(realPath)]);
-  const files = [...databases].flatMap((db) =>
-    ['', '-wal', '-shm', '-journal'].map((end) => ({ path: db + end, holds })),
-  );
-  return [...files, { path: setAside, holds, isStart: true }];
+  // Where quail.db is a link, SQLite keeps the others beside the file it leads to, and a damaged one is set aside there.
+  const databases = [...new Set([path, realPath(path)])];
+  return [
+    ...databases.flatMap((db) => ['', '-wal', '-shm', '-journal'].map((end) => ({ path: db + end, holds }))),
+    ...databases.map((db) => ({ path: `${db}.corrupt-`, holds, isStart: true as const })),
+  ];
 }
 
 /**
