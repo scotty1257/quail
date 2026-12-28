@@ -48,19 +48,40 @@ function pieces(line: string): string[] {
 export class TextLines {
   private readonly gathered: string[] = [];
   private size = 0;
+  private held = 0;
+  private isCut = false;
 
-  /** There is no room for more: a reader can stop, and what it still adds is left out. */
+  /** There is no room for more: a reader can stop, and gives only what it still holds. */
   get isFull(): boolean {
-    return this.size >= MAX_TEXT_CHARS;
+    return this.isCut;
+  }
+
+  /**
+   * Counts `chars` that a reader keeps until a table or slide is whole. A small file can name far more than fits in
+   * memory before it closes one table.
+   */
+  hold(chars: number): void {
+    this.held += chars;
+    this.stopWhenFull();
+  }
+
+  /** What was held has been added, or thrown away. */
+  release(): void {
+    this.held = 0;
+  }
+
+  private stopWhenFull(): void {
+    if (this.size + this.held >= MAX_TEXT_CHARS) this.isCut = true;
   }
 
   /** Adds `text`, which may be several lines. Blank ones are left out: they would only cost the model tokens. */
   add(text: string): void {
-    if (this.isFull) return;
+    if (this.size >= MAX_TEXT_CHARS) return;
     const room = MAX_TEXT_CHARS - this.size;
     for (const line of normalizeText(text.slice(0, room).replace(OTHER_BREAKS, '\n')).split('\n'))
-      if (line.trim()) this.gathered.push(...pieces(line.trimEnd()));
+      if (line.trim()) for (const piece of pieces(line.trimEnd())) this.gathered.push(piece);
     this.size += text.length + 1;
+    this.stopWhenFull();
   }
 
   /** The lines, with a last one that says so when the document has more. */
@@ -71,11 +92,20 @@ export class TextLines {
   }
 }
 
-/** The text of a table's cell, on one line and without a bar that would look like the end of the cell. */
+/** What ends a line in a cell, OTHER_BREAKS included: a row has to stay on one. */
+// eslint-disable-next-line no-control-regex
+const CELL_BREAKS = /[\n\r\x0b\x0c\x85\u2028\u2029]/;
+
+/**
+ * The text of a table's cell, on one line and without a bar that would look like the end of the cell. Split and
+ * trimmed, since a pattern with `\s*` on both sides of a break takes hours over a cell of blanks.
+ */
 export const cellText = (text: string): string =>
   text
-    .trim()
-    .replace(/\s*\n\s*/g, '<br>')
+    .split(CELL_BREAKS)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('<br>')
     .replace(/\|/g, '\\|');
 
 /** A table's rows as Markdown, the first of them as its head. */

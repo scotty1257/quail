@@ -37,8 +37,11 @@ export const specialFileNote = (path: string, kind: string) =>
 
 /** The path holds something specialKind names, so it was not read. */
 export class SpecialFileError extends Error {
-  constructor(readonly kind: string) {
+  readonly kind: string;
+
+  constructor(kind: string) {
     super(`it is ${kind}, not a regular file`);
+    this.kind = kind;
   }
 }
 

@@ -291,7 +291,8 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
  * Read rules apply as they do to read_file, with one difference: the user typed the mention, so an ask rule counts as
  * approved. A deny rule still wins, and a directory listing leaves out what a deny rule covers. Secret paths
  * (secretPathReason) are attached without asking, because the user named them explicitly. What a Markdown quote in the
- * message names, the user didn't: nothing on a quote line is attached or noted (withoutQuotes).
+ * message names, the user didn't: nothing on a quote line is attached or noted (withoutQuotes). `opensDocuments` says
+ * whether the model has read_file, which a note on a document then points to.
  */
 export function expandMentions(
   text: string,
@@ -299,6 +300,7 @@ export function expandMentions(
   rules: Rules,
   refuses?: Refuses,
   unread: ReadonlySet<string> = NONE,
+  opensDocuments = true,
 ): { text: string; files: string[]; blocks: string[]; skipped: NotAttached[] } {
   const files: string[] = [];
   const blocks: string[] = [];
@@ -339,7 +341,7 @@ export function expandMentions(
     }
     const cap = Math.min(30_000, budget);
     if (info.isFile() && info.size > MAX_MENTION_BYTES) {
-      skip(p, rel, readStill(p, refuses, () => tooBig(p, info.size)).why);
+      skip(p, rel, readStill(p, refuses, () => tooBig(p, info.size, opensDocuments)).why);
       continue;
     }
     if (info.isFile() && cap <= 0) {
@@ -347,7 +349,9 @@ export function expandMentions(
       continue;
     }
     const block = readStill(p, refuses, () =>
-      info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap),
+      info.isDirectory()
+        ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 }
+        : fileBlock(p, rel, cap, opensDocuments),
     );
     if ('why' in block) {
       skip(p, rel, block.why);
@@ -392,8 +396,8 @@ const MENTION_BUDGET = 60_000;
 const MAX_MENTION_BYTES = 2_000_000;
 
 /** Why a file over MAX_MENTION_BYTES isn't attached. A document wouldn't be at any size, so its size isn't the reason. */
-const tooBig = (p: string, size: number): { why: string } => ({
-  why: (size <= MAX_DOCUMENT_BYTES && whyNotAttached(readFileSync(p))) || 'it is over 2 MB',
+const tooBig = (p: string, size: number, opensDocuments: boolean): { why: string } => ({
+  why: (size <= MAX_DOCUMENT_BYTES && whyNotAttached(readFileSync(p), opensDocuments)) || 'it is over 2 MB',
 });
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
@@ -467,9 +471,14 @@ function directoryBlock(p: string, rel: string, rules: Rules, cwd: string): stri
 }
 
 /** A text file cut to `cap` characters and the characters it used, or why not for a document or a binary file (a NUL byte). */
-function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | { why: string } {
+function fileBlock(
+  p: string,
+  rel: string,
+  cap: number,
+  opensDocuments: boolean,
+): { text: string; chars: number } | { why: string } {
   const bytes = readFileSync(p);
-  const why = whyNotAttached(bytes);
+  const why = whyNotAttached(bytes, opensDocuments);
   if (why) return { why };
   let body = decodeText(bytes);
   if (body.includes('\u0000')) return { why: 'it is a binary file, not text' };

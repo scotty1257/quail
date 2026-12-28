@@ -1,5 +1,5 @@
 import { DocumentError, type DocumentText, openDocument } from '../documents';
-import { MAX_PICTURE_BYTES, pictureForModel } from '../documents/picture';
+import { MAX_PICTURE_BYTES, openedPicture } from '../documents/picture';
 import { bytes as inMegabytes } from '../util/format';
 import type { ToolContext, ToolResult } from './registry';
 
@@ -24,7 +24,7 @@ async function pictureResult(path: string, picture: Buffer, ctx: ToolContext): P
       `${path} is a picture of ${inMegabytes(picture.length)}, and quail shows ones of up to ${MAX_PICTURE_BYTES / 1e6} MB. Ask the user for a smaller copy.`,
       'picture too large',
     );
-  const shown = pictureForModel(picture);
+  const shown = await openedPicture(picture, ctx.signal);
   if (!shown)
     return refused(
       `${path} is a picture of a kind you can't be shown, and quail couldn't convert it. Ask the user for a PNG or JPEG copy.`,

@@ -5,36 +5,6 @@
 /** What a number format shows of a date. `elapsed` is a length of time (`[h]:mm`), which may pass 24 hours. */
 export type DateFormat = 'date' | 'time' | 'datetime' | 'elapsed';
 
-/**
- * The formats every workbook has without writing them down, by their number. 27 to 36 and 50 to 58 are from the East
- * Asian versions of Excel. Some of those are times in one language and dates in another; dateText tells them apart.
- */
-function builtinFormat(id: number): DateFormat | undefined {
-  if ((id >= 14 && id <= 17) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58)) return 'date';
-  if ((id >= 18 && id <= 21) || id === 45 || id === 47) return 'time';
-  if (id === 22) return 'datetime';
-  return id === 46 ? 'elapsed' : undefined;
-}
-
-/** The parts of a format code that are shown as they are or say no more than a colour, a language or a condition. */
-const NOT_CODES = /"[^"]*"|\\.|_.|\*.|\[(?!h+\]|m+\]|s+\])[^\]]*\]/gi;
-
-/** What a format code (`dd/mm/yyyy;@`) shows of a date, or undefined when it shows a number or text. */
-export function formatOfCode(code: string): DateFormat | undefined {
-  const codes = code.replace(NOT_CODES, '').split(';')[0].toLowerCase();
-  if (/^\s*general\s*$/.test(codes)) return undefined;
-  if (/\[[hms]+\]/.test(codes)) return 'elapsed';
-  const time = /[hs]/.test(codes);
-  // An m beside hours or seconds is minutes: only with a day or a year is it a date too.
-  const date = /[dy]/.test(codes) || (!time && codes.includes('m'));
-  if (date) return time ? 'datetime' : 'date';
-  return time ? 'time' : undefined;
-}
-
-/** What the number format `id` shows of a date; `code` is what the workbook says it is, if it says. */
-export const dateFormat = (id: number, code: string | undefined): DateFormat | undefined =>
-  code === undefined ? builtinFormat(id) : formatOfCode(code);
-
 const DAY_SECONDS = 86_400;
 /** 9999-12-31, the last day Excel has, in the 1900 system and in the 1904 one. */
 const LAST_DAY = { from1900: 2_958_465, from1904: 2_957_003 };
@@ -60,14 +30,18 @@ function calendarDay(day: number, is1904: boolean): string | undefined {
 }
 
 /** The number in a cell as the date or time that `format` shows, or undefined when it can't be one. */
-export function dateText(serial: number, format: DateFormat, is1904: boolean): string | undefined {
-  if (!(serial >= 0 && serial <= LAST_DAY.from1900 + 1)) return undefined;
+export function dateText(stored: number, format: DateFormat, is1904: boolean): string | undefined {
+  if (!(stored >= 0 && stored < LAST_DAY.from1900 + 1)) return undefined;
+  // Excel goes by 15 digits. What a sum leaves behind them must not make 45000 the moment before it.
+  const serial = Number(stored.toPrecision(15));
+  if (format === 'elapsed') return clock(Math.round(serial * DAY_SECONDS));
   const seconds = Math.round(serial * DAY_SECONDS);
-  if (format === 'elapsed') return clock(seconds);
-  const time = clock(seconds % DAY_SECONDS);
+  // A moment before midnight is still in its day. Only beside a time can both go on to the next one.
+  const day = format === 'datetime' ? Math.floor(seconds / DAY_SECONDS) : Math.floor(serial);
+  const time = clock(Math.min(seconds - day * DAY_SECONDS, DAY_SECONDS - 1));
   // Less than a day is a time, whatever the format: the 1900 system has no day 0.
-  if (format === 'time' || (!is1904 && seconds > 0 && seconds < DAY_SECONDS)) return time;
-  const day = calendarDay(Math.floor(seconds / DAY_SECONDS), is1904);
-  if (day === undefined) return undefined;
-  return format === 'date' ? day : `${day} ${time}`;
+  if (format === 'time' || (!is1904 && day === 0 && seconds > 0)) return time;
+  const date = calendarDay(day, is1904);
+  if (date === undefined) return undefined;
+  return format === 'date' ? date : `${date} ${time}`;
 }

@@ -44,11 +44,12 @@ function allowed(
 
 /** What a message for a turn on `pins` is readied against (readyMessage): its pictures go to the model it runs on. */
 export function readyOn(s: ReadySession & Pick<Session, 'sendsOutTo'>, pins: TurnPins = {}): ReadySession {
-  const { cwd, config } = s;
+  const { cwd, config, tools } = s;
   const { pins: on, kept } = allowed(s, pins);
   return {
     cwd,
     config,
+    tools,
     // Asked of the session each time: retrySettings can bring the project's rules back.
     get settings() {
       return s.settings;

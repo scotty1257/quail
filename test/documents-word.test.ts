@@ -201,3 +201,114 @@ describe('a Word document as text', () => {
     expect(lines.join(' ')).toBe(words);
   });
 });
+
+describe('numbers that a Word document writes above or below the line', () => {
+  const raised = (text: string, props: string) =>
+    `<w:r><w:rPr>${props}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const up = (text: string) => raised(text, '<w:vertAlign w:val="superscript"/>');
+  const down = (text: string) => raised(text, '<w:vertAlign w:val="subscript"/>');
+
+  it('are marked, so that 10 to the 6th is not 106', async () => {
+    const body =
+      para(run('10') + up('6') + run(' cells')) +
+      para(run('10') + up('-') + up('3') + run('m')) +
+      para(run('x') + up('n+1') + run(' and H') + down('2') + run('O')) +
+      para(run('2') + up('3') + run('5')) +
+      para(run('the 1') + up('st') + run(' of May'));
+    expect(await linesOf(body)).toEqual(['10^6 cells', '10^-3 m', 'x^(n+1) and H_2 O', '2^3 5', 'the 1st of May']);
+  });
+
+  it('are known by their style too, and a mark of a note there stays a mark of a note', async () => {
+    const styles =
+      '<w:style w:type="character" w:styleId="Up"><w:name w:val="Up"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>';
+    const body = para(
+      `${run('10')}${raised('9', '<w:rStyle w:val="Up"/>')}${run('.')}<w:r><w:rPr><w:rStyle w:val="Up"/></w:rPr><w:footnoteReference w:id="2"/></w:r>`,
+    );
+    const footnotes = `<w:footnote w:id="2">${para('Source')}</w:footnote>`;
+    expect(await linesOf(body, { styles, footnotes })).toEqual(['10^9.[^2]', '[^2]: Source']);
+    // Until its change is accepted, this 6 stood on the line before.
+    const changed = raised('6', '<w:rPrChange><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:rPrChange>');
+    expect(await linesOf(para(run('10') + changed))).toEqual(['106']);
+  });
+});
+
+describe('an equation in a Word document', () => {
+  const t = (text: string) => `<m:r><w:rPr><w:i/></w:rPr><m:t>${text}</m:t></m:r>`;
+  const math = (inside: string) => `<m:oMath>${inside}</m:oMath>`;
+  const part = (name: string, inside: string) => `<m:${name}>${inside}</m:${name}>`;
+  const e = (inside: string) => part('e', inside);
+  const equation = async (inside: string) => (await linesOf(para(run('y = ') + math(inside))))[0];
+
+  it('keeps its fractions, powers, indices and roots apart', async () => {
+    expect(await equation(part('f', part('num', t('1')) + part('den', t('2'))))).toBe('y = (1)/(2)');
+    expect(await equation(part('sSup', e(t('x')) + part('sup', t('2'))) + t('3'))).toBe('y = x^2 3');
+    expect(await equation(part('sSup', e(t('a+b')) + part('sup', t('n+1'))))).toBe('y = (a+b)^(n+1)');
+    expect(await equation(part('sSub', e(t('v')) + part('sub', t('10'))))).toBe('y = v_10');
+    expect(await equation(part('sSubSup', e(t('v')) + part('sub', t('1')) + part('sup', t('2'))))).toBe('y = v_1^2');
+    expect(await equation(part('rad', `<m:radPr><m:degHide m:val="1"/></m:radPr>${part('deg', '')}${e(t('2'))}`))).toBe(
+      'y = sqrt(2)',
+    );
+    expect(await equation(part('rad', part('deg', t('3')) + e(t('8'))))).toBe('y = root(3, 8)');
+  });
+
+  it('keeps its sums, brackets, functions, limits and matrices apart', async () => {
+    const sum = `<m:naryPr><m:chr m:val="∑"/></m:naryPr>${part('sub', t('i=1'))}${part('sup', t('10'))}${e(t('i'))}`;
+    expect(await equation(part('nary', sum))).toBe('y = ∑_(i=1)^10 (i)');
+    expect(await equation(part('nary', part('sub', t('0')) + part('sup', t('1')) + e(t('x'))))).toBe('y = ∫_0^1 (x)');
+    expect(await equation(part('d', e(t('1')) + e(t('2'))))).toBe('y = (1|2)');
+    const braces = '<m:dPr><m:begChr m:val="{"/><m:endChr m:val=""/></m:dPr>';
+    expect(await equation(part('d', braces + e(part('eqArr', e(t('1')) + e(t('2'))))))).toBe('y = {1; 2');
+    expect(await equation(part('func', part('fName', t('sin')) + e(t('30'))))).toBe('y = sin(30)');
+    const lim = part('limLow', e(t('lim')) + part('lim', t('x→0')));
+    expect(await equation(part('func', part('fName', lim) + e(t('x'))))).toBe('y = lim_(x→0)(x)');
+    const row = (...cells: string[]) => part('mr', cells.map((c) => e(t(c))).join(''));
+    expect(await equation(part('m', row('1', '2') + row('3', '4')))).toBe('y = [1, 2; 3, 4]');
+  });
+
+  it('says where it has something quail does not know, and never runs its digits together', async () => {
+    const UNKNOWN = "[a part of an equation that quail can't show]";
+    expect(await equation(t('4') + part('new', e(t('1')) + e(t('2'))) + t('5'))).toBe(`y = 4 ${UNKNOWN} 5`);
+    const binomial = `<m:fPr><m:type m:val="noBar"/></m:fPr>${part('num', t('5'))}${part('den', t('2'))}`;
+    expect(await equation(part('f', binomial))).toBe('y = (5 over 2)');
+    let deep = t('1');
+    for (let i = 0; i < 300; i++) deep = part('f', part('num', deep) + part('den', t('2')));
+    expect(await equation(deep)).toContain(UNKNOWN);
+  });
+});
+
+it('a row of a Word table that starts or ends further in keeps its cells in their columns', async () => {
+  const short = `<w:tr><w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/></w:trPr>${cell(para('2025'))}</w:tr>`;
+  const table = `<w:tbl>${row(cell(para('Item')), cell(para('2024')), cell(para('2025')))}${short}</w:tbl>`;
+  expect(await linesOf(table)).toEqual(['| Item | 2024 | 2025 |', '| --- | --- | --- |', '|  | 2025 |  |']);
+});
+
+it('a list that changes a level of its template goes by its own', async () => {
+  const numbering =
+    template(1, level(0, 'decimal', '%1.') + level(1, 'decimal', '%1.%2')) +
+    list(1, 1) +
+    list(
+      2,
+      1,
+      `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/>${level(0, 'upperLetter', '%1)', 1)}</w:lvlOverride>`,
+    );
+  const body = listed(1, 0, 'one') + listed(2, 0, 'five') + listed(2, 1, 'below') + listed(2, 0, 'six');
+  expect(await linesOf(body, { numbering })).toEqual(['1. one', 'E) five', '  E.1 below', 'F) six']);
+});
+
+describe('what stands around the text of a Word document', () => {
+  it('its headers and footers are given once each, and said to be that', async () => {
+    const parts = { styles: '', header: para('ACME, confidential'), footer: `${para('Page 1')}${para('Draft')}` };
+    const same = '<w:sectPr><w:headerReference w:type="default" r:id="rId2"/></w:sectPr>';
+    const lines = await linesOf(para('Text') + same + same, parts);
+    expect(lines).toEqual(['Text', 'Header: ACME, confidential', 'Footer:', 'Page 1', 'Draft']);
+    expect(await linesOf(para('Text'), { header: para('') })).toEqual(['Text']);
+  });
+
+  it('a part of another file in it is said to be there', async () => {
+    expect(await linesOf(`${para('Before')}<w:altChunk r:id="rId9"/>${para('After')}`)).toEqual([
+      'Before',
+      "[content from another file, which quail doesn't show]",
+      'After',
+    ]);
+  });
+});

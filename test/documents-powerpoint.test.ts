@@ -64,3 +64,16 @@ it('indents bullets below others, reads tables, and says where a picture or a ch
     '[picture: A quail]',
   ]);
 });
+
+it('marks what a slide writes above or below the line, and keeps the parts of an equation apart', async () => {
+  const run = (text: string, props = '') => `<a:r><a:rPr${props}/><a:t>${text}</a:t></a:r>`;
+  const up = ' baseline="30000"';
+  const math =
+    '<mc:AlternateContent><mc:Choice><a14:m><m:oMathPara><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></m:oMathPara></a14:m></mc:Choice><mc:Fallback><a:r><a:t>12</a:t></a:r></mc:Fallback></mc:AlternateContent>';
+  const boxes = box(
+    'body',
+    `<a:p>${run('10')}${run('6', up)}${run(' of CO')}${run('2', ' baseline="-25000"')}<a:fld><a:t>, 2027</a:t></a:fld></a:p>`,
+    `<a:p>${run('half is ')}${math}</a:p>`,
+  );
+  expect(await linesOf([{ boxes }])).toEqual(['── slide 1 of 1 ──', '10^6 of CO_2, 2027', 'half is (1)/(2)']);
+});

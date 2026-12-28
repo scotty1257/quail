@@ -9,9 +9,10 @@ interface Level {
   text: string;
 }
 
-/** A list as paragraphs name it: the levels it takes from a template, and those that it starts anew. */
+/** A list as paragraphs name it: the levels it takes from a template, those it has itself, and those it starts anew. */
 interface List {
   template: string;
+  own: Map<number, Level>;
   starts: Map<number, number>;
 }
 
@@ -84,12 +85,14 @@ export class ListNumbers {
       open: (name, a) => {
         const value = a.get('val') ?? '';
         if (name === 'abstractNum') this.templates.set(a.get('abstractNumId') ?? '', (template = new Map()));
-        if (name === 'num') this.lists.set(a.get('numId') ?? '', (list = { template: '', starts: new Map() }));
+        if (name === 'num')
+          this.lists.set(a.get('numId') ?? '', (list = { template: '', own: new Map(), starts: new Map() }));
         if (name === 'abstractNumId' && list) list.template = value;
         if (name === 'lvl' || name === 'lvlOverride') at = Number(a.get('ilvl') ?? 0);
         if (name === 'startOverride') list?.starts.set(at, Number(value) || 0);
-        if (name === 'lvl' && !list) template?.set(at, { start: 1, format: 'decimal', text: '' });
-        const level = list ? undefined : template?.get(at);
+        const levels = list ? list.own : template;
+        if (name === 'lvl') levels?.set(at, { start: 1, format: 'decimal', text: '' });
+        const level = levels?.get(at);
         if (!level) return;
         if (name === 'start') level.start = Number(value) || 0;
         if (name === 'numFmt') level.format = value;
@@ -105,23 +108,24 @@ export class ListNumbers {
   next(id: string, level: number): string | undefined {
     if (id === '0' || id === '') return undefined;
     const list = this.lists.get(id);
-    const levels = list && this.templates.get(list.template);
-    const own = levels?.get(level);
-    if (!list || !levels || !own || own.format === 'bullet') return '-';
+    const template = list && this.templates.get(list.template);
+    const levelAt = (at: number) => list?.own.get(at) ?? template?.get(at);
+    const own = levelAt(level);
+    if (!list || !own || own.format === 'bullet') return '-';
     const counts = this.counts.get(list.template) ?? [];
     this.counts.set(list.template, counts);
     if (!this.begun.has(id)) {
       this.begun.add(id);
       for (const at of list.starts.keys()) counts[at] = undefined;
     }
-    const startOf = (at: number) => list.starts.get(at) ?? levels.get(at)?.start ?? 1;
+    const startOf = (at: number) => list.starts.get(at) ?? levelAt(at)?.start ?? 1;
     const last = counts[level];
     counts[level] = last === undefined ? startOf(level) : last + 1;
     counts.length = level + 1; // the levels below start again
     if (own.format === 'none') return undefined;
     return own.text.replace(/%([1-9])/g, (_, digit) => {
       const at = Number(digit) - 1;
-      return numberAs(counts[at] ?? startOf(at), levels.get(at)?.format ?? 'decimal');
+      return numberAs(counts[at] ?? startOf(at), levelAt(at)?.format ?? 'decimal');
     });
   }
 }

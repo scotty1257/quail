@@ -1,8 +1,7 @@
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { workerFile } from '../../util/workerfile';
 import { checkTriangleCount, EXPORT_AGAIN, MAX_TRIANGLES, type Mesh, ModelError, unreadable } from '../mesh';
 import type { CadReply } from './cad-worker';
 
@@ -108,7 +107,7 @@ function ownBytes(bytes: Uint8Array): Uint8Array {
 /** Runs the worker on the file's bytes and resolves with its reply; it is terminated on every way out. */
 function inWorker(format: CadFormat, bytes: Uint8Array, name: string, signal?: AbortSignal): Promise<CadReply> {
   signal?.throwIfAborted();
-  const worker = new Worker(workerFile(), {
+  const worker = new Worker(workerFile('cad-worker', import.meta.url), {
     workerData: { format, bytes, maxTriangles: MAX_TRIANGLES },
     transferList: [bytes.buffer as ArrayBuffer],
   });
@@ -137,13 +136,4 @@ function inWorker(format: CadFormat, bytes: Uint8Array, name: string, signal?: A
   function stopped(why: string): ModelError {
     return new ModelError(`OpenCascade stopped while reading ${name} (${why}). ${EXPORT_AGAIN}`);
   }
-}
-
-/**
- * The worker's file: dist/cad-worker.js beside the bundle this module is built into (dist/app.js,
- * dist/desktop-engine.mjs), or cad-worker.ts beside this file when it runs from source under vitest.
- */
-function workerFile(): URL {
-  const built = new URL('./cad-worker.js', import.meta.url);
-  return existsSync(fileURLToPath(built)) ? built : new URL('./cad-worker.ts', import.meta.url);
 }

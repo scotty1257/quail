@@ -1,8 +1,9 @@
 import { countOf } from '../util/count';
-import { type DateFormat, dateFormat, dateText } from './exceldate';
+import { type NumberFormat, numberFormat, shownNumber } from './numberformat';
 import type { OfficePackage } from './package';
+import { type Raise, RaisedText, raiseOf } from './raised';
 import { cellText, type DocumentText, MAX_TEXT_CHARS, TextLines } from './text';
-import { type Handlers, isOn } from './xml';
+import { type Attributes, type Handlers, isOn } from './xml';
 
 /** The most characters Excel itself lets a cell hold: a longer one is not from Excel, and is cut. */
 const MAX_CELL_CHARS = 32_767;
@@ -25,40 +26,64 @@ interface Workbook {
   is1904: boolean;
   /** The texts that cells name by their number. */
   strings: string[];
-  /** What each cell style shows of a date. */
-  dates: (DateFormat | undefined)[];
+  /** What each cell style makes of a number. */
+  formats: (NumberFormat | undefined)[];
 }
 
 /** A text as a cell holds it. A character that XML can't hold is written `_x000D_` in the file. */
 function storedText(written: string): string {
   const text = written.replace(/_x([\da-f]{4})_/gi, (_, code) => String.fromCharCode(Number.parseInt(code, 16)));
+  // Nothing but blanks is nothing: many cells may name this one, and each would look through all of them.
+  if (!text.trim()) return '';
   return text.length > MAX_CELL_CHARS ? `${text.slice(0, MAX_CELL_CHARS)}… (the rest of this cell is left out)` : text;
+}
+
+/** Reads the text of a cell, which can have parts with a look of their own (`r`), some above or below the line. */
+class CellText {
+  private readonly raised = new RaisedText();
+  private raise: Raise | undefined;
+  private inText = false;
+
+  open(name: string, a: Attributes): void {
+    if (name === 'r') this.raise = undefined;
+    if (name === 'vertAlign') this.raise = raiseOf(a.get('val'));
+    this.inText = name === 't';
+  }
+
+  text(text: string): void {
+    if (this.inText) this.raised.write(text, this.raise);
+  }
+
+  close(): void {
+    this.inText = false;
+  }
+
+  whole(): string {
+    return this.raised.whole();
+  }
 }
 
 /** The shared texts, in order. How a text is spoken (`rPh`, in Japanese) isn't a part of it. */
 function readStrings(pack: OfficePackage, part: string): string[] {
   const strings: string[] = [];
-  let text = '';
-  let inText = false;
+  let text = new CellText();
   pack.read(part, {
     skip: new Set(['rPh']),
-    open: (name) => {
-      if (name === 'si') text = '';
-      inText = name === 't';
+    open: (name, a) => {
+      if (name === 'si') text = new CellText();
+      else text.open(name, a);
     },
-    text: (t) => {
-      if (inText) text += t;
-    },
+    text: (t) => text.text(t),
     close: (name) => {
-      inText = false;
-      if (name === 'si') strings.push(storedText(text));
+      text.close();
+      if (name === 'si') strings.push(storedText(text.whole()));
     },
   });
   return strings;
 }
 
-/** What each cell style shows of a date, by the style's number. */
-function readDateStyles(pack: OfficePackage, part: string): (DateFormat | undefined)[] {
+/** What each cell style makes of a number, by the style's number. */
+function readFormats(pack: OfficePackage, part: string): (NumberFormat | undefined)[] {
   const codes = new Map<string, string>();
   const formats: string[] = [];
   let group = ''; // styles list formats in other places too, for other uses
@@ -72,7 +97,9 @@ function readDateStyles(pack: OfficePackage, part: string): (DateFormat | undefi
       if (name === group) group = '';
     },
   });
-  return formats.map((id) => dateFormat(Number(id), codes.get(id)));
+  // Thousands of styles can share a format, so each is read once.
+  const read = new Map([...new Set(formats)].map((id) => [id, numberFormat(Number(id), codes.get(id))]));
+  return formats.map((id) => read.get(id));
 }
 
 function readWorkbook(pack: OfficePackage, main: string): Workbook {
@@ -100,14 +127,8 @@ function readWorkbook(pack: OfficePackage, main: string): Workbook {
     sheets,
     is1904,
     strings: strings ? readStrings(pack, strings) : [],
-    dates: styles ? readDateStyles(pack, styles) : [],
+    formats: styles ? readFormats(pack, styles) : [],
   };
-}
-
-/** A number without the noise of how it is stored: 0.30000000000000004 is 0.3, as Excel's 15 digits show it. */
-function numberText(written: string): string {
-  const n = Number(written);
-  return /^-?\d*$/.test(written) || !Number.isFinite(n) ? written : String(Number(n.toPrecision(15)));
 }
 
 /** A cell while it is read: its type, its style, and the texts of its value and its formula. */
@@ -115,12 +136,15 @@ interface Cell {
   type: string;
   style: number;
   value: string;
+  /** The text that is written in the cell itself (`is`). */
+  own?: CellText;
   formula?: string;
 }
 
-/** What a cell shows: a text, a number, a date, TRUE or an error, and of a formula its last value. */
+/** What a cell shows: a text, a number as its format has it, TRUE or an error, and of a formula its last value. */
 function shownCell(cell: Cell, book: Workbook): string {
-  const { type, value } = cell;
+  const { type } = cell;
+  const value = cell.own?.whole() ?? cell.value;
   if (value === '') {
     // A program that isn't Excel may save a formula without working it out. One that gave no text says so in its type.
     if (cell.formula === undefined || type === 'str') return '';
@@ -130,8 +154,7 @@ function shownCell(cell: Cell, book: Workbook): string {
   if (type === 'b') return value === '1' ? 'TRUE' : 'FALSE';
   if (type === 'd') return value.replace('T', ' ');
   if (type !== 'n') return storedText(value); // a text of its own, or an error such as #N/A
-  const format = book.dates[cell.style];
-  return (format && dateText(Number(value), format, book.is1904)) ?? numberText(value);
+  return shownNumber(value, book.formats[cell.style], book.is1904);
 }
 
 /** The column in a cell's name, counted from 0: 27 for `AB12`. Undefined for a name that isn't one. */
@@ -144,14 +167,18 @@ function columnOf(cell: string): number | undefined {
 
 /** One row while it is read: its cells in their columns, with the empty ones in between. */
 class Row {
+  readonly number: number;
   private readonly cells: string[] = [];
   private next = 0;
   private size = 0;
 
-  constructor(readonly number: number) {}
+  constructor(number: number) {
+    this.number = number;
+  }
 
   /** Puts `text` in `column`, after the ones it has. */
   add(column: number, text: string): void {
+    if (column >= MAX_COLUMNS) return;
     const at = Math.max(column, this.next);
     const blanks = at - this.next;
     this.next = at + 1;
@@ -172,6 +199,8 @@ class Row {
 /** Reads the cells of a sheet, and gives each row to `out`. */
 class SheetReader implements Handlers {
   readonly skip = new Set(['rPh']);
+  private readonly book: Workbook;
+  private readonly out: TextLines;
   /** What else is on the sheet, which quail doesn't show. */
   readonly leftOut = new Set<string>();
   hasRows = false;
@@ -180,10 +209,10 @@ class SheetReader implements Handlers {
   private column = -1;
   private inside = '';
 
-  constructor(
-    private readonly book: Workbook,
-    private readonly out: TextLines,
-  ) {}
+  constructor(book: Workbook, out: TextLines) {
+    this.book = book;
+    this.out = out;
+  }
 
   isDone = () => this.out.isFull;
 
@@ -199,18 +228,22 @@ class SheetReader implements Handlers {
       this.column = columnOf(a.get('r') ?? '') ?? this.column + 1;
     }
     if (name === 'f' && this.cell) this.cell.formula = '';
+    if (name === 'is' && this.cell) this.cell.own = new CellText();
+    else this.cell?.own?.open(name, a);
     if (name === 'drawing') this.leftOut.add('charts or pictures');
     if (name === 'legacyDrawing') this.leftOut.add('comments');
   };
 
   text = (text: string) => {
     if (!this.cell) return;
-    if (this.inside === 'v' || this.inside === 't') this.cell.value += text;
+    this.cell.own?.text(text);
+    if (this.inside === 'v') this.cell.value += text;
     if (this.inside === 'f') this.cell.formula += text;
   };
 
   close = (name: string) => {
     this.inside = '';
+    this.cell?.own?.close();
     if (name === 'c' && this.cell) {
       const text = shownCell(this.cell, this.book);
       if (text.trim()) this.row.add(this.column, text);

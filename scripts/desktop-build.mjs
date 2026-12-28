@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 // The desktop app, run from the checkout with `npm run desktop`. scripts/build.mjs comes first: it builds the web
-// client (dist/web) the quail:// scheme serves, the CAD reader's worker (dist/cad-worker.js) and copies
+// client (dist/web) the quail:// scheme serves, the engine's worker threads (scripts/workers.mjs) and copies
 // dist/screen-helper.swift; the engine finds the last two beside its bundle exactly as dist/app.js does.
 await import('./build.mjs');
 

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,8 +10,11 @@ import { DEFAULTS } from '../src/config';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { readFileTool } from '../src/tools/fs';
 import type { ToolContext, ToolDef, ToolResult } from '../src/tools/registry';
+import { photoTurn } from '../src/util/exif';
+import { jpegSize, taggedPhoto } from './fake-photo';
 import { realTempDir, toolCtx } from './helpers';
 import { docx, docxEntries, para, pdf, xlsx, zip } from './office-files';
+import { GIF, LOSSLESS_WEBP, png, pngOfSize, pngSize, WEBP } from './picture-files';
 
 const HEAD =
   "[The text of a Word document. These are not the file's own lines: don't change it with edit_file or write_file.]";
@@ -19,7 +23,7 @@ let cwd = '';
 beforeEach(() => {
   cwd = realTempDir('read-documents');
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => vi.restoreAllMocks());
 
 /** Writes a file into the project. */
 const file = (name: string, bytes: string | Buffer) => writeFileSync(join(cwd, name), bytes);
@@ -155,7 +159,6 @@ describe('the text of a document is never taken for the lines of the file', () =
     'nor a PDF, not even one that is all text',
     { timeout: 60_000 },
     async () => {
-      vi.stubEnv('QUAIL_OSASCRIPT_BIN', '/usr/bin/osascript');
       const bytes = pdf(Array.from({ length: 40 }, (_, i) => `Page ${i + 1}`));
       expect(bytes.includes(0)).toBe(false);
       file('report.pdf', bytes);
@@ -178,10 +181,8 @@ describe('the text of a document is never taken for the lines of the file', () =
 });
 
 describe('read_file on a picture', () => {
-  const PNG = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-    'base64',
-  );
+  const onMac = process.platform === 'darwin';
+  const PNG = png(40, 30);
   /** A BMP of one white point, which models don't read. */
   const BMP = Buffer.concat([
     Buffer.from('BM', 'latin1'),
@@ -193,13 +194,19 @@ describe('read_file on a picture', () => {
   ]);
   const canSeeImages = async () => true;
 
-  it('gives it to a model that sees, by what it is and not by its name', async () => {
+  /** The picture the model gets of one with these bytes; undefined when it gets none. */
+  async function shown(bytes: Buffer, signal = new AbortController().signal): Promise<Buffer | undefined> {
+    file('picture', bytes);
+    const { images } = await read({ path: 'picture' }, { canSeeImages, signal });
+    return images && Buffer.from(images[0], 'base64');
+  }
+
+  it('gives it to a model that sees, by what it is and not by its name', { timeout: 60_000 }, async () => {
     file('notes.txt', PNG);
-    expect(await read({ path: 'notes.txt' }, { canSeeImages })).toEqual({
-      output: 'notes.txt is a picture. You see it here.',
-      summary: 'a picture',
-      images: [PNG.toString('base64')],
-    });
+    const { images, ...rest } = await read({ path: 'notes.txt' }, { canSeeImages });
+    expect(rest).toEqual({ output: 'notes.txt is a picture. You see it here.', summary: 'a picture' });
+    expect(images).toHaveLength(1);
+    expect(pngSize(Buffer.from(images?.[0] ?? '', 'base64'))).toEqual([40, 30]);
   });
 
   it('tells a model that does not see to ask the user', async () => {
@@ -212,26 +219,80 @@ describe('read_file on a picture', () => {
     }
   });
 
-  it('refuses one over 20 MB, and one it can not convert', async () => {
+  const NOT_CONVERTED =
+    "picture is a picture of a kind you can't be shown, and quail couldn't convert it. Ask the user for a PNG or JPEG copy.";
+
+  it('refuses one over 20 MB', async () => {
     file('huge.png', Buffer.concat([PNG, Buffer.alloc(20_000_000)]));
     expect((await read({ path: 'huge.png' }, { canSeeImages })).output).toBe(
       'huge.png is a picture of 20.0 MB, and quail shows ones of up to 20 MB. Ask the user for a smaller copy.',
     );
-    file('broken.tiff', Buffer.from('II*\0 and then nothing of a picture'));
-    expect((await read({ path: 'broken.tiff' }, { canSeeImages })).output).toBe(
-      "broken.tiff is a picture of a kind you can't be shown, and quail couldn't convert it. Ask the user for a PNG or JPEG copy.",
-    );
   });
 
-  it.skipIf(process.platform !== 'darwin')('converts one that models do not read', { timeout: 60_000 }, async () => {
-    file('shot.bmp', BMP);
-    const { images } = await read({ path: 'shot.bmp' }, { canSeeImages });
-    expect(images?.[0]).toMatch(/^iVBORw0KGgo/);
+  it('sends none that is damaged: a server refuses the whole request for it', { timeout: 60_000 }, async () => {
+    const changed = Buffer.from(PNG);
+    changed[PNG.length >> 1] ^= 1;
+    const damaged = {
+      'half a PNG': PNG.subarray(0, PNG.length >> 1),
+      'a PNG without its end': PNG.subarray(0, -12),
+      'a PNG with a changed byte': changed,
+      'half a JPEG': taggedPhoto(6).subarray(0, -60),
+      'half a WebP': WEBP.subarray(0, 30),
+      'half a GIF': GIF.subarray(0, 25),
+      'the start of a PNG': PNG.subarray(0, 12),
+      'a TIFF with nothing in it': Buffer.from('II*\0 and then nothing of a picture'),
+      'a PNG that says it has 40 billion points': pngOfSize(200_000, 200_000),
+    };
+    for (const [what, bytes] of Object.entries(damaged)) {
+      file('picture', bytes);
+      const r = await read({ path: 'picture' }, { canSeeImages });
+      expect(r, what).toMatchObject({ output: NOT_CONVERTED, isError: true });
+      expect(r.images, what).toBeUndefined();
+    }
+  });
+
+  it.skipIf(!onMac)('converts one that not every model reads', { timeout: 60_000 }, async () => {
+    for (const bytes of [BMP, GIF, LOSSLESS_WEBP]) expect((await shown(bytes))?.toString('latin1', 1, 4)).toBe('PNG');
+    expect((await shown(WEBP))?.toString('hex', 0, 3)).toBe('ffd8ff');
+  });
+
+  it.skipIf(!onMac)('converts a HEIC photo, as phones make them', { timeout: 60_000 }, async () => {
+    const heic = join(cwd, 'made.heic');
+    file('from.png', PNG);
+    spawnSync('/usr/bin/sips', ['-s', 'format', 'heic', join(cwd, 'from.png'), '--out', heic]);
+    const jpeg = (await shown(readFileSync(heic))) ?? Buffer.alloc(0);
+    expect(jpegSize(jpeg)).toEqual([40, 30]);
+  });
+
+  it.skipIf(!onMac)('turns a photo upright', { timeout: 60_000 }, async () => {
+    const photo = (await shown(taggedPhoto(6))) ?? Buffer.alloc(0);
+    expect(jpegSize(photo)).toEqual([16, 32]);
+    expect(photoTurn(photo)).toBe(1);
+  });
+
+  it.skipIf(!onMac)('stops with the turn', async () => {
+    const stop = new AbortController();
+    const reading = shown(PNG, stop.signal);
+    setTimeout(() => stop.abort(), 5);
+    await expect(reading).rejects.toThrow(/abort/i);
+  });
+
+  it('sends a whole PNG or JPEG as it is where there is no Mac to convert it, and no other', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    for (const bytes of [PNG, taggedPhoto(6)]) expect(await shown(bytes)).toEqual(bytes);
+    for (const bytes of [WEBP, GIF, BMP, PNG.subarray(0, -12)]) expect(await shown(bytes)).toBeUndefined();
   });
 
   it('leaves text that starts like a picture as text', async () => {
     file('formats.txt', 'GIF89a is a format.\n');
     expect((await read({ path: 'formats.txt' })).output).toBe('1│GIF89a is a format.');
+  });
+});
+
+it('read_file shows a text that starts like a PDF as the text it is', async () => {
+  file('pdf.md', '%PDF-1.7 is how a PDF starts.\nAnd this is a text.\n');
+  expect(await read({ path: 'pdf.md' })).toMatchObject({
+    output: '1│%PDF-1.7 is how a PDF starts.\n2│And this is a text.',
   });
 });
 
@@ -251,7 +312,22 @@ describe('a document named in a message', () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
     file('report.pdf', pdf(['x']));
     expect(why('report.pdf')).toEqual(['it is a PDF, which quail can open only on a Mac']);
-    vi.restoreAllMocks();
+  });
+
+  it('is not said to be one that read_file opens where the model has no read_file', () => {
+    const noteOn = (name: string) =>
+      expandMentions(`read @${name}`, cwd, RULES, undefined, undefined, false).skipped.map((s) => s.why);
+    file('letter.docx', docx(para('hello')));
+    file('report.pdf', pdf(['x']));
+    expect(noteOn('letter.docx')).toEqual(['it is a Word document, not text']);
+    expect(noteOn('report.pdf')).toEqual(['it is a PDF, not text']);
+    file('big.docx', zip([...docxEntries(para('Hello')), { name: 'word/media/1.jpeg', data: randomBytes(2_100_000) }]));
+    expect(noteOn('big.docx')).toEqual(['it is a Word document, not text']);
+  });
+
+  it('is told from a text that starts like a PDF, which is attached', () => {
+    file('pdf.md', '%PDF-1.7 is how a PDF starts.\n');
+    expect(expandMentions('read @pdf.md', cwd, RULES)).toMatchObject({ files: ['pdf.md'], skipped: [] });
   });
 
   it('says so of one over 2 MB too, where its size is not the reason', () => {

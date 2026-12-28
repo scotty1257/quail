@@ -1,20 +1,13 @@
+import { ModelError } from '../model3d/mesh';
+import { zipEntries } from '../model3d/read/zip';
 import { imageMime } from '../tools/toolimages';
-import { OfficePackage } from './package';
 import { DocumentError } from './text';
 
-/** The kinds of document quail reads the text of. */
-export type DocumentKind = 'pdf' | 'word' | 'excel' | 'powerpoint';
-
-/** Each kind in words, as a sentence about a file names it. */
-export const KIND_WORDS: Readonly<Record<DocumentKind, string>> = {
-  pdf: 'a PDF',
-  word: 'a Word document',
-  excel: 'an Excel workbook',
-  powerpoint: 'a PowerPoint presentation',
-};
-
-/** What a file that isn't text can be, as far as read_file opens it. */
-export type FileKind = DocumentKind | 'picture';
+/**
+ * What a file that isn't text can be, as far as read_file opens it. Most `zip`s are no document: only office.ts, which
+ * reads what is in one, can tell.
+ */
+type FileKind = 'pdf' | 'picture' | 'zip';
 
 const ZIP = Buffer.from('PK\x03\x04', 'latin1');
 /** The container of Office's formats before 2007, and of a new file that has a password. */
@@ -22,13 +15,33 @@ const COMPOUND = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 
 const startsWith = (bytes: Buffer, signature: Buffer) => bytes.subarray(0, signature.length).equals(signature);
 
-/** The part names that only an Office file has, as its zip directory lists them. */
-const OFFICE_NAMES = ['word/document', 'xl/workbook', 'ppt/presentation'];
+/** The start of the name that only the main part of an Office file has, and what the file is in words. */
+const OFFICE_PARTS = [
+  { start: 'word/document', words: 'a Word document' },
+  { start: 'xl/workbook', words: 'an Excel workbook' },
+  { start: 'ppt/presentation', words: 'a PowerPoint presentation' },
+];
 const CONTENT_TYPES = '[Content_Types].xml';
 
 /** Whether these bytes, which may be a part of a zip, name what an Office file has in it. */
 export const namesOffice = (bytes: Buffer): boolean =>
-  bytes.includes(CONTENT_TYPES) && OFFICE_NAMES.some((name) => bytes.includes(name));
+  bytes.includes(CONTENT_TYPES) && OFFICE_PARTS.some(({ start }) => bytes.includes(start));
+
+/**
+ * What the Office file with these bytes is in words, by the names in its zip alone. Nothing is unpacked, so it is safe
+ * on quail's main thread for a file from anywhere. Undefined for any other file, and for a damaged one.
+ */
+export function officeWords(bytes: Buffer): string | undefined {
+  if (!startsWith(bytes, ZIP) || !namesOffice(bytes)) return undefined;
+  try {
+    const names = zipEntries(bytes, '').map((entry) => entry.name);
+    const isMain = (name: string, start: string) => name.startsWith(start) && name.endsWith('.xml');
+    return OFFICE_PARTS.find(({ start }) => names.some((name) => isMain(name, start)))?.words;
+  } catch (e) {
+    if (e instanceof ModelError) return undefined;
+    throw e;
+  }
+}
 
 /** How much of a file's start tells whether it may be one of the kinds here. */
 export const HEAD_BYTES = 4096;
@@ -81,29 +94,6 @@ function refuseCompound(bytes: Buffer, name: string): void {
     );
 }
 
-/** The kind of Office file by the type its package gives the main part. */
-function officeKind(type: string, name: string): DocumentKind | undefined {
-  if (/ms-excel\.sheet\.binary/i.test(type))
-    throw new DocumentError(
-      `${name} is in Excel's binary format, which quail can't read. Ask the user to open it in Excel and save it as .xlsx.`,
-    );
-  if (/wordprocessingml|ms-word/i.test(type)) return 'word';
-  if (/spreadsheetml|ms-excel/i.test(type)) return 'excel';
-  if (/presentationml|ms-powerpoint/i.test(type)) return 'powerpoint';
-  return undefined;
-}
-
-function zipKind(bytes: Buffer, name: string): DocumentKind | undefined {
-  try {
-    const type = new OfficePackage(bytes, name).main()?.type;
-    return type === undefined ? undefined : officeKind(type, name);
-  } catch (e) {
-    // A zip that can't be read is only called a damaged Office file when its bytes still say that it was one.
-    if (e instanceof DocumentError && !namesOffice(bytes)) return undefined;
-    throw e;
-  }
-}
-
 /**
  * What the file `name` with these bytes is, going by them alone: undefined for text and for any other kind of file.
  * Throws a DocumentError for a document that quail knows but can't read.
@@ -112,5 +102,5 @@ export function kindOf(bytes: Buffer, name: string): FileKind | undefined {
   if (isPdf(bytes)) return 'pdf';
   if (isPicture(bytes)) return 'picture';
   if (startsWith(bytes, COMPOUND)) refuseCompound(bytes, name);
-  return startsWith(bytes, ZIP) ? zipKind(bytes, name) : undefined;
+  return startsWith(bytes, ZIP) ? 'zip' : undefined;
 }

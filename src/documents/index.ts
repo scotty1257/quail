@@ -1,12 +1,10 @@
+import { isUtf8 } from 'node:buffer';
 import { bytes as inMegabytes } from '../util/format';
 import { plainFilePart, readPlainFile } from '../util/plainfile';
-import { readExcel } from './excel';
-import { type DocumentKind, HEAD_BYTES, isPdf, KIND_WORDS, kindOf, mayBeDocument, namesOffice } from './kind';
-import { OfficePackage } from './package';
-import { canReadPdf, readPdf } from './pdf';
-import { readPowerPoint } from './powerpoint';
+import { HEAD_BYTES, isPdf, kindOf, mayBeDocument, namesOffice, officeWords } from './kind';
+import { openOffice } from './openoffice';
+import { canReadPdf, DamagedPdf, readPdf } from './pdf';
 import { DocumentError, type DocumentText } from './text';
-import { readWord } from './word';
 
 /**
  * Files that aren't text and that read_file opens all the same: PDFs, Word, Excel and PowerPoint files, and pictures.
@@ -29,19 +27,20 @@ const tooLarge = (name: string, size: number) =>
     `${name} is ${inMegabytes(size)}, and quail opens documents of up to ${MAX_DOCUMENT_BYTES / 1e6} MB. Ask the user for the part of it that matters, in a file of its own.`,
   );
 
-const READERS: Readonly<Record<Exclude<DocumentKind, 'pdf'>, typeof readWord>> = {
-  word: readWord,
-  excel: readExcel,
-  powerpoint: readPowerPoint,
-};
+const isAllText = (bytes: Buffer): boolean => isUtf8(bytes) && !bytes.includes(0);
 
-/** An Office file as text. */
-function readOffice(kind: Exclude<DocumentKind, 'pdf'>, bytes: Buffer, name: string): DocumentText {
-  const pack = new OfficePackage(bytes, name);
-  const main = pack.main();
-  if (!main || !pack.has(main.part))
-    throw new DocumentError(`${name} is damaged: the document in it is missing. Ask the user for another copy.`);
-  return READERS[kind](pack, main.part);
+/** Whether bytes that start as a PDF does are only a text about one: a PDF ends with where its index starts. */
+const isTextOnPdfs = (bytes: Buffer): boolean => isAllText(bytes) && !bytes.includes('startxref');
+
+/** The text of a PDF; undefined for a text file that only starts like one. */
+async function openPdf(bytes: Buffer, name: string, signal: AbortSignal): Promise<DocumentText | undefined> {
+  if (isTextOnPdfs(bytes)) return undefined;
+  try {
+    return await readPdf(bytes, name, signal);
+  } catch (e) {
+    if (e instanceof DamagedPdf && isAllText(bytes)) return undefined;
+    throw e;
+  }
 }
 
 /**
@@ -64,21 +63,18 @@ export async function openDocument(
   const kind = kindOf(bytes, name);
   if (kind === undefined) return undefined;
   if (kind === 'picture') return { picture: bytes };
-  return kind === 'pdf' ? readPdf(path, name, signal) : readOffice(kind, bytes, name);
+  return kind === 'pdf' ? openPdf(bytes, name, signal) : openOffice(bytes, name, signal);
 }
 
 /**
- * Why a document that a message names isn't attached to it, though the model can open it; undefined for any other file.
- * It never throws: a document that quail can't read is one more file that isn't text.
+ * Why a document that a message names isn't attached to it; undefined for any other file. `opens` says whether the
+ * model has read_file to open it with. It runs on quail's main thread and never throws, so it unpacks nothing: a
+ * document that quail can't read is one more file that isn't text.
  */
-export function whyNotAttached(bytes: Buffer): string | undefined {
-  try {
-    const kind = kindOf(bytes, 'it');
-    if (kind === undefined || kind === 'picture') return undefined;
-    if (kind === 'pdf' && !canReadPdf()) return 'it is a PDF, which quail can open only on a Mac';
-    return `it is ${KIND_WORDS[kind]}, which read_file opens`;
-  } catch (e) {
-    if (e instanceof DocumentError) return undefined;
-    throw e;
-  }
+export function whyNotAttached(bytes: Buffer, opens: boolean): string | undefined {
+  const isRealPdf = isPdf(bytes) && !isTextOnPdfs(bytes);
+  const words = isRealPdf ? 'a PDF' : officeWords(bytes);
+  if (words === undefined) return undefined;
+  if (isRealPdf && opens && !canReadPdf()) return 'it is a PDF, which quail can open only on a Mac';
+  return opens ? `it is ${words}, which read_file opens` : `it is ${words}, not text`;
 }

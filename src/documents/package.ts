@@ -41,13 +41,14 @@ const damagedOffice = (name: string) =>
  * DocumentError when what it needs is damaged. Nothing is unpacked before its declared size has been counted.
  */
 export class OfficePackage {
+  private readonly bytes: Uint8Array;
+  private readonly name: string;
   private readonly entries = new Map<string, ZipEntry>();
   private unpacked = 0;
 
-  constructor(
-    private readonly bytes: Uint8Array,
-    private readonly name: string,
-  ) {
+  constructor(bytes: Uint8Array, name: string) {
+    this.bytes = bytes;
+    this.name = name;
     // Of two entries with one name the first counts, as it does for a 3MF file.
     for (const entry of this.ofZip(() => zipEntries(bytes, name)))
       if (!this.entries.has(key(entry.name))) this.entries.set(key(entry.name), entry);
