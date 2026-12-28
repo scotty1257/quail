@@ -145,7 +145,8 @@ async function openPort(): Promise<number> {
 describe('a question that changes the repository', () => {
   it('starts no program either, a hook that the config names included', () => {
     const { dir, marker } = planted();
-    const change = (...args: string[]) => askGitSync(dir, args, { timeoutMs: PATIENT_MS, changesIt: true });
+    const change = (...args: string[]) =>
+      askGitSync(dir, args, { timeoutMs: PATIENT_MS, changes: [join(dir, '.git')] });
     change('branch', 'new', 'HEAD');
     expect(git(dir, 'rev-parse', '--verify', 'refs/heads/new')).toMatch(/^[0-9a-f]{40}/);
     change('update-index', '--refresh');
@@ -161,9 +162,9 @@ describe('a hook that comes right after the look at the config', () => {
     const dir = repository();
     const { marker } = planted();
     plantedLater(dir, 'branch', [marker]);
-    askGitSync(dir, ['branch', 'new', 'HEAD'], { timeoutMs: PATIENT_MS, changesIt: true });
+    askGitSync(dir, ['branch', 'new', 'HEAD'], { timeoutMs: PATIENT_MS, changes: [join(dir, '.git')] });
     expect(readFileSync(join(dir, '.git', 'config'), 'utf8')).toContain('[hook "planted"]');
-    askGitSync(dir, ['branch', '-D', 'new'], { timeoutMs: PATIENT_MS, changesIt: true });
+    askGitSync(dir, ['branch', '-D', 'new'], { timeoutMs: PATIENT_MS, changes: [join(dir, '.git')] });
     expect(ranIn(marker)).toEqual([]);
     vi.unstubAllEnvs();
     stubGitConfig();

@@ -28,11 +28,12 @@ export type Repository = Partial<Record<'GIT_DIR' | 'GIT_WORK_TREE' | 'GIT_INDEX
 
 export interface Ask {
   /**
-   * git has to change the repository (`branch -D`). It is not in a sandbox then: one that lets it write the config would
-   * let a program write it too. It must be a command that only starts hooks, which are off whatever their names
-   * (ALWAYS): a filter that comes after the listing would run with all that the owner may do.
+   * What git has to write in the repository to change it (`branch -D`), by its real path: the sandbox is open there as
+   * well. macOS goes by where a write really ends, so git can't be led out of these by a link that takes the place of a
+   * folder in the meantime: it writes logs and branches through one. The command must be one that only starts hooks,
+   * which are off whatever their names (ALWAYS). A filter that comes after the listing could write the config too.
    */
-  changesIt?: true;
+  changes?: string[];
   /**
    * The repository's index, in which git may store the times of files that it has compared, as `git status` does. It
    * reads them all again for every answer otherwise: 0.7 s for 20,000 small ones whose times had changed.
@@ -110,14 +111,14 @@ interface Start {
 const OUTSIDE: Start = { settings: [], sandbox: { words: [], env: {} } };
 
 /**
- * For any other question: with what the config `listed` switched off, and in a sandbox that only temp folders and the
- * index are open in, if git may write that. The index says nothing of what git runs.
+ * For any other question: with what the config `listed` switched off, and in a sandbox that only temp folders, what the
+ * question `changes` and the index are open in, if git may write that. The index says nothing of what git runs.
  */
-const startFor = (listed: Buffer, { changesIt, index }: Ask): Start => ({
+const startFor = (listed: Buffer, { changes = [], index }: Ask): Start => ({
   settings: switchedOff(listed),
-  sandbox: changesIt
-    ? OUTSIDE.sandbox
-    : confinement(realRoot(tmpdir()), index ? [index, `${index}.lock`] : [], { isOffline: true }),
+  sandbox: confinement(realRoot(tmpdir()), [...changes, ...(index ? [index, `${index}.lock`] : [])], {
+    isOffline: true,
+  }),
   storesTimes: !!index,
 });
 

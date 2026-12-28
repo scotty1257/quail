@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
 import { confinement } from '../sandbox';
@@ -32,9 +33,30 @@ const GIT_TIMEOUT_MS = 30_000;
 const ask = (folder: string, args: string[], repository?: Repository): string =>
   askGitSync(folder, args, { timeoutMs: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, repository }).trim();
 
+/** What git writes to make or delete a branch: the config is for `branch -D`, which takes out what it says of that one. */
+const BRANCH_STORES = [
+  ...['refs', 'logs', 'reftable', 'packed-refs', 'packed-refs.lock', 'packed-refs.new'],
+  ...['config', 'config.lock'],
+];
+
 /** The same for git's words that make or delete a branch. The hook that git has for it (reference-transaction) is off. */
-const changeBranch = (root: string, args: string[]): string =>
-  askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changesIt: true }).trim();
+function changeBranch(root: string, args: string[]): string {
+  const changes = BRANCH_STORES.map((name) => join(commonDir(root), name));
+  return askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changes }).trim();
+}
+
+/**
+ * Runs shell code of quail's own, with `args` as its $1 and so on, that may write in the folders and files `open` alone.
+ * quail itself would write wherever a link leads that a command has put there, after a look at it too.
+ */
+function writeWithin(open: string[], code: string, args: string[]): void {
+  const { words, env } = confinement(realRoot(tmpdir()), open, { isOffline: true });
+  const [program, ...rest] = [...words, '/bin/sh', '-c', code, 'sh', ...args];
+  execFileSync(program!, rest, { env: childEnv(env), stdio: ['ignore', 'ignore', 'pipe'], timeout: GIT_TIMEOUT_MS });
+}
+
+/** Makes folders, with those above them, that are all in `open`. */
+const makeFolders = (open: string[], folders: string[]): void => writeWithin(open, '/bin/mkdir -p -- "$@"', folders);
 
 /** The variables that name another repository, index or run, as `git rev-parse --local-env-vars` lists them. */
 const ABOUT_ANOTHER_REPOSITORY = [
@@ -53,12 +75,13 @@ type RunGit = (folder: string, args: string[], repository?: Repository) => strin
  * have anything in them that says what git runs elsewhere: the config and hooks of the project stay closed.
  *
  * They have the network when the worktree `isNew`: git-lfs and a partial clone fetch files then. After a session it is
- * off, as they may be the session's, and that may have read a secret.
+ * off, as they may be the session's, and that may have read a secret. Nor can they put a link in the place of a new one,
+ * which the session's own sandbox would follow.
  *
  * The fsmonitor is off. Git's own is a daemon, which would stay behind in this sandbox and serve the owner's git.
  */
 function gitWithPrograms(path: string, also: string[], { isNew }: { isNew: boolean }): RunGit {
-  const { words, env } = confinement(path, also, { isOffline: !isNew });
+  const { words, env } = confinement(path, also, { isOffline: !isNew, keepsProject: isNew });
   return (folder, args, repository) => {
     const own = ['-C', folder, '-c', 'core.fsmonitor=false'];
     const [program, ...rest] = [...words, gitProgram(path), ...own, ...args];
@@ -142,6 +165,9 @@ function defaultWorktreeName(): string {
  * Where a session started in `sub` runs inside the worktree. A folder git has no committed file in (new, or all
  * ignored) isn't in the fresh checkout, so it is created there: the session then starts in the same relative place and
  * nothing of the owner's is touched. If it can't be made, the worktree root is used.
+ *
+ * So it is when a link leads out of the worktree on the way there, as an earlier session or a hook can leave one: the
+ * session may write in all of the folder it runs in.
  */
 function existingFolder(path: string, sub: string): string {
   // A cwd reached through a symlink can sit "outside" git's toplevel; joining that would make a folder in the
@@ -149,8 +175,9 @@ function existingFolder(path: string, sub: string): string {
   if (sub === '..' || sub.startsWith('../') || isAbsolute(sub)) return path;
   const dir = join(path, sub);
   try {
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    if (!existsSync(dir)) makeFolders([path], [dir]);
+    const real = realTarget(dir);
+    return real && within(path, real) && statSync(real).isDirectory() ? real : path;
   } catch {
     return path;
   }
@@ -218,13 +245,8 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   refuseLink(path);
   const sub = relative(root, cwd);
 
-  // Keep the worktrees out of the main checkout's `git status`.
   const common = commonDir(root);
-  const exclude = join(common, 'info', 'exclude');
-  mkdirSync(join(common, 'info'), { recursive: true });
-  const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-  if (!current.split('\n').includes('.quail/worktrees/'))
-    appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}.quail/worktrees/\n`);
+  excludeWorktrees(common);
 
   let base: string;
   try {
@@ -251,11 +273,14 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     ];
     const git = gitWithPrograms(path, also, { isNew: true });
     // Both are git's to make, but in the sandbox it can't: they hold other worktrees too.
-    for (const folder of [join(root, '.quail'), common]) mkdirSync(join(folder, 'worktrees'), { recursive: true });
+    const folders = [all, join(common, 'worktrees')];
+    makeFolders([join(root, '.quail'), folders[1]!], folders);
     makeBranch(root, branch);
     git(root, ['worktree', 'add', path, branch]);
   } catch (e) {
-    // git takes back a worktree that it couldn't fill with files, and leaves one whose hook failed.
+    // git takes back a worktree that it couldn't fill with files, but for the folder itself, which its sandbox keeps in
+    // its place. It leaves one whose hook failed.
+    safely(() => String(rmdirSync(path)));
     const next = existsSync(path)
       ? `\nIts files are there, in ${path}, but the post-checkout hook failed. In quail's sandbox it may write in the worktree, but not in the project. Set up what is missing, then start quail with --worktree=${safe} again.`
       : closedStoreNote(root);
@@ -272,8 +297,18 @@ function makeBranch(root: string, branch: string): void {
   try {
     ask(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
   } catch {
-    changeBranch(root, [branch, 'HEAD']);
+    changeBranch(root, ['--no-track', branch, 'HEAD']);
   }
+}
+
+/** Keeps the worktrees out of the main checkout's `git status`. */
+function excludeWorktrees(common: string): void {
+  const info = join(common, 'info');
+  const exclude = join(info, 'exclude');
+  const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+  if (current.split('\n').includes('.quail/worktrees/')) return;
+  const line = `${current && !current.endsWith('\n') ? '\n' : ''}.quail/worktrees/`;
+  writeWithin([info, exclude], '/bin/mkdir -p -- "$1" && printf "%s\\n" "$3" >> "$2"', [info, exclude, line]);
 }
 
 /** How many names `finishWorktree` lists before saying "and N more". */

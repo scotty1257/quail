@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -18,7 +19,7 @@ import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { canSandbox } from '../src/sandbox';
-import { realTempDir, tempDir } from './helpers';
+import { gitThrough, realTempDir, tempDir } from './helpers';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
 
 /*
@@ -203,6 +204,56 @@ describe('a worktree that is opened again by its name', () => {
     mkdirSync(join(dir, '.quail', 'worktrees'), { recursive: true });
     symlinkSync(other, join(dir, '.quail', 'worktrees', 'led'));
     expect(() => createWorktree(dir, 'led')).toThrow(/led is a link, or lies in a folder that is a link/);
+  }, 60_000);
+
+  /** A repository with a committed folder sub/deep. */
+  function withFolders(): string {
+    const dir = clean();
+    mkdirSync(join(dir, 'sub', 'deep'), { recursive: true });
+    writeFileSync(join(dir, 'sub', 'deep', 'x.txt'), 'x\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'folders');
+    return dir;
+  }
+
+  it.each(['sub', 'sub/deep', 'sub/new'])(
+    'starts in the worktree itself when a session left a link to elsewhere where %s was',
+    (sub) => {
+      const dir = withFolders();
+      mkdirSync(join(dir, sub), { recursive: true });
+      const outside = folder('outside');
+      const w = createWorktree(join(dir, sub), 'again');
+      expect(w.cwd).toBe(join(w.path, sub));
+      rmSync(join(w.path, 'sub'), { recursive: true });
+      symlinkSync(outside, join(w.path, 'sub'));
+      if (sub === 'sub/deep') mkdirSync(join(outside, 'deep'));
+      const before = readdirSync(outside);
+      expect(createWorktree(join(dir, sub), 'again').cwd).toBe(w.path);
+      expect(readdirSync(outside)).toEqual(before);
+    },
+    60_000,
+  );
+
+  it('starts in the worktree itself when the hook that sets it up leaves such a link', () => {
+    const dir = withFolders();
+    script(join(dir, '.git', 'hooks', 'post-checkout'), ['rm -rf sub', `ln -s '${folder('outside')}' sub`]);
+    const w = createWorktree(join(dir, 'sub'), 'hooked');
+    expect(w.cwd).toBe(w.path);
+  }, 60_000);
+
+  it('starts in the worktree itself when the branch has a file where the folder is', () => {
+    const dir = clean();
+    rmSync(join(dir, 'a.txt'));
+    mkdirSync(join(dir, 'a.txt'));
+    const w = createWorktree(join(dir, 'a.txt'), 'file');
+    expect(w.cwd).toBe(w.path);
+  }, 60_000);
+
+  it('starts in the folder that a link in the worktree leads to within it', () => {
+    const dir = withFolders();
+    script(join(dir, '.git', 'hooks', 'post-checkout'), ['mv sub moved', 'ln -s moved sub']);
+    const w = createWorktree(join(dir, 'sub'), 'within');
+    expect(w.cwd).toBe(join(w.path, 'moved'));
   }, 60_000);
 
   it('starts from where it left the project, by the repository it belongs to', () => {
@@ -509,6 +560,84 @@ describe.runIf(canSandbox)('a program that was planted', () => {
     expect(said(() => finishWorktree(w))).toMatch(/worktree kept at .*is a link/);
     expect(ranIn(closed)).toEqual([]);
     expect(existsSync(join(dir, 'moved', 'a.txt'))).toBe(true);
+  }, 60_000);
+
+  /**
+   * Has a folder or file of the project exchanged for a link when git is asked with these words, as a command in the
+   * background would. With `without` it waits until that is gone.
+   */
+  const exchangedAt = (words: string, path: string, target: string, without = '/nowhere') => {
+    const exchange = `mkdir -p '${dirname(path)}'; rm -rf '${path}'; ln -s '${target}' '${path}'`;
+    const when = `case "$*" in *'${words}'*) [ -e '${without}' ] || { ${exchange}; } ;; esac`;
+    gitThrough((real) => `${when}\nexec ${real} "$@"`);
+  };
+
+  it.each(['.git/logs/refs/heads/quail', '.git/refs/heads/quail', '.git/refs/heads', '.git/logs'])(
+    'has git write no branch through a link that takes the place of %s after the look at the links',
+    (path) => {
+      const dir = clean();
+      const outside = folder('outside');
+      // Asked right before the branch is made.
+      exchangedAt('--verify --quiet refs/heads/quail/', join(dir, path), outside);
+      expect(() => createWorktree(dir, 'led')).toThrow();
+      expect(readdirSync(outside)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it("has git add no line to a file that takes the place of the branch's log", () => {
+    const dir = clean();
+    const file = join(folder('outside'), 'notes.txt');
+    writeFileSync(file, 'the only copy\n');
+    exchangedAt('--verify --quiet refs/heads/quail/', join(dir, '.git/logs/refs/heads/quail/led'), file);
+    expect(() => createWorktree(dir, 'led')).toThrow();
+    expect(readFileSync(file, 'utf8')).toBe('the only copy\n');
+  }, 60_000);
+
+  it.each(['.git/logs/refs/heads/quail', '.git/refs/heads/quail'])(
+    'has git delete nothing through a link that takes the place of %s when the worktree goes',
+    (path) => {
+      const dir = clean();
+      const outside = folder('outside');
+      const file = join(outside, 'led');
+      writeFileSync(file, `${git(dir, 'rev-parse', 'HEAD')}`);
+      const w = createWorktree(dir, 'led');
+      exchangedAt('config --list', join(dir, path), outside, w.path);
+      expect(finishWorktree(w).removed).toBe(true);
+      expect(readdirSync(outside)).toEqual(['led']);
+    },
+    60_000,
+  );
+
+  it.each(['.git/info', '.git/info/exclude', '.git/worktrees', '.quail'])(
+    'has quail itself write nothing through a link in the place of %s',
+    (path) => {
+      const dir = clean();
+      const outside = folder('outside');
+      const target = path.endsWith('exclude') ? join(outside, 'notes.txt') : outside;
+      if (target !== outside) writeFileSync(target, 'the only copy\n');
+      rmSync(join(dir, path), { recursive: true, force: true });
+      symlinkSync(target, join(dir, path));
+      expect(() => createWorktree(dir, 'led')).toThrow(/is a link/);
+      const left = readdirSync(outside).map((name) => [name, readFileSync(join(outside, name), 'utf8')]);
+      expect(left).toEqual(target === outside ? [] : [['notes.txt', 'the only copy\n']]);
+    },
+    60_000,
+  );
+
+  it("can't put a link in the place of the worktree while it is made", () => {
+    const dir = clean();
+    const outside = folder('outside');
+    const away = join(tempDir('planted-away'), 'w');
+    const hook = [`cd /; mv '${join(dir, '.quail/worktrees/led')}' '${away}' 2>/dev/null || exit 0`];
+    script(join(dir, '.git', 'hooks', 'post-checkout'), [
+      ...hook,
+      `ln -s '${outside}' '${join(dir, '.quail/worktrees/led')}'`,
+    ]);
+    const w = createWorktree(dir, 'led');
+    expect(realpathSync(w.cwd)).toBe(join(dir, '.quail', 'worktrees', 'led'));
+    expect(existsSync(away)).toBe(false);
+    expect(finishWorktree(w).removed).toBe(true);
   }, 60_000);
 
   it('runs in the sandbox that quail itself is in, when there is one', async () => {
