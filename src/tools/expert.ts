@@ -1,11 +1,14 @@
-import type { Stats } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { missingKeyAdvice } from '../advice';
 import { type Config, routeModel } from '../config';
+import { expertAsk } from '../interaction/expertask';
 import { questionText } from '../interaction/question';
 import { isHosted, missingKey, remoteModel } from '../llm/providers';
-import { inOneLook, realTarget, resolvePath } from '../pathutil';
+import { inOneLook, realRoot, realTarget, resolvePath, within } from '../pathutil';
+import { sandboxRootProblem } from '../sandbox';
 import { type LineRange, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { specialFileNote, specialKind } from '../util/plainfile';
@@ -16,6 +19,7 @@ import {
   defineTool,
   type ExpertAnswer,
   type ExpertFile,
+  type ShownFile,
   type ToolContext,
   type ToolResult,
   traitsFor,
@@ -92,20 +96,37 @@ function filesOf(args: Record<string, unknown>): string[] {
   return list.filter((file): file is string => typeof file === 'string' && file.trim() !== '');
 }
 
-/** The files as they are read: each once, without the line a `path:line` names, since a file is sent from its start. */
-function plainFiles(files: string[]): string[] {
-  return [...new Set(files.map((file) => splitLineSuffix({ path: file.trim() }).path))];
+/** The files as they are read: without the line a `path:line` names, since a file is sent from its start. */
+const plainFiles = (files: string[]): string[] => files.map((file) => splitLineSuffix({ path: file.trim() }).path);
+
+/** The files a call would send: those it names, each once, however many names it has for one (a link, `./a.ts`). */
+function filesToSend(args: Record<string, unknown>, cwd: string): string[] {
+  const byPlace = new Map<string, string>();
+  for (const file of filesOf(args)) {
+    const abs = resolvePath(cwd, file);
+    const place = realTarget(abs) ?? abs;
+    if (!byPlace.has(place)) byPlace.set(place, file);
+  }
+  return [...byPlace.values()];
 }
 
-/**
- * Why a file needs the owner's yes in every mode before it leaves for the expert: `.env (an environment file)`,
- * `~/notes.md (a file outside the project)`. Undefined for an ordinary file of the project.
- */
-function guarded(file: string, cwd: string): string | undefined {
+/** Why a file is not the model's to look at: `.env (an environment file)`, `~/notes.md (a file outside the project)`. */
+function offLimits(file: string, cwd: string): string | undefined {
   const abs = resolvePath(cwd, file);
   const secret = secretReadReason(abs, cwd);
   if (secret) return secret;
   return isInside(cwd, abs) ? undefined : `${displayPath(cwd, abs)} (a file outside the project)`;
+}
+
+/**
+ * Why a file needs the owner's yes in every mode before it leaves for the expert, undefined for an ordinary file of the
+ * project. A chat without a project runs in the home folder, where being inside the folder says nothing: each file
+ * there needs a yes, as it does in any folder the sandbox won't take for a project.
+ */
+function guarded(file: string, cwd: string): string | undefined {
+  const reason = offLimits(file, cwd);
+  if (reason || !sandboxRootProblem(cwd)) return reason;
+  return `${displayPath(cwd, resolvePath(cwd, file))} (a file, with no project open)`;
 }
 
 /** What keeps a call from being asked at all, whatever its files hold. */
@@ -125,7 +146,7 @@ function unaskable(args: { question: string }, ctx: ToolContext): ToolResult | u
       `Nothing was sent: you asked the expert ${EXPERT_QUESTIONS} times in this turn, and that is the most. Go on with what it said, or tell the user what is still open.`,
       `asked ${EXPERT_QUESTIONS} times already`,
     );
-  const { length: count } = filesOf(args);
+  const { length: count } = filesToSend(args, ctx.cwd);
   if (count > EXPERT_FILES)
     return fail(
       `ask_expert takes at most ${EXPERT_FILES} files and got ${count}, so nothing was sent. Send the ones that matter most.`,
@@ -137,25 +158,89 @@ function unaskable(args: { question: string }, ctx: ToolContext): ToolResult | u
 const readText = (path: string, signal: AbortSignal): Promise<LineRange | undefined> =>
   linesInFile(path, { start: 1, count: Number.POSITIVE_INFINITY, room: READ_CHARS, perLine: 1, signal });
 
-/** The file a call names as `file`, read from `real`, or what the model is told when it can't be sent. */
-async function readForExpert(file: string, real: string, ctx: ToolContext): Promise<ExpertFile | ToolResult> {
-  const info = await stat(real).catch(() => undefined);
-  if (!info)
-    return fail(
+/** A file read for the expert: what is sent of it, its size, and a mark that is another one once either has changed. */
+interface FileRead {
+  file: ExpertFile;
+  size: number;
+  mark: string;
+}
+
+/** Why a file can't be sent: in the question to the owner, after its name, and in the answer the model gets. */
+interface Unsendable {
+  shown: string;
+  told: ToolResult;
+}
+
+const unsendable = (shown: string, output: string, summary: string): Unsendable => ({
+  shown,
+  told: fail(output, summary),
+});
+
+const unreadable = (file: string): Unsendable =>
+  unsendable(
+    "can't be read",
+    `${file} can't be read, so nothing was sent. Ask without it, or tell the user to check its permissions.`,
+    'file not readable',
+  );
+
+/** The file a call names as `file`, read from `real`, or why it can't be sent. */
+async function readForExpert(file: string, real: string, ctx: ToolContext): Promise<FileRead | Unsendable> {
+  const info = await stat(real).catch((e: NodeJS.ErrnoException) => e);
+  if (info instanceof Error) {
+    if (info.code !== 'ENOENT' && info.code !== 'ENOTDIR') return unreadable(file);
+    return unsendable(
+      'not found',
       `File not found: ${file}.${notFoundHint(file, ctx)} Nothing was sent. files is a list of paths, like ["src/a.ts", "src/b.ts"].`,
       'file not found',
     );
+  }
   if (info.isDirectory())
-    return fail(`${file} is a folder, so nothing was sent. Name the files in it that matter.`, 'is a folder');
+    return unsendable(
+      'a folder',
+      `${file} is a folder, so nothing was sent. Name the files in it that matter.`,
+      'is a folder',
+    );
   const special = specialKind(info);
-  if (special) return fail(`${specialFileNote(file, special)} Nothing was sent.`, 'not a regular file');
-  const text = await readText(real, ctx.signal);
+  if (special)
+    return unsendable(
+      'not a regular file',
+      `${specialFileNote(file, special)} Nothing was sent.`,
+      'not a regular file',
+    );
+  let text: LineRange | undefined;
+  try {
+    text = await readText(real, ctx.signal);
+  } catch (e) {
+    if (ctx.signal.aborted) throw e;
+    return unreadable(file);
+  }
   if (!text)
-    return fail(
+    return unsendable(
+      'a binary file',
       `${file} is a binary file, so nothing was sent. Leave it out, and put what matters of it in the question.`,
       'binary file',
     );
-  return { name: inOneLine(displayPath(ctx.cwd, resolvePath(ctx.cwd, file))), ...text };
+  return {
+    file: { name: inOneLine(displayPath(ctx.cwd, resolvePath(ctx.cwd, file))), ...text },
+    size: info.size,
+    mark: createHash('sha256')
+      .update(JSON.stringify([info.size, text]))
+      .digest('hex'),
+  };
+}
+
+/** The files of a call as they are while the owner is asked: what the question shows, and what their yes is held to. */
+function filesShown(args: Record<string, unknown>, ctx: ToolContext): Promise<ShownFile[]> {
+  return Promise.all(
+    filesToSend(args, ctx.cwd).map(async (file) => {
+      const real = realTarget(resolvePath(ctx.cwd, file));
+      if (real === undefined) return { file, says: "can't be read" };
+      const read = await readForExpert(file, real, ctx);
+      return 'told' in read
+        ? { file, real, says: read.shown }
+        : { file, real, says: sizeText(read.size), mark: read.mark };
+    }),
+  );
 }
 
 /**
@@ -174,20 +259,26 @@ function sendable(file: string, ctx: ToolContext): string | undefined {
 }
 
 /** A file's size as the question shows it. */
-function sizeText({ size }: Stats): string {
+function sizeText(size: number): string {
   if (size < 1000) return `${size} bytes`;
   return size < 1e6 ? `${(size / 1000).toFixed(1)} KB` : bytes(size);
 }
 
+/**
+ * Where a file really is when that is not where its name says, for the owner to see what a link stands for. The project
+ * may have been opened through a link itself (/tmp is one), which makes no file in it another.
+ */
+function leadsTo(file: string, real: string | undefined, cwd: string): string | undefined {
+  const [root, abs] = [realRoot(cwd), resolvePath(cwd, file)];
+  const named = within(resolve(cwd), abs) ? join(root, relative(resolve(cwd), abs)) : abs;
+  return real === undefined || real === named ? undefined : displayPath(root, real);
+}
+
 /** A file as the question to the owner lists it: its name, why it needs their yes, where a link leads, its size. */
-async function fileLine(file: string, cwd: string): Promise<string> {
-  const abs = resolvePath(cwd, file);
-  const real = realTarget(abs);
-  const name = displayPath(cwd, abs);
-  const place = real === undefined || isInside(cwd, abs) ? name : displayPath(cwd, real);
-  const info = await stat(abs).catch(() => undefined);
-  const parts = [guarded(file, cwd) ?? name, ...(place === name ? [] : [`really ${place}`])];
-  return `- ${inOneLine(parts.join(', '))}, ${info ? sizeText(info) : 'not found'}`;
+function fileLine({ file, real, says }: ShownFile, cwd: string): string {
+  const place = leadsTo(file, real, cwd);
+  const name = guarded(file, cwd) ?? displayPath(cwd, resolvePath(cwd, file));
+  return inOneLine([name, ...(place === undefined ? [] : [`really ${place}`]), says].join(', '));
 }
 
 /** The expert's answer as the calling model reads it: said to be advice, and what is missing of it or was not sent. */
@@ -231,47 +322,47 @@ export const askExpertTool = defineTool({
       .describe(`Paths of the text files it should read, at most ${EXPERT_FILES}`),
   }),
   risk: 'write',
-  traits: traitsFor({ underReadRules: true, readsFiles: filesOf, sendsOut: true, measured: 'never' }),
+  traits: traitsFor({
+    underReadRules: true,
+    readsFiles: filesOf,
+    sendsOut: true,
+    measured: 'never',
+    asksHeavy: true,
+  }),
   fixArgs: ({ files, ...rest }) => {
     const plain = plainFiles(files ?? []);
     return plain.length ? { ...rest, files: plain } : rest;
   },
   label: (a) => questionText(a.question),
-  // The files stand before the question, which can be long: text in it can't pass for the list of files.
+  filesShown,
   async preview(args, ctx) {
     const expert = expertFor(ctx.config, ctx.model ?? '');
     if ('problem' in expert) return undefined;
-    const files = await Promise.all(filesOf(args).map((file) => fileLine(file, ctx.cwd)));
-    return [
-      `To ${expert.model}, a hosted model`,
-      '',
-      ...(files.length ? ['With these files:', ...files] : ['With no files.']),
-      '',
-      'The question:',
-      args.question.trim(),
-    ].join('\n');
+    const shown = ctx.shownFiles ?? (await filesShown(args, ctx));
+    const files = shown.map((file) => fileLine(file, ctx.cwd));
+    return expertAsk({ model: expert.model, files, question: args.question });
   },
   alwaysAsk: (args, ctx) => {
-    const files = filesOf(args).flatMap((file) => guarded(file, ctx.cwd) ?? []);
+    const files = filesToSend(args, ctx.cwd).flatMap((file) => guarded(file, ctx.cwd) ?? []);
     if (files.length) return `it sends ${files.join(' and ')} to ${routeModel(ctx.config, ctx.config.models.heavy)}`;
   },
   async refusal(args, ctx) {
     const problem = unaskable(args, ctx);
     if (problem) return problem;
-    for (const file of filesOf(args)) {
+    for (const file of filesToSend(args, ctx.cwd)) {
       const abs = resolvePath(ctx.cwd, file);
       const real = realTarget(abs);
-      // Nothing is said of a file the owner has to allow first, not even whether it is there.
-      if (real === undefined || guarded(file, ctx.cwd) || (ctx.readBlocked?.(ASK_EXPERT, abs) ?? true)) continue;
+      // Nothing is said of a file that is not the model's to look at, not even whether it is there.
+      if (real === undefined || offLimits(file, ctx.cwd) || (ctx.readBlocked?.(ASK_EXPERT, abs) ?? true)) continue;
       const read = await readForExpert(file, real, ctx);
-      if ('output' in read) return read;
+      if ('told' in read) return read.told;
     }
   },
   async run(args, ctx) {
     const problem = unaskable(args, ctx);
     if (problem) return problem;
     const files: ExpertFile[] = [];
-    for (const file of filesOf(args)) {
+    for (const file of filesToSend(args, ctx.cwd)) {
       const real = sendable(file, ctx);
       if (real === undefined)
         return fail(
@@ -279,8 +370,14 @@ export const askExpertTool = defineTool({
           'file not allowed',
         );
       const read = await readForExpert(file, real, ctx);
-      if ('output' in read) return read;
-      files.push(read);
+      if ('told' in read) return read.told;
+      // The owner said yes to the file as they were shown it. Without a look to compare it with, it isn't sent.
+      if (ctx.approvedFiles && ctx.shownFiles?.find((shown) => shown.real === real)?.mark !== read.mark)
+        return fail(
+          `Nothing was sent: ${file} changed while the user was being asked. Ask again, so they can see it as it is now.`,
+          'file changed',
+        );
+      files.push(read.file);
     }
     const expert = expertFor(ctx.config, ctx.model ?? '');
     if ('problem' in expert || !ctx.askExpert) return fail('Nothing was sent: there is no expert here.', 'no expert');

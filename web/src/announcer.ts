@@ -8,6 +8,7 @@
 import { splitArgs } from '../../src/interaction/approvalargs';
 import { type Block, isReplayedTurn } from '../../src/interaction/blocks';
 import { clipToWords } from '../../src/interaction/describe';
+import { type ExpertAsk, readExpertAsk } from '../../src/interaction/expertask';
 import { duration } from '../../src/util/duration';
 import { approvalCode, approvalQuestion, askedBy, reasonSentence } from './approval';
 import { editArrived, keptLine, messageOf } from './revise';
@@ -200,13 +201,15 @@ function endsDeclined(said: Block[]): boolean {
 function waitingWords(p: PendingDecision, status: ConversationState['status']): string {
   if (p.question) return `Quail has a question. ${brief(p.question.text)}`;
   const asker = askedBy(p);
-  // A change or a plan is long, and the question names its file.
+  const toExpert = p.tool === 'ask_expert' && p.preview ? readExpertAsk(p.preview) : undefined;
+  // Any other preview is a change or a plan, which is long, and the question names its file.
   const code = p.tool === 'run_command' || !p.preview ? approvalCode(p) : undefined;
   return [
     'Quail needs your approval.',
     brief(approvalQuestion(p, status.cwd && folderName(status.cwd))),
     ...(asker ? [`${asker}.`] : []),
     ...(p.reason ? [brief(reasonSentence(p.reason, status.auto))] : []),
+    ...(toExpert ? [expertWords(toExpert)] : []),
     ...(code ? [callWords(code === p.args ? argumentWords(code) : lineWords(code))] : []),
   ].join(' ');
 }
@@ -222,6 +225,14 @@ const lineWords = (text: string): string =>
     .map((line) => line.trim())
     .filter(Boolean)
     .join(', new line, ');
+
+/** Who gets a question to the expert, with which files, and the question. Only that can be cut: the rest leaves too. */
+const expertWords = ({ model, files, question }: ExpertAsk): string =>
+  [
+    `To ${model}, a hosted model.`,
+    files.length ? `With these files: ${files.join('. ')}.` : 'With no files.',
+    `The question: ${callWords(lineWords(question))}`,
+  ].join(' ');
 
 /** The arguments, numbered when there are several, so a line in a value can't sound like another argument. */
 function argumentWords(args: string): string {

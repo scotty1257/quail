@@ -80,13 +80,13 @@ function groundingTaint(s: Session): string | undefined {
 }
 
 /**
- * ask_expert, when a session on `model` has an expert to ask as it starts. The tool list is part of the cached prefix,
- * so it stays as it is when that changes later: a call then says why nothing was asked.
+ * Whether a session on `model` has an expert to ask as it starts. The tool list is part of the cached prefix, so it
+ * stays as it is when that changes later: a call then says why nothing was asked.
  */
-const expertTools = (c: Config, model: string): ToolDef[] => ('model' in expertFor(c, model) ? [askExpertTool] : []);
+const canAskExpert = (c: Config, model: string): boolean => 'model' in expertFor(c, model);
 
-/** The tools of a mode, for a session on `model`. */
-export function toolsFor(mode: Mode, c: Config, model = c.models[mode]): ToolDef[] {
+/** The tools of a mode. `expert` says whether ask_expert is one: by default when a session on its model has one to ask. */
+export function toolsFor(mode: Mode, c: Config, expert = canAskExpert(c, c.models[mode])): ToolDef[] {
   switch (mode) {
     case 'ask':
       return [...webTools(c), calculateTool, nowTool, ...locationTools, ...financeTools];
@@ -110,7 +110,7 @@ export function toolsFor(mode: Mode, c: Config, model = c.models[mode]): ToolDef
         mockupTool,
         imageGenTool(c),
         askUserTool,
-        ...expertTools(c, model),
+        ...(expert ? [askExpertTool] : []),
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -131,7 +131,7 @@ export function toolsFor(mode: Mode, c: Config, model = c.models[mode]): ToolDef
         // Core, not extra: a question is asked in the middle of the work, by a model that should not have to look for
         // the way to ask.
         askUserTool,
-        ...expertTools(c, model), // core for the same reason
+        ...(expert ? [askExpertTool] : []), // core for the same reason
         ...[jobsTool, ...webTools(c), calculateTool, screenTool(), view3dTool, imageGenTool(c)].map(extra),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
@@ -152,7 +152,7 @@ export function toolsFor(mode: Mode, c: Config, model = c.models[mode]): ToolDef
         calculateTool,
         nowTool,
         askUserTool,
-        ...expertTools(c, model),
+        ...(expert ? [askExpertTool] : []),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
@@ -840,8 +840,9 @@ export function createSession(o: {
    */
   skills?: boolean;
   /**
-   * Offer ask_expert where there is a heavy model to ask (default true). Bench and eval pass false: they measure the
-   * session's own model, and their runs approve themselves, so each could spend money.
+   * Offer ask_expert. Left out, it is offered where there is a heavy model to ask. Bench and eval pass false: they
+   * measure the session's own model, and their runs approve themselves, so each could spend money. A fork passes what
+   * its original has, whose prompt and tools it sends (forkSession).
    */
   expert?: boolean;
   /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. Work mode has none. */
@@ -1012,8 +1013,7 @@ export function createSession(o: {
 
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
   const model = o.model ?? o.config.models[o.mode];
-  const tools = toolsFor(o.mode, o.config, model)
-    .filter((t) => o.expert !== false || t.name !== ASK_EXPERT)
+  const tools = toolsFor(o.mode, o.config, o.expert ?? canAskExpert(o.config, model))
     .filter((t) => o.screen !== false || t.name !== SCREEN_TOOL)
     // Unattended, it isn't offered what it could never use. A call of one is refused all the same (unattended.ts).
     .filter((t) => !o.unattended || t.traits?.readsOnly);

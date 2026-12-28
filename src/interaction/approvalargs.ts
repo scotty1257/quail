@@ -79,7 +79,7 @@ const valueText = (value: unknown): string =>
   legible(typeof value === 'string' && value.trim() ? value : JSON.stringify(value));
 
 /** The text with nothing in it that can't be seen: escapes for such characters, and long stretches of them counted. */
-function legible(text: string): string {
+export function legible(text: string): string {
   return writtenOut(countBlankLines(text))
     .replace(LONG_SPACES, (run) => ` (${count(run.length)} spaces) `)
     .replace(LONG_ESCAPES, (run, one: string) => ` (${count(run.length / one.length)} × ${one}) `);

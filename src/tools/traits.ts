@@ -45,6 +45,11 @@ export interface ToolTraits {
    * as a write does (ask_expert, which costs money): what the owner saves while it runs must not count as quail's.
    */
   measured: 'by-risk' | 'always' | 'never';
+  /**
+   * It asks the heavy model itself (ask_expert). A call that fails or is refused is then no reason for quail to ask that
+   * model for help with the turn: it would pay for one more question than the limit the call ran into allows.
+   */
+  asksHeavy?: boolean;
   /** It runs a subagent, whose requests displace this conversation from the server's cache. */
   runsAgent: boolean;
   /**

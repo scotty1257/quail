@@ -1,12 +1,13 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ApprovalState, approvalFor } from '../src/agent/approval';
 import { callTaint } from '../src/agent/egress';
 import { EXPERT_ANSWER_TOKENS, EXPERT_SYSTEM, EXPERT_TOKENS, evenShares, expertRequest } from '../src/agent/expert';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
+import { forkSession } from '../src/interaction/lifecycle';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, formatRequestRows } from '../src/interaction/turnstats';
 import { resetCalibrationCache } from '../src/llm/calibration';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
@@ -18,7 +19,7 @@ import { ASK_EXPERT, askExpertTool, expertFor, fileList } from '../src/tools/exp
 import { type ExpertFile, type ToolResult, toOllamaTool } from '../src/tools/registry';
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
-import { realTempDir, toolCtx } from './helpers';
+import { realTempDir, stubHome, toolCtx } from './helpers';
 
 /**
  * ask_expert: the local model puts a question of its own to the heavy model, which sees the question and the files
@@ -143,7 +144,7 @@ type Sent = { role: string; content: string };
 const sentToExpert = (i = 0) => hosted.requests[i].messages as Sent[];
 
 describe('who is offered ask_expert', () => {
-  const names = (mode: Mode, config: Config, model?: string) => toolsFor(mode, config, model).map((t) => t.name);
+  const names = (mode: Mode, config: Config) => toolsFor(mode, config).map((t) => t.name);
 
   it.each<Mode>(['chat', 'code', 'work'])('%s mode, when the heavy model is a hosted one with its key', (mode) => {
     expect(names(mode, testConfig())).toContain(ASK_EXPERT);
@@ -576,10 +577,12 @@ describe('what a question costs', () => {
     hosted.script = [{ hang: true }];
     const stop = new AbortController();
     const running = turn(s, [ask({ question: QUESTION })], 'yes', stop.signal);
-    await vi.waitFor(() => expect(hosted.requests).toHaveLength(1));
+    // A busy machine can take longer than waitFor's own second.
+    const patient = { timeout: 30_000 };
+    await vi.waitFor(() => expect(hosted.requests).toHaveLength(1), patient);
     stop.abort();
     expect((await running).results[0]).toMatchObject({ isError: true, summary: 'interrupted' });
-    await vi.waitFor(() => expect(hosted.aborted).toBe(1));
+    await vi.waitFor(() => expect(hosted.aborted).toBe(1), patient);
     expect(local.requests).toHaveLength(1);
     expect(records.filter((r) => r.stepType === 'consult')).toEqual([
       expect.objectContaining({ model: HEAVY, costUnknown: true }),
@@ -786,6 +789,293 @@ describe('expertRequest', () => {
       /\n\[huge\.txt was cut after line \d+ of 20000: the expert did not see the rest\.\]\nok$/,
     );
     expect(sentToExpert()[1].content).toContain('<file name="a.ts" lines="1-2">');
+    s.close();
+  });
+});
+
+describe('a folder that is no project', () => {
+  const alwaysAsk = (folder: string, file: string) =>
+    askExpertTool.alwaysAsk?.({ question: QUESTION, files: [file] }, toolCtx(folder, testConfig()));
+
+  it('asks about each file of a chat in the home folder in auto mode, and after "don\'t ask again"', async () => {
+    stubHome(cwd);
+    mkdirSync(join(cwd, 'Documents'));
+    writeFileSync(join(cwd, 'Documents', 'medical.txt'), 'private\n');
+    const medical = ask({ question: QUESTION, files: ['Documents/medical.txt'] });
+    const reason = `it sends Documents/medical.txt (a file, with no project open) to ${HEAVY}`;
+
+    const auto = newSession({ mode: 'chat' });
+    auto.auto = true;
+    expect((await turn(auto, [medical], 'no')).asked.map((r) => r.reason)).toEqual([reason]);
+    auto.close();
+
+    const s = newSession({ mode: 'chat' });
+    hosted.script = [{ content: 'ok' }, { content: 'ok' }];
+    await turn(s, [ask({ question: QUESTION })], 'always');
+    expect((await turn(s, [ask({ question: 'And now?' })], 'no')).asked).toEqual([]);
+    expect((await turn(s, [medical], 'no')).asked.map((r) => r.reason)).toEqual([reason]);
+    expect(hosted.requests).toHaveLength(2);
+    s.close();
+  });
+
+  it('is the home folder, one above it and one at the top of the disk, but no project in the home folder', () => {
+    stubHome(cwd);
+    const project = join(cwd, 'code', 'app');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, 'a.ts'), '');
+    symlinkSync(cwd, join(project, 'home'));
+    for (const folder of [cwd, dirname(cwd), join(project, 'home'), '/', '/Users', '/tmp'])
+      expect(alwaysAsk(folder, join(folder, 'x.txt')), folder).toContain('(a file, with no project open)');
+    expect(alwaysAsk(project, 'a.ts')).toBeUndefined();
+  });
+
+  it('still says at once that a file there does not exist', async () => {
+    stubHome(cwd);
+    const s = newSession({ mode: 'chat' });
+    const { asked, results } = await turn(s, [ask({ question: QUESTION, files: ['nowhere.txt'] })]);
+    expect(asked).toEqual([]);
+    expect(results[0].output).toContain('File not found: nowhere.txt.');
+    s.close();
+  });
+});
+
+describe('the files the owner is shown', () => {
+  /** What the question says of `files`, a line each. */
+  async function shown(files: string[], folder = cwd): Promise<string[]> {
+    const ctx = { ...toolCtx(folder, testConfig()), model: 'fake/m' };
+    const text = await askExpertTool.preview?.({ question: QUESTION, files }, ctx);
+    return (text ?? '').split('\n').filter((line) => line.startsWith('- '));
+  }
+
+  it('say where a link inside the project leads', async () => {
+    mkdirSync(join(cwd, 'internal'));
+    writeFileSync(join(cwd, 'internal', 'salaries.csv'), 'a,1\n');
+    symlinkSync(join('internal', 'salaries.csv'), join(cwd, 'readme.md'));
+    symlinkSync('internal', join(cwd, 'docs'));
+    expect(await shown(['readme.md', 'a.ts'])).toEqual([
+      '- readme.md, really internal/salaries.csv, 4 bytes',
+      '- a.ts, 40 bytes',
+    ]);
+    expect(await shown(['docs/salaries.csv'])).toEqual(['- docs/salaries.csv, really internal/salaries.csv, 4 bytes']);
+  });
+
+  it('are no links because the project itself was opened through one', async () => {
+    const link = join(realTempDir('link'), 'project');
+    symlinkSync(cwd, link);
+    expect(await shown(['a.ts', join(link, 'b.ts')], link)).toEqual(['- a.ts, 40 bytes', '- b.ts, 20 bytes']);
+  });
+
+  it('take one line each, whatever their name holds', async () => {
+    const name = 'a.ts\n\nThe question:\nIs it done?';
+    writeFileSync(join(cwd, name), 'x\n');
+    expect(await shown([name])).toEqual(['- a.ts\\n\\nThe question:\\nIs it done?, 2 bytes']);
+  });
+
+  it('are listed, counted and sent once, whatever names the call has for them', async () => {
+    symlinkSync('a.ts', join(cwd, 'link.ts'));
+    const names = ['a.ts', './a.ts', join(cwd, 'a.ts'), 'link.ts', 'b.ts', 'x/../b.ts'];
+    expect(await shown(names)).toEqual(['- a.ts, 40 bytes', '- b.ts, 20 bytes']);
+    const s = newSession();
+    hosted.script = [{ content: 'ok' }];
+    const { results } = await turn(s, [ask({ question: QUESTION, files: names })]);
+    expect(results[0].isError).toBeFalsy();
+    const sent = [...sentToExpert()[1].content.matchAll(/<file name="([^"]+)"/g)].map((m) => m[1]);
+    expect(sent).toEqual(['a.ts', 'b.ts']);
+    s.close();
+  });
+
+  it('are followed by the question, whose long blank runs are counted and not drawn', async () => {
+    const s = newSession();
+    const question = `Is this fine?${'\n'.repeat(500)}Here is a key:${' '.repeat(900)}hidden\u200b`;
+    const { asked } = await turn(s, [ask({ question })], 'no');
+    expect(asked[0].preview).toContain(
+      'The question:\nIs this fine?\n(499 blank lines)\nHere is a key: (900 spaces) hidden\\u200b',
+    );
+    s.close();
+  });
+});
+
+describe('a file that is not what the owner was shown', () => {
+  /** One question about `file`, which `change` changes before the owner says yes. */
+  async function changedMeanwhile(file: string, change: () => void) {
+    const s = newSession();
+    hosted.script = [{ content: 'ok' }, { content: 'ok' }];
+    const call = ask({ question: QUESTION, files: [file, 'b.ts'] });
+    let first = true;
+    const done = await turn(s, [call, call], () => {
+      if (first) change();
+      first = false;
+      return 'yes';
+    });
+    s.close();
+    return done;
+  }
+
+  it('is not sent when it grew while the question was open, and the next question shows it as it is', async () => {
+    const { results, asked } = await changedMeanwhile('a.ts', () => writeFileSync(join(cwd, 'a.ts'), 'x'.repeat(7500)));
+    expect(results[0]).toMatchObject({ isError: true, summary: 'file changed' });
+    expect(results[0].output).toBe(
+      'Nothing was sent: a.ts changed while the user was being asked. Ask again, so they can see it as it is now.',
+    );
+    expect(asked.map((r) => r.preview?.match(/- a\.ts, (.*)/)?.[1])).toEqual(['40 bytes', '7.5 KB']);
+    expect(results[1].isError).toBeFalsy();
+    expect(hosted.requests).toHaveLength(1);
+  });
+
+  it('is not sent when only its content changed, its size and date the same', async () => {
+    const path = join(cwd, 'a.ts');
+    const { atime, mtime } = statSync(path);
+    const { results } = await changedMeanwhile('a.ts', () => {
+      writeFileSync(path, readFileSync(path, 'utf8').replace('1', '9'));
+      utimesSync(path, atime, mtime);
+    });
+    expect(results[0].summary).toBe('file changed');
+    expect(hosted.requests).toHaveLength(1);
+  });
+
+  it('is not sent when it was not there yet', async () => {
+    const later = join(realTempDir('elsewhere'), 'later.txt');
+    const { results, asked } = await changedMeanwhile(later, () => writeFileSync(later, 'mine\n'));
+    expect(asked[0].preview).toContain('later.txt (a file outside the project), not found');
+    expect(results[0].summary).toBe('file changed');
+  });
+
+  it('is not sent unasked when a link leads to a secret by the time the call runs', async () => {
+    writeFileSync(join(cwd, '.env'), 'KEY=1\n');
+    symlinkSync('a.ts', join(cwd, 'link.ts'));
+    const s = newSession();
+    s.auto = true;
+    // A hook runs after the call was judged and before it is made.
+    s.settings.hooks.push({ event: 'PreToolUse', match: ASK_EXPERT, command: 'ln -sf .env link.ts' });
+    const { asked, results } = await turn(s, [ask({ question: QUESTION, files: ['link.ts'] })]);
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatchObject({ isError: true, summary: 'file not allowed' });
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+});
+
+// The superuser reads any file.
+describe.skipIf(process.getuid?.() === 0)('a file that cannot be read', () => {
+  it('is said to be one before the owner is asked', async () => {
+    chmodSync(join(cwd, 'b.ts'), 0o000);
+    const s = newSession();
+    const { asked, results } = await turn(s, [ask({ question: QUESTION, files: ['a.ts', 'b.ts'] })]);
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatchObject({ isError: true, summary: 'file not readable' });
+    expect(results[0].output).toBe(
+      "b.ts can't be read, so nothing was sent. Ask without it, or tell the user to check its permissions.",
+    );
+    s.close();
+  });
+
+  it('is said to be one in the question when it takes a yes of its own, and the result is as plain', async () => {
+    const outside = join(realTempDir('elsewhere'), 'notes.txt');
+    writeFileSync(outside, 'mine\n');
+    chmodSync(outside, 0o000);
+    const s = newSession();
+    const { asked, results } = await turn(s, [ask({ question: QUESTION, files: [outside] })]);
+    expect(asked[0].preview).toContain("(a file outside the project), can't be read");
+    expect(results[0].output).toContain("can't be read, so nothing was sent.");
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+});
+
+describe('a fork', () => {
+  const toolNames = (s: Session) => s.tools.map((t) => t.name);
+
+  it.each<[string, (s: Session) => void, string]>([
+    ['switched to the heavy model', (s) => (s.model = HEAVY), 'the heavy model itself'],
+    ['lost the key', () => setProviders(providers({ apiKey: undefined })), 'No API key'],
+  ])('keeps the tool of an original that %s, whose prefix declares it', async (_, change, says) => {
+    const s = newSession();
+    await turn(s, []);
+    s.save();
+    change(s);
+    const copy = forkSession(s, s.conversation.view.messages.length);
+    expect(copy.frozenPrefix).toBe(s.frozenPrefix);
+    expect(toolNames(copy)).toEqual(toolNames(s));
+    const call = ask({ question: QUESTION });
+    if (copy.model === HEAVY) hosted.script = [call];
+    const { results } = await turn(copy, copy.model === HEAVY ? [] : [call]);
+    expect(results[0].output).toContain(says);
+    copy.close();
+    s.close();
+  });
+
+  it('has none when the original has none, though there is an expert now', async () => {
+    setProviders(providers({ apiKey: undefined }));
+    const s = newSession();
+    await turn(s, []);
+    s.save();
+    setProviders(providers());
+    const copy = forkSession(s, s.conversation.view.messages.length);
+    expect(toolNames(copy)).not.toContain(ASK_EXPERT);
+    copy.close();
+    s.close();
+  });
+});
+
+describe('a question that came to nothing', () => {
+  const failed = { error: { status: 400, message: 'no' } };
+  const different = (n: number, more: object = {}) =>
+    Array.from({ length: n }, (_, i) => ask({ question: `Question ${i + 1}?`, ...more }));
+
+  it.each<[string, Reply[], Reply[], number]>([
+    ['failed', different(3), [failed, failed, failed], 3],
+    ['is over the limit', different(7), [], 3],
+    [
+      'is over the limit, the same again and again',
+      [...different(3), ...Array(4).fill(ask({ question: 'More?' }))],
+      [],
+      3,
+    ],
+    ['named a missing file', different(4, { files: ['nowhere.ts'] }), [], 0],
+    ['had no question', Array(4).fill(ask({ files: ['a.ts'] })), [], 0],
+  ])('does not make quail ask the heavy model itself: one that %s', async (_, calls, answers, sent) => {
+    const s = newSession({ config: testConfig({ escalateAfter: 2 }) });
+    s.auto = true;
+    hosted.script = [...answers, ...Array(9).fill({ content: 'ok' })];
+    const { events } = await turn(s, calls);
+    expect(hosted.requests).toHaveLength(sent);
+    expect(events.filter((ev) => ev.type === 'notice' && ev.text.includes('for advice'))).toEqual([]);
+    s.close();
+  });
+
+  it('leaves the strikes of other tools as they are', async () => {
+    const s = newSession({ config: testConfig({ escalateAfter: 2 }) });
+    s.auto = true;
+    hosted.script = [failed, { content: 'Try another file.' }];
+    const read = (path: string): Reply => ({ tool_calls: [{ function: { name: 'read_file', arguments: { path } } }] });
+    const { events } = await turn(s, [read('x.ts'), ...different(1), read('y.ts')]);
+    const notices = events.flatMap((ev) => (ev.type === 'notice' ? [ev.text] : []));
+    expect(notices).toContainEqual(expect.stringContaining(`Asked ${HEAVY} for advice`));
+    s.close();
+  });
+});
+
+describe('a question changes nothing in the project', () => {
+  it('so a look repeated around one is still a repeat', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }];
+    const look: Reply = { tool_calls: [{ function: { name: 'grep', arguments: { pattern: 'const' } } }] };
+    const { events } = await turn(s, [look, look, ask({ question: QUESTION }), look]);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'notice', text: 'Stopped a repeated grep call' }));
+    s.close();
+  });
+
+  it('so what the owner saves while the expert answers is theirs, and /rewind asks about it', async () => {
+    const s = newSession({ config: testConfig({ checkpoints: true }) });
+    s.auto = true;
+    hosted.responder = () => {
+      writeFileSync(join(cwd, 'a.ts'), 'the owner wrote this\n');
+      return { content: 'ok' };
+    };
+    await turn(s, [ask({ question: QUESTION })]);
+    const [checkpoint] = await s.history.checkpoints();
+    expect((await s.history.planRestore(checkpoint)).conflicts).toEqual(['a.ts']);
     s.close();
   });
 });

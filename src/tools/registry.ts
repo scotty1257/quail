@@ -92,6 +92,8 @@ export interface ToolContext {
    * asked.
    */
   approvedFiles?: readonly string[];
+  /** Those files as the question showed them (ToolDef.filesShown), for its preview and for the call once allowed. */
+  shownFiles?: readonly ShownFile[];
   /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
   openable?: Openable;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
@@ -120,6 +122,18 @@ export interface ToolContext {
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
   mockups?: Mockups;
+}
+
+/** A file of a call as the question to the owner showed it (ToolDef.filesShown). */
+export interface ShownFile {
+  /** The name the call has for it. */
+  file: string;
+  /** Its real path; undefined when that can't be told. */
+  real?: string;
+  /** What the question says of it after its name: its size, or why it can't be sent. */
+  says: string;
+  /** Tells its content and size from any other; undefined when nothing of it could be sent. */
+  mark?: string;
 }
 
 /** A file for the heavy model to read with a question: its name, and as many of its lines as were read. */
@@ -309,6 +323,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * is about may change while the owner decides.
    */
   refusal?: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | undefined>;
+  /**
+   * The files a call would send, looked at as the owner is about to be asked. The preview shows them so, and run()
+   * sends none that is no longer the same: a yes covers what they saw, and a file can change while they decide.
+   */
+  filesShown?: (args: z.infer<S>, ctx: ToolContext) => Promise<readonly ShownFile[]>;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;

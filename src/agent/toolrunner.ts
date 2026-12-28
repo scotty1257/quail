@@ -342,6 +342,7 @@ export class ToolRunner {
     let editNote = '';
     let askedAbout: AskedAbout | undefined;
     let approvedFiles: readonly string[] | undefined;
+    let shownFiles: ToolContext['shownFiles'];
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -359,7 +360,7 @@ export class ToolRunner {
         yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
-      ({ askedAbout, approvedFiles } = asked);
+      ({ askedAbout, approvedFiles, shownFiles } = asked);
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
         // Esc while the hooks judged it.
@@ -427,6 +428,7 @@ export class ToolRunner {
         offline: this.host.policy.offline(taint),
         envAtStart: before?.values[0],
         askedAbout,
+        shownFiles,
       };
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
@@ -587,7 +589,13 @@ export class ToolRunner {
     // Edits that keep failing the same tests are a loop the nudge alone may not break: the heavy model takes over now.
     if (stuck) this.host.strike(state, 'kept failing the same tests after edits', true);
     else if (result.isError)
-      this.host.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+      this.strike(state, name, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /** Counts a failed or refused call of the tool towards the heavy model, unless it asks that model itself. */
+  private strike(state: TurnState, name: string, reason: string, now?: boolean) {
+    if (traitsOf(state.byName.get(name)).asksHeavy) state.stepFailed = true;
+    else this.host.strike(state, reason, now);
   }
 
   /** Answers a call quail stops before it can run, and shows it as the refusal says. `sent` is what the model wrote. */
@@ -610,7 +618,7 @@ export class ToolRunner {
         ? { why: `${why}: ${firstIssue(refusal.history)}`, sent: JSON.stringify(sent) }
         : { why }),
     });
-    if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
+    if (refusal.strike) this.strike(state, answer.name, refusal.strike, refusal.escalate);
     else state.stepFailed = true;
   }
 
@@ -714,7 +722,7 @@ export class ToolRunner {
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge, and `askedAbout` or `approvedFiles` what their yes is about.
+   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownFiles` what their yes is about.
    */
   private async askToRun(
     tool: ToolDef,
@@ -725,23 +733,26 @@ export class ToolRunner {
     opts: CallOptions,
   ): Promise<
     | { declined: ApprovalAnswer }
-    | { edit?: Record<string, unknown>; askedAbout?: AskedAbout; approvedFiles?: readonly string[] }
+    | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownFiles'>)
   > {
     const approvedFiles = traitsOf(tool)
       .readsFiles?.(args)
       .flatMap((file) => realTarget(resolvePath(this.host.cwd, file)) ?? []);
     const isDiff = tool.preview && traitsOf(tool).writesPath && typeof args.path === 'string';
     const askedAbout = isDiff ? await fileAskedAbout(this.host.cwd, String(args.path)) : undefined;
-    const ctx = { ...this.host.ctx(opts.signal), askedAbout };
+    const looking = this.host.ctx(opts.signal);
+    const shownFiles = await tool.filesShown?.(args as never, looking).catch(() => undefined);
+    const ctx = { ...looking, askedAbout, shownFiles };
     const preview = await tool.preview?.(args as never, ctx).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.
-    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, askedAbout, approvedFiles };
+    const about = { askedAbout, approvedFiles, shownFiles };
+    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, ...about };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
-    return { askedAbout, approvedFiles };
+    return about;
   }
 
   /** exit_plan: show the plan for approval, and tell the model what the user decided. */
