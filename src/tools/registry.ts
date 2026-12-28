@@ -50,12 +50,12 @@ export interface ToolContext {
   conversation?: string;
   /**
    * Run shell commands inside the OS sandbox: set for those that run without a question. `'reads'` is for one that only
-   * reads: it can do all it could without the sandbox but open what is private (sandbox.ts readingProfile).
+   * reads, in every mode and in any folder: the project is closed to its writes as well (sandbox.ts readingProfile).
    */
   sandbox?: boolean | 'reads';
   /**
-   * Set once the conversation is tainted (src/agent/egress.ts): a sandboxed command runs with the network off, and a
-   * failed one gets the note saying why and how to let it out.
+   * Set once the conversation is tainted (src/agent/egress.ts): a command in either sandbox runs with the network off,
+   * and a failed one that does more than read gets the note saying why and how to let it out.
    */
   offline?: Offline;
   /** The file as it was when the owner was asked about this call (fileAskedAbout). Unset when nobody was asked. */

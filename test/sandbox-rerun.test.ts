@@ -111,6 +111,13 @@ describe('a command that only reads', () => {
     expect(sandboxes).toEqual(['reads', 'reads']);
   });
 
+  it('runs in it also where the owner let commands of the same program out of the sandbox', async () => {
+    const s = await session();
+    s.unsandboxed.push(['npm', 'install', '-g']);
+    expect(await turn(s, [call('run_command', { command: 'npm ls -g' })], 'no')).toEqual([]);
+    expect(sandboxes).toEqual(['reads']);
+  });
+
   it('runs without it when the owner was asked about it, or has turned the sandbox off', async () => {
     expect(await turn(await session({ ask: ['run_command(ls*)'] }), look, 'yes')).toHaveLength(1);
     expect(await turn(await session({}, { sandbox: false }), look, 'no')).toEqual([]);

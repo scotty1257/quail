@@ -15,7 +15,7 @@ import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { guardedUses, leftOutNote, type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
-import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
+import { cdHint, hasBackgroundAmpersand, partialCloneHint, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
 import { summarizeTestOutput } from './testoutput';
 
@@ -91,7 +91,7 @@ export interface Job {
   sandboxed: boolean;
   /** In either sandbox, also the one for commands that only read. */
   isConfined: boolean;
-  /** Ran with the network off after a taint: the note a failed job's output gets. */
+  /** Ran with the network off after a taint, and does more than read: the note a failed job's output gets. */
   offline?: string;
   /** What shows that it printed an environment file it found as it started; dropped once its last output is read. */
   envAtStart?: EnvValues;
@@ -116,8 +116,8 @@ const isRunning = (j: Job): boolean => j.exitCode === undefined || !!j.group?.al
 export const runningJobs = (cwd?: string) => listJobs(cwd).filter(isRunning);
 
 /**
- * Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off, and `envAtStart` is
- * what the project's environment files hold now.
+ * Start a background job; `offline` (set after a taint) runs one in either sandbox with the network off, and
+ * `envAtStart` is what the project's environment files hold now.
  */
 export function startJob(
   command: string,
@@ -127,8 +127,7 @@ export function startJob(
   envAtStart?: EnvValues,
 ): Job {
   const sandboxed = sandbox === true;
-  const cutOff = sandboxed ? offline : undefined;
-  const run = spawnSandboxed(command, { cwd, sandbox, offline: cutOff, env: COMMAND_ENV });
+  const run = spawnSandboxed(command, { cwd, sandbox, offline, env: COMMAND_ENV });
   const { child, group } = run;
   const job: Job = {
     id: nextJobId++,
@@ -142,7 +141,7 @@ export function startJob(
     reported: false,
     sandboxed,
     isConfined: !!sandbox,
-    offline: cutOff?.note,
+    offline: sandboxed ? offline?.note : undefined,
     envAtStart,
   };
   const onData = (d: string) => {
@@ -328,8 +327,8 @@ export const runCommandTool = defineTool({
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec, background }, ctx) {
     const sandbox = canSandbox && (ctx.sandbox ?? false);
-    // Not for `'reads'`: such a command has no write to be stopped from, and what it prints of a refusal can be the text
-    // of a file.
+    // Not for `'reads'`: what such a command prints of a refusal can be the text of a file, and it has no write of its
+    // own to be stopped from. A program that another command planted may have one, which nobody is to be asked to allow.
     const sandboxed = sandbox === true;
     // Fails closed: approvalFor already asks in such a folder, so this only catches a caller that skipped it.
     const rootProblem = sandboxed ? sandboxRootProblem(ctx.cwd) : undefined;
@@ -366,7 +365,7 @@ export const runCommandTool = defineTool({
       const run = spawnSandboxed(command, {
         cwd: ctx.cwd,
         sandbox,
-        offline: sandboxed ? ctx.offline : undefined,
+        offline: ctx.offline,
         env: COMMAND_ENV,
         signal: ctx.signal,
         timeoutMs: limit * 1000,
@@ -419,6 +418,8 @@ export const runCommandTool = defineTool({
         if (blocked) notes += blockNote(blocked, offlineNote, code !== 0);
         if (sandbox) notes += leftOutOf(command, out, ctx.cwd, blocked);
         notes += hintsFor(out);
+        const clone = sandbox === 'reads' ? partialCloneHint(out) : undefined;
+        if (clone) notes += `\n[hint: ${clone}]`;
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;
         if (server) notes += `\n[hint: ${server}]`;
         // The command's own `&` kept the output pipe open, so the wait was for the timeout, not for the command.

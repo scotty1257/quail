@@ -2924,14 +2924,15 @@ function ownsScript(real: string, path: string, cwd: string): boolean {
 
 /**
  * Programs that reach the network whatever their arguments: transfer tools, remote shells, DNS lookups (a name can
- * carry data out), URL openers, cloud and sync CLIs, and `npx`-style runners that download what they run.
+ * carry data out), URL openers, cloud and sync CLIs, and `npx`-style runners that download what they run. `ollama` asks
+ * its server for everything, and that one sends a question to a cloud model on, so an offline command can't reach it.
  */
 const NETWORK_PROGRAMS = new Set([
   ...['curl', 'wget', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'ftp', 'tftp', 'lftp', 'aria2c', 'http', 'https'],
   ...['xh', 'ssh', 'scp', 'sftp', 'mosh', 'dig', 'nslookup', 'host', 'ping', 'ping6', 'traceroute', 'whois'],
   ...['gh', 'aws', 'gcloud', 'gsutil', 'az', 'kubectl', 'heroku', 'vercel', 'netlify', 'fly', 'flyctl', 'firebase'],
   ...['npx', 'bunx', 'pnpx', 'mail', 'sendmail', 'mutt', 'osascript', 'open', 'xdg-open', 'lynx', 'w3m', 'links'],
-  ...['elinks', 'rclone', 's3cmd', 'terraform', 'pulumi', 'tailscale'],
+  ...['elinks', 'rclone', 's3cmd', 'terraform', 'pulumi', 'tailscale', 'ollama'],
 ]);
 
 /** Subcommands per program, from rows of (programs, subcommands) that may name a program more than once. */

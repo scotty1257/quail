@@ -26,7 +26,14 @@ import {
   recallDir,
 } from '../src/paths';
 import { PRIVATE_LIBRARY } from '../src/privatepaths';
-import { canSandbox, confinement, sandboxBlocksWrite, sandboxProfile, sandboxRootProblem } from '../src/sandbox';
+import {
+  canSandbox,
+  confinement,
+  readingProfile,
+  sandboxBlocksWrite,
+  sandboxProfile,
+  sandboxRootProblem,
+} from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
@@ -93,6 +100,12 @@ describe('the sandbox profile and PATH', () => {
     expect(profile).not.toContain('/venv/bin');
     expect(profile).toContain(JSON.stringify(join(project, 'bin')));
     expect(profile).toContain('.bun/bin');
+  });
+
+  it('denies them to a command that only reads, also where the project is the folder that holds the caches', () => {
+    const tools = join(home, '.npm', '_npx', 'x', 'node_modules', '.bin');
+    vi.stubEnv('PATH', `/usr/bin:${tools}`);
+    for (const cwd of [home, project]) expect(denials(readingProfile(cwd)), cwd).toContain(`(subpath "${tools}")`);
   });
 
   it('adds nothing when no PATH folder is writable', () => {

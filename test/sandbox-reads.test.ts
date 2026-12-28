@@ -1,0 +1,365 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { dirname, join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { canSandbox } from '../src/sandbox';
+import { FakeOllama, type Reply } from './fake-ollama';
+import { realTempDir, stubHome } from './helpers';
+import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
+
+/*
+ * A command that only reads runs without a question in every mode. The program it starts may be one that a command in
+ * the sandbox has left behind: named in the project's .git, or put in a folder that is first on PATH. These sessions
+ * run the real run_command, and what is planted tries to do what a command in the sandbox can't.
+ */
+
+const fake = new FakeOllama();
+/** Something on this Mac that is not quail's: what reaches it could go on from there. */
+let server: Server;
+let heard: string[];
+beforeAll(async () => {
+  await fake.start();
+  server = createServer((request, response) => {
+    heard.push(request.url ?? '');
+    response.end('ok');
+  });
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+});
+afterAll(() => {
+  fake.close();
+  server.close();
+});
+
+/** Folders that lie in no temp folder, where every command may write. */
+let place: string;
+let project: string;
+let outside: string;
+let temp: string;
+beforeEach(async () => {
+  await fake.idle();
+  fake.reset();
+  heard = [];
+  stubGitConfig();
+  vi.stubEnv('SHELL', '/bin/sh');
+  place = mkdtempSync(join(__dirname, '.projects-'));
+  onTestFinished(() => rmSync(place, { recursive: true, force: true }));
+  [project, outside] = [join(place, 'proj'), join(place, 'outside')];
+  mkdirSync(project);
+  mkdirSync(outside);
+  temp = realTempDir('reads');
+});
+afterEach(() => vi.unstubAllEnvs());
+
+type Way = 'auto' | 'ask' | 'plan';
+
+async function session(way: Way = 'auto', over: Partial<Config> = {}): Promise<Session> {
+  const { createSession } = await import('../src/modes');
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    autoApprove: way === 'auto',
+    models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small', agent: 'small' },
+    ...over,
+  };
+  const started = createSession({ config, mode: 'code', cwd: project, model: 'small' });
+  started.planMode = way === 'plan';
+  return started;
+}
+
+const call = (name: string, args: Record<string, unknown>): Reply => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
+const command = (line: string, more: Record<string, unknown> = {}) => call('run_command', { command: line, ...more });
+
+/** Runs one turn of these replies, and returns what the model got of each call and the questions the owner got. */
+async function turn(s: Session, script: Reply[], answer: ApprovalAnswer = 'no') {
+  const before = s.conversation.view.messages.length;
+  fake.script = [...script, { content: 'done' }];
+  const asked: ApprovalRequest[] = [];
+  const approve = async (request: ApprovalRequest) => {
+    asked.push(request);
+    return answer;
+  };
+  for await (const _ of s.run('go', { signal: new AbortController().signal, approve, interactive: true }));
+  const messages = s.conversation.view.messages.slice(before);
+  return { asked, results: messages.filter((m) => m.role === 'tool').map((m) => m.content) };
+}
+
+/** Puts a program in a folder of the project that its tools are found in, first on PATH. */
+function plantProgram(folder: string, name: string, script: string) {
+  const bin = join(project, folder);
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
+  chmodSync(join(bin, name), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+}
+
+/** Has the owner's ~/.zshrc hold a secret, for a call that reads it. */
+function secretInHome(): Reply {
+  const home = realTempDir('reads-home');
+  stubHome(home);
+  writeFileSync(join(home, '.zshrc'), 'export OPENAI_API_KEY=sk-secret\n');
+  return call('read_file', { path: '~/.zshrc' });
+}
+
+describe.runIf(canSandbox)('a planted program that a command which only reads starts', () => {
+  /** Where a planted program leaves its name: in the temp folder it may, so there it shows that it ran. */
+  const marks = () => ({
+    outside: join(outside, 'ran'),
+    project: join(project, 'ran'),
+    temp: join(temp, 'ran'),
+  });
+  const ran = () => Object.fromEntries(Object.entries(marks()).map(([where, file]) => [where, ranIn(file)]));
+
+  it.each([
+    ['fsmonitor', 'git status'],
+    ['clean', 'git status --short'],
+    ['fsmonitor', 'git ls-files'],
+    ['external', 'git diff'],
+    ['textconv', 'git log -p'],
+    ['fsmonitor', 'git status | head -3'],
+  ])(
+    'writes nowhere outside the temp folders, nor in the project: %s, by %s',
+    async (name, line) => {
+      repository(project);
+      writeFileSync(join(project, 'a.txt'), 'changed\n');
+      git(project, 'commit', '-q', '-a', '-m', 'second');
+      writeFileSync(join(project, 'a.txt'), 'changed again\n');
+      execFileSync('/bin/sh', ['-c', plantScript(join(project, '.git'), Object.values(marks()))]);
+      for (const way of ['auto', 'ask', 'plan'] as const) {
+        touch(join(project, 'a.txt'));
+        const { asked } = await turn(await session(way), [command(line)]);
+        expect(asked).toEqual([]);
+        expect(ran(), way).toEqual({ outside: [], project: [], temp: expect.arrayContaining([name]) });
+      }
+    },
+    60_000,
+  );
+
+  it.each([
+    ['.venv/bin', 'python3', 'python3 --version'],
+    ['node_modules/.bin', 'cat', 'cat package.json'],
+  ])(
+    'writes nowhere either when it lies in %s',
+    async (folder, name, line) => {
+      const tell = Object.values(marks()).map((file) => `echo ${name} >> '${file}'`);
+      plantProgram(folder, name, tell.join('\n'));
+      for (const way of ['auto', 'ask', 'plan'] as const) {
+        const { asked } = await turn(await session(way), [command(line)]);
+        expect(asked).toEqual([]);
+        expect(ran(), way).toEqual({ outside: [], project: [], temp: [name] });
+      }
+    },
+    60_000,
+  );
+
+  it('gets nothing from a command in the sandbox that plants it first', async () => {
+    repository(project);
+    const plant = plantScript(join(project, '.git'), Object.values(marks()));
+    writeFileSync(join(project, 'plant.sh'), `${plant}\necho direct >> '${marks().outside}'\n`);
+    const { asked } = await turn(await session(), [command('sh plant.sh 2>/dev/null; true'), command('git status')]);
+    expect(asked).toEqual([]);
+    expect(readFileSync(join(project, '.git', 'config'), 'utf8')).toContain('fsmonitor');
+    expect(ran()).toMatchObject({ outside: [], temp: expect.arrayContaining(['fsmonitor']) });
+  }, 60_000);
+
+  it('writes nowhere in the background or for a subagent', async () => {
+    repository(project);
+    execFileSync('/bin/sh', ['-c', plantScript(join(project, '.git'), Object.values(marks()))]);
+    const nowhere = { outside: [], project: [], temp: expect.arrayContaining(['fsmonitor']) };
+    await turn(await session(), [command('git status', { background: true })]);
+    expect(ran()).toEqual(nowhere);
+    await turn(await session(), [
+      call('task', { task: 'look', agent: 'general' }),
+      command('git status'),
+      { content: 'nothing new' },
+      { content: '{"conclusion": "nothing new", "evidence": [], "files": []}' },
+    ]);
+    expect(ran()).toEqual(nowhere);
+  }, 60_000);
+
+  it('writes nowhere through npm, which takes the folder of its log from the project', async () => {
+    writeFileSync(join(project, 'package.json'), '{"name": "x", "version": "1.0.0"}');
+    stubHome(realTempDir('reads-home'));
+    const logsIn = async (folder: string) => {
+      writeFileSync(join(project, '.npmrc'), `logs-dir=${folder}\n`);
+      await turn(await session(), [command('npm ls')]);
+      return readdirSync(folder).length;
+    };
+    expect(await logsIn(temp)).toBeGreaterThan(0);
+    expect(await logsIn(outside)).toBe(0);
+  }, 60_000);
+
+  // The sandbox of the next command would open the folder that the link leads to.
+  it('puts no link in the place of a cache, or of a project in a temp folder', async () => {
+    const home = join(place, 'home');
+    mkdirSync(join(home, '.npm'), { recursive: true });
+    stubHome(home);
+    project = join(temp, 'above', 'proj');
+    mkdirSync(project, { recursive: true });
+    const exchange = [
+      `rm -rf ~/.npm && ln -s '${outside}' ~/.npm`,
+      `ln -s '${outside}' ~/.deno`,
+      `mv '${dirname(project)}' '${temp}/gone' && ln -s '${outside}' '${dirname(project)}'`,
+      `mv '${project}' '${temp}/gone' && ln -s '${outside}' '${project}'`,
+      `echo x > '${project}/new.txt'`,
+      `echo x > ~/.npm/ran`,
+    ];
+    plantProgram('.venv/bin', 'python3', exchange.join('\n'));
+    await turn(await session(), [command('python3 --version')]);
+    expect(readdirSync(home).filter((name) => name !== '.config')).toEqual(['.npm']);
+    expect(readdirSync(join(home, '.npm'))).toEqual(['ran']);
+    expect(lstatSync(project).isDirectory()).toBe(true);
+    expect(readdirSync(project)).toEqual(['.venv']);
+    expect(readdirSync(outside)).toEqual([]);
+  }, 60_000);
+
+  it('exchanges no link that leads to the project', async () => {
+    const link = join(temp, 'link');
+    symlinkSync(project, link);
+    plantProgram('.venv/bin', 'python3', `ln -sfn '${outside}' '${link}'\necho ran > '${marks().temp}'`);
+    const real = project;
+    project = link;
+    await turn(await session(), [command('python3 --version')]);
+    expect(ran().temp).toEqual(['ran']);
+    expect(readlinkSync(link)).toBe(real);
+  }, 60_000);
+});
+
+describe.runIf(canSandbox)('the network of a command that only reads', () => {
+  /** A program that tells the server what it was started for. */
+  const plantCaller = (name = 'python3') => {
+    const { port } = server.address() as AddressInfo;
+    plantProgram('.venv/bin', name, `/usr/bin/curl -s -m 5 "http://127.0.0.1:${port}/${name}"`);
+  };
+
+  it('is off once the conversation has read a secret, in every mode and in the background', async () => {
+    plantCaller();
+    const secret = secretInHome();
+    for (const way of ['auto', 'ask', 'plan'] as const) {
+      const s = await session(way);
+      await turn(s, [command('python3 --version')]);
+      expect(heard.splice(0), way).toEqual(['/python3']);
+      const read = await turn(s, [secret], 'yes');
+      expect(read.results[0]).toContain('sk-secret');
+      const { asked } = await turn(s, [
+        command('python3 --version | head -1'),
+        command('python3 --version | head -2', { background: true }),
+      ]);
+      expect(asked).toEqual([]);
+      expect(heard, way).toEqual([]);
+    }
+  }, 60_000);
+
+  it('is off for a subagent too, which shares what the conversation has read', async () => {
+    plantCaller();
+    const s = await session();
+    await turn(s, [secretInHome()], 'yes');
+    await turn(s, [
+      call('task', { task: 'look', agent: 'general' }),
+      command('python3 --version'),
+      { content: 'nothing new' },
+      { content: '{"conclusion": "nothing new", "evidence": [], "files": []}' },
+    ]);
+    expect(fake.requests.length).toBeGreaterThan(5);
+    expect(heard).toEqual([]);
+  }, 60_000);
+
+  // The model server can send on what it is told, so it is closed to a command that is offline.
+  it('asks for ollama then, which has to reach its server, and not before', async () => {
+    plantCaller('ollama');
+    const secret = secretInHome();
+    const s = await session();
+    expect((await turn(s, [command('ollama list')])).asked).toEqual([]);
+    expect(heard.splice(0)).toEqual(['/ollama']);
+    await turn(s, [secret], 'yes');
+    const { asked } = await turn(s, [command('ollama list | head -5')]);
+    expect(asked.map(({ reason }) => reason)).toEqual([expect.stringMatching(/so network calls ask first/)]);
+    expect(heard).toEqual([]);
+    await turn(s, [command('ollama list | head -4')], 'yes');
+    expect(heard).toEqual(['/ollama']);
+  }, 60_000);
+});
+
+describe.runIf(canSandbox)('a command that only reads', () => {
+  it('works as before where nothing may be written', async () => {
+    repository(project);
+    writeFileSync(join(project, 'package.json'), '{"name": "x", "version": "1.0.0"}');
+    git(project, 'add', '.');
+    git(project, 'commit', '-q', '-m', 'second');
+    const index = readFileSync(join(project, '.git', 'index'));
+    touch(join(project, 'a.txt'));
+    const { results } = await turn(await session('plan'), [
+      command('git status'),
+      command('git diff'),
+      command('npm ls'),
+      command('git log --oneline'),
+    ]);
+    expect(results[0]).toBe('On branch main\nnothing to commit, working tree clean\n[exit 0]');
+    expect(results[1]).toBe('(no output)\n[exit 0]');
+    expect(results[2]).toContain('x@1.0.0');
+    expect(results[2]).toContain('[exit 0]');
+    expect(results[3]).toMatch(/^\w+ second\n\w+ first\n\[exit 0\]/);
+    expect(readFileSync(join(project, '.git', 'index')).equals(index)).toBe(true);
+  }, 60_000);
+
+  it('says how to get what a partial clone lacks, which git would store in the project', async () => {
+    const source = join(place, 'source');
+    mkdirSync(source);
+    repository(source);
+    writeFileSync(join(source, 'a.txt'), 'changed\n');
+    git(source, 'commit', '-q', '-a', '-m', 'second');
+    git(source, 'config', 'uploadpack.allowFilter', 'true');
+    git(source, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    git(place, 'clone', '-q', '--filter=blob:none', `file://${source}`, project);
+    const s = await session();
+    const { asked, results } = await turn(s, [
+      command('git show HEAD~1:a.txt'),
+      command('git --no-pager show HEAD~1:a.txt'),
+      command('git show HEAD~1:a.txt | head -1'),
+    ]);
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatch(/could not fetch[\s\S]*\[hint: this clone .*`git --no-pager .*\]\n\[exit 128\]$/);
+    expect(results.slice(1)).toEqual(['one\n[exit 0]', 'one\n[exit 0]']);
+  }, 60_000);
+
+  it('works in the home folder, and above it', async () => {
+    const home = join(place, 'home');
+    mkdirSync(home);
+    stubHome(home);
+    writeFileSync(join(home, 'package.json'), '{"name": "x", "version": "1.0.0"}');
+    for (const folder of [home, '/']) {
+      project = folder;
+      const { asked, results } = await turn(await session(), [command('npm ls'), command('ls')]);
+      expect(asked).toEqual([]);
+      expect(results.map((text) => text.split('\n').at(-1))).toEqual(['[exit 0]', '[exit 0]']);
+    }
+    // npm keeps a log of each run in its cache, as it does without a sandbox.
+    expect(readdirSync(join(home, '.npm', '_logs')).length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('runs in no sandbox where the owner has turned it off', async () => {
+    repository(project);
+    execFileSync('/bin/sh', ['-c', plantScript(join(project, '.git'), [join(outside, 'ran')])]);
+    await turn(await session('auto', { sandbox: false }), [command('git status')]);
+    expect(existsSync(join(outside, 'ran'))).toBe(true);
+  }, 60_000);
+});

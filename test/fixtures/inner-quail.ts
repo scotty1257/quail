@@ -7,7 +7,7 @@ import { runCommandTool } from '../../src/tools/shell';
  * sandbox (test/sandbox-nested.test.ts).
  */
 
-const { command, cwd, sandbox } = JSON.parse(process.argv[2]!);
+const { command, ...given } = JSON.parse(process.argv[2]!);
 const signal = new AbortController().signal;
-const result = await runCommandTool.run({ command }, { cwd, sandbox, config: DEFAULTS, signal });
+const result = await runCommandTool.run({ command }, { ...given, config: DEFAULTS, signal });
 console.log((result as ToolResult).output);

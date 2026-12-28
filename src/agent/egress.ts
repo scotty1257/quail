@@ -50,7 +50,8 @@ import { wasInterrupted, wasUnknownTool } from './toolcall';
  *   and one of them could forward data out.
  * - Environment variables count by name (KEY, TOKEN, SECRET, PASS, CRED, AUTH), so a secret under another name doesn't.
  * - Without the offline sandbox (sandbox off, not macOS, a project folder that is too broad), every command that runs
- *   code asks instead, and configured checks are skipped rather than run online.
+ *   code asks instead, and configured checks are skipped rather than run online. A command that only reads still runs
+ *   unasked there, online, and so does a program that an earlier command had git start for it (core.fsmonitor).
  */
 
 /** How many files EgressGuard remembers writing; the oldest go first. */

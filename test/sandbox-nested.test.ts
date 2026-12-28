@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canSandbox } from '../src/sandbox';
+import { canSandbox, type Offline } from '../src/sandbox';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir, stubHome, toolCtx } from './helpers';
@@ -47,15 +47,15 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
   const run = async (command: string, sandbox: ToolContext['sandbox']) =>
     (await runCommandTool.run({ command } as never, { ...toolCtx(project), sandbox } as never)) as ToolResult;
   /** The words that start a quail which runs `command` as one that only reads. */
-  const innerQuail = (command: string) => [
+  const innerQuail = (command: string, offline?: Offline) => [
     process.execPath,
     quail,
-    JSON.stringify({ command, cwd: project, sandbox: 'reads' }),
+    JSON.stringify({ command, cwd: project, sandbox: 'reads', offline }),
   ];
   /** What such a quail answers when a command starts it in auto mode. */
-  const inner = (command: string) =>
+  const inner = (command: string, offline?: Offline) =>
     run(
-      innerQuail(command)
+      innerQuail(command, offline)
         .map((word) => `'${word}'`)
         .join(' '),
       true,
@@ -71,6 +71,12 @@ describe.runIf(canSandbox)('a quail in a sandbox', () => {
     const { output } = await inner(`cat ${home}/Library/Messages/chat.db`);
     expect(output).toMatch(/chat\.db: Operation not permitted/);
     expect(output).not.toContain('PRIVATE');
+  }, 30_000);
+
+  it('runs none that has to be offline, as the sandbox it is in may have the network', async () => {
+    const { output } = await inner('cat README.md', { note: '', localPorts: [] });
+    expect(output).toMatch(/sandbox_apply: Operation not permitted[\s\S]*\[exit 71\]/);
+    expect(output).not.toContain('read me');
   }, 30_000);
 
   it("goes by the sandbox, not by a sign that says it is in quail's", async () => {

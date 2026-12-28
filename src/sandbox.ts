@@ -40,16 +40,18 @@ const inside = (root: string, p: string) => within(root.toLowerCase(), p.toLower
  * that project, from code the model can already edit. Folders that outlive the project (`~/.bun/bin`) and a plain
  * `bin/` stay protected. Relative entries are
  * skipped: they name a different folder in every directory, so no rule can cover them.
+ *
+ * Without a `project` no such folder stays writable, for a command that installs nothing.
  */
 /** Package-manager bin folders inside the project that installs must be able to write (see protectedPathDirs). */
 const PROJECT_TOOL_BINS = /\/(?:node_modules\/\.bin|\.?venv\/bin)$/;
 
-function protectedPathDirs(writable: string[], project: string): string[] {
+function protectedPathDirs(writable: string[], project: string | undefined): string[] {
   const entries = (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
   const dirs = new Set<string>();
   for (const dir of entries.map(realish)) {
     if (!writable.some((area) => inside(area, dir))) continue;
-    if (inside(project, dir) && PROJECT_TOOL_BINS.test(dir)) continue;
+    if (project && inside(project, dir) && PROJECT_TOOL_BINS.test(dir)) continue;
     dirs.add(dir);
   }
   return [...dirs];
@@ -227,18 +229,21 @@ function mayBeThere(path: string): boolean {
  * would be readable under its new name (privateRules). `also` are folders to write in besides the project, by their
  * real paths.
  *
- * Without `keepsProject` the folder at `cwd` may be removed, as git does with a worktree.
+ * Without `keepsProject` the folder at `cwd` may be removed, as git does with a worktree. With `closesProject` nothing
+ * in it is written, also where it lies in a temp folder or a cache.
  */
 function findWriteAreas(
   cwd: string,
-  { also = [], keepsProject }: { also?: string[]; keepsProject: boolean },
+  { also = [], keepsProject, closesProject }: { also?: string[]; keepsProject: boolean; closesProject?: boolean },
 ): WriteAreas {
   const project = realish(cwd);
-  const writable = [project, ...also, ...sharedAreas()];
+  const writable = [...(closesProject ? [] : [project]), ...also, ...sharedAreas()];
   const isWritable = (path: string) => writable.some((area) => inside(area, path));
   const guarded = guardedAreas();
-  const closed = closedToChanges(guarded).filter(({ path }) => isWritable(path));
-  const denied = [...protectedPathDirs(writable, project).map((path) => ({ path })), ...closed];
+  const areas = [...closedToChanges(guarded), ...(closesProject ? [{ path: project }] : [])];
+  const closed = areas.filter(({ path }) => isWritable(path));
+  const programs = protectedPathDirs(writable, closesProject ? undefined : project);
+  const denied = [...programs.map((path) => ({ path })), ...closed];
   const ways = waysTo(guarded).filter(isWritable);
   const above = writableAncestors([...denied.map(({ path }) => path), ...ways], writable);
   const opened = [...(keepsProject ? [resolve(cwd)] : []), ...sharedFolders()];
@@ -258,7 +263,7 @@ const quoted = (path: string) => JSON.stringify(path);
 const filterFor = ({ path, isStart }: Area) => `(${isStart ? 'prefix' : 'subpath'} ${quoted(path)})`;
 
 /**
- * The rules that close the owner's messages, mail and browsing, and quail's records, to every command. A command that
+ * The rules that close the owner's messages, mail and browsing, and quail's records, to a command. A command that
  * names one of them asks before it runs (src/tools/sensitive.ts); this is for the script that names none. Of quail's
  * own only the content is closed: the test guard (test/home-guard.ts) has to see their size and time. ~/.ssh and the
  * other secrets stay readable, since `git push` and package managers need them.
@@ -271,13 +276,27 @@ function privateRules(): string {
 }
 
 /**
- * The profile for a command that only reads and so runs without a question, in every mode: its words can name what is
- * private in a way that quail doesn't see. It is closed by content alone, since `ls -l ~/Library` fails when the size
- * and time of a folder in there are closed too. All else is as without a sandbox.
+ * The same for a command that only reads: its words can name what is private in a way that quail doesn't see. It is
+ * closed by content alone, since `ls -l ~/Library` fails when the size and time of a folder in there are closed too.
  */
-export function readingProfile(): string {
+function privateContentRule(): string {
   const areas = reallyAt([...privateLibrary(), ...ownPrivatePaths()]);
-  return `(version 1)\n(allow default)\n(deny file-read-data\n  ${areas.map(filterFor).join('\n  ')})`;
+  return `\n(deny file-read-data\n  ${areas.map(filterFor).join('\n  ')})`;
+}
+
+/**
+ * The profile for a command of the project at `cwd` that only reads and so runs without a question, in every mode. The
+ * program behind its name may do more: git starts what the project's config names, and `python3` or `cat` can be a file
+ * in the project's `.venv/bin`, which a command in the sandbox may write. So it can do no more than such a command: it
+ * writes only in the temp folders and the caches, where npm and Apple's launchers keep files of their own, with the
+ * same places closed in there, and the network is off when it is `offline`.
+ *
+ * The project is closed to it: nothing changes there in plan mode or before the owner was asked, and it also runs where
+ * the project is the home folder or `/` (sandboxRootProblem). git does without the times it would note in its index.
+ */
+export function readingProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
+  const areas = inOneLook(() => findWriteAreas(cwd, { keepsProject: true, closesProject: true }));
+  return writingProfile(areas, networkRules(offline), privateContentRule());
 }
 
 /**
@@ -348,11 +367,19 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
  * allow list, and what is private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
-  return writingProfile(writeAreas(cwd), offline ? offlineRules(!offline.localPorts.length) : '');
+  return writingProfile(writeAreas(cwd), networkRules(offline));
 }
 
-/** The profile for these areas, with the rules for the `network` where it isn't on. */
-function writingProfile({ writable, denied, fixed, reopened, kept }: WriteAreas, network: string): string {
+/** The rules for the network of a command: none while it is on. */
+const networkRules = (offline?: Pick<Offline, 'localPorts'>): string =>
+  offline ? offlineRules(!offline.localPorts.length) : '';
+
+/** The profile for these areas, with the rules for the `network` where it isn't on, and for what is private. */
+function writingProfile(
+  { writable, denied, fixed, reopened, kept }: WriteAreas,
+  network: string,
+  privately = privateRules(),
+): string {
   const literally = (paths: string[]) => paths.map((path) => `(literal ${quoted(path)})`);
   const rule = (action: string, filters: string[]) =>
     filters.length ? `\n(${action}\n  ${filters.join('\n  ')})` : '';
@@ -372,7 +399,7 @@ function writingProfile({ writable, denied, fixed, reopened, kept }: WriteAreas,
 (allow file-write*
   ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${privateRules()}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${privately}`;
 }
 
 /**
@@ -771,8 +798,8 @@ let isRefusedProfile: boolean | undefined;
 /**
  * Whether this quail runs in the sandbox of another (`quail -p` or quail's own tests, started by a command in auto
  * mode). macOS applies no second profile in there but the very same one. A command that only reads then runs as it is:
- * the sandbox it is in keeps it from what is private already, as it does the command that started this quail. So does
- * what confinement() is for.
+ * the sandbox it is in holds it already, as it does the command that started this quail. So does what confinement() is
+ * for. Whether that sandbox has the network is not known here, so one that has to be offline doesn't run (sandboxWords).
  *
  * The variable alone proves nothing, since an app that a command opened has it and no sandbox. In a sandbox that isn't
  * quail's nothing is known to be closed, so there the command fails.
@@ -784,7 +811,7 @@ export const isInAnotherSandbox = (): boolean => canSandbox && !process.env[IN_S
 
 function refusesProfiles(): boolean {
   isRefusedProfile ??= /sandbox_apply: Operation not permitted/.test(
-    spawnSync(SANDBOX_EXEC, ['-p', readingProfile(), '/usr/bin/true'], { encoding: 'utf8' }).stderr,
+    spawnSync(SANDBOX_EXEC, ['-p', '(version 1)(allow default)', '/usr/bin/true'], { encoding: 'utf8' }).stderr,
   );
   return isRefusedProfile;
 }
@@ -835,8 +862,8 @@ export interface SandboxedOptions {
   /** What the shell gets after the command: `$0`, then the positional parameters `$1`… */
   args?: string[];
   /**
-   * Run inside sandboxProfile(cwd), or with `'reads'` in readingProfile() (see isInQuailsSandbox too); ignored where
-   * canSandbox is false.
+   * Run inside sandboxProfile(cwd), or with `'reads'` in readingProfile(cwd) (see isInQuailsSandbox too); ignored
+   * where canSandbox is false.
    */
   sandbox?: boolean | 'reads';
   /** With sandbox: the network off as well (see offlineRules). */
@@ -862,8 +889,9 @@ export interface SandboxedRun extends GuardedProcess {
 /** The words that go before a command to put it in the sandbox it was given; none where it has no sandbox. */
 function sandboxWords({ cwd, sandbox, offline }: SandboxedOptions): string[] {
   if (!sandbox || !canSandbox) return [];
-  if (sandbox === 'reads') return isInQuailsSandbox() ? [] : [SANDBOX_EXEC, '-p', readingProfile()];
-  return [SANDBOX_EXEC, '-p', sandboxProfile(cwd, offline)];
+  if (sandbox === 'reads' && !offline && isInQuailsSandbox()) return [];
+  const profile = sandbox === 'reads' ? readingProfile(cwd, offline) : sandboxProfile(cwd, offline);
+  return [SANDBOX_EXEC, '-p', profile];
 }
 
 /**
