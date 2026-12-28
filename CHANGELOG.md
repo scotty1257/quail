@@ -7,6 +7,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ### Security
 - **Looking at Projects runs nothing from a repository.** To show a clone's branch, quail web asked git in a way that could run programs named in that clone's own git settings. It no longer does.
 - **A path in a quote attaches nothing.** Quail attaches the files you name with `@`, but it also did so for names on a quoted line (`> `), which somebody else wrote: quoting an answer that named `@~/.ssh/id_rsa` sent that file with your message.
+- **What is private asks first.** quail asks before it reads your messages, mail, browsing data, contacts, calendars, reminders, notes or call history, or its own database and records, in auto mode and under an allow rule too, and counts them as a secret it has read. Commands that run without a question can't open them at all, in any mode, unless you set `sandbox = false`; when a total or a list (`du`, `git status`) is without them, quail is told to say so. Writing to quail's `config.toml` always asks too, also where it is a link to a file in the project you work in.
 - **MCP prompts that bring files count as read.** After one, quail asks before anything is sent out, as it does after reading a file outside the project.
 - A stuck turn's conversation is no longer sent to a hosted heavy model at another provider after it read a secret, unless `[permissions] askNetworkAfterSecrets = false`. Before, handing the turn to the heavy model sent the whole history without asking; now quail says why it didn't and the turn carries on.
 - `write_file` and commands now ask before writing to launch agents (`Library/LaunchAgents`, `Library/LaunchDaemons`), `~/.gitconfig` or `~/.config/git`, which run code later. A name spelled with a long s (`.huſky`), which macOS opens as `.husky`, no longer gets past the checks for protected and secret files.
@@ -137,6 +138,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 - In quail web and the Quail app, quail's box under a message you just sent starts as tall as a one-line message of yours, and takes its full padding once there is more than one line in it. Before, it stood half as tall again.
+- Long chats with a Claude model through OpenRouter now ask for Claude's prompt cache, so from the second message on what was already sent isn't charged in full again. Chats with other OpenRouter models stay with the host that has them cached.
+- `npm test` and `npm run check` can no longer write to your real quail folders: on a Mac the tests run in a sandbox that refuses it, so quail and the app can stay open meanwhile.
 - The thinking icon under the message box in quail web and the Quail app now shows its level: one, two or three filled dots under the brain for Low, Medium and High, and three empty ones when thinking is off. The brain takes the accent colour while thinking is on.
 - The tick boxes on the Conversations page are smaller, with a thinner edge, and line up with each title. On a touch screen they keep their size.
 - Qwen4 models on quail's llama-server read long prompts about 14% faster (`--ubatch-size 2048`). Restart a running server (`pkill llama-server`) to pick it up; `-ub` in `[local] args` overrides it.

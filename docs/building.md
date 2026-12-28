@@ -66,9 +66,13 @@ It ends by listing what it built, with sizes. Off macOS it builds the CLI and sa
 
 ## Checking a change
 
-`npm run check` must be green before a commit lands on `main` (CLAUDE.md, "Definition of done"). Close any running
-quail session first: the test run fails if anything under `~/.config/quail` or `~/.local/share/quail` changed while it
-ran, and a session in another terminal writes there.
+`npm run check` must be green before a commit lands on `main` (CLAUDE.md, "Definition of done"). Quail and the app can
+stay open meanwhile: on a Mac, `npm test` and `npm run check` run the tests in a sandbox that can't write to your real
+quail folders (`scripts/run-tests.mjs`). `npm test -- test/paths.test.ts` runs one file that way.
+
+Vitest started by hand (`npm run test:watch`, `npx vitest`, `npm run parity`), a run inside another sandbox and a run on
+Linux compare the folders before and after instead. Close quail for those: they fail when its settings or history
+change while they run.
 
 CI (`.github/workflows/ci.yml`) runs on every push: Biome, `tsc`, vitest and the build on Linux; the Fly image
 build from a clean checkout; and `quail bench verify` against llama-server on macOS, which checks the cache prefix
