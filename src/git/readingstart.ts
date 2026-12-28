@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { realRoot } from '../pathutil';
 import { smallFileText } from '../util/smallfile';
+import { type Setting, settingsEnv } from './settingsenv';
 
 /**
  * How a command starts that has the project closed to it (readingProfile in src/sandbox.ts), so that its git answers as
@@ -40,17 +41,6 @@ interface ReadingStart {
   words: string[];
 }
 
-/** The variables that give git these settings, after the `count` that the environment has already. */
-const settingsFrom = (count: number, settings: [key: string, value: string][]): Record<string, string> => ({
-  GIT_CONFIG_COUNT: String(count + settings.length),
-  ...Object.fromEntries(
-    settings.flatMap(([key, value], i) => [
-      [`GIT_CONFIG_KEY_${count + i}`, key],
-      [`GIT_CONFIG_VALUE_${count + i}`, value],
-    ]),
-  ),
-});
-
 /**
  * The start of a command whose git runs in `folder` and that gets `env`, with the folder `store` for git-lfs to write
  * in. What the repository's own store holds is still found: a diff with `textconv` or an external program asks for the
@@ -68,10 +58,8 @@ export function readingStart(
 ): ReadingStart {
   // The owner may have settings in the environment already: these come after them.
   const count = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? '') ? Number(env.GIT_CONFIG_COUNT) : 0;
-  const settings = settingsFrom(count, [
-    ['lfs.storage', store],
-    ...(isOffline ? [['core.fsmonitor', 'false'] satisfies [string, string]] : []),
-  ]);
+  const offline: Setting[] = isOffline ? [['core.fsmonitor', 'false']] : [];
+  const settings = settingsEnv([['lfs.storage', store], ...offline], count);
   const at = realRoot(folder);
   const common = commonDir(at);
   if (!common) return { env: settings, words: [] };

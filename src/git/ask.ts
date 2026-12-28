@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { realRoot } from '../pathutil';
 import { type Confinement, confinement } from '../sandbox';
 import { gitEnv, gitProgram } from './program';
+import { type Setting, settingsEnv } from './settingsenv';
 
 const run = promisify(execFile);
 
@@ -157,9 +158,6 @@ function readsNoContents(args: string[]): boolean {
   return args.slice(1, paths < 0 ? undefined : paths).every((word) => LISTS_ONLY.test(word));
 }
 
-/** A setting for one run of git, which wins over every config file. */
-type Setting = [key: string, value: string];
-
 /**
  * For every question. A hooks folder that can't be there has no hooks in it. The hooks that a config names are off by
  * their events, the two that git has for what quail asks, so one that comes after the listing is off as well. A git
@@ -172,20 +170,12 @@ const ALWAYS: Setting[] = [
   ['hook.post-index-change.enabled', 'false'],
 ];
 
-/**
- * The settings go in the environment, as `-c` splits at the first `=` and a filter's name may hold one.
- */
+/** The environment of a git that is asked, with these `settings` besides those of ALWAYS. */
 function askingEnv(settings: Setting[], repository: Repository = {}): NodeJS.ProcessEnv {
-  const all = [...ALWAYS, ...settings];
-  const pairs = all.flatMap(([key, value], i) => [
-    [`GIT_CONFIG_KEY_${i}`, key],
-    [`GIT_CONFIG_VALUE_${i}`, value],
-  ]);
   return {
     ...gitEnv(),
-    ...Object.fromEntries(pairs),
     ...repository,
-    GIT_CONFIG_COUNT: String(all.length),
+    ...settingsEnv([...ALWAYS, ...settings]),
     // A partial clone's missing objects: getting one runs the remote's programs (ssh, a helper, `uploadpack`). An older
     // git, as the server's may be, doesn't know the first of these. The second allows no way to reach a remote at all.
     GIT_NO_LAZY_FETCH: '1',
