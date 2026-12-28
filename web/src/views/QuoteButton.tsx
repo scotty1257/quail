@@ -2,7 +2,6 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { holdFocus } from '../composer';
 import { type KeyTarget, layerOpen, pressedElsewhere } from '../escape';
 import { Quote } from '../icons';
 import { isChord, notePick } from '../questionfocus';
@@ -41,8 +40,6 @@ export function QuoteButton({ waiting }: { waiting: boolean }): ReactNode {
       className="quote-button"
       label="Quote in message"
       icon={<Icon icon={Quote} />}
-      // A press leaves the selection, and the focus, as they are until the words have been read.
-      onMouseDown={holdFocus}
       onClick={() => {
         // The button goes and the message box has the keyboard, so a second press would land on the answer or send.
         notePick();

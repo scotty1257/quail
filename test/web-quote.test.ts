@@ -261,7 +261,7 @@ const HELPERS = `
 const TALL = { width: 800, height: 1400 };
 
 // biome-ignore lint/suspicious/noExplicitAny: a page script returns any JSON value, as in test/terminal-harness.ts
-const page = (script: string, size = TALL): Promise<any> =>
+const page = (script: string, size = TALL, before = ''): Promise<any> =>
   inPage({
     entry: ENTRY,
     body: '',
@@ -269,6 +269,7 @@ const page = (script: string, size = TALL): Promise<any> =>
     size,
     focused: true,
     script: `${HELPERS}
+      ${before}
       const p = await T.start();
       await wait();
       p.turn(1, ${JSON.stringify(ANSWER)});
@@ -500,18 +501,19 @@ describe.runIf(process.platform === 'darwin')('the Quote button', () => {
 
   it('goes with the words it was for, when the answer is drawn again or the page changes', async () => {
     const got = await page(`
-      await pick(find('hovers over'), find('open ground'));
+      await pick(find('kestrel'), find('fanned'));
       const shown = !!button();
+      // Words between the two ends change, as React changes them: the selection stands, over other words.
       const { node } = find('open ground');
       node.data = node.data.replace('open', 'closed');
       await wait();
-      const redrawn = !!button();
+      const redrawn = { selected: getSelection().toString().includes('closed ground'), button: !!button() };
       await pick(find('second answer', '.transcript'));
       const again = !!button();
       p.leave(); await wait();
       return { shown, redrawn, again, left: !!button() };
     `);
-    expect(got).toEqual({ shown: true, redrawn: false, again: true, left: false });
+    expect(got).toEqual({ shown: true, redrawn: { selected: true, button: false }, again: true, left: false });
   }, 60_000);
 
   it('takes Tab and Escape for itself, and only hides for Escape', async () => {
@@ -706,6 +708,65 @@ describe.runIf(process.platform === 'darwin')('the Quote button', () => {
       { width: 800, height: 420 },
     );
     expect(got).toEqual([]);
+  }, 60_000);
+
+  it('goes along when the code its words are in scrolls, and when the column gets another width', async () => {
+    const got = await page(`
+      p.turn(3, '~~~ts\\nconst wide = call(' + 'argument, '.repeat(30) + 'last);\\n~~~'); await wait();
+      await pick(find('wide', '.transcript'));
+      const apart = () => {
+        const [b, w] = [button().getBoundingClientRect(), getSelection().getRangeAt(0).getBoundingClientRect()];
+        return [(b.left + b.right) / 2 - (w.left + w.right) / 2, b.top - w.bottom].map(Math.round);
+      };
+      const at = () => Math.round(button().getBoundingClientRect().left);
+      await pick(find('argument, argument, argument', '.transcript'));
+      const start = { apart: apart(), at: at() };
+      let scroller = getSelection().anchorNode.parentElement;
+      while (scroller.scrollWidth <= scroller.clientWidth) scroller = scroller.parentElement;
+      scroller.scrollLeft = 40; await wait();
+      const scrolled = { apart: apart(), by: start.at - at() };
+      await pick(find('to spare'));
+      const wide = apart();
+      const before = at();
+      document.getElementById('page').style.width = '500px'; await wait();
+      return { start: start.apart, scrolled, wide, narrow: apart(), moved: at() !== before };
+    `);
+    expect(got.scrolled).toEqual({ apart: got.start, by: 40 });
+    expect(got.narrow).toEqual(got.wide);
+    expect(got.moved).toBe(true);
+  }, 60_000);
+
+  it('is not there under a finger, where the phone’s own menu stands over the words', async () => {
+    const got = await page(
+      `
+      await pick(find('hovers over'));
+      // The action search has the words all the same.
+      return { button: !!button(), words: T.quotableWords() };
+    `,
+      TALL,
+      `
+      const real = window.matchMedia.bind(window);
+      window.matchMedia = (query) =>
+        query === '(pointer: coarse)' ? Object.defineProperty(real(query), 'matches', { value: true }) : real(query);
+    `,
+    );
+    expect(got).toEqual({ button: false, words: 'hovers over' });
+  }, 60_000);
+
+  it('is not placed again for each word of an answer that comes in below', async () => {
+    const got = await page(`
+      p.asks(3); p.busy(); p.says(3, 'Go '); await wait();
+      await pick(find('hovers over'));
+      const top = () => Math.round(button().getBoundingClientRect().top - find('hovers over').node.parentElement.getBoundingClientRect().top);
+      const before = top();
+      let reads = 0;
+      const real = document.getSelection.bind(document);
+      document.getSelection = () => { reads++; return real(); };
+      for (let i = 0; i < 40; i++) { p.says(3, 'word ' + i + '\\n\\n'); await soon(); }
+      return { reads, moved: top() - before };
+    `);
+    expect(got.moved).toBe(0);
+    expect(got.reads).toBeLessThan(5);
   }, 60_000);
 
   it('moves with the page as it scrolls', async () => {
