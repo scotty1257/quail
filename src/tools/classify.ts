@@ -7,7 +7,7 @@
 import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { inOneLook, realRoot, realTarget, scratchRoots, within } from '../pathutil';
+import { inOneLook, inTempFolder, realRoot, realTarget, scratchRoots, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
 import { changesJobs, installFolders, positionals, schedulesText, valuesOf } from './installs';
 import { filesNamed, type NamedFile } from './namedfiles';
@@ -736,12 +736,23 @@ const FOLDER_CHANGERS = new Set(['cd', 'pushd', 'popd', 'chdir']);
  */
 const LEADING_CD = /^[ \t]*cd[ \t]+([\w./@%+,:=][\w./@%+,:=-]*)[ \t]*(?:&&|;)(?![;&|])/;
 
+/** Where the rest of a line runs after its leading `cd` (leadingCd). */
+interface LeadingCd {
+  /** The folder's real path. */
+  cwd: string;
+  /** The line after the `cd`. */
+  rest: string;
+  /** The folder is in a system temp folder, not in the project. */
+  inTemp: boolean;
+}
+
 /**
- * Where the rest of the line runs when it starts with a plain `cd` into the project: the folder's real path, and the
- * line after the `cd`. Undefined when there is no such `cd`, or it leads anywhere else: outside the project (by real
- * path, so a symlink out doesn't count), or to a folder that doesn't exist.
+ * Where the rest of the line runs when it starts with a plain `cd` into the project, or into a system temp folder
+ * (inTempFolder), where small models put throwaway scripts and downloads and the sandbox lets a command write.
+ * Undefined when there is no such `cd`, or it leads anywhere else (by real path, so a symlink out of either doesn't
+ * count), or to a folder that doesn't exist.
  */
-function leadingCd(cmd: string, root: string): { cwd: string; rest: string } | undefined {
+function leadingCd(cmd: string, root: string): LeadingCd | undefined {
   const match = LEADING_CD.exec(cmd);
   if (!match) return;
   const target = resolve(root, match[1]);
@@ -752,8 +763,73 @@ function leadingCd(cmd: string, root: string): { cwd: string; rest: string } | u
   } catch {
     return;
   }
-  if (!within(realRoot(root), real)) return;
-  return { cwd: real, rest: cmd.slice(match[0].length) };
+  const inTemp = !within(realRoot(root), real);
+  if (inTemp && !inTempFolder(real)) return;
+  return { cwd: real, rest: cmd.slice(match[0].length), inTemp };
+}
+
+/**
+ * A first line that gives a program its input in a here-doc whose delimiter is quoted, so the shell passes the text on
+ * as it is: `python3 - <<'EOF'`, `./venv/bin/python << "EOF" 2>&1`. Plain words only, and nothing else on the line: a
+ * pipe, a second input, a variable or another command before it is not this shape.
+ */
+const HEREDOC_PROGRAM =
+  /^[ \t]*([\w./@%+,:=-]+(?:[ \t]+[\w./@%+,:=-]+)*)[ \t]*<<[ \t]*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)")((?:[ \t]+2>(?:&1|[ \t]*\/dev\/null))*)[ \t]*\n/;
+
+/** The option that gives each program its code on the command line. A shell isn't one: its text is commands. */
+const CODE_OPTION = new Map([
+  ...['python', 'python3'].map((p): [string, string] => [p, '-c']),
+  ...['node', 'perl', 'ruby'].map((p): [string, string] => [p, '-e']),
+]);
+
+/**
+ * The line with the program it gives in a here-doc (HEREDOC_PROGRAM) written after `-c` or `-e` instead, which runs the
+ * same: `python3 <<'EOF'` and its text as `python3 -c '…'`. What judges a line judges this one, so the text is held to
+ * every rule that inline code is. Undefined for any other line, also when the here-doc never ends.
+ */
+function asInlineCode(cmd: string): string | undefined {
+  const cd = LEADING_CD.exec(cmd)?.[0] ?? '';
+  const head = HEREDOC_PROGRAM.exec(cmd.slice(cd.length));
+  if (!head) return;
+  const [program, ...args] = head[1].split(/[ \t]+/);
+  const code = CODE_OPTION.get(programName(program));
+  // After a lone `-` come the program's own arguments.
+  const dash = args.indexOf('-');
+  const options = dash < 0 ? args : args.slice(0, dash);
+  if (!code || options.some((word) => INPUT_FILE.test(word)) || !runsItsInput([programName(program), ...options]))
+    return;
+  const lines = cmd.slice(cd.length + head[0].length).split('\n');
+  const end = lines.indexOf(head[2] ?? head[3]);
+  const after = lines.slice(end + 1).join('\n');
+  if (end < 0 || CONTROL.test(after)) return;
+  const text = lines.slice(0, end).join('\n').replaceAll("'", "'\\''");
+  const given = [program, ...options, code, `'${text}'`, ...(dash < 0 ? [] : args.slice(dash + 1))].join(' ');
+  return `${cd}${given}${head[4]}\n${after}`;
+}
+
+/**
+ * Why a line that runs in a temp folder has to ask for a shell script it runs there (`sh x.sh`, `./x.sh`), or
+ * undefined: something in the script would ask on a line of its own, or quail can't tell what it will hold. In the
+ * project a script runs unasked like any other code, in the sandbox; what lies in a temp folder can come from anywhere.
+ */
+function tempScriptDanger(line: ShellLine, { cwd, root }: { cwd: string; root: string }): string | undefined {
+  for (const command of line.commands) {
+    const script = shellScript(command.argv);
+    if (script === undefined) continue;
+    const real = realTarget(resolve(cwd, script));
+    if (real !== undefined && within(realRoot(root), real)) continue;
+    const isKnown = real !== undefined && PLAIN_OPERAND.test(script) && !mayChangeFirst(line, command, real, cwd);
+    const text = isKnown ? loadableText(real) : undefined;
+    if (text === undefined) return `runs a script that quail can't read (${script})`;
+    if (classifyLine(text, cwd, root, {}).danger) return `runs a script, and something in it needs your OK (${script})`;
+  }
+}
+
+/** The shell script a command runs: the file given to a shell, or a program that is one by its name. */
+function shellScript([program, ...args]: string[]): string | undefined {
+  if (program.includes('/') && /\.(?:ba|z|k|da)?sh$/.test(program)) return program;
+  if (CODE_RUNNERS.get(program) !== SHELL || args.some((word) => SHELL.code.test(word))) return;
+  return args.find((word, i) => !/^[-+]/.test(word) && !SHELL.takesValue.includes(args[i - 1]));
 }
 
 /**
@@ -797,7 +873,12 @@ const SHELL_WRAPPED = /^[ \t]*(?:sh|bash)[ \t]+-c[ \t]+'([^'\\\n\x00-\x1f\x7f]*)
  * - code the line runs that is not on it as commands (unseenCodeDanger).
  *
  * With `cwd`, a leading plain `cd` into the project (`cd sub && npm test`) is read as where the rest runs, and the
- * rest goes through every layer from that folder, with path rules still judged against the project at `cwd`.
+ * rest goes through every layer from that folder, with path rules still judged against the project at `cwd`. So is one
+ * into a system temp folder, but such a line is never safe, so it runs in the sandbox: a command there may write a
+ * repository whose settings name programs that a plain `git status` runs. The shell scripts it runs are read as well
+ * (tempScriptDanger).
+ *
+ * A program given in a here-doc (`python3 <<'EOF'`) is judged as the same text after `-c` is (asInlineCode).
  */
 export function classifyCommand(
   cmd: string,
@@ -808,7 +889,12 @@ export function classifyCommand(
   if (inner !== undefined && cwd !== undefined && leadingCd(inner, cwd)) return classifyCommand(inner, cwd, o);
   return inOneLook(() => {
     const start = cwd === undefined ? undefined : leadingCd(cmd, cwd);
-    return start ? classifyLine(start.rest, start.cwd, cwd, o) : classifyLine(cmd, cwd, cwd, o);
+    if (!start || cwd === undefined) return classifyLine(cmd, cwd, cwd, o);
+    const { rest, inTemp } = start;
+    const judged = classifyLine(rest, start.cwd, cwd, o);
+    if (!inTemp || judged.danger) return judged;
+    const danger = tempScriptDanger(parseShellLine(asInlineCode(rest) ?? rest), { cwd: start.cwd, root: cwd });
+    return danger ? { safe: false, danger } : { safe: false };
   });
 }
 
@@ -2123,7 +2209,14 @@ function pictureReads(line: ShellLine, cmd: string, cwd: string, root: string): 
 }
 
 /** classifyCommand for `cmd` run in `cwd`, inside the project at `root`. */
-function classifyLine(cmd: string, cwd: string | undefined, root: string | undefined, o: ClassifyOptions) {
+function classifyLine(
+  cmd: string,
+  cwd: string | undefined,
+  root: string | undefined,
+  o: ClassifyOptions,
+): { safe: boolean; danger?: string } {
+  const inline = asInlineCode(cmd);
+  if (inline !== undefined) return classifyLine(inline, cwd, root, o);
   const line = parseShellLine(cmd);
   // Only the RM_FORCED pattern is skipped, and only when every rm in the line deletes a scratch file in a temp folder
   // or a project file the checkpoints can restore.
@@ -2174,7 +2267,7 @@ function lineDanger(cmd: string, line: ShellLine, facts: LineFacts): string | un
     runsLaterTextReason(runsLaterText(line, cmd, pictures)) ??
     (line.feedsInput && line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
     (line.commands.some((c) => FOLDER_CHANGERS.has(c.argv[0]))
-      ? 'changes folder, so quail cannot follow the paths after it (cd into the project is fine)'
+      ? 'changes folder, so quail cannot follow the paths after it (a cd into the project or /tmp first is fine)'
       : undefined) ??
     // opaqueOther, not opaque: a quiet redirect (`2>&1`) hides nothing, so the word `eval` or `cd` in `npm run eval 2>&1`
     // is only a word (#271).
@@ -2424,11 +2517,12 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
  * every redirection that reads; a word whose end is a glob or an expansion counts by the part that is known
  * (`cat ~/notes/*`), and by the secret files its wildcard matches (wildcardTaint). A name quail can't read off the line
  * is left to what the command prints (envValueIn). Program names and `/dev/…` don't count. A leading `cd` into the
- * project is followed as classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason). A word
- * that is exactly the file the line first writes with a here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't
- * count as outside the project; a secret or an environment file still does. A log that the line's first command writes
- * with `>` and a later statement reads back counts as the line's own too (outputLog). With `secretsOnly`, an ordinary
- * file outside the project is left out (readsOf).
+ * project or a temp folder is followed, and a program in a here-doc read, as classifyCommand does. `scratch` is this
+ * session's scratch folder (see readTaintReason). A word that is exactly the file the line first writes with a
+ * here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't count as outside the project; a
+ * secret or an environment file still does. A log that the line's first command writes with `>` and a later statement
+ * reads back counts as the line's own too (outputLog). With `secretsOnly`, an ordinary file outside the project is
+ * left out (readsOf).
  */
 export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions = {}): string | undefined {
   const start = leadingCd(cmd, cwd);
@@ -2441,6 +2535,9 @@ export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions
   if (printed) return `ran a command that prints a saved secret (${printed})`;
   const env = environmentTaint(line, cmd);
   if (env) return `ran a command that reads environment variables (${env}), where API keys often are`;
+  const inline = asInlineCode(cmd);
+  const shown = inline === undefined ? undefined : commandReadTaint(inline, cwd, o);
+  if (shown) return shown;
   // Matched on the whole line: a leading `cd … &&` would make the write conditional.
   const script = heredocScript(cmd);
   if (!script) {
@@ -2897,6 +2994,8 @@ export function commandNetworkReason(cmd: string): string | undefined {
     const why = commandNetworkUse(c.argv);
     if (why) return why;
   }
+  const inline = asInlineCode(cmd);
+  return inline === undefined ? undefined : commandNetworkReason(inline);
 }
 
 /** Programs that run code quail can't see: build tools, test runners and script runners. */

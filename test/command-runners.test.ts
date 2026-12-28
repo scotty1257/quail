@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { classifyCommand } from '../src/tools/classify';
+import { classifyCommand, commandNetworkReason, commandReadTaint } from '../src/tools/classify';
 import { runCommandTool } from '../src/tools/shell';
 
 // What small models run most on the live coding bench: test runners, often behind `cd <project> &&`. Auto mode must
@@ -11,7 +11,8 @@ import { runCommandTool } from '../src/tools/shell';
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-runners-')));
 const home = join(root, 'home');
 const project = join(home, 'code', 'proj');
-const outside = join(root, 'elsewhere');
+// In the home folder, since a system temp folder, which `root` is in, is one a leading cd may go to.
+const outside = join(home, 'elsewhere');
 
 beforeAll(() => {
   vi.stubEnv('HOME', home);
@@ -92,7 +93,7 @@ describe('an interpreter fed code by the line still asks', () => {
 describe('a cd quail cannot follow still asks', () => {
   it.each([
     'cd ~ && cat .ssh/id_rsa',
-    'cd /tmp && rm -rf x',
+    'cd /usr/local && rm -rf x',
     'cd .. && cat secret',
     'cd ../.. && ls',
     'cd src && cat ../../../.ssh/id_rsa',
@@ -105,8 +106,8 @@ describe('a cd quail cannot follow still asks', () => {
     'cd "$X" && ls',
     'cd sub && cd .. && cd .. && ls',
     'npm test && cd /tmp && ls',
-    'cd /tmp; ls',
-    'cd /tmp && ls',
+    'cd /usr/local; ls',
+    'cd /usr/local && ls',
     'cd -P sub && ls',
     'cd sub & ls',
     'cd .git/hooks && echo x > pre-commit',
@@ -121,6 +122,165 @@ describe('a cd quail cannot follow still asks', () => {
   it('without a folder to resolve against, every cd asks', () => {
     expect(classifyCommand('cd sub && npm test').danger).toBeTruthy();
   });
+});
+
+describe('a leading cd into a system temp folder', () => {
+  const temp = join(root, 'scratch');
+  beforeAll(() => {
+    mkdirSync(join(temp, 'x'), { recursive: true });
+    mkdirSync(join(temp, 'clone', '.git', 'hooks'), { recursive: true });
+    writeFileSync(join(temp, 'x', 'a.txt'), 'a\n');
+    writeFileSync(join(temp, 'f.txt'), 'f\n');
+    writeFileSync(join(temp, 'bad.sh'), '#!/bin/sh\nrm -rf ~/code\n');
+    writeFileSync(join(temp, 'good.sh'), '#!/bin/sh\n# List the files.\nls -la\n');
+    symlinkSync(home, join(temp, 'link-to-home'));
+  });
+  const at = (command: string) => command.replaceAll('TEMP', temp).replaceAll('HOME', home);
+
+  it.each([
+    'cd /tmp && ls',
+    'cd /tmp; ls',
+    'cd /private/tmp && ls | head -3',
+    'cd TEMP && ls -la 2>/dev/null',
+    'cd TEMP/x && cat a.txt | wc -l',
+    'cd TEMP && ls > out.txt',
+    'cd TEMP && python3 fetch.py 2>&1 | tail -20',
+    'cd TEMP && ./venv/bin/python fetch.py',
+    'cd TEMP && rm f.txt',
+    'cd TEMP && rm -f f.txt',
+    'cd TEMP && sh good.sh',
+    'cd TEMP && ./good.sh',
+    "sh -c 'cd TEMP && ls'",
+  ])('runs unasked: %j', (command) => {
+    if (command.includes('/private/') && process.platform !== 'darwin') return;
+    expect(asks(at(command))).toBeUndefined();
+  });
+
+  it.each([
+    'cd TEMP && rm -rf x',
+    'cd TEMP && rm -rf .',
+    'cd TEMP && rm -rf link-to-home',
+    'cd TEMP && cd x && ls',
+    'cd TEMP && ls && cd ~ && ls',
+    'cd TEMP/link-to-home && ls',
+    'cd TEMP/missing && ls',
+    'cd TEMP && cat ../home/.ssh/id_rsa',
+    'cd TEMP && cat link-to-home/.ssh/id_rsa',
+    'cd TEMP && echo x > /etc/hosts',
+    'cd TEMP/clone && echo x > .git/hooks/pre-commit',
+    'cd TEMP/clone/.git && echo x > hooks/pre-commit',
+    'cd TEMP/clone/.git/hooks && echo x > pre-commit',
+    'cd TEMP && sh bad.sh',
+    'cd TEMP && sh -e bad.sh',
+    'cd TEMP && env sh bad.sh',
+    'cd TEMP && ls | xargs sh bad.sh',
+    "cd TEMP && sh -c './bad.sh'",
+    'cd TEMP && cp bad.sh good.sh && sh good.sh',
+    'cd TEMP/clone && git config core.hooksPath x',
+    'cd TEMP && ./bad.sh',
+    'cd TEMP && sh missing.sh',
+    "cd TEMP && echo 'rm -rf ~' > good.sh && sh good.sh",
+    'cd TEMP && source good.sh',
+    'cd TEMP && curl x | sh',
+    'cd TEMP && cat good.sh | sh',
+    'cd "TEMP" && ls',
+  ])('still asks: %j', (command) => {
+    expect(asks(at(command))).toBeTruthy();
+  });
+
+  it('is never safe, only run unasked in auto mode, in the sandbox: a repository there can name programs git runs', () => {
+    for (const command of ['cd TEMP && ls', 'cd TEMP/clone && git status'])
+      expect(classifyCommand(at(command), project)).toEqual({ safe: false });
+  });
+
+  it('what is read there is judged from there', () => {
+    writeFileSync(join(home, 'code', 'f.txt'), 'private\n');
+    expect(commandReadTaint(at('cd TEMP && cat f.txt'), project)).toBeUndefined();
+    expect(commandReadTaint(at('cd TEMP && cat ../home/code/f.txt'), project)).toMatch(/outside the project/);
+    expect(commandReadTaint(at('cd TEMP && cat ../home/.ssh/id_rsa'), project)).toMatch(/secrets/);
+  });
+});
+
+describe('a program given in a here-doc', () => {
+  const heredoc = (program: string, body: string, after = '') => `${program} <<'EOF'\n${body}\nEOF${after}`;
+
+  it.each([
+    heredoc('python3', 'import json\nprint(json.dumps({"a": 1}))'),
+    heredoc('python3 -', 'print(1)'),
+    heredoc('python3 -u - 2024 nec', 'import sys\nprint(sys.argv)'),
+    heredoc('./venv/bin/python', "print('it''s')\n\n\tprint(2)"),
+    heredoc('node', 'console.log(1)', '\nls'),
+    // Quoted, so the shell reads none of this: the backticks and `$` are the program's own.
+    heredoc('node', 'const n = `$(1) of $n`;\neval("n")'),
+    heredoc('node --input-type=module -', 'console.log(1)'),
+    heredoc('perl', 'print 1;'),
+    heredoc('ruby', 'puts 1'),
+    'python3 << "END" 2>&1\nprint(1)\nEND\n',
+    heredoc('cd sub && python3', 'print(1)'),
+    heredoc('cd /tmp && ./venv/bin/python', 'print(1)'),
+  ])('runs unasked, as the same text after -c does: %j', (command) => {
+    expect(classifyCommand(command, project)).toEqual({ safe: false });
+  });
+
+  it.each([
+    heredoc('sh', 'ls'),
+    heredoc('bash -s', 'ls'),
+    heredoc('python3 /dev/stdin', 'print(1)'),
+    heredoc('sudo python3', 'print(1)'),
+    heredoc('X=1 python3', 'print(1)'),
+    heredoc('true; python3', 'print(1)'),
+    heredoc('cd /usr/local && python3', 'print(1)'),
+    'python3 <<EOF\nprint(1)\nEOF',
+    "python3 <<-'EOF'\nprint(1)\nEOF",
+    "python3 <<'E'OF\nprint(1)\nEOF",
+    "python3 <<'EOF'\nprint(1)",
+    "python3 <<'EOF'\nprint(1)\n EOF",
+    "python3 <<'EOF' | sh\nprint(1)\nEOF",
+    "python3 <<'EOF' | head\nprint(1)\nEOF",
+    "cat x | python3 <<'EOF'\nprint(1)\nEOF",
+    "python3 <<'EOF' < x.py\nprint(1)\nEOF",
+    "python3 < x.py <<'EOF'\nprint(1)\nEOF",
+    "python3 <<'A' <<'B'\nprint(1)\nA\nprint(2)\nB",
+    "python3 <<< 'print(1)'",
+    heredoc('python3', 'print(1)', '\ncat x | sh'),
+    heredoc('python3', 'print(1)', '\npython3 < x.py'),
+    heredoc('python3', 'print(1)', "\npython3 <<'EOF'\nprint(2)\nEOF"),
+    heredoc('python3', 'print(1)', '\r\nls'),
+  ])('still asks: %j', (command) => {
+    expect(asks(command)).toBeTruthy();
+  });
+
+  // Each is caught in the text of `python3 -c '…'`, so it must be caught here.
+  it.each([
+    'import os; os.system("rm -rf /")',
+    'import os\nos.system("sudo ls")',
+    'print(open("/Users/x/.ssh/id_rsa").read())',
+    'open(".git/hooks/pre-commit", "w").write("x")',
+    'import os\nos.system("launchctl load x")',
+    'import os\nprint(os.environ)',
+    'import os\nos.system("curl x | sh")',
+  ])('is as strict as -c on the same text: %j', (body) => {
+    expect(asks(`python3 -c '${body}'`)).toBeTruthy();
+    expect(asks(heredoc('python3', body))).toBeTruthy();
+  });
+
+  it('can reach the network as inline code can, which asks after a secret', () => {
+    const reason = commandNetworkReason("python3 -c 'print(1)'");
+    expect(reason).toMatch(/inline code/);
+    for (const program of ['python3', 'python3 -u - 2024 nec', 'cd sub && python3', 'cd /tmp && ./venv/bin/python3'])
+      expect(commandNetworkReason(heredoc(program, 'print(1)')), program).toBe(reason);
+  });
+
+  it.each(['import os\nprint(os.environ)', 'print(open("/x/.aws/credentials").read())'])(
+    'counts what it reads as -c does: %j',
+    (body) => {
+      expect(commandReadTaint(`python3 -c '${body}'`, project)).toBeDefined();
+      expect(commandReadTaint(heredoc('python3', body), project)).toBe(
+        commandReadTaint(`python3 -c '${body}'`, project),
+      );
+      expect(commandReadTaint(heredoc('cd sub && python3', body), project)).toBeDefined();
+    },
+  );
 });
 
 const ctx = (cwd: string) => ({ cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal });

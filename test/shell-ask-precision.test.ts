@@ -35,7 +35,7 @@ describe('#271 a quiet redirect does not make eval or cd in a word a danger', ()
   it.each([
     'eval "$x" 2>&1',
     'echo $(date) 2>&1',
-    'cd /tmp && rm x',
+    'cd /usr/local && rm x',
 
     'cd /tmp 2>&1; ls',
     'git -C /tmp status 2>&1 > out',
