@@ -5,14 +5,8 @@ import type SMTPConnection from 'nodemailer/lib/smtp-connection';
 import type { SentMessageInfo } from 'nodemailer/lib/smtp-connection';
 import { NotDone } from '../autonomy/effect';
 import { displayText, headText } from '../util/text';
-import {
-  connectionOptions,
-  isMailAddress,
-  type MailAccount,
-  type MailHost,
-  readMailPassword,
-  shortName,
-} from './account';
+import { connectionOptions, type MailAccount, type MailHost, readMailPassword, shortName } from './account';
+import { isMailAddress } from './address';
 
 /*
  * Both packages are loaded where they are used. quail is one bundle, so an import up here would load them each time it

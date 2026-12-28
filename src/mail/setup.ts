@@ -10,7 +10,6 @@ import { tildify } from '../util/format';
 import { saveFailure } from '../util/savefailure';
 import {
   hostText,
-  isMailAddress,
   type MailAccount,
   type MailHost,
   mailAccount,
@@ -18,6 +17,7 @@ import {
   readMailPassword,
   shortName,
 } from './account';
+import { isMailAddress } from './address';
 import { providerAt, providerOf } from './providers';
 import { inMailbox, MailTrouble, openOutbox, signInToSend } from './send';
 

@@ -1,3 +1,4 @@
+import { isMailAddress } from '../mail/address';
 import type { Call } from './decide';
 import type { Kind } from './kinds';
 import { type Label, OWNER_SAID } from './label';
@@ -35,13 +36,11 @@ function allow(kind: Kind, scope: string, now: number, person?: string): GrantDr
 
 const NO_MAIL = { problem: 'Set up mail first: quail mail setup.' };
 
-/** One address in letters that can't pass for others. A comma would make it two people, as a scope is spelled. */
-const ONE_ADDRESS = /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
-
 function answerTo(place: string | undefined, now: number, address: string | undefined) {
   if (!address) return NO_MAIL;
   const person = place?.trim().toLowerCase() ?? '';
-  if (!ONE_ADDRESS.test(person)) return { problem: 'Give one whole address, such as ana@example.com.' };
+  // One, in letters that can't pass for others: a comma would make it two people, as a scope is spelled.
+  if (!isMailAddress(person)) return { problem: 'Give one whole address, such as ana@example.com.' };
   return allow('mail.send', `to:${person}`, now, person);
 }
 

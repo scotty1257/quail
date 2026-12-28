@@ -3,6 +3,7 @@ import type { ImapFlowOptions } from 'imapflow';
 import type { SMTPConnectionOptions } from 'nodemailer/lib/smtp-connection';
 import type { Config } from '../config';
 import { mailPasswordPath } from '../paths';
+import { isMailAddress } from './address';
 
 /** Where a mail server listens. */
 export interface MailHost {
@@ -18,12 +19,6 @@ export interface MailAccount {
   imap: MailHost;
   smtp: MailHost;
 }
-
-/** One name at one domain, in ASCII, with nothing in it that could end a header or a command or start another address. */
-const ADDRESS = /^[\w.!#$%&'*+/=?^`{|}~-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/i;
-
-/** Whether `text` is one plain mail address, `ana@example.com`: no name before it, no letters outside ASCII. */
-export const isMailAddress = (text: string): boolean => text.length <= 254 && ADDRESS.test(text);
 
 /** The part of an address before the `@`, which some servers want for a name to sign in with. */
 export const shortName = (address: string): string => address.slice(0, address.indexOf('@'));

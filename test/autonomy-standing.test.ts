@@ -380,6 +380,10 @@ describe('what can be allowed before quail ever did it', () => {
     '<ana@example.com',
     'аna@example.com',
     'a@b@c.example',
+    // What `src/mail/send.ts` sends no mail to: such a yes could never be used.
+    'ana@example.1',
+    'ana@-example.com',
+    `${'a'.repeat(65)}@example.com`,
   ])('gives no yes for the address %j', (place) =>
     expect(given('answer', place)).toBe('Give one whole address, such as ana@example.com.'),
   );

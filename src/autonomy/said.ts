@@ -1,6 +1,8 @@
+import { countOf } from '../util/count';
 import { nameInOneLine } from '../util/text';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** Written out here, since the names from toLocaleString() follow the language of the Mac. */
 export const MONTHS = [
   'January',
   'February',
@@ -33,18 +35,16 @@ export function whenSaid(when: string): string | undefined {
   return m[4] === undefined ? date : `${date}, ${two(hour)}:${two(minute)}`;
 }
 
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
-
 /** "45 minutes", "1 hour 30 minutes", "2 days". */
 export function minutesSaid(minutes: number): string {
-  if (minutes >= 1440 && minutes % 1440 === 0) return count(minutes / 1440, 'day');
+  if (minutes >= 1440 && minutes % 1440 === 0) return countOf(minutes / 1440, 'day');
   const [h, m] = [Math.floor(minutes / 60), minutes % 60];
-  return [h ? count(h, 'hour') : '', m || !h ? count(m, 'minute') : ''].filter(Boolean).join(' ');
+  return [h ? countOf(h, 'hour') : '', m || !h ? countOf(m, 'minute') : ''].filter(Boolean).join(' ');
 }
 
 /** How long a held effect waits: "10 minutes", "90 seconds". */
 export const waitSaid = (ms: number): string =>
-  ms % 60_000 === 0 ? minutesSaid(ms / 60_000) : count(Math.round(ms / 1000), 'second');
+  ms % 60_000 === 0 ? minutesSaid(ms / 60_000) : countOf(Math.round(ms / 1000), 'second');
 
 /** The time left on a held effect, for the page's clock: "9:42", "0:07". Never below 0:00. */
 export function leftSaid(ms: number): string {

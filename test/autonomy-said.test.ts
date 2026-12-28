@@ -383,5 +383,9 @@ it('works from its arguments alone: the words and the rules load only each other
     ].map((m) => m[1]),
   );
   const allowed = [...made, ...known].map((name) => `./${name}`);
-  expect([...new Set(loads.filter((module) => !allowed.includes(module)))]).toEqual(['../util/text']);
+  expect([...new Set(loads.filter((module) => !allowed.includes(module)))].sort()).toEqual([
+    '../mail/address',
+    '../util/count',
+    '../util/text',
+  ]);
 });
