@@ -28,7 +28,7 @@ import {
 import { explainRouterError } from './llamalog';
 import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
 import { type ReportedCost, requestCost } from './openrouter';
-import { missingKey, type RemoteModel } from './providers';
+import { isElsewhere, missingKey, type RemoteModel } from './providers';
 import {
   joinDetails,
   type ReasoningDetail,
@@ -109,15 +109,30 @@ function withImages(text: string, images: (string | Uint8Array)[]): unknown[] {
 }
 
 /**
+ * Whether a model gets the pictures in tool results in a message after them, as OpenAI's API has it: a hosted one that
+ * isn't Claude. Claude takes them in the result itself, and so does llama-server.
+ */
+export const picturesFollowResults = (r: RemoteModel): boolean => isElsewhere(r) && !/^~?anthropic\//.test(r.id);
+
+interface OpenAIForm {
+  reasoning?: boolean;
+  own?: SentReasoning;
+  /** Pictures in tool results go after them (picturesFollowResults); else each message stays one. */
+  picturesFollow?: boolean;
+}
+
+/**
  * Ollama messages → OpenAI messages. Ollama has no tool-call ids, so we assign them and pair tool results in order.
  * Arguments are serialized in the order the model produced them: templates render them in that order, so
  * reordering would change bytes the server already has cached. `own` is reasoning that goes back as its model gave it,
  * in place of the text quail read from it.
  */
-export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean; own?: SentReasoning } = {}): unknown[] {
+export function toOpenAIMessages(msgs: Message[], o: OpenAIForm = {}): unknown[] {
   const out: unknown[] = [];
   let pending: string[] = [];
   let n = 0;
+  /** The pictures of the step's results so far: nothing may stand between two results of one reply. */
+  let following: unknown[] = [];
   for (const [at, m] of msgs.entries()) {
     if (m.role === 'assistant') {
       const msg: Record<string, unknown> = {
@@ -146,14 +161,23 @@ export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean; own?
     } else if (m.role === 'tool') {
       // A screenshot result carries its image as content parts: llama-server accepts image_url parts in a tool
       // message (checked live), so the image stays next to the call that took it.
-      const content = m.images?.length ? withImages(m.content, m.images) : m.content;
+      const inside = m.images?.length && !o.picturesFollow;
+      const content = inside ? withImages(m.content, m.images ?? []) : m.content;
       out.push({ role: 'tool', tool_call_id: pending.shift() ?? `call_${n++}`, content });
+      if (m.images?.length && !inside) following.push(...withImages(followingNote(m), m.images));
+      if (following.length && msgs[at + 1]?.role !== 'tool') {
+        out.push({ role: 'user', content: following });
+        following = [];
+      }
     } else if (m.images?.length) {
       out.push({ role: m.role, content: withImages(m.content, m.images) });
     } else out.push({ role: m.role, content: m.content });
   }
   return out;
 }
+
+/** Says whose pictures follow, in the message that has them. */
+const followingNote = (m: Message) => `[from the result of ${m.tool_name ?? 'a tool'} above]`;
 
 /**
  * Inline reasoning delimiters, as [open, close]. `<think>` is Hermes, Qwen and most open models; `<|channel>thought`
@@ -672,6 +696,7 @@ export class OpenAIBackend implements Backend {
       messages: toOpenAIMessages(req.messages, {
         reasoning: req.replayThinking,
         own: r.provider === 'openrouter' ? req.ownReasoning : undefined,
+        picturesFollow: picturesFollowResults(r),
       }),
       stream: true,
       stream_options: { include_usage: true },

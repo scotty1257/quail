@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, type Stats, statSync } from 'node:fs';
-import { open, stat } from 'node:fs/promises';
+import { type FileHandle, open, readlink, stat } from 'node:fs/promises';
 import { devNull } from 'node:os';
+import { realTarget } from '../pathutil';
 
 /**
  * Reading a path the model or the user named. It can be a named pipe, whose open waits for a writer, or a device like
@@ -51,32 +52,88 @@ function refuseSpecial(info: Stats): void {
 }
 
 /**
- * The bytes of the file at `path`, links followed; throws SpecialFileError for a special file and the usual errors
- * otherwise. Checked before the open, which can act on a device, and again on the open file, which can't be swapped.
+ * What `read` makes of the open file at `path`, links followed; throws SpecialFileError for a special file and the
+ * usual errors otherwise. Checked before the open, which can act on a device, and again on the open file, which can't
+ * be swapped.
  */
-export async function readPlainFile(path: string): Promise<Buffer> {
+async function inPlainFile<T>(path: string, read: (file: FileHandle) => Promise<T>): Promise<T> {
   refuseSpecial(await stat(path));
   const file = await open(path, READ_NOW);
   try {
     refuseSpecial(await file.stat());
-    return await file.readFile();
+    return await read(file);
   } finally {
     await file.close();
   }
 }
 
-/** Up to `length` bytes of the file at `path` from byte `from` on, for telling what it is without loading it. */
-export async function plainFilePart(path: string, from: number, length: number): Promise<Buffer> {
-  refuseSpecial(await stat(path));
-  const file = await open(path, READ_NOW);
+/** The bytes of the file at `path` (inPlainFile). */
+export const readPlainFile = (path: string): Promise<Buffer> => inPlainFile(path, (file) => file.readFile());
+
+/** Where a file that was opened really is, and how many names it has there: more than one is a hard link. */
+export interface FilePlace {
+  real: string;
+  links: number;
+}
+
+/** Set with O_RDONLY, macOS refuses a path with a link anywhere in it (O_NOFOLLOW_ANY, which Node doesn't name). */
+const NO_LINKS = 0x20000000;
+
+/** The real path of an open file. macOS has none to give for one, so the path is opened again and has to be the same. */
+async function realPathOf(file: FileHandle, path: string): Promise<string | undefined> {
+  if (process.platform === 'linux') return readlink(`/proc/self/fd/${file.fd}`);
+  const real = process.platform === 'darwin' ? realTarget(path) : undefined;
+  if (real === undefined) return undefined;
+  const again = await open(real, READ_NOW | NO_LINKS);
   try {
-    refuseSpecial(await file.stat());
-    const { bytesRead, buffer } = await file.read(Buffer.alloc(length), 0, length, from);
-    return buffer.subarray(0, bytesRead);
+    const [a, b] = await Promise.all([file.stat({ bigint: true }), again.stat({ bigint: true })]);
+    return a.dev === b.dev && a.ino === b.ino ? real : undefined;
   } finally {
-    await file.close();
+    await again.close();
   }
 }
+
+/** Undefined when quail can't tell: the file was replaced since it was opened, say, or a link on the way there turned. */
+async function placeOf(file: FileHandle, path: string): Promise<FilePlace | undefined> {
+  try {
+    const { nlink: before } = await file.stat();
+    const real = await realPathOf(file, path);
+    const { nlink: after } = await file.stat();
+    return real === undefined ? undefined : { real, links: Math.max(before, after) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * readPlainFile, with the place of the very file the bytes are from: a later look at `path` may find another one there.
+ * A save often puts a new file in the old one's place, and when that happens during the look, the old one is nowhere.
+ * So then the path is opened once more, which finds the new one.
+ */
+export async function readPlacedFile(path: string, signal?: AbortSignal): Promise<PlacedFile> {
+  const withBytes = async (file: FileHandle, place: FilePlace | undefined) => ({
+    bytes: await file.readFile({ signal }),
+    place,
+  });
+  const found = await inPlainFile(path, async (file) => {
+    const place = await placeOf(file, path);
+    return place?.links ? withBytes(file, place) : undefined;
+  });
+  return found ?? inPlainFile(path, async (file) => withBytes(file, await placeOf(file, path)));
+}
+
+/** A file's bytes, and where that file is; undefined when quail can't tell. */
+interface PlacedFile {
+  bytes: Buffer;
+  place: FilePlace | undefined;
+}
+
+/** Up to `length` bytes of the file at `path` from byte `from` on, for telling what it is without loading it. */
+export const plainFilePart = (path: string, from: number, length: number): Promise<Buffer> =>
+  inPlainFile(path, async (file) => {
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(length), 0, length, from);
+    return buffer.subarray(0, bytesRead);
+  });
 
 /** How much of a file plainFileChunks reads at a time. */
 const CHUNK_BYTES = 1 << 20;

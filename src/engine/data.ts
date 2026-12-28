@@ -178,11 +178,12 @@ export type DataResult =
 
 /**
  * Settings the browser may not change: they say what runs on the machine without a person (auto-approval, the
- * sandbox, permissions) or what the machine starts and listens on (local.*, startOllama, the search URL it fetches).
+ * sandbox, permissions), what may leave it (share.*), or what the machine starts and listens on (local.*, startOllama,
+ * the search URL it fetches).
  * The owner sets those in config.toml on the machine, or in the desktop app (an operator client); a stolen session
  * cookie must not be enough to widen them.
  */
-const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|startOllama$|web\.searxngUrl$)/;
+const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|share\.|startOllama$|web\.searxngUrl$)/;
 
 /** One @-mention file list per folder, shared by every client: listing is what's slow, not filtering. */
 const mentionPaths = createPathCache();

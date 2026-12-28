@@ -813,6 +813,20 @@
     }
   },
   {
+    "id": "config:share.toolPictures",
+    "kind": "config",
+    "label": "share.toolPictures",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:startOllama",
     "kind": "config",
     "label": "startOllama",

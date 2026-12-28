@@ -8,7 +8,13 @@ import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
-import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
+import {
+  commandNetworkReason,
+  commandReadTaint,
+  commandRunsCode,
+  mayDelete,
+  takesScreenPicture,
+} from '../tools/classify';
 import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
@@ -164,6 +170,8 @@ export interface TaintContext {
   cwd: string;
   /** Leave out an ordinary file outside the project (see callReads). */
   secretsOnly?: boolean;
+  /** Leave out a file that a command only deletes (see readsBeforeRun). */
+  deletesAside?: boolean;
   /** This session's scratch folder (long tool output, paged through with read_file): reading it never taints. */
   scratch?: string;
   /**
@@ -187,7 +195,7 @@ export interface TaintContext {
  * environment file or a path outside the project.
  */
 export function callTaint(name: string, args: Record<string, unknown>, c: TaintContext): string | undefined {
-  const { cwd, scratch, owns, secretsOnly } = c;
+  const { cwd, scratch, owns, secretsOnly, deletesAside } = c;
   // view3d's reads depend on the part open in the conversation's viewer, which only the context knows; without it
   // (a saved conversation scanned on resume) a call on the open part taints (fails closed).
   if (name === VIEW3D_TOOL) return view3dReadTaint(args, cwd, c.viewer3d, secretsOnly);
@@ -198,7 +206,7 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
   if (traits.runsCommand) {
     const read =
       typeof args.command === 'string'
-        ? commandReadTaint(args.command, cwd, { scratch, owns, secretsOnly })
+        ? commandReadTaint(args.command, cwd, { scratch, owns, secretsOnly, deletesAside })
         : undefined;
     if (read || !opaque) return read;
   }
@@ -225,11 +233,35 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
 }
 
 /**
- * What one tool call read (callTaint): a secret, or else an ordinary file outside the project. The disk is looked at
- * once for both: a here-doc of 10 KB took a second otherwise.
+ * What one tool call read (callTaint): a secret, or else an ordinary file outside the project; and whether it took a
+ * picture of the screen. The disk is looked at once for all: a here-doc of 10 KB took a second otherwise.
  */
-export const callReads = (name: string, args: Record<string, unknown>, c: TaintContext): Reads =>
-  inOneLook(() => readsOf((secretsOnly) => callTaint(name, args, { ...c, secretsOnly })));
+export const callReads = (name: string, args: Record<string, unknown>, c: TaintContext): Reads => ({
+  ...inOneLook(() => readsOf((secretsOnly) => callTaint(name, args, { ...c, secretsOnly }))),
+  ...callTookScreen(name, args, c),
+});
+
+/**
+ * What counts as read of a call that is about to run, where `found` is what callReads says of it now. Once it has run, a
+ * file that it moved away is no longer there to be found (`mv .env x`, `cp .env x && rm .env`). A file that it only
+ * deletes doesn't count: nobody saw it, and `rm .env` must not make every web search after it ask.
+ */
+export function readsBeforeRun(name: string, args: Record<string, unknown>, c: TaintContext, found: Reads): Reads {
+  const { command } = args;
+  if ((!found.secret && !found.outside) || typeof command !== 'string' || !mayDelete(command)) return found;
+  return callReads(name, args, { ...c, deletesAside: true });
+}
+
+/** Whether a call ran a command that took a picture of the screen; the `screen` tool's own pictures never go anyway. */
+export function callTookScreen(
+  name: string,
+  args: Record<string, unknown>,
+  c: Pick<TaintContext, 'cwd' | 'tool'>,
+): Reads {
+  const { command } = args;
+  if (typeof command !== 'string' || !traitsOf(c.tool ?? builtinTool(name)).runsCommand) return {};
+  return takesScreenPicture(command, c.cwd) ? { screen: true } : {};
+}
 
 /**
  * A saved call in each way it may have run, all to be judged, since a scan may only ever ask more. History keeps what
@@ -409,6 +441,23 @@ export async function printedTaint(
   return known ?? envValueIn(output, (await envValues(cwd)).values);
 }
 
+/** The command that a user message says was run with `!`: undefined when none was, or quail can't read which. */
+function shellRun(content: string): { command?: string } | undefined {
+  const shell = content.match(/<user_shell command=("(?:[^"\\]|\\.)*")/);
+  if (!shell) return;
+  try {
+    return { command: JSON.parse(shell[1]) };
+  } catch {
+    return {};
+  }
+}
+
+/** Whether the owner took a picture of the screen with `!`. */
+function userTookScreen(content: string, cwd: string): Reads {
+  const command = shellRun(content)?.command;
+  return command !== undefined && takesScreenPicture(command, cwd) ? { screen: true } : {};
+}
+
 /**
  * What a user message brought in: files and folders attached with `@` (the `<attached_files>` block expandMentions
  * writes), images (the `[image: <path>]` markers extractImages and attachImageMentions leave) and a command run with
@@ -417,12 +466,9 @@ export async function printedTaint(
  * project (readsOf).
  */
 export function userTaint(content: string, cwd: string, secretsOnly?: boolean): string | undefined {
-  const shell = content.match(/<user_shell command=("(?:[^"\\]|\\.)*")/);
+  const shell = shellRun(content);
   if (shell) {
-    let command: string | undefined;
-    try {
-      command = JSON.parse(shell[1]);
-    } catch {}
+    const { command } = shell;
     const read =
       command === undefined ? 'ran a command quail could not read' : commandReadTaint(command, cwd, { secretsOnly });
     if (read) return read;
@@ -525,6 +571,15 @@ export class EgressGuard {
    */
   private owned = new Map<string, WrittenFile>();
 
+  private screen = false;
+
+  /**
+   * A picture file or 3D view would have gone to a hosted model but for the picture of the screen
+   * (ToolRunner.mayShowHosted): the owner is to be told, or was. Here, since a subagent shares it and leaves the telling
+   * to the conversation that sent it: nobody sees a subagent's notices.
+   */
+  picturesStay?: 'untold' | 'told';
+
   /** Another window's turns brought the taint, and the owner has not chosen a model since (Session.secretHeldBack). */
   fromElsewhere = false;
 
@@ -544,11 +599,22 @@ export class EgressGuard {
     return this.secret ?? this.outside;
   }
 
+  /**
+   * Whether a command in the conversation took a picture of the screen, so that picture files stay here (isShareable).
+   * Nothing asks because of it. It isn't saved: a conversation that is opened again finds it in its messages (scan).
+   *
+   * Known limit: once a summary has taken the place of those messages (/compact), it can't be found there any more.
+   */
+  get tookScreen(): boolean {
+    return this.screen;
+  }
+
   /** Record what was read, a plain phrase being a secret; the first of each is kept, so the reason stays the same. */
   note(read: string | Reads | undefined) {
-    const { secret, outside }: Reads = typeof read === 'string' ? { secret: read } : (read ?? {});
+    const { secret, outside, screen }: Reads = typeof read === 'string' ? { secret: read } : (read ?? {});
     this.secret ||= secret;
     this.outside ||= outside;
+    this.screen ||= !!screen;
   }
 
   /**
@@ -617,13 +683,17 @@ export class EgressGuard {
     inOneLook(() => {
       for (const m of unseen) {
         this.seen.add(m);
-        // The first secret is the one that is kept, so nothing after it needs judging.
-        if (this.secret) continue;
-        if (m.role === 'user') this.note(readsOf((secretsOnly) => userTaint(m.content, cwd, secretsOnly)));
+        if (m.role === 'user') {
+          if (!this.secret) this.note(readsOf((secretsOnly) => userTaint(m.content, cwd, secretsOnly)));
+          this.note(userTookScreen(m.content, cwd));
+        }
         if (tools && m.role === 'assistant')
           for (const c of m.tool_calls ?? [])
-            for (const { name, args } of savedCalls(c, tools))
-              this.note(callReads(name, args, { cwd, tool: tools.get(name), viewer3d: viewer }));
+            for (const { name, args } of savedCalls(c, tools)) {
+              const context = { cwd, tool: tools.get(name), viewer3d: viewer };
+              // The first secret is the one that is kept, so nothing after it needs judging but for the screen.
+              this.note(this.secret ? callTookScreen(name, args, context) : callReads(name, args, context));
+            }
       }
     });
   }
@@ -664,6 +734,8 @@ export class EgressGuard {
   /** A fresh conversation (/clear). */
   reset() {
     this.fromElsewhere = false;
+    this.screen = false;
+    this.picturesStay = undefined;
     this.unrecorded = false;
     this.secret = undefined;
     this.outside = undefined;

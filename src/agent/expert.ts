@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import type { ExpertFile } from '../tools/registry';
+import type { ExpertFile, SentText } from '../tools/registry';
 import { headText } from '../util/text';
 import { fitText } from './compaction';
 
@@ -32,9 +32,10 @@ export const EXPERT_ANSWER_TOKENS = 8000;
 /** Tokens left for the tags around the question and around each file. */
 const FRAMING_TOKENS = 60;
 
-/** The request, and what had to be left out of it, a sentence each. */
+/** The request, what goes of each file, and what had to be left out of it, a sentence each. */
 export interface ExpertRequest {
   messages: Message[];
+  sent: SentText[];
   leftOut: string[];
 }
 
@@ -67,6 +68,7 @@ export function expertRequest(
       { role: 'system', content: EXPERT_SYSTEM },
       { role: 'user', content },
     ],
+    sent: shown.map(({ sent }) => sent),
     leftOut: [
       ...(asked === question ? [] : ['The middle of the question was left out: it was too long.']),
       ...shown.flatMap((file) => file.leftOut ?? []),
@@ -87,9 +89,12 @@ export function evenShares(needs: readonly number[], room: number): number[] {
 }
 
 /** A file as the request holds it, in about `chars` characters, and what to say when that is not all of it. */
-function fittedFile({ name, lines, total }: ExpertFile, chars: number): { block: string; leftOut?: string } {
-  const block = (shows: string, text: string) => `<file name=${JSON.stringify(name)} ${shows}>\n${text}\n</file>`;
-  if (!lines.length) return { block: block('lines="none, it is empty"', '') };
+function fittedFile(file: ExpertFile, chars: number): { block: string; sent: SentText; leftOut?: string } {
+  const { name, textOf, lines, total } = file;
+  const from = textOf === undefined ? '' : ` text-of=${JSON.stringify(textOf)}`;
+  const block = (shows: string, text: string) =>
+    `<file name=${JSON.stringify(name)}${from} ${shows}>\n${text}\n</file>`;
+  if (!lines.length) return { block: block('lines="none, it is empty"', ''), sent: { bytes: 0 } };
   const count = linesThatFit(lines, chars);
   const of = total === undefined ? '' : ` of ${total}`;
   if (!count) {
@@ -97,14 +102,17 @@ function fittedFile({ name, lines, total }: ExpertFile, chars: number): { block:
     const shows = `the first ${start.length} characters of line 1${of}`;
     return {
       block: block(`lines="${shows}, the rest was left out"`, start),
+      sent: { bytes: Buffer.byteLength(start), cutAfter: 0 },
       leftOut: `Of ${name}, only ${shows} went.`,
     };
   }
   const text = lines.slice(0, count).join('\n');
-  if (count === total) return { block: block(`lines="1-${count}"`, text) };
+  const bytes = Buffer.byteLength(text);
+  if (count === total) return { block: block(`lines="1-${count}"`, text), sent: { bytes } };
   const after = total === undefined ? 'the file goes on' : 'the rest was left out';
   return {
     block: block(`lines="1-${count}${of}, ${after}"`, text),
+    sent: { bytes, cutAfter: count },
     leftOut: `${name} was cut after line ${count}${of}: the expert did not see the rest.`,
   };
 }

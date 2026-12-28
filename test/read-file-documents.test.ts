@@ -203,8 +203,9 @@ describe('read_file on a picture', () => {
 
   it('gives it to a model that sees, by what it is and not by its name', { timeout: 60_000 }, async () => {
     file('notes.txt', PNG);
-    const { images, ...rest } = await read({ path: 'notes.txt' }, { canSeeImages });
+    const { images, pictureOf, ...rest } = await read({ path: 'notes.txt' }, { canSeeImages });
     expect(rest).toEqual({ output: 'notes.txt is a picture. You see it here.', summary: 'a picture' });
+    expect(pictureOf).toEqual({ real: expect.stringMatching(/\/notes\.txt$/), links: 1 });
     expect(images).toHaveLength(1);
     expect(pngSize(Buffer.from(images?.[0] ?? '', 'base64'))).toEqual([40, 30]);
   });

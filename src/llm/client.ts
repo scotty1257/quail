@@ -92,6 +92,12 @@ export interface ChatOptions {
    * when it fails without it too.
    */
   onReasoningRefused?: () => void;
+  /**
+   * What a refusal says about pictures that the caller can go on without: it names them (`refused`), or gives no reason
+   * (`unexplained`). One that names them isn't tried again here without something else, and of two refusals the caller
+   * gets the one that says more about them.
+   */
+  blamesPicture?: (e: BackendError) => 'refused' | 'unexplained' | undefined;
   templateKwargs?: Record<string, unknown>;
   /** Tools the model may call that aren't declared (the long tail): recognized when written as text. */
   extraTools?: Tool[];
@@ -284,32 +290,48 @@ async function* streamed(host: string, o: ChatOptions, onThinkingLeftOut?: () =>
           if (!wasReasoning) refusers.add(o.model);
         });
       }
+      const isPicture = o.blamesPicture?.(e) === 'refused';
+      const orElse: Refusal = { first: e, blamesPicture: o.blamesPicture };
       // Any reason a refusal gives may be about the reasoning: each provider words its own.
-      if (refusesRequest(e.status) && !e.overflow && o.ownReasoning?.size) {
+      if (refusesRequest(e.status) && !e.overflow && !isPicture && o.ownReasoning?.size) {
         let wasThinking = false; // without the reasoning it was refused as well, until the thinking field was gone too
         const retry = streamed(host, { ...o, ownReasoning: undefined }, () => {
           wasThinking = true;
         });
-        return yield* onceAnswered(retry, () => wasThinking || o.onReasoningRefused?.(), e);
+        return yield* onceAnswered(retry, () => wasThinking || o.onReasoningRefused?.(), orElse);
       }
       // Some want the reasoning of an earlier step, which is gone, or can't do without thinking, and say so in words of
       // their own. Without the field this request gets its answer; the next one may do with it, so nothing is marked.
-      if (e.namesThinking && !e.overflow && useThink !== undefined)
-        return yield* onceAnswered(streamed(host, { ...o, think: undefined }), () => onThinkingLeftOut?.(), e);
+      if (e.namesThinking && !e.overflow && !isPicture && useThink !== undefined)
+        return yield* onceAnswered(streamed(host, { ...o, think: undefined }), () => onThinkingLeftOut?.(), orElse);
     }
     throw e;
   }
 }
 
+/** The error a request got that is tried again with something left out, for when the server refuses that as well. */
+interface Refusal extends Pick<ChatOptions, 'blamesPicture'> {
+  first: BackendError;
+}
+
+/**
+ * Which of two refusals to throw. What the second request lacks was not the trouble, and its error may be about the
+ * lack, so it is the first, unless only the second lets the caller go on without a picture: a server that refuses the
+ * reasoning and the picture names one at a time, and with the first alone every later message would fail like this one.
+ */
+function moreTelling({ first, blamesPicture }: Refusal, second: BackendError): BackendError {
+  const blame = blamesPicture?.(second);
+  return blame === 'refused' || (blame && !blamesPicture?.(first)) ? second : first;
+}
+
 /**
  * `stream`, with `then` called before the first of its reply: the server took the request. With `refusal`, it is a try
- * at the request that got that error, with something left out. When it is refused too, what it lacks was not the
- * trouble, and its own error may be about the lack: the owner gets the first.
+ * at the request that got that error, with something left out; when it is refused too, moreTelling has the error.
  */
 async function* onceAnswered(
   stream: AsyncGenerator<StreamEvent>,
   then: () => unknown,
-  refusal?: BackendError,
+  refusal?: Refusal,
 ): AsyncGenerator<StreamEvent> {
   let answered = false;
   try {
@@ -323,7 +345,7 @@ async function* onceAnswered(
   } catch (e) {
     // One that is too long is told as that: the turn makes room for it and asks again.
     const refusedToo = !answered && e instanceof BackendError && refusesRequest(e.status) && !e.overflow;
-    throw refusal && refusedToo ? refusal : e;
+    throw refusal && refusedToo ? moreTelling(refusal, e) : e;
   }
 }
 
@@ -457,7 +479,8 @@ export async function modelCapabilities(host: string, model: string): Promise<st
  * modelCapabilities assumes yes: a llama-server that can't say (LlamaServerBackend.hasVision undefined) counts as no,
  * and so does every hosted provider, whose answer quail can't check and which would get a picture of the user's
  * screen. Only a llama-server with a projector and an Ollama model that lists `vision` get screenshots, and only when
- * they run on this machine: not Ollama's cloud models, nor a server at another address (#545).
+ * they run on this machine: not Ollama's cloud models, nor a server at another address (#545). What a hosted model may
+ * see of some other tools' pictures is the owner's to say (src/agent/sharedpicture.ts).
  */
 export async function modelSeesImages(host: string, model: string): Promise<boolean> {
   // In this order: asking whether it sees is also what tells where an Ollama model runs.

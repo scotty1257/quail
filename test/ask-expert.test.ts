@@ -11,6 +11,7 @@ import { forkSession } from '../src/interaction/lifecycle';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, formatRequestRows } from '../src/interaction/turnstats';
 import { resetCalibrationCache } from '../src/llm/calibration';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { calibrateTokens } from '../src/llm/tokens';
 import { ASK_EXPERT_GUIDE, createSession, toolsFor } from '../src/modes';
 import { agentsDir } from '../src/paths';
 import type { Rules } from '../src/settings';
@@ -20,6 +21,8 @@ import { type ExpertFile, type ToolResult, toOllamaTool } from '../src/tools/reg
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 import { realTempDir, stubHome, toolCtx } from './helpers';
+import { box, docx, para, pdf, pptx, xlsx } from './office-files';
+import { png } from './picture-files';
 
 /**
  * ask_expert: the local model puts a question of its own to the heavy model, which sees the question and the files
@@ -111,6 +114,8 @@ const ask = (args: Record<string, unknown>): Reply => ({
   tool_calls: [{ function: { name: ASK_EXPERT, arguments: args } }],
 });
 const QUESTION = 'Why does a stay 1 after b changes?';
+/** About how many tokens a text is. */
+const estimate = (t: string) => Math.ceil(t.length / 4);
 
 interface Turn {
   results: ToolResult[];
@@ -955,6 +960,88 @@ describe('a file that is not what the owner was shown', () => {
   });
 });
 
+describe('a question that would go another way than the owner was shown', () => {
+  const OTHER = 'openrouter/acme/other';
+  /** The same question twice, with `change` before the owner's yes to the first. */
+  async function changedMeanwhile(files: string[], change: (s: Session) => void) {
+    const s = newSession();
+    hosted.script = [{ content: 'ok' }, { content: 'ok' }];
+    const call = ask({ question: QUESTION, files });
+    let isFirst = true;
+    const done = await turn(s, [call, call], () => {
+      if (isFirst) change(s);
+      isFirst = false;
+      return 'yes';
+    });
+    s.close();
+    return { ...done, sentTo: hosted.requests.map((r) => r.model) };
+  }
+
+  it.each([[[]], [['a.ts']]])(
+    'is not sent when the heavy model was changed meanwhile, with the files %j',
+    async (files) => {
+      const { results, asked, sentTo } = await changedMeanwhile(files, (s) => {
+        s.config.models.heavy = OTHER;
+      });
+      expect(results[0]).toMatchObject({ isError: true, summary: 'model changed' });
+      expect(results[0].output).toBe(
+        `Nothing was sent: the heavy model is ${OTHER} now, which is not the one the user was asked about. Ask again, so they can see where the question goes.`,
+      );
+      // The next question names the new one, and goes to it.
+      expect(asked.map((r) => r.preview?.split('\n')[0])).toEqual([
+        `To ${HEAVY}, a hosted model`,
+        `To ${OTHER}, a hosted model`,
+      ]);
+      expect(results[1].isError).toBeFalsy();
+      expect(sentTo).toEqual(['acme/other']);
+    },
+  );
+
+  it('is not sent when more or less of a file would go, though the file is the same', async () => {
+    writeFileSync(join(cwd, 'huge.txt'), 'some words on a line\n'.repeat(20_000));
+    // Another conversation's reply teaches quail that this model counts more tokens for the same text.
+    const { results, asked, sentTo } = await changedMeanwhile(['a.ts', 'huge.txt'], () =>
+      calibrateTokens(HEAVY, 200_000, 100_000),
+    );
+    expect(results[0]).toMatchObject({ isError: true, summary: 'amount changed' });
+    expect(results[0].output).toBe(
+      'Nothing was sent: how much of huge.txt goes changed while the user was being asked. Ask again, so they can see how much it is now.',
+    );
+    const [before, now] = asked.map((r) => Number(r.preview?.match(/lines 1 to ([\d,]+)/)?.[1].replace(',', '')));
+    expect(now).toBeLessThan(before);
+    expect(results[1].isError).toBeFalsy();
+    expect(sentTo).toEqual(['acme/big']);
+    expect(sentToExpert()[1].content).toContain(`lines="1-${now} of 20000, the rest was left out"`);
+  });
+
+  it('goes to the model that was compared, also when the owner changes it while the files are read', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }];
+    s.tools = s.tools.map((t) =>
+      t.name === ASK_EXPERT
+        ? {
+            ...t,
+            run: (args, ctx) => {
+              const blocked = ctx.readBlocked;
+              return t.run(args, {
+                ...ctx,
+                readBlocked: (tool, abs) => {
+                  s.config.models.heavy = OTHER;
+                  return blocked?.(tool, abs) ?? false;
+                },
+              });
+            },
+          }
+        : t,
+    );
+    const { results } = await turn(s, [ask({ question: QUESTION, files: ['a.ts'] })]);
+    expect(results[0].output).toContain(`[Advice from ${HEAVY}.`);
+    expect(hosted.requests.map((r) => r.model)).toEqual(['acme/big']);
+    s.close();
+  });
+});
+
 // The superuser reads any file.
 describe.skipIf(process.getuid?.() === 0)('a file that cannot be read', () => {
   it('is said to be one before the owner is asked', async () => {
@@ -979,6 +1066,159 @@ describe.skipIf(process.getuid?.() === 0)('a file that cannot be read', () => {
     expect(results[0].output).toContain("can't be read, so nothing was sent.");
     expect(hosted.requests).toEqual([]);
     s.close();
+  });
+});
+
+describe('a document among the files of a question', () => {
+  const put = (name: string, bytes: Buffer) => writeFileSync(join(cwd, name), bytes);
+  const letter = (...lines: string[]) => docx(lines.map((line) => para(line)).join(''));
+  /** One question about these files, in auto mode unless `answer` says what the owner does. */
+  async function askAbout(files: string[], answer?: Parameters<typeof turn>[2]) {
+    const s = newSession();
+    s.auto = answer === undefined;
+    hosted.script = [{ content: 'ok' }];
+    const done = await turn(s, [ask({ question: QUESTION, files })], answer);
+    s.close();
+    return { ...done, sent: hosted.requests.length ? sentToExpert()[1].content : undefined };
+  }
+
+  it('goes as its text, which says what it was taken from, and the owner is told', async () => {
+    put('spec.docx', letter('The cap is 40 mm.', 'The base is 60 mm.'));
+    const { asked, results, sent } = await askAbout(['spec.docx', 'a.ts'], 'yes');
+    expect(asked[0].preview).toMatch(
+      /- spec\.docx, [\d.]+ (?:bytes|KB), sent as the text of a Word document: 36 bytes\n/,
+    );
+    expect(asked[0].preview).toMatch(/- a\.ts, 40 bytes\n/);
+    expect(sent).toContain(
+      '<file name="spec.docx" text-of="a Word document" lines="1-2">\nThe cap is 40 mm.\nThe base is 60 mm.\n</file>',
+    );
+    expect(sent).toContain('<file name="a.ts" lines="1-2">');
+    expect(results[0].isError).toBeFalsy();
+  });
+
+  it.each<[string, () => Buffer, string, string]>([
+    ['book.xlsx', () => xlsx([{ name: 'Costs', rows: '<row r="1"><c r="A1"><v>42</v></c></row>' }]), 'an Excel', '42'],
+    ['talk.pptx', () => pptx([{ boxes: box('title', 'Hats for all') }]), 'a PowerPoint', 'Hats for all'],
+  ])('is any kind that read_file opens: %s', async (name, made, what, words) => {
+    put(name, made());
+    const { sent } = await askAbout([name]);
+    expect(sent).toContain(`<file name="${name}" text-of="${what}`);
+    expect(sent).toContain(words);
+  });
+
+  it.runIf(process.platform === 'darwin')('and a PDF, on a Mac', async () => {
+    put('paper.pdf', pdf(['Hats are round']));
+    const { sent } = await askAbout(['paper.pdf']);
+    expect(sent).toContain('<file name="paper.pdf" text-of="a PDF with 1 page"');
+    expect(sent).toContain('Hats are round');
+  });
+
+  it('is cut to the same room as any file, and both are told where', async () => {
+    put('long.docx', letter(...Array.from({ length: 20_000 }, (_, i) => `Paragraph ${i + 1} of a long document`)));
+    const { results, sent } = await askAbout(['long.docx', 'a.ts']);
+    expect(estimate(sent ?? '')).toBeLessThan(EXPERT_TOKENS * 1.2);
+    expect(sent).toMatch(/text-of="a Word document" lines="1-\d+ of 20000, the rest was left out"/);
+    expect(results[0].output).toMatch(
+      /\n\[long\.docx was cut after line \d+ of 20000: the expert did not see the rest\.\]/,
+    );
+    expect(sent).toContain('<file name="a.ts" lines="1-2">');
+  });
+
+  /** What the question said of `name`, and the text of it that went, by its first line and its last. */
+  function saidAndSent(name: string, { asked, sent }: Awaited<ReturnType<typeof askAbout>>) {
+    const said = asked[0].preview?.split('\n').find((line) => line.startsWith(`- ${name}, `));
+    const [, lines, text] =
+      sent?.match(new RegExp(`<file name="${name}"[^>]* lines="([^"]*)">\\n([^]*?)\\n</file>`)) ?? [];
+    return { said, lines, size: `${(Buffer.byteLength(text) / 1000).toFixed(1)} KB` };
+  }
+
+  it('is told of with how much text goes: a small file can hold more than the expert is sent', async () => {
+    put(
+      'long.docx',
+      letter(...Array.from({ length: 20_000 }, (_, i) => `Paragraph ${i + 1} of a long document, naïve`)),
+    );
+    const log = Array.from({ length: 8000 }, (_, i) => `${i} the café closed early again, says the log`).join('\n');
+    put('some.log', Buffer.from(log));
+    put('huge.log', Buffer.from(`${log}\n`.repeat(4)));
+    const done = await askAbout(['long.docx', 'some.log', 'huge.log', 'a.ts'], 'yes');
+    const document = saidAndSent('long.docx', done);
+    const last = (lines: string) => Number(lines.match(/^1-(\d+)/)?.[1]).toLocaleString('en-US');
+    expect(document.said).toMatch(/^- long\.docx, [\d.]+ KB, sent as the text of a Word document: only the first /);
+    expect(document.said).toContain(
+      `only the first ${document.size} of it, lines 1 to ${last(document.lines)} of 20,000`,
+    );
+    const some = saidAndSent('some.log', done);
+    expect(some.said).toMatch(/^- some\.log, [\d.]+ KB, only the first /);
+    expect(some.said).toContain(`only the first ${some.size} of it, lines 1 to ${last(some.lines)} of 8,000`);
+    // quail stops reading a file as long as this one, so it doesn't know how many lines there are.
+    const huge = saidAndSent('huge.log', done);
+    expect(huge.said).toMatch(/^- huge\.log, 1\.\d MB, only the first /);
+    expect(huge.said?.endsWith(`only the first ${huge.size} of it, lines 1 to ${last(huge.lines)}`)).toBe(true);
+    expect(done.asked[0].preview).toMatch(/- a\.ts, 40 bytes\n/);
+  });
+
+  it('or that it is a part of one line', async () => {
+    put('one.json', Buffer.from(`["${'x'.repeat(400_000)}"]`));
+    const done = await askAbout(['one.json'], 'yes');
+    const { said, size } = saidAndSent('one.json', done);
+    expect(said).toBe(`- one.json, 400.0 KB, only the first ${size} of it, a part of line 1`);
+  });
+
+  it('is not sent when its text changed while the question was open, its size and date the same', async () => {
+    const path = join(cwd, 'spec.docx');
+    put('spec.docx', letter('The cap is 40 mm.'));
+    const { atime, mtime, size } = statSync(path);
+    const { results } = await askAbout(['spec.docx'], () => {
+      put('spec.docx', letter('The cap is 90 mm.'));
+      utimesSync(path, atime, mtime);
+      expect(statSync(path).size).toBe(size);
+      return 'yes';
+    });
+    expect(results[0].summary).toBe('file changed');
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('that a yes covers is asked about like any other file', async () => {
+    const outside = join(realTempDir('elsewhere'), 'private.docx');
+    writeFileSync(outside, letter('Mine.'));
+    const { asked, sent } = await askAbout([outside], 'yes');
+    expect(asked[0].preview).toContain('(a file outside the project)');
+    expect(asked[0].preview).toContain('sent as the text of a Word document');
+    expect(sent).toContain('Mine.');
+  });
+
+  it('that is damaged is refused in plain words, before the owner is asked', async () => {
+    put('cut.docx', letter('One.', 'Two.', 'Three.').subarray(0, 600));
+    const { asked, results } = await askAbout(['cut.docx'], 'yes');
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatchObject({ isError: true, summary: "can't be opened" });
+    expect(results[0].output).toMatch(/^cut\.docx can't be opened: it is damaged.* Nothing was sent\.$/);
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('is no picture: the expert only gets text', async () => {
+    put('chart.txt', png(4, 4)); // what it is comes from its bytes
+    const { asked, results } = await askAbout(['a.ts', 'chart.txt'], 'yes');
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatchObject({ isError: true, summary: 'a picture' });
+    expect(results[0].output).toBe(
+      'chart.txt is a picture, and the expert is only sent text, so nothing was sent. Leave it out, and put what matters of it in the question.',
+    );
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('stops being read when the owner stops the turn', async () => {
+    put('spec.docx', letter('The cap is 40 mm.'));
+    const stopped = new AbortController();
+    stopped.abort();
+    const ctx = { ...toolCtx(cwd, testConfig()), signal: stopped.signal };
+    await expect(askExpertTool.sendShown?.({ question: QUESTION, files: ['spec.docx'] }, ctx)).rejects.toThrow(
+      /abort/i,
+    );
+  });
+
+  it('is named in what the model reads about the tool', () => {
+    expect(JSON.stringify(toOllamaTool(askExpertTool))).toMatch(/PDF, Word, Excel and PowerPoint/);
   });
 });
 

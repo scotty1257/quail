@@ -14,6 +14,7 @@ import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
 import type { RequestCost } from '../util/cost';
+import type { FilePlace } from '../util/plainfile';
 import { headText, tailText } from '../util/text';
 import type { EnvValues } from './envvalues';
 import type { Openable } from './openable';
@@ -83,7 +84,9 @@ export interface ToolContext {
    * Put a question and some files' text to the heavy model (ask_expert). The session makes the request and counts what
    * it cost; it throws when the request fails. Unset where there is no session to ask through.
    */
-  askExpert?: (question: string, files: readonly ExpertFile[]) => Promise<ExpertAnswer>;
+  askExpert?: (model: string, question: string, files: readonly ExpertFile[]) => Promise<ExpertAnswer>;
+  /** What askExpert would send `model` of each of these files with this question, for the owner to be told of it first. */
+  expertSends?: (model: string, question: string, files: readonly ExpertFile[]) => SentText[];
   /** How many more questions this turn may put to it. */
   expertQuestionsLeft?: number;
   /**
@@ -92,8 +95,8 @@ export interface ToolContext {
    * asked.
    */
   approvedFiles?: readonly string[];
-  /** Those files as the question showed them (ToolDef.filesShown), for its preview and for the call once allowed. */
-  shownFiles?: readonly ShownFile[];
+  /** What the question showed of what the call sends (ToolDef.sendShown), for its preview and for the call once allowed. */
+  shownSend?: ShownSend;
   /**
    * What the owner has just said yes to, for a call whose question said what a yes covers (AlwaysAsk.covers). `once`:
    * their yes was to this one call, which the model wrote as text, and covers nothing after it.
@@ -121,21 +124,32 @@ export interface ToolContext {
   fits?: (text: string, place: 'answer' | 'context') => boolean;
   /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
   readBlocked?: (tool: string, abs: string) => boolean;
-  /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */
-  canSeeImages?: () => Promise<boolean>;
+  /**
+   * Whether the session's current model can see images and may have those of this call (the screen tool's screenshot
+   * answers in words when not). A hosted model gets some tools' alone, once the owner says so (isShareable): a tool
+   * that takes its picture of a file says which file that was, as it was opened.
+   */
+  canSeeImages?: (of?: FilePlace) => Promise<boolean>;
   /** The conversation's 3D viewer (the part and scene view3d works on); kept across /code and /chat. */
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
   mockups?: Mockups;
 }
 
-/** A file of a call as the question to the owner showed it (ToolDef.filesShown). */
+/** What a call would send out, as the question to the owner showed it (ToolDef.sendShown). */
+export interface ShownSend {
+  /** The model it would go to; undefined when there was none. */
+  model?: string;
+  files: readonly ShownFile[];
+}
+
+/** A file of a call as the question to the owner showed it. */
 export interface ShownFile {
   /** The name the call has for it. */
   file: string;
   /** Its real path; undefined when that can't be told. */
   real?: string;
-  /** What the question says of it after its name: its size, or why it can't be sent. */
+  /** What the question says of it after its name: its size and how much of it goes, or why it can't be sent. */
   says: string;
   /** Tells its content and size from any other; undefined when nothing of it could be sent. */
   mark?: string;
@@ -144,9 +158,18 @@ export interface ShownFile {
 /** A file for the heavy model to read with a question: its name, and as many of its lines as were read. */
 export interface ExpertFile {
   name: string;
+  /** The document whose text the lines are (`a PDF with 3 pages`); undefined for a text file, whose own they are. */
+  textOf?: string;
   lines: string[];
   /** How many lines the file has; undefined when reading stopped before its end. */
   total?: number;
+}
+
+/** What the heavy model gets of an ExpertFile: how much text, and where it ends when that isn't all of it. */
+export interface SentText {
+  bytes: number;
+  /** The last line that goes, when more follow it; 0 when only a part of the first line does. */
+  cutAfter?: number;
 }
 
 /** What came back from the heavy model. */
@@ -220,6 +243,8 @@ export interface ToolResult {
    * repeated-call guard tells an edit that made something new from one that undoes another. It stays with the guard.
    */
   wrote?: WroteFile;
+  /** The file that the picture in `images` shows, as it was opened. It stays with the rule for hosted models (isShareable). */
+  pictureOf?: FilePlace;
   /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */
   ownerNotice?: string;
   /** Don't show this result in the transcript. */
@@ -336,10 +361,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    */
   refusal?: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | undefined>;
   /**
-   * The files a call would send, looked at as the owner is about to be asked. The preview shows them so, and run()
-   * sends none that is no longer the same: a yes covers what they saw, and a file can change while they decide.
+   * What a call would send and to which model, looked at as the owner is about to be asked. The preview shows it so, and
+   * run() sends nothing once any of it differs: a yes covers what they saw, and a file, how much of it fits and the
+   * model can all change while they decide.
    */
-  filesShown?: (args: z.infer<S>, ctx: ToolContext) => Promise<readonly ShownFile[]>;
+  sendShown?: (args: z.infer<S>, ctx: ToolContext) => Promise<ShownSend>;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | AlwaysAsk | undefined;
   /**

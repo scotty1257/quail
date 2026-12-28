@@ -13,6 +13,16 @@ async function ran(part: string, args: string) {
   return expandCommand(command, args, cwd);
 }
 
+describe('a shell part that takes a picture of the screen', () => {
+  // The shell never gets as far as the capture: a test must not take a picture of the Mac's screen.
+  it('is noted for that, beside what it read', async () => {
+    expect((await ran('true || screencapture -x "$1"', 'b.png')).read).toEqual({ screen: true });
+    const { read } = await ran('cat .env; true || screencapture -x b.png', '');
+    expect(read).toEqual({ secret: 'ran a command that reads .env (an environment file)', screen: true });
+    expect((await ran('echo "run screencapture"', '')).read).toBeUndefined();
+  });
+});
+
 describe('what a custom command’s shell part read (#546)', () => {
   beforeEach(() => {
     vi.stubEnv('SHELL', '/bin/bash');

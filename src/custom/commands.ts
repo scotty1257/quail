@@ -7,7 +7,7 @@ import { ignoredThink, readAskedThink } from '../llm/thinklevels';
 import { commandsDir } from '../paths';
 import { type SandboxedRun, spawnSandboxed } from '../sandbox';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
-import { commandReadTaint } from '../tools/classify';
+import { commandReadTaint, takesScreenPicture } from '../tools/classify';
 import { envValueIn, envValues } from '../tools/envvalues';
 import { type Reads, readsOf } from '../tools/sensitive';
 import { tildify } from '../util/format';
@@ -147,7 +147,7 @@ export interface Expansion {
   notice?: string;
   /**
    * What it read that the egress guard counts, as a command run with `!` does (EgressGuard.note): a secret as a plain
-   * phrase, or an ordinary file outside the project.
+   * phrase, or an ordinary file outside the project, or a picture of the screen.
    */
   read?: string | Reads;
 }
@@ -193,7 +193,8 @@ export async function expandCommand(
     after.secret ??
     (envBefore && (envValueIn(output, envBefore) ?? envValueIn(output, (await envValues(cwd)).values)));
   const outside = before.outside ?? after.outside;
-  const read = secret ?? (outside ? { outside } : undefined);
+  const screen = runs && shell.some((part) => takesScreenPicture(part, cwd));
+  const read = screen ? { secret, outside, screen } : (secret ?? (outside ? { outside } : undefined));
   // A template with no place for its arguments gets them at its end.
   if (args && !takesWords(c)) text += `\n\n${args}`;
   const pins = pinsOf(c, trusted);

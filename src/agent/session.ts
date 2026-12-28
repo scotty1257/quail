@@ -91,7 +91,7 @@ import {
 } from '../settings';
 import { type CompactedCount, type LoadedSession, sessionImages, type Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
-import { EXPERT_QUESTIONS, expertFor } from '../tools/expert';
+import { EXPERT_QUESTIONS } from '../tools/expert';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
 import { namedIn, Openable } from '../tools/openable';
@@ -150,7 +150,7 @@ import { DraftedCalls } from './draftcall';
 import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
-import { EXPERT_ANSWER_TOKENS, EXPERT_TOKENS, expertRequest } from './expert';
+import { EXPERT_ANSWER_TOKENS, EXPERT_TOKENS, type ExpertRequest, expertRequest } from './expert';
 import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import {
@@ -169,11 +169,15 @@ import { refusedStepsNotice } from './refused';
 import {
   answeredBy,
   asSentence,
+  giveBack,
+  goOnWithout,
   leaveOutAfterRefusal,
   leaveOutUnseen,
+  type PictureReader,
   pictureFault,
   leftOutNotice as pictureNotice,
   refusedOutright,
+  type WithoutPictures,
   withPictureNews,
 } from './refusedpicture';
 import {
@@ -204,6 +208,7 @@ import { titleFrom, titleFromText, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { type ReadRow, SavedCopy, type Snapshot } from './savedcopy';
 import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
+import { pictureSharing } from './sharedpicture';
 import { TurnSpending } from './spending';
 import { withSpokenContext } from './spoken';
 import { NOTHING_OWED, owedBy, owedIn, type Steering, withSteerContext, withWorkCutShort } from './steer';
@@ -2108,7 +2113,8 @@ export class Session {
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approvedAs(abs)),
       approvedFiles: files,
-      askExpert: (question, named) => this.askExpert(question, named, signal),
+      askExpert: (model, question, named) => this.askExpert(model, question, named, signal),
+      expertSends: (model, question, named) => this.requestToExpert(model, question, named).sent,
       expertQuestionsLeft: Math.max(0, EXPERT_QUESTIONS - this.expertQuestions),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
@@ -2166,17 +2172,25 @@ export class Session {
     this.recorder.paidFor(on, cost, model);
   }
 
+  /** The request that puts a question with these files to the heavy model `model`, cut to the room it has there. */
+  private requestToExpert(model: string, question: string, files: readonly ExpertFile[]): ExpertRequest {
+    const budget = Math.min(EXPERT_TOKENS, Math.floor(this.budgetFor(model) / 2));
+    return expertRequest(question, files, budget, (t) => estimateTokens(t, { model }));
+  }
+
   /**
    * Put the model's own question to the heavy model (ask_expert). A request that stands apart from the conversation, as
-   * a consult is, and counted as one: what it cost goes to the turn as advice, also when it fails or is stopped.
+   * a consult is, and counted as one: what it cost goes to the turn as advice, also when it fails or is stopped. The
+   * tool says which `model`, the one the owner was shown, since [models] heavy may be another by now.
    */
-  private async askExpert(question: string, files: readonly ExpertFile[], signal: AbortSignal): Promise<ExpertAnswer> {
-    const expert = expertFor(this.config, this.model);
-    if ('problem' in expert) throw new Error(expert.problem);
-    const { model } = expert;
+  private async askExpert(
+    model: string,
+    question: string,
+    files: readonly ExpertFile[],
+    signal: AbortSignal,
+  ): Promise<ExpertAnswer> {
     this.expertQuestions++;
-    const budget = Math.min(EXPERT_TOKENS, Math.floor(this.budgetFor(model) / 2));
-    const { messages, leftOut } = expertRequest(question, files, budget, (t) => estimateTokens(t, { model }));
+    const { messages, leftOut } = this.requestToExpert(model, question, files);
     const level = savedLevel(this.config, model);
     const prevStep = this.nextStep;
     this.nextStep = 'consult';
@@ -2245,7 +2259,7 @@ export class Session {
       config: this.config,
       model: this.model,
       prefix: this.frozenPrefix,
-      history: o.history ?? this.conversation.view.messages,
+      history: this.withoutKeptPictures(o.history ?? this.conversation.view.messages),
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
     };
@@ -2523,9 +2537,12 @@ export class Session {
       yield this.stopped('step-limit', this.stepLimitNotice(opts));
     } catch (e) {
       this.undoUnansweredRoom(state); // first: what afterRefusal leaves out has to stay left out
-      throw this.namesCommandFile(this.afterRefusal(e));
+      const refusal = this.afterRefusal(e); // before the tools' pictures are back, since they weren't in this request
+      const back = this.giveBackPictures(state);
+      throw this.namesCommandFile(back && refusal instanceof BackendError ? withPictureNews(refusal, back) : refusal);
     } finally {
       this.undoUnansweredRoom(state);
+      this.giveBackPictures(state);
       this.guessedWindow = undefined;
       this.noteHeldBack();
       this.running = undefined;
@@ -2675,6 +2692,16 @@ export class Session {
     return withPictureNews(e as BackendError, after.says);
   }
 
+  /** Gives back the tools' pictures that the turn went on without and got no answer, and returns what to say of it. */
+  private giveBackPictures(state: TurnState): string | undefined {
+    const mark = state.triedWithout;
+    if (!mark) return undefined;
+    state.triedWithout = undefined;
+    const { messages, says } = giveBack(this.conversation.view.messages, mark);
+    this.conversation.apply({ kind: 'rewrite', map: () => messages });
+    return says;
+  }
+
   /**
    * Leaves the conversation's pictures out for a model that can't see them, and gives them back to one that can: a
    * request with one fails, and each carries them all. Asks the model's server, but only when there are any, and takes
@@ -2687,20 +2714,46 @@ export class Session {
   private async *leaveOutUnseenPictures(
     signal: AbortSignal = new AbortController().signal,
   ): AsyncGenerator<AgentEvent> {
-    const { messages, generation } = this.conversation.view;
-    if (!messages.some((m) => m.images?.length)) return;
+    if (!this.conversation.view.messages.some((m) => m.images?.length)) return;
     const { model } = this;
-    const { host } = this.config;
     // Asked first: the answer also tells where an Ollama model runs.
-    const sees = await unlessStopped(signal, () => visionAtOnce(host, model));
+    const sees = await unlessStopped(signal, () => visionAtOnce(this.config.host, model));
     if (signal.aborted) return;
-    const to = { model, sees, here: runsHere(host, model), server: serverOf(host, model) };
+    const notice = this.leaveOutFor(this.pictureReader(model, sees));
+    if (notice) yield notice;
+  }
+
+  private pictureReader(model: string, sees?: boolean): PictureReader {
+    const { host } = this.config;
+    const sharing = pictureSharing(this.config, model);
+    return { model, sees, here: runsHere(host, model), server: serverOf(host, model), sharing };
+  }
+
+  /** Marks the pictures that must not go to that model, and gives the notice when some went before. */
+  private leaveOutFor(to: PictureReader): AgentEvent | undefined {
+    const { messages } = this.conversation.view;
     const seen = leaveOutUnseen(messages, to);
-    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
-    const text = applied.ok && pictureNotice(messages, seen, to);
-    if (!text) return;
-    this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(model));
-    yield { type: 'notice', text };
+    this.conversation.apply({ kind: 'rewrite', map: () => seen });
+    const text = pictureNotice(messages, seen, to);
+    if (!text) return undefined;
+    this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(to.model));
+    return { type: 'notice', text };
+  }
+
+  /**
+   * The rule on tools' pictures once more, right before a request that leaves this machine is built: a tool may have
+   * taken one in this turn, or the owner turned `[share] toolPictures` off since it began.
+   */
+  private keepToolPictures(): AgentEvent | undefined {
+    if (!this.conversation.view.messages.some((m) => m.role === 'tool' && m.images?.length)) return undefined;
+    const to = this.pictureReader(this.model);
+    return to.here ? undefined : this.leaveOutFor(to);
+  }
+
+  /** `history` as a side request may carry it, by the same rule. */
+  private withoutKeptPictures(history: readonly StoredMessage[]): readonly StoredMessage[] {
+    const to = this.pictureReader(this.model);
+    return to.here ? history : leaveOutUnseen(history, to);
   }
 
   /** The notice that images are gone from this conversation (StoredMessage.imagesGone), the first time it goes on. */
@@ -2748,9 +2801,11 @@ export class Session {
     | 'stop'
   > {
     const reasoning = reasoningReplay(this.config, this.model);
+    const kept = this.keepToolPictures();
     const { messages: history } = this.conversation.view;
     const req = buildRequest({ prefix: this.frozenPrefix, history, reasoning, model: this.model });
     const carried = this.carriedTo();
+    if (kept) yield kept;
     let own = carried?.details;
     // The owner's level as this request read it: they may change it while the reply streams.
     const chosenThink = this.think;
@@ -2791,6 +2846,7 @@ export class Session {
     let stoppedBy: ProviderStop | undefined;
     let failed: StepFailure | undefined;
     let failure: unknown;
+    let without: WithoutPictures | undefined;
     let heard = false;
     const sent = !opts.signal.aborted;
     try {
@@ -2814,6 +2870,10 @@ export class Session {
           own = undefined;
           if (carried) this.forgetReasoning(carried.replies);
         },
+        // A picture that the server names is tried without first. When none is named, the reasoning is, then the thinking
+        // field, and then all of it without the picture: a server may refuse each of them and answer only without any. A
+        // conversation that stopped before that was refused in the same way with every later message.
+        blamesPicture: (e) => goOnWithout(e, this.conversation.view.messages, this.model)?.mark.tried,
         refuseTooLong: true,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
@@ -2830,7 +2890,10 @@ export class Session {
           const server = restartableServer(this.config, this.model);
           if (server) noteServerSeen(server.address);
         }
-        if (state.refusal && ev.type !== 'waiting') state.refusal.answered = true; // the room made was enough
+        if (ev.type !== 'waiting') {
+          if (state.refusal) state.refusal.answered = true; // the room made was enough
+          state.triedWithout = undefined;
+        }
         if (ev.type === 'done') {
           const { earlierLoad } = state;
           state.earlierLoad = undefined;
@@ -2918,11 +2981,26 @@ export class Session {
       const cost = costOfFailed(e, this.model, sent && opts.signal.aborted && !watch.tripped);
       this.recorder.brokenOff(step, stepThink, cost, Date.now() - started);
       const { messages } = this.conversation.view;
-      if (refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
-      if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
+      if (!opts.signal.aborted && !runsHere(this.config.host, this.model))
+        without = goOnWithout(e, messages, this.model);
+      if (!without && refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
+      if (!without && (!watch.tripped || opts.signal.aborted))
+        failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
       this.followRefusedOff();
+    }
+    if (without) {
+      const { messages, says, mark } = without;
+      this.conversation.apply({ kind: 'rewrite', map: () => messages });
+      if (mark.tried === 'unexplained') state.triedWithout = mark;
+      state.partial = '';
+      this.nextStep = 'retry';
+      // Refused before it answers, a request costs nothing. In the middle of a reply, some of that was written.
+      const hadBegun = failure instanceof BackendError && failure.cost !== undefined;
+      const charge = hadBegun ? '. The provider may charge for the part it had already written.' : '';
+      yield { type: 'notice', text: `${says} — trying again${charge}`, discard: true };
+      return 'retry';
     }
     if (failed === 'cut_off') {
       state.cutOffRetried = true;
@@ -3520,6 +3598,7 @@ export class Session {
     const from = state.handedOverFrom ?? heavy;
     state.handedOverFrom = undefined;
     this.undoUnansweredRoom(state); // made for the heavy model's window
+    this.giveBackPictures(state);
     state.partial = '';
     state.cutOffRetried = false; // the other model gets its own tries at this step
     state.badToolCallRetried = false;
@@ -3813,6 +3892,9 @@ export class Session {
       },
       get searchOff() {
         return s.searchOff;
+      },
+      get ephemeral() {
+        return s.ephemeral;
       },
       get unattended() {
         return s.unattended;

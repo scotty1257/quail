@@ -219,6 +219,12 @@ export interface Config {
     /** The quail web server this Mac's memory syncs with (`quail remote login`). Empty: memory stays on this Mac. */
     remote: string;
   };
+  /**
+   * What may go to a model that isn't on this Mac. Only the user's config sets it: a project file that could would let a
+   * repository decide what leaves. toolPictures: the pictures quail's tools take of pages, mockups, 3D views and picture
+   * files (src/agent/sharedpicture.ts).
+   */
+  share: { toolPictures: boolean };
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
   /** The config file didn't parse (only set for `quail doctor`, which carries on with the defaults). */
@@ -405,6 +411,7 @@ export const DEFAULTS: Config = {
   profile: '',
   aliases: {},
   memory: { capture: 'auto', remote: '' },
+  share: { toolPictures: false },
   providers: DEFAULT_PROVIDERS,
 };
 
@@ -784,6 +791,9 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [memory]
 # capture = "auto"    # auto (remember facts about you as you talk; /memory undo) | ask (review when a chat ends) | off
 # remote = ""         # your quail web address; set by quail remote login, and memory syncs with it
+
+[share]                        # what may go to a model that isn't on this Mac
+# toolPictures = false # pictures of web pages, mockups, 3D views and picture files (the screen tool's never go)
 
 [ui]
 # fullscreen = true   # take over the whole terminal (alternate screen); false = inline, transcript in scrollback

@@ -8,6 +8,7 @@ import {
   callTaint,
   EgressGuard,
   outputTaint,
+  readsBeforeRun,
   sendsOut,
   type TaintContext,
   userTaint,
@@ -187,6 +188,114 @@ describe('callTaint: what a call read that should not leave the machine', () => 
   it('not a command that stays in the project', () => {
     for (const command of ['npm test', 'ls src', 'git status', 'npm test 2>/dev/null', 'cd src && cat a.ts'])
       expect(taintOf('run_command', { command }), command).toBeUndefined();
+  });
+});
+
+describe('a command that takes a picture of the screen', () => {
+  const reads = (command: string) => callReads('run_command', { command }, { cwd: project });
+
+  it.each([
+    'screencapture -x b.png',
+    '/usr/sbin/screencapture -x b.png',
+    'sudo screencapture b.png',
+    'env A=1 screencapture b.png',
+    'timeout 5 screencapture b.png',
+    'cd src && screencapture b.png',
+    'sleep 2; screencapture b.png',
+    'screencapture -c | cat',
+    'echo b.png | xargs screencapture',
+    "sh -c 'sleep 1; screencapture b.png'",
+    'echo $(screencapture b.png)',
+    'for i in 1 2; do screencapture $i.png; done',
+    's=screencapture; $s b.png',
+    "sh <<'EOF'\nscreencapture b.png\nEOF",
+    "cat > x.sh <<'EOF'\nscreencapture b.png\nEOF\nsh x.sh",
+    'cat <<EOF\n$(screencapture b.png)\nEOF',
+    'command -v screencapture && screencapture b.png',
+  ])('is noted for that alone, and not as a read: %j', (command) => {
+    expect(reads(command)).toEqual({ screen: true });
+  });
+
+  it.each([
+    'cat screencapture',
+    'ls -l screencapture.png src/screencapture',
+    'rg screencapture src',
+    'man screencapture',
+    'which screencapture',
+    'command -v screencapture',
+    'echo "run screencapture -x b.png"',
+    "git commit -m 'Take it with `screencapture b.png`'",
+    'ls # screencapture b.png',
+    "cat > notes.md <<'EOF'\nscreencapture -x b.png\nor `screencapture b.png`\nEOF\ngit push",
+  ])('only names it, which counts for nothing: %j', (command) => {
+    writeFileSync(join(project, 'screencapture'), 'my notes\n');
+    expect(reads(command)).toEqual({});
+  });
+
+  it('is noted beside what the line read', () => {
+    expect(reads('cat .env; screencapture b.png')).toMatchObject({ secret: expect.any(String), screen: true });
+    expect(reads('cat ~/notes.txt; screencapture b.png')).toMatchObject({ outside: expect.any(String), screen: true });
+  });
+
+  it('is found again in the messages, also after a secret, and forgotten by /clear', () => {
+    const msg = `<user_shell command=${JSON.stringify('screencapture -x b.png')} exit="0">\n</user_shell>`;
+    for (const took of [saved('run_command', { command: 'screencapture b.png' }), { role: 'user', content: msg }]) {
+      const g = new EgressGuard();
+      g.scan([took], project, noTools);
+      expect([g.tookScreen, g.anyRead, g.toSave]).toEqual([true, undefined, '']);
+      g.reset();
+      expect(g.tookScreen).toBe(false);
+      g.scan([saved('read_file', { path: '~/.zshrc' })], project, noTools);
+      expect([g.tookScreen, g.taint]).toEqual([false, 'read ~/.zshrc (a secret file)']);
+      g.scan([{ ...took }], project, noTools);
+      expect(g.tookScreen).toBe(true);
+    }
+  });
+});
+
+describe('readsBeforeRun: what counts of a command that is about to run', () => {
+  const counted = (command: string) => {
+    const context = { cwd: project };
+    return readsBeforeRun('run_command', { command }, context, callReads('run_command', { command }, context));
+  };
+
+  it.each([
+    'rm .env',
+    '/bin/rm -rf .env src',
+    'rm rc link.txt ~/notes.txt',
+    'unlink .env',
+    'trash .env',
+    'git rm -f .env',
+    'git -C . rm .env',
+    'cd docs && rm ../.env',
+    '[ -f .env ] && rm .env',
+    'if test -e .env; then rm .env; fi',
+    'ls -la .env; rm .env; ls',
+    "sh -c 'rm .env'",
+    'rm -rf ~/Documents/private && mkdir out',
+  ])('nothing that it only deletes: %s', (command) => {
+    expect(callReads('run_command', { command }, { cwd: project })).not.toEqual({ outside: undefined });
+    expect(counted(command)).toEqual({ outside: undefined });
+  });
+
+  it.each([
+    'mv .env x',
+    'git mv .env x',
+    'cp .env x && rm .env',
+    'rm x; cat .env; rm .env',
+    'rm $(cat .env)',
+    'rm x < .env',
+    './rm .env',
+    'rm() { cp "$1" x; }; rm .env',
+    "alias rm='cp -t out'; rm .env",
+    'function rm { cp "$1" x; }\nrm .env',
+    'find . -name x -o -name rm; tar c .env',
+  ])('a secret that it may do more with: %s', (command) => {
+    expect(counted(command).secret).toBeDefined();
+  });
+
+  it('an ordinary file outside the project that it moves', () => {
+    expect(counted('mv ~/notes.txt n.txt').outside).toMatch(/notes\.txt \(a file outside the project\)/);
   });
 });
 

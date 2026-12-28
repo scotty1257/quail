@@ -23,21 +23,14 @@ import {
   type ToolResult,
   traitsOf,
 } from '../tools/registry';
+import type { Reads } from '../tools/sensitive';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
+import type { FilePlace } from '../util/plainfile';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
-import {
-  callReads,
-  type Egress,
-  type EgressGuard,
-  egressReason,
-  lookBefore,
-  outputTaint,
-  printedTaint,
-  sendsOut,
-} from './egress';
+import { type Egress, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint, sendsOut } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
@@ -47,6 +40,7 @@ import { firstIssue } from './refused';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { type LengthStop, type Salvaged, salvageNote, salvageNotice, stoppedAt, stopRemedy } from './salvage';
+import { isShareable, pictureSharing, sharesToolPictures, sharesWith } from './sharedpicture';
 import { projectPath, stuckNote } from './stuck';
 import {
   admitCall,
@@ -109,6 +103,8 @@ export interface ToolRunnerHost {
   readonly allowedTools?: Set<string>;
   /** The owner turned web search off, though the model may still have the tool (Session.offersSearch). */
   readonly searchOff: boolean;
+  /** A subagent's session: the owner doesn't see its notices. */
+  readonly ephemeral: boolean;
   /** Nobody is there to answer (a scheduled run): only a call that looks something up runs (src/agent/unattended.ts). */
   readonly unattended: boolean;
   /** Then: the addresses it may open. */
@@ -171,6 +167,8 @@ interface Judged {
   risk: Risk;
   /** What the call is judged under (EgressPolicy.callEgress): what it could send out, when it sends anything. */
   egress: Egress | undefined;
+  /** What the call reads (EgressPolicy.readsOfCall), for the guard to note once it runs. */
+  reads: Reads;
   need: Approval;
 }
 
@@ -236,6 +234,8 @@ export class ToolRunner {
       if (images?.length) {
         message.images = images;
         message.takenFor = serverOf(this.host.config.host, this.host.model);
+        message.takenBy = admitted.name;
+        if (shown?.shareable) message.shareable = true;
       }
       // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
       if (shown?.map) message.map = shown.map;
@@ -298,7 +298,7 @@ export class ToolRunner {
     }
 
     const judged = this.judge(tool, args, isText || state.sentBack !== undefined, opts.signal);
-    let { risk, egress } = judged;
+    let { risk, egress, reads } = judged;
     answer.risk = risk;
     const label = answer.label;
     if (this.planModeStops(name, risk)) {
@@ -352,7 +352,7 @@ export class ToolRunner {
     let editNote = '';
     let askedAbout: AskedAbout | undefined;
     let approvedFiles: readonly string[] | undefined;
-    let shownFiles: ToolContext['shownFiles'];
+    let shownSend: ToolContext['shownSend'];
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -370,7 +370,7 @@ export class ToolRunner {
         yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
-      ({ askedAbout, approvedFiles, shownFiles } = asked);
+      ({ askedAbout, approvedFiles, shownSend } = asked);
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
         // Esc while the hooks judged it.
@@ -390,7 +390,7 @@ export class ToolRunner {
         }
         args = edited.args;
         // Unset when the change changed nothing.
-        if (edited.judged) ({ risk, egress } = edited.judged);
+        if (edited.judged) ({ risk, egress, reads } = edited.judged);
         answer.risk = risk;
         answer.label = tool.label?.(args as never) ?? answer.label;
         editNote = editedNote(asked.edit);
@@ -414,6 +414,9 @@ export class ToolRunner {
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
+    /** Whether tools' pictures were shared as the call started. */
+    let sharedBefore = false;
+    let pictureOf: FilePlace | undefined;
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
@@ -427,20 +430,24 @@ export class ToolRunner {
         return 'stop';
       }
       started = Date.now();
+      sharedBefore = sharesToolPictures(this.host.config);
+      const common = this.host.ctx(opts.signal, {
+        path: approvedPathFor(name, args, this.host.cwd, need.ask, tool),
+        files: approvedFiles,
+      });
       const ctx: ToolContext = {
-        ...this.host.ctx(opts.signal, {
-          path: approvedPathFor(name, args, this.host.cwd, need.ask, tool),
-          files: approvedFiles,
-        }),
+        ...common,
+        canSeeImages: async (of) => !!(await common.canSeeImages?.()) || this.mayShowHosted(tool, args, of),
         // Commands that ran without a human looking at them are sandboxed.
         sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
         // After a secret, the sandbox also cuts the network off, and for a call that reads outside the project itself.
         offline: this.host.policy.offline(egress),
         envAtStart: before?.values[0],
         askedAbout,
-        shownFiles,
+        shownSend,
         approvedFor: need.ask && need.covers !== undefined ? { what: need.covers, once: !!need.once } : undefined,
       };
+      if (!refused) this.host.policy.noteBeforeRun(tool, args, reads);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =
         refused ??
@@ -465,7 +472,8 @@ export class ToolRunner {
         result = r.result;
         stopAfter = r.stop;
       }
-      this.host.egress.note(callReads(name, args, this.host.policy.taintContext(tool)));
+      // What the call made can be a way to a secret too: a link, a copy of a folder.
+      this.host.egress.note(this.host.policy.readsOfCall(tool, args));
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
@@ -492,8 +500,12 @@ export class ToolRunner {
         passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
       });
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
-      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined }; // for the guard only
+      pictureOf = result.pictureOf;
+      // Not for the model or the owner.
+      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined, pictureOf: undefined };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
+      const stay = this.picturesStayNotice();
+      if (stay) yield { type: 'notice', text: stay };
       result = { ...result, ownerNotice: undefined };
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
@@ -592,6 +604,8 @@ export class ToolRunner {
       finance: result.finance,
       card: result.card,
       failed: !!traits.writesPath && !!result.isError,
+      // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
+      shareable: sharedBefore && sharesToolPictures(this.host.config) && this.isShareable(tool, args, pictureOf),
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
@@ -601,6 +615,35 @@ export class ToolRunner {
     if (stuck) this.host.strike(state, 'kept failing the same tests after edits', true);
     else if (result.isError)
       this.strike(state, name, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /** Whether a picture this call takes may ever go to a hosted model. `file`: the one it is of (ToolResult.pictureOf). */
+  private isShareable(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    file: FilePlace | undefined,
+    tookScreen = this.host.policy.tookScreen(),
+  ): boolean {
+    return isShareable(tool.name, args, this.host.policy.taintContext(tool), { file, tookScreen });
+  }
+
+  /**
+   * Whether the session's model is a hosted one that may have the picture this call is about to take. One that it would
+   * have had but for the picture of the screen is noted, for picturesStayNotice.
+   */
+  private mayShowHosted(tool: ToolDef, args: Record<string, unknown>, file: FilePlace | undefined): boolean {
+    if (!sharesWith(pictureSharing(this.host.config, this.host.model))) return false;
+    if (this.isShareable(tool, args, file)) return true;
+    if (this.isShareable(tool, args, file, false)) this.host.egress.picturesStay ??= 'untold';
+    return false;
+  }
+
+  /** What the owner is told, once a conversation, when a picture of the screen first keeps another picture here. */
+  private picturesStayNotice(): string | undefined {
+    const { egress, ephemeral } = this.host;
+    if (ephemeral || egress.picturesStay !== 'untold') return undefined;
+    egress.picturesStay = 'told';
+    return 'A command in this conversation took a picture of the screen, so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.';
   }
 
   /** Counts a failed or refused call of the tool towards the heavy model, unless it asks that model itself. */
@@ -640,8 +683,9 @@ export class ToolRunner {
   private judge(tool: ToolDef, args: Record<string, unknown>, recovered: boolean, signal: AbortSignal): Judged {
     return inOneLook(() => {
       const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(signal)) : tool.risk;
-      const egress = this.host.policy.callEgress(tool, args);
-      return { risk, egress, need: this.host.approval(tool, args, risk, egress, recovered) };
+      const reads = this.host.policy.readsOfCall(tool, args);
+      const egress = this.host.policy.callEgress(tool, args, reads);
+      return { risk, egress, reads, need: this.host.approval(tool, args, risk, egress, recovered) };
     });
   }
 
@@ -733,7 +777,7 @@ export class ToolRunner {
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownFiles` what their yes is about.
+   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownSend` what their yes is about.
    */
   private async askToRun(
     tool: ToolDef,
@@ -744,7 +788,7 @@ export class ToolRunner {
     opts: CallOptions,
   ): Promise<
     | { declined: ApprovalAnswer }
-    | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownFiles'>)
+    | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownSend'>)
   > {
     const approvedFiles = traitsOf(tool)
       .readsFiles?.(args)
@@ -752,15 +796,15 @@ export class ToolRunner {
     const isDiff = tool.preview && traitsOf(tool).writesPath && typeof args.path === 'string';
     const askedAbout = isDiff ? await fileAskedAbout(this.host.cwd, String(args.path)) : undefined;
     const looking = this.host.ctx(opts.signal);
-    const shownFiles = await tool.filesShown?.(args as never, looking).catch(() => undefined);
-    const ctx = { ...looking, askedAbout, shownFiles };
+    const shownSend = await tool.sendShown?.(args as never, looking).catch(() => undefined);
+    const ctx = { ...looking, askedAbout, shownSend };
     const preview = await tool.preview?.(args as never, ctx).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.
-    const about = { askedAbout, approvedFiles, shownFiles };
+    const about = { askedAbout, approvedFiles, shownSend };
     if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, ...about };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
     return about;
