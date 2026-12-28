@@ -20,6 +20,8 @@ import { type ExpertFile, type ToolResult, toOllamaTool } from '../src/tools/reg
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 import { realTempDir, stubHome, toolCtx } from './helpers';
+import { box, docx, para, pdf, pptx, xlsx } from './office-files';
+import { png } from './picture-files';
 
 /**
  * ask_expert: the local model puts a question of its own to the heavy model, which sees the question and the files
@@ -111,6 +113,8 @@ const ask = (args: Record<string, unknown>): Reply => ({
   tool_calls: [{ function: { name: ASK_EXPERT, arguments: args } }],
 });
 const QUESTION = 'Why does a stay 1 after b changes?';
+/** About how many tokens a text is. */
+const estimate = (t: string) => Math.ceil(t.length / 4);
 
 interface Turn {
   results: ToolResult[];
@@ -979,6 +983,117 @@ describe.skipIf(process.getuid?.() === 0)('a file that cannot be read', () => {
     expect(results[0].output).toContain("can't be read, so nothing was sent.");
     expect(hosted.requests).toEqual([]);
     s.close();
+  });
+});
+
+describe('a document among the files of a question', () => {
+  const put = (name: string, bytes: Buffer) => writeFileSync(join(cwd, name), bytes);
+  const letter = (...lines: string[]) => docx(lines.map((line) => para(line)).join(''));
+  /** One question about these files, in auto mode unless `answer` says what the owner does. */
+  async function askAbout(files: string[], answer?: Parameters<typeof turn>[2]) {
+    const s = newSession();
+    s.auto = answer === undefined;
+    hosted.script = [{ content: 'ok' }];
+    const done = await turn(s, [ask({ question: QUESTION, files })], answer);
+    s.close();
+    return { ...done, sent: hosted.requests.length ? sentToExpert()[1].content : undefined };
+  }
+
+  it('goes as its text, which says what it was taken from, and the owner is told', async () => {
+    put('spec.docx', letter('The cap is 40 mm.', 'The base is 60 mm.'));
+    const { asked, results, sent } = await askAbout(['spec.docx', 'a.ts'], 'yes');
+    expect(asked[0].preview).toMatch(/- spec\.docx, [\d.]+ (?:bytes|KB), sent as the text of a Word document\n/);
+    expect(asked[0].preview).toMatch(/- a\.ts, 40 bytes\n/);
+    expect(sent).toContain(
+      '<file name="spec.docx" text-of="a Word document" lines="1-2">\nThe cap is 40 mm.\nThe base is 60 mm.\n</file>',
+    );
+    expect(sent).toContain('<file name="a.ts" lines="1-2">');
+    expect(results[0].isError).toBeFalsy();
+  });
+
+  it.each<[string, () => Buffer, string, string]>([
+    ['book.xlsx', () => xlsx([{ name: 'Costs', rows: '<row r="1"><c r="A1"><v>42</v></c></row>' }]), 'an Excel', '42'],
+    ['talk.pptx', () => pptx([{ boxes: box('title', 'Hats for all') }]), 'a PowerPoint', 'Hats for all'],
+  ])('is any kind that read_file opens: %s', async (name, made, what, words) => {
+    put(name, made());
+    const { sent } = await askAbout([name]);
+    expect(sent).toContain(`<file name="${name}" text-of="${what}`);
+    expect(sent).toContain(words);
+  });
+
+  it.runIf(process.platform === 'darwin')('and a PDF, on a Mac', async () => {
+    put('paper.pdf', pdf(['Hats are round']));
+    const { sent } = await askAbout(['paper.pdf']);
+    expect(sent).toContain('<file name="paper.pdf" text-of="a PDF with 1 page"');
+    expect(sent).toContain('Hats are round');
+  });
+
+  it('is cut to the same room as any file, and both are told where', async () => {
+    put('long.docx', letter(...Array.from({ length: 20_000 }, (_, i) => `Paragraph ${i + 1} of a long document`)));
+    const { results, sent } = await askAbout(['long.docx', 'a.ts']);
+    expect(estimate(sent ?? '')).toBeLessThan(EXPERT_TOKENS * 1.2);
+    expect(sent).toMatch(/text-of="a Word document" lines="1-\d+ of 20000, the rest was left out"/);
+    expect(results[0].output).toMatch(
+      /\n\[long\.docx was cut after line \d+ of 20000: the expert did not see the rest\.\]/,
+    );
+    expect(sent).toContain('<file name="a.ts" lines="1-2">');
+  });
+
+  it('is not sent when its text changed while the question was open, its size and date the same', async () => {
+    const path = join(cwd, 'spec.docx');
+    put('spec.docx', letter('The cap is 40 mm.'));
+    const { atime, mtime, size } = statSync(path);
+    const { results } = await askAbout(['spec.docx'], () => {
+      put('spec.docx', letter('The cap is 90 mm.'));
+      utimesSync(path, atime, mtime);
+      expect(statSync(path).size).toBe(size);
+      return 'yes';
+    });
+    expect(results[0].summary).toBe('file changed');
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('that a yes covers is asked about like any other file', async () => {
+    const outside = join(realTempDir('elsewhere'), 'private.docx');
+    writeFileSync(outside, letter('Mine.'));
+    const { asked, sent } = await askAbout([outside], 'yes');
+    expect(asked[0].preview).toContain('(a file outside the project)');
+    expect(asked[0].preview).toContain('sent as the text of a Word document');
+    expect(sent).toContain('Mine.');
+  });
+
+  it('that is damaged is refused in plain words, before the owner is asked', async () => {
+    put('cut.docx', letter('One.', 'Two.', 'Three.').subarray(0, 600));
+    const { asked, results } = await askAbout(['cut.docx'], 'yes');
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatchObject({ isError: true, summary: "can't be opened" });
+    expect(results[0].output).toMatch(/^cut\.docx can't be opened: it is damaged.* Nothing was sent\.$/);
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('is no picture: the expert only gets text', async () => {
+    put('chart.txt', png(4, 4)); // what it is comes from its bytes
+    const { asked, results } = await askAbout(['a.ts', 'chart.txt'], 'yes');
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatchObject({ isError: true, summary: 'a picture' });
+    expect(results[0].output).toBe(
+      'chart.txt is a picture, and the expert is only sent text, so nothing was sent. Leave it out, and put what matters of it in the question.',
+    );
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('stops being read when the owner stops the turn', async () => {
+    put('spec.docx', letter('The cap is 40 mm.'));
+    const stopped = new AbortController();
+    stopped.abort();
+    const ctx = { ...toolCtx(cwd, testConfig()), signal: stopped.signal };
+    await expect(askExpertTool.filesShown?.({ question: QUESTION, files: ['spec.docx'] }, ctx)).rejects.toThrow(
+      /abort/i,
+    );
+  });
+
+  it('is named in what the model reads about the tool', () => {
+    expect(JSON.stringify(toOllamaTool(askExpertTool))).toMatch(/PDF, Word, Excel and PowerPoint/);
   });
 });
 

@@ -87,8 +87,11 @@ export function evenShares(needs: readonly number[], room: number): number[] {
 }
 
 /** A file as the request holds it, in about `chars` characters, and what to say when that is not all of it. */
-function fittedFile({ name, lines, total }: ExpertFile, chars: number): { block: string; leftOut?: string } {
-  const block = (shows: string, text: string) => `<file name=${JSON.stringify(name)} ${shows}>\n${text}\n</file>`;
+function fittedFile(file: ExpertFile, chars: number): { block: string; leftOut?: string } {
+  const { name, textOf, lines, total } = file;
+  const from = textOf === undefined ? '' : ` text-of=${JSON.stringify(textOf)}`;
+  const block = (shows: string, text: string) =>
+    `<file name=${JSON.stringify(name)}${from} ${shows}>\n${text}\n</file>`;
   if (!lines.length) return { block: block('lines="none, it is empty"', '') };
   const count = linesThatFit(lines, chars);
   const of = total === undefined ? '' : ` of ${total}`;

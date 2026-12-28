@@ -147,6 +147,8 @@ export interface ShownFile {
 /** A file for the heavy model to read with a question: its name, and as many of its lines as were read. */
 export interface ExpertFile {
   name: string;
+  /** The document whose text the lines are (`a PDF with 3 pages`); undefined for a text file, whose own they are. */
+  textOf?: string;
   lines: string[];
   /** How many lines the file has; undefined when reading stopped before its end. */
   total?: number;

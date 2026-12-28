@@ -4,12 +4,13 @@ import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { missingKeyAdvice } from '../advice';
 import { type Config, routeModel } from '../config';
+import { DocumentError, openDocument } from '../documents';
 import { expertAsk } from '../interaction/expertask';
 import { questionText } from '../interaction/question';
 import { isHosted, missingKey, remoteModel } from '../llm/providers';
 import { inOneLook, realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { sandboxRootProblem } from '../sandbox';
-import { type LineRange, linesInFile } from '../util/filetext';
+import { linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { specialFileNote, specialKind } from '../util/plainfile';
 import { inOneLine } from '../util/text';
@@ -154,9 +155,34 @@ function unaskable(args: { question: string }, ctx: ToolContext): ToolResult | u
     );
 }
 
-/** A file's text for the expert, undefined when it has none: the one place that reads it, whatever its kind. */
-const readText = (path: string, signal: AbortSignal): Promise<LineRange | undefined> =>
-  linesInFile(path, { start: 1, count: Number.POSITIVE_INFINITY, room: READ_CHARS, perLine: 1, signal });
+/** What a file has for the expert: its lines, or those of the document it is. */
+type FileText = Pick<ExpertFile, 'textOf' | 'lines' | 'total'>;
+
+/**
+ * A file's text for the expert, undefined when it has none: the one place that reads it, whatever its kind. A PDF, Word,
+ * Excel or PowerPoint file gives the text that read_file shows of it. Throws a DocumentError for one quail can't open.
+ */
+async function readText(
+  path: string,
+  { name, size, signal }: { name: string; size: number; signal: AbortSignal },
+): Promise<FileText | 'picture' | undefined> {
+  const opened = await openDocument(path, { name, size, signal });
+  if (!opened)
+    return linesInFile(path, { start: 1, count: Number.POSITIVE_INFINITY, room: READ_CHARS, perLine: 1, signal });
+  if ('picture' in opened) return 'picture';
+  const { what, lines } = opened;
+  return { textOf: what, lines: linesWithin(lines, READ_CHARS), total: lines.length };
+}
+
+/** The first of a document's `lines` that fit in `chars` characters. No line is longer than that: TextLines breaks them. */
+function linesWithin(lines: readonly string[], chars: number): string[] {
+  let used = 0;
+  const end = lines.findIndex((line) => {
+    used += line.length + 1;
+    return used > chars;
+  });
+  return lines.slice(0, end < 0 ? lines.length : end);
+}
 
 /** A file read for the expert: what is sent of it, its size, and a mark that is another one once either has changed. */
 interface FileRead {
@@ -207,13 +233,21 @@ async function readForExpert(file: string, real: string, ctx: ToolContext): Prom
       `${specialFileNote(file, special)} Nothing was sent.`,
       'not a regular file',
     );
-  let text: LineRange | undefined;
+  let text: Awaited<ReturnType<typeof readText>>;
   try {
-    text = await readText(real, ctx.signal);
+    text = await readText(real, { name: file, size: info.size, signal: ctx.signal });
   } catch (e) {
     if (ctx.signal.aborted) throw e;
+    if (e instanceof DocumentError)
+      return unsendable("can't be opened", `${e.message} Nothing was sent.`, "can't be opened");
     return unreadable(file);
   }
+  if (text === 'picture')
+    return unsendable(
+      'a picture',
+      `${file} is a picture, and the expert is only sent text, so nothing was sent. Leave it out, and put what matters of it in the question.`,
+      'a picture',
+    );
   if (!text)
     return unsendable(
       'a binary file',
@@ -236,9 +270,7 @@ function filesShown(args: Record<string, unknown>, ctx: ToolContext): Promise<Sh
       const real = realTarget(resolvePath(ctx.cwd, file));
       if (real === undefined) return { file, says: "can't be read" };
       const read = await readForExpert(file, real, ctx);
-      return 'told' in read
-        ? { file, real, says: read.shown }
-        : { file, real, says: sizeText(read.size), mark: read.mark };
+      return 'told' in read ? { file, real, says: read.shown } : { file, real, says: saysOf(read), mark: read.mark };
     }),
   );
 }
@@ -257,6 +289,10 @@ function sendable(file: string, ctx: ToolContext): string | undefined {
     return allowed ? real : undefined;
   });
 }
+
+/** What the question says of a file that can go: its size, and what goes in place of a document. */
+const saysOf = ({ size, file: { textOf } }: FileRead): string =>
+  textOf === undefined ? sizeText(size) : `${sizeText(size)}, sent as the text of ${textOf}`;
 
 /** A file's size as the question shows it. */
 function sizeText(size: number): string {
@@ -319,7 +355,7 @@ export const askExpertTool = defineTool({
     files: z
       .preprocess(fileList, z.array(z.string()))
       .optional()
-      .describe(`Paths of the text files it should read, at most ${EXPERT_FILES}`),
+      .describe(`Paths of the files it should read, at most ${EXPERT_FILES}: text, or PDF, Word, Excel and PowerPoint`),
   }),
   risk: 'write',
   traits: traitsFor({
