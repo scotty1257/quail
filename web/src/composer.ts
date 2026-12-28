@@ -1,5 +1,6 @@
 import { descriptorFor } from '../../src/interaction/commands';
 import { routeInput } from '../../src/interaction/input';
+import { isQuoted } from '../../src/util/mdtext';
 import type { Connection } from './connection';
 import { changesDefaults, forgetModels } from './modelpicker';
 import type { BrowseStep } from './senthistory';
@@ -158,12 +159,13 @@ export function commandMatches(list: CommandEntry[], typed: string): CommandEntr
 
 /**
  * The @ mention the caret is in: where it starts and what has been typed after the @. Undefined when the caret is not
- * in one; an @ inside a word (an email address) is not a mention.
+ * in one; an @ inside a word (an email address) is not a mention, and nor is one on a quote line, which the engine
+ * doesn't read.
  */
 export function mentionAt(text: string, caret: number): { start: number; prefix: string } | undefined {
   const before = text.slice(0, caret);
   const match = /(^|[ \t\n\r\f\v])@((?:\\ |[^ \t\n\r\f\v@])*)$/.exec(before);
-  if (!match) return undefined;
+  if (!match || isQuoted(text, caret)) return undefined;
   return { start: before.length - match[2].length - 1, prefix: match[2].replace(/\\ /g, ' ') };
 }
 

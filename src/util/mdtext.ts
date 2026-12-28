@@ -242,3 +242,23 @@ export function codeSpan(words: string): string {
 
 /** The fence for a code block that holds `text`: longer than any run of backticks in it, which would close it early. */
 export const fenceFor = (text: string): string => '`'.repeat(Math.max(3, longestRun(text) + 1));
+
+/**
+ * `text` with its Markdown quotes blanked: a space for each character, so that everything else stands where it did.
+ *
+ * Words on a quote line are somebody else's (part of an answer, a letter, a web page) though they are in the owner's
+ * message, so nothing they name may be read: a model that writes `@~/.ssh/id_rsa` would have the key attached by whoever
+ * quotes it. Every line that starts as a quote does counts as one, in a block of code too: a quote that is missed reads
+ * a file, and a line of the owner's own taken for one only leaves a file out. For the same reason a line starts after a
+ * line separator (U+2028) too, as a text box shows it, but doesn't end at one.
+ */
+export function withoutQuotes(text: string): string {
+  return text.replace(/^ {0,3}>[^\n\r]*/gm, (quote) => ' '.repeat(quote.length));
+}
+
+/** Whether a caret at `at` is on a quote line (withoutQuotes), after its `>`. */
+export function isQuoted(text: string, at: number): boolean {
+  const before = text.slice(0, at);
+  const line = Math.max(before.lastIndexOf('\n'), before.lastIndexOf('\r')) + 1;
+  return /^ {0,3}>/m.test(before.slice(line));
+}

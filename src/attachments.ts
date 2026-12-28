@@ -11,6 +11,7 @@ import { decide, type Rules, readBlocked } from './settings';
 import { imageMime } from './tools/toolimages';
 import { convertPicture, uprightPhoto } from './util/convertpicture';
 import { decodeText } from './util/filetext';
+import { withoutQuotes } from './util/mdtext';
 import { mentionsIn, PATH_SPACE, pathsIn } from './util/pathwords';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
@@ -191,12 +192,13 @@ function withoutBrackets(word: string): string {
 /**
  * Every path `text` could have quail attach: its @mentions and bare or quoted image paths, keyed as expandMentions
  * and extractImages read them. An edit compares the old message's with the new one's, so that only paths the owner
- * added are read. It over-collects (a word in quotes is tried both ways), which only ever attaches less.
+ * added are read. It over-collects (a word in quotation marks is tried both ways, and what a quote line names is never
+ * read but is here), which only ever attaches less.
  */
 export function namedPaths(text: string): Set<string> {
   const paths = new Set<string>();
-  for (const { raw } of mentionsIn(text)) paths.add(writtenPath(raw));
-  for (const { raw } of pathsIn(text)) {
+  for (const { raw } of mentionsIn(text, { quoted: true })) paths.add(writtenPath(raw));
+  for (const { raw } of pathsIn(text, { quoted: true })) {
     const token = pathToken(raw);
     if (IMAGE_RE.test(token)) paths.add(token);
   }
@@ -295,7 +297,8 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
  *
  * Read rules apply as they do to read_file, with one difference: the user typed the mention, so an ask rule counts as
  * approved. A deny rule still wins, and a directory listing leaves out what a deny rule covers. Secret paths
- * (secretPathReason) are attached without asking, because the user named them explicitly.
+ * (secretPathReason) are attached without asking, because the user named them explicitly. What a Markdown quote in the
+ * message names, the user didn't: nothing on a quote line is attached or noted (withoutQuotes).
  */
 export function expandMentions(
   text: string,
@@ -371,7 +374,8 @@ const IN_PIPED = 'it is inside text that was piped in';
  * The files `piped` names, less those in `known`: the names it came with, and the ones the typed words name. What is
  * left is what the owner typed into it in an edit, expecting it to be attached. An `@word` that names no file and
  * doesn't look like one is passed over, as expandMentions does, and a path without an `@` unless it is a picture that
- * `barePaths` would attach. A path that `refuses` keeps the sender from is named the same whether or not it is there.
+ * `barePaths` would attach. So is a name on a quote line, which is attached nowhere. A path that `refuses` keeps the
+ * sender from is named the same whether or not it is there.
  */
 export function namedInPiped(
   piped: string,
@@ -380,7 +384,7 @@ export function namedInPiped(
   { barePaths = false, refuses }: { barePaths?: boolean; refuses?: Refuses } = {},
 ): NotAttached[] {
   const mentioned = new Set([...mentionsIn(piped)].map(({ raw }) => writtenPath(raw)));
-  return [...namedPaths(piped)].flatMap((name) => {
+  return [...namedPaths(withoutQuotes(piped))].flatMap((name) => {
     if (known.has(name) || !(mentioned.has(name) || barePaths)) return [];
     const found = findMention(cwd, name, refuses);
     if (!found && !(mentioned.has(name) && looksLikePath(name))) return [];

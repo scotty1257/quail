@@ -5,6 +5,8 @@
  * exceeded".
  */
 
+import { withoutQuotes } from './mdtext';
+
 /**
  * ASCII whitespace, the only whitespace that ends a path, for a character class. Of all spaces a terminal escapes just
  * these when a file is dragged in, and macOS puts a narrow no-break space (U+202F) before AM/PM in a screenshot's name:
@@ -40,20 +42,32 @@ function quoteEnd(text: string, from: number): number | undefined {
   return close > from + 1 ? close + 1 : undefined;
 }
 
-/** What could be a path in `text`: each quoted span (`raw` is what is inside it) and each word, in order. */
-export function* pathsIn(text: string): Generator<{ start: number; end: number; raw: string }> {
+/**
+ * What could be a path in the words of a message that aren't quoted (withoutQuotes): each span in quotation marks (`raw`
+ * is what is inside it) and each word, in order. `quoted` has those on quote lines too: for a list of the paths not to
+ * read, never for one of what to read.
+ */
+export function* pathsIn(
+  message: string,
+  { quoted = false } = {},
+): Generator<{ start: number; end: number; raw: string }> {
+  const text = quoted ? message : withoutQuotes(message);
   let at = indexFrom(text, NOT_SPACE, 0);
   while (at < text.length) {
-    const quoted = quoteEnd(text, at);
-    const end = quoted ?? wordEnd(text, at);
-    if (quoted !== undefined) yield { start: at, end, raw: text.slice(at + 1, end - 1) };
+    const close = quoteEnd(text, at);
+    const end = close ?? wordEnd(text, at);
+    if (close !== undefined) yield { start: at, end, raw: text.slice(at + 1, end - 1) };
     else if (end > at) yield { start: at, end, raw: text.slice(at, end) };
     at = indexFrom(text, NOT_SPACE, Math.max(end, at + 1));
   }
 }
 
-/** Each `@path` in `text` that starts a word: where its `@` is, and the path as written after it. */
-export function* mentionsIn(text: string): Generator<{ start: number; raw: string }> {
+/**
+ * Each `@path` that starts a word: where its `@` is, and the path as written after it. Those on quote lines are not
+ * among them, unless `quoted` asks for them as in pathsIn.
+ */
+export function* mentionsIn(message: string, { quoted = false } = {}): Generator<{ start: number; raw: string }> {
+  const text = quoted ? message : withoutQuotes(message);
   let at = text.indexOf('@');
   while (at >= 0) {
     const startsWord = at === 0 || indexFrom(text, NOT_SPACE, at - 1) === at;

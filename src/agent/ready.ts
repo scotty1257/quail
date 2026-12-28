@@ -20,6 +20,7 @@ import { modelVision } from '../llm/client';
 import { hasLocalProjector } from '../models/local';
 import type { Rules } from '../settings';
 import { imageMimeOf } from '../tools/toolimages';
+import { withoutQuotes } from '../util/mdtext';
 
 /**
  * The one pipeline every front end (the terminal, the desktop app and quail web, quail -p) puts a user's message
@@ -113,7 +114,7 @@ export function attachmentChips(files: string[], images: string[]): string {
 /**
  * A draft with what its owner's words name attached: files and folders (expandMentions) and images (by `@`, or any
  * typed path for a sender with `barePaths`), all read from the owner's words alone, never from a file they attached
- * (#230). Reads the disk but asks nothing of the model.
+ * (#230) or from a quote in them (withoutQuotes). Reads the disk but asks nothing of the model.
  */
 export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): PreparedMessage {
   const carried = draft.images ?? [];
@@ -133,7 +134,7 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
     : readImageMentions(value, cwd, rules, refuses, unread);
   const ownWords = att.text + kept + input;
   // An edit can type a name into the piped text it keeps. It isn't read there, and the owner has to know.
-  const inPiped = namedInPiped(kept, cwd, new Set([...unread, ...namedPaths(value)]), {
+  const inPiped = namedInPiped(kept, cwd, new Set([...unread, ...namedPaths(withoutQuotes(value))]), {
     barePaths: sender.barePaths,
     refuses,
   });

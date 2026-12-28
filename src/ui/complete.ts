@@ -1,5 +1,6 @@
 import { mentionRank } from '../interaction/mentionpaths';
 import { folded } from '../store/match';
+import { isQuoted } from '../util/mdtext';
 
 export interface Suggestion {
   /** Text that replaces the token. */
@@ -101,7 +102,10 @@ export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
     return ranked;
   };
 
-  /** Completion for the token at the cursor: slash commands at the start of the input, `@path` mentions anywhere. */
+  /**
+   * Completion for the token at the cursor: slash commands at the start of the input, `@path` mentions anywhere but on a
+   * quote line, where none is read.
+   */
   return function complete(
     value: string,
     cursor: number,
@@ -116,7 +120,7 @@ export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
     }
     // ASCII whitespace only ends the token: a name may hold U+202F, as a macOS screenshot's does.
     const m = before.match(/(?:^|[ \t\n\r\f\v])@((?:[^ \t\n\r\f\v\\]|\\ )*)$/);
-    if (!m) return;
+    if (!m || isQuoted(value, cursor)) return;
     // Folded, so that an accent typed after its letter is not looked for among what the letter alone found.
     const q = folded(m[1].replace(/\\ /g, ' '));
     const start = cursor - m[1].length - 1;
