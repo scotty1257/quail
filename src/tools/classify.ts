@@ -731,10 +731,16 @@ function runsItsInput([program, ...args]: string[]): boolean {
 const FOLDER_CHANGERS = new Set(['cd', 'pushd', 'popd', 'chdir']);
 
 /**
- * A leading `cd DIR &&` or `cd DIR;` written plainly: no quotes, `~`, `$`, globs or options, and one folder. Small
- * models put `cd <project> &&` in front of most commands.
+ * A leading `cd DIR &&` or `cd DIR;` written plainly: no `~`, `$`, globs or options, and one folder. Small models put
+ * `cd <project> &&` in front of most commands, and quote it when the name has a space (`cd "house search"`,
+ * `cd house\ search`). In quotes only letters, digits, spaces and punctuation that means nothing to a shell count,
+ * so the name is what is written. Read it with cdFolder.
  */
-const LEADING_CD = /^[ \t]*cd[ \t]+([\w./@%+,:=][\w./@%+,:=-]*)[ \t]*(?:&&|;)(?![;&|])/;
+const LEADING_CD =
+  /^[ \t]*cd[ \t]+(?:(["'])([\p{L}\p{N}_ ./@%+,:=()][\p{L}\p{M}\p{N}_ ./@%+,:=()-]*)\1|((?:[\w./@%+,:=]|\\ )(?:[\w./@%+,:=-]|\\ )*))[ \t]*(?:&&|;)(?![;&|])/u;
+
+/** The folder a leading `cd` names, without its quotes or backslashes. */
+const cdFolder = ([, , quoted, plain]: RegExpExecArray): string => quoted ?? plain.replaceAll('\\ ', ' ');
 
 /** Where the rest of a line runs after its leading `cd` (leadingCd). */
 interface LeadingCd {
@@ -755,7 +761,7 @@ interface LeadingCd {
 function leadingCd(cmd: string, root: string): LeadingCd | undefined {
   const match = LEADING_CD.exec(cmd);
   if (!match) return;
-  const target = resolve(root, match[1]);
+  const target = resolve(root, cdFolder(match));
   let real: string;
   try {
     if (!statSync(target).isDirectory()) return;

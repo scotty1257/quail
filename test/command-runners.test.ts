@@ -139,6 +139,7 @@ describe('a leading cd into a system temp folder', () => {
 
   it.each([
     'cd /tmp && ls',
+    'cd "/tmp" && ls',
     'cd /tmp; ls',
     'cd /private/tmp && ls | head -3',
     'cd TEMP && ls -la 2>/dev/null',
@@ -183,7 +184,6 @@ describe('a leading cd into a system temp folder', () => {
     'cd TEMP && source good.sh',
     'cd TEMP && curl x | sh',
     'cd TEMP && cat good.sh | sh',
-    'cd "TEMP" && ls',
   ])('still asks: %j', (command) => {
     expect(asks(at(command))).toBeTruthy();
   });
@@ -198,6 +198,67 @@ describe('a leading cd into a system temp folder', () => {
     expect(commandReadTaint(at('cd TEMP && cat f.txt'), project)).toBeUndefined();
     expect(commandReadTaint(at('cd TEMP && cat ../home/code/f.txt'), project)).toMatch(/outside the project/);
     expect(commandReadTaint(at('cd TEMP && cat ../home/.ssh/id_rsa'), project)).toMatch(/secrets/);
+  });
+});
+
+/**
+ * A folder with a space in its name (`~/Documents/house search`): a model has to quote it, or escape the space, in
+ * front of every command.
+ */
+describe('a leading cd into a folder with a space in its name', () => {
+  beforeAll(() => {
+    mkdirSync(join(project, 'house search', '.git'), { recursive: true });
+    mkdirSync(join(project, 'Käse (alt)'), { recursive: true });
+    mkdirSync(join(home, 'else where'), { recursive: true });
+    symlinkSync(join(home, 'else where'), join(project, 'way out'));
+  });
+  const at = (command: string) => command.replaceAll('PROJECT', project).replaceAll('HOME', home);
+
+  it.each([
+    'cd "house search" && npm test',
+    "cd 'house search' && npm test 2>&1 | tail -5",
+    'cd house\\ search && npm test',
+    'cd "PROJECT/house search" && ls -la; node --test',
+    'cd "PROJECT/house search"; npm test',
+    'cd PROJECT/house\\ search && npm test',
+    'cd "./Käse (alt)" && npm test',
+    'cd "PROJECT" && npm test',
+    `cd "house search" && python3 <<'EOF'\nprint(1)\nEOF`,
+    `sh -c 'cd "house search" && npm test'`,
+  ])('runs unasked: %j', (command) => {
+    expect(asks(at(command))).toBeUndefined();
+  });
+
+  it.each([
+    'cd "HOME/else where" && ls',
+    'cd HOME/else\\ where && ls',
+    'cd "way out" && ls',
+    'cd "house search/../../else where" && ls',
+    'cd "no such folder" && ls',
+    'cd "house search" x && ls',
+    'cd "house search"x && ls',
+    'cd "house search && ls',
+    'cd "house search" && cd .. && ls',
+    'cd "house search" && rm -rf .',
+    'cd "house search" && cat ../../../.ssh/id_rsa',
+    'cd "house search" && echo x > .git/config',
+    'cd "house search/.git" && echo x > config',
+    'cd "house search" & ls',
+    'cd "$PWD/house search" && ls',
+    'cd "house `echo search`" && ls',
+    "cd '~/else where' && ls",
+    'cd "-" && ls',
+    'cd "" && ls',
+    'cd house\\\\ search && ls',
+    'cd "house\nsearch" && ls',
+  ])('still asks: %j', (command) => {
+    expect(asks(at(command))).toBeTruthy();
+  });
+
+  it('what is read there is judged from there', () => {
+    writeFileSync(join(project, 'house search', 'towns.md'), 'Metuchen\n');
+    expect(commandReadTaint('cd "house search" && cat towns.md', project)).toBeUndefined();
+    expect(commandReadTaint('cd "house search" && cat ../../../.ssh/id_rsa', project)).toMatch(/secrets/);
   });
 });
 
