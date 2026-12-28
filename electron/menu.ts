@@ -1,6 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import type { DesktopCommand, RecentFolder, WindowState } from '../web/src/desktop';
 import { asLabel } from './contextmenu';
+import { MAX_RECENT } from './recent';
 
 /**
  * The app's menu bar, as a template built from what the focused window says it shows and the recent folders. Rebuilt
@@ -280,14 +281,17 @@ function helpMenu(send: (c: MenuCommand) => void): MenuItemConstructorOptions {
   };
 }
 
-/** The recent folders, newest first, each reopening in the mode it was last opened in. */
+/**
+ * The recent folders, newest first, each reopening in the mode it was last opened in. Only the newest MAX_RECENT: the
+ * saved list also keeps every pinned folder, however old, and the menu stays as long as it was without them.
+ */
 function openRecent(
   recent: RecentFolder[],
   home: string | undefined,
   send: (c: MenuCommand) => void,
 ): MenuItemConstructorOptions[] {
   if (recent.length === 0) return [{ label: 'No recent folders', enabled: false }];
-  return folderItems(recent, home, send);
+  return folderItems(recent.slice(0, MAX_RECENT), home, send);
 }
 
 function folderItems(
