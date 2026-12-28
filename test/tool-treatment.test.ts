@@ -15,6 +15,7 @@ import { decide, type Rules } from '../src/settings';
 import { calculateTool } from '../src/tools/calc';
 import { apiDocsTool, codeNavTool } from '../src/tools/code';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
+import { askExpertTool } from '../src/tools/expert';
 import { financeTools } from '../src/tools/finance';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
 import { imageGenTool } from '../src/tools/imagegen';
@@ -97,6 +98,7 @@ function builtinTools(): ToolDef[] {
     view3dTool,
     mockupTool,
     imageGenTool(DEFAULTS),
+    askExpertTool,
     screenTool({ session: 'fixed' }),
     skillTool([skill as never]),
     taskTool(BUILTIN_AGENTS),

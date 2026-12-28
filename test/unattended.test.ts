@@ -88,7 +88,7 @@ describe('an unattended turn', () => {
     expect(offered).toEqual(
       expect.arrayContaining(['now', 'memory', 'notes', 'todos', 'weather', 'read_file', 'grep']),
     );
-    for (const name of ['run_command', 'screen', 'view3d', 'mockup', 'generate_image', 'ask_user'])
+    for (const name of ['run_command', 'screen', 'view3d', 'mockup', 'generate_image', 'ask_user', 'ask_expert'])
       expect(offered).not.toContain(name);
     expect(request.messages.at(-1)?.content).toContain('This message comes from a schedule the user set up.');
     expect(request.messages[0].content).not.toMatch(/run_command|ask_user/);

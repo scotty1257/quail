@@ -33,6 +33,7 @@ import { ASK_USER, askUserTool } from '../tools/ask';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
+import { ASK_EXPERT, askExpertTool, expertFor } from '../tools/expert';
 import { financeTools } from '../tools/finance';
 import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { imageGenTool } from '../tools/imagegen';
@@ -78,7 +79,14 @@ function groundingTaint(s: Session): string | undefined {
   return s.egress.taint;
 }
 
-export function toolsFor(mode: Mode, c: Config): ToolDef[] {
+/**
+ * ask_expert, when a session on `model` has an expert to ask as it starts. The tool list is part of the cached prefix,
+ * so it stays as it is when that changes later: a call then says why nothing was asked.
+ */
+const expertTools = (c: Config, model: string): ToolDef[] => ('model' in expertFor(c, model) ? [askExpertTool] : []);
+
+/** The tools of a mode, for a session on `model`. */
+export function toolsFor(mode: Mode, c: Config, model = c.models[mode]): ToolDef[] {
   switch (mode) {
     case 'ask':
       return [...webTools(c), calculateTool, nowTool, ...locationTools, ...financeTools];
@@ -102,6 +110,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         mockupTool,
         imageGenTool(c),
         askUserTool,
+        ...expertTools(c, model),
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -122,13 +131,14 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         // Core, not extra: a question is asked in the middle of the work, by a model that should not have to look for
         // the way to ask.
         askUserTool,
+        ...expertTools(c, model), // core for the same reason
         ...[jobsTool, ...webTools(c), calculateTool, screenTool(), view3dTool, imageGenTool(c)].map(extra),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
     case 'work': {
-      // Eleven or twelve tools, all declared directly: nothing here is rare enough to hide behind tool_search. No plan,
-      // code_nav or screen tool: work is documents and research, and a small model picks badly from more. jobs
+      // Eleven to thirteen tools, all declared directly: nothing here is rare enough to hide behind tool_search. No
+      // plan, code_nav or screen tool: work is documents and research, and a small model picks badly from more. jobs
       // stays because run_command's description, its background result and the job notices all point at it.
       const builtins = [
         readFileTool,
@@ -142,6 +152,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         calculateTool,
         nowTool,
         askUserTool,
+        ...expertTools(c, model),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
@@ -277,6 +288,20 @@ function* settleMockups(s: Session): Generator<AgentEvent, string[]> {
 export const ASK_USER_GUIDE =
   "- ask_user: when a choice is the user's preference and the project does not answer it (which library, which style, which of several designs), ask with ask_user: one question, 2 to 4 options, your recommendation first. Otherwise decide yourself and say what you chose. One question at a time.";
 
+/**
+ * When to ask the heavy model with ask_expert, for code, work and chat mode. Fixed text (part of the cached prefix),
+ * and in it only when the session has the tool. It names what is worth the money and what isn't, since a small model that
+ * is only told it may ask either never does or asks what a search would answer.
+ */
+export const ASK_EXPERT_GUIDE =
+  "- ask_expert: ask a stronger model about a bug that two tries didn't fix, a design with lasting consequences, or a check of a risky change. Not for what a search answers. It sees only your question and the files you name, so say what you tried and quote the exact error. Its answer is advice: check it.";
+
+/** Whether the session has ask_expert, so the prompt only teaches it when it does. */
+const hasExpert = (s: Session) => s.tools.some((t) => t.name === ASK_EXPERT);
+
+/** Code and work mode's section about it, or '' without the tool. */
+const expertSection = (s: Session) => (hasExpert(s) ? `## Asking an expert\n${ASK_EXPERT_GUIDE}` : '');
+
 /** In every mode's prompt. Fixed text, so it stays part of the cached prefix. */
 const NO_EMOJIS = 'Never use emojis.';
 
@@ -338,6 +363,7 @@ function chatPrompt(s: Session): string {
           '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
           ASK_USER_GUIDE,
         ]),
+    hasExpert(s) ? ASK_EXPERT_GUIDE : '',
     hasScreen(s) ? SCREEN_GUIDE : '',
     hasView3d(s) ? VIEW3D_GUIDE : '',
     hasMockup(s) ? MOCKUP_GUIDE : '',
@@ -559,6 +585,7 @@ export function codePrompt(s: Session, style = promptStyle(s.config, s.ownModel)
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
     style === 'prose' ? howToWorkProse(docs) : howToWork(docs),
     `## Questions for the user\n${ASK_USER_GUIDE}`,
+    expertSection(s),
     hasScreen(s) ? `## Apps on screen\n${SCREEN_GUIDE}` : '',
     hasView3d(s) ? `## 3D parts\n${VIEW3D_GUIDE}` : '',
     hasMockup(s) ? `## Mockups\n${MOCKUP_GUIDE}` : '',
@@ -733,6 +760,7 @@ export function workPrompt(s: Session): string {
     "The folder holds documents: notes, drafts, reports, research, data. Treat every file as the user's own work.",
     howToWorkOnDocuments(s.config),
     `## Questions for the user\n${ASK_USER_GUIDE}`,
+    expertSection(s),
     // Everything above is the same for every folder and session; what follows is this folder's.
     [
       '## Environment',
@@ -811,6 +839,11 @@ export function createSession(o: {
    * on the user's skill folders, so runs stay reproducible and comparable with earlier ones.
    */
   skills?: boolean;
+  /**
+   * Offer ask_expert where there is a heavy model to ask (default true). Bench and eval pass false: they measure the
+   * session's own model, and their runs approve themselves, so each could spend money.
+   */
+  expert?: boolean;
   /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. Work mode has none. */
   screen?: boolean;
   /** The surface draws tool cards (see SessionInit.drawsCards); a mode switch and a resume carry it over. */
@@ -978,7 +1011,9 @@ export function createSession(o: {
   }
 
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
-  const tools = toolsFor(o.mode, o.config)
+  const model = o.model ?? o.config.models[o.mode];
+  const tools = toolsFor(o.mode, o.config, model)
+    .filter((t) => o.expert !== false || t.name !== ASK_EXPERT)
     .filter((t) => o.screen !== false || t.name !== SCREEN_TOOL)
     // Unattended, it isn't offered what it could never use. A call of one is refused all the same (unattended.ts).
     .filter((t) => !o.unattended || t.traits?.readsOnly);
@@ -987,11 +1022,7 @@ export function createSession(o: {
   const skills = o.skills !== false && o.mode !== 'ask' ? loadSkills(o.unattended ? undefined : o.cwd) : [];
   if (skills.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, skillTool(skills));
   if (agents.length)
-    tools.splice(
-      tools.indexOf(runCommandTool) + 1,
-      0,
-      taskTool(agents, { model: o.config.models.agent, main: o.model ?? o.config.models[o.mode] }),
-    );
+    tools.splice(tools.indexOf(runCommandTool) + 1, 0, taskTool(agents, { model: o.config.models.agent, main: model }));
   // Start parsing now. A message sent before that is done waits for it, without listing the project a second time.
   let opening = o.mode === 'code' ? prepareRepoIndex(o.cwd) : undefined;
   void opening?.then(() => {
@@ -1002,7 +1033,7 @@ export function createSession(o: {
     config: o.config,
     mode: o.mode,
     cwd: o.cwd,
-    model: o.model ?? o.config.models[o.mode],
+    model,
     tools,
     systemPrompt,
     id,
@@ -1057,6 +1088,12 @@ function newMockups(saved: string | null | undefined): Mockups {
 }
 
 /**
+ * The tools no subagent gets, whatever its file lists. Not ask_user and ask_expert: it reports to the main
+ * conversation, which can ask either, and whose turn counts the questions that cost money.
+ */
+const NOT_FOR_AGENTS: ReadonlySet<string> = new Set(['task', 'exit_plan', SKILL_TOOL, ASK_USER, ASK_EXPERT]);
+
+/**
  * A subagent: a fresh conversation that starts from the parent's frozen prefix — the same system prompt and tool
  * schemas, byte for byte — so its first request reuses what the server already has cached. Its first user message
  * starts with `project`, the <project_files> block the parent sent (the parent's first message starts with it too,
@@ -1065,10 +1102,7 @@ function newMockups(saved: string | null | undefined): Mockups {
  */
 function createAgentSession(parent: Session, def: AgentDef, project: string): Session {
   const docs = hasApiDocs(parent.config, parent.cwd);
-  const allowed = def.tools.filter(
-    // Never ask_user: a subagent reports to the main conversation, and that one can ask the user.
-    (n) => n !== 'task' && n !== 'exit_plan' && n !== SKILL_TOOL && n !== ASK_USER && (docs || n !== 'api_docs'),
-  );
+  const allowed = def.tools.filter((n) => !NOT_FOR_AGENTS.has(n) && (docs || n !== 'api_docs'));
   // Its task is written from the conversation: once that read a secret, the subagent goes no further than it may
   // (sendsOutTo) and runs on the conversation's model.
   const named = def.model || parent.config.models.agent;

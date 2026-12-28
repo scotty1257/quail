@@ -19,6 +19,8 @@ export interface FileCall {
   path?: string;
   /** Measure it whatever its risk (ToolTraits.measured 'always': a subagent's run, a tool quail can't see into). */
   always?: boolean;
+  /** Don't measure it whatever its risk (ToolTraits.measured 'never': a question that costs money, ask_expert). */
+  never?: boolean;
 }
 
 /** What starting a turn did: whether a checkpoint was taken, and what the owner should hear about checkpoints. */
@@ -129,9 +131,10 @@ export interface FileHistory {
 
 /**
  * Tool calls that can change files: the bracket measures what they changed. A write or exec call, and one whose tool
- * says to measure it always (a subagent's run, an MCP tool).
+ * says to measure it always (a subagent's run, an MCP tool), but none whose tool says it never writes.
  */
-const changesFiles = (call: FileCall) => call.risk === 'write' || call.risk === 'exec' || !!call.always;
+const changesFiles = (call: FileCall) =>
+  !call.never && (call.risk === 'write' || call.risk === 'exec' || !!call.always);
 
 /** The checkpoint's label: the first line's worth of what the owner typed. */
 const labelOf = (shown: string) => shown.replace(/\s+/g, ' ').slice(0, 120);

@@ -362,6 +362,7 @@ export function approvalQuestion(
   if (block.tool === 'run_command')
     return `Run this ${folder ? `in ${folder}` : 'command'}${block.background ? ' and keep it running in the background' : ''}?`;
   if (block.tool === 'exit_plan') return 'Ready to implement this plan?';
+  if (block.tool === 'ask_expert') return 'Ask the expert?';
   const verb = QUESTION_VERB[block.tool];
   // The page would draw a line break in a name as a space, which is another name.
   return verb ? `${verb} ${inOneLine(block.label)}?` : `Allow ${block.tool}?`;

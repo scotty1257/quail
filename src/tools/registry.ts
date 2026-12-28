@@ -79,6 +79,19 @@ export interface ToolContext {
     signal: AbortSignal,
     progress: (text: string) => void,
   ) => Promise<ToolResult>;
+  /**
+   * Put a question and some files' text to the heavy model (ask_expert). The session makes the request and counts what
+   * it cost; it throws when the request fails. Unset where there is no session to ask through.
+   */
+  askExpert?: (question: string, files: readonly ExpertFile[]) => Promise<ExpertAnswer>;
+  /** How many more questions this turn may put to it. */
+  expertQuestionsLeft?: number;
+  /**
+   * The real paths of the files the owner was asked about, for a call that takes several (ToolTraits.readsFiles), as
+   * they were when the question opened: a name can lead to another file by the time of the yes. Unset when nobody was
+   * asked.
+   */
+  approvedFiles?: readonly string[];
   /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
   openable?: Openable;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
@@ -107,6 +120,24 @@ export interface ToolContext {
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
   mockups?: Mockups;
+}
+
+/** A file for the heavy model to read with a question: its name, and as many of its lines as were read. */
+export interface ExpertFile {
+  name: string;
+  lines: string[];
+  /** How many lines the file has; undefined when reading stopped before its end. */
+  total?: number;
+}
+
+/** What came back from the heavy model. */
+export interface ExpertAnswer {
+  /** Its answer, '' when it wrote none; undefined when the reply broke off or stalled. */
+  text?: string;
+  /** The answer stopped before its end, at its token limit or because the provider stopped it. */
+  cut: boolean;
+  /** What was left out of the question or the files to fit them in the request, a sentence each. */
+  leftOut: string[];
 }
 
 /** What was at the real path `abs` when a question about changing it opened: the diff the owner saw was made from it. */

@@ -776,6 +776,7 @@ describe('tool rows, plan steps and thinking', () => {
     expect(verbs('write_file')).toEqual(['Writing', 'Wrote', 'Write']);
     expect(verbs('web_search')).toEqual(['Searching the web for', 'Searched the web for', 'Search the web for']);
     expect(verbs('fetch_url')).toEqual(['Reading', 'Read', 'Read']);
+    expect(verbs('ask_expert')).toEqual(['Asking the expert', 'Asked the expert', 'Ask the expert']);
     expect(verbs('github__create_issue')).toEqual([
       'Using github__create_issue',
       'Used github__create_issue',

@@ -1,6 +1,6 @@
 import type { Message, Tool } from 'ollama';
 import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
-import { isBrokenOff, wasCut } from '../llm/backend';
+import { isBrokenOff, type Think, wasCut } from '../llm/backend';
 import { chatStream } from '../llm/client';
 import { costOfFailed } from '../llm/providers';
 import type { RequestRecorder } from './recorder';
@@ -74,24 +74,67 @@ export async function standaloneText(
   return jsonReply(s, { messages, replayThinking: false, standalone: true }, o);
 }
 
-async function jsonReply(
+/** What came back for a side request: the text, and whether it stopped before its end (wasCut). */
+export interface SideReply {
+  text: string;
+  cut: boolean;
+}
+
+/**
+ * standaloneText for an answer that is worth having cut short, from a model that thinks as its owner set it: `think`
+ * undefined sends no thinking field and leaves it to the model. Nor is a temperature sent, which a model that thinks
+ * may refuse. Undefined when the reply broke off or the watchdog ended it.
+ */
+export async function standaloneAnswer(
   s: RequestSource,
-  req: { messages: Message[]; tools?: Tool[]; replayThinking: boolean; standalone?: boolean },
-  o: Omit<JsonRequestOptions, 'format'> & { format?: object },
-): Promise<string | undefined> {
+  messages: Message[],
+  o: Omit<JsonRequestOptions, 'format'> & { think: Think | undefined },
+): Promise<SideReply | undefined> {
+  return sideReply(s, { messages, replayThinking: false, standalone: true }, { ...o, sampling: { think: o.think } });
+}
+
+/** sideReply for a caller that has no use for a reply that was cut. */
+async function jsonReply(s: RequestSource, req: SideRequest, o: ReplyOptions): Promise<string | undefined> {
+  const reply = await sideReply(s, req, o);
+  return reply?.cut ? undefined : reply?.text;
+}
+
+interface SideRequest {
+  messages: Message[];
+  tools?: Tool[];
+  replayThinking: boolean;
+  standalone?: boolean;
+}
+
+/** What a side request asks of the model beside the text. Neither field is sent when it is undefined. */
+interface Sampling {
+  think: Think | undefined;
+  temperature?: number;
+}
+
+/** Most side requests are chores: no thinking, and little chance in how the answer is worded. */
+const PLAIN_SAMPLING: Sampling = { think: false, temperature: 0.2 };
+
+interface ReplyOptions extends Omit<JsonRequestOptions, 'format'> {
+  format?: object;
+  sampling?: Sampling;
+}
+
+async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): Promise<SideReply | undefined> {
   const { messages, tools, replayThinking } = req;
+  const { think, temperature } = o.sampling ?? PLAIN_SAMPLING;
   const watch = new Watchdog(s.stallSec, o.signal);
   const started = Date.now();
   const sent = !o.signal?.aborted;
-  let raw: string | undefined;
+  let reply: SideReply | undefined;
   try {
     for await (const ev of chatStream(s.config.host, {
       model: s.model,
       messages,
       tools,
-      think: false,
+      think,
       format: o.format,
-      temperature: 0.2,
+      temperature,
       maxTokens: o.maxTokens,
       numCtx: requestCtx(s.config, s.model),
       keepAlive: keepAlive(s.config, s.model),
@@ -106,20 +149,19 @@ async function jsonReply(
         else if (ev.type !== 'reading') watch.progress(ev.text);
         continue;
       }
-      const { doneReason } = ev.stats.metrics;
-      raw = wasCut(doneReason) ? undefined : ev.message.content;
-      if (req.standalone) s.recorder.recordStandalone(messages, ev.stats, s.model);
+      reply = { text: ev.message.content, cut: wasCut(ev.stats.metrics.doneReason) };
+      if (req.standalone) s.recorder.recordStandalone(messages, ev.stats, s.model, think);
       else s.recorder.record(messages, tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
     }
   } catch (e) {
     const cost = costOfFailed(e, s.model, sent && !!o.signal?.aborted);
-    s.recorder.brokenOff(-1, false, cost, Date.now() - started, s.model);
+    s.recorder.brokenOff(-1, think, cost, Date.now() - started, s.model);
     // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.
     if (isBrokenOff(e) && !o.signal?.aborted) return undefined;
     if (!watch.tripped || o.signal?.aborted) throw e;
-    s.recorder.trip(-1, false, watch.tripped, Date.now() - started, s.model);
+    s.recorder.trip(-1, think, watch.tripped, Date.now() - started, s.model);
   } finally {
     watch.stop();
   }
-  return raw;
+  return reply;
 }

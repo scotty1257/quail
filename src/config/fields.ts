@@ -74,7 +74,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'models.heavy',
     section: 'Models',
     label: 'Heavy model (escalation)',
-    help: 'The bigger model a struggling turn is handed to.',
+    help: 'The bigger model a struggling turn is handed to. A hosted one also answers ask_expert.',
     kind: 'text',
     applies: 'restart',
   },

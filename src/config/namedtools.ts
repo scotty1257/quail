@@ -60,6 +60,7 @@ export const OWN_NAMES = TOOL_NAMES.filter((name) => name !== 'call_tool');
 const OWN = new Set(OWN_NAMES);
 /** Those with a command, an address, a search, an agent or a file to match a pattern with; test/tool-names.test.ts. */
 const WITH_PATTERN = new Set([
+  'ask_expert',
   'code_nav',
   'edit_file',
   'fetch_url',

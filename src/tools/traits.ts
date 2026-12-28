@@ -23,6 +23,13 @@ export interface ToolTraits {
   pathIs: 'file' | 'folder' | 'file-or-project' | 'file-or-folder';
   /** read_file's deny and ask rules cover this tool's path too, so a grep can't read what they block. */
   underReadRules: boolean;
+  /**
+   * The files a call sends or shows, as the arguments name them, for a tool that takes several and has no `path`
+   * (ask_expert). The permission rules judge each as if it were the call's `path` (approvalFor), the question to the
+   * owner covers the files they are then (ToolContext.approvedFiles), and the egress guard counts each as read. The
+   * arguments can be raw: the guard also scans calls in a saved conversation that never passed validation.
+   */
+  readsFiles?: (args: Record<string, unknown>) => string[];
   /** Its output lists matches as `path:line:text`, so a match from a secret file shows that secret (grep, code_nav). */
   listsMatches: boolean;
   /** It runs the shell command in its `command` argument: the egress guard reads the command and its output. */
@@ -34,9 +41,10 @@ export interface ToolTraits {
   writesPath?: 'part' | 'whole';
   /**
    * Whether file history measures a call: by its risk (write and exec calls), or always, since what it changes doesn't
-   * show in its risk (task, whose subagent writes with its own calls).
+   * show in its risk (task, whose subagent writes with its own calls), or never, since it writes nothing though it asks
+   * as a write does (ask_expert, which costs money): what the owner saves while it runs must not count as quail's.
    */
-  measured: 'by-risk' | 'always';
+  measured: 'by-risk' | 'always' | 'never';
   /** It runs a subagent, whose requests displace this conversation from the server's cache. */
   runsAgent: boolean;
   /**

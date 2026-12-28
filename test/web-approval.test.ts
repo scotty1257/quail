@@ -464,6 +464,10 @@ describe('the approval card’s question', () => {
     expect(approvalQuestion({ tool: 'run_command', label: 'sleep 9 &' }, 'quail')).toBe('Run this in quail?');
   });
 
+  it('names a question to the expert by what is asked: the card shows the question and its files under it', () => {
+    expect(ask('ask_expert', 'Why does it fail?')).toBe('Ask the expert?');
+  });
+
   it('asks about a command in the folder it runs in, or as a command when the folder is unknown', () => {
     expect(ask('run_command', 'npm test', 'quail')).toBe('Run this in quail?');
     expect(ask('run_command', 'npm test')).toBe('Run this command?');

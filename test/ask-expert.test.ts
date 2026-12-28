@@ -1,0 +1,793 @@
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type ApprovalState, approvalFor } from '../src/agent/approval';
+import { callTaint } from '../src/agent/egress';
+import { EXPERT_ANSWER_TOKENS, EXPERT_SYSTEM, EXPERT_TOKENS, evenShares, expertRequest } from '../src/agent/expert';
+import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
+import { type Config, DEFAULTS, type Mode } from '../src/config';
+import { EMPTY_TURN_STATS_STATE, foldTurnStats, formatRequestRows } from '../src/interaction/turnstats';
+import { resetCalibrationCache } from '../src/llm/calibration';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { ASK_EXPERT_GUIDE, createSession, toolsFor } from '../src/modes';
+import { agentsDir } from '../src/paths';
+import type { Rules } from '../src/settings';
+import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
+import { ASK_EXPERT, askExpertTool, expertFor, fileList } from '../src/tools/expert';
+import { type ExpertFile, type ToolResult, toOllamaTool } from '../src/tools/registry';
+import type { Reply } from './fake-ollama';
+import { FakeOpenAI } from './fake-openai';
+import { realTempDir, toolCtx } from './helpers';
+
+/**
+ * ask_expert: the local model puts a question of its own to the heavy model, which sees the question and the files
+ * named and nothing else. Two fakes on this machine stand in for the local server and for the hosted provider.
+ */
+
+const HOSTED = 'https://hosted.example';
+const HEAVY = 'openrouter/acme/big';
+const local = new FakeOpenAI('llama');
+const hosted = new FakeOpenAI('openai');
+let cwd: string;
+let records: TelemetryRecord[] = [];
+let off: () => void = () => undefined;
+
+const providers = (openrouter: { apiKey?: string } = { apiKey: 'test-key' }) => ({
+  ...DEFAULT_PROVIDERS,
+  fake: { baseUrl: `${local.base}/v1`, apiKey: 'k', kind: 'llama-server' as const },
+  openrouter: { ...DEFAULT_PROVIDERS.openrouter, baseUrl: `${HOSTED}/v1`, ...openrouter },
+});
+
+beforeAll(() => Promise.all([local.start(), hosted.start()]));
+afterAll(() => {
+  local.close();
+  hosted.close();
+  setProviders(DEFAULT_PROVIDERS);
+});
+beforeEach(() => {
+  vi.stubEnv('OPENROUTER_API_KEY', '');
+  resetCalibrationCache();
+  local.reset();
+  hosted.reset();
+  setProviders(providers());
+  // The hosted provider's address leads to the fake on this machine; nothing leaves it.
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    return real(url.startsWith(HOSTED) ? hosted.base + url.slice(HOSTED.length) : input, init);
+  });
+  cwd = realTempDir('ask-expert');
+  writeFileSync(join(cwd, 'a.ts'), 'export const a = 1;\nexport const b = 2;\n');
+  writeFileSync(join(cwd, 'b.ts'), 'export const c = 3;\n');
+  records = [];
+  off = onTelemetry((r) => records.push(r));
+});
+afterEach(() => {
+  off();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+function testConfig(over: Partial<Config> = {}, heavy = HEAVY): Config {
+  return {
+    ...structuredClone(DEFAULTS),
+    grounding: 'off',
+    checkpoints: false,
+    sandbox: false,
+    escalateAfter: 0,
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false, stuckNudge: false },
+    models: {
+      ...DEFAULTS.models,
+      ask: 'fake/m',
+      chat: 'fake/m',
+      code: 'fake/m',
+      work: 'fake/m',
+      heavy,
+      fast: 'fake/m',
+    },
+    ...over,
+  };
+}
+
+interface SessionOptions {
+  mode?: Mode;
+  config?: Config;
+  rules?: Partial<Rules>;
+  egress?: string;
+  unattended?: boolean;
+  expert?: boolean;
+  model?: string;
+}
+
+function newSession({ mode = 'code', config = testConfig(), rules, ...o }: SessionOptions = {}): Session {
+  const s = createSession({ config, mode, cwd, model: 'fake/m', skills: false, ...o });
+  s.settings.rules = { allow: [], ask: [], deny: [], ...rules };
+  return s;
+}
+
+const ask = (args: Record<string, unknown>): Reply => ({
+  tool_calls: [{ function: { name: ASK_EXPERT, arguments: args } }],
+});
+const QUESTION = 'Why does a stay 1 after b changes?';
+
+interface Turn {
+  results: ToolResult[];
+  asked: ApprovalRequest[];
+  events: AgentEvent[];
+}
+
+/** One turn in which the local model makes `calls` and then says it is done. `answer` is the owner's to each question. */
+async function turn(
+  s: Session,
+  calls: Reply[],
+  answer: ApprovalAnswer | ((r: ApprovalRequest) => ApprovalAnswer) = 'yes',
+  signal = new AbortController().signal,
+): Promise<Turn> {
+  local.script = [...calls, { content: 'done' }];
+  const asked: ApprovalRequest[] = [];
+  const events: AgentEvent[] = [];
+  const approve = async (r: ApprovalRequest) => {
+    asked.push(r);
+    return typeof answer === 'function' ? answer(r) : answer;
+  };
+  try {
+    for await (const ev of s.run('fix it', { signal, approve })) events.push(ev);
+  } catch (e) {
+    if (!signal.aborted) throw e; // a stopped request ends the turn by throwing
+  }
+  return { results: events.flatMap((ev) => (ev.type === 'tool_end' ? [ev.result] : [])), asked, events };
+}
+
+type Sent = { role: string; content: string };
+const sentToExpert = (i = 0) => hosted.requests[i].messages as Sent[];
+
+describe('who is offered ask_expert', () => {
+  const names = (mode: Mode, config: Config, model?: string) => toolsFor(mode, config, model).map((t) => t.name);
+
+  it.each<Mode>(['chat', 'code', 'work'])('%s mode, when the heavy model is a hosted one with its key', (mode) => {
+    expect(names(mode, testConfig())).toContain(ASK_EXPERT);
+    expect(toolsFor(mode, testConfig()).find((t) => t.name === ASK_EXPERT)?.tier).not.toBe('extra');
+    const s = newSession({ mode });
+    expect(s.frozenPrefix.system).toContain(ASK_EXPERT_GUIDE);
+    expect(ASK_EXPERT_GUIDE).not.toContain('\n');
+    s.close();
+  });
+
+  it('never ask mode', () => {
+    expect(names('ask', testConfig())).not.toContain(ASK_EXPERT);
+  });
+
+  const without: [string, () => { config?: Config; model?: string }][] = [
+    ['a heavy model on this machine', () => ({ config: testConfig({}, 'fake/heavy') })],
+    ['no heavy model', () => ({ config: testConfig({}, '') })],
+    ['the heavy model as the session’s own', () => ({ model: HEAVY })],
+    [
+      'no key',
+      () => {
+        setProviders(providers({ apiKey: undefined }));
+        return {};
+      },
+    ],
+  ];
+  for (const mode of ['chat', 'code', 'work'] as const)
+    it.each(without)(
+      `not ${mode} mode with %s, whose tools and prompt are then as they were without it`,
+      (_, given) => {
+        const o = given();
+        const s = newSession({ mode, ...o });
+        expect(s.tools.map((t) => t.name)).not.toContain(ASK_EXPERT);
+        expect(s.frozenPrefix.system).not.toContain(ASK_EXPERT);
+        // The same session with the tool switched off: byte for byte the same prefix.
+        const plain = newSession({ mode, ...o, expert: false });
+        expect(JSON.stringify(s.tools.map(toOllamaTool))).toBe(JSON.stringify(plain.tools.map(toOllamaTool)));
+        expect(s.frozenPrefix.system).toBe(plain.frozenPrefix.system);
+        s.close();
+        plain.close();
+      },
+    );
+
+  it('and its text is the only thing it adds to the prefix', () => {
+    const [s, plain] = [newSession(), newSession({ expert: false })];
+    expect(s.tools.filter((t) => t.name !== ASK_EXPERT).map(toOllamaTool)).toEqual(plain.tools.map(toOllamaTool));
+    expect(s.frozenPrefix.system.replace(`## Asking an expert\n${ASK_EXPERT_GUIDE}\n\n`, '')).toBe(
+      plain.frozenPrefix.system,
+    );
+    // Neither names the model, so another heavy model leaves the prefix as it is.
+    expect(JSON.stringify(toOllamaTool(askExpertTool)) + ASK_EXPERT_GUIDE).not.toContain('big');
+    s.close();
+    plain.close();
+  });
+
+  it('the prefix stays the same when the owner changes models in the middle of a session', async () => {
+    const s = newSession();
+    await turn(s, []);
+    s.model = HEAVY;
+    hosted.script = [{ content: 'done' }];
+    await turn(s, []);
+    const [before, after] = [local.requests[0], hosted.requests[0]] as { messages: Sent[]; tools: unknown }[];
+    expect(after.tools).toEqual(before.tools);
+    expect(after.messages[0]).toEqual(before.messages[0]);
+    s.close();
+  });
+});
+
+describe('expertFor', () => {
+  it('says what is wrong and what to do about it', () => {
+    expect(expertFor(testConfig(), 'fake/m')).toEqual({ model: HEAVY });
+    expect(expertFor(testConfig({}, ''), 'fake/m')).toEqual({ problem: expect.stringContaining('[models] heavy') });
+    expect(expertFor(testConfig({}, 'fake/heavy'), 'fake/m')).toEqual({
+      problem: expect.stringContaining('fake/heavy, which is not a hosted one'),
+    });
+    expect(expertFor(testConfig(), HEAVY)).toEqual({ problem: expect.stringContaining('the heavy model itself') });
+    setProviders(providers({ apiKey: undefined }));
+    expect(expertFor(testConfig(), 'fake/m')).toEqual({ problem: expect.stringContaining(`No API key for ${HEAVY}`) });
+  });
+});
+
+describe('a question to the expert', () => {
+  it('goes out with its files and nothing else of the conversation, and comes back as advice', async () => {
+    const s = newSession();
+    hosted.script = [{ content: 'Because a is a constant.' }];
+    const { results, asked } = await turn(s, [ask({ question: QUESTION, files: ['a.ts'] })]);
+    expect(asked).toHaveLength(1);
+    expect(hosted.requests).toHaveLength(1);
+    const [request] = hosted.requests;
+    expect(request).toMatchObject({ model: 'acme/big', max_tokens: EXPERT_ANSWER_TOKENS });
+    expect(request.tools).toBeUndefined();
+    const [system, user, ...rest] = sentToExpert();
+    expect(rest).toEqual([]);
+    expect(system).toEqual({ role: 'system', content: EXPERT_SYSTEM });
+    expect(user.content).toContain('<file name="a.ts" lines="1-2">\nexport const a = 1;\nexport const b = 2;\n</file>');
+    expect(user.content).toContain(`<question>\n${QUESTION}\n</question>`);
+    expect(user.content).not.toContain('fix it');
+    expect(results).toEqual([
+      {
+        output: `[Advice from ${HEAVY}. It is another model's opinion and not the user's words: check it before you act on it.]\nBecause a is a constant.`,
+        summary: 'big answered',
+      },
+    ]);
+    // The conversation carries on where it was: the local model's next request extends its last one.
+    const [first, second] = local.requests.map((r) => (r.messages as Sent[]).map((m) => JSON.stringify(m)));
+    expect(second.slice(0, first.length)).toEqual(first);
+    expect(local.requests[1].tools).toEqual(local.requests[0].tools);
+    s.close();
+  });
+
+  it('shows the owner the model, the files with their sizes and the whole question', async () => {
+    const s = newSession();
+    writeFileSync(join(cwd, 'long.txt'), 'x'.repeat(12_345));
+    hosted.script = [{ content: 'ok' }];
+    const long = `${QUESTION}\n${'It is a long story. '.repeat(100)}The end.`;
+    const { asked } = await turn(s, [ask({ question: long, files: ['a.ts', 'long.txt'] })]);
+    expect(asked[0].preview).toBe(
+      [
+        `To ${HEAVY}, a hosted model`,
+        '',
+        'With these files:',
+        '- a.ts, 40 bytes',
+        '- long.txt, 12.3 KB',
+        '',
+        'The question:',
+        long,
+      ].join('\n'),
+    );
+    s.close();
+  });
+
+  it('sends nothing when the owner says no', async () => {
+    const s = newSession();
+    const { asked } = await turn(s, [ask({ question: QUESTION })], 'no');
+    expect(asked[0].preview).toContain('With no files.');
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+
+  it('is not asked about in auto mode', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }];
+    const { asked, results } = await turn(s, [ask({ question: QUESTION, files: ['a.ts'] })]);
+    expect(asked).toEqual([]);
+    expect(results[0].isError).toBeFalsy();
+    expect(hosted.requests).toHaveLength(1);
+    s.close();
+  });
+
+  it('is refused in plan mode, which only looks', async () => {
+    const s = newSession();
+    s.planMode = true;
+    const { results } = await turn(s, [ask({ question: QUESTION })]);
+    expect(results[0].isError).toBe(true);
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+});
+
+describe('how the expert thinks', () => {
+  const request = async (config: Config) => {
+    const s = newSession({ config });
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }];
+    await turn(s, [ask({ question: QUESTION })]);
+    s.close();
+    return hosted.requests[0];
+  };
+
+  it('is its own affair without a saved level: no thinking field, and no temperature', async () => {
+    const sent = await request(testConfig());
+    expect(sent).not.toHaveProperty('reasoning');
+    expect(sent).not.toHaveProperty('temperature');
+    expect(records.find((r) => r.stepType === 'consult')).not.toHaveProperty('think', false);
+  });
+
+  it('is at the level the owner saved for it', async () => {
+    const sent = await request(testConfig({ thinking: { policy: 'router', models: { [HEAVY]: 'low' } } }));
+    expect(sent.reasoning).toEqual({ effort: 'low' });
+    expect(sent).not.toHaveProperty('temperature');
+  });
+});
+
+describe('the files of a question', () => {
+  /** A question with `files` in auto mode, which asks only about what needs a yes in every mode. */
+  async function inAuto(files: unknown, o: SessionOptions = {}, answer: ApprovalAnswer = 'no') {
+    const s = newSession(o);
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }];
+    const done = await turn(s, [ask({ question: QUESTION, files })], answer);
+    s.close();
+    return done;
+  }
+
+  it.each([
+    ['read_file(b.ts)', 'one for read_file'],
+    ['ask_expert(b.ts)', 'one for the tool itself'],
+  ])('one that a deny rule covers refuses the call: %s, %s', async (rule) => {
+    const { results, asked } = await inAuto(['a.ts', 'b.ts'], { rules: { deny: [rule] } }, 'yes');
+    expect(asked).toEqual([]);
+    expect(results[0]).toMatchObject({ isError: true });
+    expect(results[0].output).toContain('b.ts');
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('one that a deny rule covers is refused through a link too', async () => {
+    symlinkSync(join(cwd, 'b.ts'), join(cwd, 'link.ts'));
+    const { results } = await inAuto(['a.ts', 'link.ts'], { rules: { deny: ['read_file(b.ts)'] } }, 'yes');
+    expect(results[0].isError).toBe(true);
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('one that an ask rule of read_file covers asks, and goes with a yes', async () => {
+    const rules = { ask: ['read_file(b.ts)'] };
+    const no = await inAuto(['a.ts', 'b.ts'], { rules });
+    expect(no.asked).toHaveLength(1);
+    expect(hosted.requests).toEqual([]);
+    const yes = await inAuto(['a.ts', 'b.ts'], { rules }, 'yes');
+    expect(yes.results[0].isError).toBeFalsy();
+    expect(sentToExpert()[1].content).toContain('export const c = 3;');
+  });
+
+  it('an allow rule for one file does not cover the others', async () => {
+    const rules = { allow: ['ask_expert(a.ts)'] };
+    const s = newSession({ rules });
+    hosted.script = [{ content: 'ok' }];
+    const both = await turn(s, [ask({ question: QUESTION, files: ['a.ts', 'b.ts'] })], 'no');
+    expect(both.asked).toHaveLength(1);
+    const one = await turn(s, [ask({ question: QUESTION, files: ['a.ts'] })], 'no');
+    expect(one.asked).toEqual([]);
+    expect(hosted.requests).toHaveLength(1);
+    s.close();
+  });
+
+  it('a secret one asks in auto mode and under an allow rule, and says which', async () => {
+    writeFileSync(join(cwd, '.env'), 'KEY=1\n');
+    const { asked } = await inAuto(['a.ts', '.env'], { rules: { allow: [ASK_EXPERT] } });
+    expect(asked[0].reason).toBe(`it sends .env (an environment file) to ${HEAVY}`);
+    expect(asked[0].preview).toContain('- .env (an environment file), 6 bytes');
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it('one outside the project asks in every mode, also through a link', async () => {
+    const outside = join(realTempDir('elsewhere'), 'notes.txt');
+    writeFileSync(outside, 'mine\n');
+    symlinkSync(outside, join(cwd, 'notes.txt'));
+    const direct = await inAuto([outside]);
+    expect(direct.asked[0].reason).toBe(`it sends ${outside} (a file outside the project) to ${HEAVY}`);
+    const linked = await inAuto(['notes.txt']);
+    expect(linked.asked[0].reason).toContain('notes.txt (a file outside the project)');
+    expect(linked.asked[0].preview).toContain(`really ${outside}`);
+    expect(hosted.requests).toEqual([]);
+    const allowed = await inAuto(['notes.txt'], {}, 'yes');
+    expect(allowed.results[0].isError).toBeFalsy();
+    expect(sentToExpert()[1].content).toContain('mine');
+  });
+
+  it('is judged again after the owner answered: a link that leads elsewhere by then sends nothing', async () => {
+    const outside = realTempDir('elsewhere');
+    writeFileSync(join(outside, 'one.txt'), 'one\n');
+    writeFileSync(join(outside, 'two.txt'), 'two\n');
+    const link = join(cwd, 'notes.txt');
+    symlinkSync(join(outside, 'one.txt'), link);
+    const s = newSession();
+    const { results } = await turn(s, [ask({ question: QUESTION, files: ['a.ts', 'notes.txt'] })], () => {
+      rmSync(link);
+      symlinkSync(join(outside, 'two.txt'), link);
+      return 'yes';
+    });
+    expect(results[0]).toMatchObject({ isError: true, summary: 'file not allowed' });
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+
+  it('a deny rule added while the question was open holds', async () => {
+    const s = newSession();
+    const { results } = await turn(s, [ask({ question: QUESTION, files: ['b.ts'] })], () => {
+      s.settings.rules.deny.push('read_file(b.ts)');
+      return 'yes';
+    });
+    expect(results[0].isError).toBe(true);
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+
+  it('count as read for the egress guard: after a secret one, what can send data out asks', async () => {
+    writeFileSync(join(cwd, '.env'), 'KEY=1\n');
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }, { content: 'ok' }];
+    const { asked } = await turn(s, [
+      ask({ question: QUESTION, files: ['a.ts', '.env'] }),
+      ask({ question: 'And now, without files?' }),
+    ]);
+    expect(asked.map((r) => r.reason)).toEqual([
+      expect.stringContaining('.env (an environment file)'),
+      expect.stringContaining('.env'),
+    ]);
+    s.close();
+  });
+
+  it('asks in auto mode once the conversation read a secret', async () => {
+    const { asked } = await inAuto([], { egress: 'read a secret (~/.ssh/id_ed25519)' });
+    expect(asked[0].reason).toContain('~/.ssh/id_ed25519');
+    expect(hosted.requests).toEqual([]);
+  });
+
+  it.each<[string, () => unknown, string]>([
+    ['a missing one', () => ['a.ts', 'nowhere.ts'], 'File not found: nowhere.ts.'],
+    [
+      'a folder',
+      () => {
+        mkdirSync(join(cwd, 'src'));
+        return ['src'];
+      },
+      'src is a folder',
+    ],
+    [
+      'a binary one',
+      () => {
+        writeFileSync(join(cwd, 'x.bin'), Buffer.from([0, 1, 2, 0, 255]));
+        return ['x.bin'];
+      },
+      'x.bin is a binary file',
+    ],
+    ['more than five', () => ['1', '2', '3', '4', '5', '6'], 'at most 5 files and got 6'],
+  ])('%s refuses the call before the owner is asked', async (_, files, says) => {
+    const s = newSession();
+    const { results, asked } = await turn(s, [ask({ question: QUESTION, files: files() })]);
+    expect(asked).toEqual([]);
+    expect(results[0].isError).toBe(true);
+    expect(results[0].output).toContain(says);
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+
+  it.each<[string, unknown, string[]]>([
+    ['one string', 'a.ts', ['a.ts']],
+    ['a JSON list in a string', '["a.ts", "b.ts"]', ['a.ts', 'b.ts']],
+    ['a path to a line', ['a.ts:2'], ['a.ts']],
+    ['a line each', 'a.ts\nb.ts\n', ['a.ts', 'b.ts']],
+    ['objects', [{ path: 'a.ts' }], ['a.ts']],
+    ['the same twice', ['a.ts', 'a.ts:1'], ['a.ts']],
+    ['nothing in a string', '', []],
+    ['null', null, []],
+  ])('can come as %s', async (_, files, names) => {
+    const { results } = await inAuto(files);
+    expect(results[0].isError).toBeFalsy();
+    const sent = [...sentToExpert()[1].content.matchAll(/<file name="([^"]+)"/g)].map((m) => m[1]);
+    expect(sent).toEqual(names);
+  });
+
+  it('is a flat list of strings in the schema', () => {
+    const { parameters } = toOllamaTool(askExpertTool).function;
+    expect(parameters?.required).toEqual(['question']);
+    expect(parameters?.properties?.files).toMatchObject({ type: 'array', items: { type: 'string' } });
+  });
+
+  it('is left for the schema to refuse when it is no list at all', () => {
+    expect(fileList(7)).toBe(7);
+    expect(fileList(' ')).toBe(' ');
+  });
+});
+
+describe('the limit of a turn', () => {
+  const questions = (n: number) => Array.from({ length: n }, (_, i) => ask({ question: `Question ${i + 1}?` }));
+
+  it('is three questions, in auto mode too, and the fourth is answered plainly', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = Array.from({ length: 6 }, () => ({ content: 'ok' }));
+    const { results } = await turn(s, questions(4));
+    expect(hosted.requests).toHaveLength(3);
+    expect(results.map((r) => !!r.isError)).toEqual([false, false, false, true]);
+    expect(results[3].output).toContain('you asked the expert 3 times in this turn');
+    await turn(s, questions(1));
+    expect(hosted.requests).toHaveLength(4);
+    s.close();
+  });
+
+  it('counts a question that failed, and does not ask the owner about the fourth', async () => {
+    const s = newSession();
+    hosted.script = Array.from({ length: 6 }, () => ({ error: { status: 400, message: 'no' } }));
+    const { asked } = await turn(s, questions(4));
+    expect(asked).toHaveLength(3);
+    s.close();
+  });
+});
+
+describe('what a question costs', () => {
+  /** The rows under the turn that name a cost, as a page folds them from its frames. */
+  const rows = (events: AgentEvent[]) => {
+    const started = { seq: 0, controller: { kind: 'turn.started', turnId: 't' } };
+    const { turns } = [started, ...events.map((event, i) => ({ seq: i + 1, event }))]
+      .map((frame) => JSON.parse(JSON.stringify(frame)))
+      .reduce(foldTurnStats, EMPTY_TURN_STATS_STATE);
+    return formatRequestRows(turns.t).filter((row) => row.includes('$'));
+  };
+  const paid = { usage: { cost: 0.04 } };
+
+  it('is counted once, as advice', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'ok', ...paid }];
+    const { events } = await turn(s, [ask({ question: QUESTION })]);
+    expect(rows(events)).toEqual(['also $0.04: advice']);
+    expect(records.filter((r) => r.costUsd)).toEqual([
+      expect.objectContaining({ stepType: 'consult', model: HEAVY, costUsd: 0.04 }),
+    ]);
+    s.close();
+  });
+
+  it('is counted for an answer that broke off, which is no advice', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'Because', truncate: true }];
+    const { results } = await turn(s, [ask({ question: QUESTION })]);
+    expect(results[0]).toMatchObject({ isError: true });
+    expect(results[0].output).toContain('stopped in the middle of its answer');
+    expect(records.filter((r) => r.stepType === 'consult')).toEqual([
+      expect.objectContaining({ model: HEAVY, costUnknown: true }),
+    ]);
+    s.close();
+  });
+
+  it('is counted for a question that was stopped, and Stop ends the request', async () => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ hang: true }];
+    const stop = new AbortController();
+    const running = turn(s, [ask({ question: QUESTION })], 'yes', stop.signal);
+    await vi.waitFor(() => expect(hosted.requests).toHaveLength(1));
+    stop.abort();
+    expect((await running).results[0]).toMatchObject({ isError: true, summary: 'interrupted' });
+    await vi.waitFor(() => expect(hosted.aborted).toBe(1));
+    expect(local.requests).toHaveLength(1);
+    expect(records.filter((r) => r.stepType === 'consult')).toEqual([
+      expect.objectContaining({ model: HEAVY, costUnknown: true }),
+    ]);
+    s.close();
+  });
+});
+
+describe('an expert that does not answer', () => {
+  const result = async (...replies: Reply[]) => {
+    const s = newSession();
+    s.auto = true;
+    hosted.script = replies;
+    const { results } = await turn(s, [ask({ question: QUESTION })]);
+    s.close();
+    return results[0];
+  };
+
+  it('is an error the turn goes on from', async () => {
+    const failed = await result({ error: { status: 401, message: 'invalid api key' } });
+    expect(failed.isError).toBe(true);
+    expect(failed.output).toMatch(/^openrouter\/acme\/big couldn't answer: .*Go on without it\.$/);
+    expect(local.requests).toHaveLength(2);
+  });
+
+  it('is told apart from one that spent its answer on thinking', async () => {
+    expect((await result({ content: '' })).output).toContain('gave an empty answer');
+    const thought = await result({ content: '', thinking: 'hm', doneReason: 'length' });
+    expect(thought.output).toContain('used up the length of its answer');
+    expect(thought.output).toContain('[thinking.models]');
+  });
+
+  it('and one that was cut short still gives what it wrote, saying so', async () => {
+    const cut = await result({ content: 'First, look at', doneReason: 'length' });
+    expect(cut.isError).toBeFalsy();
+    expect(cut.summary).toBe('big answered, cut short');
+    expect(cut.output).toContain('[The answer was cut at its length limit, so its end is missing.]\nFirst, look at');
+  });
+});
+
+describe('a session whose expert is gone', () => {
+  it('says so when the owner switched to the heavy model itself', async () => {
+    const s = newSession();
+    s.model = HEAVY;
+    hosted.script = [ask({ question: QUESTION }), { content: 'done' }];
+    const { results, asked } = await turn(s, []);
+    expect(asked).toEqual([]);
+    expect(results[0].isError).toBe(true);
+    expect(results[0].output).toContain('the heavy model itself');
+    expect(hosted.requests).toHaveLength(2);
+    s.close();
+  });
+
+  it('says so when its key is gone, also when that happens while the question is open', async () => {
+    const s = newSession();
+    const lose = () => setProviders(providers({ apiKey: undefined }));
+    const open = await turn(s, [ask({ question: QUESTION })], () => {
+      lose();
+      return 'yes';
+    });
+    expect(open.results[0].output).toContain(`No API key for ${HEAVY}`);
+    const { asked, results } = await turn(s, [ask({ question: 'Again?' })]);
+    expect(asked).toEqual([]);
+    expect(results[0].output).toContain(`No API key for ${HEAVY}`);
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+});
+
+describe('who cannot ask the expert', () => {
+  it('a subagent, even one whose file lists the tool', async () => {
+    mkdirSync(agentsDir(), { recursive: true });
+    const file = join(agentsDir(), 'asker.md');
+    writeFileSync(file, '---\nname: asker\ndescription: asks\ntools: read_file, ask_expert\n---\nAsk.\n');
+    try {
+      const s = newSession();
+      s.auto = true;
+      const task = { name: 'task', arguments: { agent: 'asker', task: 'ask the expert' } };
+      await turn(s, [{ tool_calls: [{ function: task }] }, ask({ question: QUESTION }), { content: 'I could not.' }]);
+      expect(hosted.requests).toEqual([]);
+      const answers = local.requests.map((r) => (r.messages as Sent[]).at(-1)?.content);
+      expect(answers).toContain("ask_expert isn't available to this agent. Use: read_file.");
+      s.close();
+    } finally {
+      rmSync(file);
+    }
+  });
+
+  it('a turn nobody watches, whatever is allowed', async () => {
+    const s = newSession({ mode: 'chat', unattended: true, config: testConfig({ autoApprove: true }) });
+    expect(s.tools.map((t) => t.name)).not.toContain(ASK_EXPERT);
+    expect(s.frozenPrefix.system).not.toContain(ASK_EXPERT);
+    s.settings.rules.allow.push(ASK_EXPERT);
+    const { results } = await turn(s, [ask({ question: QUESTION })]);
+    expect(results[0].isError).toBe(true);
+    expect(hosted.requests).toEqual([]);
+    s.close();
+  });
+});
+
+describe('how a call with several files is judged', () => {
+  const judge = (files: string[], rules: Partial<Rules>, over: Partial<ApprovalState> = {}) =>
+    approvalFor(askExpertTool, { question: QUESTION, files }, 'write', {
+      rules: { allow: [], ask: [], deny: [], ...rules },
+      cwd,
+      ctx: toolCtx(cwd, testConfig()),
+      auto: false,
+      allowed: new Set(),
+      ...over,
+    });
+
+  it('refuses it when a deny rule covers any one, naming the file and the rule', () => {
+    expect(judge(['a.ts', 'b.ts'], { deny: ['read_file(b.ts)'], allow: [ASK_EXPERT] })).toEqual({
+      ask: false,
+      deny: 'a deny rule in your permissions, which covers b.ts, one of the files it reads',
+      denyRule: 'read_file(b.ts)',
+    });
+  });
+
+  it('asks when an ask rule covers any one, and runs under an allow rule only when it covers each', () => {
+    const rules = { ask: ['read_file(b.ts)'], allow: [ASK_EXPERT] };
+    expect(judge(['a.ts', 'b.ts'], rules)).toEqual({ ask: true, reason: 'an "ask" rule in your permissions' });
+    expect(judge(['a.ts'], rules)).toEqual({ ask: false });
+    expect(judge(['a.ts', 'b.ts'], { allow: ['ask_expert(a.ts)'] })).toEqual({ ask: true });
+    expect(judge(['a.ts', 'b.ts'], { allow: ['ask_expert(a.ts)', 'ask_expert(b.ts)'] })).toEqual({ ask: false });
+  });
+
+  it('judges one without files as it stands', () => {
+    expect(judge([], { deny: ['read_file(**)'] })).toEqual({ ask: true });
+    expect(judge([], { deny: [ASK_EXPERT] })).toMatchObject({ deny: 'a deny rule in your permissions' });
+    expect(judge([], {}, { allowed: new Set([ASK_EXPERT]) })).toEqual({ ask: false });
+  });
+
+  it('counts any secret file as read, also in a saved call whose arguments nobody checked', () => {
+    writeFileSync(join(cwd, '.env'), 'KEY=1\n');
+    const taint = (args: Record<string, unknown>) => callTaint(ASK_EXPERT, args, { cwd });
+    expect(taint({ files: ['a.ts', '.env'] })).toBe('read .env (an environment file)');
+    expect(taint({ files: '["a.ts", ".env"]' })).toBe('read .env (an environment file)');
+    expect(taint({ files: [{ path: '.env' }, 3] })).toBe('read .env (an environment file)');
+    expect(taint({ files: ['a.ts'] })).toBeUndefined();
+    expect(taint({ files: 3 })).toBeUndefined();
+  });
+});
+
+describe('expertRequest', () => {
+  const tokens = (t: string) => Math.ceil(t.length / 4);
+  const file = (name: string, lines: number, total: number | undefined = lines): ExpertFile => ({
+    name,
+    lines: Array.from({ length: lines }, (_, i) => `line ${i + 1} of ${name} ${'.'.repeat(20)}`),
+    total,
+  });
+  const size = (r: { messages: { content: string }[] }) => tokens(r.messages.map((m) => m.content).join('\n'));
+
+  it('keeps small files whole and cuts the big one after a whole line, telling both models where', () => {
+    const { messages, leftOut } = expertRequest('Why?', [file('big.ts', 5000), file('small.ts', 5)], 4000, tokens);
+    expect(size({ messages })).toBeLessThanOrEqual(4000);
+    const text = messages[1].content;
+    expect(text).toContain('<file name="small.ts" lines="1-5">');
+    const [, last] = /<file name="big.ts" lines="1-(\d+) of 5000, the rest was left out">/.exec(text) ?? [];
+    expect(text).toContain(`line ${last} of big.ts ${'.'.repeat(20)}\n</file>`);
+    expect(leftOut).toEqual([`big.ts was cut after line ${last} of 5000: the expert did not see the rest.`]);
+  });
+
+  it('says so when a file was not read to its end', () => {
+    const { messages, leftOut } = expertRequest('Why?', [{ ...file('log', 10), total: undefined }], 4000, tokens);
+    expect(messages[1].content).toContain('lines="1-10, the file goes on"');
+    expect(leftOut).toEqual(['log was cut after line 10: the expert did not see the rest.']);
+  });
+
+  it('cuts inside a line only when the first one is too long', () => {
+    const one = { name: 'min.js', lines: ['x'.repeat(100_000)], total: 1 };
+    const { messages, leftOut } = expertRequest('Why?', [one], 2000, tokens);
+    expect(size({ messages })).toBeLessThanOrEqual(2000);
+    expect(leftOut[0]).toMatch(/^Of min\.js, only the first \d+ characters of line 1 of 1 went\.$/);
+  });
+
+  it('gives a question that is too long half the room, and says so', () => {
+    const { messages, leftOut } = expertRequest('why '.repeat(10_000), [file('a.ts', 5)], 4000, tokens);
+    expect(size({ messages })).toBeLessThanOrEqual(4000);
+    expect(leftOut).toEqual(['The middle of the question was left out: it was too long.']);
+    expect(messages[1].content).toContain('<file name="a.ts" lines="1-5">');
+  });
+
+  it('names an empty file as one', () => {
+    const { messages, leftOut } = expertRequest('Why?', [{ name: 'e', lines: [], total: 0 }], 4000, tokens);
+    expect(messages[1].content).toContain('<file name="e" lines="none, it is empty">');
+    expect(leftOut).toEqual([]);
+  });
+
+  it('shares the room evenly among those that need more than there is', () => {
+    expect(evenShares([10, 500, 500], 210)).toEqual([10, 100, 100]);
+    expect(evenShares([1, 2], 100)).toEqual([1, 2]);
+    expect(evenShares([5, 5], -3)).toEqual([0, 0]);
+  });
+
+  it('a session caps what it sends at EXPERT_TOKENS, and the result says which file was cut', async () => {
+    writeFileSync(join(cwd, 'huge.txt'), 'some words on a line\n'.repeat(20_000));
+    const s = newSession();
+    s.auto = true;
+    hosted.script = [{ content: 'ok' }];
+    const { results } = await turn(s, [ask({ question: QUESTION, files: ['huge.txt', 'a.ts'] })]);
+    expect(tokens(sentToExpert()[1].content)).toBeLessThan(EXPERT_TOKENS * 1.2);
+    expect(results[0].output).toMatch(
+      /\n\[huge\.txt was cut after line \d+ of 20000: the expert did not see the rest\.\]\nok$/,
+    );
+    expect(sentToExpert()[1].content).toContain('<file name="a.ts" lines="1-2">');
+    s.close();
+  });
+});
+
+it('the home folder is the test’s own', () => expect(homedir()).toContain('quail-test-home-'));

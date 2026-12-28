@@ -46,8 +46,8 @@ export interface AgentDef {
   name: string;
   description: string;
   /**
-   * Tool names it may use (task, exit_plan, skill and ask_user are never available to subagents). Empty when its file
-   * lists none, or has a `tools` or `disallowedTools` that can't be read as a list.
+   * Tool names it may use (task, exit_plan, skill, ask_user and ask_expert are never available to subagents). Empty
+   * when its file lists none, or has a `tools` or `disallowedTools` that can't be read as a list.
    */
   tools: string[];
   model?: string;

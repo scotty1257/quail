@@ -57,6 +57,7 @@ import {
   LLAMA_THINK_BUDGET,
   levelOf,
   offeredLevels,
+  savedLevel,
   startingLevel,
   type ThinkLevel,
   thinkOf,
@@ -69,6 +70,7 @@ import { holdModel, letGoOfModel, restModel } from '../models/inuse';
 import { noteServerSeen } from '../models/seen';
 import { reloadCount, requestSampling, tunesWindow } from '../models/tune';
 import { unloadedAt } from '../models/unloading';
+import { realTarget } from '../pathutil';
 import { canSandbox } from '../sandbox';
 import {
   fileGone,
@@ -85,11 +87,14 @@ import {
 } from '../settings';
 import { type CompactedCount, type LoadedSession, sessionImages, type Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
+import { EXPERT_QUESTIONS, expertFor } from '../tools/expert';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
 import { namedIn, Openable } from '../tools/openable';
 import { exitPlanTool, numberedSteps, planTool, renderPlan, stepsFromText } from '../tools/plan';
 import {
+  type ExpertAnswer,
+  type ExpertFile,
   type PlanStep,
   type Risk,
   type ToolContext,
@@ -135,12 +140,13 @@ import {
 } from './compaction';
 import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
 import { withPipedNote } from './contextnote';
-import { continuation, standalone, standaloneText } from './continuation';
+import { continuation, standalone, standaloneAnswer, standaloneText } from './continuation';
 import { Conversation, danglingResults, type Memo, type View } from './conversation';
 import { DraftedCalls } from './draftcall';
 import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
+import { EXPERT_ANSWER_TOKENS, EXPERT_TOKENS, expertRequest } from './expert';
 import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import {
@@ -199,7 +205,7 @@ import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { toolAsked } from './toolcall';
-import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
+import { type ApprovedReads, callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
 import {
   abortableDelay,
   brokenOffNotice,
@@ -554,6 +560,8 @@ export class Session {
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
+  /** The questions this turn has put to the heavy model (ask_expert), answered or not. */
+  private expertQuestions = 0;
   /** The message of the turn that has begun, from when it may be sent until it is in the conversation (saveAtExit). */
   arriving?: StoredMessage;
   /**
@@ -1959,8 +1967,11 @@ export class Session {
     return knownLines(abs, [...sent, ...next], this.cwd, this.callable());
   }
 
-  /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
-  private ctx(signal: AbortSignal, approved?: string): ToolContext {
+  /** The context tools run with. `approved` is what the user just approved this call to read (see readBlocked). */
+  private ctx(signal: AbortSignal, approved: ApprovedReads = {}): ToolContext {
+    const { path, files } = approved;
+    // A file of a list was approved as the file it was then, by its real path, and not whatever its name leads to now.
+    const approvedAs = (abs: string) => (files?.includes(realTarget(abs) ?? '') ? abs : path);
     return {
       cwd: this.cwd,
       config: this.config,
@@ -1969,7 +1980,10 @@ export class Session {
       conversation: this.history.conversation,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
-      readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
+      readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approvedAs(abs)),
+      approvedFiles: files,
+      askExpert: (question, named) => this.askExpert(question, named, signal),
+      expertQuestionsLeft: Math.max(0, EXPERT_QUESTIONS - this.expertQuestions),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
       mockups: this.mockups,
@@ -2023,6 +2037,32 @@ export class Session {
   /** Counts what a request to `model` cost that the running turn made beside its replies (RequestRecorder.paidFor). */
   paidFor(on: SpentOn, cost: RequestCost, model: string) {
     this.recorder.paidFor(on, cost, model);
+  }
+
+  /**
+   * Put the model's own question to the heavy model (ask_expert). A request that stands apart from the conversation, as
+   * a consult is, and counted as one: what it cost goes to the turn as advice, also when it fails or is stopped.
+   */
+  private async askExpert(question: string, files: readonly ExpertFile[], signal: AbortSignal): Promise<ExpertAnswer> {
+    const expert = expertFor(this.config, this.model);
+    if ('problem' in expert) throw new Error(expert.problem);
+    const { model } = expert;
+    this.expertQuestions++;
+    const budget = Math.min(EXPERT_TOKENS, Math.floor(this.budgetFor(model) / 2));
+    const { messages, leftOut } = expertRequest(question, files, budget, (t) => estimateTokens(t, { model }));
+    const level = savedLevel(this.config, model);
+    const prevStep = this.nextStep;
+    this.nextStep = 'consult';
+    try {
+      const reply = await standaloneAnswer(
+        { config: this.config, model, recorder: this.recorder, stallSec: this.config.watchdog.requestSec },
+        messages,
+        { maxTokens: EXPERT_ANSWER_TOKENS, signal, think: level && thinkOf(level) },
+      );
+      return { text: reply?.text, cut: reply?.cut ?? false, leftOut };
+    } finally {
+      this.nextStep = prevStep;
+    }
   }
 
   /** Run a subagent (the task tool) to completion and return its report. */
@@ -2208,6 +2248,7 @@ export class Session {
       return;
     }
     this.turn = opts.spoken ? { spoken: true } : {};
+    this.expertQuestions = 0;
     this.stoppedBy = undefined;
     // Before anything else reads the message, as the model does that plans a web search for it: a hook may refuse it.
     const { outcome: h, stopped } = opts.hooked ?? (await this.promptHook(input, opts.signal));

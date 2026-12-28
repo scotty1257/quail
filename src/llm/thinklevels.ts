@@ -73,15 +73,20 @@ export function clampLevel(level: ThinkLevel, offered: ThinkLevel[]): ThinkLevel
 
 export const isLevel = (v: unknown): v is ThinkLevel => SCALE.includes(v as ThinkLevel);
 
+/** The level saved for `model` under `[thinking.models]`, as near as the model offers it; undefined for none. */
+export function savedLevel(config: Config, model: string): ThinkLevel | undefined {
+  const saved = Object.hasOwn(config.thinking.models, model) ? config.thinking.models[model] : undefined;
+  return isLevel(saved) ? clampLevel(saved, offeredLevels(config, model)) : undefined;
+}
+
 /**
  * The level a model starts at: the one saved for it under `[thinking.models]`, else the mode's `[think]` switch
  * (off, or on, which is high for a local model and medium for a hosted one, where high reasoning is slow and dear),
  * then clamped to what the model offers so a stale save or a model that always reasons never sends a refused level.
  */
 export function startingLevel(config: Config, model: string, mode: Mode): ThinkLevel {
-  const saved = Object.hasOwn(config.thinking.models, model) ? config.thinking.models[model] : undefined;
   const fallback: ThinkLevel = config.think[mode] ? (isHosted(model) ? 'medium' : 'high') : 'off';
-  return clampLevel(isLevel(saved) ? saved : fallback, offeredLevels(config, model));
+  return savedLevel(config, model) ?? clampLevel(fallback, offeredLevels(config, model));
 }
 
 /**

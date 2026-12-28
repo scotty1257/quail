@@ -1,5 +1,6 @@
+import { resolvePath } from '../pathutil';
 import { canSandbox, sandboxRootProblem } from '../sandbox';
-import { decide, denyRuleFor, type Rules } from '../settings';
+import { type Decision, decide, denyRuleFor, type Rules } from '../settings';
 import { type Risk, type ToolContext, type ToolDef, traitsOf } from '../tools/registry';
 import { displayPath } from '../tools/sensitive';
 import { egressReason, sendsOnlyThroughCode, sendsOut } from './egress';
@@ -54,19 +55,10 @@ export interface ApprovalState {
  * call instead, since a command approved by hand runs outside the sandbox, online.
  */
 export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Risk, s: ApprovalState): Approval {
-  // A call that reads a file its arguments don't name is judged as if it named it (ToolDef.ruleTarget).
-  const target = t.ruleTarget?.(args as never, s.ctx);
-  const judged = target === undefined ? args : { ...args, path: target };
-  const rule = decide(s.rules, t.name, judged, s.cwd);
-  if (rule === 'deny')
-    return {
-      ask: false,
-      deny:
-        target === undefined
-          ? 'a deny rule in your permissions'
-          : `a deny rule in your permissions, which covers ${displayPath(s.cwd, target)}, the file it reads`,
-      denyRule: denyRuleFor(s.rules, t.name, judged, s.cwd),
-    };
+  const judged = judgedAs(t, args, s.ctx);
+  const said = judged.map((a) => decide(s.rules, t.name, a, s.cwd));
+  if (said.includes('deny')) return denial(t, args, judged[said.indexOf('deny')], s);
+  const rule = ofEvery(said);
   if (s.recovered && asksAsText(t, risk)) return { ask: true, reason: RECOVERED_REASON };
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
@@ -81,14 +73,51 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
   return usualApproval({ tool: t.name, judged, risk, rule, runsCode }, s);
 }
 
+/**
+ * The arguments the rules judge a call by. A call that reads a file its arguments don't name is judged as if it named
+ * it (ToolDef.ruleTarget), and one that takes several files once for each, as if that were its `path`
+ * (ToolTraits.readsFiles). Never empty: a call without files is judged as it stands.
+ */
+function judgedAs(t: ToolDef, args: Record<string, unknown>, ctx: ToolContext): Record<string, unknown>[] {
+  const target = t.ruleTarget?.(args as never, ctx);
+  const files = target === undefined ? (traitsOf(t).readsFiles?.(args) ?? []) : [target];
+  return files.length ? files.map((path) => ({ ...args, path })) : [args];
+}
+
+/**
+ * What the rules say of a call that none denies, from what they say of each of its files: an ask rule on one covers the
+ * call, and it is allowed only when every one is.
+ */
+function ofEvery(said: Decision[]): Decision {
+  if (said.includes('ask')) return 'ask';
+  return said.every((d) => d === 'allow') ? 'allow' : undefined;
+}
+
+/** The refusal of a call that a deny rule covers in `denied`, one of its judgedAs: it names the file that one reads. */
+function denial(
+  t: ToolDef,
+  args: Record<string, unknown>,
+  denied: Record<string, unknown>,
+  { rules, cwd }: ApprovalState,
+): Approval {
+  const rule = 'a deny rule in your permissions';
+  const which = traitsOf(t).readsFiles ? 'one of the files it reads' : 'the file it reads';
+  const file = () => displayPath(cwd, resolvePath(cwd, String(denied.path)));
+  return {
+    ask: false,
+    deny: denied === args ? rule : `${rule}, which covers ${file()}, ${which}`,
+    denyRule: denyRuleFor(rules, t.name, denied, cwd),
+  };
+}
+
 /** The call as usualApproval judges it, worked out by approvalFor. */
 interface JudgedCall {
   tool: string;
-  /** The arguments rules are matched against (a read's target path filled in, see ToolDef.ruleTarget). */
-  judged: Record<string, unknown>;
+  /** The arguments rules are matched against, once for each file the call reads (see judgedAs). */
+  judged: Record<string, unknown>[];
   risk: Risk;
   /** What the permission rules say about the call. */
-  rule: ReturnType<typeof decide>;
+  rule: Decision;
   /** An exec call that runs code (not desktop input), so an unasked run goes in the sandbox. */
   runsCode: boolean;
 }
@@ -110,8 +139,9 @@ function usualApproval({ tool, judged, risk, rule, runsCode }: JudgedCall, s: Ap
  * for run_command the rule the answer named (`run_command(npm test*)`), which covers a command exactly as the same
  * allow rule in the settings would: every statement matched, and never a line quail can't read.
  */
-function sessionAllows(allowed: Set<string>, tool: string, args: Record<string, unknown>, cwd: string): boolean {
+function sessionAllows(allowed: Set<string>, tool: string, judged: Record<string, unknown>[], cwd: string): boolean {
   if (allowed.has(tool)) return true;
-  const rules = [...allowed].filter((rule) => rule.startsWith(`${tool}(`));
-  return rules.length > 0 && decide({ allow: rules, deny: [], ask: [] }, tool, args, cwd) === 'allow';
+  const allow = [...allowed].filter((rule) => rule.startsWith(`${tool}(`));
+  if (!allow.length) return false;
+  return judged.every((args) => decide({ allow, deny: [], ask: [] }, tool, args, cwd) === 'allow');
 }

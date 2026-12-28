@@ -5,6 +5,7 @@
  */
 export const TOOL_NAMES: string[] = [
   'api_docs',
+  'ask_expert',
   'ask_user',
   'calculate',
   'call_tool',

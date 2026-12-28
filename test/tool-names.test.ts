@@ -39,7 +39,7 @@ describe('TOOL_NAMES', () => {
     const matched = tools.filter((tool) => {
       const given = Object.keys(tool.schema.shape);
       const args = Object.fromEntries(given.map((name) => [name, name === 'url' ? 'https://fake.test/' : 'fake']));
-      const judged = tool.ruleTarget ? { ...args, path: 'fake' } : args;
+      const judged = tool.ruleTarget || tool.traits?.readsFiles ? { ...args, path: 'fake' } : args;
       const rules = { allow: [], ask: [], deny: [`${tool.name}(*fake*)`] };
       return decide(rules, tool.name, judged, '/tmp') === 'deny';
     });

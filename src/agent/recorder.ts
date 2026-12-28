@@ -225,21 +225,20 @@ export class RequestRecorder {
    * A finished request that is no part of the conversation (a digest of old tool output, a summary of dropped turns).
    * It is not compared with the request before it, and the next one is not compared with it: neither extends the
    * other, so a prefix break there would be noise. On a one-slot server it also evicts the conversation's cache, so
-   * the next request is rightly counted as read in full.
+   * the next request is rightly counted as read in full. `think` is what was sent for it, undefined for nothing.
    */
-  recordStandalone(msgs: Message[], stats: Stats, model?: string) {
+  recordStandalone(msgs: Message[], stats: Stats, model: string, think: Think | undefined) {
     this.cancelled = true;
-    // A standalone request may go to another model (a consult goes to the heavy one): its record names that model.
-    const c = this.ctx();
+    // It may go to another model than the conversation's: a consult goes to the heavy one.
     this.recordFor(
-      model ? { ...c, model } : c,
+      { ...this.ctx(), model, think },
       msgs,
       [],
       stats,
       { role: 'assistant', content: '' },
       new Map(),
       -1,
-      false,
+      think,
     );
     this.cancelled = true;
   }

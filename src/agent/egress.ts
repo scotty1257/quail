@@ -183,6 +183,7 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
   // (a saved conversation scanned on resume) a call on the open part taints (fails closed).
   if (name === VIEW3D_TOOL) return view3dReadTaint(args, cwd, c.viewer3d);
   const traits = traitsOf(c.tool ?? builtinTool(name));
+  if (traits.readsFiles) return filesTaint(traits.readsFiles(args), c);
   // A tool quail can't see into (UNKNOWN_TRAITS, an MCP tool's) is judged every way below; any other by its own way.
   const opaque = traits.pathIs === 'file-or-folder';
   if (traits.runsCommand) {
@@ -278,6 +279,13 @@ function uncountedServerRead(messages: readonly Message[], tools: ReadonlyMap<st
 
 /** Whether what a call read depends on the MCP servers running now: a server's own tool, or the list of their files. */
 const dependsOnServers = (t: ToolDef) => !builtinTool(t.name) || t.name === LIST_RESOURCES;
+
+/** What a call that takes several files read of them (ToolTraits.readsFiles): the first that must not leave counts. */
+function filesTaint(files: string[], { cwd, scratch, owns }: TaintContext): string | undefined {
+  const read = (file: string) => readTaintReason(resolvePath(cwd, file), cwd, { scratch, owns });
+  const found = files.map(read).find((reason) => reason !== undefined);
+  return found && `read ${found}`;
+}
 
 /**
  * What a call of a tool that shows the model what is at its `path` argument (ToolTraits.showsPath) read there. A

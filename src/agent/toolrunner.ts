@@ -7,7 +7,7 @@ import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
 import { NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from '../interaction/refusals';
 import { serverOf } from '../llm/providers';
-import { inOneLook } from '../pathutil';
+import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { ASK_USER } from '../tools/ask';
@@ -78,6 +78,13 @@ export interface CallOptions {
   interactive?: boolean;
 }
 
+/** What a call's approval lets it read (readBlocked): its own path, or each file of a call that takes several. */
+export interface ApprovedReads {
+  path?: string;
+  /** By their real paths as the question opened (ToolContext.approvedFiles). */
+  files?: readonly string[];
+}
+
 /** What the runner reads from and does through its Session. Values are read live: settings and modes change. */
 export interface ToolRunnerHost {
   readonly id: string;
@@ -112,8 +119,8 @@ export interface ToolRunnerHost {
   recovered(call: ToolCall): boolean;
   /** The call's raw argument text, when it could not be read as JSON. */
   unread(call: ToolCall): string | undefined;
-  /** The context tools run with; `approved` is a path the user just approved this call to read. */
-  ctx(signal: AbortSignal, approved?: string): ToolContext;
+  /** The context tools run with; `approved` is what the user just approved this call to read. */
+  ctx(signal: AbortSignal, approved?: ApprovedReads): ToolContext;
   /** Run the project's hooks for one event; undefined when it has none. */
   runHook(
     event: HookEvent,
@@ -334,6 +341,7 @@ export class ToolRunner {
     }
     let editNote = '';
     let askedAbout: AskedAbout | undefined;
+    let approvedFiles: readonly string[] | undefined;
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -351,7 +359,7 @@ export class ToolRunner {
         yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
-      askedAbout = asked.askedAbout;
+      ({ askedAbout, approvedFiles } = asked);
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
         // Esc while the hooks judged it.
@@ -384,7 +392,13 @@ export class ToolRunner {
     // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
     const traits = traitsOf(tool);
     const path = traits.writesPath && typeof args.path === 'string' ? targetPath(this.host.cwd, args.path) : undefined;
-    const endCall = await this.host.history.begin({ name, risk, path, always: traits.measured === 'always' });
+    const endCall = await this.host.history.begin({
+      name,
+      risk,
+      path,
+      always: traits.measured === 'always',
+      never: traits.measured === 'never',
+    });
     let started = 0;
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
@@ -403,7 +417,10 @@ export class ToolRunner {
       }
       started = Date.now();
       const ctx: ToolContext = {
-        ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),
+        ...this.host.ctx(opts.signal, {
+          path: approvedPathFor(name, args, this.host.cwd, need.ask, tool),
+          files: approvedFiles,
+        }),
         // Commands that ran without a human looking at them are sandboxed.
         sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
@@ -447,7 +464,7 @@ export class ToolRunner {
       state.repeats.ran(
         name,
         counted,
-        !result.isError && (risk === 'write' || risk === 'exec' || !!result.edited),
+        !result.isError && ((traits.measured !== 'never' && (risk === 'write' || risk === 'exec')) || !!result.edited),
         tool.rereads?.(args) ?? false,
         !result.isError && !!result.progressed,
         !!result.idle,
@@ -697,7 +714,7 @@ export class ToolRunner {
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge, and `askedAbout` the file their yes is about.
+   * editedCall to judge, and `askedAbout` or `approvedFiles` what their yes is about.
    */
   private async askToRun(
     tool: ToolDef,
@@ -706,7 +723,13 @@ export class ToolRunner {
     need: Approval,
     label: string,
     opts: CallOptions,
-  ): Promise<{ declined: ApprovalAnswer } | { edit?: Record<string, unknown>; askedAbout?: AskedAbout }> {
+  ): Promise<
+    | { declined: ApprovalAnswer }
+    | { edit?: Record<string, unknown>; askedAbout?: AskedAbout; approvedFiles?: readonly string[] }
+  > {
+    const approvedFiles = traitsOf(tool)
+      .readsFiles?.(args)
+      .flatMap((file) => realTarget(resolvePath(this.host.cwd, file)) ?? []);
     const isDiff = tool.preview && traitsOf(tool).writesPath && typeof args.path === 'string';
     const askedAbout = isDiff ? await fileAskedAbout(this.host.cwd, String(args.path)) : undefined;
     const ctx = { ...this.host.ctx(opts.signal), askedAbout };
@@ -716,9 +739,9 @@ export class ToolRunner {
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.
-    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, askedAbout };
+    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, askedAbout, approvedFiles };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
-    return { askedAbout };
+    return { askedAbout, approvedFiles };
   }
 
   /** exit_plan: show the plan for approval, and tell the model what the user decided. */

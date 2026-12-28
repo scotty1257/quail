@@ -4,6 +4,7 @@ import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { type ApprovalChoice, approvalChoices, keepsRunning } from '../interaction/approvals';
 import { unseenNote } from '../interaction/calllabel';
+import { ASK_EXPERT } from '../tools/expert';
 import { inOneLine } from '../util/text';
 import {
   type ApprovalWords,
@@ -28,6 +29,7 @@ const titles: Record<string, string> = {
   screen: 'Use an app',
   web_search: 'Search the web',
   fetch_url: 'Fetch URL',
+  ask_expert: 'Ask the expert?',
   exit_plan: 'Ready to implement?',
 };
 
@@ -284,9 +286,11 @@ export function Approval({
   );
 }
 
-/** What the title names after the tool: the file, the page or the search. A command and a plan are shown under it. */
-const subject = (req: ApprovalRequest): string =>
-  req.tool.name === 'run_command' || req.tool.name === 'exit_plan' ? '' : inOneLine(req.label);
+/** The tools whose label the box shows under the title: a command, a plan, a question with the files it brings. */
+const SHOWN_BELOW: ReadonlySet<string> = new Set(['run_command', 'exit_plan', ASK_EXPERT]);
+
+/** What the title names after the tool: the file, the page or the search. */
+const subject = (req: ApprovalRequest): string => (SHOWN_BELOW.has(req.tool.name) ? '' : inOneLine(req.label));
 
 /** Why the box asks, a line each. */
 function reasons(req: ApprovalRequest, auto: boolean): string[] {

@@ -37,6 +37,7 @@ export const toolVerb: Record<string, string> = {
   company: 'Company',
   generate_image: 'Image',
   ask_user: 'Ask',
+  ask_expert: 'Expert',
 };
 
 /** Whether what the user is asked to allow is a command that goes on after its call, until they stop it (/jobs). */
@@ -132,6 +133,7 @@ const SESSION_GRANT: Record<string, string> = {
   quote: 'quote lookups',
   company: 'company lookups',
   generate_image: 'image generation',
+  ask_expert: 'questions to the expert',
 };
 
 /**
