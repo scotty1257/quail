@@ -2943,6 +2943,28 @@ describe("quail's turns and its answers", () => {
     );
   });
 
+  it("draws a turn that is still one line as tall as the owner's one-line bubble, whichever line it is", () => {
+    const bubble =
+      lengthPx('calc(var(--quail-message-size) * var(--quail-message-leading))') +
+      2 * lengthPx(declared('.user-bubble', 'padding-block') ?? '');
+    // Both boxes have the same hairline, so it is left out of both heights.
+    expect(declaredAtTop('.turn-band', 'border')).toBe(declared('.user-bubble', 'border'));
+    // The busy line, the draft line or the hatch alone, and a folded activity line alone.
+    for (const [band, line] of [
+      ['.turn-band:has(> .turn-rows > .turn-tail:only-child)', '.turn-tail .busy-line'],
+      [
+        '.turn-band:has(> .turn-rows > :only-child > .activity:only-child > [aria-expanded="false"])',
+        '.activity > .astryx-collapsible-trigger',
+      ],
+    ]) {
+      const padding = lengthPx(declaredAtTop(band, 'padding-block') ?? '');
+      expect(lengthPx(declaredAtTop(line, 'min-block-size') ?? '') + 2 * padding, band).toBeCloseTo(bubble, 5);
+      // It wins over the padding of a turn beside the sidebar, wherever that rule sits.
+      const beside = '.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band';
+      expect(compareSpecificity(specificity(band), specificity(beside)), band).toBeGreaterThan(0);
+    }
+  });
+
   it("keeps a code block's own hairline in a turn, and sets the busy line and the hatch as the turn's last row", () => {
     expect(rulesOf(CSS).some((r) => r.selectors.some((s) => s.startsWith('.turn-band .code-block')))).toBe(false);
     // In the turn the rows' gap stands the line off the row above; out of one (under the welcome) its own margin does.

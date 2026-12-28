@@ -3666,6 +3666,20 @@ button.row-title:disabled {
   padding: var(--spacing-4);
 }
 
+/*
+ * A turn that is still one line (the busy line, a draft's, the hatch or a folded activity line, alone) is as tall as
+ * the owner's one-line bubble (.user-bubble: a line of the messages' type and --spacing-2 above and below), so the two
+ * start as a pair. The turn takes its full padding with its second row, or when the activity line is opened.
+ */
+.turn-band:has(> .turn-rows > .turn-tail:only-child),
+.turn-band:has(> .turn-rows > :only-child > .activity:only-child > [aria-expanded="false"]) {
+  padding-block: calc(
+    var(--spacing-2) +
+    (var(--quail-message-size) * var(--quail-message-leading) - var(--size-element-sm)) /
+    2
+  );
+}
+
 .turn-rows {
   --color-text-warning: color-mix(in oklab, var(--quail-turn-warning) 90%, var(--color-text-primary));
   display: flex;
