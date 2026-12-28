@@ -104,17 +104,31 @@ function offlineRules(withLocalhost: boolean): string {
 /**
  * A command changes nothing about what is mounted. All other rules go by paths, and a disk image that is put over a
  * folder makes another one of its path: of a PATH folder, or of the place where another project's repository says which
- * checkouts it has (src/git/checkout.ts).
+ * checkouts it has (src/git/checkout.ts). A filesystem reaches a folder three ways, and each is denied on its own.
  *
- * The first rule is for what a program mounts by itself or has mounted on a folder it names. diskarbitrationd doesn't
- * look at it when it mounts a disk in /Volumes or takes one away, and an image could stand for the owner's disk of that
- * name there: so a command can't ask it. Checked on macOS 27 with hdiutil, diskutil, mount_devfs, mount_apfs,
- * mount_webdav and umount. Without diskarbitrationd `hdiutil attach` mounts nothing and says nothing of it, so
- * run_command asks before it (src/tools/classify.ts).
+ * - A program that mounts by itself, or has one mounted on a folder it names, with the mount(2) syscall in its own
+ *   process: file-mount. mount_nfs, mount_devfs, mount_apfs, mount_webdav, mount_ftp and the like end with "Operation
+ *   not permitted" (macOS 27).
+ * - diskarbitrationd, which mounts a disk in /Volumes or takes one away, where an image could stand for the owner's
+ *   disk of that name: it is denied, so a command can't ask it. Without it `hdiutil attach` attaches nothing and says
+ *   nothing of it, so run_command asks before it (src/tools/classify.ts), and `diskutil` can't reach DiskManagement.
+ * - An FSKit filesystem (msdos, exfat, …), whose mount(2) is made by fskitd, a separate entitled daemon, so file-mount
+ *   on the command's own process doesn't reach it: a read-only `mount -F` of an attached device went over a closed
+ *   folder under a profile with the first two rules alone. So the FSKit and StorageKit mount services are denied too,
+ *   which refuses it ("Unable to invoke task"). A command can't attach a device of its own anyway (diskarbitrationd),
+ *   and the FSKit module for a URL (ftp) wouldn't load here even unsandboxed; automountd and MobileStorageMounter mount
+ *   only from root-owned maps or a connected device, out of a command's reach. Each rule still has to hold alone.
  */
 const MOUNT_RULES = `
 (deny file-mount file-unmount)
-(deny mach-lookup (global-name "com.apple.DiskArbitration.diskarbitrationd"))`;
+(deny mach-lookup
+  (global-name "com.apple.DiskArbitration.diskarbitrationd")
+  (global-name "com.apple.filesystems.fskitd")
+  (global-name "com.apple.filesystems.fskitd.livefs")
+  (global-name "com.apple.fskit.fskit_agent")
+  (global-name "com.apple.fskit.fskit_helper")
+  (global-name "com.apple.storagekitd")
+  (global-name "com.apple.storagekitd.dm"))`;
 
 /** What a rule of the profile is about. */
 type Area = Pick<PrivatePath, 'path' | 'isStart'>;

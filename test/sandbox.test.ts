@@ -30,7 +30,7 @@ import { canSandbox, confinement, sandboxBlocksWrite, sandboxProfile, sandboxRoo
 import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
-import { diskImage, mountOn, mountsIn, unmountAll } from './disk-image';
+import { attachDevice, diskImage, fatImageFile, mountOn, mountsIn, unmountAll } from './disk-image';
 import { realTempDir } from './helpers';
 import { git, stubGitConfig } from './planted-git';
 
@@ -759,6 +759,14 @@ describe.runIf(canSandbox)('a mount', () => {
     await run(`/sbin/mount_devfs devfs '${join(project, 'bin')}'`);
     expect(mountsIn(place)).toEqual([]);
   }, 60_000);
+
+  // FSKit mounts in its own daemon (fskitd), not in the command's process, so file-mount doesn't reach it: without the
+  // deny of the FSKit services a read-only `mount -F` of an attached device went over the folder, closed as it is.
+  it('is not made by FSKit over a folder, read-only with a device attached', async () => {
+    const device = attachDevice(fatImageFile('OVER'));
+    await run(`/sbin/mount -F -t msdos -r -o nobrowse '${device}' '${closed}'`);
+    expect(mountsIn(place)).toEqual([]);
+  }, 120_000);
 
   // macOS does this for a program that asks, by no rule about mounts: an image could take the name of the owner's disk.
   it('is not made as a disk of its own', async () => {

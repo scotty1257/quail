@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { onTestFinished } from 'vitest';
 import { realTempDir } from './helpers';
@@ -26,6 +27,30 @@ export function diskImage(name: string, files = realTempDir('empty')): string {
     if (disk) hdiutil('detach', '-force', disk);
   });
   return image;
+}
+
+/**
+ * A raw FAT image file (no device, unlike makehybrid), to attach as a device and mount with FSKit. `newfs_msdos`
+ * formats a plain file, where `hdiutil create` attaches a disk and hung on a busy Mac.
+ */
+export function fatImageFile(name: string): string {
+  const image = join(realTempDir('fat'), 'disk.img');
+  writeFileSync(image, Buffer.alloc(40 * 1024 * 1024));
+  execFileSync(
+    '/sbin/newfs_msdos',
+    ['-F', '16', '-S', '512', '-s', '81920', '-h', '16', '-u', '63', '-c', '4', '-o', '0', '-v', name, image],
+    LIMIT,
+  );
+  return image;
+}
+
+/** Attaches an image as a device without mounting it, for a probe that mounts it itself. Detached at the test's end. */
+export function attachDevice(image: string): string {
+  const out = hdiutil('attach', '-nomount', '-imagekey', 'diskimage-class=CRawDiskImage', image);
+  const dev = /^\/dev\/disk\d+/m.exec(out)?.[0];
+  if (!dev) throw new Error(`no device from hdiutil attach: ${out}`);
+  onTestFinished(() => void spawnSync('/usr/bin/hdiutil', ['detach', '-force', dev], LIMIT));
+  return dev;
 }
 
 /** Mounts the image on a folder, as its owner can. */
