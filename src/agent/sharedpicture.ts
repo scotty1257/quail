@@ -50,8 +50,8 @@ const leftByATool = (real: string | undefined): boolean =>
 
 /**
  * Whether an opened file is an ordinary one of the project at `cwd`, and in no other place too. It goes by the real path
- * the file had when it was opened, which isn't followed again, and makes no exception by name. The egress guard does:
- * it lets a call read what `node_modules` links to, and that can be any file of the owner's.
+ * the file had when it was opened, which isn't followed again, and makes no exceptions. The egress guard does: it holds
+ * nothing against a call that reads what `node_modules` links to, which can be any file, or a file in a temp folder.
  */
 function isProjectFile({ real, links }: FilePlace, cwd: string): boolean {
   if (links !== 1 || !within(realRoot(cwd), real)) return false;
@@ -67,9 +67,9 @@ function isProjectFile({ real, links }: FilePlace, cwd: string): boolean {
  * conversation yet: a command can copy what it read into the project, where the copy looks like any other file. In a
  * chat without a project no file goes: it runs in the home folder, where being inside the folder says nothing.
  *
- * Known limit: a copy goes when the guard has nothing against the command that made it. That is so for one of a picture
- * an MCP server left (`cp .quail/images/a.png b.png`), and for what a command hides from the guard, such as a script
- * that copies a file or takes a picture of the screen.
+ * Known limit: a copy in the project goes when the guard holds nothing against the command that made it. That is so for
+ * a picture that an MCP server left (`cp .quail/images/a.png b.png`) and for one that lay in a temp folder before. It is
+ * so as well for what the guard can't see in a command: a script that copies a file, or `screencapture`.
  */
 export function isShareable(
   name: string,

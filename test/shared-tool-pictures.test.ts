@@ -621,6 +621,16 @@ describe('once the egress guard holds something against the conversation', TURNS
     for (const request of sent(router)) expect(request).not.toContain('image_url');
   });
 
+  it('and it still does when the conversation is opened again', async () => {
+    const s = session();
+    router.script = [...copied('copy.png', 'chart.png'), { content: 'Copied.' }];
+    await say(s, 'Copy it.');
+    const again = session({ saved: savedConversation(store.loadSession(s.id)) });
+    router.script = [call('read_file', { path: 'copy.png' }), ...LOOKS.mockup, { content: 'No.' }];
+    await say(again, 'Look at both.');
+    expect(carried(lastSent(router))).toEqual(['mockup']);
+  });
+
   it('one that went before still goes, in its place', async () => {
     const s = session();
     await look(s, 'read_file');
