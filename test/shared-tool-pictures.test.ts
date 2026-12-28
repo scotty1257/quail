@@ -1086,21 +1086,41 @@ describe('a hosted server that refuses a picture a tool took', TURNS, () => {
     expect(carried(lastSent(router))).toEqual(['read_file']);
   });
 
-  it('is asked three times at most when it gives no reason, with the model’s reasoning or without', async () => {
+  /** Which of the picture and the model's reasoning each request after the first took along. */
+  const tookAlong = () =>
+    sent(router)
+      .slice(1)
+      .map((r, i) => [
+        ...(r.includes('image_url') ? ['picture'] : []),
+        ...(reasoningIn(router)[i + 1].length ? ['reasoning'] : []),
+      ]);
+
+  it('and the model’s reasoning too, each without a reason: goes on without both, and stays there', async () => {
     const s = session();
     const error = unexplained;
-    router.script = [
-      thought('before', LOOKS.read_file[0]),
-      { error },
-      { error },
-      { error },
-      { content: 'never asked' },
-    ];
+    router.script = [thought('before', LOOKS.read_file[0]), { error }, { error }, { error }, { content: 'I go on.' }];
+    const told = await say(s, 'Look.');
+    expect(tookAlong()).toEqual([['picture', 'reasoning'], ['picture'], ['reasoning'], []]);
+    expect(told).toEqual([expect.stringMatching(/gave no reason\. It may be the picture that a tool took/)]);
+    expect(leftOut(s)).toHaveLength(1);
+    // The next message isn't refused again.
+    router.script = [{ content: 'Yes.' }];
+    expect(await say(s, 'Sure?')).toEqual([]);
+    expect(tookAlong().slice(4)).toEqual([[]]);
+  });
+
+  it('is asked four times at most, the last time without the picture and the model’s reasoning', async () => {
+    const s = session();
+    const error = unexplained;
+    const refusals = [{ error }, { error }, { error }, { error }];
+    router.script = [thought('before', LOOKS.read_file[0]), ...refusals, { content: 'never asked' }];
     await expect(say(s, 'Look.')).rejects.toThrow(/Provider returned error/);
-    expect(sent(router).map((r) => r.includes('image_url'))).toEqual([false, true, true, false]);
-    // Without the reasoning it failed as well, so the reasoning isn't blamed again.
-    expect(reasoningIn(router)).toEqual([[], ['before'], [], ['before']]);
+    expect(tookAlong()).toEqual([['picture', 'reasoning'], ['picture'], ['reasoning'], []]);
+    // Without either it failed as well, so neither is blamed: both go again.
     expect(leftOut(s)).toEqual([]);
+    router.script = [{ content: 'Now it works.' }];
+    await say(s, 'And now?');
+    expect(tookAlong().at(-1)).toEqual(['picture', 'reasoning']);
   });
 
   it('and fails for another reason without it: nothing shows that it was the picture, so it goes again', async () => {
