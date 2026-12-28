@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
 import { confinement } from '../sandbox';
 import { childEnv } from '../util/childenv';
@@ -258,6 +258,12 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   const sub = relative(root, cwd);
 
   const common = commonDir(root);
+  // A worktree is written down there, with programs at work that a command may have chosen. They could have any folder
+  // written down in its place, and the project would get the rules and the trust of the other repository.
+  if (!isItsOwn(common, root))
+    throw new Error(
+      `--worktree can't be used in ${root}: its .git leads to ${common}, and that repository doesn't have this folder as a checkout. A command may have changed .git, so look at it first. Only if you keep this project's repository there yourself, tell it so: git --git-dir="${common}" config core.worktree "${root}"`,
+    );
   excludeWorktrees(common);
 
   let base: string;
@@ -289,7 +295,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     safely(() => String(rmdirSync(path)));
     const next = existsSync(path)
       ? `\nIts files are there, in ${path}, but the post-checkout hook failed. In quail's sandbox it may write in the worktree, but not in the project. Set up what is missing, then start quail with --worktree=${safe} again.`
-      : closedStoreNote(root);
+      : closedStoreNote(root, common);
     throw new Error(`git couldn't make the worktree: ${gitReason(e)}${next}`);
   }
   return { cwd: existingFolder(path, sub), path, branch, base, root };
@@ -395,19 +401,13 @@ function headNote(w: Worktree, { ask }: InWorktree): string {
   return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${w.path} branch <name> ${sha}`;
 }
 
-/** Why a filter may have failed that keeps files of its own in a folder that is closed to it. */
-function closedStoreNote(root: string): string {
-  try {
-    const common = commonDir(root);
-    const store = safely(() => ask(root, ['config', '--get', 'lfs.storage']));
-    // As git-lfs has it, which knows no `~`.
-    if (store)
-      return `\n  git-lfs keeps its files in ${resolve(common, store)}, and quail lets no filter write there. If some are missing, get them with: git lfs fetch`;
-    if (isItsOwn(common, root)) return '';
-    return `\n  the project's git folder is ${common}, outside the project, so quail lets no filter (git-lfs) write there`;
-  } catch {
-    return '';
-  }
+/** Why a filter may have failed that keeps its files in a folder that the config names: that one is closed to it. */
+function closedStoreNote(root: string, common: string): string {
+  const store = safely(() => ask(root, ['config', '--get', 'lfs.storage']));
+  // As git-lfs has it, which knows no `~`.
+  return store
+    ? `\n  git-lfs keeps its files in ${resolve(common, store)}, and quail lets no filter write there. If some are missing, get them with: git lfs fetch`
+    : '';
 }
 
 /** Remove the worktree if nothing happened in it; otherwise keep it and say how to merge. */

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { realRoot, within } from '../pathutil';
+import { isOpenToAll } from '../sandbox';
 import { askGitSync } from './ask';
 
 /**
@@ -8,6 +9,9 @@ import { askGitSync } from './ask';
  * what a worktree's filters may write in it (src/git/worktree.ts). The `.git` of a checkout can't say it alone. A command
  * in the sandbox can write that, and put a file, a link or a folder there that leads to any repository of the owner's.
  * So the repository has to say it as well, from its own folder, where a command in another project can't write.
+ *
+ * For that to hold, quail itself has git write there only for a checkout that the repository has already (createWorktree).
+ * It says too much still where a command could write on both sides: one in a folder above both, or one in each of them.
  */
 
 /** A checkout as its `.git` has it, by real paths. */
@@ -24,9 +28,10 @@ export interface Checkout {
 export const worktreesIn = (root: string): string => join(root, '.quail', 'worktrees');
 
 /**
- * Whether a path that git wrote down in a repository is this real one, by its name alone (a Mac's disk takes other
- * letters for the same). git writes real paths. A link on the way there now was put there since, as any command can in a
- * temp folder where a worktree is or was, and would have the repository know whatever folder it leads to.
+ * Whether a path that was written down is this real one, by its name alone. A Mac's disk finds a folder by its name in
+ * other letters too, and a command can give it such a name. What git writes in a repository are real paths. A link on the
+ * way there now was put there since, as any command can in a temp folder where a worktree is or was, and would have the
+ * repository know whatever folder it leads to.
  */
 const isWritten = (written: string, path: string): boolean => {
   const [a, b] = [written, path].map((name) => name.normalize('NFC').toLowerCase());
@@ -94,17 +99,18 @@ export function knownCheckout(folder: string): Checkout | undefined {
     if (common === join(root, '.git')) return existsSync(common) ? checkout : undefined;
     // Any other repository in the checkout is a project of its own, and a command here can write in it what it likes.
     if (within(root, common) || !knowsCheckout(checkout, TIMEOUT_MS)) return undefined;
-    return isMadeForAnother(checkout) ? undefined : checkout;
+    const maker = madeIn(root);
+    // A quail that asked less of a checkout had git write a worktree down wherever the `.git` led to at that moment.
+    if (maker) return knownCheckout(maker)?.common === common ? checkout : undefined;
+    // What is written there can be from a command in any project.
+    return isOpenToAll(common) ? undefined : checkout;
   } catch {
     return undefined;
   }
 }
 
-/**
- * Whether quail made this worktree in a checkout that is not known to be of the same repository. git wrote it down in the
- * one that the `.git` there led to at that moment, for quail and so outside the sandbox.
- */
-function isMadeForAnother({ root, common }: Checkout): boolean {
-  const madeIn = resolve(root, '..', '..', '..');
-  return dirname(root) === worktreesIn(madeIn) && knownCheckout(madeIn)?.common !== common;
+/** The checkout in which quail made the worktree at the real path `root`, by its place: undefined for any other folder. */
+function madeIn(root: string): string | undefined {
+  const maker = resolve(root, '..', '..', '..');
+  return isWritten(worktreesIn(maker), dirname(root)) ? maker : undefined;
 }

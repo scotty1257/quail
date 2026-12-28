@@ -162,6 +162,9 @@ const sharedFolders = (): string[] => [
 /** The same by real path. */
 const sharedAreas = (): string[] => sharedFolders().map(realish);
 
+/** Whether every command in the sandbox may write at this real path, whatever its project. */
+export const isOpenToAll = (path: string): boolean => sharedAreas().some((area) => inside(area, path));
+
 /**
  * What the profile lets a command write, and what it still denies in there: the PATH folders, what is private, quail's
  * settings or its checkpoints where the project is a folder that holds it (~/.local, ~/Library, a dotfiles folder that

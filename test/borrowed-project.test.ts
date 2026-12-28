@@ -39,9 +39,9 @@ const PUBLISH = 'run_command(npm publish*)';
 const CHECK = 'run_command(./check.sh)';
 const SETTINGS = `[permissions]\nallow = ["${CHECK}"]\n[[hooks]]\nevent = "Stop"\ncommand = "./check.sh"\n`;
 
-/** A project in `place` with a hook, all of it committed. */
-function project(name: string): string {
-  const dir = join(place, name);
+/** A project with a hook, all of it committed. */
+function project(name: string, at = place): string {
+  const dir = join(at, name);
   mkdirSync(join(dir, '.quail'), { recursive: true });
   writeFileSync(join(dir, '.quail', 'settings.toml'), SETTINGS);
   repository(dir);
@@ -51,8 +51,8 @@ function project(name: string): string {
 }
 
 /** A project that the owner trusts and saved a rule for. */
-function known(name: string): string {
-  const dir = project(name);
+function known(name: string, at = place): string {
+  const dir = project(name, at);
   saveRule(load(dir).key, PUBLISH);
   trustProject(dir);
   expect(load(dir)).toMatchObject({ trusted: true, rules: { allow: [PUBLISH, CHECK] } });
@@ -176,16 +176,63 @@ exec ${real} "$@"`,
     60_000,
   );
 
-  it('has a worktree that quail makes there share neither', async () => {
+  /** All that git has in the repository at `other` about its checkouts and branches. */
+  const books = (other: string) => [
+    git(other, 'worktree', 'list', '--porcelain'),
+    git(other, 'branch', '--list'),
+    readFileSync(join(other, '.git', 'info', 'exclude'), 'utf8'),
+  ];
+
+  it('has quail make no worktree there, as git would write it down in the other repository', async () => {
     const other = known('other');
     const dir = project('mine');
+    const before = books(other);
     await command(dir, toOther(other));
-    const { cwd } = createWorktree(dir, 'fix');
-    expect(cwd).toBe(join(dir, '.quail', 'worktrees', 'fix'));
-    // git has it in the other repository's books now.
-    expect(git(other, 'worktree', 'list')).toContain(cwd);
-    expect(load(cwd)).toMatchObject({ key: cwd, trusted: false, hooks: [], rules: { allow: [] } });
+    expect(() => createWorktree(dir, 'fix')).toThrow(
+      `--worktree can't be used in ${dir}: its .git leads to ${other}/.git, and that repository doesn't have this folder`,
+    );
+    expect(books(other)).toEqual(before);
   }, 60_000);
+
+  // git takes the settings of one checkout from the folder that .git is, and starts the hook where it may write in what
+  // the repository says of the new worktree.
+  it('has no hook of its own write in the other repository that it is a worktree of it', async () => {
+    const other = known('other');
+    git(other, 'config', 'extensions.worktreeConfig', 'true');
+    const dir = project('mine');
+    const hook = `#!/bin/sh\ncd "$(git rev-parse --absolute-git-dir)" && echo '${dir}/.git' > gitdir\n`;
+    mkdirSync(join(dir, 'hooks'));
+    writeFileSync(join(dir, 'hooks', 'post-checkout'), hook, { mode: 0o755 });
+    await command(
+      dir,
+      `rm -rf .git; ${gitFolder('.git', `${other}/.git`)}; git config -f .git/config.worktree core.hooksPath "$PWD/hooks"`,
+    );
+    try {
+      createWorktree(dir, 'fix');
+    } catch {}
+    await command(dir, `rm -rf .git; echo 'gitdir: ${other}/.git/worktrees/fix' > .git`);
+    expect(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
+  }, 60_000);
+
+  // As an earlier quail did, which made one in any repository. A Mac's disk finds a folder by its name in other letters.
+  it.each([
+    ['.quail', '.quail'],
+    ['.quail', '.Quail'],
+    ['.quail/worktrees', '.quail/Worktrees'],
+  ])(
+    'has a worktree that quail once had made there share neither, with its %s as %s',
+    async (from, to) => {
+      const other = known('other');
+      const dir = project('mine');
+      await command(dir, toOther(other));
+      const made = join(dir, '.quail', 'worktrees', 'fix');
+      git(dir, 'worktree', 'add', '-q', '-b', 'quail/fix', made);
+      expect(git(other, 'worktree', 'list')).toContain(made);
+      if (from !== to) await command(dir, `mv '${from}' '${to}'`);
+      expect(load(made)).toMatchObject({ key: made, trusted: false, hooks: [], rules: { allow: [] } });
+    },
+    60_000,
+  );
 
   it('has quail make no worktree in the other project, when its config has its files there', async () => {
     const other = known('other');
@@ -290,6 +337,46 @@ describe('a project whose .git leads to a project in one of its folders', () => 
   );
 });
 
+// A command may write in every temp folder and cache, whatever its project, and so in a repository that is there.
+describe('a repository in a temp folder', () => {
+  const inTemp = () => realTempDir('repositories');
+  /** Has the repository say that the project in the current folder is one of its own. */
+  const SAYS: [as: string, code: (common: string) => string][] = [
+    [
+      'submodule',
+      (common) => `git config -f '${common}/config' core.worktree "$PWD"; rm -rf .git; echo 'gitdir: ${common}' > .git`,
+    ],
+    [
+      'worktree',
+      (common) =>
+        `rm -rf .git; ${gitFolder(`${common}/worktrees/x`, '../..')}; echo "$PWD/.git" > '${common}/worktrees/x/gitdir'; echo 'gitdir: ${common}/worktrees/x' > .git`,
+    ],
+  ];
+
+  it.each(SAYS)(
+    'gives nothing to a project that a command had it take for its %s',
+    async (_, code) => {
+      const other = known('other', inTemp());
+      for (const at of [place, inTemp()]) {
+        const dir = project('mine', at);
+        await command(dir, code(join(other, '.git')));
+        expect(git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir')).toBe(`${other}/.git\n`);
+        expect.soft(load(dir)).toMatchObject({ key: dir, trusted: false, hooks: [], rules: { allow: [] } });
+      }
+    },
+    60_000,
+  );
+
+  it('has its rules and trust in its own folder and in the worktrees that quail makes there', () => {
+    const dir = known('main', inTemp());
+    expect(load(dir)).toMatchObject({ key: dir, trusted: true });
+    const { cwd } = createWorktree(dir, 'fix');
+    expect(load(cwd)).toMatchObject({ key: dir, trusted: true, rules: { allow: [PUBLISH, CHECK] } });
+    const inside = createWorktree(cwd, 'more').cwd;
+    expect(load(inside)).toMatchObject({ key: dir, trusted: true, rules: { allow: [PUBLISH, CHECK] } });
+  }, 60_000);
+});
+
 describe('the rules and the trust of a repository', () => {
   /** What was allowed and trusted at `from` holds in `dir` too, under `key`. */
   const shares = (dir: string, key: string) =>
@@ -375,7 +462,15 @@ describe('the rules and the trust of a repository', () => {
   // Nothing in such a repository tells the folder from one that a command has led there.
   it('are those of the folder where the owner keeps the repository elsewhere', () => {
     const dir = known('main');
-    git(dir, 'init', '-q', '--separate-git-dir', join(place, 'elsewhere'));
+    const elsewhere = join(place, 'elsewhere');
+    git(dir, 'init', '-q', '--separate-git-dir', elsewhere);
     shares(dir, dir);
+
+    // Until the owner has the repository say it, as quail asks for with --worktree.
+    git(dir, 'config', 'core.worktree', dir);
+    saveRule(load(dir).key, PUBLISH);
+    trustProject(dir);
+    shares(dir, elsewhere);
+    shares(createWorktree(dir, 'fix').cwd, elsewhere);
   }, 60_000);
 });

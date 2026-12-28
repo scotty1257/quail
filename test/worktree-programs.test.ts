@@ -347,24 +347,21 @@ describe('a worktree on exit', () => {
     expect(done.message).not.toContain('sandbox-exec');
   }, 60_000);
 
-  it('says that no filter may write in a git folder that the owner put elsewhere', () => {
+  it('is made with a git folder that the owner put elsewhere once that says whose it is', () => {
     const dir = clean();
     keepOutside(dir);
     const elsewhere = join(folder('elsewhere'), 'repository');
     git(dir, 'init', '-q', '--separate-git-dir', elsewhere);
-    writeFileSync(join(dir, 'big.bin'), 'another big file\n');
-    git(dir, 'commit', '-q', '-a', '-m', 'bigger');
-    // Its smudge writes a file of its own on the way, which it can't here.
-    expect(() => createWorktree(dir, 'apart')).toThrow(
-      `the project's git folder is ${elsewhere}, outside the project, so quail lets no filter (git-lfs) write there`,
-    );
-    git(dir, 'worktree', 'prune');
-    const reads = script(join(tempDir('filter'), 'smudge'), ['read -r sum', `cat "${elsewhere}/lfs/$sum"`]);
-    git(dir, 'config', '--global', 'filter.outside.smudge', reads);
+    const setting = `git --git-dir="${elsewhere}" config core.worktree "${dir}"`;
+    expect(() => createWorktree(dir, 'apart')).toThrow(setting);
+    expect(git(dir, 'branch', '--list', 'quail/apart')).toBe('');
+
+    execFileSync('/bin/sh', ['-c', setting]);
+    // The filters read and write their files there now.
     const w = createWorktree(dir, 'apart');
-    // At the end it keeps its files in the worktree's own git folder.
+    expect(read(w.path, 'big.bin')).toBe('a big file\n');
     touch(join(w.path, 'big.bin'));
-    expect(finishWorktree(w).removed).toBe(true);
+    expect(finishWorktree(w).message).toBe('no changes — removed worktree quail/apart');
   }, 60_000);
 
   // Its own config or the project's: a command can write that, so none of the two has quail open the folder.
@@ -517,7 +514,7 @@ describe.runIf(canSandbox)('a program that was planted', () => {
     expect(finishWorktree(w).removed).toBe(true);
   }, 60_000);
 
-  it("can't write in another repository that a file in the place of .git leads to", () => {
+  it('does not run at all, nor write there, from another repository that a file in the place of .git leads to', () => {
     const [dir, other] = [clean(), clean()];
     for (const name of ['lfs', 'objects/pack']) mkdirSync(join(other, '.git', name), { recursive: true });
     // As in a partial clone, which may fetch.
@@ -530,9 +527,8 @@ describe.runIf(canSandbox)('a program that was planted', () => {
     ]);
     rmSync(join(dir, '.git'), { recursive: true });
     writeFileSync(join(dir, '.git'), `gitdir: ${join(other, '.git')}\n`);
-    const w = createWorktree(dir, 'led');
-    expect(ranIn(open)).toEqual(['ran']);
-    finishWorktree(w);
+    expect(() => createWorktree(dir, 'led')).toThrow("that repository doesn't have this folder as a checkout");
+    expect(ranIn(open)).toEqual([]);
     expect(files.filter((file) => existsSync(file))).toEqual([]);
   }, 60_000);
 
