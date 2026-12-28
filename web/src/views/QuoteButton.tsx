@@ -3,7 +3,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdFocus } from '../composer';
-import { layerOpen } from '../escape';
+import { type KeyTarget, layerOpen, pressedElsewhere } from '../escape';
 import { Quote } from '../icons';
 import { isChord, notePick } from '../questionfocus';
 import { offerQuotes, type Quotable, quotable, quoteInMessage, quotePlace, watchQuotable } from '../quote';
@@ -125,13 +125,13 @@ function roomFor(button: Element, scroller: Element, answer: Element) {
 /**
  * The keys of a button that shows: Escape hides it and does nothing else, and Tab goes to it from around the words it
  * is `shown` for (the page, or the block of code they are in), where selecting them leaves the focus. Anything open
- * over the page has them first.
+ * over the page has them first, and so has what takes an Escape of its own and has the focus, as the Find bar does.
  */
 function takeKeys(shown: Quotable, button: ButtonRef, hide: () => void): () => void {
   const isAround = (el: Element | null) => !el || el.contains(shown.range.commonAncestorContainer);
   const onKey = (e: KeyboardEvent) => {
     if (isImeKeyEvent(e) || isChord(e) || e.shiftKey || layerOpen(document)) return;
-    if (e.key === 'Escape') hide();
+    if (e.key === 'Escape' && !pressedElsewhere(e.target as KeyTarget)) hide();
     else if (e.key === 'Tab' && isAround(document.activeElement)) button.current?.focus({ preventScroll: true });
     else return;
     e.preventDefault();

@@ -489,6 +489,43 @@ describe.runIf(process.platform === 'darwin')('the Quote button', () => {
     });
   }, 60_000);
 
+  it('leaves Escape and Tab to what has its own: the Find bar, a menu over the page', async () => {
+    const got = await page(`
+      const heard = [];
+      const add = (html) => {
+        const el = document.createElement('div');
+        el.innerHTML = html;
+        document.body.append(el);
+        el.addEventListener('keydown', (e) => heard.push([el.firstChild.id, e.key, e.defaultPrevented]));
+        return el;
+      };
+      const bar = add('<div id="find" data-keeps-escape><button>Next</button></div>');
+      const menu = add('<div id="menu" popover="manual"><button>Copy</button></div>');
+      await pick(find('hovers over'));
+      bar.querySelector('button').focus();
+      press('Escape'); await wait();
+      const shown = !!button();
+      document.getElementById('page').focus();
+      menu.firstChild.showPopover();
+      menu.querySelector('button').focus();
+      press('Escape'); press('Tab'); await wait();
+      const open = { button: !!button(), focus: document.activeElement.textContent };
+      menu.firstChild.hidePopover();
+      document.getElementById('page').focus();
+      // Shift and Tab goes back from the words, as anywhere on the page.
+      const back = press('Tab', { shiftKey: true }).defaultPrevented;
+      const own = press('Escape').defaultPrevented; await wait();
+      return { heard, shown, open, back, own, left: !!button() };
+    `);
+    expect(got.heard).toEqual([
+      ['find', 'Escape', false],
+      ['menu', 'Escape', false],
+      ['menu', 'Tab', false],
+    ]);
+    expect(got.open).toEqual({ button: true, focus: 'Copy' });
+    expect(got).toMatchObject({ shown: true, back: false, own: true, left: false });
+  }, 60_000);
+
   it('leaves an approval its keys, and a press on it answers no question', async () => {
     const got = await page(`
       await pick(find('hovers over'));

@@ -21,7 +21,7 @@ const OPEN_LAYER = 'dialog[open], [popover]:popover-open:not([role="tooltip"])';
 const MARKED_MESSAGE = '[data-message][data-marked]';
 
 /** What of an element the rules read; every part is optional, as a key's target may be the document. */
-type KeyTarget = {
+export type KeyTarget = {
   tagName?: string;
   isContentEditable?: boolean;
   closest?: (selector: string) => unknown;
@@ -45,7 +45,7 @@ export function pageTakesEscape(uses: PageUses): boolean {
 }
 
 /** Whether the key was pressed in a field other than the message box, or in something that takes Escape itself. */
-function pressedElsewhere(target: KeyTarget): boolean {
+export function pressedElsewhere(target: KeyTarget): boolean {
   if (target?.closest?.('.composer-text') != null) return false;
   if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) return true;
   return typeof target?.closest === 'function' && target.closest(OWN_ESCAPE) != null;
