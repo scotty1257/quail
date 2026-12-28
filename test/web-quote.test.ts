@@ -566,6 +566,16 @@ describe.runIf(process.platform === 'darwin')('the Quote button', () => {
     60_000,
   );
 
+  // The browser moves every live Range at every change of the page: with 3,000 lines of code on it and one for each
+  // coloured word, putting as many lines in the message box (a quote, a paste) froze the page for over two seconds.
+  it('finds code coloured by ranges that cost a change of the page nothing', async () => {
+    const got = await page(`
+      const words = (name) => [...CSS.highlights.get(name)].map((r) => [r.constructor.name, r.startContainer.data.slice(r.startOffset, r.endOffset)]);
+      return { keywords: words('tok-keyword') };
+    `);
+    expect(got.keywords).toEqual(['function', 'if', 'return', 'true'].map((word) => ['StaticRange', word]));
+  }, 60_000);
+
   it('moves with the page as it scrolls', async () => {
     const got = await page(
       `

@@ -171,7 +171,8 @@ function cellsOf(range: Range, row: Element): string {
 
 /** Plain text as it is read off the page: a run of spaces is one, and blocks start lines. */
 class PlainText {
-  private text = '';
+  /** The text in pieces: trimming its end as one string would read all of it again for every line. */
+  private parts: string[] = [];
   /** The line breaks and the space that go in before the next words, if any come. */
   private lines = 0;
   private space = false;
@@ -196,16 +197,25 @@ class PlainText {
 
   /** The text, without the blank lines and the spaces around it; its first line keeps its indentation. */
   toString(): string {
-    return this.text.replace(/^(?:[^\S\n]*\n)+/, '').trimEnd();
+    return this.parts
+      .join('')
+      .replace(/^(?:[^\S\n]*\n)+/, '')
+      .trimEnd();
   }
 
   private put(words: string): void {
     if (!words) return;
-    if (this.text && this.lines > 0) this.text = this.text.trimEnd() + '\n'.repeat(this.lines);
-    else if (this.text && this.space) this.text += ' ';
+    if (this.parts.length > 0 && this.lines > 0) this.startLine();
+    else if (this.parts.length > 0 && this.space) this.parts.push(' ');
     this.lines = 0;
     this.space = false;
-    this.text += words;
+    this.parts.push(words);
+  }
+
+  private startLine(): void {
+    let last = this.parts.pop();
+    while (last !== undefined && !last.trimEnd()) last = this.parts.pop();
+    this.parts.push((last ?? '').trimEnd(), '\n'.repeat(this.lines));
   }
 }
 

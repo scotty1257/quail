@@ -34,22 +34,30 @@ export function tokenRanges(tokens: CodeToken[]): TokenRange[] {
 /** The CSS Custom Highlight API's registry, where the browser has one. */
 function highlightRegistry(): HighlightRegistry | undefined {
   const registry = globalThis.CSS?.highlights;
-  return registry && typeof Range !== 'undefined' && typeof Highlight !== 'undefined' ? registry : undefined;
+  return registry && typeof StaticRange !== 'undefined' && typeof Highlight !== 'undefined' ? registry : undefined;
 }
 
 /**
  * Colours `node`'s text with the CSS Custom Highlight API and returns the undo. The text stays one plain text node
  * (copying and screen readers see the code untouched); the `::highlight(tok-<kind>)` rules colour the ranges. Without
  * the API the code is simply uncoloured.
+ *
+ * The ranges are static: the browser goes through every live one at every change of the page, so 3,000 lines of code,
+ * with some 15,000 of them, made putting as many lines in the message box take seconds. When the text changes it is
+ * coloured anew.
  */
 function colour(node: Node, text: string, lang: string | undefined): () => void {
   const registry = highlightRegistry();
   if (!registry || node.childNodes.length !== 1 || node.firstChild?.nodeType !== Node.TEXT_NODE) return () => {};
-  const added: { name: string; range: Range }[] = [];
+  const { firstChild } = node;
+  const added: { name: string; range: StaticRange }[] = [];
   for (const { kind, start, end } of tokenRanges(highlight(text, lang))) {
-    const range = new Range();
-    range.setStart(node.firstChild, start);
-    range.setEnd(node.firstChild, end);
+    const range = new StaticRange({
+      startContainer: firstChild,
+      startOffset: start,
+      endContainer: firstChild,
+      endOffset: end,
+    });
     const name = `tok-${kind}`;
     let entry = registry.get(name);
     if (!entry) {
