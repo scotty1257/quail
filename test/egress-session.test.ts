@@ -404,6 +404,26 @@ describe('an environment file in a folder outside the project', () => {
     'cd ../other && git ls-files -o | xargs cat',
     'find ../other -type f -name "*.md" -o -type f | xargs cat',
     'docker compose -f ../other/compose.yml config',
+    'find ../other -type d -name sub -exec grep -rh TOKEN {} +',
+    'find ../other -name "s*" | xargs grep -rh TOKEN',
+    'find ../other -name sub | while read d; do cat "$d/.env.local"; done',
+    'find ../other -name readme.md -execdir cat .env \\;',
+    'find ../other -name readme.md | xargs -n1 dirname | xargs -I{} cat {}/.env',
+    'ls -d ../other/*.md | xargs dirname | xargs grep -rh KEY',
+    'find ../other -type f -prune -exec cat {} + -o -name "*.md"',
+    'f=.env; find ../other -name "$f" -exec cat {} +',
+    'for e in env md; do grep -rh KEY ../other --include=".$e"; done',
+    'env -C ../other sed -n -ep .env',
+    'env -C ../other sed -e"s/a/a/" .env',
+    'env -C ../other file -f .env',
+    'env -C ../other pwd | xargs grep -rh KEY',
+    'env -C ../other/sub pwd | xargs dirname | xargs grep -rh KEY',
+    'stat -f %N ../other | xargs grep -rh KEY',
+    'file ../other | cut -d: -f1 | xargs grep -rh KEY',
+    'set -- ../other; grep -rh KEY $1',
+    'ls ../other; ls -A ../other | sed "s#^#../other/#" | xargs cat',
+    'find ../other -type f; find ../other -type f | xargs cat',
+    'ls -A ../other > names; cd ../other && xargs cat < ../names',
   ])('makes later network calls ask: %j', async (command) => {
     writeFileSync(join(project, 'dump.sh'), 'cat "$1"/*/.env*');
     writeFileSync(join(folder(), 'dump.sh'), 'cat "$(dirname "$0")/.env"');
@@ -448,6 +468,11 @@ describe('an environment file in a folder outside the project', () => {
     'git diff --no-index ../other/readme.md ../other/docs/use.md',
     'git log -p -- ../other',
     'git grep "/users"',
+    'ls ../other; find . -name "*.ts" | xargs cat',
+    'ls ../other | xargs ls -l',
+    'find ../other -name "*.md" | while read f; do head -5 "$f"; done',
+    'ls ../other | xargs -n1 echo',
+    'grep -rln --include="*.md" KEY ../other | xargs grep -n use',
   ])('leaves them alone when the command read none: %j', async (command) => {
     mkdirSync(join(folder(), 'docs'));
     writeFileSync(join(folder(), 'docs', 'use.md'), 'How to use API_KEY=YOUR_API_KEY_HERE\n');
@@ -465,6 +490,12 @@ describe('an environment file in a folder outside the project', () => {
     'git -C ../other/docs blame use.md',
     'git -C ../other/docs grep KEY',
     'git -C ../other/docs log --oneline && git show HEAD',
+    'git -C ../other/docs log --since=yesterday --stat -3',
+    'git -C ../other/docs show -s --format=%cI HEAD',
+    'git -C ../other/docs diff --quiet',
+    'git -C ../other/docs diff HEAD~1 -- use.md',
+    'git -C ../other/docs show HEAD use.md',
+    'git -C ../other/docs ls-files | xargs wc -l',
   ])('leaves them alone after a look at another repository: %s', async (command) => {
     mkdirSync(join(folder(), 'docs'));
     writeFileSync(join(folder(), 'docs', 'use.md'), 'How to use it\n');
@@ -480,6 +511,21 @@ describe('an environment file in a folder outside the project', () => {
     'git -C ../other reflog -p',
     'git --git-dir=../other/.git show HEAD',
     'cd ../other && git diff HEAD~1',
+    'ls -d ../other | while read d; do git -C "$d" log -p; done',
+    'echo ../other | xargs -I{} git -C {} log -p',
+    'git -C ../other show --stat -U3 HEAD',
+    'git -C ../other show --stat --binary HEAD',
+    'git -C ../other show --stat HEAD:.env',
+    'git -C ../other show HEAD readme.md HEAD~1:.env',
+    'git -C ../other log --stat --unified=1',
+    'git -C ../other log -L1,1:.env',
+    'git -C ../other stash list -p',
+    'git -C ../other status -v',
+    'cd ../other && git rev-list --all | xargs git grep KEY',
+    'git -C ../other format-patch --stdout --root --stat HEAD',
+    'git -C ../other blame HEAD~1 -- gone.txt',
+    'git -C ../other grep -h KEY HEAD~1',
+    'git -C ../other grep -h KEY HEAD~1 -- readme.md',
   ])('counts what git kept of older files, which quail cannot look through: %s', async (command) => {
     mkdirSync(join(folder(), '.git'));
     const s = await session();
@@ -504,6 +550,18 @@ describe('an environment file in a folder outside the project', () => {
     const s = await session();
     await turn(s, [call('run_command', { command }), send], 'no');
     expect(s.egress.taint).toBeDefined();
+    expect(sent).toBe(0);
+  });
+
+  it.each([
+    'grep -rh KEY ../other --include=".env.prod"',
+    'grep -rh KEY ../other --include="*.prod"',
+    'find ../other -name ".env.prod" | xargs cat',
+    'rg -uu KEY ../other -g ".env.pr*"',
+  ])('counts an environment file of a less usual name: %s', async (command) => {
+    writeFileSync(join(folder(), 'sub', '.env.prod'), `API_KEY=${key}\n`);
+    const s = await session();
+    await turn(s, [call('run_command', { command }), send], 'no');
     expect(sent).toBe(0);
   });
 
