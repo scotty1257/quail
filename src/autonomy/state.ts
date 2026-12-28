@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { readConfig } from '../config';
 import { configPath } from '../paths';
 import { dropStateRow, putStateRow, savedState, stateRows } from '../store/assistant';
@@ -13,12 +12,10 @@ export interface AssistantState {
   replaced?: number;
 }
 
-const SWITCHED_ON = z.object({ assistant: z.object({ on: z.literal(true) }) });
-
 /** `assistant.on` as the file has it now, since another quail may have changed it. A file that can't be read: off. */
 function isSwitchedOn(): boolean {
   try {
-    return SWITCHED_ON.safeParse(readConfig(configPath())).success;
+    return readConfig(configPath()).assistant.on;
   } catch {
     return false;
   }
