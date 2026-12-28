@@ -904,7 +904,7 @@ function install(secretOf: typeof secretKind): void {
   const SIGN_IN_CONTROL = new RegExp(
     [
       'sign(ing)? ?in|log ?(in|on)|pass ?keys?|security key',
-      '(continue|sign ?up|register) with(?!.*\\b(cookies?|ads)\\b)',
+      '(continue|sign ?up|register) with(?!.*\\b(cookies?|ads|settings)\\b)',
       '(send|e ?mail|text) me (a|the) (link|code)|(magic|login) link',
       'anmelden|einloggen|se connecter|connexion|iniciar sesi[oó]n|accedi',
     ]

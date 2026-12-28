@@ -181,6 +181,7 @@ describe('what the owner’s hand says of a sign-in', () => {
     'Continue',
     'Continue without an account',
     'Continue with recommended cookies',
+    'Continue with recommended settings',
     'Sign the petition',
     'Read our blog in full',
     `How we built a page where everybody can sign in ${'with ease '.repeat(5)}`,
