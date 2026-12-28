@@ -43,7 +43,8 @@ import { wasInterrupted, wasUnknownTool } from './toolcall';
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
  *
  * What it doesn't cover:
- * - Background jobs and language servers started before the taint keep the network they started with.
+ * - Background jobs and language servers started before the taint keep the network they started with. Where commands
+ *   have no sandbox, a language server has the network after it too.
  * - A script that reads a secret itself (`node x.js` opening ~/.ssh) is never seen as a read; only what quail's tools,
  *   the command line and attachments show the model counts.
  * - With localhost allowed (no known local service, see sandbox.ts), other services listening there stay reachable,

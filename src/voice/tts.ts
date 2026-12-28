@@ -1,11 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
 import { voiceDir } from '../paths';
-import { installedProgram } from '../sandbox';
+import { realRoot } from '../pathutil';
+import { type Confinement, confinement, installedProgram } from '../sandbox';
+import { childEnv } from '../util/childenv';
 import { speakable } from './speakable';
 
 /**
@@ -272,6 +274,14 @@ function helperPath(): string {
   return found;
 }
 
+/**
+ * What puts the helper in a sandbox: only temp folders and caches are open, and there is no network. Its Python is the
+ * one of the model's .venv, which leads to where uv keeps it, in ~/.local/share/uv. A command may write there, so a
+ * program that it left would run at the next answer with all that the owner may do. The helper needs no more than this:
+ * it reads the model, and each WAV that it makes is a temp file.
+ */
+const helperSandbox = (): Confinement => confinement(realRoot(tmpdir()), [], { isOffline: true });
+
 /** A request waiting on the helper: its PCM chunks so far, and how to settle it. */
 interface Pending {
   resolve: (speech: Speech) => void;
@@ -306,7 +316,9 @@ class CaramelClient {
       this.readyReject = reject;
       let child: ChildProcess;
       try {
-        child = spawn(this.plan.python, [helperPath(), this.plan.model], { stdio: ['pipe', 'pipe', 'pipe'] });
+        const { words, env } = helperSandbox();
+        const [program = '', ...args] = [...words, this.plan.python, helperPath(), this.plan.model];
+        child = spawn(program, args, { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv(env) });
       } catch (e) {
         reject(e);
         return;

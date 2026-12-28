@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -161,6 +161,57 @@ describe.runIf(canSandbox)('the sandbox of a language server', () => {
     const lsp = { ts: `${process.execPath} ${file} ${join(project, 'diags.json')}` };
     const first = await lspFor(project, 'a.ts', lsp);
     expect(await lspFor(project, 'a.ts', lsp, { isOffline: true })).toBe(first);
+  });
+});
+
+describe('a language server of an owner who switched the sandbox off', () => {
+  /** What the owner gets with `sandbox = false`, for a server that only writes down what it could do. */
+  const withoutSandbox = async (): Promise<Config> => ({
+    ...structuredClone(DEFAULTS),
+    ...{ sandbox: false, lsp: probe(await listener()) },
+  });
+
+  it('may do what the commands may, which run without it too', async () => {
+    writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
+    const config = await withoutSandbox();
+    const ways: [string, () => Promise<unknown>][] = [
+      ['an edit', () => afterEdit(project, config)],
+      // The checks are skipped once a secret was read, as nothing can cut them off from the network.
+      ['an edit whose checks are skipped', () => afterEdit(project, config, { skip: 'a secret was read' })],
+      ['code_nav', () => codeNavTool.run({ action: 'diagnostics', path: 'a.ts' }, toolCtx(project, config))],
+      [
+        'code_nav, asked where a name is defined',
+        () => codeNavTool.run({ action: 'definition', symbol: 'a', path: 'a.ts' }, toolCtx(project, config)),
+      ],
+    ];
+    for (const [name, start] of ways) {
+      stopLspIn(project);
+      rmSync(join(project, 'probe.json'), { force: true });
+      await start();
+      expect(probed(), name).toEqual({ outside: 'none', network: 'none' });
+    }
+  }, 30_000);
+
+  it('runs in the home folder too', async () => {
+    vi.stubEnv('HOME', project);
+    writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
+    await afterEdit(project, await withoutSandbox());
+    expect(probed()).toMatchObject({ outside: 'none' });
+  });
+
+  // The setting counts at once, for the next command as well.
+  it('goes when the sandbox is switched on, and the next one is in it', async () => {
+    const file = join(import.meta.dirname, 'fixtures', 'fake-lsp-diags.mjs');
+    writeFileSync(join(project, 'diags.json'), '[]');
+    const lsp = { ts: `${process.execPath} ${file} ${join(project, 'diags.json')}` };
+    const open = await lspFor(project, 'a.ts', lsp, { isSandboxed: false });
+    expect(await lspFor(project, 'a.ts', lsp, { isSandboxed: false })).toBe(open);
+    const held = await lspFor(project, 'a.ts', lsp);
+    expect(held).not.toBe(open);
+    await vi.waitFor(() => expect(open.dead).toMatch(/exited/));
+    const again = await lspFor(project, 'a.ts', lsp, { isSandboxed: false });
+    expect([open, held]).not.toContain(again);
+    expect(again.dead).toBeUndefined();
   });
 });
 

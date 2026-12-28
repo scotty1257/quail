@@ -20,6 +20,14 @@ type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; time
  */
 export const QUIET_MS = 1500;
 
+/** What holds a language server, as it holds the commands of the project that run unasked. */
+export interface ServerLimits {
+  /** For a conversation that has read a secret: without the network, which only a sandbox can cut off. */
+  isOffline?: boolean;
+  /** `sandbox` in config.toml: without it the commands that run unasked have no sandbox, so a server has none either. */
+  isSandboxed?: boolean;
+}
+
 /**
  * What puts a language server in the sandbox of a command of the project at `root`. A server does what files say that
  * such a command can write: rust-analyzer builds the project (build.rs, macros, .cargo/config.toml) and is started by
@@ -29,8 +37,9 @@ export const QUIET_MS = 1500;
  *
  * Throws where the sandbox would close nothing off, as in the home folder: there no server runs.
  */
-function serverSandbox(root: string, isOffline: boolean): Confinement {
-  const folder = canSandbox ? tooBroadFolder(root) : undefined;
+function serverSandbox(root: string, { isOffline = false, isSandboxed = true }: ServerLimits): Confinement {
+  if (!canSandbox || !isSandboxed) return { words: [], env: {} };
+  const folder = tooBroadFolder(root);
   if (folder)
     throw new Error(
       `quail runs it in the sandbox, where it can write anywhere in the project folder, and that is ${folder}`,
@@ -56,13 +65,13 @@ export class LspClient {
   dead: string | undefined;
   stderr = '';
 
-  /** Starts it, `isOffline` without the network. Throws when it can't have a sandbox (serverSandbox). */
+  /** Starts it within its `limits`. Throws when it can't have the sandbox it needs (serverSandbox). */
   constructor(
     readonly server: ResolvedServer,
     readonly root: string,
-    { isOffline = false } = {},
+    limits: ServerLimits = {},
   ) {
-    const sandbox = serverSandbox(root, isOffline);
+    const sandbox = serverSandbox(root, limits);
     const [program = '', ...args] = [...sandbox.words, ...server.command];
     this.proc = spawn(program, args, {
       cwd: root,

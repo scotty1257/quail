@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join, relative } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { gitCheck } from '../src/doctor/system';
 import { cloneProject } from '../src/engine/workspace';
@@ -22,9 +23,10 @@ import { canSandbox, spawnSandboxed, trustedProgram } from '../src/sandbox';
 import { sweepCheckpoints } from '../src/telemetry/housekeeping';
 import { grepTool } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
+import { editInEditor } from '../src/ui/editor';
 import { findExecutable } from '../src/voice/dictate';
-import { resolveSpeech } from '../src/voice/tts';
-import { closedFolder, tempDir, toolCtx } from './helpers';
+import { closeSpeech, resolveSpeech, synthesize } from '../src/voice/tts';
+import { closedFolder, realTempDir, tempDir, toolCtx } from './helpers';
 import { git, ranIn, repository, stubGitConfig } from './planted-git';
 
 /*
@@ -227,6 +229,16 @@ describe('any other program that is planted first on PATH, in the project', () =
     expect(ranIn(marker)).toEqual([]);
   });
 
+  it('is not the vi that a message opens in when no editor is set', () => {
+    plant('vi');
+    const own = closedFolder();
+    program(own, 'vi', 'printf " and more" >> "$1"');
+    vi.stubEnv('PATH', `${planted}:${own}:/usr/bin:/bin`);
+    for (const name of ['VISUAL', 'EDITOR']) vi.stubEnv(name, undefined);
+    expect(editInEditor('draft')).toBe('draft and more');
+    expect(ranIn(marker)).toEqual([]);
+  });
+
   it('is not the server of the models, nor one that hears or speaks', () => {
     const names = ['llama-server', 'ollama', 'rec', 'ffmpeg', 'whisper-cli', 'play', 'afplay', 'say'];
     plant(...names, 'python3');
@@ -280,4 +292,36 @@ it.runIf(canSandbox)(
     expect(ranIn(marker)).toEqual(['planted']);
   },
   60_000,
+);
+
+// uv keeps the interpreters that its environments lead to in ~/.local/share/uv, where a command may write.
+it.runIf(canSandbox)(
+  'a Python that is planted where the one of the voice lies can do no more than a command',
+  async () => {
+    onTestFinished(closeSpeech);
+    const server = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as { port: number };
+    vi.stubEnv('HOME', realTempDir('planted-voice-home'));
+    const kept = join(process.env.HOME!, '.local', 'share', 'uv', 'python');
+    const [model, closed] = [closedFolder(), closedFolder()];
+    const code = [
+      `echo ran > '${join(kept, 'ran')}'`,
+      `echo ran > '${join(closed, 'ran')}'`,
+      `echo ran > '${join(model, 'ran')}'`,
+      `/usr/bin/nc -z -w 2 127.0.0.1 ${port} && echo ran > '${join(kept, 'online')}'`,
+      'exit 1',
+    ];
+    const planted = program(join(kept, 'bin'), 'python3.12', code.join('\n'));
+    for (const folder of ['weights', '.venv/bin']) mkdirSync(join(model, folder), { recursive: true });
+    for (const file of ['caramel.py', 'weights/model.safetensors']) writeFileSync(join(model, file), 'x');
+    symlinkSync(planted, join(model, '.venv', 'bin', 'python'));
+    const speech = resolveSpeech({ ...DEFAULTS.voice, ttsModel: model });
+    if (!speech.ok) throw new Error(speech.message);
+    await expect(synthesize(speech.plan, 'Hello.')).rejects.toThrow(/the Caramel-2 helper stopped \(1\)/);
+    // Else the test would show nothing.
+    expect(existsSync(join(kept, 'ran'))).toBe(true);
+    expect([join(closed, 'ran'), join(model, 'ran'), join(kept, 'online')].filter(existsSync)).toEqual([]);
+  },
 );

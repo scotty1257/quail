@@ -63,7 +63,7 @@ async function editDiagnostics(
   const abs = resolvePath(cwd, path);
   try {
     // A cold server (first edit) gets a few seconds to start; it keeps starting in the background either way.
-    const client = await within(8000, lspFor(cwd, abs, config.lsp, { isOffline }));
+    const client = await within(8000, lspFor(cwd, abs, config.lsp, { isOffline, isSandboxed: config.sandbox }));
     if (!client) return;
     const diags = await client.diagnostics(abs, 6000, QUIET_MS);
     // Not checked: the server hadn't reported on this text in time. Say nothing rather than guess.

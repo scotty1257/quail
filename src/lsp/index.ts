@@ -1,4 +1,4 @@
-import { LspClient } from './client';
+import { LspClient, type ServerLimits } from './client';
 import { installHint, type ResolvedServer, serverFor } from './servers';
 
 /**
@@ -40,13 +40,18 @@ process.on('exit', killAllLsp);
  * sessions in folders it then deletes (an eval, a bench) keeps one server per folder and never exits.
  */
 export function stopLspIn(cwd: string) {
+  stopServers(cwd);
+  const prefix = `${cwd}\0`;
+  for (const map of [clients, failures]) for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
+}
+
+/** Kill the servers started for `cwd`: all of them, or those with the registry id `id`. */
+function stopServers(cwd: string, id?: string) {
   for (const c of spawned)
-    if (c.root === cwd) {
+    if (c.root === cwd && (id === undefined || c.server.id === id)) {
       c.kill();
       spawned.delete(c);
     }
-  const prefix = `${cwd}\0`;
-  for (const map of [clients, failures]) for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
 }
 
 /**
@@ -67,9 +72,9 @@ export class LspStartError extends Error {
 }
 
 /** A client for `server` in `cwd`, or the reason why quail starts none there: see serverSandbox in client.ts. */
-function newClient(server: ResolvedServer, cwd: string, isOffline: boolean): LspClient {
+function newClient(server: ResolvedServer, cwd: string, limits: ServerLimits): LspClient {
   try {
-    return new LspClient(server, cwd, { isOffline });
+    return new LspClient(server, cwd, limits);
   } catch (e) {
     throw new LspStartError(
       server.id,
@@ -82,24 +87,27 @@ function newClient(server: ResolvedServer, cwd: string, isOffline: boolean): Lsp
 /**
  * The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable.
  *
- * `isOffline` starts it without the network, for a conversation that has read a secret. One that runs already keeps what
- * it started with, as a background job does (src/agent/egress.ts).
+ * With `isOffline` one that runs already keeps the network it started with, as a background job does
+ * (src/agent/egress.ts). With another `isSandboxed` it is stopped for a new one: the setting counts at once.
  */
 export async function lspFor(
   cwd: string,
   file: string,
   overrides: Record<string, string> = {},
-  { isOffline = false } = {},
+  { isOffline = false, isSandboxed = true }: ServerLimits = {},
 ): Promise<LspClient> {
   const server = serverFor(file, cwd, overrides);
   if (!server) throw new Error(installHint(file, cwd));
-  const key = `${cwd}\0${server.id}`;
+  const keyWhen = (sandboxed: boolean) => `${cwd}\0${server.id}\0${sandboxed}`;
+  const key = keyWhen(isSandboxed);
   const failed = failures.get(key);
   if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS) throw new LspStartError(server.id, failed.reason);
   failures.delete(key);
   let p = clients.get(key);
   if (!p) {
-    const client = newClient(server, cwd, isOffline);
+    clients.delete(keyWhen(!isSandboxed));
+    stopServers(cwd, server.id);
+    const client = newClient(server, cwd, { isOffline, isSandboxed });
     spawned.add(client);
     p = client.initialize().then(
       () => client,

@@ -128,21 +128,53 @@ describe('starting git', () => {
   );
 });
 
-/** quail's own functions that take the name of a program and its words, besides those of node:child_process. */
-const OWN_STARTERS = ['spawnGuarded', 'nodeSpawn'];
+/** The functions that start a program but don't come from node:child_process: quail's own, and that of node-pty. */
+const OTHER_STARTERS = ['spawnGuarded', 'spawn'];
 
-/** What the file calls the functions that start a program: those of node:child_process, also under a name of its own. */
-function startersIn(program: ESTree.Program): Set<string> {
-  const names = new Set(OWN_STARTERS);
+/** What a file calls the functions that start a program: those of node:child_process, also under a name of its own. */
+function startersIn(program: ESTree.Program): { names: Set<string>; isStarting: boolean } {
+  const names = new Set(OTHER_STARTERS);
+  let isStarting = false;
   eachNode(program, (n) => {
-    if (n.type === 'ImportDeclaration' && n.source.value === 'node:child_process')
+    if (n.type === 'ImportDeclaration' && /^(?:node:)?child_process$/.test(n.source.value)) {
+      isStarting = true;
       for (const s of n.specifiers) names.add(s.local.name);
+    }
     // `const run = promisify(execFile)`
-    if (n.type !== 'VariableDeclarator' || n.id.type !== 'Identifier' || n.init?.type !== 'CallExpression') return;
-    const [first] = n.init.arguments;
-    if (first?.type === 'Identifier' && names.has(first.name)) names.add(n.id.name);
+    if (n.type !== 'VariableDeclarator' || n.id.type !== 'Identifier') return;
+    if (isMadeOf(n.init, names)) names.add(n.id.name);
   });
-  return names;
+  return { names, isStarting };
+}
+
+/** Whether it is a call that gets a starter to make another of it, as promisify does. */
+const isMadeOf = (n: unknown, starters: Set<string>): boolean => {
+  const [first] = (n as ESTree.Node | null)?.type === 'CallExpression' ? (n as ESTree.CallExpression).arguments : [];
+  return first?.type === 'Identifier' && starters.has(first.name);
+};
+
+/** Whether what is called starts a program: `spawn`, `child_process.spawn`, `(o.spawn ?? nodeSpawn)`. */
+function isStarter(callee: ESTree.Node, starters: Set<string>): boolean {
+  const e = plain(callee);
+  switch (e.type) {
+    case 'Identifier':
+      return starters.has(e.name);
+    case 'MemberExpression':
+      return e.object.type === 'Identifier' && starters.has(e.object.name);
+    case 'LogicalExpression':
+      return isStarter(e.left, starters) || isStarter(e.right, starters);
+    case 'ConditionalExpression':
+      return isStarter(e.consequent, starters) || isStarter(e.alternate, starters);
+    default:
+      return isMadeOf(e, starters);
+  }
+}
+
+/** An expression without what only TypeScript or a reader needs around it: `file!`, `(file)`, `file as string`. */
+function plain(n: ESTree.Node): ESTree.Node {
+  const isWrapped =
+    n.type === 'TSNonNullExpression' || n.type === 'ParenthesizedExpression' || n.type === 'TSAsExpression';
+  return isWrapped ? plain(n.expression) : n;
 }
 
 /** A program by its bare name, for the system to look up on PATH. */
@@ -154,20 +186,108 @@ const isBareName = (n: unknown): boolean => /^[\w.+-]+$/.test(textOf(n));
  */
 function bareStartsIn(file: string, text: string): string[] {
   const program = parsed(file, text);
-  const starters = startersIn(program);
-  // Any other file starts nothing itself, and a list after a word is about something else there.
-  const isStarting = starters.size > OWN_STARTERS.length;
+  const { names, isStarting } = startersIn(program);
   const found: string[] = [];
   eachNode(program, (n) => {
     const isCall = n.type === 'CallExpression';
     const list: unknown[] = isCall ? n.arguments : n.type === 'ArrayExpression' ? n.elements : [];
-    const isStart = isCall && n.callee.type === 'Identifier' && starters.has(n.callee.name);
-    const isWords = (next: unknown) => (next as ESTree.Node | undefined)?.type === 'ArrayExpression';
+    const isStart = isCall && isStarter(n.callee, names);
+    // In a file that starts nothing itself, a list after a word is about something else.
+    const isWords = (next: unknown) => isStarting && (next as ESTree.Node | undefined)?.type === 'ArrayExpression';
     list.forEach((item, i) => {
-      if (isStarting && isBareName(item) && ((isStart && i === 0) || isWords(list[i + 1]))) found.push(textOf(item));
+      if (isBareName(item) && ((isStart && i === 0) || isWords(list[i + 1]))) found.push(textOf(item));
     });
   });
   return found;
+}
+
+/** The functions that give the path of a program that no command can have left there. */
+const FINDERS = ['trustedProgram', 'installedProgram', 'gitProgram', 'osascriptBin'];
+
+/** What each name in a file stands for, wherever it is set; undefined for what comes from outside, as a parameter. */
+function meaningsIn(program: ESTree.Program): Map<string, (ESTree.Node | undefined)[]> {
+  const meanings = new Map<string, (ESTree.Node | undefined)[]>();
+  const add = (name: string, meaning?: ESTree.Node) => meanings.set(name, [...(meanings.get(name) ?? []), meaning]);
+  const addAll = (pattern: unknown) =>
+    eachNode(pattern, (n) => {
+      if (n.type === 'Identifier') add(n.name);
+    });
+  eachNode(program, (n) => {
+    if (n.type === 'VariableDeclarator') {
+      if (n.id.type !== 'Identifier') addAll(n.id);
+      else if (n.init) add(n.id.name, n.init);
+    }
+    if (n.type === 'AssignmentExpression') {
+      if (n.left.type === 'Identifier') add(n.left.name, n.right);
+      else if (n.left.type !== 'MemberExpression') addAll(n.left);
+    }
+    if ('params' in n) addAll(n.params);
+  });
+  return meanings;
+}
+
+/**
+ * In how many places a file starts a program that is not in plain view one that no command can have left: by a full path
+ * that is written out, or by what one of the FINDERS gives, also under a name that stands for nothing else in the file.
+ */
+function openStartsIn(file: string, text: string): number {
+  const program = parsed(file, text);
+  const { names } = startersIn(program);
+  const meanings = meaningsIn(program);
+  const isClosed = (n: ESTree.Node | undefined, on: string[] = []): boolean => {
+    if (!n) return false;
+    const e = plain(n);
+    if (textOf(e)) return textOf(e).startsWith('/');
+    if (e.type === 'CallExpression') return e.callee.type === 'Identifier' && FINDERS.includes(e.callee.name);
+    if (e.type === 'LogicalExpression') return isClosed(e.left, on) && isClosed(e.right, on);
+    if (e.type === 'ConditionalExpression') return isClosed(e.consequent, on) && isClosed(e.alternate, on);
+    if (e.type !== 'Identifier' || on.includes(e.name)) return false;
+    // `cond ? osascriptBin() : undefined`: no program at all.
+    if (e.name === 'undefined') return true;
+    const means = meanings.get(e.name) ?? [];
+    return means.length > 0 && means.every((m) => isClosed(m, [...on, e.name]));
+  };
+  let places = 0;
+  eachNode(program, (n) => {
+    if (n.type === 'CallExpression' && isStarter(n.callee, names) && !isClosed(n.arguments[0])) places++;
+  });
+  return places;
+}
+
+/** The files that start what they are given, and where that comes from. Look at another place before you add it here. */
+const MAY_START_WHAT_IT_GETS: Record<string, Allowed> = {
+  src: {
+    'eval/task.ts': [1, 'a test run: a program that trustedProgram found, or what clang++ just built in the folder'],
+    'git/ask.ts': [2, 'the sandbox, or the git of gitProgram'],
+    'git/checkpoints.ts': [4, 'the git of gitProgram, by storeCommand in git/store.ts'],
+    'git/worktree.ts': [2, 'the sandbox; without one, /bin/sh or the git of gitProgram'],
+    'lsp/client.ts': [1, 'the sandbox; without one, a language server may do what a command may'],
+    'mcp/stdio.ts': [1, 'an MCP server that the owner configured'],
+    'models/llamastart.ts': [1, 'the llama-server that installedProgram found'],
+    'models/ollamastart.ts': [1, 'the ollama that installedProgram found, or that of the app'],
+    'models/providerstart.ts': [1, 'the full path that the owner wrote as [providers] start'],
+    'sandbox.ts': [
+      3,
+      'spawnGuarded, for the places that are looked at here; the sandbox, or without one $SHELL for a command and /bin/rm for what it leaves',
+    ],
+    'schedule/launchd.ts': [1, '/bin/launchctl, or what a test puts in its place'],
+    'screen/index.ts': [1, '/usr/bin/swiftc, or the helper that it built in the data folder'],
+    'ui/editor.ts': [1, 'the editor that the owner chose, or the vi that installedProgram found'],
+    'voice/dictate.ts': [2, 'what installedProgram found, or the path that the owner wrote as [voice] whisper'],
+    'voice/index.ts': [2, 'the player that installedProgram found, or osascriptBin'],
+    'voice/tts.ts': [1, 'the sandbox; there is none on Linux, where this voice does not run'],
+  },
+  electron: {
+    'shellenv.ts': [1, "the owner's login shell"],
+    'terminal.ts': [1, "the owner's login shell, by its full path"],
+  },
+};
+
+/** Every source file of a folder with what `look` finds in it, but for those where it finds nothing. */
+function found<T>(name: string, look: (file: string, text: string) => T, isNothing: (t: T) => boolean) {
+  const folder = join(SRC, '..', name);
+  const all = sourcesIn(folder).map((f) => [f, look(f, readFileSync(join(folder, f), 'utf8'))] as const);
+  return Object.fromEntries(all.filter(([, it]) => !isNothing(it)));
 }
 
 describe('starting any other program', () => {
@@ -175,9 +295,16 @@ describe('starting any other program', () => {
   it.each(['src', 'electron'])(
     'is never by its bare name in %s, as PATH may lead to one that a command left',
     (name) => {
-      const folder = join(SRC, '..', name);
-      const places = sourcesIn(folder).map((f) => [f, bareStartsIn(f, readFileSync(join(folder, f), 'utf8'))] as const);
-      expect(Object.fromEntries(places.filter(([, names]) => names.length))).toEqual({});
+      expect(found(name, bareStartsIn, (names) => !names.length)).toEqual({});
+    },
+  );
+
+  // A name can come out of a table or a variable too, where it doesn't show.
+  it.each(['src', 'electron'])(
+    'is in %s by a path that shows where it starts, or the file is listed here with its reason',
+    (name) => {
+      const counts = Object.entries(MAY_START_WHAT_IT_GETS[name]!).map(([f, [count]]) => [f, count]);
+      expect(found(name, openStartsIn, (count) => !count)).toEqual(Object.fromEntries(counts));
     },
   );
 
@@ -189,9 +316,13 @@ describe('starting any other program', () => {
     ["const run = promisify(execFile); run('defaults', words)", 'defaults'],
     ["const passes = runTests(dir, 'node', ['--test'])", 'node'],
     ["const cmd = mac ? ['pbcopy', []] : other", 'pbcopy'],
-    ["spawnGuarded('server', args, o)", 'server'],
+    ["(o.spawn ?? spawn)('server', args)", 'server'],
   ])('is seen in %s', (code, name) => {
     expect(bareStartsIn('a.ts', IMPORT + code)).toEqual([name]);
+  });
+
+  it('is seen in a file that has only a function of quail or of node-pty to start one', () => {
+    expect(bareStartsIn('a.ts', "spawnGuarded('server', args, o); spawn('zsh', args, o)")).toEqual(['server', 'zsh']);
   });
 
   it.each([
@@ -203,5 +334,35 @@ describe('starting any other program', () => {
     "spawn('/bin/sh', ['-c', 'exit'])",
   ])('is not seen in %s', (code) => {
     expect(bareStartsIn('a.ts', IMPORT + code)).toEqual([]);
+  });
+
+  it.each([
+    "spawn('rg', args)",
+    "spawnSync('rg --files', { shell: true })",
+    "const RG = 'rg'; spawn(RG, args)",
+    "const TOOLS = { py: ['python3', '-c'] }; const [cmd, ...args] = TOOLS[kind]; spawnSync(cmd, args)",
+    'spawnSync(TOOLS[kind][0], args)',
+    "const rg = trustedProgram('rg', cwd) ?? 'rg'; spawn(rg, args)",
+    "let rg = installedProgram('rg'); rg = 'rg'; spawn(rg, args)",
+    'const start2 = (program) => spawn(program, args)',
+    "const rg = '/usr/bin/rg'; const search = (rg) => spawn(rg, args)",
+    'spawn(this.plan.python, args)',
+    '(o.spawn ?? spawn)(bin, args)',
+    'promisify(execFile)(bin, args)',
+    "import * as cp from 'node:child_process'; cp.spawn(bin, args)",
+  ])('does not show where it starts in %s', (code) => {
+    expect(openStartsIn('a.ts', IMPORT + code)).toBe(1);
+  });
+
+  it.each([
+    "spawn('/bin/ps', args)",
+    "spawn(trustedProgram('rg', cwd), args)",
+    "const SH = '/bin/sh'; spawn(SH, args)",
+    "const python = installedProgram('python3') ?? '/usr/bin/python3'; if (python) spawnSync(python, args)",
+    'const bin = mac ? osascriptBin() : undefined; if (bin) spawn(bin!, args)',
+    "const pids = spawnSync('/usr/bin/pgrep', args).stdout.trim()",
+    'const run = promisify(execFile)',
+  ])('shows where it starts in %s', (code) => {
+    expect(openStartsIn('a.ts', IMPORT + code)).toBe(0);
   });
 });
