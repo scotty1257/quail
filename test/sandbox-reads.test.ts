@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTes
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { canSandbox } from '../src/sandbox';
+import { classifyCommand, gitStartFolder } from '../src/tools/classify';
 import { listJobs, runningJobs } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
@@ -177,6 +178,25 @@ const filesIn = (folder: string) =>
     .sort()
     .map((file) => [file, readFileSync(file, 'base64')]);
 
+describe('the folder that git runs in, on a line that only reads', () => {
+  it.each([
+    ['git status', '.'],
+    ['git log --oneline 2>/dev/null | head -5', '.'],
+    ['ls | git status', '.'],
+    ['cd sub && git diff', 'sub'],
+    ["sh -c 'cd sub && git diff | head -3'", 'sub'],
+    ['cat git.log', undefined],
+    ['grep -r git . | head', undefined],
+    ['which git', undefined],
+    ["rg --glob '!.git' x", undefined],
+    ["cd sub && find . -not -path './.git/*'", undefined],
+  ])('%s', (line, folder) => {
+    mkdirSync(join(project, 'sub'));
+    expect(classifyCommand(line, project).safe).toBe(true);
+    expect(gitStartFolder(line, project)).toBe(folder && join(project, folder));
+  });
+});
+
 describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git', () => {
   const hasGitLfs = spawnSync('git-lfs', ['version']).status === 0;
 
@@ -319,6 +339,26 @@ describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git
     touch(join(project, 'part', 'sub', 'p.bin'));
     const { results } = await turn(await session('plan'), [command('git status --short')]);
     expect(results).toEqual(['?? c.txt\n[exit 0]']);
+  }, 60_000);
+
+  // It costs a start of git, for which one on PATH stands here.
+  it('asks git for its settings only for a line that starts git', async () => {
+    repository(project);
+    writeFileSync(join(project, 'git.log'), 'git one\n');
+    const mark = join(temp, 'started');
+    plantProgram('.venv/bin', 'git', `echo "$*" >> '${mark}'`);
+    const lines = ['cat git.log', 'grep git git.log | head -1', "find . -name '*.log' -not -path './.git/*'"];
+    // Plan mode runs nothing but what only reads.
+    const { asked, results } = await turn(await session('plan'), [
+      ...lines.map((line) => command(line)),
+      command('cat git.log | head -2', { background: true }),
+    ]);
+    await jobsEnd();
+    expect(asked).toEqual([]);
+    expect(results.slice(0, 3)).toEqual(['git one\n[exit 0]', 'git one\n[exit 0]', './git.log\n[exit 0]']);
+    expect(ranIn(mark)).toEqual([]);
+    await turn(await session(), [command('git status')]);
+    expect(ranIn(mark)).toEqual([expect.stringMatching(/^-C .* config /), 'status']);
   }, 60_000);
 
   it('goes by the settings that quail was started with too', async () => {
@@ -624,6 +664,12 @@ describe.runIf(canSandbox)('a command that only reads', () => {
     expect(asked).toEqual([]);
     expect(results[0]).toMatch(/could not fetch[\s\S]*\[hint: this clone .*`git --no-pager .*\]\n\[exit 128\]$/);
     expect(results.slice(1)).toEqual(['one\n[exit 0]', 'one\n[exit 0]']);
+  }, 60_000);
+
+  it('gives no such advice for a file that holds the words of git', async () => {
+    writeFileSync(join(project, 'clone.log'), `fatal: could not fetch ${'a'.repeat(40)} from promisor remote\n`);
+    const { results } = await turn(await session(), [command('cat clone.log')]);
+    expect(results).toEqual([`fatal: could not fetch ${'a'.repeat(40)} from promisor remote\n[exit 0]`]);
   }, 60_000);
 
   it('names no command for it in plan mode, which refuses all that may write', async () => {

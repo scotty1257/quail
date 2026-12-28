@@ -298,8 +298,10 @@ function privateContentRule(): string {
  * is started so that nothing else it would write there is missed (src/git/readingstart.ts).
  */
 export function readingProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
-  const areas = inOneLook(() => findWriteAreas(cwd, { keepsProject: true, closesProject: true }));
-  return writingProfile(areas, networkRules(offline), privateContentRule());
+  return inOneLook(() => {
+    const areas = findWriteAreas(cwd, { keepsProject: true, closesProject: true });
+    return writingProfile(areas, networkRules(offline), privateContentRule());
+  });
 }
 
 /**
@@ -370,7 +372,7 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
  * allow list, and what is private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
-  return writingProfile(writeAreas(cwd), networkRules(offline));
+  return inOneLook(() => writingProfile(writeAreas(cwd), networkRules(offline)));
 }
 
 /** The rules for the network of a command: none while it is on. */
@@ -871,7 +873,11 @@ export interface SandboxedOptions {
   sandbox?: boolean | 'reads';
   /** With sandbox: the network off as well (see offlineRules). */
   offline?: Pick<Offline, 'localPorts'>;
-  /** With `'reads'`: the folder that the command's git runs in, where the line goes to another one than `cwd` first. */
+  /**
+   * With `'reads'`: the folder that the command's git runs in, or undefined for one that starts no git
+   * (gitStartFolder in src/tools/classify.ts). Without it git can fail, as it isn't told what it can't write
+   * (src/git/readingstart.ts).
+   */
   gitFolder?: string;
   /** Variables set over quail's own environment. */
   env?: Record<string, string>;
@@ -916,16 +922,18 @@ function removeConfined(words: string[], path: string) {
  * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) with a process group and a guard of its own
  * (spawnGuarded). A timeout or abort stops the group with SIGTERM, then SIGKILL after the grace period; the timer and
  * abort listener are removed once the command ends or fails to start. Its stdout and stderr deliver UTF-8 text, not
- * buffers. With `'reads'` git gets settings of its own, and git-lfs a store in a temp folder, which goes with the command
- * (src/git/readingstart.ts). A line that doesn't name git starts none.
+ * buffers. With `'reads'` and a `gitFolder` git gets settings of its own, and git-lfs a store in a temp folder, which
+ * goes with the command (src/git/readingstart.ts). That takes two short programs more, about 9 ms, so no other command
+ * has it.
  */
 export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
   const shell = process.env.SHELL || '/bin/bash';
   const sandboxed = sandboxWords(o);
   const env = childEnv(sandboxed.length ? { ...o.env, [IN_SANDBOX]: '1' } : o.env);
-  const readsByGit = canSandbox && o.sandbox === 'reads' && /\bgit\b/.test(command);
-  const lfsStore = readsByGit ? join(tmpdir(), `quail-lfs-${randomUUID()}`) : undefined;
-  const reading = lfsStore ? readingStart(lfsStore, o.gitFolder ?? o.cwd, { env, isOffline: !!o.offline }) : undefined;
+  const gitFolder = canSandbox && o.sandbox === 'reads' ? o.gitFolder : undefined;
+  const lfsStore = gitFolder ? join(tmpdir(), `quail-lfs-${randomUUID()}`) : undefined;
+  const reading =
+    gitFolder && lfsStore ? readingStart(lfsStore, gitFolder, { env, isOffline: !!o.offline }) : undefined;
   Object.assign(env, reading?.env);
   const [program, ...args] = [...sandboxed, ...(reading?.words ?? []), shell, '-c', command, ...(o.args ?? [])];
   const { child, group, onEnded } = spawnGuarded(program!, args, { cwd: o.cwd, env, stdin: o.stdin });

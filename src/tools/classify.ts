@@ -2549,6 +2549,15 @@ export const startFolder = (cmd: string, cwd: string): string =>
   resolve(cwd, LEADING_CD.exec(shellWrapped(cmd) ?? cmd)?.[1] ?? '.');
 
 /**
+ * The folder that git runs in (startFolder) on a line that classifyCommand calls safe, or undefined where the line
+ * starts none: `grep -r x .git` only names it. All that such a line starts is on it, and git goes by its plain name.
+ */
+export function gitStartFolder(cmd: string, cwd: string): string | undefined {
+  const startsGit = parseShellLine(cmd).commands.some(({ argv }) => argv[0] === 'git');
+  return startsGit ? startFolder(cmd, cwd) : undefined;
+}
+
+/**
  * The folders whose sizes a line adds up with `du`, by the words that name them, or the one it runs in. `du` runs
  * unasked, since it prints no more than sizes, but in the sandbox its total is without what is private in there.
  */

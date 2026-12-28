@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -182,6 +183,20 @@ describe('what is private', () => {
     vi.stubEnv('XDG_DATA_HOME', undefined);
     for (const path of own()) write(path);
     for (const { path } of PRIVATE_LIBRARY) write(join(home, 'Library', path, 'x.db'));
+  });
+
+  // Every command waits for its profile. One rule closes these places to writing and another to reading, so both have to
+  // be about the same places, too.
+  it('is looked for on the disk once for all rules of a profile', () => {
+    const lookups = vi.spyOn(realpathSync, 'native');
+    onTestFinished(() => lookups.mockRestore());
+    const places = PRIVATE_LIBRARY.map(({ path }) => join(home, 'Library', path));
+    for (const profileFor of [sandboxProfile, readingProfile]) {
+      lookups.mockClear();
+      profileFor(project);
+      const asked = lookups.mock.calls.map(([path]) => path);
+      expect(places.map((place) => asked.filter((path) => path === place).length)).toEqual(places.map(() => 1));
+    }
   });
 
   it('is closed by the last rules of the profile, offline too', () => {

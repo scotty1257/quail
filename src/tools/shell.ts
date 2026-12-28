@@ -10,7 +10,7 @@ import {
 } from '../sandbox';
 import { countOf } from '../util/count';
 import { lastLine, shownOutput, tailText } from '../util/text';
-import { AMPERSAND_HINT, classifyCommand, foldersAddedUp, startFolder } from './classify';
+import { AMPERSAND_HINT, classifyCommand, foldersAddedUp, gitStartFolder, startFolder } from './classify';
 import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
@@ -131,7 +131,7 @@ export function startJob(
     cwd,
     sandbox,
     offline,
-    gitFolder: startFolder(command, cwd),
+    gitFolder: gitStartFolder(command, cwd),
     env: COMMAND_ENV,
   });
   const { child, group } = run;
@@ -367,12 +367,13 @@ export const runCommandTool = defineTool({
       };
     }
     const limit = timeoutSeconds(timeout_sec);
+    const gitRunsIn = gitStartFolder(command, ctx.cwd);
     return new Promise((resolve) => {
       const run = spawnSandboxed(command, {
         cwd: ctx.cwd,
         sandbox,
         offline: ctx.offline,
-        gitFolder: startFolder(command, ctx.cwd),
+        gitFolder: gitRunsIn,
         env: COMMAND_ENV,
         signal: ctx.signal,
         timeoutMs: limit * 1000,
@@ -425,7 +426,9 @@ export const runCommandTool = defineTool({
         if (blocked) notes += blockNote(blocked, offlineNote, code !== 0);
         if (sandbox) notes += leftOutOf(command, out, ctx.cwd, blocked);
         notes += hintsFor(out);
-        const clone = sandbox === 'reads' ? partialCloneHint(out, { planMode: !!ctx.planMode }) : undefined;
+        // Any other program can print a file that holds these words of git's.
+        const isGitReading = sandbox === 'reads' && gitRunsIn !== undefined;
+        const clone = isGitReading ? partialCloneHint(out, { planMode: !!ctx.planMode }) : undefined;
         if (clone) notes += `\n[hint: ${clone}]`;
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;
         if (server) notes += `\n[hint: ${server}]`;
