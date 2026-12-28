@@ -21,11 +21,11 @@ import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
 import {
   displayPath,
+  quailWriteReason,
   runsLaterReason,
   searchSecretReason,
   secretPathReason,
   secretsIn,
-  settingsWriteReason,
 } from './sensitive';
 
 export { displayPath, secretPathReason };
@@ -45,8 +45,8 @@ export function isInside(cwd: string, abs: string): boolean {
 /**
  * Why a write to `abs` needs a human even in auto mode, or undefined for an ordinary file in the project. It asks when
  * the write lands outside the project (also through a symlink), when the file runs later outside the sandbox (git
- * hooks and config, `.quail/`, `.envrc`, `.husky/`), when it is quail's settings, or when it is a secret location.
- * Decided on the real path that the edit tools then write to, so the check and the write can't disagree.
+ * hooks and config, `.quail/`, `.envrc`, `.husky/`), when it is quail's settings or checkpoints, or when it is a secret
+ * location. Decided on the real path that the edit tools then write to, so the check and the write can't disagree.
  */
 export function writeAskReason(cwd: string, abs: string): string | undefined {
   const shown = displayPath(cwd, abs);
@@ -58,7 +58,7 @@ export function writeAskReason(cwd: string, abs: string): string | undefined {
     return within(resolve(cwd), abs)
       ? `writes outside the project: ${shown} leads to ${displayPath(root, real)} through a symlink`
       : `writes outside the project (${shown})`;
-  return runsLaterReason(relative(root, real)) ?? settingsWriteReason(real, cwd) ?? secretPathReason(abs, cwd);
+  return runsLaterReason(relative(root, real)) ?? quailWriteReason(real, cwd) ?? secretPathReason(abs, cwd);
 }
 
 /**

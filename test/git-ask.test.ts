@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -228,7 +228,35 @@ describe('a status that may store the times of files in the index', () => {
   });
 });
 
+describe('a hook that comes right after the look at the config, for a status that writes an index', () => {
+  it('is not started', () => {
+    const dir = repository();
+    const marker = join(tempDir('ask-marker'), 'ran');
+    const index = join(realTempDir('ask-copy'), 'index');
+    copyFileSync(join(dir, '.git', 'index'), index);
+    plantedLater(dir, 'status', [marker]);
+    touch(join(dir, 'a.txt'));
+    const before = readFileSync(index);
+    expect(askGitSync(dir, ['status', '--short'], { timeoutMs: PATIENT_MS, index })).toContain('?? c.txt\n');
+    // git has a hook for that it has written an index.
+    expect(readFileSync(index).equals(before)).toBe(false);
+    expect(readFileSync(join(dir, '.git', 'config'), 'utf8')).toContain('[hook "planted"]');
+    expect(ranIn(marker).filter((name) => name.includes('hook'))).toEqual([]);
+  });
+});
+
 describe('a git that takes too long', () => {
+  it('has one limit for both questions, the one for the config and the one that was asked', () => {
+    const dir = repository();
+    gitThrough(
+      (real) => `case "$*" in *'config --list'*) sleep 3 ;; *status*) exec sleep 60 ;; esac\nexec ${real} "$@"`,
+    );
+    const started = performance.now();
+    expect(() => askGitSync(dir, ['status', '--short'], { timeoutMs: 4000 })).toThrow(/ETIMEDOUT/);
+    // With 4 s for each it would be 7 s.
+    expect(performance.now() - started).toBeLessThan(6500);
+  }, 30_000);
+
   it('is given up after the time for the whole question', () => {
     const dir = repository();
     execFileSync('mkfifo', [join(dir, '.gitignore')]);

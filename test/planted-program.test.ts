@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitCheck } from '../src/doctor/system';
 import { cloneProject } from '../src/engine/workspace';
@@ -91,6 +91,25 @@ describe('trustedProgram', () => {
     expect(find(project, join(closed, 'links'), join(closed, 'way'), join(closed, 'own'))).toBe(real);
     // A command can lead this link elsewhere, so the path must not go through it.
     expect(find(project, join(project, 'out'))).toBe(real);
+  });
+
+  // The folder is open to commands, so what the link leads to can be another program at the start.
+  it('passes by a link in an open folder, though the program it leads to is closed', () => {
+    const closed = closedFolder();
+    const project = join(closed, 'project');
+    const real = program(join(closed, 'own'));
+    const bin = join(project, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(real, join(bin, 'tool'));
+    expect(find(project, bin, join(closed, 'own'))).toBe(real);
+    expect(() => find(project, bin)).toThrow(/tool is not on PATH in a folder that is closed/);
+  });
+
+  // It names another folder wherever the program is started from.
+  it('passes by a relative entry also when it leads to a closed folder', () => {
+    const own = join(closedFolder(), 'own');
+    program(own);
+    expect(() => find('/nowhere/project', relative(process.cwd(), own))).toThrow(/tool is not on PATH/);
   });
 
   it('finds the programs of the Mac in a folder that holds them all, where no command runs unasked', () => {

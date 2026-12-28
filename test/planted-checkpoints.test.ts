@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -14,9 +15,11 @@ import {
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Checkpoint, Checkpoints } from '../src/git/checkpoints';
-import { checkpointsDir } from '../src/paths';
+import { checkpointsDir, ownPrivatePaths } from '../src/paths';
 import { canSandbox, sandboxBlocksWrite, spawnSandboxed } from '../src/sandbox';
 import { sweepCheckpoints } from '../src/telemetry/housekeeping';
+import { classifyCommand } from '../src/tools/classify';
+import { writeAskReason } from '../src/tools/fs';
 import { gitThrough, realTempDir, tempDir } from './helpers';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch, WAYS } from './planted-git';
 
@@ -612,6 +615,66 @@ describe('the store of checkpoints', () => {
     expect(ranIn(marker)).toEqual([]);
   });
 
+  it.each([
+    ['in the project', () => '.githooks', (cwd: string) => join(cwd, '.githooks')],
+    ['in a folder of the owner', (hooks: string) => hooks, (_: string, hooks: string) => hooks],
+  ])('has no hook started that the config of the owner names, with the hooks %s', async (_, setting, place) => {
+    const cwd = project();
+    const marker = newMarker();
+    const own = realTempDir('planted-hooks');
+    const hooks = place(cwd, own);
+    mkdirSync(hooks, { recursive: true });
+    for (const event of ['reference-transaction', 'post-index-change', 'post-checkout']) {
+      writeFileSync(join(hooks, event), `#!/bin/sh\necho ${event} >> '${marker}'\n`);
+      chmodSync(join(hooks, event), 0o755);
+    }
+    git(cwd, 'config', '--global', 'core.hooksPath', setting(own));
+    mkdirSync(join(cwd, 'many'));
+    for (let i = 0; i < 2001; i++) writeFileSync(join(cwd, 'many', `${i}`), `${i}`);
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await toolCall(cps, () => writeFileSync(join(cwd, 'top.txt'), 'by quail\n'));
+    await cps.settle();
+    await cps.restore(cp);
+    expect(await sweepCheckpoints(checkpointsDir(), 30)).toMatchObject({ packed: 1 });
+    expect(ranIn(marker)).toEqual([]);
+    // Else the test would show nothing.
+    git(cwd, 'init', '-q');
+    git(cwd, 'commit', '-q', '--allow-empty', '-m', 'own');
+    expect(ranIn(marker)).toContain('reference-transaction');
+  });
+
+  it('is packed from its own folder, which no command may write in', async () => {
+    const cwd = realTempDir('planted-pack');
+    mkdirSync(join(cwd, 'many'));
+    for (let i = 0; i < 2001; i++) writeFileSync(join(cwd, 'many', `${i}`), `${i}`);
+    const cps = new Checkpoints(cwd);
+    await cps.snapshot('turn', 0);
+    const marker = newMarker();
+    gitThrough((real) => `case " $* " in *' gc '*) pwd -P >> '${marker}' ;; esac\nexec ${real} "$@"`);
+    expect(await sweepCheckpoints(checkpointsDir(), 30)).toMatchObject({ packed: 1 });
+    expect(ranIn(marker)).toEqual([realpathSync(storeOf(cps))]);
+  });
+
+  it('holds and gives back files to the byte, whatever the project says of them in .gitattributes', async () => {
+    const cwd = realTempDir('planted-attributes');
+    const marker = newMarker();
+    writeFileSync(join(cwd, '.gitattributes'), '*.txt text eol=crlf ident filter=x\n*.md text eol=lf\n');
+    const words = { 'a.txt': 'one\ntwo\r\n$Id: mine $\n', 'b.md': 'one\r\ntwo\n' };
+    for (const [name, text] of Object.entries(words)) writeFileSync(join(cwd, name), text);
+    const cps = new Checkpoints(cwd);
+    await cps.snapshot('turn', 0);
+    git(storeOf(cps), 'config', 'filter.x.clean', `echo clean >> '${marker}'; cat`);
+    git(storeOf(cps), 'config', 'filter.x.smudge', `echo smudge >> '${marker}'; cat`);
+    writeFileSync(join(cwd, 'a.txt'), `${words['a.txt']}more\n`);
+    const cp = (await cps.snapshot('turn', 1))!;
+    for (const name of Object.keys(words)) writeFileSync(join(cwd, name), 'changed\n');
+    await cps.restore(cp);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe(`${words['a.txt']}more\n`);
+    expect(readFileSync(join(cwd, 'b.md'), 'utf8')).toBe(words['b.md']);
+    expect(ranIn(marker)).toEqual([]);
+  });
+
   it('is packed without a hook, wherever the config of the owner says they are', async () => {
     const cwd = project();
     const marker = newMarker();
@@ -656,6 +719,22 @@ describe('a project that holds the folder with the checkpoints', () => {
     for (const path of [checkpointsDir(), join(inside, 'config'), join(inside, 'hooks', 'x'), join(cwd, 'way', 'x')])
       expect(sandboxBlocksWrite(cwd, path), path).toBe(true);
     expect(sandboxBlocksWrite(cwd, join(cwd, 'share', 'notes.txt'))).toBe(false);
+  });
+
+  // quail runs git by the config in there and outside the sandbox, so the file tools are no way in either.
+  it('has them asked about before a file tool or a command that names one writes there', () => {
+    const cwd = holding();
+    const inside = join(checkpointsDir(), '0123456789abcdef.git');
+    mkdirSync(inside, { recursive: true });
+    symlinkSync(checkpointsDir(), join(cwd, 'way'));
+    const paths = [join(inside, 'config'), join(inside, 'hooks', 'x'), join(cwd, 'way', 'x.git', 'config')];
+    for (const path of [...paths, ...ownPrivatePaths().map((own) => own.path)]) {
+      expect(writeAskReason(cwd, path), path).toBeDefined();
+      expect(classifyCommand(`cp notes.txt '${path}'`, cwd).danger, path).toBeDefined();
+    }
+    for (const path of paths) expect(writeAskReason(cwd, path), path).toMatch(/checkpoints/);
+    expect(writeAskReason(cwd, join(cwd, 'share', 'notes.txt'))).toBeUndefined();
+    expect(writeAskReason(cwd, join(cwd, 'share', 'quail', 'notes.txt'))).toBeUndefined();
   });
 
   it.runIf(canSandbox)('gets no program started from a store that a command wrote to', async () => {

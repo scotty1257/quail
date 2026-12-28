@@ -16,6 +16,7 @@ import {
   isEnvFile,
   isToolPicturePath,
   privateTextReason,
+  quailWriteReason,
   RUNS_LATER_NAMES,
   readTaintReason,
   runsLaterReason,
@@ -25,7 +26,6 @@ import {
   secretPathReason,
   secretReadReason,
   secretTextReason,
-  settingsWriteReason,
 } from './sensitive';
 import {
   type Command,
@@ -2376,8 +2376,8 @@ function writesGitConfig([program, ...args]: string[]): boolean {
 }
 
 /**
- * Why writing `abs` runs later or changes quail's settings, judged on its real path relative to the project, or as it
- * is when outside.
+ * Why writing `abs` runs later or changes quail's settings or checkpoints, judged on its real path relative to the
+ * project, or as it is when outside.
  */
 function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
   const root = realRoot(cwd);
@@ -2385,7 +2385,7 @@ function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
   return (
     firstReason([...new Set([abs, real])], (form) =>
       runsLaterReason(within(root, form) ? relative(root, form) : form),
-    ) ?? settingsWriteReason(real, cwd)
+    ) ?? quailWriteReason(real, cwd)
   );
 }
 
