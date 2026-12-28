@@ -233,6 +233,8 @@ export class Checkpoints {
   private nested: string[] = [];
   /** Whether `nested` is what the index held when it was last asked; false after a reading that failed. */
   private nestedKnown = false;
+  /** The folders with a `.git` that git could not read, which the index therefore holds by their files (see stage). */
+  private broken: string[] = [];
   /** By kind of notice: the list the owner was last told about, and the notice waiting to be taken (see announce). */
   private told = new Map<string, string>();
   private notices = new Map<string, string>();
@@ -331,32 +333,73 @@ export class Checkpoints {
     writePrivateFile(join(this.gitDir, 'info', 'exclude'), [...EXCLUDES, ...extra].join('\n') + '\n');
   }
 
-  /** Bring the index up to date with the work tree. */
-  private async stage() {
+  /**
+   * Bring the index up to date with the work tree. git gives up on a nested repository that is none any more (its HEAD
+   * went, or what a linked worktree's `.git` leads to) before it stages anything, and the whole project would have no
+   * checkpoints until someone repairs that one. Then its entry stays as it was, and the rest is staged.
+   *
+   * `takesBroken` is for a snapshot and before a rewind: there the files of such a folder take the place of the entry,
+   * as dropStaleGitlinks has it for one whose `.git` is gone. Around a tool call they must not. They would look made in
+   * that call, and a rewind would delete what the owner had in there.
+   */
+  private async stage({ takesBroken = false } = {}) {
+    const broken = takesBroken ? await this.dropFilesOfBroken() : [];
     try {
       await this.stageAll();
     } catch (e) {
-      if (!isDeath(e) || !(await this.dropGitlinks())) throw e;
-      await this.stageAll();
+      const nested = isDeath(e) ? await this.gitlinks() : [];
+      if (!nested.length) throw e;
+      // One that isn't there any more is no trouble to git. Below a link there is nothing left of it either, and git
+      // takes no pathspec that leads through one.
+      const below = nested.filter((path) => this.isBelowLink(path));
+      await this.unstage(takesBroken ? nested : below);
+      await this.stageAll(takesBroken ? [] : nested.filter((path) => !below.includes(path) && this.onDisk(path)));
+      if (takesBroken) broken.push(...nested);
     }
+    if (!broken.length) return;
+    const held = new Set(await this.gitlinks());
+    this.broken = broken.filter((path) => !held.has(path) && this.onDisk(`${path}/.git`));
+  }
+
+  /** The nested repositories that the index holds. */
+  private async gitlinks(): Promise<string[]> {
+    return gitlinkPaths((await this.git(['ls-files', '--stage', '-z'])).stdout);
+  }
+
+  /** Take these paths out of the index. */
+  private async unstage(paths: string[]) {
+    // update-index, not `rm --cached`: it touches the index alone and has no "staged content differs" refusal.
+    for (const chunk of chunks(paths)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
   }
 
   /**
-   * Take every nested repository out of the index, for an add that died: it dies of an entry whose `.git` is no
-   * repository any more (its HEAD went, or what a linked worktree's `.git` leads to), before it takes anything else, and
-   * the whole project would have no checkpoints until someone repairs that one. The next add takes in again the ones
-   * that are repositories, and of the others the files. Returns whether there were any.
+   * Take the files of the `broken` folders out of the index, so that the add that follows takes one that was repaired by
+   * its commit again, and any other by its files. git never exchanges files for a commit by itself, and a rewind would
+   * write and delete in a repository that works. Returns the folders.
    */
-  private async dropGitlinks(): Promise<boolean> {
-    const nested = gitlinkPaths((await this.git(['ls-files', '--stage', '-z'])).stdout);
-    for (const chunk of chunks(nested)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
-    return nested.length > 0;
+  private async dropFilesOfBroken(): Promise<string[]> {
+    const folders = this.broken.filter((path) => !this.isBelowLink(path));
+    if (!folders.length) return [];
+    const list = ['--literal-pathspecs', 'ls-files', '-z', '--', ...folders];
+    await this.unstage((await this.git(list)).stdout.split('\0').filter(Boolean));
+    return folders;
   }
 
-  /** `git add -A`, leaving out files over MAX_SNAPSHOT_FILE_BYTES (see excludeBigFiles). */
-  private async stageAll() {
-    const untracked = await this.excludeBigFiles();
-    const skipped = await this.add(['add', '-A', '--ignore-errors', '.'], ['--exclude-standard']);
+  /** Whether a folder above a project path is a link. */
+  private isBelowLink(rel: string): boolean {
+    return withParents(rel)
+      .slice(0, -1)
+      .some((folder) => this.onDisk(folder)?.isSymbolicLink());
+  }
+
+  /**
+   * `git add -A`, leaving out files over MAX_SNAPSHOT_FILE_BYTES (see excludeBigFiles) and the nested repositories
+   * `except`, whose entries stay as they are.
+   */
+  private async stageAll(except: string[] = []) {
+    const paths = ['--', '.', ...except.map((path) => `:(exclude,literal)${path}`)];
+    const untracked = await this.excludeBigFiles(paths);
+    const skipped = await this.add(['add', '-A', '--ignore-errors', ...paths], ['--exclude-standard']);
     await this.dropOldSpellings(untracked);
     const adopted = [...this.adopted.keys()].filter((p) => existsSync(join(this.cwd, p)) && this.gitCanAdd(p));
     // Adopted files are ignored ones, so they are listed by name, without the ignore rules.
@@ -375,11 +418,13 @@ export class Checkpoints {
    * The exclude file is first written without them: it also rules the listing, and a file it already hides would
    * be missing from the list that rebuilds it, so the second staging took the file after all (#206).
    *
-   * Returns the untracked paths of that listing, big files included.
+   * `paths` are the words for what git is to look at, all when left out. Returns the untracked paths of that listing,
+   * big files included.
    */
-  private async excludeBigFiles(): Promise<string[]> {
+  private async excludeBigFiles(paths: string[] = []): Promise<string[]> {
     this.writeExcludes([]);
-    const { stdout } = await this.git(['ls-files', '--others', '--modified', '--exclude-standard', '-t', '-z']);
+    const list = ['ls-files', '--others', '--modified', '--exclude-standard', '-t', '-z', ...paths];
+    const { stdout } = await this.git(list);
     // `-t` tags each path: `?` untracked, `C` tracked and changed.
     const listed = stdout
       .split('\0')
@@ -392,8 +437,7 @@ export class Checkpoints {
         return false;
       }
     });
-    for (const chunk of chunks(big.filter((f) => f.tracked).map((f) => f.path)))
-      await this.git(['update-index', '--force-remove', '--', ...chunk]);
+    await this.unstage(big.filter((f) => f.tracked).map((f) => f.path));
     this.tooBig = [...new Set(big.map((f) => f.path))].sort();
     this.writeExcludes(this.tooBig.map(literalPattern));
     this.announce('too big', this.tooBig, tooBigNotice);
@@ -418,7 +462,7 @@ export class Checkpoints {
       const spelled = keys.has(foldedKey(path)) ? this.diskSpelling(path, listings) : undefined;
       return spelled !== undefined && asciiLower(spelled) !== asciiLower(path);
     });
-    for (const chunk of chunks(old)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
+    await this.unstage(old);
     return old.length > 0;
   }
 
@@ -555,8 +599,7 @@ export class Checkpoints {
   private async noteNestedRepos() {
     this.nestedKnown = false;
     try {
-      const { stdout } = await this.git(['ls-files', '--stage', '-z']);
-      this.nested = gitlinkPaths(stdout).sort();
+      this.nested = (await this.gitlinks()).sort();
     } catch {
       return;
     }
@@ -582,8 +625,7 @@ export class Checkpoints {
     const isRepo = (p: string) => existsSync(join(this.cwd, p, '.git'));
     const stale = this.nested.filter((p) => !isRepo(p));
     if (!stale.length) return [];
-    // update-index, not `rm --cached`: it touches the index alone and has no "staged content differs" refusal.
-    for (const chunk of chunks(stale)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
+    await this.unstage(stale);
     this.nested = this.nested.filter(isRepo);
     // The folder's files are visible to the listing only now: the size limit holds for them too.
     await this.excludeBigFiles();
@@ -1032,7 +1074,7 @@ export class Checkpoints {
     this.announce('off', this.eligible ? [] : [this.cwd], () => this.offReason ?? '');
     if (!(await this.init())) return;
     try {
-      await this.stage();
+      await this.stage({ takesBroken: true });
       await this.noteNestedRepos();
       // --allow-empty keeps one checkpoint per turn even when nothing changed.
       await this.git(['commit', '--quiet', '--allow-empty', '--no-verify', '-m', label.slice(0, 200)]);
@@ -1402,12 +1444,14 @@ export class Checkpoints {
         // A path the user changed earlier in the turn stays theirs, whatever this call did to it.
         const paths = [...changed].filter((p) => !this.userTouched.has(p));
         if (!paths.length && !recorded.length) return;
+        // Of a path that is a folder now git lists all that is in it, the owner's files too.
+        const own = new Set(paths);
         const entries = new Map<string, string>();
         for (const chunk of chunks(paths)) {
           const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', '-r', after, '--', ...chunk]);
           for (const rec of stdout.split('\0')) {
             const m = /^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s.exec(rec);
-            if (m) entries.set(m[3], `${m[1]},${m[2]},${m[3]}`);
+            if (m && own.has(m[3])) entries.set(m[3], `${m[1]},${m[2]},${m[3]}`);
           }
         }
         await this.git(['read-tree', base], 20000, env);
@@ -1625,7 +1669,7 @@ export class Checkpoints {
    * mode is how a nested repository's entry (a gitlink) is told from a file.
    */
   private async changesNow(cp: Checkpoint): Promise<Change[]> {
-    await this.stage();
+    await this.stage({ takesBroken: true });
     await this.noteNestedRepos();
     // -z: git quotes unusual names without it (`"caf\303\251.txt"`), and no quoting keeps names as they are.
     const diff = async () =>
@@ -1956,8 +2000,9 @@ export class Checkpoints {
    * What stands on disk where a rewind would put back a path that is staged no more, and is not staged itself: an
    * ignored file under a name quail freed (it moved `config.json` away and ignored the name, and the owner wrote a
    * new one), a folder with ignored files in it where the checkpoint has a file, or an ignored file where it has a
-   * folder. No snapshot holds a copy, not even the one a rewind takes first. A file quail's calls made there is not
-   * listed: quail generated again what it had deleted.
+   * folder. Or a file in what git can't stage at all now, as a repository without a commit: git lists nothing in there.
+   * No snapshot holds a copy, not even the one a rewind takes first. A file quail's calls made there is not listed: quail
+   * generated again what it had deleted.
    */
   private async unsavedInTheWay(changes: Change[]): Promise<string[]> {
     const listings: Listings = new Map();
@@ -1971,7 +2016,9 @@ export class Checkpoints {
     }
     // A path is in the way when it is one of those names or a folder above one.
     const taken = new Set(unsaved.flatMap((name) => withParents(nameKey(name))));
-    return standing.filter((path) => taken.has(nameKey(path)) && !this.madeByCalls(path));
+    const isUnsaved = (path: string) =>
+      taken.has(nameKey(path)) || this.leftOut.some((folder) => isUnder(path, folder));
+    return standing.filter((path) => isUnsaved(path) && !this.madeByCalls(path));
   }
 
   /** What is on disk in the way of a file at `path`: that path itself, or a file where it needs a folder. */
@@ -2685,14 +2732,20 @@ export function nestedRepoNotice(paths: string[]): string {
 
 /**
  * Whether a failed `git add --ignore-errors` only skipped files: it exited 1, the status git keeps for "some files
- * could not be added", and never died (a `fatal:` line, exit 128). A timeout or a missing git has no exit code.
+ * could not be added", and never died (isDeath). A timeout or a missing git has no exit code.
  */
 function skippedFilesOnly(e: unknown): boolean {
   return (e as { code?: unknown }).code === 1 && !isDeath(e);
 }
 
-/** Whether git gave up by itself, with a `fatal:` line. One that was stopped, or could not start, says none. */
-const isDeath = (e: unknown): boolean => /^fatal:/m.test((e as { stderr?: string }).stderr ?? '');
+/**
+ * Whether git gave up by itself: it exits 128 then, mostly with a `fatal:` line. One that was stopped, or could not start,
+ * does neither.
+ */
+function isDeath(e: unknown): boolean {
+  const { code, stderr = '' } = e as { code?: unknown; stderr?: string };
+  return code === 128 || /^fatal:/m.test(stderr);
+}
 
 /**
  * `abs` relative to the project, by the project's path as given or its real path (/undo holds real paths, and a
