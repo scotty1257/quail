@@ -202,8 +202,9 @@ function initSchema(handle: DB): void {
     // A folder's conversations, for its card on the Projects page (sessionsIn), and the newest of them for `quail -c`.
     // The mode is in it so that lastUseIn reads the index alone.
     handle.exec('CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd, updated DESC, mode)');
-    // Whose words the conversation holds and what private things it read (JSON, read by parseLabel in
-    // src/autonomy/label.ts), and what a background run made it for (Purpose); NULL for a chat, and for rows from before.
+    // Whose words the conversation holds and what private things it read (JSON, read by labelInChat in
+    // src/autonomy/label.ts; NULL for rows from before). And what a background run made it for (Purpose); NULL for a
+    // chat.
     addColumn(handle, 'sessions', 'label', 'TEXT');
     addColumn(handle, 'sessions', 'purpose', 'TEXT');
     // Whose words a to-do holds (as above), and the row of `effects` that added it. NULL for rows from before: nobody

@@ -56,11 +56,9 @@ const todoAdd = inside(
     const { text, due } = argsOf(ADD_TODO, e);
     refuseUnseen(`${text}\n${due ?? ''}`);
     // A small model fills in an argument it doesn't use with "".
-    const id = addTodo(text, due || undefined);
-    // Whose words it holds, and that quail added it: TODOS_FOR_CHAT keeps it out of the chats by these.
-    getDb()
-      .prepare('UPDATE todos SET label = ?, effect = ? WHERE id = ?')
-      .run(JSON.stringify(join(e.control, e.content)), e.id, id);
+    const id = addTodo(text, due || undefined, JSON.stringify(join(e.control, e.content)));
+    // That quail added it: with its label, todosForChat keeps it out of the chats by this.
+    getDb().prepare('UPDATE todos SET effect = ? WHERE id = ?').run(e.id, id);
     return {
       text: `Added to your to-dos: ${plainLine(text)}${due ? ` (due ${plainLine(due)})` : ''}.`,
       ref: { id, text, due: due || null },
