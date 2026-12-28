@@ -650,9 +650,9 @@ export class SessionHub {
       closeIdle: (sessionId) => this.closeIdle(sessionId, held, { isDeleting: true }),
       closeIdleIn: (folder) => this.closeIdleIn(folder, held),
       liveCwds: () => this.live().map((c) => c.cwd),
-      mayUse: (folder) => {
-        const { missing, outside } = this.folderProblems(folder);
-        return !missing && !outside;
+      usableFolder: (folder) => {
+        const { real, missing, outside } = this.folderProblems(folder);
+        return missing || outside ? undefined : real;
       },
       searching: () => {
         client.search?.abort();
@@ -1128,9 +1128,9 @@ export class SessionHub {
 
   /**
    * What keeps a folder from hosting a conversation: it is gone, or it is not one quail may use, or both. A path that
-   * can't be resolved is both.
+   * can't be resolved is both. `real` is the path that was judged, with its symlinks followed when it is there.
    */
-  private folderProblems(cwd: string): { missing: boolean; outside: boolean } {
+  private folderProblems(cwd: string): { real: string; missing: boolean; outside: boolean } {
     let real = cwd;
     let missing = false;
     try {
@@ -1138,7 +1138,7 @@ export class SessionHub {
     } catch {
       missing = true;
     }
-    return { missing, outside: !this.roots.some((root) => isInside(root, real)) };
+    return { real, missing, outside: !this.roots.some((root) => isInside(root, real)) };
   }
 
   /** Why a new conversation may not open in a folder, or undefined when it may. */

@@ -330,6 +330,15 @@ describe('a request made while the connection is away', () => {
     },
   );
 
+  it('a message goes though a project was pinned before it, which names no conversation', async () => {
+    const page = away();
+    const pin = ask(page, 'projects.pin', { name: 'site', pinned: true });
+    ask(page, 'turn.submit', { sessionId: 's1', text: 'make the handle longer' }).catch(() => {});
+    page.back(HOUR);
+    expect(await failedWith(pin)).toMatchObject({ code: 'late' });
+    expect(page.methods()).toEqual(['turn.submit']);
+  });
+
   it('a message pressed just as the connection is back stays behind the change that waits for its conversation', async () => {
     const page = away();
     page.connection.follow('s1', { lastSeq: () => 0, attached: () => {} });

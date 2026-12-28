@@ -17,6 +17,8 @@ export interface GitGlance {
 
 /** How long git may take over one folder, all its commands together. */
 const GLANCE_MS = 2000;
+/** How long one answer about many folders waits for git: some of them may be stuck, and four are looked at at once. */
+const ANSWER_MS = 4000;
 /** Room for the status of a repository with some 100,000 changed files. */
 const MAX_OUTPUT = 50_000_000;
 
@@ -30,21 +32,85 @@ const MAX_OUTPUT = 50_000_000;
  * alone would: it starts the fsmonitor, the filters and, once it has written the index, the hook that .git/config names,
  * and fetches what a partial clone left out. The owner's own git config still counts, as their ignored files and
  * git-lfs are set there; so a filter of theirs runs as in their own `git status`, and may keep files of its own in .git.
+ *
+ * One way is left: git reads the config again for the status, so a filter that is written to it in the milliseconds
+ * after the listing does run.
+ *
+ * Who asks about a folder that is being looked at, or waits to be, shares that look.
  */
 export function gitGlance(folder: string, withinMs = GLANCE_MS): Promise<GitGlance | undefined> {
-  // git would answer for quail's own folder.
-  if (!isAbsolute(folder)) return Promise.resolve(undefined);
-  return inTurn(async () => {
-    const late = AbortSignal.timeout(withinMs);
-    try {
-      const settings = [NO_FSMONITOR, ...withoutPrograms(await ownConfigKeys(folder, late))];
-      const ask = (...args: string[]) => git(folder, args, settings, late);
-      const status = (await ask(...STATUS)).split('\0');
-      return (await isKept(status, ask)) ? glanceOf(status) : undefined;
-    } catch {
-      return undefined;
-    }
+  return askAbout(folder, withinMs);
+}
+
+/**
+ * gitGlance of each folder, in their order, after `answerMs` at the latest: one that git has not answered for by then
+ * is undefined, as is one that is left undefined here.
+ */
+export async function gitGlances(
+  folders: (string | undefined)[],
+  answerMs = ANSWER_MS,
+): Promise<(GitGlance | undefined)[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, answerMs, undefined);
   });
+  try {
+    return await Promise.all(
+      folders.map((folder) => (folder === undefined ? undefined : askAbout(folder, GLANCE_MS, late))),
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** One look at a folder, which waits for its turn or runs. `end` stops it, or keeps it from starting git at all. */
+interface Look {
+  answer: Promise<GitGlance | undefined>;
+  end: AbortController;
+  /** How many wait for the answer. */
+  askers: number;
+}
+
+/** The looks somebody waits for, by folder. */
+const looks = new Map<string, Look>();
+
+/** What the look at a folder says, or undefined when `late` comes first. The last to leave a look ends it. */
+async function askAbout(folder: string, withinMs: number, late?: Promise<undefined>): Promise<GitGlance | undefined> {
+  // git would answer for quail's own folder.
+  if (!isAbsolute(folder)) return undefined;
+  const look = looks.get(folder) ?? startLook(folder, withinMs);
+  look.askers += 1;
+  try {
+    return await (late ? Promise.race([look.answer, late]) : look.answer);
+  } finally {
+    look.askers -= 1;
+    if (look.askers === 0) {
+      // Forgotten first, so that nobody joins a look that was ended.
+      looks.delete(folder);
+      look.end.abort();
+    }
+  }
+}
+
+function startLook(folder: string, withinMs: number): Look {
+  const end = new AbortController();
+  const look = { answer: inTurn(() => lookAt(folder, withinMs, end)), end, askers: 0 };
+  looks.set(folder, look);
+  return look;
+}
+
+async function lookAt(folder: string, withinMs: number, end: AbortController): Promise<GitGlance | undefined> {
+  const timer = setTimeout(() => end.abort(), withinMs);
+  try {
+    const settings = [NO_FSMONITOR, ...withoutFilters(await ownConfigKeys(folder, end.signal))];
+    const ask = (...args: string[]) => git(folder, args, settings, end.signal);
+    const status = (await ask(...STATUS)).toString().split('\0');
+    return (await isKept(status, ask)) ? glanceOf(status) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -72,13 +138,16 @@ const KEPT_VARIABLES = new Set([
   ...['GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM'],
 ]);
 
-/** What a read-only git prints in `folder`. It rejects when git fails, says too much or is still at it at `late`. */
-async function git(folder: string, args: string[], settings: Setting[], late: AbortSignal): Promise<string> {
+/** What a read-only git prints in `folder`. It rejects when git fails or says too much, and when `end` stops it. */
+async function git(folder: string, args: string[], settings: Setting[], end: AbortSignal): Promise<Buffer> {
+  // execFile would start git and then stop it. A look that ended before its turn gives its place on at once this way.
+  end.throwIfAborted();
   // `-C`, not `cwd`: it is git, which can be stopped, that waits for a folder on a disk that doesn't answer.
   const { stdout } = await run('git', ['--no-optional-locks', '-C', folder, ...args], {
     env: gitEnv(settings),
+    encoding: 'buffer',
     maxBuffer: MAX_OUTPUT,
-    signal: late,
+    signal: end,
     // Nothing of git's can put it off, and a git that writes nothing leaves nothing half done.
     killSignal: 'SIGKILL',
   });
@@ -109,10 +178,14 @@ function gitEnv(settings: Setting[]): NodeJS.ProcessEnv {
 /** The scopes of the owner's own config. Any other is the repository's: its config, a worktree's, or one git adds. */
 const OWNERS_SCOPES = new Set(['system', 'global']);
 
-/** The keys the repository's own config sets, with the files it includes. */
-async function ownConfigKeys(folder: string, late: AbortSignal): Promise<string[]> {
-  const listed = await git(folder, ['config', '--list', '--show-scope', '--name-only', '-z'], [], late);
-  const fields = listed.split('\0');
+/**
+ * The keys the repository's own config sets, with the files it includes. A name in one can be any bytes, and quail can
+ * give git back only what is text: read as anything else, `[filter "\xff"]` would be emptied under another name and run.
+ * So a listing that is not UTF-8 throws. git cuts a name at a NUL both here and for the status, and allows no newline.
+ */
+async function ownConfigKeys(folder: string, end: AbortSignal): Promise<string[]> {
+  const listed = await git(folder, ['config', '--list', '--show-scope', '--name-only', '-z'], [], end);
+  const fields = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(listed).split('\0');
   // Each setting is its scope and its key, and the last one ends in a NUL too.
   if (fields.pop() !== '' || fields.length % 2 !== 0) throw new Error('git listed its config in another form.');
   const settings = fields.flatMap((scope, i) => (i % 2 === 0 ? [{ scope, key: fields[i + 1] }] : []));
@@ -120,36 +193,32 @@ async function ownConfigKeys(folder: string, late: AbortSignal): Promise<string[
 }
 
 /**
- * Settings that leave git with none of the programs `keys` name for reading a file. For git an empty command is no filter
- * (convert.c apply_filter), and the file is taken as it is; a filter that is still `required` would then be a failure.
- * One of the repository's under the name of the owner's (`filter.lfs`) takes that one along.
+ * Settings that leave git with none of the filters `keys` name. For git an empty command is no filter (convert.c
+ * apply_filter), and the file is taken as it is; a filter that is still `required` would then be a failure. One of the
+ * repository's under the name of the owner's (`filter.lfs`) takes that one along.
  *
- * An extension is a program git-lfs itself runs, so the owner's git-lfs would start one that the repository names. With
- * an empty one it fails, and so does the status, if it comes to a file of git-lfs's at all.
+ * An extension is a program that git-lfs runs, so the owner's git-lfs would start one that the repository names. It
+ * reads the config in its own way, so nothing is emptied for it: a repository that names one throws.
  */
-function withoutPrograms(keys: string[]): Setting[] {
-  const named = (pattern: RegExp) => [...new Set(keys.flatMap((key) => pattern.exec(key)?.[1] ?? []))];
+function withoutFilters(keys: string[]): Setting[] {
+  if (keys.some((key) => /^lfs\.extension\./i.test(key))) throw new Error('The repository names a git-lfs extension.');
   // The name between the dots can be empty or hold dots itself; git writes `filter` and the last word in small letters.
-  const filters = named(/^(filter\..*)\.[^.]+$/);
-  const lfsExtensions = named(/^(lfs\.extension\..*)\.[^.]+$/i);
-  return [
-    ...filters.flatMap((filter): Setting[] => [
-      [`${filter}.clean`, ''],
-      [`${filter}.process`, ''],
-      [`${filter}.required`, 'false'],
-    ]),
-    ...lfsExtensions.map((extension): Setting => [`${extension}.clean`, '']),
-  ];
+  const filters = new Set(keys.flatMap((key) => /^(filter\..*)\.[^.]+$/.exec(key)?.[1] ?? []));
+  return [...filters].flatMap((filter): Setting[] => [
+    [`${filter}.clean`, ''],
+    [`${filter}.process`, ''],
+    [`${filter}.required`, 'false'],
+  ]);
 }
 
 /**
  * Whether the repository keeps anything of the folder: a file in it, or the folder is the repository's own top, however
  * new. The status doesn't say of one with no changes, which looks the same as an ignored one.
  */
-async function isKept(status: string[], ask: (...args: string[]) => Promise<string>): Promise<boolean> {
+async function isKept(status: string[], ask: (...args: string[]) => Promise<Buffer>): Promise<boolean> {
   if (status.some((line) => /^[12u] /.test(line))) return true;
-  const isTop = (await ask('rev-parse', '--show-prefix')).trim() === '';
-  return isTop || (await ask('ls-files', '-z', '--', '.')) !== '';
+  const isTop = (await ask('rev-parse', '--show-prefix')).toString().trim() === '';
+  return isTop || (await ask('ls-files', '-z', '--', '.')).length > 0;
 }
 
 /** What `git status --porcelain=v2 -z` says: headers (`# branch.head main`), then an entry for each file. */

@@ -869,9 +869,12 @@ hub may send both methods; the stdio helper serves neither.
   files in the folder itself that are changed, staged or untracked, without submodules.
 - There is no `git` for a folder in no repository, for one that a repository above it ignores or keeps no file of, for
   one that is gone or outside the engine's roots, or when git fails or takes over two seconds. The rest of the answer is
-  there all the same. The engine looks at four folders at a time and replies once, so the reply waits for the slow ones.
+  there all the same.
+- The engine looks at four folders at a time, and once for all who ask about the same one meanwhile. It replies after
+  four seconds at the latest: a folder git has not answered for by then has no `git`, and is not looked at any more.
 - git runs nothing that the repository's own config names (fsmonitor, filters, hooks), fetches nothing and writes no
-  index.
+  index. There is no `git` either where that can't be made sure of: a config that is not UTF-8, or one that gives
+  git-lfs an extension.
 - `projects.pin`: takes `{ name, pinned }`, a clone's name from `projects.list`, and replies with `{ pinned }`. A name
   that is not in the list is `notFound`. `projects.list` then sends the clone with `pinnedAt`, in ms, and in its usual
   place: the client puts the pinned ones first. Pinning one that is pinned keeps its time, and removing a clone drops

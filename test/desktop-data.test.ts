@@ -1094,7 +1094,7 @@ describe('projects.glance', () => {
   const ids = (glance: ProjectGlance) => glance.conversations.map((c) => c.id);
 
   beforeEach(() => {
-    ctx.mayUse = () => true;
+    ctx.usableFolder = (folder) => realpathSync(folder);
   });
 
   it('answers for each folder in the order asked, with its branch and its changed files', async () => {
@@ -1154,7 +1154,7 @@ describe('projects.glance', () => {
     saveIn(gone, 'g-gone', 1000);
     saveIn(outside, 'g-outside', 1000);
     rmSync(gone, { recursive: true });
-    ctx.mayUse = (folder) => folder !== outside;
+    ctx.usableFolder = (folder) => (folder === inside ? folder : undefined);
     const [first, second, third] = await glances(gone, outside, inside);
     expect(first).toMatchObject({ total: 1, conversations: [{ id: 'g-gone' }] });
     expect(second).toMatchObject({ total: 1, conversations: [{ id: 'g-outside' }] });
@@ -1164,9 +1164,41 @@ describe('projects.glance', () => {
   });
 
   it('asks git nothing when nobody says which folders quail may use', async () => {
-    delete ctx.mayUse;
+    delete ctx.usableFolder;
     expect(await glances(repository())).toEqual([{ path: expect.any(String), total: 0, conversations: [] }]);
   });
+
+  it('asks git about the very folder that quail may use, wherever a link to it leads by then', async () => {
+    const [judged, other] = [repository(), repository()];
+    git(other, 'switch', '-q', '-c', 'other');
+    const link = join(mkdtempSync(join(tmpdir(), 'quail-data-link-')), 'link');
+    symlinkSync(judged, link);
+    ctx.usableFolder = (folder) => {
+      const real = realpathSync(folder);
+      rmSync(link);
+      symlinkSync(other, link);
+      return real;
+    };
+    expect((await glances(link))[0]).toMatchObject({ path: link, git: { branch: 'main', changed: 1 } });
+  });
+
+  it('answers after four seconds however many folders git is stuck in, and holds the list of projects no longer', async () => {
+    const projects = join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    mkdirSync(join(projects, 'site'), { recursive: true });
+    git(join(projects, 'site'), 'init', '-q', '-b', 'main');
+    // Two seconds for each four: ten in all.
+    const stuck = Array.from({ length: 20 }, repository);
+    for (const dir of stuck) execFileSync('mkfifo', [join(dir, '.gitignore')]);
+    saveIn(stuck[19], 'g-last', 1000);
+    const started = Date.now();
+    const [cards, listed] = await Promise.all([glances(...stuck), result('projects.list')]);
+    // Four seconds, and room for a loaded machine.
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(cards.filter((card) => card.git)).toEqual([]);
+    expect(cards[19]).toMatchObject({ total: 1, conversations: [{ id: 'g-last' }] });
+    expect(listed.projects).toMatchObject([{ name: 'site', branch: 'main' }]);
+  }, 20_000);
 
   it('answers without a line for a folder git is stuck in, two seconds later at most', async () => {
     const [stuck, fine] = [repository(), repository()];

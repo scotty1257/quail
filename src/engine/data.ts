@@ -12,7 +12,7 @@ import { effectiveMcpServers } from '../extensions/mcpservers';
 import { discoverPlugins } from '../extensions/plugins';
 import { readUserSkill, saveUserSkill, trashUserSkill } from '../extensions/skillfile';
 import { mcpItemId, setItemEnabled, setPluginEnabled, skillItemId } from '../extensions/state';
-import { gitGlance } from '../git/glance';
+import { gitGlances } from '../git/glance';
 import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
@@ -143,8 +143,8 @@ export interface DataContext {
   closeIdleIn?(folder: string): Promise<void>;
   /** The real folders of the running conversations: a project one of them uses can't be removed. */
   liveCwds?: () => string[];
-  /** Whether a folder is there and quail may work in it (the hub's roots). Unsaid counts as no. */
-  mayUse?(folder: string): boolean;
+  /** The real path of a folder that is there and that quail may work in (the hub's roots). Unsaid counts as none. */
+  usableFolder?(folder: string): string | undefined;
   /** Ends the client's search before this one, which it typed over, and gives the signal that will end this one. */
   searching?: () => AbortSignal;
   /** Replaces the doctor's checks (the tests: the real ones probe the machine). */
@@ -604,7 +604,8 @@ const ON_A_CARD = 3;
  * answer tells nobody what is outside the roots.
  */
 async function projectsGlance(ctx: DataContext, paths: string[]): Promise<DataResult> {
-  const git = await Promise.all(paths.map((path) => (ctx.mayUse?.(path) === true ? gitGlance(path) : undefined)));
+  // By the real path that was judged: a symlink may lead elsewhere by the time git follows it.
+  const git = await gitGlances(paths.map((path) => ctx.usableFolder?.(path)));
   // Read once git is done, so that they are as they stand when the page gets them.
   const pinnedAt = pinTimes(store.pinnedSessions());
   const projects = paths.map((path, i) => {

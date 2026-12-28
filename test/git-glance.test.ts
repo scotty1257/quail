@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -11,7 +12,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type GitGlance, gitGlance } from '../src/git/glance';
+import { type GitGlance, gitGlance, gitGlances } from '../src/git/glance';
 import { realTempDir, tempDir } from './helpers';
 
 /** Room for a loaded machine: only the tests of the time limit itself are about the two seconds. */
@@ -41,8 +42,12 @@ function repo(files: Record<string, string> = { 'a.txt': 'one\n' }): string {
   return dir;
 }
 
-/** Has git look into the file again: its time says it may have changed, while its words are the same. */
-const touch = (file: string) => utimesSync(file, new Date(), new Date(Date.now() - 60_000));
+/**
+ * Has git look into the file again: its time says it may have changed, while its words are the same. Each time is a
+ * second of its own, as git compares no more than the seconds.
+ */
+const touch = (file: string) => utimesSync(file, new Date(), new Date(Date.UTC(2026, 0, 1, 0, 0, touches++)));
+let touches = 0;
 
 describe('what git says of a folder', () => {
   it('is the branch, and how many files are changed, staged or untracked', async () => {
@@ -191,6 +196,15 @@ function program(then = 'exec cat'): { file: string; ran: () => boolean } {
   };
 }
 
+/** Puts a script in the place of git, made from the real one's path. */
+function gitThrough(script: (real: string) => string): void {
+  const bin = tempDir('glance-bin');
+  const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script(`'${real}'`)}\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+}
+
 /** Runs the owner's own `git status`, to show that the program would have run; what git makes of it is no matter. */
 function plainStatus(cwd: string): void {
   try {
@@ -243,6 +257,43 @@ describe('a repository that has git run a program', () => {
     // No attribute can name this one, but git has to take it back from quail like the others.
     git(dir, 'config', 'filter.two words.clean', file);
     expect(await glance(dir)).toEqual({ branch: 'main', changed: 0 });
+    expect(ran()).toBe(false);
+    plainStatus(dir);
+    expect(ran()).toBe(true);
+  });
+
+  /** Adds to the repository's config as bytes, one for each character, which `git config` would not all take. */
+  const configure = (dir: string, text: string) => appendFileSync(join(dir, '.git', 'config'), text, 'latin1');
+
+  // Read as UTF-8 text, the byte 0xFF turns into another name, and emptying that one leaves the real one to run.
+  it.each(['clean', 'process'])('does not run a %s filter whose name is no text', async (kind) => {
+    const dir = repo();
+    writeFileSync(join(dir, '.git', 'info', 'attributes'), '*.txt filter=\xff\n', 'latin1');
+    touch(join(dir, 'a.txt'));
+    const { file, ran } = program();
+    configure(dir, `[filter "\xff"]\n\t${kind} = "${file}"\n`);
+    expect(await glance(dir)).toBeUndefined();
+    expect(ran()).toBe(false);
+    plainStatus(dir);
+    expect(ran()).toBe(true);
+  });
+
+  it('does not run a filter whose name git cuts short at a NUL', async () => {
+    const dir = filtered();
+    const { file, ran } = program();
+    configure(dir, `[filter "x.clean\0y"]\n\tother = "${file}"\n`);
+    expect(await glance(dir)).toEqual({ branch: 'main', changed: 0 });
+    expect(ran()).toBe(false);
+    plainStatus(dir);
+    expect(ran()).toBe(true);
+  });
+
+  it('does not run a filter among more of them than quail can hand back to git', async () => {
+    const dir = filtered();
+    const { file, ran } = program();
+    const many = Array.from({ length: 700 }, (_, i) => `[filter "${'n'.repeat(1500)}${i}"]\n\tclean = cat\n`);
+    configure(dir, `[filter "x"]\n\tclean = "${file}"\n${many.join('')}`);
+    expect(await glance(dir)).toBeUndefined();
     expect(ran()).toBe(false);
     plainStatus(dir);
     expect(ran()).toBe(true);
@@ -306,22 +357,27 @@ describe('a repository that has git run a program', () => {
     expect(hook.ran()).toBe(true);
   });
 
-  it('fetches nothing that a partial clone left out', async () => {
-    const dir = repo();
-    const { file, ran } = program('exit 1');
-    const tree = git(dir, 'rev-parse', 'HEAD^{tree}').trim();
-    git(dir, 'config', 'core.repositoryFormatVersion', '1');
-    git(dir, 'config', 'extensions.partialClone', 'origin');
-    git(dir, 'config', 'remote.origin.promisor', 'true');
-    git(dir, 'config', 'remote.origin.url', repo());
-    git(dir, 'config', 'remote.origin.uploadpack', file);
-    rmSync(join(dir, '.git', 'objects', tree.slice(0, 2), tree.slice(2)), { force: true });
-    // What is staged can't be told without the commit's tree, so there is no line rather than a wrong one.
-    expect(await glance(dir)).toBeUndefined();
-    expect(ran()).toBe(false);
-    plainStatus(dir);
-    expect(ran()).toBe(true);
-  });
+  // GIT_NO_LAZY_FETCH came with git 2.45, and the server's git is 2.39.
+  it.each(['this git', 'a git that knows no GIT_NO_LAZY_FETCH'])(
+    'has %s fetch nothing that a partial clone left out',
+    async (which) => {
+      const dir = repo();
+      const { file, ran } = program('exit 1');
+      const tree = git(dir, 'rev-parse', 'HEAD^{tree}').trim();
+      git(dir, 'config', 'core.repositoryFormatVersion', '1');
+      git(dir, 'config', 'extensions.partialClone', 'origin');
+      git(dir, 'config', 'remote.origin.promisor', 'true');
+      git(dir, 'config', 'remote.origin.url', repo());
+      git(dir, 'config', 'remote.origin.uploadpack', file);
+      rmSync(join(dir, '.git', 'objects', tree.slice(0, 2), tree.slice(2)), { force: true });
+      if (which !== 'this git') gitThrough((real) => `unset GIT_NO_LAZY_FETCH\nexec ${real} "$@"`);
+      // What is staged can't be told without the commit's tree, so there is no line rather than a wrong one.
+      expect(await glance(dir)).toBeUndefined();
+      expect(ran()).toBe(false);
+      plainStatus(dir);
+      expect(ran()).toBe(true);
+    },
+  );
 
   it("neither counts a submodule's changes nor asks the submodule, whose config is its own", async () => {
     const dir = repo();
@@ -354,7 +410,13 @@ describe('a repository that has git run a program', () => {
       join(dir, '.git', 'config'),
       `${read(dir, '.git/config')}[LFS "extension.X"]\n\tclean = "${file}"\n\tsmudge = cat\n\tpriority = 0\n`,
     );
-    // git-lfs can't do its work without the extension, so nothing is sure of that file.
+    expect(await glance(dir)).toBeUndefined();
+    expect(ran()).toBe(false);
+    plainStatus(dir);
+    expect(ran()).toBe(true);
+    const text = read(dir, '.git/config');
+    writeFileSync(join(dir, '.git', 'config'), text.replace('"extension.X"', '"extension.\xff"'), 'latin1');
+    touch(join(dir, 'big.bin'));
     expect(await glance(dir)).toBeUndefined();
     expect(ran()).toBe(false);
     plainStatus(dir);
@@ -396,27 +458,87 @@ describe('a repository git is slow in', () => {
     await vi.waitFor(() => expect(gitsIn(dir)).toEqual([]), 5000);
   });
 
-  it('is one of four at most that git looks at at once', async () => {
-    const dir = repo();
+  /** `count` folders that are all the same repository, each under a name of its own. */
+  function namesFor(dir: string, count: number): string[] {
+    const names = tempDir('glance-names');
+    return Array.from({ length: count }, (_, i) => {
+      symlinkSync(dir, join(names, `n${i}`));
+      return join(names, `n${i}`);
+    });
+  }
+
+  /** Has git say when it starts and ends, and take `seconds` longer. Gives the lines it has written so far. */
+  function watched(seconds: number): () => string[] {
     const log = join(tempDir('glance-log'), 'log');
-    const bin = tempDir('glance-bin');
-    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    const script = `#!/bin/sh\necho start >> '${log}'\nsleep 0.05\n'${real}' "$@"\ncode=$?\necho end >> '${log}'\nexit $code\n`;
-    writeFileSync(join(bin, 'git'), script);
-    chmodSync(join(bin, 'git'), 0o755);
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
-    const all = await Promise.all(Array.from({ length: 12 }, () => glance(dir)));
+    writeFileSync(log, '');
+    gitThrough(
+      (real) =>
+        `echo "start $*" >> '${log}'\nsleep ${seconds}\n${real} "$@"\ncode=$?\necho end >> '${log}'\nexit $code`,
+    );
+    return () => readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  }
+
+  it('is one of four at most that git looks at at once', async () => {
+    const names = namesFor(repo(), 12);
+    const lines = watched(0.05);
+    const all = await Promise.all(names.map(glance));
     expect(all).toEqual(all.map(() => ({ branch: 'main', changed: 0 })));
     let now = 0;
-    const atOnce = readFileSync(log, 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => {
-        now += line === 'start' ? 1 : -1;
-        return now;
-      });
+    const atOnce = lines().map((line) => {
+      now += line.startsWith('start') ? 1 : -1;
+      return now;
+    });
     expect(Math.max(...atOnce)).toBeLessThanOrEqual(4);
     expect(Math.max(...atOnce)).toBeGreaterThan(1);
+  });
+
+  it('is looked at once for all who ask meanwhile, and again for who asks later', async () => {
+    const dir = repo();
+    const lines = watched(0.05);
+    const started = () => lines().filter((line) => line.startsWith('start')).length;
+    expect(await glance(dir)).toEqual({ branch: 'main', changed: 0 });
+    const once = started();
+    const main = { branch: 'main', changed: 0 };
+    expect(await Promise.all([glance(dir), gitGlances([dir, dir], PATIENT_MS), glance(dir)])).toEqual([
+      main,
+      [main, main],
+      main,
+    ]);
+    expect(started()).toBe(2 * once);
+    writeFileSync(join(dir, 'b.txt'), 'new\n');
+    expect(await glance(dir)).toEqual({ branch: 'main', changed: 1 });
+  });
+
+  it('holds a whole answer up for so long only, and what still waits then is never looked at', async () => {
+    const stuckOnes = namesFor(stuck(), 12);
+    const fine = repo();
+    const log = join(tempDir('glance-log'), 'log');
+    // `exec`, so that what stops it stops git.
+    gitThrough((real) => `echo "$*" >> '${log}'\nexec ${real} "$@"`);
+    const asked = Date.now();
+    const answer = gitGlances([fine, undefined, ...stuckOnes], 1000);
+    // Behind all of them: one that asks for a folder of its own, as projects.list does.
+    const behind = glance(repo({ 'b.txt': 'two\n' }));
+    expect(await answer).toEqual([{ branch: 'main', changed: 0 }, undefined, ...stuckOnes.map(() => undefined)]);
+    // Two seconds for each four of the twelve, were they all waited for.
+    expect(Date.now() - asked).toBeLessThan(1900);
+    expect(await behind).toEqual({ branch: 'main', changed: 0 });
+    const started = readFileSync(log, 'utf8');
+    expect(stuckOnes.filter((name) => started.includes(`${name} `))).toHaveLength(4);
+    // Nobody waits for those four either.
+    await vi.waitFor(() => expect(stuckOnes.flatMap(gitsIn)).toEqual([]), 1500);
+  });
+
+  it('is still looked at for another who asked, when an answer that has it too is given up', async () => {
+    const dir = repo();
+    watched(0.2);
+    const patient = glance(dir);
+    expect(await gitGlances([dir], 50)).toEqual([undefined]);
+    // It joins the look that goes on.
+    expect(await Promise.all([patient, glance(dir)])).toEqual([
+      { branch: 'main', changed: 0 },
+      { branch: 'main', changed: 0 },
+    ]);
   });
 });
 

@@ -147,7 +147,8 @@ export function listProjects(): Promise<Project[]> {
     projectNames().map(async (name) => {
       const path = join(projectsDir(), name);
       const updated = statSync(path).mtimeMs;
-      const git = await gitGlance(path);
+      // By its real path, so that a card asked for at the same time shares the look (projects.glance).
+      const git = await gitGlance(realTarget(path) ?? path);
       return { name, path, branch: git ? (git.branch ?? 'HEAD') : '?', dirty: (git?.changed ?? 0) > 0, updated };
     }),
   );
