@@ -5,6 +5,8 @@ import { NOTHING_TO_COMPACT } from '../interaction/contextview';
 import { LEADING_PROJECT_FILES, type MessagePart, messageParts } from '../interaction/strip';
 import { jsonObjectIn } from '../llm/nearjson';
 import { estimateTokens } from '../llm/tokens';
+import { resolveToolName } from '../llm/toolnames';
+import { ASK_USER } from '../tools/ask';
 import { headText, tailText } from '../util/text';
 import { isHarnessMessage, kindOf } from './kind';
 import {
@@ -272,9 +274,17 @@ const lineCount = (text: string) => text.split('\n').length;
 const toolResultsAt = (messages: readonly Message[]) => messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
 
 /**
- * The tool results to compact: from index `from` on, all but the newest `keep` of them, skipping ones already
- * compacted and ones `big` says are too small to be worth it. The selection the trim (200 tokens) and keptTurns make,
- * so a digest replaces exactly what would otherwise be removed.
+ * Whether a tool result may be removed or digested: one that wasn't yet, and that is not the user's answer to a
+ * question. Any other tool can be called again for what it said; asking again is asking the user what they already
+ * answered. Several ticked options are long enough to be picked, where one never was.
+ */
+const isCompactable = (m: Message): boolean =>
+  !isCompacted(m.content) && resolveToolName(resultTool(m), new Set([ASK_USER])).name !== ASK_USER;
+
+/**
+ * The tool results to compact: from index `from` on, all but the newest `keep` of them, skipping ones that must stay
+ * as they are (isCompactable) and ones `big` says are too small to be worth it. The selection the trim (200 tokens)
+ * and keptTurns make, so a digest replaces exactly what would otherwise be removed.
  */
 export function oldToolOutput(
   messages: readonly Message[],
@@ -283,7 +293,7 @@ export function oldToolOutput(
   const results = toolResultsAt(messages).filter((i) => i >= (o.from ?? 0));
   return results
     .slice(0, Math.max(0, results.length - o.keep))
-    .filter((i) => !isCompacted(messages[i].content) && o.big(messages[i]));
+    .filter((i) => isCompactable(messages[i]) && o.big(messages[i]));
 }
 
 /**
@@ -667,13 +677,14 @@ export function withSummary(summary: string, content: string): string {
 }
 
 /**
- * The kept turns after a compaction: older tool output in them goes too (the last three results stay), and the
- * first message carries the new summary in place of any earlier one.
+ * The kept turns after a compaction: older tool output in them goes too (the last three results stay, and so does
+ * every answer of the user's, see isCompactable), and the first message carries the new summary in place of any
+ * earlier one.
  */
 export function keptTurns(tail: readonly Message[], summary: string, tokensOf: (m: Message) => number): Message[] {
   const keepTools = new Set(toolResultsAt(tail).slice(-3));
   const trimmed = tail.map((m, i) =>
-    m.role === 'tool' && !keepTools.has(i) && !isCompacted(m.content) && tokensOf(m) > 300
+    m.role === 'tool' && !keepTools.has(i) && isCompactable(m) && tokensOf(m) > 300
       ? { ...withoutSent(m), content: removedNote(m, 'during compaction') }
       : m,
   );

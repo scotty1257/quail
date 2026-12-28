@@ -80,6 +80,19 @@ export function useFocusAfter(part: Part, next: Next, gone = false): void {
   }, [part, gone]);
 }
 
+/**
+ * Puts the caret after the text of the box in `part` as it opens, and scrolls a long text there. The browser opens a
+ * box at the start of its text; the owner goes on from the end of it, as in the terminal.
+ */
+export function useCaretAtEnd(part: Part): void {
+  useLayoutEffect(() => {
+    const box = part.current?.querySelector('textarea');
+    if (!box) return;
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.scrollTop = box.scrollHeight;
+  }, [part]);
+}
+
 /** The rows that can take over from `row`, nearest first: the ones after it, then back up from it. */
 export function neighbours<T>(row: T, rows: readonly T[]): T[] {
   const at = rows.indexOf(row);

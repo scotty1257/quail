@@ -37,6 +37,7 @@ textarea,
 .mark-line-text,
 .approval-question,
 .question-option span,
+.question-tick label,
 .answered-ask,
 .answered-card > p,
 .answered-note,
@@ -73,6 +74,7 @@ textarea[dir="ltr"] {
  */
 .md li,
 .mark-line-text,
+.question-tick label,
 .shell-recent-title > *,
 .row-title,
 .session-description,
@@ -5507,6 +5509,44 @@ button.row-title:disabled {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: start;
+}
+
+/*
+ * A question that takes several options has a box to tick for each in place of the buttons, one under another, with
+ * the same step down to the row of answers. Under a finger the boxes stand further apart, since each takes a tap up
+ * to half way to the next (Astryx's own touch reach).
+ */
+.question-ticks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-3);
+}
+
+@media (pointer: coarse) {
+  .question-ticks {
+    gap: var(--spacing-4);
+  }
+}
+
+/*
+ * As on a button, all of an option's words show, over the lines they need. Its box stands by the first of them, where
+ * Astryx centres it on them all: the padding makes that line as tall as the box. The label is a block, so its text
+ * takes the direction of its own first letter.
+ */
+.question-tick > :first-child {
+  align-items: flex-start;
+}
+
+.question-tick label {
+  display: block;
+  padding-block: calc((var(--spacing-6) - 1lh) / 2);
+  overflow-wrap: anywhere;
+}
+
+/* The owner's own words, under the label of "Something else": in by its box and the gap after that. */
+.question-words {
+  padding-inline-start: calc(var(--spacing-6) + var(--spacing-2));
 }
 
 /*

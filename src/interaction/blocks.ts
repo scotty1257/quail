@@ -136,15 +136,23 @@ export type Block =
       choices: string[];
       /**
        * The name of the answer given, from any client: a plain answer itself ('yes', 'no'), an object answer by its
-       * key ('feedback', 'edit', 'pick'), 'expired' when the approval timed out unanswered, and 'unknown' for an
-       * answer this build cannot read. For a question: 'pick', 'feedback' (the user's own words), 'no' (skipped) or
-       * 'expired'.
+       * key ('feedback', 'edit', 'pick', 'picks'), 'expired' when the approval timed out unanswered, and 'unknown'
+       * for an answer this build cannot read. For a question: 'pick' (or 'picks' when it takes several options),
+       * 'feedback' (the user's own words), 'no' (skipped) or 'expired'.
        */
       answer?: string;
-      /** With answer 'feedback': the words the owner left, a note for a declined call or their own answer to a question. */
+      /**
+       * With answer 'feedback': the words the owner left, a note for a declined call or their own answer to a
+       * question. With answer 'picks': the words they left beside the ticks, when they left some.
+       */
       note?: string;
       /** With answer 'pick': the number of the option chosen, 1 first, as `question.options` lists them. */
       picked?: number;
+      /**
+       * With answer 'picks': the numbers of the options ticked, 1 first, in the order they were sent. pickedOptions
+       * names them in the question's order.
+       */
+      picks?: number[];
     }
   /** Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. */
   | { id: string; kind: 'output'; turnId: string; markdown: string };
@@ -208,7 +216,7 @@ export type ControllerLine =
       question?: Question;
       choices: string[];
     }
-  /** The answer as the engine settled it: a plain word, or an object for a note, an edited command or a pick. */
+  /** The answer as the engine settled it: a plain word, or an object for a note, an edited command, a pick or ticks. */
   | { kind: 'approval.answered'; decisionId: string; answer: ApprovalAnswer }
   | { kind: 'approval.expired'; decisionId: string }
   /** A slash command printed this Markdown. */

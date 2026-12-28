@@ -42,6 +42,7 @@ Classifications:
 | ID | Kind | Label | Destination |
 | --- | --- | --- | --- |
 | answer:pick | answer | pick |  |
+| answer:picks | answer | picks |  |
 | event:assistant | event | assistant |  |
 | event:checkpoint | event | checkpoint |  |
 | event:compacted | event | compacted |  |
@@ -311,6 +312,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | answer:feedback | answer | Approval card in the transcript |
 | answer:no | answer | Approval card in the transcript |
 | answer:pick | answer | Question card where the approval card is drawn: one button per option |
+| answer:picks | answer | Question card: a checkbox per option, then Send |
 | answer:project | answer | Approval card in the transcript |
 | answer:yes | answer | Approval card in the transcript |
 | cli:config | cli | Settings page |

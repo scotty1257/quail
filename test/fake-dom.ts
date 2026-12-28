@@ -260,6 +260,11 @@ export class FakeNode {
   removeAttribute(name: string) {
     this.attributes.delete(name.toLowerCase());
   }
+  toggleAttribute(name: string, on = !this.hasAttribute(name)) {
+    if (on) this.setAttribute(name, '');
+    else this.removeAttribute(name);
+    return on;
+  }
   addEventListener(type: string, fn: (e: FakeEvent) => void, options?: boolean | { capture?: boolean }) {
     this.listeners.addEventListener(type, fn, options);
   }

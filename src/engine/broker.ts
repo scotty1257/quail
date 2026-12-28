@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ApprovalAnswer } from '../agent/events';
 import type { ChoiceAnswer } from '../interaction/approvals';
+import { isOptionNumber, isTickedList, type Picks } from '../interaction/question';
 
 /**
  * The answers a decision can settle with: the ones the engine offers, plus 'no', which is also the answer a decision
@@ -25,7 +26,7 @@ export type AnswerResult = { ok: true } | { ok: false; code: 'stale' | 'invalid'
 interface PendingDecision {
   sessionId: string;
   offered: ReadonlySet<AnswerName>;
-  /** How many options a pick may name: 0 for a decision that is not a question, so it accepts no pick. */
+  /** How many options a pick or ticks may name: 0 for a decision that is not a question, so it accepts neither. */
   picks: number;
   timer?: ReturnType<typeof setTimeout>;
   resolve: (answer: ApprovalAnswer) => void;
@@ -58,9 +59,10 @@ const NO_SUCH_OPTION: AnswerResult = {
  * double click can't approve twice, because a settled decision is forgotten and its id answers stale. A late answer
  * after Stop can't run anything, because cancelAll settles the session's decisions 'no' first.
  *
- * A question (ask_user) is a decision that offers 'pick': it settles with a pick only when the pick names one of the
- * options that decision was opened with. A pick it can't read, one past the list, or one for a decision that is not
- * a question is rejected like any other bad answer, and the decision keeps waiting.
+ * A question (ask_user) is a decision that offers 'pick', or 'picks' when it takes several options. It settles with a
+ * pick only when the pick names one of the options that decision was opened with, and with ticks only when every one
+ * does and none comes twice. One it can't read, one past the list, or one for a decision that did not offer it is
+ * rejected like any other bad answer, and the decision keeps waiting.
  */
 export class DecisionBroker {
   private readonly deadlineMs: number | undefined;
@@ -78,9 +80,9 @@ export class DecisionBroker {
 
   /**
    * Open a decision; `answer` resolves exactly once, with the client's answer or 'no'. `turnId` is for the caller's
-   * own bookkeeping; the broker keys decisions by id and session only. `picks` is how many options a 'pick' may name
-   * (a question's option count): left out, or anything but a whole number above zero, the decision accepts no pick,
-   * whatever it offers.
+   * own bookkeeping; the broker keys decisions by id and session only. `picks` is how many options a 'pick' or the
+   * ticks of 'picks' may name (a question's option count): left out, or anything but a whole number above zero, the
+   * decision accepts neither, whatever it offers.
    */
   open(o: { sessionId: string; turnId: string; offered: readonly AnswerName[]; picks?: number }): {
     decisionId: string;
@@ -149,8 +151,9 @@ export class DecisionBroker {
     if (name === undefined) return MALFORMED;
     if (!pending.offered.has(name)) return NOT_OFFERED;
     const settled = copyAnswer(answer as ApprovalAnswer);
-    // Checked on the copy the engine is handed, so the number that was judged is the number that settles.
+    // Checked on the copy the engine is handed, so the numbers that were judged are the numbers that settle.
     if (name === 'pick' && !namesOption(settled, pending.picks)) return NO_SUCH_OPTION;
+    if (name === 'picks' && !namesOptions(settled, pending.picks)) return NO_SUCH_OPTION;
     this.settle(decisionId, pending, settled);
     return { ok: true };
   }
@@ -173,7 +176,8 @@ export class DecisionBroker {
 /**
  * The name of an answer from the wire, or undefined when it isn't a well-formed ApprovalAnswer. An object answer must
  * have exactly one own key, so a message can't smuggle a second field past the check. A pick is well formed when it
- * is a whole number from 1 up; whether it names an option is the decision's to say (DecisionBroker.answer).
+ * is a whole number from 1 up, and ticks when they are as isPicks says; whether they name options is the decision's
+ * to say (DecisionBroker.answer).
  */
 export function answerName(answer: unknown): AnswerName | undefined {
   if (typeof answer === 'string') return PLAIN_ANSWERS.has(answer) ? (answer as AnswerName) : undefined;
@@ -185,17 +189,31 @@ export function answerName(answer: unknown): AnswerName | undefined {
   if (key === 'feedback' && typeof value === 'string') return 'feedback';
   if (key === 'edit' && isPlainObject(value)) return 'edit';
   if (key === 'pick' && isOptionNumber(value)) return 'pick';
+  if (key === 'picks' && isPicks(value)) return 'picks';
   return undefined;
 }
 
-/** Whether a value can number an option: a whole number from 1 up, and never a string of digits or a fraction. */
-function isOptionNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+const PICKS_KEYS: ReadonlySet<string> = new Set(['options', 'words']);
+
+/**
+ * Whether a value is the ticks of a question that takes several options: a list of one or more different option
+ * numbers, words that are text when there are any, and nothing else beside them.
+ */
+function isPicks(value: unknown): value is Picks {
+  if (!isPlainObject(value) || !Object.keys(value).every((key) => PICKS_KEYS.has(key))) return false;
+  const { options, words } = value;
+  return isTickedList(options) && (words === undefined || typeof words === 'string');
 }
 
 /** Whether an answer is a pick of one of a question's `picks` options, counted from 1. */
 function namesOption(answer: ApprovalAnswer, picks: number): boolean {
   return typeof answer === 'object' && 'pick' in answer && isOptionNumber(answer.pick) && answer.pick <= picks;
+}
+
+/** Whether an answer is ticks that each name one of a question's `count` options, judged whole again (isPicks). */
+function namesOptions(answer: ApprovalAnswer, count: number): boolean {
+  if (typeof answer !== 'object' || !('picks' in answer) || !isPicks(answer.picks)) return false;
+  return answer.picks.options.every((n) => n <= count);
 }
 
 /** How many options a decision's picks may name: the count it was opened with, or none when that can't be read. */

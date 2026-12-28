@@ -45,13 +45,14 @@ export const keepsRunning = (req: { tool: { name: string }; args: Record<string,
 
 /**
  * An answer the approval box lists. 'feedback' and 'edit' open a text box first; 'no' (Esc) is always accepted and is
- * never listed. 'pick' is a question's alone (ask_user): the option the user chose, never a grant.
+ * never listed. 'pick' and 'picks' are a question's alone (ask_user): the option the user chose, or the ones they
+ * ticked when it takes several. Neither is ever a grant.
  */
-export type ChoiceAnswer = 'yes' | 'always' | 'project' | 'feedback' | 'edit' | 'pick';
+export type ChoiceAnswer = 'yes' | 'always' | 'project' | 'feedback' | 'edit' | 'pick' | 'picks';
 
 export interface ApprovalChoice {
-  /** Never 'pick': a question lists its own options, and approvalChoices gives it no choices at all. */
-  answer: Exclude<ChoiceAnswer, 'pick'>;
+  /** Never a question's: it lists its own options, and approvalChoices gives it no choices at all. */
+  answer: Exclude<ChoiceAnswer, 'pick' | 'picks'>;
   /** The answer as one line of plain text, as every surface can show it. */
   label: string;
   /**
@@ -83,11 +84,12 @@ export function approvalChoices(req: ChoiceRequest): ApprovalChoice[] {
 
 /**
  * The answer names the helper accepts for this request: the listed ones plus 'no', which Esc sends and which every
- * request accepts. A question accepts a pick, the user's own words and 'no' (a skip), and never a yes: checked first,
- * so no other field of the request can make a question offer a grant.
+ * request accepts. A question accepts a pick (or ticks, when it takes several: one or the other, never both), the
+ * user's own words and 'no' (a skip), and never a yes: checked first, so no other field of the request can make a
+ * question offer a grant.
  */
 export function acceptedAnswers(req: ChoiceRequest): Array<ChoiceAnswer | 'no'> {
-  if (req.question) return ['pick', 'feedback', 'no'];
+  if (req.question) return [req.question.multiple ? 'picks' : 'pick', 'feedback', 'no'];
   return [...approvalChoices(req).map((c) => c.answer), 'no'];
 }
 

@@ -7,6 +7,7 @@ import { readSources } from './citations';
 import { readFinanceDisplay } from './finance';
 import { readShownImages } from './images';
 import { readMapDisplay } from './map';
+import { isTickedList } from './question';
 import { UNRUN_SUMMARIES } from './refusals';
 import { stripContext } from './strip';
 import { readWeatherDisplay } from './weather';
@@ -171,27 +172,40 @@ function endTurn(blocks: Block[], line: { turnId: string; turn?: number; queued?
   });
 }
 
-/** How an approval block was settled: the name of its answer, a pick's option number, and the owner's own words. */
+/** How an approval block was settled: the name of its answer, the option or options chosen, and the owner's words. */
 interface Settled {
   answer: string;
   picked?: number;
+  picks?: number[];
   note?: string;
 }
 
 /**
  * An answer from the wire as its block shows it. A plain answer is its own name; an object answer is named by its
  * key, because a client words the outcome from the name alone ("Declined with a note") and must never take the
- * object for one. A pick keeps its option number beside the name, and a note its words. Anything else is 'unknown':
- * the engine said the decision is settled, so the block stops offering buttons even when this build cannot say how it was answered.
+ * object for one. A pick keeps its option number beside the name, ticks keep theirs, and the owner's words are its
+ * note, also the ones left beside ticks. Anything else is 'unknown': the engine said the decision is settled, so the
+ * block stops offering buttons even when this build cannot say how it was answered.
  */
 function settledAs(answer: unknown): Settled {
   if (typeof answer === 'string') return { answer };
   if (typeof answer !== 'object' || answer === null) return { answer: 'unknown' };
-  const { pick, feedback, edit } = answer as { pick?: unknown; feedback?: unknown; edit?: unknown };
+  const { pick, picks, feedback, edit } = answer as Record<string, unknown>;
   if (typeof pick === 'number' && Number.isInteger(pick) && pick >= 1) return { answer: 'pick', picked: pick };
-  if (typeof feedback === 'string') return { answer: 'feedback', ...(feedback.trim() ? { note: feedback } : {}) };
+  if (typeof picks === 'object' && picks !== null) return tickedAs(picks);
+  if (typeof feedback === 'string') return { answer: 'feedback', ...noteOf(feedback) };
   if (typeof edit === 'object' && edit !== null) return { answer: 'edit' };
   return { answer: 'unknown' };
+}
+
+/** settledAs for the ticks of a question that takes several options. */
+function tickedAs({ options, words }: { options?: unknown; words?: unknown }): Settled {
+  return isTickedList(options) ? { answer: 'picks', picks: options, ...noteOf(words) } : { answer: 'unknown' };
+}
+
+/** The owner's own words as a block's note; left out when they are blank. */
+function noteOf(words: unknown): { note?: string } {
+  return typeof words === 'string' && words.trim() ? { note: words } : {};
 }
 
 function answerApproval(state: TranscriptState, decisionId: string, settled: Settled): TranscriptState {

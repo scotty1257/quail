@@ -126,6 +126,20 @@
     }
   },
   {
+    "id": "answer:picks",
+    "kind": "answer",
+    "label": "picks",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Question card: a checkbox per option, then Send",
+      "test": "test/web-question.test.ts"
+    }
+  },
+  {
     "id": "answer:project",
     "kind": "answer",
     "label": "project",

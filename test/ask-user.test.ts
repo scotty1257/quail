@@ -271,19 +271,28 @@ describe('ask_user, the tool', () => {
     expect(traitsOf(askUserTool).planMode).toBe('shown');
   });
 
-  it('tells the model a flat schema: a question and an array of strings', () => {
-    expect(toOllamaTool(askUserTool).function.parameters).toEqual({
+  it('tells the model a flat schema: a question, a flag to settle first, and an array of strings', () => {
+    const { parameters } = toOllamaTool(askUserTool).function;
+    expect(parameters).toEqual({
       type: 'object',
       properties: {
         question: { type: 'string', description: 'The question, in one sentence' },
+        multiple: {
+          type: 'boolean',
+          default: false,
+          description:
+            'true when several options can apply together (features, sections, formats), false when only one can',
+        },
         options: {
           type: 'array',
           items: { type: 'string' },
           description: '2 to 4 options, one short line each, the one you recommend first',
         },
       },
-      required: ['question', 'options'],
+      required: ['question', 'multiple', 'options'],
     });
+    // The order is the point: a model that writes the options first bundles several into one.
+    expect(Object.keys(parameters?.properties ?? {})).toEqual(['question', 'multiple', 'options']);
   });
 
   it('accepts options as an array, as one string and as numbers', () => {

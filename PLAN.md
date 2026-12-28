@@ -544,6 +544,9 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   1. [x] Tool and runner; terminal box; protocol and broker; web card; the answer in a reopened conversation.
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
+  3. [x] Ticking several options (2026-12-27, owner request): `multiple` on the question, a `picks` answer (protocol
+     1.31), checkboxes on every surface. Ornith-35B sets the flag right in 29 of 31 questions. Spec and plan:
+     docs/superpowers/specs/2026-12-27-ask-user-multiple-design.md, docs/superpowers/plans/2026-12-27-ask-user-multiple.md.
 
 - [x] **Small improvements** (2026-12-27, owner request, outside the 1.0 list below). Thirteen small things for quail web,
   Quail.app and the terminal, picked from a proposal: menus, keys, a reading bar, a dot for new replies, Quote, Unload

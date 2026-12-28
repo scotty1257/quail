@@ -272,6 +272,22 @@ describe('a key held down', () => {
     expect(answers).toHaveLength(2);
   });
 
+  it.each([
+    ['Space', letter(' ')],
+    ['1', letter('1')],
+  ])('ticks an option once, however late its repeats come: %s', async (_name, key) => {
+    const t = new KittyTerminal();
+    const answers: unknown[] = [];
+    const asked = { text: 'Which ones?', options: ['SQLite', 'Postgres'], multiple: true as const };
+    const req: ApprovalRequest = { ...question, question: asked };
+    await mount(t, h(Question, { req, onAnswer: (a) => answers.push(a), width: 80, maxRows: 30 }));
+    await later(LET_GO_MS, () => t.send(key, 'press'));
+    for (let n = 0; n < 3; n++) await later(5000, () => t.send(key, 'repeat'));
+    t.send(key, 'release');
+    await later(5000, () => t.tap(ENTER));
+    expect(answers).toEqual([{ picks: { options: [1] } }]);
+  });
+
   it.each(boxes)('since before a box opened never answers it, though the terminal stood still: %s', async (_n, box) => {
     const t = new KittyTerminal();
     const answers: unknown[] = [];

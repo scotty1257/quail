@@ -379,9 +379,10 @@ export function singleQuoted(word: string): string {
 /**
  * The repair's name when a value stands for "I left this out": null, or "" (or only whitespace) where the argument
  * isn't free text: a number, a flag, or one of a list of words (`choice`). Models that fill in every parameter of a
- * tool send these for the ones they don't use. parseArgs drops such a value only for an optional argument whose schema
- * rejects it, so the tool's default applies: read as a value, `timeout_sec: ""` became 0 (as `Number(" ")` does) and
- * stopped the command at once. "" stays a real value for a string argument (`new_string: ""`).
+ * tool send these for the ones they don't use. parseArgs drops such a value only for an argument that may be left out
+ * (an optional one, or one with a default) whose schema rejects it, so the tool's default applies: read as a value,
+ * `timeout_sec: ""` became 0 (as `Number(" ")` does) and stopped the command at once. "" stays a real value for a
+ * string argument (`new_string: ""`).
  */
 function blankRepair(v: unknown, type: string | undefined, choice: boolean): string | undefined {
   if (v === null) return 'null→omitted';
@@ -472,7 +473,7 @@ function takesCommand(schema: unknown, seen = new Set<unknown>()): boolean {
 /**
  * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see typeToRead
  * and boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
- * optional argument filled with null or "" in place of leaving it out (see blankRepair).
+ * argument that may be left out filled with null or "" instead (see blankRepair).
  * Values that can't be read are left for zod to reject.
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
  * required field, as edit_file's does, and then the first parse would pass.
@@ -503,7 +504,9 @@ export function parseArgs(
     if (!field) continue;
     const type = typeToRead(field);
     const omitted = blankRepair(v, type, isChoice(field)) ?? zeroRepair(t, field, v, type);
-    if (omitted && !required.has(k) && !field.safeParse(v).success) {
+    // One with a default is told to the model as required, and still may be left out.
+    const canBeOmitted = !required.has(k) || field.safeParse(undefined).success;
+    if (omitted && canBeOmitted && !field.safeParse(v).success) {
       delete coerced[k];
       if (!repairs.includes(omitted)) repairs.push(omitted);
       continue;

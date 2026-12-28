@@ -79,8 +79,11 @@ const count = z.number().int().nonnegative();
 const positive = z.number().int().positive();
 const riskSchema = z.enum(['safe', 'network', 'write', 'exec']);
 const thinkSchema = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
-/** The answers an approval.requested may offer. `pick` (1.13) is offered only by a request that carries a question. */
-const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit', 'pick']);
+/**
+ * The answers an approval.requested may offer. `pick` (1.13) is offered only by a request that carries a question, and
+ * `picks` (1.31) in its place by one whose question takes several options.
+ */
+const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit', 'pick', 'picks']);
 /**
  * One line of a question, as readQuestion bounds it: never empty and at most `max` UTF-16 units, which is what
  * headText cuts to. zod's `.max()` counts code points, which would let a line of emoji through at twice the cap, so
@@ -104,6 +107,8 @@ const questionSchema = z.strictObject({
     .array(questionLine(QUESTION_LIMITS.optionChars))
     .min(QUESTION_LIMITS.minOptions)
     .max(QUESTION_LIMITS.maxOptions),
+  /** 1.31: several options may be ticked. Left out, and never false, for a question that takes one. */
+  multiple: z.literal(true).optional(),
 });
 
 const planStepSchema = z.strictObject({
@@ -711,11 +716,19 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * 2 to 6 options, the model's recommendation first. A client lists the options in place of yes and no, and adds
      * a line for the user's own answer. Its `choices` are then exactly `pick`, `feedback` and `no`: the number of the
      * option chosen (`{ "pick": n }`, 1 first), the user's own words, or a skip. Sent only for a question.
+     *
+     * 1.31: a question with `multiple: true` takes several options, so a client lets the user tick them and send them
+     * together, with their own words beside them if they like. Its `choices` are then exactly `picks`, `feedback` and
+     * `no`, never `pick`: the numbers ticked (`{ "picks": { "options": [1, 3], "words": text } }`, `words` only when
+     * there are some), words without a tick, or a skip.
      */
     question: questionSchema.optional(),
     choices: z.array(choiceSchema),
   }),
-  /** How the decision was settled, for every client. 1.13: `{ "pick": n }` when it was a question and option n won. */
+  /**
+   * How the decision was settled, for every client. 1.13: `{ "pick": n }` when it was a question and option n won.
+   * 1.31: `{ "picks": { "options": [n, …], "words"?: text } }` when it took several, in the order they were sent.
+   */
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
   z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
   /**

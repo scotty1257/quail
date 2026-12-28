@@ -7,6 +7,42 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** Answers with ticks that no question takes, whatever it offered. */
+const BAD_PICKS: unknown[] = [
+  { picks: { options: [] } },
+  { picks: { options: [], words: 'bigger fonts' } },
+  { picks: { options: [1, 1] } },
+  { picks: { options: [2, 1, 2] } },
+  { picks: { options: [0] } },
+  { picks: { options: [1, -1] } },
+  { picks: { options: [1.5] } },
+  { picks: { options: ['1'] } },
+  { picks: { options: [1, '2'] } },
+  { picks: { options: [Number.NaN] } },
+  { picks: { options: [2 ** 53] } },
+  { picks: { options: [null] } },
+  { picks: { options: [[1]] } },
+  { picks: { options: new Array(1) } },
+  { picks: { options: 1 } },
+  { picks: { options: '1' } },
+  { picks: { options: { 0: 1, length: 1 } } },
+  { picks: { options: null } },
+  { picks: { words: 'bigger fonts' } },
+  { picks: { options: [1], words: 7 } },
+  { picks: { options: [1], words: null } },
+  { picks: { options: [1], words: ['x'] } },
+  { picks: { options: [1], extra: true } },
+  { picks: { options: [1], words: 'x', pick: 1 } },
+  { picks: {} },
+  { picks: [1] },
+  { picks: 1 },
+  { picks: null },
+  { picks: new Map([['options', [1]]]) },
+  { picks: { options: [1] }, words: 'x' },
+  { picks: { options: [1] }, pick: 1 },
+  { picks: { options: [1] }, feedback: 'x' },
+];
+
 describe('answerName', () => {
   it('names the plain answers by themselves', () => {
     for (const name of ['yes', 'always', 'project', 'no']) {
@@ -40,6 +76,13 @@ describe('answerName', () => {
     for (const value of junk) {
       expect(answerName(value), JSON.stringify(value)).toBeUndefined();
     }
+  });
+
+  it('names a picks object by its key when it holds a list of different option numbers, and words at most', () => {
+    expect(answerName({ picks: { options: [1] } })).toBe('picks');
+    expect(answerName({ picks: { options: [3, 1] } })).toBe('picks');
+    expect(answerName({ picks: { options: [2], words: 'bigger fonts' } })).toBe('picks');
+    for (const value of BAD_PICKS) expect(answerName(value), JSON.stringify(value)).toBeUndefined();
   });
 
   it('rejects anything that is not a well-formed answer', () => {
@@ -261,6 +304,105 @@ describe('DecisionBroker', () => {
       expect(broker.pending('s1')).toEqual([two.decisionId]);
       broker.cancelAll('s1');
       await expect(two.answer).resolves.toBe('no');
+    });
+  });
+
+  describe('a question that takes several options', () => {
+    const MANY = { sessionId: 's1', turnId: 't1', offered: ['picks', 'feedback', 'no'], picks: 3 } as const;
+    const NOT_OFFERED = { ok: false, code: 'invalid', message: 'That answer was not offered for this decision.' };
+
+    it('settles with the ticks and the words, as a copy the caller cannot change', async () => {
+      const broker = new DecisionBroker();
+      const { decisionId, answer } = broker.open(MANY);
+      const sent = { picks: { options: [3, 1], words: 'bigger fonts' } };
+      expect(broker.answer('s1', decisionId, sent)).toEqual({ ok: true });
+      sent.picks.options.push(9);
+      sent.picks.words = 'changed later';
+      await expect(answer).resolves.toEqual({ picks: { options: [3, 1], words: 'bigger fonts' } });
+      expect(broker.pending('s1')).toEqual([]);
+    });
+
+    it('settles with every option ticked, and with one and no words', async () => {
+      const broker = new DecisionBroker();
+      const all = broker.open(MANY);
+      const one = broker.open(MANY);
+      expect(broker.answer('s1', all.decisionId, { picks: { options: [1, 2, 3] } })).toEqual({ ok: true });
+      expect(broker.answer('s1', one.decisionId, { picks: { options: [3] } })).toEqual({ ok: true });
+      await expect(all.answer).resolves.toEqual({ picks: { options: [1, 2, 3] } });
+      await expect(one.answer).resolves.toEqual({ picks: { options: [3] } });
+    });
+
+    it('rejects ticks it cannot read or that name no option, and keeps the question waiting', async () => {
+      const broker = new DecisionBroker();
+      const { decisionId, answer } = broker.open(MANY);
+      const pastTheList = [{ picks: { options: [4] } }, { picks: { options: [1, 4], words: 'x' } }];
+      for (const value of [...BAD_PICKS, ...pastTheList]) {
+        expect(broker.answer('s1', decisionId, value), JSON.stringify(value)).toMatchObject({
+          ok: false,
+          code: 'invalid',
+        });
+        expect(broker.pending('s1'), JSON.stringify(value)).toEqual([decisionId]);
+      }
+      expect(broker.answer('s1', decisionId, { picks: { options: [2] } })).toEqual({ ok: true });
+      await expect(answer).resolves.toEqual({ picks: { options: [2] } });
+    });
+
+    it('judges the ticks it hands on: a list that reads differently later never settles', async () => {
+      const broker = new DecisionBroker();
+      const shifts: unknown[] = [[9], [1, 1], [], ['1'], '1'];
+      for (const later of shifts) {
+        for (const turn of [1, 2, 3, 4, 5]) {
+          const { decisionId, answer } = broker.open(MANY);
+          let reads = 0;
+          const shifty = {
+            picks: {
+              get options() {
+                reads += 1;
+                return reads < turn ? [1] : later;
+              },
+            },
+          };
+          const result = broker.answer('s1', decisionId, shifty);
+          const what = `${JSON.stringify(later)} from reading ${turn}`;
+          if (result.ok) await expect(answer, what).resolves.toEqual({ picks: { options: [1] } });
+          else expect(broker.pending('s1'), what).toEqual([decisionId]);
+          broker.cancelAll('s1');
+        }
+      }
+    });
+
+    it('was not offered one pick, a yes or a grant', async () => {
+      const broker = new DecisionBroker();
+      const { decisionId, answer } = broker.open(MANY);
+      for (const value of [{ pick: 1 }, 'yes', 'always', 'project', { edit: { command: 'ls' } }]) {
+        expect(broker.answer('s1', decisionId, value), JSON.stringify(value)).toEqual(NOT_OFFERED);
+        expect(broker.pending('s1')).toEqual([decisionId]);
+      }
+      expect(broker.answer('s1', decisionId, { feedback: 'none of these' })).toEqual({ ok: true });
+      await expect(answer).resolves.toEqual({ feedback: 'none of these' });
+    });
+
+    it('is the only decision that takes ticks: a single question and an approval were not offered them', () => {
+      const broker = new DecisionBroker();
+      const single = broker.open({ ...MANY, offered: ['pick', 'feedback', 'no'] });
+      const approval = broker.open({ sessionId: 's1', turnId: 't1', offered: ['yes', 'feedback', 'no'] });
+      for (const { decisionId } of [single, approval])
+        expect(broker.answer('s1', decisionId, { picks: { options: [1] } })).toEqual(NOT_OFFERED);
+      expect(broker.pending('s1')).toEqual([single.decisionId, approval.decisionId]);
+      broker.cancelAll('s1');
+    });
+
+    it('takes no ticks when the decision was opened without a count of options, or with one it cannot read', () => {
+      const broker = new DecisionBroker();
+      for (const picks of [undefined, 0, -3, 2.5, Number.NaN, Number.POSITIVE_INFINITY, '3']) {
+        const { decisionId } = broker.open({ ...MANY, picks: picks as number | undefined });
+        expect(broker.answer('s1', decisionId, { picks: { options: [1] } }), String(picks)).toMatchObject({
+          ok: false,
+          code: 'invalid',
+        });
+        expect(broker.pending('s1')).toEqual([decisionId]);
+        broker.cancelAll('s1');
+      }
     });
   });
 

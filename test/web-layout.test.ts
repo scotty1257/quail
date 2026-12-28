@@ -96,6 +96,37 @@ describe.runIf(process.platform === 'darwin')('an option of a question', { timeo
       ['one', 'דוח', 'two'],
     ]);
   });
+
+  it('does so beside a box to tick, wraps when it is long, and has its box by its first line', async () => {
+    const long = `one ${'long reason '.repeat(16)}${'x'.repeat(120)}`;
+    const question = { text: 'Which?', options: ['דוח one two', 'one דוח two', long], multiple: true as const };
+    const got = await inView(
+      `
+      ${card(approval({ tool: 'ask_user', question, choices: ['picks', 'feedback', 'no'] }))};
+      const [hebrew, english, long] = document.querySelectorAll('.question-tick');
+      const at = (e) => e.getBoundingClientRect();
+      const middle = (box) => (box.top + box.bottom) / 2;
+      const label = long.querySelector('label');
+      const words = document.createRange();
+      words.selectNodeContents(label);
+      const lines = [...words.getClientRects()];
+      const box = at(long.querySelector('input'));
+      const page = at(document.querySelector('.approval'));
+      return {
+        hebrew: drawn(hebrew, ['דוח', 'one']),
+        english: drawn(english, ['one', 'דוח', 'two']),
+        // Both labels stand beside their boxes, on the side the list does.
+        sides: [hebrew, english].map((e) => Math.round(at(e.querySelector('label')).left)),
+        lines: new Set(lines.map((l) => Math.round(l.top))).size > 1,
+        inCard: at(label).right <= page.right && document.documentElement.scrollWidth <= innerWidth,
+        firstLine: Math.abs(middle(lines[0]) - middle(box)) <= 1,
+      };`,
+      { width: 390, height: 600 },
+    );
+    expect(got).toMatchObject({ hebrew: ['one', 'דוח'], english: ['one', 'דוח', 'two'] });
+    expect(got.sides[0]).toBe(got.sides[1]);
+    expect(got).toMatchObject({ lines: true, inCard: true, firstLine: true });
+  });
 });
 
 describe.runIf(process.platform === 'darwin')('the image viewer', { timeout: 60_000 }, () => {

@@ -429,8 +429,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.30 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 30 });
+  it('is 1.31 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 31 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
@@ -703,6 +703,56 @@ describe('a question and its pick (1.13)', () => {
     const picked = decodeFrame(event({ kind: 'approval.answered', decisionId: 'd1', answer: { pick: 2 } }));
     expect(picked.ok, JSON.stringify(picked)).toBe(true);
     expect(decodeFrame(event({ kind: 'approval.answered', decisionId: 'd1', answer: { pick: 2.5 } })).ok).toBe(false);
+  });
+
+  it('lets a question say that several options may be ticked, and offer that answer (1.31)', () => {
+    const many = { ...asked, question: { ...QUESTION, multiple: true }, choices: ['picks', 'feedback', 'no'] };
+    const result = decodeFrame(event(many));
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (result.ok && result.frame.kind === 'event') expect(result.frame.controller).toEqual(many);
+    // Left out for a single question, never false: one form for each kind.
+    for (const multiple of [false, 'true', 1, null])
+      expect(decodeFrame(withQuestion({ ...QUESTION, multiple })).ok, String(multiple)).toBe(false);
+  });
+
+  it('takes ticked options as an answer: different numbers from 1 up, the words beside them, and nothing else', () => {
+    const good = [{ options: [1] }, { options: [3, 1] }, { options: [2], words: 'bigger fonts' }];
+    for (const picks of good) {
+      expect(decodeFrame(answer({ picks })).ok, JSON.stringify(picks)).toBe(true);
+      const settled = decodeFrame(event({ kind: 'approval.answered', decisionId: 'd1', answer: { picks } }));
+      expect(settled.ok, JSON.stringify(picks)).toBe(true);
+      if (settled.ok && settled.frame.kind === 'event')
+        expect(settled.frame.controller).toMatchObject({ answer: { picks } });
+    }
+    for (const bad of [
+      { picks: { options: [] } },
+      { picks: { options: [1, 1] } },
+      { picks: { options: [0] } },
+      { picks: { options: [1.5] } },
+      { picks: { options: ['1'] } },
+      { picks: { options: '1' } },
+      { picks: { words: 'bigger fonts' } },
+      { picks: { options: [1], words: 7 } },
+      { picks: { options: [1], words: null } },
+      { picks: { options: [1], extra: true } },
+      { picks: [1] },
+      { picks: { options: [1] }, pick: 1 },
+      { picks: { options: [1] }, words: 'x' },
+    ])
+      expect(decodeFrame(answer(bad)).ok, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('says that ticked options may be an answer when it is none of them, and what is wrong with a list of them', () => {
+    const message = (value: unknown) => {
+      const result = decodeFrame(answer(value));
+      return result.ok ? 'taken' : result.message;
+    };
+    for (const value of [{ pick: 'first' }, { picks: { options: '1' } }, 'maybe'])
+      expect(message(value), JSON.stringify(value)).toContain('{"picks": {"options": [number], "words"?: text}}');
+    for (const options of [[], [1, 1], [0]])
+      expect(message({ picks: { options } }), JSON.stringify(options)).toContain(
+        'must be one or more different option numbers, counted from 1',
+      );
   });
 });
 

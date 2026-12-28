@@ -492,6 +492,61 @@ describe('a question (ask_user) on its approval block', () => {
   });
 });
 
+describe('a question that takes several options, on its approval block', () => {
+  const QUESTION = { text: 'Which features?', options: ['Search', 'Dark mode', 'Export to CSV'], multiple: true };
+  const choices = ['picks', 'feedback', 'no'];
+  const asked = [
+    { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },
+    {
+      seq: 2,
+      controller: {
+        kind: 'approval.requested',
+        decisionId: 'd1',
+        tool: 'ask_user',
+        label: QUESTION.text,
+        risk: 'safe',
+        question: QUESTION,
+        choices,
+      },
+    },
+  ];
+  const answeredWith = (answer: unknown) =>
+    replay([
+      ...asked,
+      { seq: 3, controller: { kind: 'approval.answered', decisionId: 'd1', answer } },
+    ] as Frame[]).blocks.at(-1);
+
+  it('says that several may be ticked while it waits', () => {
+    const block = replay(asked as Frame[]).blocks.at(-1);
+    expect(block).toMatchObject({ question: QUESTION, choices });
+    for (const key of ['answer', 'picks', 'note']) expect(block).not.toHaveProperty(key);
+  });
+
+  it('names the answer picks and keeps the ticked numbers, with the words as its note', () => {
+    expect(answeredWith({ picks: { options: [1, 3], words: 'bigger fonts' } })).toMatchObject({
+      question: QUESTION,
+      answer: 'picks',
+      picks: [1, 3],
+      note: 'bigger fonts',
+    });
+    for (const answer of [{ picks: { options: [3] } }, { picks: { options: [3], words: ' \n' } }]) {
+      const block = answeredWith(answer);
+      expect(block).toMatchObject({ answer: 'picks', picks: [3] });
+      expect(block).not.toHaveProperty('note');
+      expect(block).not.toHaveProperty('picked');
+    }
+  });
+
+  it('settles the block with no ticks when the answer is one it cannot read', () => {
+    const unread = [[], [1, 1], [0], [1.5], ['1'], '1', undefined].map((options) => ({ picks: { options } }));
+    for (const answer of [...unread, { picks: null }, { picks: [1] }, { picks: 1 }]) {
+      const block = answeredWith(answer);
+      expect(block, JSON.stringify(answer)).toMatchObject({ answer: 'unknown' });
+      expect(block, JSON.stringify(answer)).not.toHaveProperty('picks');
+    }
+  });
+});
+
 describe("an approval's answer on its block", () => {
   const asked = [
     { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },

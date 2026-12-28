@@ -6,7 +6,22 @@ import { askUserTool } from '../src/tools/ask';
 import { readFileTool } from '../src/tools/fs';
 import { exitPlanTool } from '../src/tools/plan';
 import { autoAnswersWaiting } from '../src/ui/keys';
-import { questionAction, questionHint, questionLayout, questionRows, wrappedLines } from '../src/ui/questionbox';
+import {
+  isRowCut,
+  keysInRead,
+  NO_TICKS,
+  questionAction,
+  questionHint,
+  questionLayout,
+  questionRows,
+  type Ticks,
+  tickMark,
+  ticksAnswer,
+  toggled,
+  typeHint,
+  withWords,
+  wrappedLines,
+} from '../src/ui/questionbox';
 
 const BACKEND = {
   text: 'Which backend should the app use?',
@@ -64,6 +79,113 @@ describe('a key on the question list', () => {
   // been replaced by a question must not choose anything.
   it('does nothing for y, n and e, the letters that answer an approval', () => {
     for (const letter of ['y', 'n', 'e', 'a', ' ']) expect(questionAction(letter, {}, 0, BACKEND)).toBeUndefined();
+  });
+});
+
+const FEATURES = {
+  text: 'Which features should the app have?',
+  options: ['Search', 'Dark mode', 'Export to CSV'],
+  multiple: true as const,
+};
+/** Ticks on `rows` (0-based), with `words` typed for the last row. */
+const ticked = (rows: number[], words = ''): Ticks => ({ rows, words });
+
+describe('a question that takes several options', () => {
+  it('marks each row as ticked or not', () => {
+    expect([0, 1, 2, 3].map((row) => tickMark(ticked([0, 2]), row))).toEqual(['[x] ', '[ ] ', '[x] ', '[ ] ']);
+  });
+
+  it('names its keys, and Enter only once something is ticked', () => {
+    expect(questionHint(FEATURES)).toBe('↑↓ to move · space or 1–4 to tick · esc to skip');
+    expect(questionHint(FEATURES, true)).toBe('↑↓ to move · space or 1–4 to tick · enter to send · esc to skip');
+  });
+
+  it('says over its text box that Enter adds the words, where a single question sends them', () => {
+    expect(typeHint(FEATURES)).toBe('Type your answer, then press enter to add it (esc to go back)');
+    expect(typeHint(BACKEND)).toBe('Type your answer, then press enter (esc to go back)');
+  });
+
+  it('ticks and unticks the selected row on Space, and the row a digit names', () => {
+    expect(questionAction(' ', {}, 1, FEATURES)).toEqual({ toggle: 1 });
+    expect(questionAction(' ', {}, 1, FEATURES, ticked([1]))).toEqual({ toggle: 1 });
+    expect(questionAction('3', {}, 0, FEATURES)).toEqual({ toggle: 2 });
+    expect(questionAction('3', {}, 0, FEATURES, ticked([2]))).toEqual({ toggle: 2 });
+    for (const key of ['0', '5', '12', 'y', 'n', 'e', 'x']) {
+      expect(questionAction(key, {}, 0, FEATURES)).toBeUndefined();
+    }
+  });
+
+  it('opens the text box to tick "Something else", and unticks it like any other row', () => {
+    expect(questionAction(' ', {}, 3, FEATURES)).toEqual({ other: true });
+    expect(questionAction('4', {}, 0, FEATURES)).toEqual({ other: true });
+    expect(questionAction('4', {}, 0, FEATURES, ticked([0], 'kept words'))).toEqual({ other: true });
+    expect(questionAction(' ', {}, 3, FEATURES, ticked([3], 'bigger fonts'))).toEqual({ toggle: 3 });
+    expect(questionAction('4', {}, 0, FEATURES, ticked([3], 'bigger fonts'))).toEqual({ toggle: 3 });
+  });
+
+  it('sends on Enter once something is ticked, whichever row is selected, and does nothing before', () => {
+    for (const sel of [0, 3]) {
+      expect(questionAction('\r', { return: true }, sel, FEATURES)).toBeUndefined();
+      expect(questionAction('\r', { return: true }, sel, FEATURES, ticked([1]))).toEqual({ send: true });
+    }
+  });
+
+  it('skips on Esc and moves with the arrows, as any question', () => {
+    expect(questionAction('', { escape: true }, 0, FEATURES, ticked([1]))).toEqual({ skip: true });
+    expect(questionAction('', { upArrow: true }, 0, FEATURES)).toEqual({ move: 3 });
+    expect(questionAction('', { downArrow: true }, 3, FEATURES)).toEqual({ move: 0 });
+  });
+
+  it('sends the options in the order of the question, and the words only while their row is ticked', () => {
+    const picked = toggled(toggled(NO_TICKS, 2), 0);
+    expect(ticksAnswer(FEATURES, picked)).toEqual({ picks: { options: [1, 3] } });
+    const worded = withWords(picked, FEATURES, 'bigger fonts');
+    expect(ticksAnswer(FEATURES, worded)).toEqual({ picks: { options: [1, 3], words: 'bigger fonts' } });
+    const unticked = toggled(worded, 3);
+    expect(unticked.words).toBe('bigger fonts');
+    expect(ticksAnswer(FEATURES, unticked)).toEqual({ picks: { options: [1, 3] } });
+  });
+
+  it('sends words with no option ticked as a typed answer, and has nothing to send without a tick', () => {
+    const worded = withWords(NO_TICKS, FEATURES, 'bigger fonts');
+    expect(ticksAnswer(FEATURES, worded)).toEqual({ feedback: 'bigger fonts' });
+    expect(ticksAnswer(FEATURES, toggled(worded, 3))).toBeUndefined();
+    expect(ticksAnswer(FEATURES, NO_TICKS)).toBeUndefined();
+  });
+
+  it('shows the words on one line in the last row while it is ticked, with nothing a terminal must not draw', () => {
+    const words = 'bigger fonts\n\n  and\tmore \x1b[31mcolour';
+    expect(questionRows(FEATURES, ticked([3], words))).toEqual([...FEATURES.options, 'bigger fonts and more colour']);
+    expect(questionRows(FEATURES, ticked([0], words)).at(-1)).toBe(SOMETHING_ELSE);
+    // Words that show as nothing would leave a row with only its number.
+    expect(questionRows(FEATURES, ticked([3], '\x1b[31m')).at(-1)).toBe(SOMETHING_ELSE);
+  });
+});
+
+describe('the keys of one read of the terminal', () => {
+  const plain = {};
+  const enter = { return: true };
+
+  it('gives Space, digits and Enter that came together one by one, a key held down once', () => {
+    expect(keysInRead(' \r', plain, FEATURES)).toEqual([
+      { input: ' ', key: plain },
+      { input: '\r', key: enter },
+    ]);
+    expect(keysInRead('12', plain, FEATURES).map((k) => k.input)).toEqual(['1', '2']);
+    expect(keysInRead('   ', plain, FEATURES).map((k) => k.input)).toEqual([' ']);
+    expect(keysInRead('  \r\r', plain, FEATURES).map((k) => k.input)).toEqual([' ', '\r']);
+  });
+
+  // It was meant for the prompt: "fix 2 tests" and Enter must neither tick the second option nor send it.
+  it('leaves text in one piece, which does nothing', () => {
+    for (const text of ['fix 2 tests\r', 'y\r', '2 cats']) {
+      expect(keysInRead(text, plain, FEATURES)).toEqual([{ input: text, key: plain }]);
+      expect(questionAction(text, plain, 0, FEATURES, ticked([0]))).toBeUndefined();
+    }
+  });
+
+  it('leaves every read as it is for a question that takes one option', () => {
+    expect(keysInRead('2\r', plain, BACKEND)).toEqual([{ input: '2\r', key: plain }]);
   });
 });
 
@@ -185,6 +307,65 @@ describe('fitting the question box in the rows it has', () => {
     const fit = questionLayout(WORST, { sel: 1, width: 77, maxRows: 4 });
     expect(fit.title).toHaveLength(1);
     expect(fit.rows.every((row) => row.length === 1)).toBe(true);
+  });
+
+  describe('of a question that takes several options', () => {
+    const MANY = { ...WORST, multiple: true as const };
+
+    it('leaves room for the marks: a row is four columns narrower', () => {
+      for (const width of [77, 40, 24]) {
+        const fit = questionLayout(MANY, { sel: 2, width, maxRows: 40 });
+        expect(Math.max(...fit.title.map((l) => stringWidth(l)))).toBeLessThanOrEqual(width - 3);
+        expect(Math.max(...fit.rows.flat().map((l) => stringWidth(l)))).toBeLessThanOrEqual(width - 12);
+      }
+    });
+
+    it('fits the worst question in the rows it has without the marks, every row still there', () => {
+      for (let maxRows = 9; maxRows <= 40; maxRows++) {
+        for (const sel of [0, 5, 6]) {
+          const fit = questionLayout(MANY, { sel, width: 77, maxRows });
+          expect(height(fit) + (fit.hint ? 1 : 0) + (fit.spaced ? 2 : 0)).toBeLessThanOrEqual(maxRows);
+          expect(fit.rows.every((row) => row.length > 0)).toBe(true);
+        }
+      }
+      const fit = questionLayout(MANY, { sel: 3, ...SCREEN });
+      expect(fit.hint).toBe(true);
+      expect(words(fit.rows[3])).toBe(MANY.options[3]);
+    });
+
+    it('is cut the same whatever is ticked, so a tick never moves the rows', () => {
+      // At 60 columns the keys take a second line once Enter is one of them.
+      for (const width of [77, 60]) {
+        for (let maxRows = 9; maxRows <= 40; maxRows++) {
+          const before = questionLayout(MANY, { sel: 0, width, maxRows });
+          expect(questionLayout(MANY, { sel: 0, ticks: ticked([0, 1]), width, maxRows })).toEqual(before);
+        }
+      }
+    });
+
+    it('gives long words of the user one line, cut with an ellipsis, also under the cursor', () => {
+      const ticks = ticked([6], 'a pasted page of text\n'.repeat(200));
+      for (const o of [
+        { sel: 6, ...SCREEN },
+        { sel: 0, width: 77, maxRows: 40 },
+      ]) {
+        const fit = questionLayout(MANY, { ...o, ticks });
+        expect(fit.rows[6]).toHaveLength(1);
+        expect(cut(fit.rows[6])).toBe(true);
+        // There is no more of it to see, so its number unticks it at once.
+        expect(isRowCut(MANY, 6, fit, o.width, ticks)).toBe(false);
+      }
+    });
+
+    it('counts the marks when it says that a row is cut', () => {
+      // 69 columns after "❯ 1. " in a box 77 wide, and 65 after "❯ 1. [ ] ".
+      const options = ['x'.repeat(66), 'Short'];
+      const one = { text: 'Which?', options };
+      const several = { ...one, multiple: true as const };
+      const tight = { sel: 1, width: 77, maxRows: 5 };
+      expect(isRowCut(one, 0, questionLayout(one, tight), 77)).toBe(false);
+      expect(isRowCut(several, 0, questionLayout(several, tight), 77)).toBe(true);
+    });
   });
 });
 
