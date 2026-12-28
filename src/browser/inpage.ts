@@ -126,6 +126,8 @@ export function secretKind(f: FieldFacts): string | undefined {
     .replace(/ł/g, 'l')
     .replace(/ß/g, 'ss')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\b(code postal|codigo postal|codice postale|pin location|(map|location) pin)\b/g, ' ')
+    .replace(/\bpass ?word (reset|recovery) e ?mail\b|\b(reset|recover) pass ?word e ?mail\b/g, ' ')
     .replace(
       /\b(zip|postal|post|area|country|dial(ling)?|discount|promo(tion(al)?)?|coupon|voucher|gift( card)?|product|item|sort|currency|referral|invit(e|ation)|store|branch|colou?r|source|status|error|qr|reference|booking|tracking) ?code\b/g,
       ' ',
@@ -149,8 +151,8 @@ export function secretKind(f: FieldFacts): string | undefined {
   if (any(cardNumber)) return 'card number';
 
   const oneTime = [
-    /\b(otp|totp|2fa|mfa|otc|ma?tan)\b|\b(sms|mobile|push) ?tan\b|\bone ?time ?(pass ?)?(code|word|pin)\b/,
-    /\b(verification|authentication|authenticator|auth|login|log ?in|sign ?in|confirm(ation)?|activation|access|recovery|backup|sms|text|email|temporary|two ?factor|2 ?step|device|pin) ?(code|token|pin)\b/,
+    /\b(otp|totp|2fa|mfa|otc)\b|\b(m|sms|mobile|push|photo|chip) ?tan\b|\bone ?time ?(pass ?)?(code|word|pin)\b/,
+    /\b(verification|verify|authentication|authenticator|auth|login|log ?in|sign ?in|confirm(ation)?|activation|access|recovery|backup|sms|text|email|temporary|two ?factor|2 ?step|device|pin) ?(code|token|pin)\b/,
     /\b(\d+|four|six|eight) ?(digits?|characters?) (\w+ ){0,2}(code|token|pin)\b|\bpin\b/,
     /\b(bestatigungs|verifizierungs|einmal|anmelde|zugangs|wiederherstellungs|freischalt|sms ?)(code|passwort|kennwort)\b/,
     /\bcode (\w+ )?eingeben\b|\b\d+ ?stellige\w* (\w+ )?(code|pin|zahl)\b/,
@@ -162,8 +164,8 @@ export function secretKind(f: FieldFacts): string | undefined {
   ];
   if (any(oneTime)) return 'one-time code';
   // In a field of one line only: a larger one that asks for "your code" is an editor.
-  if (f.type && any([/\b(enter|type|your) (\w+ ){0,2}code\b/, /\bcode (\w+ ){0,4}(sent|texted|emailed|app)\b/]))
-    return 'one-time code';
+  const asked = [/\b(enter|type|your) (\w+ ){0,2}code\b/, /\bcode (\w+ ){0,4}(sent|texted|emailed|app)\b/, /\btan\b/];
+  if (f.type && any(asked)) return 'one-time code';
 
   const password = [
     /\bpass ?(word|phrase|code)\b|\bpassw(or)?d\b|\bpwd\b|\bpasscode\b/,
@@ -406,12 +408,16 @@ function install(secretOf: typeof secretKind): void {
     return false;
   };
 
+  /** Watches a part of the page with a shadow root of its own, which a watch on the document doesn't reach into. */
+  const watchPart = (root: PageNode) => {
+    if (watched.has(root)) return;
+    watched.add(root);
+    watch(root);
+  };
+
   const childrenOf = (el: El): Iterable<PageNode> => {
     if (el.shadowRoot) {
-      if (!watched.has(el.shadowRoot)) {
-        watched.add(el.shadowRoot);
-        watch(el.shadowRoot);
-      }
+      watchPart(el.shadowRoot);
       return el.shadowRoot.childNodes;
     }
     const given = el.localName === 'slot' ? el.assignedNodes?.({ flatten: true }) : undefined;
@@ -887,6 +893,8 @@ function install(secretOf: typeof secretKind): void {
   };
   const guard = (e: PageEvent) => {
     if (!e.isTrusted || typing) return;
+    // Before the page's own scripts hear it: the click may be the one that shows a password.
+    for (const at of e.composedPath()) if (at.host && !isElement(at)) watchPart(at);
     if (!braced) return report({ hand: window.origin === 'null' ? window.location.href : window.origin });
     const why = judge(e, braced);
     if (!why) {
@@ -911,14 +919,19 @@ function install(secretOf: typeof secretKind): void {
   };
   listen();
   let late = false;
-
-  const brace = (to: Brace): Braced => {
+  /** Listens again when a script has opened the document anew (`document.open`), which takes every listener away. */
+  const keepListening = () => {
     probed = false;
     window.dispatchEvent(new Event(PROBE, {}));
-    if (!probed) {
-      late = true;
-      listen();
-    }
+    if (probed) return;
+    late = true;
+    listen();
+  };
+  // As soon as something is written there, or the owner's hand would go unheard until quail sends something itself.
+  new MutationObserver(keepListening).observe(document, { childList: true });
+
+  const brace = (to: Brace): Braced => {
+    keepListening();
     braced = to;
     landed = false;
     reported.clear();

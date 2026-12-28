@@ -741,8 +741,13 @@ export class Browser implements TabOwner {
     let more = false;
     const visit = async (frame: Frame, depth: number, above: boolean): Promise<string> => {
       seen.add(frame.id);
+      // Whose words they are is known before they come: the frame can show another document by the time they are here.
+      const speaker = tab.readFrom(frame);
       const look = await tab.call<PageLook>(frame, 'see', undefined, { ms: LOOK_FRAME_MS });
-      if (frame === tab.top || look.lines.length) this.hear(tab, [frame]);
+      if (frame === tab.top || look.lines.length) {
+        if (speaker !== undefined) this.heard.add(speaker);
+        this.hear(tab, [frame]);
+      }
       more ||= look.more;
       for (const line of look.lines) {
         const hidden = above || !!line.above;

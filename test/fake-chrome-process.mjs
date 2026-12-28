@@ -313,11 +313,17 @@ function closePage(id) {
 async function receive({ id, method, params, sessionId }) {
   appendFileSync(join(folder, 'sent'), `${JSON.stringify({ method, params })}\n`);
   const frame = [...frames.values()].find((f) => f.session === sessionId && !f.parent);
+  // What a page does once it was read reaches quail in one piece with its words.
+  const seen = params.expression?.startsWith('quail("see"') ? frame?.page.on?.seen : undefined;
+  if (seen) out.cork();
   try {
     send({ id, sessionId, result: (await commands[method]?.(params, frame)) ?? {} });
   } catch (e) {
     send({ id, sessionId, error: { message: e.message } });
   }
+  if (!seen) return;
+  perform(frame, seen);
+  out.uncork();
 }
 
 /** The test's own hand on the pages: what they do between two of quail's calls. */

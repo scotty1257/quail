@@ -279,7 +279,7 @@ export class Chrome implements TabBrowser {
     const inTab = parent === undefined ? undefined : this.sessions.get(parent);
     if (inTab) {
       this.sessions.set(session, inTab);
-      inTab.frameSession(target.targetId, session);
+      inTab.frameSession(target.targetId, session, target.url);
     } else {
       const tab = new Tab(this.pipe, target.targetId, session, this);
       if (opener) {
@@ -314,11 +314,12 @@ export class Chrome implements TabBrowser {
       void this.pipe.send(method, params, { session }).catch(() => {});
     send('Page.enable');
     send('Page.setInterceptFileChooserDialog', { enabled: true, cancel: true });
-    // Only quail's own world has it, so no page can speak for the script.
-    send('Runtime.addBinding', { name: TOLD, executionContextName: WORLD });
     send('Page.addScriptToEvaluateOnNewDocument', { source: inPageScript(), worldName: WORLD, runImmediately: true });
     send('Page.addScriptToEvaluateOnNewDocument', { source: WITHOUT_WEBRTC, runImmediately: true });
     send('Runtime.enable');
+    // Only quail's own world has it, so no page can speak for the script. After Runtime.enable: a window that shares its
+    // opener's process has its first document already, and a binding made before that is one Chrome never tells of.
+    send('Runtime.addBinding', { name: TOLD, executionContextName: WORLD });
     // Without what the pages send, which quail has no use for.
     send('Network.enable', { maxPostDataSize: 1 });
     send('Log.enable');

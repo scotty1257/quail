@@ -52,6 +52,12 @@ describe('fields only the owner fills in', () => {
     ['Codice di verifica', { words: 'Codice di verifica' }, 'one-time code'],
     ['Verificatiecode', { words: 'Verificatiecode' }, 'one-time code'],
     ['Kod z SMS', { words: 'Kod SMS' }, 'one-time code'],
+    ['TAN', { words: 'TAN' }, 'one-time code'],
+    ['label mTAN', { words: 'field3 | mTAN' }, 'one-time code'],
+    ['name photoTan', { words: 'photoTan' }, 'one-time code'],
+    ['label Verify code', { words: 'Verify code' }, 'one-time code'],
+    ['a new password after a reset', { words: 'Password reset | New password' }, 'password'],
+    ['a PIN and where it was sent', { words: 'PIN sent to your location' }, 'one-time code'],
   ])('%s', (_, facts, kind) => {
     expect(field(facts)).toBe(kind);
   });
@@ -59,7 +65,17 @@ describe('fields only the owner fills in', () => {
   it.each([
     ...['Search', 'Email address', 'Discount code', 'Postcode', 'Business card text', 'Company', 'Passenger name'],
     ...['ZIP code', 'Country code', 'Promo code', 'Palabras clave', 'Pinterest link', 'Year', 'Postleitzahl'],
+    ...['Pin location', 'pinLocation', 'Password reset email', 'Password recovery e-mail', 'Tangent', 'Sultan'],
   ])('%s is an ordinary field', (words) => expect(field({ words })).toBeUndefined());
+
+  it.each(['Code postal', 'Código postal', 'Codice postale', 'Postal code', 'codePostal'])(
+    '%s is an ordinary field, also one that takes five digits only',
+    (words) => expect(field({ words, digits: 5 })).toBeUndefined(),
+  );
+
+  it('a larger field that speaks of a tan is an ordinary one', () => {
+    expect(field({ type: '', words: '¿Qué tan bueno es?' })).toBeUndefined();
+  });
 });
 
 it('is one expression that needs nothing from quail', () => {

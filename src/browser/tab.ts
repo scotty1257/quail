@@ -442,9 +442,14 @@ export class Tab {
   }
 
   /** A frame moved to a process of its own: its commands go there from now on. */
-  frameSession(id: string, session: string): void {
+  frameSession(id: string, session: string, url: string): void {
     const frame = this.frames.get(id);
-    if (frame) Object.assign(frame, { session, world: undefined, pageWorld: undefined });
+    if (!frame) return;
+    Object.assign(frame, { session, world: undefined, pageWorld: undefined });
+    if (url !== 'about:srcdoc') return;
+    // Written on the spot, it is there already, and Chrome never says that it stopped loading.
+    frame.url = url;
+    this.loading.delete(id);
   }
 
   worldMade({ context }: EventParams, session: string): void {

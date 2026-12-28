@@ -33,7 +33,8 @@ export interface FakePage {
   frames?: { id: number; url: string }[];
   /**
    * What a click on an element does, by its number, and Return in a field (`enter`); what the page does by itself once
-   * text was typed (`typed`), as the pointer moves (`moved`) or as quail shuts it for an event (`braced`).
+   * text was typed (`typed`), as the pointer moves (`moved`), as quail shuts it for an event (`braced`) or has read it
+   * (`seen`).
    */
   on?: Record<string, FakeAct>;
   /** What it does as soon as it is there. */

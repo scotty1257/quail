@@ -86,6 +86,25 @@ describe('the guard of a page', () => {
   });
 });
 
+describe('a document that a script opened anew', () => {
+  it('is heard again as soon as something is written in it, without a word from quail', () => {
+    const { dom, buy } = form();
+    dom.call('unbrace');
+    dom.openAnew();
+    dom.writes();
+    dom.input('click', buy);
+    expect(dom.told).toEqual([{ hand: 'https://example.com' }]);
+    // The page's own scripts may have listened first, so that stays known.
+    expect(dom.call<Braced>('brace', { let: 'none' })).toEqual({ late: true });
+  });
+
+  it('is not listened to twice when it still has quail’s ears', () => {
+    const { dom } = form();
+    dom.writes();
+    expect(dom.call<Braced>('brace', { let: 'none' })).toEqual({ late: false });
+  });
+});
+
 describe('typing into a page', () => {
   it('replaces what a field holds', () => {
     const { dom, name } = form();

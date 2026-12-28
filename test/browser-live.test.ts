@@ -139,6 +139,17 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
       );
     await wait(700);
   };
+  /** Types with the keyboard into what has the focus, as the owner does in the window. */
+  const typesByHand = async (text: string) => {
+    const { chrome, current } = browser as unknown as { chrome: Chrome; current: Tab };
+    for (const key of text)
+      await chrome.pipe.send(
+        'Input.dispatchKeyEvent',
+        { type: 'keyDown', text: key, key },
+        { session: current.session },
+      );
+    await wait(200);
+  };
   /** The number a look gave the element whose line has these words. */
   const numberOf = (output: string, words: string): number => {
     const line = output.split('\n').find((l) => l.includes(words) && /^ *\d+ /.test(l));
@@ -459,6 +470,94 @@ describe.skipIf(!LIVE)('the browser, live', { timeout: 120_000 }, () => {
     expect(browser.takeSignedIn()).toEqual(['shop.example.com:80']);
     await openLocal('/nothing');
     expect(browser.takeSignedIn()).toEqual([]);
+  });
+
+  /** A page that signs in: a field for the name at the top, and a button below it. */
+  const FORM = `<body style="margin:0"><form action="/in"><input name="user" aria-label="User"
+    style="position:absolute;left:0;top:0;width:200px;height:50px"><button
+    style="position:absolute;left:0;top:60px;width:200px;height:50px">Go</button></form>`;
+
+  it('hears what arrives in the first page of a window that keeps its opener', async () => {
+    shop['/'] = `<button onclick="window.open('/login', 'login')">Sign in</button>`;
+    shop['/login'] = FORM;
+    shop['/in'] = 'Hello Ada';
+    const yes = 'shop.example.com:80';
+    const { output } = await run({ action: 'open', url: `${PUBLIC}/` });
+    const opened = await run({ action: 'click', element: numberOf(output, '"Sign in"') }, { yes });
+    const sent = await run({ action: 'type', element: numberOf(opened.output, '"User"'), text: 'ada\n' });
+    expect(sent.output).toContain('pressed Return.');
+    expect(sent.output).toContain('"Hello Ada"');
+    expect(hits.filter((h) => h.includes('/in'))).toEqual(['shop GET /in?user=ada']);
+  });
+
+  it('counts a site as signed in after a sign-in by hand in a window that closes itself', async () => {
+    let signedIn = false;
+    const page = (r: ServerResponse, body: string) => {
+      r.writeHead(200, { 'content-type': 'text/html' });
+      r.end(body);
+    };
+    shop['/'] = (_, r) =>
+      page(r, signedIn ? 'Your balance is 12' : `<button onclick="window.open('/login', 'login')">Sign in</button>`);
+    shop['/login'] = FORM;
+    shop['/in'] = (_, r) => {
+      signedIn = true;
+      page(r, '<script>opener.location.reload(); window.close()</script>');
+    };
+    const { output } = await run({ action: 'open', url: `${PUBLIC}/` });
+    await run({ action: 'click', element: numberOf(output, '"Sign in"') }, { yes: 'shop.example.com:80' });
+    await byHand(50, 20);
+    await typesByHand('ada');
+    await byHand(50, 80);
+    expect((await run({ action: 'look' })).output).toContain('"Your balance is 12"');
+    expect(browser.takeSignedIn()).toEqual(['shop.example.com:80']);
+  });
+
+  it('hears the owner in a page that wrote itself anew, before quail has sent anything there', async () => {
+    shop['/'] = `loading<script>setTimeout(() => { document.open();
+      document.write(${JSON.stringify(FORM).replaceAll('</', '<\\/')}); document.close(); }, 100)</script>`;
+    shop['/in'] = 'Hello Ada';
+    await run({ action: 'open', url: `${PUBLIC}/` });
+    await wait(300);
+    await byHand(50, 20);
+    await typesByHand('ada');
+    await byHand(50, 80);
+    expect((await run({ action: 'look' })).output).toContain('"Hello Ada"');
+    expect(browser.takeSignedIn()).toEqual(['shop.example.com:80']);
+  });
+
+  it('waits for no frame that is written on the spot and has a sandbox', async () => {
+    shop['/'] = `<button>Reply</button><iframe sandbox="allow-scripts" srcdoc="<button>Inside</button>"></iframe>`;
+    const [url, yes] = [`${PUBLIC}/`, 'shop.example.com:80'];
+    const took = async (a: () => Promise<Answer>) => {
+      const since = Date.now();
+      const { output } = await a();
+      return { output, ms: Date.now() - since };
+    };
+    await run({ action: 'open', url: `${url}nothing` });
+    const opened = await took(() => run({ action: 'open', url }));
+    expect(opened.output).toContain('button "Inside"');
+    expect(opened.ms).toBeLessThan(4000);
+    const reply = { action: 'click', element: numberOf(opened.output, '"Reply"') } as const;
+    expect((await took(() => run(reply, { yes }))).ms).toBeLessThan(3000);
+  });
+
+  it('knows a password that was shown before quail looked, in a part with a shadow root of its own', async () => {
+    dev['/'] = `<body style="margin:0"><div id="host"></div><script>
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = '<input type="password" aria-label="Word" style="position:absolute;left:0;top:0;width:200px;height:50px">'
+        + '<button style="position:absolute;left:0;top:60px;width:200px;height:50px">Show</button>';
+      root.querySelector('button').onclick = () => { root.querySelector('input').type = 'text' };</script>`;
+    await openLocal('/nothing');
+    const { chrome, current } = browser as unknown as { chrome: Chrome; current: Tab };
+    // The owner is quicker than quail's first look.
+    void chrome.pipe.send('Page.navigate', { url: local() }, { session: current.session });
+    await wait(500);
+    await byHand(50, 20);
+    await typesByHand('hunter2');
+    await byHand(50, 80);
+    const { output } = await run({ action: 'look' });
+    expect(output).toContain('text field "Word" = "(filled in)"');
+    expect(output).not.toContain('hunter2');
   });
 
   it('counts a page made up in a sandbox, which names no site, but no empty or failed one', async () => {

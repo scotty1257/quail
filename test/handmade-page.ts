@@ -173,6 +173,8 @@ export class HandmadePage {
   readonly root = new FakeElement(this, 'html', {}, { box: { x: 0, y: 0, width: 800, height: 600 } });
   readonly body = new FakeElement(this, 'body', {}, { box: { x: 0, y: 0, width: 800, height: 600 } });
   private listeners = new Map<string, ((e: FakeEvent) => void)[]>();
+  /** Who hears that the document has another content. */
+  private written: (() => void)[] = [];
   private world: { quail?: InPageCall; [TOLD]: (what: string) => void };
 
   /** A page with these elements, in which quail's script has just started. `make` gets the page to make them with. */
@@ -216,8 +218,12 @@ export class HandmadePage {
       }),
       getSelection: () => null,
     };
+    const { written } = this;
     class Observer {
-      observe() {}
+      constructor(private seen: (records: object[]) => void) {}
+      observe(target: object, { childList }: { childList?: boolean }) {
+        if (target === document && childList) written.push(() => this.seen([]));
+      }
     }
     class PlainEvent {
       isTrusted = false;
@@ -258,6 +264,11 @@ export class HandmadePage {
   /** What `document.open()` does to a window: every listener goes. */
   openAnew(): void {
     this.listeners.clear();
+  }
+
+  /** What `document.write()` does after that: the document has another content. */
+  writes(): void {
+    for (const seen of this.written) seen();
   }
 
   private dispatch(e: FakeEvent): boolean {

@@ -702,6 +702,18 @@ describe('sites where the owner may be signed in', { timeout: 30_000 }, () => {
     expect(browser.takeSignedIn()).toEqual([SITE]);
   });
 
+  it('count when the page was read and makes way for another just as its words arrive', async () => {
+    start({
+      [SHOP]: { lines: [page.text('Balance: 12')], on: { seen: { shows: 'about:blank' } } },
+      [NEWS]: {},
+    });
+    await open(NEWS);
+    await chrome.does({ shows: SHOP });
+    await chrome.byHand(1);
+    expect((await run({ action: 'look' })).output).toContain('Balance: 12');
+    expect(browser.takeSignedIn()).toEqual([SITE]);
+  });
+
   it('count in a picture that has them in a frame, also one without a word to read', async () => {
     start({
       [NEWS]: { lines: [page.text('News'), page.frame(1)], frames: [{ id: 1, url: PAY }] },
@@ -895,6 +907,9 @@ describe('the browser itself', { timeout: 60_000 }, () => {
     const params = (method: string) => before.filter((s) => s.method === method).map((s) => s.params);
     expect(params('Page.setInterceptFileChooserDialog')).toEqual([{ enabled: true, cancel: true }]);
     expect(params('Runtime.addBinding')).toEqual([{ name: 'quailTold', executionContextName: 'quail' }]);
+    // Chrome tells a window that keeps its opener of a binding only once the page's worlds are told of at all.
+    const order = before.map((s) => s.method);
+    expect(order.indexOf('Runtime.addBinding')).toBeGreaterThan(order.indexOf('Runtime.enable'));
     expect(params('Network.enable')).toEqual([{ maxPostDataSize: 1 }]);
     const [own, webrtc] = params('Page.addScriptToEvaluateOnNewDocument');
     expect(own).toMatchObject({ worldName: 'quail', runImmediately: true });
