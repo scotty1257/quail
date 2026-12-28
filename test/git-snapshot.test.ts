@@ -1,4 +1,15 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gitSnapshot } from '../src/git/snapshot';
@@ -92,7 +103,7 @@ describe('a file that a filter rewrites', () => {
       'A  new.bin',
       'R  old.bin -> "x -> y.bin"',
       '?? gone.bin',
-      unknown('"a b.bin", new.bin, one.bin and 2 more'),
+      unknown('a b.bin, new.bin, one.bin and 2 more'),
     ]);
   });
 
@@ -117,7 +128,7 @@ describe('a file that a filter rewrites', () => {
     expect(told(dir)).toEqual(['uncommitted changes:', ' M a.txt']);
   });
 
-  it('is named in the heading of /diff, which shows it as it is on disk', async () => {
+  it('is named in the heading of /diff, and is not in the patch', async () => {
     const dir = filtered();
     writeFileSync(join(dir, 'a.txt'), 'changed\n');
     const { heading, patch } = await diff(dir);
@@ -125,8 +136,70 @@ describe('a file that a filter rewrites', () => {
       `Changes in the working tree (vs. HEAD; new untracked files are not shown; ${unknown('one.bin')})`,
     );
     expect(patch).toContain('+changed\n');
+    expect(patch).not.toContain('one.bin');
     git(dir, 'status');
     expect((await diff(dir)).heading).toBe('Changes in the working tree (vs. HEAD; new untracked files are not shown)');
+  });
+
+  it('takes no room in the patch from what is known to have changed', async () => {
+    const dir = filtered();
+    writeFileSync(join(dir, 'one.bin'), 'line\n'.repeat(100_000));
+    git(dir, 'commit', '-q', '-a', '-m', 'big');
+    touch(join(dir, 'one.bin'));
+    writeFileSync(join(dir, 'a.txt'), 'changed\n');
+    expect((await diff(dir)).patch.slice(0, 1000)).toContain('+changed\n');
+  });
+
+  it('is known to have changed when it is gone, or a link is in its place', async () => {
+    const dir = filtered(['one.bin', 'gone.bin', 'link.bin']);
+    for (const file of ['gone.bin', 'link.bin']) rmSync(join(dir, file));
+    symlinkSync('a.txt', join(dir, 'link.bin'));
+    expect(told(dir)).toEqual(['uncommitted changes:', ' D gone.bin', ' T link.bin', unknown('one.bin')]);
+    const { heading, patch } = await diff(dir);
+    expect(heading).toContain(`; ${unknown('one.bin')})`);
+    expect(patch).toContain('-pointer to gone.bin\n');
+    expect(patch).toContain('new file mode 120000');
+  });
+
+  it('is not read, however big it is', async () => {
+    const dir = filtered();
+    // It takes up no room on the disk, and minutes to read. The index has no size for it, so only its content would do.
+    truncateSync(join(dir, 'one.bin'), 100 * 2 ** 30);
+    git(dir, 'read-tree', 'HEAD');
+    expect(told(dir)).toEqual(['no uncommitted changes seen', unknown('one.bin')]);
+    expect(told(dir)).toEqual(['no uncommitted changes seen', unknown('one.bin')]);
+    expect(await diff(dir)).toEqual({
+      heading: `No changes in the working tree (vs. HEAD; new untracked files are not shown; ${unknown('one.bin')})`,
+      patch: '',
+    });
+  });
+
+  // `git lfs track` for a file that is in the repository as it is: git commits a pointer once it looks at it again.
+  it("is still changed for the owner's git when it was committed before it had the filter", () => {
+    const dir = repository();
+    writeFileSync(join(dir, 'secret.bin'), 'as it is\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'as it is');
+    setUpFilter(dir);
+    writeFileSync(join(dir, '.gitattributes'), '*.bin filter=big\n');
+    touch(join(dir, 'secret.bin'));
+    expect(told(dir)).toContain(unknown('secret.bin'));
+    expect(git(dir, 'status', '--short')).toContain(' M secret.bin\n');
+    git(dir, 'add', '.');
+    expect(git(dir, 'show', ':secret.bin')).toBe('pointer to as it is\n');
+  });
+
+  it('leaves git to see another file that changed in the second of the last commit', () => {
+    const dir = filtered();
+    const second = new Date(Date.UTC(2026, 1, 1));
+    git(dir, 'config', 'core.trustctime', 'false');
+    utimesSync(join(dir, 'a.txt'), second, second);
+    git(dir, 'update-index', '--refresh', 'a.txt');
+    utimesSync(join(dir, '.git', 'index'), second, second);
+    writeFileSync(join(dir, 'a.txt'), 'two\n');
+    utimesSync(join(dir, 'a.txt'), second, second);
+    touch(join(dir, 'one.bin'));
+    expect(told(dir)).toEqual(['uncommitted changes:', ' M a.txt', unknown('one.bin')]);
   });
 });
 
@@ -166,15 +239,54 @@ describe('a submodule', () => {
 });
 
 describe('the status of a turn', () => {
-  /** What the index has as the time of a.txt. */
-  const time = (dir: string) => / {2}mtime: (\d+)/.exec(git(dir, 'ls-files', '--debug', 'a.txt'))?.[1];
+  /** The ways to a folder of a repository, each with the path of a.txt from there. */
+  const FOLDERS: [name: string, open: (dir: string) => string, file: string][] = [
+    ['the project', (dir) => dir, 'a.txt'],
+    [
+      'a folder in it',
+      (dir) => {
+        mkdirSync(join(dir, 'below'));
+        return join(dir, 'below');
+      },
+      '../a.txt',
+    ],
+    [
+      'a linked worktree',
+      (dir) => {
+        const linked = join(realTempDir('snapshot-linked'), 'feature');
+        git(dir, 'worktree', 'add', '-q', '-b', 'feature', linked);
+        return linked;
+      },
+      'a.txt',
+    ],
+  ];
 
-  it('has git compare a file once, and not at every turn', () => {
+  it.each(FOLDERS)('has git compare a file once, and not at every turn, in %s', (_, open, file) => {
     const dir = repository();
+    const cwd = open(dir);
+    rmSync(join(dir, 'c.txt'));
+    git(dir, 'config', 'core.trustctime', 'false');
+    touch(join(cwd, file));
+    expect(told(cwd)).toEqual(['working tree clean']);
+    // git would call it changed now if it had to look into it.
+    chmodSync(join(cwd, file), 0o000);
+    expect(told(cwd)).toEqual(['working tree clean']);
+    chmodSync(join(cwd, file), 0o644);
+    writeFileSync(join(cwd, file), 'changed\n');
+    expect(told(cwd)).toEqual(['uncommitted changes:', ` M ${file}`]);
+    git(cwd, 'commit', '-q', '-a', '-m', 'changed');
+    expect(told(cwd)).toEqual(['working tree clean']);
+  });
+
+  it("leaves the owner's index as it is, to the byte and the time", async () => {
+    const dir = repository();
+    const index = join(dir, '.git', 'index');
     touch(join(dir, 'a.txt'));
-    const before = time(dir);
+    const [before, { mtimeMs, ino }] = [readFileSync(index), statSync(index)];
     expect(told(dir)).toEqual(['uncommitted changes:', '?? c.txt']);
-    expect(time(dir)).not.toBe(before);
+    await diff(dir);
+    expect(readFileSync(index).equals(before)).toBe(true);
+    expect(statSync(index)).toMatchObject({ mtimeMs, ino });
   });
 
   // A command can write a .git file, and what it plants must not get to write the index of another repository.
@@ -187,6 +299,33 @@ describe('the status of a turn', () => {
     const before = readFileSync(join(other, 'repository', 'index'));
     expect(told(dir)).toEqual(['uncommitted changes:', '?? c.txt']);
     expect(readFileSync(join(other, 'repository', 'index')).equals(before)).toBe(true);
+  });
+
+  it.each([
+    ['color.ui', 'always'],
+    ['color.status', 'always'],
+    ['status.relativePaths', 'false'],
+    ['status.branch', 'true'],
+    ['core.splitIndex', 'true'],
+    ['core.untrackedCache', 'true'],
+    ['core.quotePath', 'false'],
+  ])('is told in the same words when the owner has set %s to %s', (key, value) => {
+    const dir = repository();
+    mkdirSync(join(dir, 'below'));
+    writeFileSync(join(dir, 'a.txt'), 'changed\n');
+    const before = told(join(dir, 'below'));
+    expect(before).toEqual(['uncommitted changes:', ' M ../a.txt', '?? ../c.txt']);
+    git(dir, 'config', key, value);
+    git(dir, 'status');
+    expect(told(join(dir, 'below'))).toEqual(before);
+    expect(told(join(dir, 'below'))).toEqual(before);
+  });
+
+  it('is told in a repository where nothing was added yet', () => {
+    const dir = realTempDir('snapshot-new');
+    git(dir, 'init', '-q');
+    writeFileSync(join(dir, 'a.txt'), 'one\n');
+    expect(told(dir)).toEqual(['uncommitted changes:', '?? a.txt']);
   });
 });
 

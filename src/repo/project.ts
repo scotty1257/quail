@@ -12,7 +12,11 @@ import { type Listing, listTree, nearestFiles } from './tree';
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 
 /** What git says of `cwd` (src/git/ask.ts), or undefined when it failed, timed out (3 s) or could not start. */
-export function gitSays(cwd: string, args: string[], o: Pick<Ask, 'index' | 'repository'> = {}): string | undefined {
+export function gitSays(
+  cwd: string,
+  args: string[],
+  o: Pick<Ask, 'index' | 'input' | 'repository'> = {},
+): string | undefined {
   try {
     return askGitSync(cwd, args, { ...o, timeoutMs: 3000, maxBuffer: GIT_MAX_BUFFER });
   } catch {

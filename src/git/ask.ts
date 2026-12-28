@@ -35,10 +35,13 @@ export interface Ask {
    */
   changes?: string[];
   /**
-   * The repository's index, in which git may store the times of files that it has compared, as `git status` does. It
-   * reads them all again for every answer otherwise: 0.7 s for 20,000 small ones whose times had changed.
+   * The index to ask by in place of the repository's own, a copy of quail's (src/git/indexcopy.ts). git may write in it,
+   * and stores there which files it has compared, as `git status` does. Otherwise it reads all of those again for every
+   * answer whose times have changed: 0.7 s for 20,000 small ones.
    */
   index?: string;
+  /** What git gets to read as its input. */
+  input?: string;
   /** Room for the answer in bytes; one that is longer is a failure. Node's own 1 MiB when left out. */
   maxBuffer?: number;
   repository?: Repository;
@@ -58,7 +61,7 @@ const LIST_CONFIG = ['config', '--list', '--name-only', '-z'];
 export async function askGit(
   folder: string,
   args: string[],
-  o: Omit<Ask, 'index'> & { signal: AbortSignal },
+  o: Omit<Ask, 'index' | 'input'> & { signal: AbortSignal },
 ): Promise<string> {
   if (readsNoContents(args)) return (await answer(folder, args, OUTSIDE, o)).toString();
   const listed = await answer(folder, LIST_CONFIG, OUTSIDE, { ...o, maxBuffer: MAX_CONFIG });
@@ -68,27 +71,29 @@ export async function askGit(
 /** askGit for a caller that can't wait. It throws, also when git takes longer than `timeoutMs`, all in all. */
 export function askGitSync(folder: string, args: string[], o: Ask & { timeoutMs: number }): string {
   const until = performance.now() + o.timeoutMs;
-  const ask = (words: string[], start: Start, maxBuffer = o.maxBuffer): Buffer => {
-    const { program, rest, env } = commandFor(folder, words, start, o.repository);
+  const repository = o.index ? { ...o.repository, GIT_INDEX_FILE: o.index } : o.repository;
+  const ask = (words: string[], start: Start, { maxBuffer, input }: Pick<Ask, 'maxBuffer' | 'input'>): Buffer => {
+    const { program, rest, env } = commandFor(folder, words, start, repository);
     return execFileSync(program, rest, {
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      input,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       // 0 would be no limit.
       timeout: Math.max(1, Math.ceil(until - performance.now())),
-      // git takes away its lock on the index when it is told to end, and leaves it to the owner when it is killed.
+      // git takes away its lock on the index when it is told to end, and leaves it behind when it is killed.
       killSignal: o.index ? 'SIGTERM' : 'SIGKILL',
       maxBuffer,
     });
   };
-  if (readsNoContents(args)) return ask(args, OUTSIDE).toString();
-  return ask(args, startFor(ask(LIST_CONFIG, OUTSIDE, MAX_CONFIG), o)).toString();
+  if (readsNoContents(args)) return ask(args, OUTSIDE, o).toString();
+  return ask(args, startFor(ask(LIST_CONFIG, OUTSIDE, { maxBuffer: MAX_CONFIG }), o), o).toString();
 }
 
 async function answer(
   folder: string,
   args: string[],
   start: Start,
-  { signal, maxBuffer, repository }: Omit<Ask, 'index'> & { signal: AbortSignal },
+  { signal, maxBuffer, repository }: Omit<Ask, 'index' | 'input'> & { signal: AbortSignal },
 ): Promise<Buffer> {
   // execFile would start git and then stop it.
   signal.throwIfAborted();
@@ -115,7 +120,8 @@ const OUTSIDE: Start = { settings: [], sandbox: { words: [], env: {} } };
  * question `changes` and the index are open in, if git may write that. The index says nothing of what git runs.
  */
 const startFor = (listed: Buffer, { changes = [], index }: Ask): Start => ({
-  settings: switchedOff(listed),
+  // A split index has its other half in the repository, which is closed.
+  settings: [...switchedOff(listed), ...(index ? [['core.splitIndex', 'false'] satisfies Setting] : [])],
   sandbox: confinement(realRoot(tmpdir()), [...changes, ...(index ? [index, `${index}.lock`] : [])], {
     isOffline: true,
   }),
@@ -142,7 +148,7 @@ const NO_CONTENTS = [
 ];
 
 /** The words of `ls-files` for which that holds as well. With `--modified` it compares contents, through the filters. */
-const LISTS_ONLY = /^(?:-z|--(?:cached|stage|others|ignored|directory|exclude-standard|exclude=.*))$/s;
+const LISTS_ONLY = /^(?:-z|--(?:cached|stage|debug|others|ignored|directory|exclude-standard|exclude=.*))$/s;
 
 function readsNoContents(args: string[]): boolean {
   if (args[0] !== 'ls-files') return NO_CONTENTS.some((words) => words.every((word, i) => args[i] === word));

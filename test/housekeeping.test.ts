@@ -1,9 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { housekeeping, sweepCheckpoints, sweepTelemetry } from '../src/telemetry/housekeeping';
+import { housekeeping, sweepCheckpoints, sweepIndexCopies, sweepTelemetry } from '../src/telemetry/housekeeping';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'qhk-'));
 
@@ -30,6 +39,18 @@ describe('housekeeping', () => {
     expect(await sweepCheckpoints(dir, 30)).toEqual({ removed: 1, packed: 0 });
     expect(existsSync(join(dir, 'old.git'))).toBe(false);
     expect(existsSync(join(dir, 'new.git'))).toBe(true);
+  });
+
+  it('removes the index copies that a killed quail left, and nothing else of the checkpoints', () => {
+    const dir = tmp();
+    const copy = `${'0a'.repeat(20)}.4711.index`;
+    for (const name of [copy, `${copy}.lock`, `${copy}.new`, 'index', 'notes.index'])
+      writeFileSync(join(dir, name), '');
+    mkdirSync(join(dir, 'one.git'));
+    expect(sweepIndexCopies(dir)).toBe(0);
+    expect(sweepIndexCopies(dir, Date.now() + 2 * 86_400_000)).toBe(3);
+    expect(readdirSync(dir).sort()).toEqual(['index', 'notes.index', 'one.git']);
+    expect(sweepIndexCopies(join(dir, 'nowhere'))).toBe(0);
   });
 
   it("tightens quail's data and config directories at startup", async () => {

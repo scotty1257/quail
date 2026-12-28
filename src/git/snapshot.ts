@@ -1,20 +1,19 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { realRoot, within } from '../pathutil';
 import { gitSays } from '../repo/project';
-import { filtersIn } from './ask';
 import { gitlinkPaths, nameList } from './checkpoints';
+import { comparisonFor } from './indexcopy';
 
 /**
  * What git says of a project's changes, and what it can't say when quail asks (src/git/ask.ts), so that no one is told
  * that a file has changed, or a folder has not, when nobody looked:
- * - Filters are off, so a file that one of them rewrites (git-lfs, git-crypt) is never the same as the committed one
- *   once git compares it. It does so when the file's time is not the one in the index, and when both were written in the
- *   same second: right after a clone or a switch of branches that is every such file.
+ * - Filters are off, so a file that one of them rewrites (git-lfs, git-crypt) can't be compared with the committed one.
+ *   git would have to when the file's time is not the one in the index, and when both were written in the same second:
+ *   right after a clone or a switch of branches that may be every such file.
  * - For the files in a submodule git would start another git in there, which goes by the submodule's own config.
  */
 export interface Unseen {
-  /** The files that a filter rewrites and that git therefore calls changed. */
+  /** The files that a filter rewrites and that may have changed (Comparison in src/git/indexcopy.ts). */
   filtered: string[];
   /** The submodules that are checked out. */
   submodules: string[];
@@ -29,19 +28,6 @@ export function unseenClauses({ filtered, submodules }: Unseen): string[] {
       : []),
     ...(submodules.length ? [`not looked at: changes inside ${kind} ${nameList(submodules)}`] : []),
   ];
-}
-
-/** The words to ask git for the names of all settings, for filteredPaths. */
-export const LIST_SETTINGS = ['config', '--list', '--name-only', '-z'];
-
-/**
- * The patterns for all files of the repository that a filter in these `settings` rewrites; none when there is no filter.
- * Where git's pattern has no form for the name of one, those for every file that is to have a filter at all.
- */
-export function filteredPaths(settings: string): string[] {
-  const names = filtersIn(settings);
-  if (names.every((name) => /^[\w-]+$/.test(name))) return names.map((name) => `:(top,attr:filter=${name})`);
-  return [':/', ':(top,exclude,attr:!filter)', ':(top,exclude,attr:-filter)'];
 }
 
 /** The words to ask git for all that the index holds, for submodulesIn. */
@@ -61,7 +47,7 @@ export function gitSnapshot(cwd: string): { branch: string; text: string; change
   if (inside !== 'true' || !gitDir) return;
   const says = (...args: string[]) => gitSays(cwd, args)?.trim();
   const branch = says('branch', '--show-current') || `(detached at ${says('rev-parse', '--short', 'HEAD') ?? ''})`;
-  const seen = changesIn(cwd, ownIndex(cwd, gitDir));
+  const seen = changesIn(cwd, gitDir);
   return { branch, changes: seen?.lines.length ?? 0, text: `branch: ${branch}\n${changesText(seen)}` };
 }
 
@@ -70,48 +56,20 @@ interface Seen extends Unseen {
   lines: string[];
 }
 
-/**
- * The index, for git to store in which files it has compared, so that it doesn't compare them again at every turn.
- * Undefined when it is not in the project: a command can write a `.git` file that leads to any repository of the
- * owner's, and a filter must not get to write that one's index.
- */
-function ownIndex(cwd: string, gitDir: string): string | undefined {
-  const index = join(realRoot(gitDir), 'index');
-  return within(realRoot(cwd), index) ? index : undefined;
-}
+/** `git status` in the form that is counted and shown here, whatever the owner has set for their own eyes. */
+const STATUS = [
+  ...['-c', 'color.status=false', '-c', 'status.relativePaths=true'],
+  ...['status', '--short', '--no-branch', '--ignore-submodules=dirty'],
+];
 
 /** Undefined when one of the questions failed or took too long. */
-function changesIn(cwd: string, index: string | undefined): Seen | undefined {
-  const status = gitSays(cwd, ['status', '--short', '--ignore-submodules=dirty'], { index });
+function changesIn(cwd: string, gitDir: string): Seen | undefined {
+  const by = comparisonFor(cwd, gitDir);
+  if (!by) return;
+  const status = gitSays(cwd, STATUS, { index: by.index });
   const held = gitSays(cwd, LIST_INDEX);
   if (status === undefined || held === undefined) return;
-  const lines = status.split('\n').filter(Boolean);
-  const submodules = submodulesIn(cwd, held);
-  if (!lines.some(isChangedOnDisk)) return { lines, filtered: [], submodules };
-  const settings = gitSays(cwd, LIST_SETTINGS);
-  if (settings === undefined) return;
-  const patterns = filteredPaths(settings);
-  const files = patterns.length ? gitSays(cwd, ['ls-files', '--', ...patterns]) : '';
-  if (files === undefined) return;
-  return { ...withoutFiltered(lines, files.split('\n').filter(Boolean)), submodules };
-}
-
-/** The second letter is about the file on disk, the first about what is staged. */
-const isChangedOnDisk = (line: string): boolean => line[1] === 'M';
-
-/** These lines of `git status --short` without what they say of the files on disk that `git ls-files` gave as `files`. */
-function withoutFiltered(lines: string[], files: string[]): Omit<Seen, 'submodules'> {
-  // The status also puts a name with a space in quotes.
-  const named = new Set(files.map((name) => (name.includes(' ') && !name.startsWith('"') ? `"${name}"` : name)));
-  const filtered: string[] = [];
-  const certain = lines.flatMap((line) => {
-    // Of `old -> new` the last: only a name in quotes has a space.
-    const name = line.slice(line.lastIndexOf(line.endsWith('"') ? ' "' : ' ') + 1);
-    if (!isChangedOnDisk(line) || !named.has(name)) return [line];
-    filtered.push(name);
-    return line[0] === ' ' ? [] : [`${line[0]} ${line.slice(2)}`];
-  });
-  return { lines: certain, filtered };
+  return { lines: status.split('\n').filter(Boolean), filtered: by.filtered, submodules: submodulesIn(cwd, held) };
 }
 
 /** How many changes the model is told by name. */

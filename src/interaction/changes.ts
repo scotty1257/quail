@@ -1,6 +1,7 @@
 import type { FileHistory } from '../agent/filehistory';
-import { askGit } from '../git/ask';
-import { filteredPaths, LIST_INDEX, LIST_SETTINGS, submodulesIn, unseenClauses } from '../git/snapshot';
+import { askGit, type Repository } from '../git/ask';
+import { comparisonFor } from '../git/indexcopy';
+import { LIST_INDEX, submodulesIn, unseenClauses } from '../git/snapshot';
 import { tailText } from '../util/text';
 
 /**
@@ -54,26 +55,32 @@ export async function readChanges(s: ChangesSource, scope: ChangesScope): Promis
 /**
  * git's patch of the working tree against HEAD, its last 400 kB, and what it does not show or can't tell, or undefined
  * where there are no files or no commit to compare. No program of the project makes it (src/git/ask.ts), so a file that
- * a filter or a diff driver would rewrite is in it as it is on disk. Of a submodule only another commit is.
+ * a diff driver would rewrite is in it as it is on disk. One that a filter rewrites is left out when only the filter
+ * could say whether it has changed (src/git/indexcopy.ts). Of a submodule only another commit is in it.
  */
 async function againstHead(cwd: string): Promise<{ patch: string; unseen: string[] } | undefined> {
   const signal = AbortSignal.timeout(20_000);
-  const ask = (args: string[]) => askGit(cwd, args, { signal, maxBuffer: 256 * 1024 * 1024 });
-  const isInside = await ask(['rev-parse', '--is-inside-work-tree']).catch(() => '');
+  const ask = (args: string[], repository?: Repository) =>
+    askGit(cwd, args, { signal, maxBuffer: 256 * 1024 * 1024, repository });
+  const place = await ask(['rev-parse', '--is-inside-work-tree', '--absolute-git-dir']).catch(() => '');
+  const [isInside, gitDir] = place.split('\n');
   const commit = await ask(['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '');
-  if (isInside.trim() !== 'true' || !commit) return undefined;
+  if (isInside !== 'true' || !gitDir || !commit) return undefined;
   try {
-    const patch = tailText(await ask([...DIFF, '--no-color', '--no-textconv', '--find-renames', 'HEAD']), 400_000);
+    const by = comparisonFor(cwd, gitDir);
+    if (!by) throw new Error('git could not say which files a filter rewrites');
+    const patch = tailText(await ask(DIFF, by.index ? { GIT_INDEX_FILE: by.index } : {}), 400_000);
     const submodules = submodulesIn(cwd, await ask(LIST_INDEX));
-    const patterns = patch ? filteredPaths(await ask(LIST_SETTINGS)) : [];
-    const differs = patterns.length ? await ask([...DIFF, '--name-only', '-z', '--', ...patterns]) : '';
-    return { patch, unseen: unseenClauses({ filtered: differs.split('\0').filter(Boolean), submodules }) };
+    return { patch, unseen: unseenClauses({ filtered: by.filtered, submodules }) };
   } catch {
     throw new Error('the files could not be compared (git diff failed or took too long)');
   }
 }
 
-const DIFF = ['diff', '--no-ext-diff', '--ignore-submodules=dirty'];
+const DIFF = [
+  ...['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=dirty', '--find-renames'],
+  'HEAD',
+];
 
 /** A patch headed by what it covers; a blank one is no patch, and its heading says so. */
 function described(patch: string, what: string): Changes {

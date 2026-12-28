@@ -140,6 +140,8 @@ interface WriteAreas {
   denied: Area[];
   /** The folders above that, and the links on the way: files can still be made in there, but none of them exchanged. */
   fixed: string[];
+  /** The files of `also` in a place that is `denied`, as quail's own index copies are where the checkpoints lie. */
+  reopened: string[];
   /**
    * The writable areas themselves, with the folders above them and the links on the way. All is allowed there but putting
    * a link in the place of one: the next sandbox goes by where they lead then, and would open the folder it leads to.
@@ -184,7 +186,8 @@ function findWriteAreas(
   const opened = [...(keepsProject ? [resolve(cwd)] : []), ...sharedFolders()];
   const places = [...opened.map(realish), ...waysTo(opened.map((path) => ({ path }))).filter(isWritable)];
   const kept = [...new Set([...places, ...writableAncestors(places, writable)])];
-  return { writable, denied, fixed: [...new Set([...ways, ...above])], kept };
+  const reopened = also.filter((path) => denied.some((area) => isInArea(area, path)));
+  return { writable, denied, fixed: [...new Set([...ways, ...above])], reopened, kept };
 }
 
 /** A path as the profile writes it. */
@@ -288,16 +291,17 @@ export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'
 }
 
 /** The profile for these areas, with the rules for the `network` where it isn't on. */
-function writingProfile({ writable, denied, fixed, kept }: WriteAreas, network: string): string {
+function writingProfile({ writable, denied, fixed, reopened, kept }: WriteAreas, network: string): string {
   const literally = (paths: string[]) => paths.map((path) => `(literal ${quoted(path)})`);
-  const deny = (operation: string, filters: string[]) =>
-    filters.length ? `\n(deny ${operation}\n  ${filters.join('\n  ')})` : '';
+  const rule = (action: string, filters: string[]) =>
+    filters.length ? `\n(${action}\n  ${filters.join('\n  ')})` : '';
   const closed = [
-    deny('file-write*', [...denied.map(filterFor), ...literally(fixed)]),
-    deny('file-write-unlink', literally(kept)),
+    rule('deny file-write*', [...denied.map(filterFor), ...literally(fixed)]),
+    rule('allow file-write*', literally(reopened)),
+    rule('deny file-write-unlink', literally(kept)),
     // One that isn't there yet may be made, as a folder.
-    deny(
-      'file-write-create',
+    rule(
+      'deny file-write-create',
       literally(kept).map((path) => `(require-all ${path} (vnode-type SYMLINK))`),
     ),
   ].join('');
