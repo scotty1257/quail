@@ -2826,6 +2826,18 @@
     }
   },
   {
+    "id": "tool:chat:browser",
+    "kind": "tool",
+    "label": "browser",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:chat:calculate",
     "kind": "tool",
     "label": "calculate",
@@ -3095,6 +3107,18 @@
     "id": "tool:code:ask_user",
     "kind": "tool",
     "label": "ask_user",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:code:browser",
+    "kind": "tool",
+    "label": "browser",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

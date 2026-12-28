@@ -429,6 +429,7 @@ export class ToolRunner {
         envAtStart: before?.values[0],
         askedAbout,
         shownFiles,
+        approvedFor: need.ask && need.covers !== undefined ? { what: need.covers, once: !!need.once } : undefined,
       };
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       result =

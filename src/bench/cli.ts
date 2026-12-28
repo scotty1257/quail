@@ -217,6 +217,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
           messages: row.messages,
           skills: false,
           expert: false,
+          browser: false,
         });
         const f = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
         say(`${chalk.hex(theme.ok)('✔')} ${row.title ?? row.id} → ${saveFixture(userFixturesDir(), f)}`);

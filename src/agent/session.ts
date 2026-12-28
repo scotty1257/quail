@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { connectAdvice, installHeavyAdvice } from '../advice';
 import { hasInputBlock, typedWords } from '../attachments';
+import type { Browser } from '../browser';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -305,6 +306,8 @@ export interface SessionInit {
   viewer3d?: Viewer3d;
   /** The conversation's mockups, shared the same way as viewer3d. */
   mockups?: Mockups;
+  /** The conversation's browser: its pages and the sites the owner allowed in it, shared the same way. */
+  browser?: Browser;
 }
 
 /** What a running turn needs from its caller: a way to cancel it, and a human to approve calls. */
@@ -529,6 +532,8 @@ export class Session {
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the mockup tool); saved with the session. */
   mockups?: Mockups;
+  /** The conversation's browser (the browser tool). Nothing of it is saved. */
+  readonly browser?: Browser;
   /** The egress guard's rules for this session's calls, commands and checks (see egresspolicy.ts). */
   private policy = new EgressPolicy(this);
   /** Runs each tool call of a step (src/agent/toolrunner.ts). */
@@ -677,6 +682,7 @@ export class Session {
     this.drawsCards = o.drawsCards === true;
     this.viewer3d = o.viewer3d;
     this.mockups = o.mockups;
+    this.browser = o.browser;
     this.unattended = o.unattended === true;
     if (this.unattended) this.openable = o.openable ?? new Openable();
     this.settings = this.readSettings();
@@ -1154,6 +1160,7 @@ export class Session {
     stopLspIn(this.cwd);
     killJobsIn(this.cwd);
     letGoOfModel(this);
+    void this.browser?.forget();
   }
 
   /**
@@ -1169,6 +1176,8 @@ export class Session {
   clear(o: { archiveAs?: string } = {}) {
     const { unsaid } = this;
     this.egress.reset();
+    // A yes to a site was for the conversation that ends here.
+    void this.browser?.forget();
     this.cutShort = undefined;
     this.textHeldBack = undefined;
     // A new conversation: a new lineage, so the next request is not compared with the last one.

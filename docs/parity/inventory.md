@@ -241,6 +241,7 @@ Classifications:
 | tool:ask:weather | tool | weather |  |
 | tool:ask:web_search | tool | web_search |  |
 | tool:chat:ask_user | tool | ask_user |  |
+| tool:chat:browser | tool | browser |  |
 | tool:chat:calculate | tool | calculate |  |
 | tool:chat:company | tool | company |  |
 | tool:chat:fetch_url | tool | fetch_url |  |
@@ -264,6 +265,7 @@ Classifications:
 | tool:chat:weather | tool | weather |  |
 | tool:chat:web_search | tool | web_search |  |
 | tool:code:ask_user | tool | ask_user |  |
+| tool:code:browser | tool | browser |  |
 | tool:code:calculate | tool | calculate |  |
 | tool:code:code_nav | tool | code_nav |  |
 | tool:code:edit_file | tool | edit_file |  |
@@ -462,6 +464,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:ask:weather | tool |  |
 | tool:ask:web_search | tool |  |
 | tool:chat:ask_user | tool |  |
+| tool:chat:browser | tool |  |
 | tool:chat:calculate | tool |  |
 | tool:chat:company | tool |  |
 | tool:chat:fetch_url | tool |  |
@@ -483,6 +486,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:chat:weather | tool |  |
 | tool:chat:web_search | tool |  |
 | tool:code:ask_user | tool |  |
+| tool:code:browser | tool |  |
 | tool:code:calculate | tool |  |
 | tool:code:code_nav | tool |  |
 | tool:code:edit_file | tool |  |

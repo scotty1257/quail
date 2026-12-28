@@ -54,7 +54,9 @@ async function session(
     models: { ...DEFAULTS.models, code: model, chat: model, heavy: '', fast: model },
     ...patch,
   };
-  return createSession({ config, mode, cwd: mkdtempSync(join(tmpdir(), 'quail-overflow-')), model });
+  const cwd = mkdtempSync(join(tmpdir(), 'quail-overflow-'));
+  // Without the browser tool, which only a Mac has: the prompt has to fill the window alike on every machine.
+  return createSession({ config, mode, cwd, model, browser: false });
 }
 
 async function run(s: Session, input: string, signal = new AbortController().signal) {

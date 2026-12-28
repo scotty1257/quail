@@ -347,6 +347,7 @@ const QUESTION_VERB: Record<string, string> = {
   fetch_url: 'Fetch',
   web_search: 'Search the web for',
   screen: 'Use',
+  browser: 'In the browser,',
 };
 
 /**

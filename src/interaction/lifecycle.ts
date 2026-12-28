@@ -177,9 +177,10 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     title: current.title,
     rules: current.cliRules,
     drawsCards: current.drawsCards,
-    // The same conversation, so the same open part and scene, and the same mockups.
+    // The same conversation, so the same open part and scene, the same mockups, and the same pages and allowed sites.
     viewer3d: current.viewer3d,
     mockups: current.mockups,
+    browser: current.browser,
   });
   next.auto = current.auto;
   next.grounding = current.grounding;

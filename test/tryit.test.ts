@@ -113,6 +113,15 @@ describe('tryItMessage', () => {
     expect(m).not.toContain('curl');
   });
 
+  it('uses quail’s own browser tool, also beside an MCP server’s and the screen tool', () => {
+    const m = tryItMessage({ screen: true, browser: ['browser', 'pw_browser_navigate'] });
+    expect(m).toContain('Open its address with browser');
+    expect(m).toContain('read console for errors');
+    expect(m).toContain('For a Mac app use screen');
+    expect(m).not.toContain('pw_browser');
+    expect(m).not.toContain('curl');
+  });
+
   it('falls back to the command line when neither is available', () => {
     const m = tryItMessage({ screen: false, browser: [] });
     expect(m).toContain('curl');

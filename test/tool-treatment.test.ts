@@ -7,11 +7,13 @@ import { calledWriteTool, touchedPlan } from '../src/agent/revise';
 import { Session } from '../src/agent/session';
 import { approvedPathFor } from '../src/agent/toolcall';
 import { remindersTool } from '../src/apple';
+import { Browser } from '../src/browser';
 import { DEFAULTS } from '../src/config';
 import { BUILTIN_AGENTS, taskTool } from '../src/custom/agents';
 import { resourceTools } from '../src/mcp/resources';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { decide, type Rules } from '../src/settings';
+import { browserTool } from '../src/tools/browser';
 import { calculateTool } from '../src/tools/calc';
 import { apiDocsTool, codeNavTool } from '../src/tools/code';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
@@ -100,6 +102,7 @@ function builtinTools(): ToolDef[] {
     imageGenTool(DEFAULTS),
     askExpertTool,
     screenTool({ session: 'fixed' }),
+    browserTool(new Browser()),
     skillTool([skill as never]),
     taskTool(BUILTIN_AGENTS),
     ...meta,

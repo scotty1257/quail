@@ -306,7 +306,7 @@ export function screenErrorResult(e: unknown, a: Args, state: ScreenState): Tool
 export const LABEL_TEXT_CHARS = 500;
 
 /** The text to type as the approval shows it: quoted, Returns inside it as ⏎, trailing Returns left to `returns`. */
-function typedText(text: string): string {
+export function typedText(text: string): string {
   const body = normaliseNewlines(text).replace(/\n+$/, '').replaceAll('\n', '⏎');
   const more = body.length - LABEL_TEXT_CHARS;
   const shown = more > 0 ? `${body.slice(0, LABEL_TEXT_CHARS)}… (+${more} more characters)` : body;
@@ -314,7 +314,7 @@ function typedText(text: string): string {
 }
 
 /** ", then presses Return" for text that ends with newlines, which press Return after the text. */
-function returns(text: string): string {
+export function returns(text: string): string {
   const n = normaliseNewlines(text).match(/\n+$/)?.[0].length ?? 0;
   return n === 0 ? '' : n === 1 ? ', then presses Return' : `, then presses Return ${n} times`;
 }

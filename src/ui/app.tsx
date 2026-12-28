@@ -494,6 +494,7 @@ export function App({
     switchSession: (next) => {
       // The same conversation in another mode goes on with the model it has.
       if (next.model !== sessionRef.current.model) letGoOfModel(sessionRef.current);
+      if (next.browser !== sessionRef.current.browser) void sessionRef.current.browser?.forget();
       sessionRef.current = next;
       onSession?.(next);
     },

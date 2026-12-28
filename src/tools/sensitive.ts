@@ -2,6 +2,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
+import { browserDir } from '../paths';
 import { oncePerLook, realRoot, realTarget, within } from '../pathutil';
 import { TOOL_IMAGE_DIR } from './toolimages';
 
@@ -82,7 +83,7 @@ const ENV_FILE = /^\.env(\..+)?$/i;
  */
 const SECRET_MARKERS = [
   ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains' && !SHELL_STARTUP.includes(p)),
-  ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
+  ...['keychains', 'credentials', 'environ', 'gcloud', '_history', 'quail/browser'],
 ];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -131,9 +132,11 @@ export const secretLocations = (): SecretLocation[] => oncePerLook('secret locat
 function findSecretLocations(): SecretLocation[] {
   const home = homedir();
   const creds = credentialsPath();
+  const browser = browserDir();
   return [
     ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
     { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
+    { path: browser, shown: tildePath(browser), holds: "the sign-ins of quail's browser" },
   ].map((l) => ({ ...l, real: secretKey(realTarget(l.path) ?? l.path) }));
 }
 

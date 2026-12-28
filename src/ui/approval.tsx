@@ -27,6 +27,7 @@ const titles: Record<string, string> = {
   write_file: 'Write file',
   run_command: 'Run command',
   screen: 'Use an app',
+  browser: 'Use the browser',
   web_search: 'Search the web',
   fetch_url: 'Fetch URL',
   ask_expert: 'Ask the expert?',

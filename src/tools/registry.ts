@@ -94,6 +94,11 @@ export interface ToolContext {
   approvedFiles?: readonly string[];
   /** Those files as the question showed them (ToolDef.filesShown), for its preview and for the call once allowed. */
   shownFiles?: readonly ShownFile[];
+  /**
+   * What the owner has just said yes to, for a call whose question said what a yes covers (AlwaysAsk.covers). `once`:
+   * their yes was to this one call, which the model wrote as text, and covers nothing after it.
+   */
+  approvedFor?: { what: string; once: boolean };
   /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
   openable?: Openable;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
@@ -275,6 +280,12 @@ export function builtinTool(name: string): ToolDef | undefined {
   return registeredTool(name) as ToolDef | undefined;
 }
 
+/** Why a call is confirmed even in auto mode, and what the yes then covers beyond the call: a site, by its name. */
+export interface AlwaysAsk {
+  reason: string;
+  covers: string;
+}
+
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   name: string;
   description: string;
@@ -329,7 +340,13 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    */
   filesShown?: (args: z.infer<S>, ctx: ToolContext) => Promise<readonly ShownFile[]>;
   /** Returns a reason when the call must be confirmed even in auto mode. */
-  alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
+  alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | AlwaysAsk | undefined;
+  /**
+   * Whether an earlier yes covers this call for as long as the conversation lasts (a site of the browser tool), so it
+   * runs without asking even where network calls ask. An ask rule, the egress guard and a call written as text still
+   * ask.
+   */
+  covered?: (args: z.infer<S>, ctx: ToolContext) => boolean;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;
   /** Token cap for this tool's output (default: tools.maxOutputTokens). */
   maxOutputTokens?: number;

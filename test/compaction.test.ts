@@ -86,7 +86,8 @@ describe('compaction in the loop', () => {
       escalation: 'handover',
       ...patch,
     };
-    const s = createSession({ config, mode: 'code', cwd, model: 'small' });
+    // Without the browser tool, which only a Mac has: the prompt has to fill the window alike on every machine.
+    const s = createSession({ config, mode: 'code', cwd, model: 'small', browser: false });
     s.think = false;
     return s;
   }
