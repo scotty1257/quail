@@ -66,7 +66,7 @@ A feature brings its switch and its settings when it works, not before.
 | 2 | C2a, C3a, C6a, IA | MCP servers have their own sandbox |
 | 3 | C3b, C4, A1, IB, IC | Mail can be set up |
 | 4 | C5, C8 | The keeper runs, and does nothing |
-| 5 | C6b, A2, A3, then IE2 | Undo exists |
+| 5 | C3c, C6b, A2, A3, then IE2 | Undo exists |
 | 6 | C7a, C11, A4a, ID | Receipts in the terminal |
 | 7 | C7b, C10a | The assistant answers in a chat |
 | 8 | C10b, A4b, A5, A9 | Mail with a card, Undo everywhere |
@@ -344,7 +344,7 @@ Made by a script over this list, the declarations in the specs and the files of 
 
 | Checked | Result |
 |---|---|
-| Every BUILD NOW row of the seven specs has an item | holds: 90 rows, 99 items. Items for no such row: A8a |
+| Every BUILD NOW row of the seven specs has an item | holds: 90 rows, 99 items and C3c, added while building. Items for no such row: A8a, C3c |
 | No cycle, and every need is in an earlier wave | holds: 204 needs |
 | No two items of a wave change the same file, generated files apart | holds: 92 pairs |
 | Every changed file is in the repository or made by an item this one needs; every new file is new and made once | holds: 457 new files, 591 changes |
@@ -1827,6 +1827,41 @@ ChatOptions.carries: Carried | undefined   // required; embed() gets it as its f
 - `ToolContext.carries()` and `mayRead()` are there since C5, and `mayGet` and `gatedKinds` in `src/llm/share.ts`. Of
   the second gate a tool's result is left: nothing calls `keptBack` for it yet.
 
+#### C3c. Say what a sub-agent, a place and a server's resource brought
+
+Core · wave 5 · **security-sensitive** · needs C3b
+
+**Read** 01-core 3.2, and the section on labels in 9b
+
+**Creates** `test/labels-of-tools.test.ts`
+
+**Changes** `src/custom/agents.ts` · `src/agent/subagent.ts` · `src/tools/location.ts` · `src/tools/code.ts` · `src/mcp/resources.ts`
+
+**Consumes**
+
+```ts
+// from C3b
+class LabelGuard   // src/agent/labels.ts; a sub-agent's Session has one of its own
+ToolDef.brings?: (args) => Label;   ToolResult.brings?: Label;   // src/tools/registry.ts
+```
+
+**What to do**
+
+- Five tools don't say what they bring, so they are `UNLABELLED`, and a chat isn't held to that. The one that matters is
+  `task`: when the sub-agent read the owner's mail or calendar, its report has it, and the chat has to be held to it.
+- `task` brings what its sub-agent's conversation holds in the end, also when it was stopped or failed: join it with
+  what the sub-agent was told, which is the chat's own. A sub-agent that didn't start brings nothing new.
+- `code_nav` and `api_docs` bring what a file of the project brings. `list_resources` and `read_resource` bring what a
+  call of a tool of that server brings. `location` brings what the owner's place is: look how the location service and
+  the `[share]` kinds see it, and take the kind that fits; when none does, say so in the report and leave it.
+- The descriptions and schemas of the tools stay byte for byte the same.
+- A test goes through every tool quail can offer, in every mode, and fails for one without `brings` that isn't on a short
+  list with a reason each.
+
+**Accepted** A chat whose sub-agent read the calendar asks before its next message to an address on the web, as a chat that read it itself.
+
+**The reviewer asks** Is there another way in which text comes into a conversation without a label?
+
 #### A2. Reminders, Calendar and Notes, with Undo
 
 Autonomy · wave 5 · **security-sensitive** · needs A1, C4, C5, IE1
@@ -2753,9 +2788,11 @@ export function mailDraft(args, ctx: ToolContext): EffectDraft | { problem: stri
 
 - Read the settings again right before `openOutbox`: it throws `NotDone` when the account isn't the one the password was
   saved for.
-- `inSent` throws an ordinary error when it can't tell: no Sent folder, or a search that was refused, damaged or
-  partial. Before a send, make `NotDone` of it, and decide what the owner reads: on a server without a Sent folder no
-  mail would ever go out.
+- `inSent` throws an ordinary error when it can't tell. Decided: a search that was refused, damaged or partial is
+  `NotDone`, `Quail couldn't look in Sent, so it sent nothing. Try again.` The look before the first send stays, since a
+  database that was put back may have sent the mail already: the key is the same in both, a row's number is not. An
+  account without any Sent folder: it sends, and the receipt ends with `Your mail account has no Sent folder, so no copy
+  was kept.` There `look()` says `unsure` always, so a send that broke off is `unknown`.
 - A failing `append('sent')` after a send must not make the row `failed`: the mail is out. In Gmail it does nothing,
   since Gmail keeps what it sends.
 - `removeDraft` throws `NotDone` where there is no Drafts folder.
@@ -2877,8 +2914,10 @@ MainToEngine gains { type: 'noticed', row: number, ok: boolean }; EngineToMain's
 - `showNudge` writes the row in `notices` itself, so there is no `addNotice` for a nudge. It gives false for the way
   `wait`.
 - `macParts().notify` does nothing yet: what `quail keep` has to say goes nowhere until this item.
-- Nothing empties `nudges` and `notices` yet: `DAILY` in `src/keeper/keeper.ts` has no task for them, and no spec says
-  after how long. Ask the lead whether this item adds one to `src/keeper/daily.ts`.
+- Nothing empties `nudges` and `notices` yet. Decided: this item adds a task to `src/keeper/daily.ts` and `DAILY`. After
+  `NUMBERS.keepDays` a nudge that is over (`ended` or `silent`) loses `body`, `about` and what the model said in `said`,
+  and gets `trimmed`; its title, topic, times and the owner's reaction stay, since the rules learn from them. A row of
+  `notices` older than that is deleted: only the day's limit and the 10-minute rule read them.
 
 ### Wave 10: Setup, and what quail may do
 
@@ -3103,8 +3142,9 @@ refs `agenda`, `way:<key>`, `sent:<thread>`, `follow:<messageId>`, `bounce:<mess
 - Use the keys of spec-initiative 2.2 to the letter. `weigh()` lets `bounce|<messageId>` and `want|<id>|missing`
   interrupt by their key alone. Any other row made by a rule stays in the summary, unless it is of the kind `leave`,
   `moved` or `clash` and `accepted` is true.
-- `whyWords()` says "24 minutes by car from Storgatan 1" only when it is given `from`, `seconds` and `by`. No column has
-  them, and `About.way` is only the key: decide where they are kept, and tell the lead before you add a column.
+- `whyWords()` says "24 minutes by car from Storgatan 1" only when it is given `from`, `seconds` and `by`. Decided: they
+  are kept in the row's `about`, as `About.travel?: Way`, beside the key `About.way`. No new column. `isStill` doesn't
+  look at it, a row from before has none, and it goes when the row is trimmed.
 - `withdrawNudges` takes back cards that wait, not held ones. For those call `withdraw()` of `src/store/assistant.ts`.
 
 #### IH1. Sorting the mail
@@ -3228,7 +3268,8 @@ export function macDoorbell(config: Config, desk: Pick<Desk, 'answer' | 'reply' 
 - In a pause nothing is posted, so the phone keeps the old list. After a sleep a card stays open for 2 minutes past its
   time, so that a **No** given on the phone still finds it: fetch the answers within that time.
 - A held act whose `expires` passed during the sleep is `expired` at once. It doesn't go out, but a **Stop** from the
-  phone finds nothing to change and isn't counted.
+  phone finds nothing to change and isn't counted. Decided: that stays so. The answer to the phone is `This
+  didn't go out: its time was over.`
 - Nothing checks yet that `assistant.phone` has `memory.remote`: say `quail remote login` when it is missing.
 
 #### A9a. Mail: archive, mark read, label
@@ -3544,7 +3585,9 @@ assistant tool and mail tool: at?: string   // 'YYYY-MM-DD HH:MM'
 - A planned mail that came due while quail was not at work goes out about 2 minutes after the start or the wake, not at
   once: the sources have that long to bring what came.
 - `stale()` can't know of a newer mail when the mail source is still offline after those 2 minutes, was just switched
-  on, or was just opened again. As it is, the mail goes out all the same. Ask the lead whether it shall wait.
+  on, or was just opened again. Decided: an answer to somebody waits until the source has looked once since then. When
+  that takes longer than `NUMBERS.setLateMs`, the rule for late mails asks again. A mail that answers nothing, and any
+  mail while `sources.mail` is off, goes out at its time: there quail has no news to wait for.
 
 #### A9d. An invitation
 
