@@ -251,6 +251,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 - **Long text is no longer mistaken for a secret file.** In auto mode, a command that held a long piece of text could make every later network call ask. Conversations marked by it stop asking too.
+- **A file you pick after `@` is the file quail reads, whatever its name.** One with a backslash in its name, or that ends in a mark such as `?` or `.`, was looked for under another name. It is now written so that quail reads it back, in the terminal, quail web and the Quail app, and such a file can be dropped on the window too.
+- **Switching to a model that needs the whole Mac waits until the last one is gone.** Quail told the old model to unload, or its server to stop, and started the new one at once, so for a moment both were in memory and the new one could fail with a compute error. It now waits up to 15 seconds for the memory. Esc ends the wait.
+- The model list's filter box, and `quail doctor` for Ollama, say "1 model" when there is one.
 - When quail shortens a long conversation, your answers to its questions stay in it word for word. A long answer could be dropped, and the model told to ask you again.
 - **The model list stays still under the pointer.** Moving the mouse to a model that the list's edge cut in half scrolled the list to show all of it, so the models moved from under the pointer. Now only the arrow keys and the filter scroll it.
 - **A folder dropped on the Quail app's window opens a conversation there again.** It did nothing. Several folders at once, or a package such as an `.app`, open nothing, and quail says why.

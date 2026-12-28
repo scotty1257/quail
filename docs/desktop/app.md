@@ -87,8 +87,7 @@ caret is, or after your words when the caret is elsewhere: `@docs/notes.md` in t
 `@~/Documents/letter.txt` in your home folder, the whole path anywhere else. ⌘Z takes them out. Pictures are attached as
 before, and while you drag, the box says which it will be. A mention is only text until you send the message; quail then
 reads the file as if you had typed its path. One drop mentions 20 files at most. A file whose path has a character that
-can't be seen or that breaks the line is left out, and so is one that would be read as another path after an `@` (a
-backslash in it, or a mark such as `?` at its end); the page says which, and holds an Enter pressed in that moment once.
+can't be seen or that breaks the line is left out; the page says which, and holds an Enter pressed in that moment once.
 The terminal pane takes no files.
 
 **The terminal pane.** Its shell keeps running while you look at another page. Closing the pane or the window ends it;
