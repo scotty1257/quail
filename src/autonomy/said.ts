@@ -46,6 +46,18 @@ export function minutesSaid(minutes: number): string {
 export const waitSaid = (ms: number): string =>
   ms % 60_000 === 0 ? minutesSaid(ms / 60_000) : countOf(Math.round(ms / 1000), 'second');
 
+/**
+ * "14:32" for a time of today, "14:32 on 27 December" for another day, by this Mac's clock. For what is said now, and
+ * never for a card, which has to read the same everywhere (whenSaid).
+ */
+export function clockSaid(at: number, now: number): string {
+  const [then, today] = [new Date(at), new Date(now)];
+  const time = `${two(then.getHours())}:${two(then.getMinutes())}`;
+  return then.toDateString() === today.toDateString()
+    ? time
+    : `${time} on ${then.getDate()} ${MONTHS[then.getMonth()]}`;
+}
+
 /** The time left on a held effect, for the page's clock: "9:42", "0:07". Never below 0:00. */
 export function leftSaid(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));

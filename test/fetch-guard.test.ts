@@ -6,9 +6,10 @@ import type { Config } from '../src/config';
 import { checkHop, guardedFetch, isPrivateAddress, isPrivateHost, type Net, systemNet } from '../src/tools/netguard';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { fetchReadable, fetchUrlTool } from '../src/tools/web';
+import { HOLDS_NOTHING } from './helpers';
 
 const hostOf = (url: string) => new URL(url).hostname;
-const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal };
+const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal, ...HOLDS_NOTHING };
 
 describe('isPrivateHost', () => {
   const asks: [string, string][] = [

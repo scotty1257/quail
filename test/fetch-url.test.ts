@@ -5,6 +5,7 @@ import type { Config } from '../src/config';
 import { namedIn } from '../src/tools/openable';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { cleanUrl, fetchUrlTool, readUrl, targetUrl } from '../src/tools/web';
+import { HOLDS_NOTHING } from './helpers';
 
 /** A readable article: well over the empty-page threshold once converted to text. */
 const ARTICLE = `<title>Quail</title><main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
@@ -95,7 +96,7 @@ afterAll(() => {
   server.close();
 });
 
-const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal };
+const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal, ...HOLDS_NOTHING };
 const runTool = async (url: string) => (await fetchUrlTool.run({ url }, ctx)) as ToolResult;
 
 describe('cleanUrl', () => {

@@ -7,6 +7,7 @@ import type { Net } from '../src/tools/netguard';
 import { pageMeta, writtenTitle } from '../src/tools/pagemeta';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { fetchUrlTool, readUrl } from '../src/tools/web';
+import { HOLDS_NOTHING } from './helpers';
 
 const PROSE = `<main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
 const PROSE_WORDS = 100;
@@ -141,7 +142,12 @@ describe('fetch_url carries a page card', () => {
 
   it('comes through the tool call, with the text and the title in both as a reader sees them', async () => {
     vi.stubGlobal('fetch', async () => new Response(PAGES['/og'].body, { headers: { 'content-type': 'text/html' } }));
-    const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal };
+    const ctx: ToolContext = {
+      cwd: '/tmp',
+      config: {} as Config,
+      signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
+    };
     const r = (await fetchUrlTool.run({ url: 'http://93.184.216.34/og' }, ctx)) as ToolResult;
     const text = `then\n\n${'Quail are small ground-nesting birds. '.repeat(20).trim()}`;
     expect(r.output).toBe(`# Fish & chips — café\n\n${text}`);

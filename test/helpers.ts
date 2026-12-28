@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { vi } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import { type Config, DEFAULTS } from '../src/config';
+import type { ToolContext } from '../src/tools/registry';
 
 /**
  * Helpers that test files used to copy between each other. The global setup (test/setup.ts) already gives every file
@@ -19,11 +20,18 @@ export const tempDir = (name: string) => mkdtempSync(join(tmpdir(), `quail-${nam
  */
 export const realTempDir = (name: string) => realpathSync(tempDir(name));
 
+/** What every tool's context has to say of the session's data, as in a chat that has read none of it. */
+export const HOLDS_NOTHING: Pick<ToolContext, 'carries' | 'mayRead'> = {
+  carries: () => ({ holds: [], background: false, shared: [] }),
+  mayRead: () => true,
+};
+
 /** The context a tool's run() gets: a project folder, a copy of the default config and a signal nobody aborts. */
 export const toolCtx = (cwd: string, config: Config = structuredClone(DEFAULTS)) => ({
   cwd,
   config,
   signal: new AbortController().signal,
+  ...HOLDS_NOTHING,
   firstUnseenLine: () => undefined, // as if the conversation had shown every file in full
 });
 

@@ -52,12 +52,24 @@ export const waitsFor = (e: EffectRow, now: number): string | undefined => perfo
 /** Whether doing this row takes the screen, the mouse and the keyboard (Performer.takes). For the keeper. */
 export const usesScreen = (e: EffectRow): boolean => performerFor(e).takes?.(e)?.screen === true;
 
+/** How long doing this row may take. For whoever waits for one that another quail has begun. */
+export function actTakes(e: EffectRow): number {
+  try {
+    return performerFor(e).takes?.(e)?.ms ?? ACT_MS;
+  } catch {
+    return ACT_MS;
+  }
+}
+
 /**
- * What another program said, or an error, as one sentence of ordinary length. For every text that is kept for the owner:
- * it can be a server's words, which could clear a terminal or look like quail's own lines on a card.
+ * A text as one line of ordinary length. For every text that is kept for the owner and can hold a server's words or a
+ * file's name: those could clear a terminal or look like quail's own lines on a card.
  */
+export const inOrdinaryLine = (text: string): string => headText(plainLine(displayText(text)), 300);
+
+/** What another program said, or an error, as one sentence that can be kept for the owner (inOrdinaryLine). */
 export function asSentence(e: unknown): string {
-  const text = headText(plainLine(displayText(e instanceof Error ? e.message : String(e))), 300);
+  const text = inOrdinaryLine(e instanceof Error ? e.message : String(e));
   return /[.!?…]$/.test(text) ? text : `${text || 'Something went wrong'}.`;
 }
 

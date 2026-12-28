@@ -34,6 +34,12 @@ export interface EffectDraft {
   scope: string;
   /** Everyone but the owner who will see it, in lower case. [] for what stays with the owner. */
   recipients: readonly string[];
+  /**
+   * The arguments that count, as `shown` shows them, for a tool that takes others too: the row keeps no more, since the
+   * owner would get a second card that says the same for each value of one that does nothing. effect() gives the same
+   * draft for them. Absent: all of the call's.
+   */
+  args?: { readonly [name: string]: Json };
   /** Times in it come from whenSaid(), lengths from minutesSaid() (src/autonomy/said.ts), never from toLocaleString. */
   shown: EffectShown;
   /** No use after this time: an event's start. */

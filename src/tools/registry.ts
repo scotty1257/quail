@@ -1,6 +1,8 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
-import type { Label } from '../autonomy/label';
+import type { BackgroundHost } from '../autonomy/background';
+import type { EffectDraft } from '../autonomy/effect';
+import type { DataKind, Label } from '../autonomy/label';
 import type { Config } from '../config';
 import type { FileSide } from '../git/fileside';
 import type { CardDisplay } from '../interaction/card';
@@ -10,6 +12,7 @@ import type { MapDisplay } from '../interaction/map';
 import type { SpentOn } from '../interaction/turnstats';
 import type { WeatherDisplay } from '../interaction/weather';
 import { type Doubt, doubtAbout, doubtIn, readArguments, strongerDoubt } from '../llm/nearjson';
+import type { Carried } from '../llm/share';
 import { ARGUMENT_KEYS, renameAliases } from '../llm/toolnames';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
@@ -90,6 +93,12 @@ export interface ToolContext {
   openable?: Openable;
   /** What the conversation has read by now (LabelGuard): what the model writes down is made from it. */
   hasRead?: Label;
+  /** Set in a session that works in the background: its run. There an act is proposed (ToolDef.effect). */
+  background?: BackgroundHost;
+  /** What a request that takes the conversation along would hold, for the door to a model (src/llm/share.ts). */
+  carries(): Carried;
+  /** Whether the session's model may be shown this kind of the owner's data, for a tool that would bring it. */
+  mayRead(kind: DataKind): boolean;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
   progress?: (text: string) => void;
   /**
@@ -184,6 +193,11 @@ export interface ToolResult {
    * ToolDef.brings, and stays with the guard as that does.
    */
   brings?: Label;
+  /**
+   * The row of `effects` the call wrote (src/autonomy/actions.ts), so a transcript can offer to take it back. The tool
+   * runner sets it, and the model never sees it.
+   */
+  effect?: number;
   /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */
   ownerNotice?: string;
   /** Don't show this result in the transcript. */
@@ -292,6 +306,14 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * then judge the call as if it had that `path`, so a deny or ask rule on the file covers it as it covers read_file.
    */
   ruleTarget?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
+  /**
+   * What this call would leave behind, or undefined for one that only looks. Works from the arguments and quail's own
+   * database alone: no network, no model, no clock. A value that steers (who, which list) is looked up here from a row
+   * where there is one. `problem`: why there can't be such an act, for the model to correct its call. It may name what
+   * was looked up: the conversation has then read what `brings` says. In the background, and in a chat for a kind with
+   * `inChats`, the act is done by src/autonomy/run.ts and run() is not called. No part of the tool's schema.
+   */
+  effect?: (args: z.infer<S>, ctx: ToolContext) => EffectDraft | { problem: string } | undefined;
   /**
    * The answer to a call that can't go ahead as it stands, found without changing anything. It is asked for before the
    * owner is, so nobody reads a diff and approves it only to see it refused. run() has to check again: what the call

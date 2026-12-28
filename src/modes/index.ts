@@ -14,6 +14,7 @@ import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
 import { docsLeftOut } from '../apidocs/sources';
 import { remindersTool } from '../apple';
+import { createActions } from '../autonomy/actions';
 import { FILE_TEXT, REMEMBERED } from '../autonomy/label';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
@@ -1016,7 +1017,7 @@ export function createSession(o: {
     opening = undefined;
   });
 
-  const session = new Session({
+  const session: Session = new Session({
     config: o.config,
     mode: o.mode,
     cwd: o.cwd,
@@ -1030,6 +1031,15 @@ export function createSession(o: {
     rules: o.rules,
     drawsCards: o.drawsCards,
     unattended: o.unattended,
+    actions: createActions({
+      origin: () => 'chat',
+      // The id is read at each act: /clear and a mode switch can give the conversation another.
+      get cause() {
+        return `chat:${session.id}`;
+      },
+      model: () => session.model,
+      session: () => session.id,
+    }),
     egress: o.egress,
     label: o.label,
     savedIn: o.savedIn,
@@ -1104,6 +1114,9 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     mockups: parent.mockups,
     // One run: nobody watches the subagent either, and what the one was given to open, the other was.
     unattended: parent.unattended,
+    background: parent.background,
+    // What it proposes is the run's, and what it does in a chat is the chat's.
+    actions: parent.actions,
     openable: parent.openable,
     // Its tool calls go into the parent's history, so the parent's /rewind and /undo cover them.
     history: forwardFileHistory(parent.history),

@@ -1,4 +1,4 @@
-/** How often a run may call one tool that asks the web. */
+/** How often a run may call one tool that asks the web, unless it was given a number of its own. */
 export const MOST_CALLS = 10;
 
 /**
@@ -18,10 +18,13 @@ export class Openable {
   private led = new Set<string>();
   private calls = new Map<string, number>();
 
+  /** `most`: how often a run may call one tool that asks the web, by what the run is for. */
+  constructor(readonly most: number = MOST_CALLS) {}
+
   /** Counts a call of `tool`. False when the run has had all of them. */
   spend(tool: string): boolean {
     const calls = this.calls.get(tool) ?? 0;
-    if (calls >= MOST_CALLS) return false;
+    if (calls >= this.most) return false;
     this.calls.set(tool, calls + 1);
     return true;
   }
@@ -90,3 +93,19 @@ const found = (text: string, what: RegExp) =>
 
 /** The addresses in a person's text, also those written without `https://`. */
 export const namedIn = (text: string): string[] => [...found(text, WITH_SCHEME), ...found(text, BARE)];
+
+/** What makes a word an address: `https:evil`, `ftp://evil`, `evil.example`, `203.0.113.9`, `[2001:db8::1]`. */
+const OPENS = /https?:\S|[\p{L}\p{N}]:[/\\]|[^\s.]\.\p{L}{2}|(?:\d+\.){3}\d|\[[\da-f]*:[\da-f.]*:/iu;
+const MAIL_ADDRESS = /^[("'<[]*[\w.+-]+@[\w.-]+[)"'>\],;:!?]*$/;
+
+/**
+ * Whether a text has a web address in it, for one that must have none. namedIn() can miss one: it looks for what the
+ * owner typed, and what it doesn't find stays closed. Here a miss lets a stranger's link through, so this takes
+ * `Dr.Smith` for one rather than miss `evil。example`, which a browser opens as well. A mail address alone is none.
+ */
+export const holdsAddress = (text: string): boolean =>
+  text
+    .normalize('NFKC')
+    .replace(/。|%2e/gi, '.')
+    .split(/\s+/)
+    .some((word) => !MAIL_ADDRESS.test(word) && OPENS.test(word));

@@ -23,7 +23,7 @@ import { toolSurface } from '../src/tools/meta';
 import { mockupTool } from '../src/tools/mockup';
 import { memoryTool, notesTool, nowTool, todosTool } from '../src/tools/personal';
 import { exitPlanTool, planTool } from '../src/tools/plan';
-import { defineTool, type Risk, type ToolDef, toOllamaTool } from '../src/tools/registry';
+import { defineTool, type Risk, type ToolDef, toOllamaTool, traitsOf } from '../src/tools/registry';
 import { screenTool } from '../src/tools/screen';
 import { jobsTool, runCommandTool } from '../src/tools/shell';
 import { skillTool } from '../src/tools/skill';
@@ -364,6 +364,16 @@ describe('tool treatment', () => {
     expect(allowed).toEqual([['read_file', 'allow']]);
     // About 40,000 approval decisions, each resolving real paths: slow when the whole suite runs at once.
   }, 120_000);
+
+  it('tells the model nothing of what a call would leave behind', () => {
+    const effect = () => undefined;
+    for (const t of builtinTools()) {
+      const { effect: _, traits, ...plain } = t;
+      expect(toOllamaTool({ ...t, effect, traits: { ...traitsOf(t), runRecord: true } }), t.name).toEqual(
+        toOllamaTool(plain),
+      );
+    }
+  });
 
   it('sends the model the same tool schemas, byte for byte, as main', () => {
     // Each tool's JSON as the exact string the model is sent; kept as strings so formatting the fixture can't touch it.

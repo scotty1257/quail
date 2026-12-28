@@ -13,7 +13,8 @@ const { command, server, cwd, sandbox } = JSON.parse(process.argv[2]!);
 
 async function commandOutput(): Promise<string> {
   const signal = new AbortController().signal;
-  const result = await runCommandTool.run({ command }, { cwd, sandbox, config: DEFAULTS, signal });
+  const holds = { carries: () => ({ holds: [], background: false, shared: [] }), mayRead: () => true };
+  const result = await runCommandTool.run({ command }, { cwd, sandbox, config: DEFAULTS, signal, ...holds });
   return (result as ToolResult).output;
 }
 

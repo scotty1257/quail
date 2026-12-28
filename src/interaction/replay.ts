@@ -14,7 +14,7 @@ import {
   shownWeather,
 } from '../agent/request';
 import { RERUN_DECLINED } from '../agent/rerun';
-import { isCompacted, ranTool, refusedAs, storedResults } from '../agent/storedcall';
+import { isCompacted, proposedAs, ranTool, refusedAs, storedResults } from '../agent/storedcall';
 import { asAnswered, HOOK_FEEDBACK, INTERRUPTED_BY_USER, wasInterrupted, withoutEditedNote } from '../agent/toolcall';
 import { imageIds } from '../store/images';
 import { ASK_USER } from '../tools/ask';
@@ -172,10 +172,11 @@ function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknow
  * which (commandFailure). A call quail refused (its arguments, a rule, a hook) ends failed, with the
  * reason the model was given (refusedAs). An edit or a write ends as its saved result says it did (replayedEdit), so a
  * reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as it
- * did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
- * kept, and with the map a place result found, the sources a search found, the pictures a tool made, the forecast a
- * weather result fetched, the card a finance result carries and its display card. A call whose result is missing ends
- * as "earlier" too. A call that ends failed keeps only a card that survives a failure, as it did live.
+ * did live (replayedAnswer), and an act the owner hadn't answered yet as it stood then (proposedAs). Every other call
+ * ends as "earlier", with no output, because what a tool printed is not kept, and with the map a place result found,
+ * the sources a search found, the pictures a tool made, the forecast a weather result fetched, the card a finance
+ * result carries and its display card. A call whose result is missing ends as "earlier" too. A call that ends failed
+ * keeps only a card that survives a failure, as it did live.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   const calls = messages[index]?.tool_calls ?? [];
@@ -195,6 +196,8 @@ export function replayedResults(messages: readonly Message[], index: number): To
       const output = refused === 'declined' ? refused : asAnswered(result.content);
       return { output, isError: true, summary: refused, ...whenFailed };
     }
+    const proposed = result && proposedAs(calls[k], result.content);
+    if (proposed) return { output: asAnswered(result.content), ...proposed };
     if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
     const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
     if (answered) return answered;

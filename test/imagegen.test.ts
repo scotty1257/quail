@@ -9,6 +9,7 @@ import { imageGenTool } from '../src/tools/imagegen';
 import type { ToolContext, ToolDef } from '../src/tools/registry';
 import { traitsOf } from '../src/tools/traits';
 import type { RequestCost } from '../src/util/cost';
+import { HOLDS_NOTHING } from './helpers';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const dataUrl = (b: Buffer, mime = 'image/png') => `data:${mime};base64,${b.toString('base64')}`;
@@ -20,7 +21,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-const ctx = (): ToolContext => ({ cwd, config: DEFAULTS, signal: new AbortController().signal });
+const ctx = (): ToolContext => ({ cwd, config: DEFAULTS, signal: new AbortController().signal, ...HOLDS_NOTHING });
 
 type Body = { model: string; modalities: string[]; messages: { role: string; content: unknown[] }[] };
 type Call = { url: string; init: RequestInit; body: Body };

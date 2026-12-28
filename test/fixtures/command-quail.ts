@@ -22,7 +22,13 @@ else if (shellPart) {
   // It looks at the project's environment files before it starts the shell part.
   while (!existsSync(join(cwd, 'pgid'))) await new Promise((r) => setTimeout(r, 20));
 } else if (background) startJob(command, cwd, sandbox);
-else void runCommandTool.run({ command }, { cwd, sandbox, config: DEFAULTS, signal: new AbortController().signal });
+else {
+  const holds = { carries: () => ({ holds: [], background: false, shared: [] }), mayRead: () => true };
+  void runCommandTool.run(
+    { command },
+    { cwd, sandbox, config: DEFAULTS, signal: new AbortController().signal, ...holds },
+  );
+}
 
 if (ready)
   setInterval(() => {

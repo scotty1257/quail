@@ -1,7 +1,19 @@
 import { z } from 'zod';
 import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
 import { named } from '../autonomy/decide';
-import { FILE_TEXT, fromSite, join, type Label, labelInChat, others, QUAIL_SAID, REMEMBERED } from '../autonomy/label';
+import type { EffectDraft } from '../autonomy/effect';
+import {
+  FILE_TEXT,
+  fromSite,
+  join,
+  type Label,
+  labelInChat,
+  others,
+  QUAIL_SAID,
+  REMEMBERED,
+  UNLABELLED,
+} from '../autonomy/label';
+import { whenSaid } from '../autonomy/said';
 import { hoursAhead, nowString, timeIn, timeOfDayIn, userTimeZone } from '../clock';
 import { buildClockCard, buildListCard, CARD_MAX_ITEMS, type ListCard } from '../interaction/card';
 import { OPENS } from '../interaction/pipedtext';
@@ -14,10 +26,11 @@ import { todosForChat } from '../store/assistant';
 import * as store from '../store/db';
 import type { Paid } from '../util/cost';
 import { countOf, firstLines } from '../util/count';
-import { isBlank, plainLine } from '../util/text';
+import { isBlank, plainLine, writtenOut } from '../util/text';
 import { rejectOnStop } from '../util/within';
 import { resolvePlace, sourceNote } from './location/geocode';
 import { placeTimeZone } from './location/weather';
+import { holdsAddress } from './openable';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
@@ -53,11 +66,95 @@ const unsearchable = (query: string): ToolResult => ({
   isError: true,
 });
 
-/** The answer to saving nothing but spaces. It starts like a missing argument, which is how telemetry reads it. */
-const blank = (kind: string): ToolResult => ({
-  output: `text is required: a blank ${kind} is not saved.`,
-  isError: true,
-});
+/** Why nothing but spaces isn't saved. It starts like a missing argument, which is how telemetry reads it. */
+const blankProblem = (kind: string): string => `text is required: a blank ${kind} is not saved.`;
+const blank = (kind: string): ToolResult => ({ output: blankProblem(kind), isError: true });
+
+const NOT_A_SECRET =
+  'That looks like a password, key or token, which memory never keeps. Save where it is kept instead.';
+
+/**
+ * Why a due date can't be saved. They are sorted and compared with today as text, so anything but a real YYYY-MM-DD
+ * would sort last and could never be compared ("tomorrow" stays "tomorrow" forever).
+ */
+const dueProblem = (due: string | undefined): string | undefined => {
+  const day = due?.trim();
+  if (!day || (/^\d{4}-\d{2}-\d{2}$/.test(day) && parseWhen(day))) return undefined;
+  return `"${due}" isn't a date. Give due as YYYY-MM-DD, or leave it out.`;
+};
+
+/** Longer than this, or with an address in it, is no to-do but somebody's text on the owner's list. */
+const TODO_CHARS = 120;
+
+/** The most a row of a card shows (EffectShown.rows). It is never cut: a yes is to all of it. */
+const CARD_ROW_CHARS = 200;
+
+/** Why quail doesn't write a text down by itself: the owner can't say yes to characters that nobody sees. */
+const unseenProblem = (text: string): string | undefined =>
+  writtenOut(text, { prose: true }) === text.replaceAll('\r\n', '\n')
+    ? undefined
+    : 'The text holds characters that nobody can see. Write it without them.';
+
+/** Adding a to-do in the background. */
+function todoDraft(a: { text?: string; due?: string }): EffectDraft | { problem: string } {
+  const [text, due] = [a.text?.trim(), a.due?.trim()];
+  if (text === undefined || isBlank(text)) return { problem: blankProblem('todo') };
+  const problem = dueProblem(due) ?? unseenProblem(text);
+  if (problem) return { problem };
+  if (text.includes('\n')) return { problem: 'A to-do is one line. Add one for each thing to do.' };
+  if (text.length > TODO_CHARS || holdsAddress(text))
+    return { problem: 'A to-do is at most 120 characters, without web addresses.' };
+  const rows = [{ label: 'To-do', value: text }, ...(due ? [{ label: 'Due', value: whenSaid(due) ?? due }] : [])];
+  return {
+    kind: 'todo.add',
+    scope: 'todos',
+    recipients: [],
+    args: { action: 'add', text, ...(due ? { due } : {}) },
+    shown: { title: `Add a to-do: ${plainLine(text)}`, rows },
+  };
+}
+
+/** Ticking off a to-do in the background. What it says is looked up here: the model gives only the number. */
+function tickOffDraft(id: number | undefined, ctx: ToolContext): EffectDraft | { problem: string } {
+  if (id === undefined) return { problem: 'id is required.' };
+  const todo = store.todoById(id);
+  if (!todo) return { problem: `No todo #${id}.` };
+  if (todo.done) return { problem: `Todo #${id} is ticked off already.` };
+  const value = plainLine(todo.text);
+  if (value.length > CARD_ROW_CHARS)
+    return { problem: `Todo #${id} is too long to show the user on a card. They can tick it off themselves.` };
+  const rows = [
+    { label: 'To-do', value },
+    { label: 'Number', value: `#${id}` },
+  ];
+  return {
+    ...{
+      kind: 'todo.done',
+      scope: 'todos',
+      recipients: [],
+      args: { action: 'done', id },
+      shown: { title: `Tick off: ${value}`, rows },
+    },
+    // Its words are on the card and in the receipt, though this session may never have read the list.
+    content: join(ctx.hasRead ?? UNLABELLED, todoLabel(todo)),
+  };
+}
+
+/** Remembering something in the background. The whole text is on the card: it goes along with every conversation. */
+function memoryDraft(given: string | undefined): EffectDraft | { problem: string } {
+  const text = given?.trim();
+  if (text === undefined || isBlank(text)) return { problem: blankProblem('memory') };
+  if (looksSecret(text)) return { problem: NOT_A_SECRET };
+  const problem = unseenProblem(text);
+  if (problem) return { problem };
+  return {
+    kind: 'memory.save',
+    scope: 'memory',
+    recipients: [],
+    args: { action: 'save', text },
+    shown: { title: 'Remember this', rows: [], body: text },
+  };
+}
 
 /**
  * A list's text for the model, closed by LIST_CARD_LINE when the user sees a card with something on it. Where no card
@@ -178,16 +275,12 @@ export const memoryTool = defineTool({
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
+  effect: (a, ctx) => (ctx.background && a.action === 'save' ? memoryDraft(a.text) : undefined),
   async run({ action, text, id }, ctx) {
     if (action === 'save') {
       if (text === undefined || isBlank(text)) return blank('memory');
       // Memory is resent with every conversation and synced to the cloud, so a secret never goes in it.
-      if (looksSecret(text)) {
-        return {
-          output: 'That looks like a password, key or token, which memory never keeps. Save where it is kept instead.',
-          isError: true,
-        };
-      }
+      if (looksSecret(text)) return { output: NOT_A_SECRET, isError: true };
       const paid: Paid = (cost, model) => ctx.paidFor?.('memory', cost, model);
       const saved = await saveMemory(ctx.config, text, { source: 'tool', paid, inUse: ctx.model });
       return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
@@ -334,15 +427,17 @@ export const todosTool = defineTool({
   rereads: (a) => a.action === 'list',
   changes: (a) => a.action !== 'list',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
+  effect(a, ctx) {
+    if (!ctx.background) return undefined;
+    if (a.action === 'add') return todoDraft(a);
+    return a.action === 'done' ? tickOffDraft(a.id, ctx) : undefined;
+  },
   async run({ action, text, due, id }, ctx) {
     if (action === 'add') {
       if (text === undefined || isBlank(text)) return blank('todo');
-      const day = due?.trim();
-      // Due dates are sorted and compared with today as text, so anything but a real YYYY-MM-DD would sort last and
-      // could never be compared ("tomorrow" stays "tomorrow" forever).
-      if (day && !(/^\d{4}-\d{2}-\d{2}$/.test(day) && parseWhen(day)))
-        return { output: `"${due}" isn't a date. Give due as YYYY-MM-DD, or leave it out.`, isError: true };
-      const added = store.addTodo(text, day || undefined, ctx.hasRead && JSON.stringify(ctx.hasRead));
+      const problem = dueProblem(due);
+      if (problem) return { output: problem, isError: true };
+      const added = store.addTodo(text, due?.trim() || undefined, ctx.hasRead && JSON.stringify(ctx.hasRead));
       return withCard({ output: `Added todo #${added}.`, summary: 'added' }, todosCard(store.listTodos(), added));
     }
     if (action === 'done' || action === 'delete') {

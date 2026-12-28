@@ -35,9 +35,13 @@ export interface EgressHost {
 export class EgressPolicy {
   constructor(private s: EgressHost) {}
 
-  /** What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). */
-  callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
-    const read = this.outTaint(this.outgoing(t, args));
+  /**
+   * What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`).
+   * `isJudged`: decide() is asked about it too, which knows who would get it and which of the owner's data they have
+   * seen. So the private data alone doesn't count here for such a call, but a secret or a file does.
+   */
+  callEgress(t: ToolDef, args: Record<string, unknown>, isJudged = false): string | undefined {
+    const read = isJudged ? this.egressTaint() : this.outTaint(this.outgoing(t, args));
     return read ?? (this.guardOn() ? callTaint(t.name, args, this.taintContext(t)) : undefined);
   }
 

@@ -80,6 +80,11 @@ export interface ToolTraits {
    * quail names itself.
    */
   opensAddress?: (args: Record<string, unknown>) => string;
+  /**
+   * It writes only what belongs to the background run itself: its answer, a draft, a question, a wait
+   * (src/agent/background.ts). Absent: no.
+   */
+  runRecord?: boolean;
 }
 
 /**

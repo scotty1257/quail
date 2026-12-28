@@ -2,11 +2,10 @@ import { askAgain } from '../autonomy/askagain';
 import type { EffectRow } from '../autonomy/effect';
 import { specOf } from '../autonomy/kinds';
 import { NUMBERS } from '../autonomy/numbers';
+import { GOES_TOO_LATE, quietEnds } from '../autonomy/quiet';
 import { asSentence, runEffect, usesScreen, waitsFor } from '../autonomy/run';
-import { MONTHS } from '../autonomy/said';
-import { type Config, DEFAULTS, quietAt } from '../config';
-import { readHours } from '../config/check';
-import { nextRun } from '../schedule/when';
+import { clockSaid } from '../autonomy/said';
+import type { Config } from '../config';
 import { HOLD_AGAIN, putStateRow, readEffect, stateRows, withdraw, worldNow } from '../store/assistant';
 import { getDb } from '../store/db';
 import { holdNow } from './holds';
@@ -34,22 +33,10 @@ const TRIES = 3;
 const PAUSED = 'The assistant was paused.';
 const SWITCHED_OFF = 'The assistant was switched off.';
 const NO_LONGER_ALLOWED = 'Quail may not do this by itself any more.';
-const GOES_TOO_LATE = 'It would go out too late: quail waits first, so you can stop it.';
 const TAKES_YOUR_SCREEN = 'This takes your screen, your mouse and your keyboard, so quail asks you first.';
 const SCREEN_LEFT_BEHIND = 'Quail stopped just after you said yes. Say it again if you still want it.';
 const CLOCK_SET_BACK = "This Mac's clock was set back after this was decided. Say yes if you still want it.";
 const NOBODY_ANSWERED = 'Nobody answered in time.';
-
-const two = (n: number) => String(n).padStart(2, '0');
-
-/** "14:32" for a time of today, "14:32 on 27 December" for another day. */
-export function clockSaid(at: number, now: number): string {
-  const [then, today] = [new Date(at), new Date(now)];
-  const time = `${two(then.getHours())}:${two(then.getMinutes())}`;
-  return then.toDateString() === today.toDateString()
-    ? time
-    : `${time} on ${then.getDate()} ${MONTHS[then.getMonth()]}`;
-}
 
 /** Why the owner is asked again about what they, or a rule of theirs, said yes to. */
 function leftBehind({ decidedBy, decided }: EffectRow, now: number): string {
@@ -118,14 +105,6 @@ export function nextOf(row: EffectRow, at: Now): Next {
   // runEffect asks its performer whether anything speaks against it by now, such as another mail of Ana's. While that may
   // not be here yet, only what can be undone is done.
   return next === 'go' && at.isCatchingUp && specOf(row.kind)?.tier !== 'undo' ? 'wait' : next;
-}
-
-/** When the quiet hours end, or `now` outside of them. A hold in them counts from there (4.5). */
-function quietEnds(config: Config, now: number): number {
-  const hours = readHours(config.assistant.quietHours) ?? readHours(DEFAULTS.assistant.quietHours);
-  if (!hours || !quietAt(config, now)) return now;
-  const at = { days: [0, 1, 2, 3, 4, 5, 6], hour: Math.floor(hours.until / 60), minute: hours.until % 60 };
-  return nextRun({ text: 'daily', at }, new Date(now)).getTime();
 }
 
 /** The rows this may be about: what is due, and what may be isFromTheFuture(). */

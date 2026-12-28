@@ -28,3 +28,7 @@ export function keptBack(here: boolean, c: Carried): DataKind[] {
   const held = c.background ? DATA_KINDS : GATED_IN_CHATS;
   return c.holds.filter((k) => held.includes(k) && !c.shared.includes(k));
 }
+
+/** Whether a model may get this kind, for a tool that would bring it (ToolContext.mayRead). */
+export const mayGet = (here: boolean, c: Omit<Carried, 'holds'>, kind: DataKind): boolean =>
+  keptBack(here, { ...c, holds: [kind] }).length === 0;

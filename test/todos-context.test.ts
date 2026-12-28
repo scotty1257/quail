@@ -9,7 +9,7 @@ import { addTodo, closeDb, getDb, setTodoDone } from '../src/store/db';
 import { briefingPrompt } from '../src/today';
 import type { ToolResult } from '../src/tools/registry';
 import { FakeOllama } from './fake-ollama';
-import { realTempDir, stubHome } from './helpers';
+import { HOLDS_NOTHING, realTempDir, stubHome } from './helpers';
 
 /**
  * A to-do quail added by itself can hold the words of whoever wrote the mail it came from. Every chat has the to-dos
@@ -113,7 +113,13 @@ async function context(s: Session = chat()): Promise<string> {
 
 const listed = (s: Session = chat()): Promise<ToolResult> => {
   const tool = s.tools.find((t) => t.name === 'todos')!;
-  const ctx = { cwd: '/', config: s.config, signal: new AbortController().signal, drawsCards: s.drawsCards };
+  const ctx = {
+    cwd: '/',
+    config: s.config,
+    signal: new AbortController().signal,
+    ...HOLDS_NOTHING,
+    drawsCards: s.drawsCards,
+  };
   return tool.run({ action: 'list' } as never, ctx) as Promise<ToolResult>;
 };
 

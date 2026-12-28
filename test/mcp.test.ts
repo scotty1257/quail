@@ -10,7 +10,7 @@ import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry'
 import { jpegSize, taggedPhoto } from './fake-photo';
 
 const fake = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };
-const ctx = { cwd: '.', config: DEFAULTS, signal: new AbortController().signal };
+const ctx = { cwd: '.', config: DEFAULTS, signal: new AbortController().signal, ...HOLDS_NOTHING };
 
 describe('MCP client', () => {
   const c = new McpClient('fake', fake);
@@ -63,6 +63,7 @@ describe('MCP client', () => {
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { HOLDS_NOTHING } from './helpers';
 
 describe('MCP over streamable HTTP', () => {
   it('initializes with a session id, lists tools from JSON and calls them over SSE', async () => {

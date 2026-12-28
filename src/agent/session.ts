@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { connectAdvice, installHeavyAdvice } from '../advice';
 import { hasInputBlock, typedWords } from '../attachments';
-import { UNLABELLED } from '../autonomy/label';
+import type { Actions } from '../autonomy/actions';
+import type { BackgroundHost } from '../autonomy/background';
+import { type DataKind, UNLABELLED } from '../autonomy/label';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -14,6 +16,7 @@ import {
   reasoningReplay,
   requestCtx,
   routeModel,
+  sharedKinds,
 } from '../config';
 import { readSources } from '../interaction/citations';
 import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../interaction/strip';
@@ -53,6 +56,7 @@ import {
   serverOf,
 } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
+import { mayGet } from '../llm/share';
 import { countLoad, prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import {
   clampLevel,
@@ -110,6 +114,7 @@ import { unlessStopped } from '../util/unlessstopped';
 import { untilStopped, within } from '../util/within';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
+import { carriedBy, NO_ACTIONS } from './background';
 import { autoVerify } from './checks';
 import {
   type CompactOutcome,
@@ -295,6 +300,13 @@ export interface SessionInit {
   drawsCards?: boolean;
   /** Nobody is there to answer or to watch: a schedule started it, and it only looks things up (unattended.ts). */
   unattended?: boolean;
+  /**
+   * Quail started it itself, for this run: what its calls would leave behind is proposed, not done (background.ts).
+   * Then nobody is there to answer either, so it is `unattended` too.
+   */
+  background?: BackgroundHost;
+  /** What it can do about effects (src/autonomy/actions.ts). Without it an act that needs a row isn't done. */
+  actions?: Actions;
   /** A subagent's: its parent's list (Session.openable). A conversation makes its own. */
   openable?: Openable;
   /** The conversation's 3D viewer, shared by every Session the conversation passes through (/code, /chat). */
@@ -631,6 +643,10 @@ export class Session {
   readonly drawsCards: boolean;
   /** Nobody is there to answer or to watch (SessionInit.unattended). */
   readonly unattended: boolean;
+  /** The run a session belongs to that quail started itself (SessionInit.background). Shared with its subagents. */
+  readonly background?: BackgroundHost;
+  /** What this session can do about effects. Its subagents act through the same. */
+  readonly actions: Actions;
   /**
    * The addresses its owner typed and those a search gave. With nobody there, a turn opens no other (unattended.ts); in
    * a chat that has read their calendar, another one asks first (EgressPolicy). Shared with its subagents.
@@ -682,7 +698,9 @@ export class Session {
     this.drawsCards = o.drawsCards === true;
     this.viewer3d = o.viewer3d;
     this.mockups = o.mockups;
-    this.unattended = o.unattended === true;
+    this.background = o.background;
+    this.unattended = o.unattended === true || !!o.background;
+    this.actions = o.actions ?? NO_ACTIONS;
     this.openable = o.openable ?? new Openable();
     this.settings = this.readSettings();
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
@@ -1179,7 +1197,7 @@ export class Session {
     const { unsaid } = this;
     this.egress.reset();
     this.labels.reset();
-    this.openable = new Openable();
+    this.openable = new Openable(this.openable.most);
     this.cutShort = undefined;
     this.textHeldBack = undefined;
     // A new conversation: a new lineage, so the next request is not compared with the last one.
@@ -1951,8 +1969,10 @@ export class Session {
     t: ToolDef,
     args: Record<string, unknown>,
     risk: Risk,
-    taint = this.policy.callEgress(t, args),
-    recovered = false,
+    // Given whole or not at all: a call that was judged and has no taint must not be judged again (ToolRunner.judge).
+    { taint, recovered = false }: { taint: string | undefined; recovered?: boolean } = {
+      taint: this.policy.callEgress(t, args),
+    },
   ): Approval {
     return approvalFor(t, args, risk, {
       recovered,
@@ -1990,6 +2010,12 @@ export class Session {
     return knownLines(abs, [...sent, ...next], this.cwd, this.callable());
   }
 
+  /** Whether the model this conversation is on may be shown this kind of the owner's data (src/llm/share.ts). */
+  private mayRead(kind: DataKind): boolean {
+    const here = runsHere(this.config.host, this.model);
+    return mayGet(here, { background: !!this.background, shared: sharedKinds(this.config) }, kind);
+  }
+
   /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
   private ctx(signal: AbortSignal, approved?: string): ToolContext {
     return {
@@ -2006,6 +2032,9 @@ export class Session {
       mockups: this.mockups,
       openable: this.openable,
       hasRead: this.labels.label,
+      background: this.background,
+      carries: () => carriedBy(this.labels.label, !!this.background, sharedKinds(this.config)),
+      mayRead: (kind) => this.mayRead(kind),
       drawsCards: this.tellsOfCards,
       paidFor: (on, cost, model) => this.paidFor(on, cost, model),
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
@@ -3661,6 +3690,12 @@ export class Session {
       get unattended() {
         return s.unattended;
       },
+      get background() {
+        return s.background;
+      },
+      get actions() {
+        return s.actions;
+      },
       get openable() {
         return s.openable;
       },
@@ -3683,7 +3718,7 @@ export class Session {
         return s.history;
       },
       visibleTools: () => s.visibleTools(),
-      approval: (tool, args, risk, taint, recovered) => s.needsApproval(tool, args, risk, taint, recovered),
+      approval: (tool, args, risk, taint, recovered) => s.needsApproval(tool, args, risk, { taint, recovered }),
       recovered: (call) => s.textCalls.has(call),
       unread: (call) => s.unreadArguments.get(call),
       ctx: (signal, approved) => s.ctx(signal, approved),

@@ -5,6 +5,7 @@ import type { ToolCall } from 'ollama';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { approvalFor } from '../src/agent/approval';
+import { NO_ACTIONS } from '../src/agent/background';
 import { EgressGuard } from '../src/agent/egress';
 import { EgressPolicy } from '../src/agent/egresspolicy';
 import type { AgentEvent, ApprovalRequest } from '../src/agent/events';
@@ -18,7 +19,7 @@ import { mcpToolDefs } from '../src/mcp/tools';
 import { loadSettings } from '../src/settings';
 import { defineTool, type Risk, type ToolDef, type ToolTraits, traitsFor, traitsOf } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
-import { realTempDir } from './helpers';
+import { HOLDS_NOTHING, realTempDir } from './helpers';
 
 /** A tool that records whether it ran; `traits` null makes it a tool quail can't see into. */
 function probe(name: string, risk: Risk, traits: ToolTraits | null = traitsFor({})) {
@@ -53,6 +54,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     settings,
     searchOff: false,
     unattended: false,
+    actions: NO_ACTIONS,
     auto: o.auto ?? false,
     planMode: o.planMode ?? false,
     plan: [],
@@ -77,7 +79,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
       }),
     recovered: () => false,
     unread: () => undefined,
-    ctx: (signal) => ({ cwd, config, signal }),
+    ctx: (signal) => ({ cwd, config, signal, ...HOLDS_NOTHING }),
     runHook: async () => undefined,
     sandboxesProjectCommands: () => false,
     add: (m) => messages.push(m),

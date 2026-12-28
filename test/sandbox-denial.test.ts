@@ -7,7 +7,7 @@ import { canSandbox, pathRunsFromWritable, sandboxBlocksWrite } from '../src/san
 import type { ToolResult } from '../src/tools/registry';
 import { leftOutNote, sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { runCommandTool } from '../src/tools/shell';
-import { realTempDir } from './helpers';
+import { HOLDS_NOTHING, realTempDir } from './helpers';
 
 /** Outputs of real commands run under sandbox-exec with quail's profile on macOS 27 (home renamed to /Users/me). */
 const REAL = {
@@ -881,6 +881,7 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
       cwd: project,
       config: structuredClone(DEFAULTS),
       signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
       sandbox: true,
     };
     const r = (await runCommandTool.run({ command: 'touch "$PWD/bin/x" 2>&1 | tail -3' }, ctx)) as ToolResult;
@@ -894,6 +895,7 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
       cwd: project,
       config: structuredClone(DEFAULTS),
       signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
       sandbox: true,
     };
     const r = (await runCommandTool.run({ command: 'ps aux | head -3' }, ctx)) as ToolResult;
@@ -908,6 +910,7 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
       cwd: project,
       config: structuredClone(DEFAULTS),
       signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
       sandbox: true,
     };
     const r = (await runCommandTool.run({ command: 'touch bin/x' }, ctx)) as ToolResult;

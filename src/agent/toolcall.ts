@@ -1,4 +1,5 @@
 import type { ToolCall } from 'ollama';
+import type { Answered } from '../autonomy/actions';
 import { refusalIn } from '../interaction/refusals';
 import { withoutReminder } from '../interaction/strip';
 import { doubtIn } from '../llm/nearjson';
@@ -375,6 +376,17 @@ export class CallAnswer {
   /** The transcript event for a call that starts running. */
   start(): AgentEvent {
     return { type: 'tool_start', id: this.id, name: this.name, label: this.label, risk: this.risk };
+  }
+
+  /**
+   * A call that was handed over (Actions.propose): done, or waiting for its time or for the owner. None of that is a
+   * refusal, so nothing counts it as one, and only one that failed ends as an error.
+   */
+  defer({ output, summary, isError, effect }: Answered, ms = 0): AgentEvent {
+    this.outcome({ ok: !isError, output, summary });
+    this.answer(output, undefined, isError ? { failed: true } : undefined);
+    const failed = isError ? { isError } : {};
+    return this.end({ output, summary, ...failed, ...(effect === undefined ? {} : { effect }) }, ms);
   }
 
   /** A call turned down before it ran (permissions, a hook, plan mode, the user): the model reads `history`. */

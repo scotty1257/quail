@@ -40,7 +40,7 @@ import { runCommandTool } from '../src/tools/shell';
 import { fetchUrlTool, webSearchTool } from '../src/tools/web';
 import { barState } from '../src/ui/statusbar';
 import { FakeOllama, type Reply } from './fake-ollama';
-import { realTempDir, stubHome } from './helpers';
+import { HOLDS_NOTHING, realTempDir, stubHome } from './helpers';
 
 /**
  * What a conversation has read decides what may leave it: once it holds the owner's mail, messages, screen or calendar,
@@ -786,6 +786,7 @@ describe('what a conversation has read', () => {
         cwd: project,
         config: s.config,
         signal: new AbortController().signal,
+        ...HOLDS_NOTHING,
       });
       return (typeof result === 'object' && result.brings) || tool.brings?.(args as never);
     };
