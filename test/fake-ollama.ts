@@ -9,6 +9,11 @@ import type { AddressInfo } from 'node:net';
 export type Reply = {
   content?: string;
   thinking?: string;
+  /**
+   * FakeOpenAI: the reply's `reasoning_details` as OpenRouter streams them, one list per event, each with its text in
+   * `reasoning` beside it; a reply sent `whole` has them all in its message.
+   */
+  reasoningDetails?: unknown[][];
   tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[];
   delayMs?: number;
   /** FakeOpenAI: stream each tool call's arguments in 8 pieces, this far apart (a long call being generated). */
@@ -51,8 +56,11 @@ export type Reply = {
   sseEnd?: 'done-no-newline' | 'no-done' | 'no-finish';
   /** load_duration to report, in ms (default 1): over 500 ms quail counts the request as a model reload. */
   loadMs?: number;
-  /** Respond with this HTTP error instead. FakeOpenAI: `retryAfter` is its Retry-After header. */
-  error?: { status: number; message: string; retryAfter?: string };
+  /**
+   * Respond with this HTTP error instead. FakeOpenAI: `retryAfter` is its Retry-After header, and `metadata` stands beside
+   * the message, where OpenRouter puts the provider's own words.
+   */
+  error?: { status: number; message: string; retryAfter?: string; metadata?: object };
   /** FakeOpenAI: with `truncate`, the connection also ends in the middle of a line. */
   cutLine?: boolean;
   /**

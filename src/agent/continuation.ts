@@ -3,8 +3,10 @@ import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
 import { isBrokenOff, type Think, wasCut } from '../llm/backend';
 import { chatStream } from '../llm/client';
 import { costOfFailed } from '../llm/providers';
+import type { SentReasoning } from '../llm/reasoningdetails';
+import { carriedReasoning } from './ownreasoning';
 import type { RequestRecorder } from './recorder';
-import { buildRequest, type FrozenPrefix } from './request';
+import { buildRequest, type FrozenPrefix, type StoredMessage } from './request';
 import { Watchdog } from './watchdog';
 
 /** What a session's side request (a summary, a digest, a report) needs from it. */
@@ -19,7 +21,7 @@ export interface RequestSource {
 /** What a continuation request needs from the session it continues. */
 export interface ContinuationSource extends RequestSource {
   prefix: FrozenPrefix;
-  history: readonly Message[];
+  history: readonly StoredMessage[];
 }
 
 /** How a side request is answered: JSON in `format`, at most `maxTokens` of it. */
@@ -44,8 +46,10 @@ export async function continuation(
 ): Promise<string | undefined> {
   const reasoning = reasoningReplay(s.config, s.model);
   const req = buildRequest({ prefix: s.prefix, history: s.history, reasoning, model: s.model });
+  const ownReasoning = carriedReasoning(req, s.history, s.model)?.details;
   req.messages.push({ role: 'user', content: instruction });
-  return jsonReply(s, { messages: req.messages, tools: req.tools, replayThinking: reasoning === 'preserve' }, o);
+  const { messages, tools } = req;
+  return jsonReply(s, { messages, tools, replayThinking: reasoning === 'preserve', ownReasoning }, o);
 }
 
 /**
@@ -103,6 +107,7 @@ interface SideRequest {
   messages: Message[];
   tools?: Tool[];
   replayThinking: boolean;
+  ownReasoning?: SentReasoning;
   standalone?: boolean;
 }
 
@@ -122,6 +127,7 @@ interface ReplyOptions extends Omit<JsonRequestOptions, 'format'> {
 
 async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): Promise<SideReply | undefined> {
   const { messages, tools, replayThinking } = req;
+  let { ownReasoning } = req;
   const { think, temperature } = o.sampling ?? PLAIN_SAMPLING;
   const watch = new Watchdog(s.stallSec, o.signal);
   const started = Date.now();
@@ -139,6 +145,12 @@ async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): P
       numCtx: requestCtx(s.config, s.model),
       keepAlive: keepAlive(s.config, s.model),
       replayThinking,
+      ownReasoning,
+      // It went once more without. The replies keep it: after a summary none of it goes back, and a turn's own request
+      // settles it otherwise.
+      onReasoningRefused: () => {
+        ownReasoning = undefined;
+      },
       // A standalone request is cut to fit by the caller, and one a little too long is better cut than refused.
       refuseTooLong: !req.standalone,
       signal: watch.signal,
@@ -151,7 +163,20 @@ async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): P
       }
       reply = { text: ev.message.content, cut: wasCut(ev.stats.metrics.doneReason) };
       if (req.standalone) s.recorder.recordStandalone(messages, ev.stats, s.model, think);
-      else s.recorder.record(messages, tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
+      else
+        s.recorder.record(
+          messages,
+          tools ?? [],
+          ev.stats,
+          { role: 'assistant', content: '' },
+          new Map(),
+          -1,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          ownReasoning,
+        );
     }
   } catch (e) {
     const cost = costOfFailed(e, s.model, sent && !!o.signal?.aborted);

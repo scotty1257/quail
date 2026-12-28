@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Message } from 'ollama';
 import type { ChatRequest } from './backend';
 import { blend, type ContentKind, calibration, updateCalibration } from './calibration';
+import { detailChars, type ReasoningDetail } from './reasoningdetails';
 
 /**
  * Token accounting. Exact where the server can tokenize (llama-server /tokenize, cached by content hash);
@@ -40,6 +41,13 @@ export function estimateTokens(
   return Math.ceil((text.length / cpt) * (1 + (o.headroom ?? 0.15)));
 }
 
+/** The tokens of reasoning that goes back to its model; `headroom` as in estimateTokens. */
+export const estimateDetails = (
+  model: string,
+  details: readonly ReasoningDetail[],
+  o: { headroom?: number } = {},
+): number => Math.ceil((detailChars(details) / charsPerToken('prose', model)) * (1 + (o.headroom ?? 0.15)));
+
 type Said = Pick<Message, 'content' | 'thinking' | 'tool_calls'>;
 
 /**
@@ -55,10 +63,15 @@ export function estimateReply(model: string, m: Said): number {
  * A request's prompt tokens, for a server that reports none (as estimateReply). Read as 0, they would keep the
  * context meter empty, and the conversation would never be compacted.
  */
-export function estimatePrompt(model: string, req: Pick<ChatRequest, 'messages' | 'tools' | 'replayThinking'>): number {
+export function estimatePrompt(
+  model: string,
+  req: Pick<ChatRequest, 'messages' | 'tools' | 'replayThinking' | 'ownReasoning'>,
+): number {
   const tools = req.tools?.length ? estimateTokens(JSON.stringify(req.tools), { model, headroom: 0 }) : 0;
-  const sent = req.messages.map((m) => (req.replayThinking ? m : { ...m, thinking: undefined }));
-  return sent.reduce((a, m) => a + estimateReply(model, m), tools);
+  const own = req.ownReasoning;
+  const sent = req.messages.map((m, at) => (req.replayThinking && !own?.has(at) ? m : { ...m, thinking: undefined }));
+  const details = [...(own?.values() ?? [])].flat();
+  return sent.reduce((a, m) => a + estimateReply(model, m), tools + estimateDetails(model, details, { headroom: 0 }));
 }
 
 /**

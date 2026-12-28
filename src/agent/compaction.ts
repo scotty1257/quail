@@ -4,7 +4,7 @@ import type { Config } from '../config';
 import { NOTHING_TO_COMPACT } from '../interaction/contextview';
 import { LEADING_PROJECT_FILES, type MessagePart, messageParts } from '../interaction/strip';
 import { jsonObjectIn } from '../llm/nearjson';
-import { estimateTokens } from '../llm/tokens';
+import { estimateDetails, estimateTokens } from '../llm/tokens';
 import { resolveToolName } from '../llm/toolnames';
 import { ASK_USER } from '../tools/ask';
 import { headText, tailText } from '../util/text';
@@ -247,16 +247,20 @@ export function compactionPoint(budget: number, c: Config['compaction']): number
 }
 
 /**
- * A message's size as the model will see it: thinking counts only when reasoning is replayed. `headroom` as in
- * estimateTokens: left out, the size errs on the large side.
+ * A message's size as the model will see it: thinking counts only when reasoning is replayed, or by what goes back of it
+ * to the model that wrote it. `headroom` as in estimateTokens: left out, the size errs on the large side.
  */
 export function messageTokens(model: string, reasoning: ReasoningReplay, headroom?: number): (m: Message) => number {
   return (m) => {
-    const { content, thinking, tool_calls } = asSent(m, model);
-    return estimateTokens(
-      content + (reasoning === 'preserve' && thinking ? thinking : '') + (tool_calls ? JSON.stringify(tool_calls) : ''),
+    const { content, thinking, tool_calls, ownReasoning, by } = asSent(m, model) as StoredMessage;
+    const own = by === model ? ownReasoning : undefined;
+    const words = estimateTokens(
+      content +
+        (reasoning === 'preserve' && thinking && !own ? thinking : '') +
+        (tool_calls ? JSON.stringify(tool_calls) : ''),
       { model, headroom },
     );
+    return own ? words + estimateDetails(model, own.details, { headroom }) : words;
   };
 }
 

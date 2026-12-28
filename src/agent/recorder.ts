@@ -3,6 +3,7 @@ import { cacheUnknown, measuredPrefill, type SpentOn } from '../interaction/turn
 import { measuresCache, type RequestMetrics, type Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
 import { unsaidCost } from '../llm/providers';
+import { detailChars, type SentReasoning } from '../llm/reasoningdetails';
 import { calibrateTokens, estimateTokens } from '../llm/tokens';
 import { resolveToolName } from '../llm/toolnames';
 import { fromMetrics, record, recordSide, type SessionPerf, type StepType, type TelemetryRecord } from '../telemetry';
@@ -70,9 +71,10 @@ function countParseFailures(
 }
 
 /** Characters the server read for a request, to teach the estimator this model's characters per token. */
-function requestChars(msgs: Message[], toolsJson: string): number {
+function requestChars(msgs: Message[], toolsJson: string, own?: SentReasoning): number {
   return (
     toolsJson.length +
+    detailChars([...(own?.values() ?? [])].flat()) +
     msgs.reduce(
       (a, m) =>
         a + m.content.length + (m.thinking?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0),
@@ -142,6 +144,7 @@ export class RequestRecorder {
     watchdog?: TelemetryRecord['watchdog'],
     outcomes?: ToolOutcome[],
     reloadCause?: TelemetryRecord['reloadCause'],
+    own?: SentReasoning,
   ): SentRequest | undefined {
     return this.recordFor(
       this.ctx(),
@@ -155,6 +158,7 @@ export class RequestRecorder {
       watchdog,
       outcomes,
       reloadCause,
+      own,
     );
   }
 
@@ -171,10 +175,12 @@ export class RequestRecorder {
     watchdog?: TelemetryRecord['watchdog'],
     outcomes?: ToolOutcome[],
     reloadCause?: TelemetryRecord['reloadCause'],
+    own?: SentReasoning,
   ): SentRequest | undefined {
     const system = JSON.stringify(msgs[0]);
     const toolsJson = JSON.stringify(tools);
-    const ser = msgs.slice(1).map((m) => JSON.stringify(m));
+    // The reasoning that went back is part of what the server read. Only its hash and its size are recorded.
+    const ser = msgs.slice(1).map((m, i) => JSON.stringify(own?.has(i + 1) ? { ...m, own: own.get(i + 1) } : m));
     const comparable = this.comparable(c);
     const prefixBreak = comparable && findPrefixBreak(comparable, system, toolsJson, ser);
     const extended = comparable && prefixBreak === undefined ? comparable : undefined;
@@ -217,7 +223,7 @@ export class RequestRecorder {
     this.keep(c, r, spentOn(c.nextStep, !watchdog));
     // Every real count teaches the estimator this model's characters per token.
     const { promptTokens, promptEstimated } = stats.metrics;
-    if (promptTokens && !promptEstimated) calibrateTokens(c.model, requestChars(msgs, toolsJson), promptTokens);
+    if (promptTokens && !promptEstimated) calibrateTokens(c.model, requestChars(msgs, toolsJson, own), promptTokens);
     return extended;
   }
 

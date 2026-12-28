@@ -6,6 +6,7 @@ import { readShownImages } from '../interaction/images';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
 import type { TurnPins } from '../interaction/turnpins';
 import { readWeatherDisplay, type WeatherDisplay } from '../interaction/weather';
+import type { ReasoningDetail } from '../llm/reasoningdetails';
 import { CALL_TOOL } from '../tools/meta';
 import type { ShownImage } from '../tools/registry';
 import type { MessageKind } from './kind';
@@ -134,6 +135,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * `imagesGone` is how many of the message's images its save could not give back (src/store/images.ts). The model is told
  * where they were, so it does not answer about a picture it never got.
  *
+ * `ownReasoning` is what a reply's model reasoned, as OpenRouter gave it, for that model alone (src/agent/ownreasoning.ts).
+ * Whatever hands messages on as they are, other than a save, takes it out first (Conversation.forReaders).
+ *
  * `steers` marks a message that the turn before it ended for (src/agent/steer.ts): sent again, it still carries that work
  * on. `owes` says which checks of edited files were still to be made after the message, and it holds until a later one
  * says otherwise. It is kept with the messages, and not by the session, so that it goes where the work goes: a cut that
@@ -161,9 +165,24 @@ export type StoredMessage = Message & {
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
   takenFor?: string;
+  ownReasoning?: OwnReasoning;
   steers?: true;
   owes?: Owed;
 };
+
+/** The reasoning of a reply that its model gets back while the conversation before it is what it was. */
+export interface OwnReasoning {
+  details: readonly ReasoningDetail[];
+  /** The request it answered, as a hash (carriedReasoning). */
+  answered: string;
+}
+
+/** `m` without the reasoning kept for its model. */
+export function withoutReasoning<M extends Message>(m: M): M {
+  if (!('ownReasoning' in m)) return m;
+  const { ownReasoning: _, ...rest } = m as M & StoredMessage;
+  return rest as unknown as M;
+}
 
 /** What requests carry in place of a message's own text and calls. */
 export type SentTexts = Pick<Message, 'content' | 'tool_calls'>;

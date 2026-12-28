@@ -1,5 +1,6 @@
 import type { Message, Tool, ToolCall } from 'ollama';
 import type { RequestCost } from '../util/cost';
+import type { ReasoningDetail, SentReasoning } from './reasoningdetails';
 
 /**
  * The seam between quail and a model server. Everything above this file talks to a `Backend` and checks its
@@ -74,6 +75,8 @@ export interface ChatRequest {
   templateKwargs?: Record<string, unknown>;
   /** Replay `thinking` on assistant messages to the server (the template decides what to render). */
   replayThinking?: boolean;
+  /** Reasoning that goes back to the hosted model that wrote it. Only OpenRouter gets it, whatever a caller sets. */
+  ownReasoning?: SentReasoning;
   /** Ask for an error when the prompt is longer than the window, on a server that would cut it silently (Ollama). */
   refuseTooLong?: boolean;
   signal?: AbortSignal;
@@ -171,6 +174,8 @@ export type BackendEvent =
        * `toolCalls`, where it has `{}`: a server refuses a conversation with invalid JSON in a call.
        */
       unreadArguments?: (string | undefined)[];
+      /** The reply's reasoning as its model takes it back (OpenRouter). It is for the conversation's save alone. */
+      reasoningDetails?: ReasoningDetail[];
     };
 
 export type BackendErrorKind =
@@ -178,6 +183,7 @@ export type BackendErrorKind =
   | 'model_not_found'
   | 'no_think' // the model doesn't support thinking
   | 'no_tools' // the model doesn't support tools
+  | 'bad_reasoning' // the server refused the model's own reasoning, sent back to it
   | 'auth'
   | 'bad_request' // includes a prompt longer than the model's context window (BackendError.overflow)
   | 'rate_limit' // the provider answered 429: wait, or check the plan's limits

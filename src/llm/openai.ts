@@ -28,6 +28,13 @@ import { explainRouterError } from './llamalog';
 import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
 import { type ReportedCost, requestCost } from './openrouter';
 import { missingKey, type RemoteModel } from './providers';
+import {
+  joinDetails,
+  type ReasoningDetail,
+  readDetails,
+  refusesReasoning,
+  type SentReasoning,
+} from './reasoningdetails';
 import { blockGoesOn, endsReasoning, TextBefore, THINK_CLOSE, THINK_OPEN } from './thinktag';
 import { estimatePrompt, estimateReply } from './tokens';
 
@@ -103,19 +110,22 @@ function withImages(text: string, images: (string | Uint8Array)[]): unknown[] {
 /**
  * Ollama messages → OpenAI messages. Ollama has no tool-call ids, so we assign them and pair tool results in order.
  * Arguments are serialized in the order the model produced them: templates render them in that order, so
- * reordering would change bytes the server already has cached.
+ * reordering would change bytes the server already has cached. `own` is reasoning that goes back as its model gave it,
+ * in place of the text quail read from it.
  */
-export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean } = {}): unknown[] {
+export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean; own?: SentReasoning } = {}): unknown[] {
   const out: unknown[] = [];
   let pending: string[] = [];
   let n = 0;
-  for (const m of msgs) {
+  for (const [at, m] of msgs.entries()) {
     if (m.role === 'assistant') {
       const msg: Record<string, unknown> = {
         role: 'assistant',
         content: m.content || (m.tool_calls?.length ? null : ''),
       };
-      if (o.reasoning && m.thinking) msg.reasoning_content = m.thinking;
+      const own = o.own?.get(at);
+      if (own) msg.reasoning_details = own;
+      else if (o.reasoning && m.thinking) msg.reasoning_content = m.thinking;
       pending = [];
       if (m.tool_calls?.length)
         msg.tool_calls = m.tool_calls.map((tc) => {
@@ -407,6 +417,7 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   // llama-server's router answers a model whose server exited while loading with a bare "failed to load".
   let text = explainRouterError(`${r.provider} ${s}: ${msg.slice(0, 400)}`);
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
+  if (s >= 400 && s < 500 && refusesReasoning(body)) throw new BackendError(text, 'bad_reasoning', s);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
   if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
   const overflow = s >= 400 && s < 500 ? contextOverflow(msg) : undefined;
@@ -485,6 +496,7 @@ interface MessagePart {
   content?: string | null;
   reasoning?: string | null;
   reasoning_content?: string | null;
+  reasoning_details?: unknown;
   tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
 }
 
@@ -549,6 +561,7 @@ function streamError(provider: string, error: unknown): BackendError {
   const overflow = contextOverflow(msg);
   if (overflow) return new RemoteError(text, 400, { overflow });
   if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
+  if (refusesReasoning(JSON.stringify(error))) return new BackendError(text, 'bad_reasoning', 400);
   const code = Number((error as { code?: unknown }).code);
   return new RemoteError(text, code >= 400 && code < 600 ? code : 500);
 }
@@ -592,7 +605,10 @@ export class OpenAIBackend implements Backend {
     const body: Record<string, unknown> = {
       ...r.body,
       model: req.model,
-      messages: toOpenAIMessages(req.messages, { reasoning: req.replayThinking }),
+      messages: toOpenAIMessages(req.messages, {
+        reasoning: req.replayThinking,
+        own: r.provider === 'openrouter' ? req.ownReasoning : undefined,
+      }),
       stream: true,
       stream_options: { include_usage: true },
     };
@@ -655,6 +671,7 @@ export class OpenAIBackend implements Backend {
 
     const split = new ThinkSplitter();
     const calls: StreamedCall[] = [];
+    const details: ReasoningDetail[] = [];
     let content = '';
     let thinking = '';
     const retract = (start: string, dropped = 0) => {
@@ -712,6 +729,10 @@ export class OpenAIBackend implements Backend {
         nativeReasoning = true;
         thinking += reasoning;
         yield { type: 'thinking', text: reasoning };
+      }
+      if (r.provider === 'openrouter' && Array.isArray(d.reasoning_details)) {
+        if (delta) joinDetails(details, d.reasoning_details);
+        else details.push(...d.reasoning_details); // a whole message has whole entries
       }
       if (d.content && nativeReasoning) {
         content += d.content;
@@ -823,7 +844,12 @@ export class OpenAIBackend implements Backend {
     const last = finish === 'length' ? named.length - 1 : -1;
     const cutOff = named[last] ? { cutOffArguments: named[last].args } : {};
     const unread = named.map((c, i) => (read[i] || i === last ? undefined : c.args));
-    const raw = { ...cutOff, ...(unread.some((args) => args !== undefined) ? { unreadArguments: unread } : {}) };
+    const own = readDetails(details);
+    const raw = {
+      ...cutOff,
+      ...(unread.some((args) => args !== undefined) ? { unreadArguments: unread } : {}),
+      ...(own ? { reasoningDetails: own } : {}),
+    };
 
     const wallMs = Date.now() - started;
     const ttftMs = ttft || wallMs;

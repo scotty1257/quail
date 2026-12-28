@@ -50,6 +50,7 @@ import {
   runsHere,
   serverOf,
 } from '../llm/providers';
+import { type SentReasoning, sendableDetails } from '../llm/reasoningdetails';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { countLoad, prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import {
@@ -62,7 +63,7 @@ import {
   type ThinkLevel,
   thinkOf,
 } from '../llm/thinklevels';
-import { estimateTokens } from '../llm/tokens';
+import { estimateDetails, estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
@@ -158,6 +159,7 @@ import {
   tryItMessage,
 } from './finishnudges';
 import { applySetting, takeSettings } from './livesettings';
+import { carriedReasoning, withReasoningRefused } from './ownreasoning';
 import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
@@ -187,6 +189,7 @@ import {
   canonicalMessage,
   type FrozenPrefix,
   freezeTools,
+  type OwnReasoning,
   type ReasoningReplay,
   type StoredMessage,
   sameFor,
@@ -2012,8 +2015,9 @@ export class Session {
   }
 
   /**
-   * Short reminders appended to the latest message (not stored): plan mode, the plan, finished jobs. The plan is left
-   * out while `showPlan` is false (just after a plan call, whose result shows it); the other parts always go.
+   * Short reminders appended to the latest message, where they stay (writeReminder): plan mode, the plan, finished
+   * jobs. The plan is left out while `showPlan` is false (just after a plan call, whose result shows it); the other
+   * parts always go.
    */
   private reminder(showPlan: boolean): string {
     const parts: string[] = [];
@@ -2157,13 +2161,17 @@ export class Session {
   }
 
   /** A request's estimated size, and how much of it the server has to read before the first token. */
-  private requestEvent(req: { messages: Message[]; tools?: Tool[] }): AgentEvent {
+  private requestEvent(req: { messages: Message[]; tools?: Tool[] }, own?: SentReasoning): AgentEvent {
     const { fresh, first } = this.recorder.unseen(req.messages);
     const est = (ms: unknown[]) => estimateTokens(JSON.stringify(ms), { model: this.model, headroom: 0 });
+    const ownFrom = (start: number) => {
+      const details = [...(own ?? [])].flatMap(([at, d]) => (at >= start ? d : []));
+      return estimateDetails(this.model, details, { headroom: 0 });
+    };
     return {
       type: 'request',
-      promptTokens: est(req.messages) + est(req.tools ?? []),
-      newTokens: est(fresh) + (first ? est(req.tools ?? []) : 0),
+      promptTokens: est(req.messages) + ownFrom(0) + est(req.tools ?? []),
+      newTokens: est(fresh) + ownFrom(req.messages.length - fresh.length) + (first ? est(req.tools ?? []) : 0),
     };
   }
 
@@ -2584,6 +2592,11 @@ export class Session {
     return { type: 'notice', text: what };
   }
 
+  /** The server refused the reasoning of these replies: none of it is sent again, so that later requests agree. */
+  private forgetReasoning(replies: ReadonlySet<Message>) {
+    this.conversation.apply({ kind: 'rewrite', map: (messages) => withReasoningRefused(messages, replies) });
+  }
+
   /** Add messages to the end of the conversation (see Conversation's append). */
   private add(...messages: StoredMessage[]) {
     if (messages.length) this.conversation.apply({ kind: 'append', messages });
@@ -2612,12 +2625,10 @@ export class Session {
     | 'stop'
   > {
     const reasoning = reasoningReplay(this.config, this.model);
-    const req = buildRequest({
-      prefix: this.frozenPrefix,
-      history: this.conversation.view.messages,
-      reasoning,
-      model: this.model,
-    });
+    const { messages: history } = this.conversation.view;
+    const req = buildRequest({ prefix: this.frozenPrefix, history, reasoning, model: this.model });
+    const carried = carriedReasoning(req, history, this.model);
+    let own = carried?.details;
     // The owner's level as this request read it: they may change it while the reply streams.
     const chosenThink = this.think;
     const stepThink = state.noThinkOnce
@@ -2640,7 +2651,7 @@ export class Session {
       const ms = await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
       if (ms) state.earlierLoad = { model: this.model, ms, prevUse: this.lastUseOf(this.model) };
     }
-    yield this.requestEvent(req);
+    yield this.requestEvent(req, own);
     holdModel(this, this.model); // the heavy one may have the turn by now
     let prevUse = this.lastUseOf(this.model);
     const sentAt = Date.now();
@@ -2675,6 +2686,11 @@ export class Session {
         seed: state.badToolCallRetried || state.cutOffRetried ? undefined : this.seed,
         maxTokens: cap > 0 ? cap : undefined,
         replayThinking: reasoning === 'preserve',
+        ownReasoning: own,
+        onReasoningRefused: () => {
+          own = undefined;
+          if (carried) this.forgetReasoning(carried.replies);
+        },
         refuseTooLong: true,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
@@ -2727,6 +2743,7 @@ export class Session {
               watch.tripped,
               undefined,
               reload?.cause,
+              own,
             );
             break;
           }
@@ -2747,8 +2764,12 @@ export class Session {
               byName: state.byName,
               stop: cutOffAt,
             });
+          const kept =
+            carried && ev.reasoningDetails ? { details: ev.reasoningDetails, answered: carried.answered } : undefined;
           yield* this.acceptReply(m, ev.stats, req, {
             state,
+            sentReasoning: own,
+            ownReasoning: kept,
             step,
             stepThink,
             chosenThink,
@@ -3010,6 +3031,9 @@ export class Session {
       chosenThink: Think | undefined;
       reasoning: ReasoningReplay;
       reloadCause?: ReloadCause;
+      /** The reasoning that went with the request, and the reply's own, to be kept with it. */
+      sentReasoning?: SentReasoning;
+      ownReasoning?: OwnReasoning;
     },
   ): Generator<AgentEvent> {
     const { state } = o;
@@ -3025,6 +3049,7 @@ export class Session {
       undefined,
       state.outcomes.splice(0),
       o.reloadCause,
+      o.sentReasoning,
     );
     // Some templates render the conversation differently per think flag, so switching it per step re-reads
     // everything. Only a request that extended the previous one on the same model, whose cache the server
@@ -3047,13 +3072,19 @@ export class Session {
     }
     state.lastThink = o.stepThink;
     state.lastChosenThink = o.chosenThink;
-    // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
+    // evalTokens includes thinking; it stays in the context only when reasoning is replayed, or goes back as it came.
     const { thinking } = m;
-    const thinkTokens =
-      thinking && o.reasoning === 'drop' ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
+    const { ownReasoning } = o;
+    const goesBack = o.reasoning === 'preserve' || (ownReasoning && sendableDetails(ownReasoning.details).length > 0);
+    const thinkTokens = thinking && !goesBack ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
     // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
     // complete, for the transcript a client draws; it is never sent back.
-    const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now(), by: this.model };
+    const stored: StoredMessage = {
+      ...canonicalMessage(m, 'preserve'),
+      at: Date.now(),
+      by: this.model,
+      ...(ownReasoning ? { ownReasoning } : {}),
+    };
     this.add(stored);
     this.answeredBy = this.model;
     // After the reply is stored: the count covers it.

@@ -19,6 +19,7 @@ import { modelServer, noteModelUse } from './modeluse';
 import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { costOfFailed, noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
+import type { ReasoningDetail, SentReasoning } from './reasoningdetails';
 import { pastReload } from './reloadgate';
 import { onceThereIsRoom } from './routerbusy';
 import { THINK_CLOSE } from './thinktag';
@@ -63,7 +64,8 @@ export type StreamEvent =
   | { type: 'waiting'; forRoom?: true; notice?: string }
   /** How far a llama-server has read the prompt (see BackendEvent): nothing of the reply. */
   | { type: 'reading'; processed: number; total: number }
-  | { type: 'done'; message: Message; stats: Stats };
+  /** `reasoningDetails` (see BackendEvent 'done') stand apart from the message, which goes on to clients. */
+  | { type: 'done'; message: Message; stats: Stats; reasoningDetails?: ReasoningDetail[] };
 
 export interface ChatOptions {
   model: string;
@@ -82,6 +84,10 @@ export interface ChatOptions {
   maxTokens?: number;
   /** Send each assistant message's reasoning back to the server. */
   replayThinking?: boolean;
+  /** Reasoning that goes back to the hosted model that wrote it (ChatRequest.ownReasoning). */
+  ownReasoning?: SentReasoning;
+  /** Called when the server refused `ownReasoning`; the request then goes once more without it. */
+  onReasoningRefused?: () => void;
   templateKwargs?: Record<string, unknown>;
   /** Tools the model may call that aren't declared (the long tail): recognized when written as text. */
   extraTools?: Tool[];
@@ -186,6 +192,7 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
       format: o.format,
       maxTokens: o.maxTokens,
       replayThinking: o.replayThinking,
+      ownReasoning: o.ownReasoning,
       refuseTooLong: o.refuseTooLong,
       templateKwargs: o.templateKwargs,
       signal: o.signal,
@@ -233,6 +240,7 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
           ...(ev.cutOffArguments !== undefined ? { cutOffArguments: ev.cutOffArguments } : {}),
           ...(ev.unreadArguments ? { unreadArguments: ev.unreadArguments } : {}),
         },
+        ...(ev.reasoningDetails ? { reasoningDetails: ev.reasoningDetails } : {}),
       };
     }
   } catch (e) {
@@ -244,6 +252,13 @@ async function* streamed(host: string, o: ChatOptions): AsyncGenerator<StreamEve
     }
     // Retry without a feature the model rejected — only if nothing was streamed yet.
     if (!emitted && e instanceof BackendError) {
+      // Before no_think, which lasts: words about thinking are more likely about the reasoning the request carried. Not
+      // when it asked for Off, which some models refuse.
+      const refusesOwn = e.kind === 'bad_reasoning' || (e.kind === 'no_think' && useThink !== false);
+      if (refusesOwn && o.ownReasoning?.size) {
+        o.onReasoningRefused?.();
+        return yield* streamed(host, { ...o, ownReasoning: undefined });
+      }
       if (e.kind === 'no_think' && useThink !== undefined) {
         // Off refused: the model reasons whatever is asked. A level refused: it takes no thinking field at all.
         if (useThink === false) alwaysThinksSet.add(o.model);

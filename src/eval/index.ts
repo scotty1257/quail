@@ -429,7 +429,7 @@ async function runTask(
       ended: endReason({ aborted: ac.signal.aborted, stoppedBy: s.stoppedBy, error }),
       prompt: task.prompt,
       systemPrompt: 'omitted',
-      messages: s.conversation.view.messages,
+      messages: s.conversation.forReaders(),
       toolCalls: toolCallsOf(s.conversation.view.messages),
       diff,
       ...(check && { check }),

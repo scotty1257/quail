@@ -142,7 +142,13 @@ export class FakeOpenAI {
       type: 'function',
       function: { name: call.function.name, arguments: JSON.stringify(call.function.arguments) },
     }));
-    const message = { role: 'assistant', content: r.content ?? null, ...(tool_calls ? { tool_calls } : {}) };
+    const reasoning_details = r.reasoningDetails?.flat();
+    const message = {
+      role: 'assistant',
+      content: r.content ?? null,
+      ...(reasoning_details ? { reasoning_details } : {}),
+      ...(tool_calls ? { tool_calls } : {}),
+    };
     return {
       choices: [{ index: 0, message, finish_reason: r.doneReason ?? (tool_calls ? 'tool_calls' : 'stop') }],
       usage: { prompt_tokens: r.promptTokens ?? 100, completion_tokens: r.decodeTokens ?? 10, ...r.usage },
@@ -204,7 +210,10 @@ export class FakeOpenAI {
         }
         const r = this.responder?.(body) ?? this.script.shift() ?? { content: 'done' };
         if (r.error?.retryAfter !== undefined) res.setHeader('Retry-After', r.error.retryAfter);
-        if (r.error) return json(r.error.status, { error: { message: r.error.message } });
+        if (r.error) {
+          const { status, message, metadata } = r.error;
+          return json(status, { error: { message, ...(metadata ? { metadata } : {}) } });
+        }
         if (r.dropConnection) return req.socket.destroy();
         res.on('close', () => {
           if (!res.writableEnded) this.aborted++;
@@ -244,6 +253,10 @@ export class FakeOpenAI {
             if (res.destroyed) return;
             send({ choices: [{ delta: this.flavor === 'llama' ? { reasoning_content: w } : { content: w } }] });
           }
+        }
+        for (const reasoning_details of r.reasoningDetails ?? []) {
+          const said = (reasoning_details as { text?: string; summary?: string }[]).map((d) => d?.text ?? d?.summary);
+          send({ choices: [{ delta: { reasoning: said.join(''), reasoning_details } }] });
         }
         for (const w of words(r.content ?? '')) {
           await pause();
