@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -399,6 +400,25 @@ describe('a nested repository that stops being one', () => {
     expect(untouched.former).toEqual(['app']);
   });
 
+  it.each<[string, (app: string) => void]>([
+    ['its HEAD goes', (app) => rmSync(join(app, '.git', 'HEAD'))],
+    ['its .git leads nowhere', (app) => leadTo(app, 'gitdir: /nowhere/repository\n')],
+  ])('leaves the rest of the turn its record when %s and a file in it changes after that', async (_, gone) => {
+    const { cwd, app, cps } = await broken(() => {});
+    const [first] = cps.list;
+    cps.takeWarning();
+    gone(app);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'one.txt'), 'by quail\n'));
+    writeFileSync(join(app, 'new.txt'), 'by the owner\n');
+    await toolCall(cps, () => writeFileSync(join(app, 'a.txt'), 'by quail\n'));
+    await toolCall(cps, () => writeFileSync(join(cwd, 'top.txt'), 'by quail\n'));
+    // The next checkpoint has its files, so there is nothing to say.
+    expect(cps.takeWarning()).toBeUndefined();
+    await cps.settle();
+    const { changed, conflicts } = await cps.planRestore(first!);
+    expect({ changed, conflicts }).toEqual({ changed: ['A\tone.txt', 'M\ttop.txt'], conflicts: [] });
+  });
+
   it('is a repository for the checkpoints again once it is repaired, also after a checkpoint that held its files', async () => {
     const { cwd, app, cps } = await broken((app) => renameSync(join(app, '.git', 'HEAD'), join(app, '.git', 'away')));
     const between = (await cps.snapshot('turn', 1))!;
@@ -655,6 +675,32 @@ describe('a nested repository whose config git can not read', () => {
     expect(readFileSync(join(cwd, 'app', 'a.txt'), 'utf8')).toBe('the only copy\n');
   });
 
+  it('costs the others neither their place in the turn nor a git for each at every tool call', async () => {
+    const { cwd, cps } = await project(true);
+    const others = ['fine', 'headless'];
+    for (const name of others) {
+      mkdirSync(join(cwd, name));
+      repository(join(cwd, name));
+    }
+    const cp = (await cps.snapshot('turn', 1))!;
+    cps.takeWarning();
+    await toolCall(cps, () => {
+      spoil(join(cwd, 'app'));
+      rmSync(join(cwd, 'headless', '.git', 'HEAD'));
+    });
+    expect(cps.takeWarning()).toMatch(/^Checkpoints leave out app\/ because/);
+    const said = join(tempDir('planted-said'), 'ran');
+    gitThrough((real) => `echo "$*" >> '${said}'\nexec ${real} "$@"`);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'top.txt'), 'by quail\n'));
+    // git is told to pass over them as well, in words of another form.
+    const askedAlone = ranIn(said).filter((words) => others.some((name) => words.endsWith(` -- ${name}`)));
+    expect(askedAlone).toEqual([]);
+    await cps.settle();
+    const { changed, conflicts, untouched } = await cps.planRestore(cp);
+    expect({ changed, conflicts }).toEqual({ changed: ['M\ttop.txt'], conflicts: [] });
+    expect(untouched.former).toEqual(['app', 'headless']);
+  });
+
   it('is held by its commit again once it is repaired', async () => {
     const { cwd, cps } = await project(true);
     const config = readFileSync(join(cwd, 'app', '.git', 'config'));
@@ -693,7 +739,7 @@ describe('a nested repository whose config git can not read', () => {
     expect(readdirSync(storeOf(cps)).filter((name) => name.startsWith('closed-index'))).toEqual([]);
   });
 
-  it("has the owner's files in it asked about where a checkpoint has files", async () => {
+  it("has the owner's files in it left alone where a checkpoint has files", async () => {
     const cwd = realTempDir('planted-spoilt-files');
     mkdirSync(join(cwd, 'app'));
     writeFileSync(join(cwd, 'app', 'a.txt'), 'old words\n');
@@ -706,7 +752,9 @@ describe('a nested repository whose config git can not read', () => {
     });
     writeFileSync(join(cwd, 'app', 'a.txt'), 'new words\n');
     await cps.settle();
-    expect((await cps.planRestore(cp)).conflicts).toEqual(['app/a.txt']);
+    expect(await cps.planRestore(cp)).toMatchObject({ changed: [], conflicts: [], untouched: { nested: ['app'] } });
+    await cps.restore(cp);
+    expect(readFileSync(join(cwd, 'app', 'a.txt'), 'utf8')).toBe('new words\n');
   });
 });
 
@@ -786,6 +834,127 @@ describe('a rewind that would put a file where a git repository is now', () => {
   });
 });
 
+describe('a rewind that would put a file in a git repository that is there now', () => {
+  /** The states of the repository, and what mends it for git. */
+  const STATES: [name: string, spoil: (d: string) => void, mend: (d: string) => void][] = [
+    ['with a commit', () => {}, () => {}],
+    [
+      'with a config git can not read',
+      (d) => {
+        copyFileSync(join(d, '.git', 'config'), join(d, '.git', 'good'));
+        appendFileSync(join(d, '.git', 'config'), 'no line of a config\n');
+      },
+      (d) => renameSync(join(d, '.git', 'good'), join(d, '.git', 'config')),
+    ],
+    [
+      'without a commit',
+      (d) => {
+        rmSync(join(d, '.git'), { recursive: true });
+        git(d, 'init', '-q');
+      },
+      (d) => {
+        git(d, 'add', '.');
+        git(d, 'commit', '-q', '-m', 'first');
+      },
+    ],
+  ];
+
+  /** Every file in a folder but for those of git, with what it says. */
+  const filesIn = (d: string) =>
+    Object.fromEntries(
+      readdirSync(d)
+        .filter((name) => name !== '.git')
+        .map((name) => [name, readFileSync(join(d, name), 'utf8')]),
+    );
+
+  it.each(STATES)('leaves it alone, by name, when it is one %s', async (_, spoil, mend) => {
+    const cwd = realTempDir('planted-in');
+    const d = join(cwd, 'd');
+    mkdirSync(d);
+    writeFileSync(join(d, 'a.txt'), 'old words\n');
+    writeFileSync(join(d, 'old.txt'), 'old\n');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await toolCall(cps, () => {
+      rmSync(d, { recursive: true });
+      writeFileSync(join(cwd, 'top.txt'), 'two\n');
+    });
+    await cps.settle();
+    mkdirSync(d);
+    spoil(repository(d));
+    const files = filesIn(d);
+    const { changed, conflicts, untouched } = await cps.planRestore(cp);
+    expect({ changed, conflicts, nested: untouched.nested }).toEqual({
+      changed: ['M\ttop.txt'],
+      conflicts: [],
+      nested: ['d'],
+    });
+    await cps.restore(cp);
+    expect(readFileSync(join(cwd, 'top.txt'), 'utf8')).toBe('one\n');
+    expect(filesIn(d)).toEqual(files);
+    // The checkpoints didn't take it for a folder of files either.
+    mend(d);
+    expect(heldIn(cps, (await cps.snapshot('turn', 1))!)).toEqual(['160000 d', '100644 top.txt']);
+  });
+
+  it.each(STATES)('puts no last copy of a file in one %s, and touches nothing', async (_, spoil, mend) => {
+    const cwd = realTempDir('planted-back');
+    const d = join(cwd, 'd');
+    mkdirSync(d);
+    writeFileSync(join(d, 'notes.txt'), 'first\n');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await cps.settle();
+    writeFileSync(join(d, 'notes.txt'), 'first\nand the owner wrote this\n');
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    await toolCall(cps, () => rmSync(d, { recursive: true }));
+    await cps.settle();
+    mkdirSync(d);
+    spoil(repository(d));
+    expect(await cps.snapshot('turn', 2)).toBeDefined();
+    await toolCall(cps, () => writeFileSync(join(cwd, 'top.txt'), 'two\n'));
+    await cps.settle();
+    const files = filesIn(d);
+    const plan = await cps.planRestore(cp);
+    expect(plan).toMatchObject({ changed: ['M\ttop.txt'], conflicts: ['d/notes.txt'], untouched: { nested: ['d'] } });
+    const seen = await cps.conflicts(cp, plan.conflicts);
+    await expect(cps.restore(cp, { keep: plan.conflicts, seen })).rejects.toThrow(
+      "Nothing was rewound: d/notes.txt can't be put back while the git repository d/ is in the way; move it and try again",
+    );
+    expect(filesIn(d)).toEqual(files);
+    expect(readFileSync(join(cwd, 'top.txt'), 'utf8')).toBe('two\n');
+    // It is a repository for the next rewind too, which goes on when the copy isn't wanted.
+    expect(await cps.planRestore(cp)).toEqual(plan);
+    await cps.restore(cp, { seen });
+    expect(filesIn(d)).toEqual(files);
+    expect(readFileSync(join(cwd, 'top.txt'), 'utf8')).toBe('one\n');
+    mend(d);
+    expect(heldIn(cps, (await cps.snapshot('turn', 3))!)).toEqual(['160000 d', '100644 top.txt']);
+  });
+
+  // Its files are in the checkpoints, so one of them comes back like any other.
+  it('puts the last copy of a file back in one that the checkpoints hold by its files', async () => {
+    const cwd = realTempDir('planted-back-files');
+    const d = join(cwd, 'd');
+    mkdirSync(d);
+    writeFileSync(join(d, 'a.txt'), 'one\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await cps.settle();
+    writeFileSync(join(d, 'notes.txt'), 'by the owner\n');
+    repository(d);
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    await toolCall(cps, () => rmSync(join(d, 'notes.txt')));
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toContain('d/notes.txt');
+    await cps.restore(cp, { keep: conflicts });
+    expect(readFileSync(join(d, 'notes.txt'), 'utf8')).toBe('by the owner\n');
+  });
+});
+
 describe("the owner's files in a repository that a tool call breaks", () => {
   /** A project whose second checkpoint has the repository lib and its linked worktree lib-next, with a new draft. */
   async function withWorktree() {
@@ -817,6 +986,45 @@ describe("the owner's files in a repository that a tool call breaks", () => {
     expect(readFileSync(draft, 'utf8')).toBe('the only copy\n');
   });
 
+  // The same words are no sign that the call renamed the copy to it: the file stood there all along.
+  it.each<[string, (lib: string) => void]>([
+    ['has no commit', (lib) => git(lib, 'init', '-q')],
+    [
+      'has a config git can not read',
+      (lib) => {
+        repository(lib);
+        appendFileSync(join(lib, '.git', 'config'), 'no line of a config\n');
+      },
+    ],
+  ])('are not deleted unasked when it %s and the call deletes a copy of them too', async (_, make) => {
+    const cwd = realTempDir('planted-copy');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    const cps = new Checkpoints(cwd);
+    const first = (await cps.snapshot('turn', 0))!;
+    await cps.settle();
+    // The second one lies where quail doesn't look before a call (hiddenFiles).
+    const notes = ['lib/notes.md', 'lib/.drafts/notes.md'];
+    mkdirSync(join(cwd, 'lib', '.drafts'), { recursive: true });
+    make(join(cwd, 'lib'));
+    for (const path of notes) writeFileSync(join(cwd, path), `${path}, the only copy\n`);
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    await toolCall(cps, () => {
+      mkdirSync(join(cwd, 'work'));
+      for (const [i, path] of notes.entries()) copyFileSync(join(cwd, path), join(cwd, 'work', `${i}.md`));
+    });
+    await cps.settle();
+    expect(await cps.snapshot('turn', 2)).toBeDefined();
+    await toolCall(cps, () => {
+      rmSync(join(cwd, 'work'), { recursive: true });
+      rmSync(join(cwd, 'lib', '.git'), { recursive: true });
+    });
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(first);
+    expect(conflicts).toEqual(expect.arrayContaining(notes));
+    await cps.restore(first, { keep: conflicts });
+    for (const path of notes) expect(readFileSync(join(cwd, path), 'utf8')).toBe(`${path}, the only copy\n`);
+  });
+
   // Without a repository: a path that goes and is a folder then, in one call.
   it('are not deleted unasked when a call puts their folder in the place of its own file', async () => {
     const cwd = realTempDir('planted-place');
@@ -839,7 +1047,7 @@ describe("the owner's files in a repository that a tool call breaks", () => {
 });
 
 describe('a repository without a commit that stands where a checkpoint has files', () => {
-  it("has the owner's files in it asked about, as no checkpoint has them", async () => {
+  it('is left alone until it is moved away', async () => {
     const cwd = realTempDir('planted-unborn');
     mkdirSync(join(cwd, 'd'));
     writeFileSync(join(cwd, 'd', 'a.txt'), 'old words\n');
@@ -853,13 +1061,16 @@ describe('a repository without a commit that stands where a checkpoint has files
     await toolCall(cps, remake);
     await cps.settle();
     writeFileSync(join(cwd, 'd', 'a.txt'), 'new words\n');
-    const { conflicts } = await cps.planRestore(cp);
-    expect(conflicts).toEqual(['d/a.txt']);
-    await cps.restore(cp, { keep: conflicts });
+    expect(await cps.planRestore(cp)).toMatchObject(leftAlone);
+    await cps.restore(cp);
     expect(readFileSync(join(cwd, 'd', 'a.txt'), 'utf8')).toBe('new words\n');
+    renameSync(join(cwd, 'd'), join(tempDir('planted-unborn-away'), 'd'));
     await cps.restore(cp);
     expect(readFileSync(join(cwd, 'd', 'a.txt'), 'utf8')).toBe('old words\n');
   });
+
+  /** A plan of a rewind that changes nothing in the repository `d`, and says so. */
+  const leftAlone = { changed: [], conflicts: [], untouched: { nested: ['d'] } };
 
   /** A project with a checkpoint of d/a.txt, in which `d` is a repository without a commit now, with the owner's file. */
   async function withOwnersFile() {
@@ -903,15 +1114,17 @@ describe('a repository without a commit that stands where a checkpoint has files
     ],
   ];
 
-  it.each(EDITS)("has the owner's file asked about also after %s of quail's changed it", async (_, edit) => {
+  it.each(EDITS)("has the owner's file left alone also after %s of quail's changed it", async (_, edit) => {
     const { file, cps, cp } = await withOwnersFile();
     await edit(cps, file);
     await cps.settle();
-    expect((await cps.planRestore(cp)).conflicts).toEqual(['d/a.txt']);
+    expect(await cps.planRestore(cp)).toMatchObject(leftAlone);
     // And a turn later.
     expect(await cps.snapshot('turn', 2)).toBeDefined();
     await cps.settle();
-    expect((await cps.planRestore(cp)).conflicts).toEqual(['d/a.txt']);
+    expect(await cps.planRestore(cp)).toMatchObject(leftAlone);
+    await cps.restore(cp);
+    expect(readFileSync(file, 'utf8')).toBe('the only copy\nby quail\n');
   });
 
   it.each(EDITS)('has it asked about when %s changed it and a command took the .git away', async (_, edit) => {
@@ -923,12 +1136,14 @@ describe('a repository without a commit that stands where a checkpoint has files
   });
 
   // Nobody could bring back what is there, not even from the checkpoint that a rewind takes first.
-  it('has a file asked about that quail wrote as well', async () => {
+  it('has a file left alone that quail wrote as well', async () => {
     const { file, cps, cp } = await withOwnersFile();
     rmSync(file);
     await toolCall(cps, () => writeFileSync(file, 'by quail\n'));
     await cps.settle();
-    expect((await cps.planRestore(cp)).conflicts).toEqual(['d/a.txt']);
+    expect(await cps.planRestore(cp)).toMatchObject(leftAlone);
+    await cps.restore(cp);
+    expect(readFileSync(file, 'utf8')).toBe('by quail\n');
   });
 });
 

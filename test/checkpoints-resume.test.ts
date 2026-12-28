@@ -8,7 +8,7 @@ import { Checkpoints } from '../src/git/checkpoints';
 import { savedConversation } from '../src/interaction/lifecycle';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
-import { tempDir } from './helpers';
+import { gitThrough, tempDir } from './helpers';
 
 const config = (): Config => ({ ...structuredClone(DEFAULTS), checkpoints: true, grounding: 'off' });
 
@@ -50,6 +50,46 @@ describe('checkpoints after /resume (#42)', () => {
     first.save();
     const resumed = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
     expect((await resumed.history.checkpoints()).map((c) => c.label)).toEqual(['real']);
+  });
+
+  // One of its own turns that goes missing in the list hides what the owner changed after it.
+  it.each<[string, string, string[]]>([
+    ['is stopped', 'kill -TERM $$', ['one', 'two', 'three', 'four']],
+    ['dies of something else', "echo 'fatal: Out of memory, malloc failed' >&2; exit 128", ['one', 'three', 'four']],
+  ])("asks about the owner's changes also when the git that looks for a checkpoint %s", async (_, fails, offered) => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const cwd = tempDir('resume-cp-stopped');
+    const at = (name: string) => join(cwd, name);
+    writeFileSync(at('a.txt'), 'a0\n');
+    const before = new Checkpoints(cwd);
+    /** A turn in which quail makes one file. */
+    const turn = async (cps: Checkpoints, label: string) => {
+      const cp = (await cps.snapshot(label, 0))!;
+      const mark = await cps.beginTool();
+      writeFileSync(at(`${label}.txt`), 'by quail\n');
+      await cps.endTool(mark);
+      await cps.settle();
+      return cp;
+    };
+    await turn(before, 'one');
+    writeFileSync(at('a.txt'), 'edited by the owner\n');
+    writeFileSync(at('owner.txt'), 'the only copy\n');
+    const second = await turn(before, 'two');
+    await turn(before, 'three');
+    const saved = structuredClone(before.saved);
+
+    gitThrough((real) => `case " $* " in *' cat-file -e ${second.sha}'*) ${fails} ;; esac\nexec ${real} "$@"`);
+    const cps = new Checkpoints(cwd);
+    await cps.resume(saved);
+    await turn(cps, 'four');
+    expect(cps.list.map((cp) => cp.label)).toEqual(offered);
+    // None is lost to the conversation, whatever git said.
+    expect(cps.saved.map((cp) => cp.label).sort()).toEqual(['four', 'one', 'three', 'two']);
+    const { conflicts } = await cps.planRestore(cps.list[0]!);
+    expect(conflicts).toEqual(expect.arrayContaining(['a.txt', 'owner.txt']));
+    await cps.restore(cps.list[0]!, { keep: conflicts });
+    expect(readFileSync(at('owner.txt'), 'utf8')).toBe('the only copy\n');
+    expect(readFileSync(at('a.txt'), 'utf8')).toBe('edited by the owner\n');
   });
 
   // `quail code --worktree -c`: each folder has a shadow repository of its own, and one can't restore the other's.
