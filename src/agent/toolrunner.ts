@@ -353,6 +353,7 @@ export class ToolRunner {
     let askedAbout: AskedAbout | undefined;
     let approvedFiles: readonly string[] | undefined;
     let shownSend: ToolContext['shownSend'];
+    let { covers } = need;
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -389,8 +390,11 @@ export class ToolRunner {
           return;
         }
         args = edited.args;
-        // Unset when the change changed nothing.
-        if (edited.judged) ({ risk, egress, reads } = edited.judged);
+        // Unset when the change changed nothing. Otherwise the yes is to the site they wrote, and to no other.
+        if (edited.judged) {
+          ({ risk, egress, reads } = edited.judged);
+          ({ covers } = edited.judged.need);
+        }
         answer.risk = risk;
         answer.label = tool.label?.(args as never) ?? answer.label;
         editNote = editedNote(asked.edit);
@@ -417,10 +421,12 @@ export class ToolRunner {
     /** Whether tools' pictures were shared as the call started. */
     let sharedBefore = false;
     let pictureOf: FilePlace | undefined;
+    /** Whether it read a web page where the owner may be signed in, whose picture never goes to a hosted model. */
+    let readSignedIn = false;
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
-        refused || this.host.egress.taint
+        refused || this.host.egress.secret
           ? undefined
           : await lookBefore(name, args, this.host.policy.taintContext(tool));
       yield answer.start();
@@ -445,7 +451,8 @@ export class ToolRunner {
         envAtStart: before?.values[0],
         askedAbout,
         shownSend,
-        approvedFor: need.ask && need.covers !== undefined ? { what: need.covers, once: !!need.once } : undefined,
+        approvedFor: need.ask && covers !== undefined ? { what: covers, once: !!need.once } : undefined,
+        signedInRead: this.host.policy.signedInRead(),
       };
       if (!refused) this.host.policy.noteBeforeRun(tool, args, reads);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
@@ -475,11 +482,14 @@ export class ToolRunner {
       // What the call made can be a way to a secret too: a link, a copy of a folder.
       this.host.egress.note(this.host.policy.readsOfCall(tool, args));
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
+      for (const site of result.signedInSites ?? []) this.host.egress.readPage(site);
+      readSignedIn = !!result.signedInSites?.length;
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
       if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));
       // A command that failed has printed too (`cat "$f"; false`).
-      if (!this.host.egress.taint) this.host.egress.note(await printedTaint(name, output, this.host.cwd, tool, before));
+      if (!this.host.egress.secret)
+        this.host.egress.note(await printedTaint(name, output, this.host.cwd, tool, before));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
       if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(
@@ -501,8 +511,11 @@ export class ToolRunner {
       });
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
       pictureOf = result.pictureOf;
-      // Not for the model or the owner.
-      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined, pictureOf: undefined };
+      // For the guards only.
+      result = {
+        ...result,
+        ...{ shows: undefined, showsPart: undefined, wrote: undefined, pictureOf: undefined, signedInSites: undefined },
+      };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
       const stay = this.picturesStayNotice();
       if (stay) yield { type: 'notice', text: stay };
@@ -605,7 +618,11 @@ export class ToolRunner {
       card: result.card,
       failed: !!traits.writesPath && !!result.isError,
       // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
-      shareable: sharedBefore && sharesToolPictures(this.host.config) && this.isShareable(tool, args, pictureOf),
+      shareable:
+        sharedBefore &&
+        sharesToolPictures(this.host.config) &&
+        !readSignedIn &&
+        this.isShareable(tool, args, pictureOf),
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);

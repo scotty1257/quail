@@ -45,8 +45,11 @@ export interface ElementFacts {
   disabled?: boolean;
 }
 
+/** What lies over an element: a control with its name, or only `{}` for what quail has no word for. */
+export type Cover = Partial<Pick<ElementFacts, 'role' | 'name'>>;
+
 /** Where a click on an element goes, in the frame's own coordinates; `gone`, or `covered` by what is over it. */
-export type Aim = { gone: true } | (ElementFacts & { x: number; y: number; covered?: string });
+export type Aim = { gone: true } | (ElementFacts & { x: number; y: number; covered?: Cover });
 
 export type Typed =
   | { gone: true }
@@ -61,14 +64,38 @@ export type Focus = Partial<ElementFacts> & { id?: number; frame?: number; close
 /** What stopped an input event: another site's frame, another element than the one meant, or a secret field. */
 export type Stopped = 'site' | 'moved' | 'secret';
 
-/** What an input event met in a frame while it was braced for one. */
-export interface Landed {
-  landed: boolean;
-  stopped?: Stopped;
-}
+/**
+ * What the owner's hand says of a sign-in: they `typed` something, which may have been a name or a password, or used a
+ * document with a field to `signIn` with, which is then what they were there for. Neither for any other click or key,
+ * such as one that closes a cookie banner, ticks a captcha or looks something up. A search box that doesn't call itself
+ * one counts as any field does.
+ */
+export type HandUse = 'typed' | 'signIn';
 
-/** Which events a braced frame lets through: none, those on one element, or keys outside a secret field. */
-export type Brace = { let: 'none' } | { let: 'click'; id: number } | { let: 'keys' };
+/**
+ * What the script reports by itself, through a binding that only quail's world has (TOLD), so that it is out before a
+ * click makes the document go away: an input event that quail let through or stopped, and the first one in a document
+ * that quail didn't send, which is the owner's own `hand`, with the address it was in. That one is told again when a
+ * later one says more (`as`).
+ */
+export type Told = { landed: true } | { stopped: Stopped } | { hand: string; as?: HandUse };
+
+/** The name of the binding the script reports through. */
+export const TOLD = 'quailTold';
+
+/**
+ * Which events a braced document lets through: none, those on one element, or keys outside a secret field, as long as
+ * the focus is still in element `id`.
+ */
+export type Brace = { let: 'none' } | { let: 'click'; id: number } | { let: 'keys'; id?: number };
+
+/**
+ * How well a document is braced. `late`: it was opened anew by a script (`document.open`), which takes quail's listeners
+ * away. They are back, but one that the page added since is asked before them (see Tab.hearsFirst).
+ */
+export interface Braced {
+  late: boolean;
+}
 
 /** What a text field says of itself, for secretKind. */
 export interface FieldFacts {
@@ -80,30 +107,91 @@ export interface FieldFacts {
   masked: boolean;
   /** It was a password field earlier: "show password" makes it a plain one. */
   wasPassword: boolean;
+  /** How many characters it takes at most, for a field that says it takes digits only and how many. */
+  digits?: number;
 }
 
 /**
  * Which secret a text field is for, or undefined. The type and the autocomplete tokens say it when the page is built
- * well; the words catch the many that aren't. A field taken for one by mistake costs the owner a few keystrokes.
+ * well; the words catch the many that aren't, in English and the big European languages. A field taken for one by
+ * mistake costs the owner a few keystrokes; one that is missed gets a secret typed by a model or shown to it.
  */
 export function secretKind(f: FieldFacts): string | undefined {
   const tokens = f.autocomplete.toLowerCase().split(/\s+/);
   const has = (...names: string[]) => names.some((name) => tokens.includes(name));
-  const words = f.words
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .toLowerCase();
   if (has('one-time-code')) return 'one-time code';
   if (has('cc-number')) return 'card number';
   if (has('cc-csc')) return 'card security code';
   if (tokens.some((token) => token.startsWith('cc-exp'))) return 'card expiry date';
   if (f.type === 'password' || f.wasPassword || f.masked || has('current-password', 'new-password')) return 'password';
-  if (/\b(cvc|cvv|cvn|csc)\d?\b|\b(card|security) ?(verification )?code\b/.test(words)) return 'card security code';
-  if (/\bcard ?(no|num|number)\b|\bcc ?(no|num|number)\b|\bcredit ?card\b/.test(words)) return 'card number';
-  if (/\b(otp|totp|2fa|mfa)\b|\bone ?time ?(pass ?)?(code|word)\b/.test(words)) return 'one-time code';
-  if (/\b(verification|authentication|authenticator|login|sign ?in|confirmation) ?code\b/.test(words))
+
+  // `authCode`, `sms_code` and "Bestätigungscode" as plain words, without the codes that are no secret.
+  const words = f.words
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .replace(/ß/g, 'ss')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\b(code postal|codigo postal|codice postale|pin location|(map|location) pin)\b/g, ' ')
+    .replace(/\bpass ?word (reset|recovery) e ?mail\b|\b(reset|recover) pass ?word e ?mail\b/g, ' ')
+    .replace(
+      /\b(zip|postal|post|area|country|dial(ling)?|discount|promo(tion(al)?)?|coupon|voucher|gift( card)?|product|item|sort|currency|referral|invit(e|ation)|store|branch|colou?r|source|status|error|qr|reference|booking|tracking) ?code\b/g,
+      ' ',
+    );
+  const any = (patterns: RegExp[]) => patterns.some((pattern) => pattern.test(words));
+
+  const cardCode = [
+    /\b(cvc|cvv|cvn|csc)\d?\b/,
+    /\b(card|security) ?(verification )?code\b|\bcard verification\b/,
+    /pruf(nummer|ziffer)\b|\bsicherheitscode\b|\bcryptogramme\b|\b(beveiligings|veiligheids)code\b/,
+    /\b(code|codigo|codice) (de |di )?(securite|seguridad|seguranca|sicurezza)\b|\bkod (zabezpieczajacy|bezpieczenstwa)\b/,
+  ];
+  if (any(cardCode)) return 'card security code';
+
+  const cardNumber = [
+    /\b(card|cc) ?(no|num|number)\b|\b(credit|debit) ?card\b/,
+    /\b(kredit|bank)?karten ?(nummer|nr)\b|\bkreditkarte\b|\b(credit|bank)?(card|kaart) ?nummer\b/,
+    /\b(numero|n) (de |do |della |di )?(la )?(carte|tarjeta|carta|cartao)\b|\bnumer karty\b|(^| )номер карты( |$)/,
+    /\bcarte (bancaire|de credit)\b|\btarjeta de (credito|debito)\b|\bcarta di (credito|debito)\b|\bcartao de (credito|debito)\b/,
+  ];
+  if (any(cardNumber)) return 'card number';
+
+  const oneTime = [
+    /\b(otp|totp|2fa|mfa|otc)\b|\b(m|sms|mobile|push|photo|chip) ?tan\b|\bone ?time ?(pass ?)?(code|word|pin)\b/,
+    /\b(verification|verify|authentication|authenticator|auth|login|log ?in|sign ?in|confirm(ation)?|activation|access|recovery|backup|sms|text|email|temporary|two ?factor|2 ?step|device|pin) ?(code|token|pin)\b/,
+    /\b(\d+|four|six|eight) ?(digits?|characters?) (\w+ ){0,2}(code|token|pin)\b|\bpin\b/,
+    /\b(bestatigungs|verifizierungs|einmal|anmelde|zugangs|wiederherstellungs|freischalt|sms ?)(code|passwort|kennwort)\b/,
+    /\bcode (\w+ )?eingeben\b|\b\d+ ?stellige\w* (\w+ )?(code|pin|zahl)\b/,
+    /\bcode (de |d )?(verification|validation|confirmation|connexion|acces|recuperation|usage unique|a usage unique|recu)\b/,
+    /\b(codigo|clave|codice) (de |di |d )?(un solo uso|uso unico|verificacion|confirmacion|acceso|recuperacion|verificacao|confirmacao|acesso|recuperacao|verifica|conferma|accesso|recupero|monouso|sms|otp)\b/,
+    /\b(codigo|codice|code|kod|pin) (\w+ ){0,4}(digitos|cifras|cifre|chiffres|cijfers|cyfr\w*)\b/,
+    /\b(verificatie|bevestigings|herstel|inlog|toegangs)code\b|\beenmalige? code\b/,
+    /\bkod (\w+ )?(sms|weryfikacyjny|potwierdzajacy|jednorazowy|dostepu)\b|(^| )код (подтверждения|из (смс|sms))( |$)/,
+  ];
+  if (any(oneTime)) return 'one-time code';
+  // In a field of one line only: a larger one that asks for "your code" is an editor.
+  const asked = [/\b(enter|type|your) (\w+ ){0,2}code\b/, /\bcode (\w+ ){0,4}(sent|texted|emailed|app)\b/, /\btan\b/];
+  if (f.type && any(asked)) return 'one-time code';
+
+  const password = [
+    /\bpass ?(word|phrase|code)\b|\bpassw(or)?d\b|\bpwd\b|\bpasscode\b/,
+    /\b\w*(passwort|kennwort)\b|\bmot de passe\b|\bmdp\b|\bcontrasena\b|(?<!\bpalabras? )\bclave\b|\bsenha\b/,
+    /\bpalavra passe\b|\bparola d ordine\b|\bwachtwoord\b|\bhaslo\b|\bheslo\b|\blosenord\b|\bpassord\b/,
+    /\b(adgangskode|kodeord|salasana|jelszo|sifre)\b|(^| )пароль( |$)/,
+  ];
+  if (any(password)) return 'password';
+
+  // One box for each digit of a code, or a short field for digits that is called a code and nothing more.
+  if (f.digits === 1) return 'one-time code';
+  if (
+    f.digits !== undefined &&
+    f.digits <= 8 &&
+    /\b(code|codigo|codice|kod|kode|token|tan)\b|(^| )код( |$)/.test(words)
+  )
     return 'one-time code';
-  if (/\bpass ?(word|phrase|code)\b|\bpassw(or)?d\b|\bpwd\b/.test(words)) return 'password';
 }
 
 // The members of a page's objects that are used here.
@@ -127,7 +215,13 @@ interface PageNode {
 interface El extends PageNode {
   localName: string;
   id: string;
-  shadowRoot: (PageNode & { elementFromPoint(x: number, y: number): El | null; activeElement: El | null }) | null;
+  shadowRoot:
+    | (PageNode & {
+        elementFromPoint(x: number, y: number): El | null;
+        activeElement: El | null;
+        querySelectorAll(selector: string): Iterable<El>;
+      })
+    | null;
   innerText?: string;
   textContent: string | null;
   isContentEditable?: boolean;
@@ -150,9 +244,18 @@ interface El extends PageNode {
   clientTop: number;
   clientWidth: number;
   clientHeight: number;
+  offsetWidth?: number;
+  offsetHeight?: number;
   scrollHeight: number;
   scrollWidth: number;
   scrollTop: number;
+  maxLength?: number;
+  inputMode?: string;
+  style: {
+    getPropertyValue(name: string): string;
+    getPropertyPriority(name: string): string;
+    setProperty(name: string, value: string, priority: string): void;
+  };
   getAttribute(name: string): string | null;
   hasAttribute(name: string): boolean;
   matches(selector: string): boolean;
@@ -184,6 +287,8 @@ interface Style {
 interface PageEvent {
   type: string;
   isTrusted: boolean;
+  /** Of a key: the character it stands for, or its name. */
+  key?: string;
   composedPath(): PageNode[];
   preventDefault(): void;
   stopImmediatePropagation(): void;
@@ -203,7 +308,11 @@ declare const window: {
   innerHeight: number;
   scrollX: number;
   scrollY: number;
+  origin: string;
+  location: { href: string };
   addEventListener(type: string, listener: (e: PageEvent) => void, o: object): void;
+  dispatchEvent(e: unknown): boolean;
+  requestAnimationFrame(drawn: () => void): void;
   getComputedStyle(el: El): Style;
   getSelection(): { selectAllChildren(el: El): void } | null;
 };
@@ -216,7 +325,7 @@ declare const Event: new (type: string, o: object) => unknown;
 export type InPageCall = (name: string, arg?: unknown) => unknown;
 
 function install(secretOf: typeof secretKind): void {
-  const world = globalThis as { quail?: InPageCall };
+  const world = globalThis as { quail?: InPageCall; quailTold?: (what: string) => void };
   if (world.quail) return;
 
   const MAX_LINES = 3000;
@@ -310,12 +419,16 @@ function install(secretOf: typeof secretKind): void {
     return false;
   };
 
+  /** Watches a part of the page with a shadow root of its own, which a watch on the document doesn't reach into. */
+  const watchPart = (root: PageNode) => {
+    if (watched.has(root)) return;
+    watched.add(root);
+    watch(root);
+  };
+
   const childrenOf = (el: El): Iterable<PageNode> => {
     if (el.shadowRoot) {
-      if (!watched.has(el.shadowRoot)) {
-        watched.add(el.shadowRoot);
-        watch(el.shadowRoot);
-      }
+      watchPart(el.shadowRoot);
       return el.shadowRoot.childNodes;
     }
     const given = el.localName === 'slot' ? el.assignedNodes?.({ flatten: true }) : undefined;
@@ -354,6 +467,15 @@ function install(secretOf: typeof secretKind): void {
     return cut(name, NAME_CHARS);
   };
 
+  /** How many digits a field takes, when it takes nothing else (see FieldFacts.digits). */
+  const digitsOf = (el: El): number | undefined => {
+    const pattern = /^\^?(?:\\d|\[0-9\])(?:\{(?:\d+,)?(\d+)\}|([*+]))?\$?$/.exec(el.getAttribute('pattern') ?? '');
+    const numeric = ['tel', 'number'].includes(typeOf(el)) || /^(numeric|decimal|tel)$/.test(el.inputMode ?? '');
+    if (!numeric && !pattern) return;
+    if (el.maxLength !== undefined && el.maxLength > 0) return el.maxLength;
+    return pattern && !pattern[2] ? Number(pattern[1] ?? 1) : undefined;
+  };
+
   const secret = (el: El): string | undefined => {
     if (!editable(el)) return;
     if (typeOf(el) === 'password') wasPassword.add(el);
@@ -361,6 +483,7 @@ function install(secretOf: typeof secretKind): void {
     const masked = styleOf(el).webkitTextSecurity;
     return secretOf({
       type: typeOf(el),
+      digits: digitsOf(el),
       autocomplete: el.getAttribute('autocomplete') ?? '',
       words: [...attributes, namedBy(el), labelText(el)].join(' | '),
       masked: masked !== undefined && masked !== '' && masked !== 'none',
@@ -388,12 +511,12 @@ function install(secretOf: typeof secretKind): void {
 
   const factsOf = (el: El): ElementFacts => {
     const style = styleOf(el);
-    const link = el.closest('a[href]');
-    const scheme = link?.protocol ?? '';
+    const scheme = el.closest('a[href]')?.protocol ?? '';
     const chooser =
       typeOf(el) === 'file' || (el.localName === 'label' && !!el.control && typeOf(el.control) === 'file');
     return {
-      role: roleOf(el, style) ?? el.localName,
+      // Never the tag's name: a page makes those up, spaces and all, and a role stands outside the quotes.
+      role: roleOf(el, style) ?? 'element',
       name: nameOf(el),
       secret: secret(el),
       file: chooser || undefined,
@@ -455,6 +578,20 @@ function install(secretOf: typeof secretKind): void {
     return box.right + window.scrollX <= 0 || box.bottom + window.scrollY <= 0 || right;
   };
 
+  /**
+   * How much of an element shows through those around it and itself: below this, nobody reads it. White words on white
+   * and words behind a picture stay in: what lies under a text can't be told cheaply, and a guess would lose real ones.
+   */
+  const FAINT = 0.1;
+  /** The size of letters that nobody reads, in pixels. */
+  const TINY = 2;
+
+  /** Whether an element is drawn at a tenth of its size or less (`scale(0)`, turned on its edge). */
+  const shrunk = (el: El, box: Rect): boolean => {
+    const { offsetWidth: width = 0, offsetHeight: height = 0 } = el;
+    return (width > 20 && box.width <= width * 0.1) || (height > 20 && box.height <= height * 0.1);
+  };
+
   const see = (): PageLook => {
     const lines: PageLine[] = [];
     let words = '';
@@ -470,14 +607,15 @@ function install(secretOf: typeof secretKind): void {
     };
     const walked = new Set<El>();
 
-    /** `named`: the words are a label's, which its control's line has already. */
-    const walk = (el: El, named = false): void => {
+    /** `named`: the words are a label's, which its control's line has already. `shows`: how much shows of what is around. */
+    const walk = (el: El, named = false, shows = 1): void => {
       if (lines.length >= MAX_LINES || NEVER_SHOWN.has(el.localName) || walked.has(el)) return;
       const style = styleOf(el);
       if (style.display === 'none') return;
       const box = el.getBoundingClientRect();
       const ticked = ['checkbox', 'radio'].includes(typeOf(el));
-      if (!ticked && (style.opacity === '0' || outOfSight(box, style))) return;
+      const opacity = shows * Number.parseFloat(style.opacity || '1');
+      if (!ticked && (opacity < FAINT || shrunk(el, box) || outOfSight(box, style))) return;
       const seen = style.visibility === 'visible';
       if (el.localName === 'iframe' || el.localName === 'frame') {
         if (seen && box.width > 4 && box.height > 4) put({ kind: 'frame', text: '', id: numberOf(el) }, box);
@@ -494,7 +632,8 @@ function install(secretOf: typeof secretKind): void {
         return;
       }
       if (el.localName === 'svg' || el.localName === 'canvas') return;
-      const heading = /^h[1-6]$/.test(el.localName) && !el.querySelector(CONTROLS);
+      const tiny = Number.parseFloat(style.fontSize) <= TINY;
+      const heading = /^h[1-6]$/.test(el.localName) && !el.querySelector(CONTROLS) && !tiny;
       if (seen && heading) {
         const text = squeeze(shownText(el));
         if (text) put({ kind: 'heading', text: cut(text, TEXT_CHARS) }, box);
@@ -502,11 +641,11 @@ function install(secretOf: typeof secretKind): void {
       }
       const block = !style.display.startsWith('inline') && style.display !== 'contents';
       const faint = /, 0\)$/.test(style.color) && style.color.startsWith('rgba') && style.backgroundClip !== 'text';
-      const readable = seen && !faint && style.fontSize !== '0px';
+      const readable = seen && !faint && !tiny;
       const label = named || (el.localName === 'label' && !!el.control && styleOf(el.control).display !== 'none');
       if (block || el.localName === 'br') flush();
       for (const child of childrenOf(el)) {
-        if (isElement(child)) walk(child, label);
+        if (isElement(child)) walk(child, label, opacity);
         else if (child.nodeType === 3 && readable && !role && !label) {
           if (!words) above = box.bottom <= 0;
           words += child.nodeValue ?? '';
@@ -575,7 +714,7 @@ function install(secretOf: typeof secretKind): void {
     const clear = points.find(([x, y]) => countsAs(deepHit(x, y), el));
     const [x, y] = clear ?? points[0];
     const over = clear ? null : deepHit(x, y);
-    const covered = clear ? undefined : over ? `${over.localName} ${JSON.stringify(nameOf(over))}` : 'nothing to click';
+    const covered = clear ? undefined : over ? { role: roleOf(over, styleOf(over)), name: nameOf(over) } : {};
     return { ...factsOf(el), x, y, covered };
   };
 
@@ -598,8 +737,19 @@ function install(secretOf: typeof secretKind): void {
     return { ...facts, typed: true, value: squeeze(found.text) };
   };
 
+  /** quail is typing: the events that brings about are its own, and no hand's. */
+  let typing = false;
+  const type = (what: { id: number; text: string }): Typed => {
+    typing = true;
+    try {
+      return typeInto(what);
+    } finally {
+      typing = false;
+    }
+  };
+
   /** Puts `text` in a field in place of what it holds. The check and the typing are one step no script gets between. */
-  const type = ({ id, text }: { id: number; text: string }): Typed => {
+  const typeInto = ({ id, text }: { id: number; text: string }): Typed => {
     const el = elementOf(id);
     if (!el) return { gone: true };
     if (el.localName === 'select') return el.matches(':disabled') ? { ...factsOf(el), typed: false } : choose(el, text);
@@ -630,7 +780,11 @@ function install(secretOf: typeof secretKind): void {
     return { ...factsOf(el), id: numberOf(el), closed: !plain || undefined };
   };
 
-  const scroll = ({ id, dy }: { id?: number; dy: number }): { moved: boolean } => {
+  /**
+   * Scrolls by most of a page, and never by a distance the model names: the page sees how far it went, so a number would
+   * be a way to tell it something.
+   */
+  const scroll = ({ id, up }: { id?: number; up?: boolean }): { moved: boolean } => {
     const scrolls = (el: El) => el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(styleOf(el).overflowY);
     const page = document.scrollingElement;
     let target: El | undefined;
@@ -643,10 +797,13 @@ function install(secretOf: typeof secretKind): void {
     }
     if (!target) return { moved: false };
     const was = target.scrollTop;
-    const step = Math.abs(dy) === 1 ? dy * Math.round(Math.min(target.clientHeight, window.innerHeight) * 0.85) : dy;
-    target.scrollBy({ top: step, behavior: 'instant' });
+    const step = Math.round(Math.min(target.clientHeight, window.innerHeight) * 0.85);
+    target.scrollBy({ top: up ? -step : step, behavior: 'instant' });
     return { moved: target.scrollTop !== was };
   };
+
+  /** Scrolls the page itself so far that a part of a tall frame in it shows, which a click there needs. */
+  const bring = (by: number) => document.scrollingElement?.scrollBy({ top: by, behavior: 'instant' });
 
   /** Where a frame's own content starts in this one, once it is in view. */
   const frameBox = ({ id, show }: { id: number; show?: boolean }) => {
@@ -667,34 +824,176 @@ function install(secretOf: typeof secretKind): void {
     return !!el && deepHit(x, y) === el;
   };
 
-  let braced: Brace | undefined;
-  let met: Landed = { landed: false };
+  /** The fields for a secret that hold something, in this document and in what its elements show of their inside. */
+  const secretsHeld = (): El[] => {
+    const found: El[] = [];
+    for (const el of everyElement(document))
+      if (editable(el) && secret(el) && (el.value ?? shownText(el))) found.push(el);
+    return found;
+  };
+  /** How a field is hidden: as dots, or whole where its parts are drawn by the browser (a month), which has no dots. */
+  const hiding = (el: El): [name: string, value: string] =>
+    SET_WHOLE.has(typeOf(el)) ? ['opacity', '0'] : ['-webkit-text-security', 'disc'];
+  const isHidden = (el: El) => {
+    const style = styleOf(el);
+    return SET_WHOLE.has(typeOf(el)) ? style.opacity === '0' : style.webkitTextSecurity === 'disc';
+  };
+  /** The fields hidden for a picture, with what their own style said before. */
+  const hidden = new Map<El, [value: string, priority: string]>();
+
+  /** Hides what the owner typed into fields for a secret; whether they are drawn that way by now. */
+  const hide = async (): Promise<boolean> => {
+    for (const el of secretsHeld()) {
+      if (hidden.has(el)) continue;
+      const [name, value] = hiding(el);
+      hidden.set(el, [el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]);
+      el.style.setProperty(name, value, 'important');
+    }
+    if (!hidden.size) return true;
+    const drawn = new Promise<boolean>((done) => {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => done(true)));
+    });
+    const late = new Promise<boolean>((done) => {
+      setTimeout(() => done(false), 1000);
+    });
+    return (await Promise.race([drawn, late])) && [...hidden.keys()].every(isHidden);
+  };
+
+  /** Shows the fields again; whether every one that holds a secret now was hidden until this moment. */
+  const unhide = (): boolean => {
+    const all = secretsHeld().every((el) => hidden.has(el) && isHidden(el));
+    for (const [el, [value, priority]] of hidden) el.style.setProperty(hiding(el)[0], value, priority);
+    hidden.clear();
+    return all;
+  };
+
+  /** Every element of a document or of a part with a shadow root, and of the open parts in it. */
+  function* everyElement(root: { querySelectorAll(selector: string): Iterable<El> }): Generator<El> {
+    for (const el of root.querySelectorAll('*')) {
+      yield el;
+      if (el.shadowRoot) yield* everyElement(el.shadowRoot);
+    }
+  }
+
+  const SIGN_IN_WORDS =
+    /\b(user ?(name|id)?|login|log ?in|identifier|benutzer ?name|nutzername|usuario|utente|identifiant)\b/;
+  /** Whether a field is one to sign in with: for a password, a code, a user name or a passkey. */
+  const isSignInField = (el: El): boolean => {
+    if (el.localName !== 'input' || !editable(el)) return false;
+    if (/\b(username|webauthn)\b/.test((el.getAttribute('autocomplete') ?? '').toLowerCase())) return true;
+    const kind = secret(el);
+    if (kind || isSearch(el)) return kind === 'password' || kind === 'one-time code';
+    const words = ['name', 'id', 'placeholder', 'aria-label'].map((name) => el.getAttribute(name) ?? '');
+    const plain = [...words, labelText(el)].join(' ').replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2');
+    return SIGN_IN_WORDS.test(plain.replace(/[^\p{L}\p{N}]+/gu, ' ').toLowerCase());
+  };
+  const isDrawn = (el: El) => [...el.getClientRects()].length > 0 && styleOf(el).visibility === 'visible';
+  const signsIn = (): boolean => {
+    for (const el of everyElement(document))
+      if (el.localName === 'input' && isDrawn(el) && isSignInField(el)) return true;
+    return false;
+  };
+  /** Whether a field is one to look something up with, as far as the page says so itself: nobody signs in with it. */
+  const isSearch = (el: El): boolean =>
+    typeOf(el) === 'search' ||
+    el.getAttribute('role') === 'searchbox' ||
+    /^(q|query|search|search_?query)$/i.test(el.getAttribute('name') ?? '') ||
+    !!el.closest('search,[role=search]');
+
+  /** What an event of the owner's says of a sign-in. */
+  const handUse = (e: PageEvent): HandUse | undefined => {
+    const at = e.composedPath()[0];
+    const el = at && isElement(at) ? at : undefined;
+    const isKey = e.type === 'keydown';
+    // Looking through the whole page is for what may send a form, and for no key of a text.
+    const sends = e.type === 'pointerdown' || e.type === 'click' || (isKey && (e.key === 'Enter' || e.key === ' '));
+    if ((isKey && el && isSignInField(el)) || (sends && signsIn())) return 'signIn';
+    const types = e.type === 'beforeinput' || (e.type === 'keypress' && e.key?.length === 1 && e.key !== ' ');
+    return types && !(el && isSearch(el) && !signsIn()) ? 'typed' : undefined;
+  };
+
+  /**
+   * Which events get through; every document starts with none, before the page's own scripts run, and quail opens it to
+   * the owner's hand (`unbrace`) when it isn't sending anything itself. So one that loads while quail acts is shut.
+   */
+  let braced: Brace | undefined = { let: 'none' };
+  let landed = false;
+  /** What was reported already: of what quail sent last, and of the owner's hand in this document. */
+  const reported = new Set<string>();
+  const report = (what: Told, kind = Object.keys(what)[0]) => {
+    if (reported.has(kind) || !world.quailTold) return;
+    reported.add(kind);
+    world.quailTold(JSON.stringify(what));
+  };
+  /** Reports the owner's hand, unless as much or more was reported of it since quail opened the document to them. */
+  const reportHand = (e: PageEvent) => {
+    if (reported.has('signIn')) return;
+    const as = handUse(e);
+    if (!as && reported.has('typed')) return;
+    report({ hand: window.origin === 'null' ? window.location.href : window.origin, as }, as ?? 'hand');
+  };
 
   const judge = (e: PageEvent, brace: Brace): Stopped | undefined => {
     if (brace.let === 'none') return 'site';
     if (brace.let === 'keys') {
-      const el = deepActive();
-      return el && secret(el) ? 'secret' : undefined;
+      const active = deepActive();
+      if (active && secret(active)) return 'secret';
+      // Once the key has gone down, the page may move the focus (a box for each digit does).
+      if (landed || brace.id === undefined) return;
+      const el = elementOf(brace.id);
+      return el && inside(active, el) ? undefined : 'moved';
     }
     // Once the press has landed, the page may put another element under the pointer for the release.
-    if (met.landed) return;
+    if (landed) return;
     const el = elementOf(brace.id);
     return el && countsAs(e.composedPath()[0], el) ? undefined : 'moved';
   };
   const guard = (e: PageEvent) => {
-    if (!braced || !e.isTrusted) return;
+    if (!e.isTrusted || typing) return;
+    // Before the page's own scripts hear it: the click may be the one that shows a password.
+    for (const at of e.composedPath()) if (at.host && !isElement(at)) watchPart(at);
+    if (!braced) return reportHand(e);
     const why = judge(e, braced);
     if (!why) {
-      met.landed = true;
-      return;
+      landed = true;
+      return report({ landed: true });
     }
-    met.stopped ??= why;
+    report({ stopped: why });
     e.preventDefault();
     e.stopImmediatePropagation();
   };
   const INPUT = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu'];
-  for (const name of [...INPUT, 'keydown', 'keypress', 'keyup', 'beforeinput'])
-    window.addEventListener(name, guard, { capture: true });
+  /** An event quail sends itself to find out whether its listeners are still there. No page can guess its name. */
+  const PROBE = `quail-${Math.random()}`;
+  let probed = false;
+  const heard = () => {
+    probed = true;
+  };
+  const listen = () => {
+    for (const name of [...INPUT, 'keydown', 'keypress', 'keyup', 'beforeinput'])
+      window.addEventListener(name, guard, { capture: true });
+    window.addEventListener(PROBE, heard, { capture: true });
+  };
+  listen();
+  let late = false;
+  /** Listens again when a script has opened the document anew (`document.open`), which takes every listener away. */
+  const keepListening = () => {
+    probed = false;
+    window.dispatchEvent(new Event(PROBE, {}));
+    if (probed) return;
+    late = true;
+    listen();
+  };
+  // As soon as something is written there, or the owner's hand would go unheard until quail sends something itself.
+  new MutationObserver(keepListening).observe(document, { childList: true });
+
+  const brace = (to: Brace): Braced => {
+    keepListening();
+    braced = to;
+    landed = false;
+    reported.clear();
+    return { late };
+  };
 
   const calls: Record<string, (arg: never) => unknown> = {
     see,
@@ -702,6 +1001,7 @@ function install(secretOf: typeof secretKind): void {
     type,
     focused,
     scroll,
+    bring,
     frameBox,
     over,
     element: (id: number) => elementOf(id),
@@ -709,14 +1009,13 @@ function install(secretOf: typeof secretKind): void {
       const el = elementOf(id);
       return el && factsOf(el);
     },
-    brace: (to: Brace) => {
-      braced = to;
-      met = { landed: false };
-    },
+    brace,
     unbrace: () => {
       braced = undefined;
-      return met;
+      for (const kind of ['hand', 'typed', 'signIn']) reported.delete(kind);
     },
+    hide,
+    unhide,
   };
   world.quail = (name, arg) => calls[name](arg as never);
 }

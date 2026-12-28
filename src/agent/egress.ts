@@ -16,7 +16,15 @@ import {
   takesScreenPicture,
 } from '../tools/classify';
 import { type EnvValues, envValueIn, envValues } from '../tools/envvalues';
-import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
+import {
+  builtinTool,
+  type Destination,
+  type Risk,
+  savedArgs,
+  type ToolDef,
+  type ToolTraits,
+  traitsOf,
+} from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { type Reads, readsOf, readTaintReason, secretReadReason } from '../tools/sensitive';
 import { listJobs } from '../tools/shell';
@@ -52,6 +60,11 @@ import { wasInterrupted, wasUnknownTool } from './toolcall';
  * resumed or mode-switched conversation is scanned again. It stays for the rest of the conversation, through
  * compaction too: a summary can carry a secret it read, and "until the content is gone" can't be checked, so the
  * simple rule is also the safe one.
+ *
+ * A page of the browser tool where the owner may be signed in is a private read as well, but one that names its site:
+ * going on there tells nobody else, so that alone doesn't ask (readPage, taintBeside). A further site asks once, and
+ * the yes then holds for all the browser does there, until the conversation is closed. Everything else asks as after a
+ * secret. The sites are saved with the conversation, the yes isn't.
  *
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
  *
@@ -486,12 +499,12 @@ export function userTaint(content: string, cwd: string, secretsOnly?: boolean): 
 }
 
 /**
- * Whether a call can send data off this machine: a network tool, an MCP tool, a network command line, or a command
- * that runs code quail can't read.
+ * Whether a call can send data off this machine: a network tool, an MCP tool, a network command line, a command that
+ * runs code quail can't read, or one that a web page notices (ToolDef.sendsTo).
  */
 export function sendsOut(t: ToolDef, args: Record<string, unknown>, risk: Risk): boolean {
   const traits = traitsOf(t);
-  if (risk === 'network' || traits.sendsOut) return true;
+  if (risk === 'network' || traits.sendsOut || t.sendsTo?.(args) !== undefined) return true;
   if (!traits.runsCommand || typeof args.command !== 'string') return false;
   return !!commandNetworkReason(args.command) || !!commandRunsCode(args.command);
 }
@@ -513,13 +526,18 @@ export interface Egress {
   read: string;
   /** The call itself reads an ordinary file outside the project: it says nothing of the calls after it. */
   thisCall?: boolean;
+  /**
+   * The further site a browser call goes to after a signed-in page was read: one yes is enough for it, until the
+   * conversation is closed. Never after a secret, which every such call asks about.
+   */
+  covers?: string;
 }
 
 /** The approval reason shown for a call that can send out what was read, in the dialog and in a headless refusal. */
-export const egressReason = ({ read, thisCall }: Egress) =>
+export const egressReason = ({ read, thisCall, covers }: Egress) =>
   thisCall
     ? `this call ${read} and can send it out, so it asks first`
-    : `this conversation ${read}, so network calls ask first`;
+    : `this conversation ${read}, so ${covers === undefined ? 'network calls ask' : 'another site asks'} first`;
 
 /** Added to a failed command that ran offline because of what was read: why it may have failed, and what to do. */
 export const offlineNote = ({ read, thisCall }: Egress) => {
@@ -555,10 +573,22 @@ function savedReads(saved: string | null | undefined): Reads | undefined {
 /** The taint saved with a command's output while the look at it (printedTaint) is under way (fails closed). */
 const NOT_CHECKED = 'ran a command whose output was not checked for secrets before quail closed';
 
-/** One conversation's taint: the first secret it read, and apart from it the first ordinary file outside the project. */
+/** The phrase about pages where the owner may be signed in: one site, or all of them in what is saved. */
+const pageTaint = (sites: readonly string[]) =>
+  `read ${sites.length > 1 ? 'pages' : 'a page'} of ${sites.join(', ')}, where the browser may be signed in`;
+const SAVED_PAGES = /^read (?:a page|pages) of (.+), where the browser may be signed in$/;
+/** The sites that a saved phrase of pageTaint names. */
+const savedPages = (saved: string | null | undefined): string[] => SAVED_PAGES.exec(saved ?? '')?.[1].split(', ') ?? [];
+
+/**
+ * One conversation's taint: the first secret it read, and apart from it the pages it read where the owner may be signed
+ * in and the first ordinary file outside the project.
+ */
 export class EgressGuard {
-  private secret?: string;
-  private outside?: string;
+  private firstSecret?: string;
+  private firstOutside?: string;
+  /** The sites whose signed-in pages it read, in that order. */
+  private pages = new Set<string>();
   /** The outputs in the conversation that are still being judged (noteLater). */
   private judging = new Set<Promise<string | undefined>>();
   /** User messages already looked at, by identity (compaction and rewind replace the array, not the objects). */
@@ -589,14 +619,46 @@ export class EgressGuard {
    */
   private unrecorded = false;
 
-  /** The secret that tainted the conversation, or undefined: calls that can send data out ask from then on. */
+  /** The secret that tainted the conversation, or else a signed-in page: calls that can send data out ask from then on. */
   get taint(): string | undefined {
-    return this.secret;
+    return this.taintBeside(true);
   }
 
-  /** The secret it read, or else the ordinary file outside the project: neither moves to a model elsewhere unasked. */
+  /** The secret it read. Only this one ends the search for others: a page and an outside file say nothing of those. */
+  get secret(): string | undefined {
+    return this.firstSecret;
+  }
+
+  /** The first ordinary file outside the project that it read. */
+  get outside(): string | undefined {
+    return this.firstOutside;
+  }
+
+  /** Whatever it read that is more than the project: none of it moves to a model elsewhere unasked. */
   get anyRead(): string | undefined {
-    return this.secret ?? this.outside;
+    return this.taint ?? this.firstOutside;
+  }
+
+  /** Record that it read a page of a site where the owner may be signed in. */
+  readPage(site: string) {
+    this.pages.add(site);
+  }
+
+  /**
+   * The taint for a call that sends something to one site only; `true` for one that can't be told. What was read in
+   * that same site is no news to it, and a site with the owner's yes may have the news of others. A secret counts for
+   * every call.
+   */
+  taintBeside(to: Destination | true): string | undefined {
+    if (this.firstSecret) return this.firstSecret;
+    if (to !== true && to.allowed) return;
+    const other = [...this.pages].find((page) => to === true || !to.isSame(page));
+    return other === undefined ? undefined : pageTaint([other]);
+  }
+
+  /** The sites whose signed-in pages it read. */
+  get signedIn(): readonly string[] {
+    return [...this.pages];
   }
 
   /**
@@ -612,8 +674,8 @@ export class EgressGuard {
   /** Record what was read, a plain phrase being a secret; the first of each is kept, so the reason stays the same. */
   note(read: string | Reads | undefined) {
     const { secret, outside, screen }: Reads = typeof read === 'string' ? { secret: read } : (read ?? {});
-    this.secret ||= secret;
-    this.outside ||= outside;
+    this.firstSecret ||= secret;
+    this.firstOutside ||= outside;
     this.screen ||= !!screen;
   }
 
@@ -629,11 +691,13 @@ export class EgressGuard {
   }
 
   /**
-   * The taint to save with the conversation, '' for none: a resumed one takes that at its word (resume). A secret, or
-   * what may turn out to be one, comes before an ordinary file outside the project.
+   * The taint to save with the conversation, '' for none: a resumed one takes that at its word (resume). A secret comes
+   * first, then what may turn out to be one, then the signed-in pages, whose sites are all named, then an ordinary file
+   * outside the project.
    */
   get toSave(): string {
-    return this.secret ?? (this.judging.size ? NOT_CHECKED : (this.outside ?? ''));
+    if (this.firstSecret || this.judging.size) return this.firstSecret ?? NOT_CHECKED;
+    return this.pages.size ? pageTaint(this.signedIn) : (this.firstOutside ?? '');
   }
 
   /**
@@ -661,7 +725,9 @@ export class EgressGuard {
     if (!recorded && messages.length) this.unrecorded = true;
     const asked = recorded ? o.tools.filter((t) => !dependsOnServers(t)) : o.tools;
     const tools = new Map(asked.map((t) => [t.name, t]));
-    this.note(savedReads(o.saved));
+    const pages = savedPages(o.saved);
+    for (const site of pages) this.readPage(site);
+    if (!pages.length) this.note(savedReads(o.saved));
     this.scan(messages, o.cwd, tools, o.viewer3d);
     if (this.secret) return;
     const here = new Map(o.tools.map((t) => [t.name, t]));
@@ -737,8 +803,9 @@ export class EgressGuard {
     this.screen = false;
     this.picturesStay = undefined;
     this.unrecorded = false;
-    this.secret = undefined;
-    this.outside = undefined;
+    this.firstSecret = undefined;
+    this.firstOutside = undefined;
+    this.pages.clear();
     this.judging.clear();
     this.seen = new WeakSet();
     this.owned.clear();

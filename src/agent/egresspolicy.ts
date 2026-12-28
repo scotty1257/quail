@@ -6,7 +6,7 @@ import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
 import { sendsPicture } from '../tools/classify';
 import { scratchRoot } from '../tools/output';
-import { type ToolDef, traitsOf } from '../tools/registry';
+import { type Destination, type ToolDef, traitsOf } from '../tools/registry';
 import type { Reads } from '../tools/sensitive';
 import {
   callReads,
@@ -43,16 +43,22 @@ export class EgressPolicy {
   constructor(private s: EgressHost) {}
 
   /**
-   * What a call is judged under: the secret the conversation read, or else what this call reads itself
-   * (`curl -d @../x`). An ordinary file outside the project counts for the call that reads it and no other. So does a
-   * picture of the screen, but only where the line itself says that it sends something: any other runs as it would have,
-   * with the network on in the sandbox, since nobody has tried whether `screencapture` works there without it.
-   * `reads` is what the call reads, for a caller that has looked.
+   * What a call is judged under: the secret the conversation read, or a page where the owner may be signed in, or else
+   * what this call reads itself (`curl -d @../x`). An ordinary file outside the project counts for the call that reads
+   * it and no other. So does a picture of the screen, but only where the line itself says that it sends something: any
+   * other runs as it would have, with the network on in the sandbox, since nobody has tried whether `screencapture`
+   * works there without it. `reads` is what the call reads, for a caller that has looked.
+   *
+   * For a call that sends to one site only, the signed-in pages of that site are left out, and all of them once the
+   * owner said yes to the site; until then the question is one for the site (Egress.covers).
    */
   callEgress(t: ToolDef, args: Record<string, unknown>, reads?: Reads): Egress | undefined {
     if (!this.guardOn()) return undefined;
-    const known = this.egressTaint();
-    if (known) return { read: known };
+    const to = t.sendsTo?.(args);
+    const known = this.egressTaint(to);
+    // Where there is no secret, and somebody to ask, a page is what it is about.
+    const isPage = typeof to === 'object' && !this.s.egress.secret && !this.s.unattended;
+    if (known) return { read: known, ...(isPage && { covers: to.site }) };
     const { secret, outside, screen } = reads ?? this.readsOfCall(t, args);
     if (secret) return { read: secret };
     if (outside) return { read: outside, thisCall: true };
@@ -62,12 +68,12 @@ export class EgressPolicy {
 
   /**
    * What a call reads as the disk is now (callReads), also when the guard's questions are off. Once a secret is known,
-   * only a picture of the screen adds to it, and the disk isn't looked at.
+   * only a picture of the screen adds to it, and the disk isn't looked at. A signed-in page says nothing of secrets.
    */
   readsOfCall(t: ToolDef, args: Record<string, unknown>): Reads {
     this.scan();
     const context = this.taintContext(t);
-    return this.s.egress.taint ? callTookScreen(t.name, args, context) : callReads(t.name, args, context);
+    return this.s.egress.secret ? callTookScreen(t.name, args, context) : callReads(t.name, args, context);
   }
 
   /**
@@ -76,6 +82,14 @@ export class EgressPolicy {
    */
   noteBeforeRun(t: ToolDef, args: Record<string, unknown>, found: Reads): void {
     this.s.egress.note(readsBeforeRun(t.name, args, this.taintContext(t), found));
+  }
+
+  /**
+   * The sites whose signed-in pages the conversation read, from which a browser call leads to no further one unasked.
+   * None once it has read a secret, too: every such call asks then, and the yes is to that call wherever it leads.
+   */
+  signedInRead(): readonly string[] {
+    return this.guardOn() && !this.s.egress.secret ? this.s.egress.signedIn : [];
   }
 
   /**
@@ -134,18 +148,20 @@ export class EgressPolicy {
   }
 
   /**
-   * The secret that tainted this conversation, when the egress guard is on. With nobody there to ask, an ordinary file
-   * outside the project counts too.
+   * The secret or the signed-in page that tainted this conversation, when the egress guard is on. With nobody there to
+   * ask, an ordinary file outside the project counts too. For a call that sends to one site only (`to`), a signed-in
+   * page counts only when it is news there (EgressGuard.taintBeside).
    */
-  egressTaint(): string | undefined {
-    const read = this.anyRead();
-    return this.s.unattended ? read : read && this.s.egress.taint;
+  egressTaint(to: Destination | true = true): string | undefined {
+    if (this.anyRead() === undefined) return undefined;
+    const { egress, unattended } = this.s;
+    return egress.taintBeside(to) ?? (unattended ? egress.outside : undefined);
   }
 
   /**
    * What the conversation read that keeps it from a model elsewhere its owner didn't choose (Session.sendsOutTo), when
-   * the egress guard is on: a secret, or else an ordinary file outside the project. Scans the messages it hasn't looked
-   * at yet first.
+   * the egress guard is on: a secret, a signed-in page, or else an ordinary file outside the project. Scans the messages
+   * it hasn't looked at yet first.
    */
   anyRead(): string | undefined {
     if (!this.guardOn()) return undefined;

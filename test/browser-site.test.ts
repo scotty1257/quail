@@ -121,10 +121,34 @@ describe('which requests of a page go out', () => {
     expect(ask({ ...LOCAL, kind: 'page', allowed: (key) => key === 'localhost:4000' })).toContain('use open');
   });
 
+  it('lets no public page lead to a port of this Mac that has a yes, however it does', () => {
+    const page = { ...LOCAL, kind: 'page', allowed: () => true } as const;
+    const cant = "a page from the internet can't lead there: use open with that address";
+    expect(ask({ ...page, from: [PAGE] })).toContain(cant); // a link or a redirect without a word of where it is from
+    expect(ask({ ...page, says: [PAGE] })).toContain(cant);
+    expect(ask({ ...page, says: [DEV, PAGE] })).toContain(cant);
+    expect(ask({ ...page, says: ['null'] })).toContain(cant); // a form in a sandboxed frame
+    expect(ask({ ...page, from: ['an unknown address'] })).toContain(cant);
+    expect(ask({ ...page, from: [DEV], wasPublic: true })).toContain(cant);
+    expect(ask({ ...page, from: [DEV], says: [DEV], wasPublic: true })).toBeUndefined();
+    expect(ask({ ...page, from: [DEV] })).toBeUndefined();
+    expect(ask({ ...page, from: [PAGE], allowed: () => false })).toContain("hasn't allowed yet");
+  });
+
+  it('lets a page of this Mac lead on in its own site without a yes, as the owner went there', () => {
+    const page = { ...LOCAL, kind: 'page' } as const;
+    expect(ask({ ...page, from: [DEV] })).toBeUndefined();
+    expect(ask({ ...page, from: ['http://127.0.0.1:3000/a'], says: [DEV] })).toBeUndefined();
+    expect(ask({ ...page, from: ['http://localhost:4000/'] })).toContain("hasn't allowed yet");
+    expect(ask({ ...page, from: [DEV], says: [PAGE] })).toContain("hasn't allowed yet");
+    expect(ask({ ...page, from: [DEV], wasPublic: true })).toContain("hasn't allowed yet");
+    expect(ask({ ...page, from: [DEV, PAGE] })).toContain("hasn't allowed yet");
+  });
+
   it('lets a page of this Mac use its other servers', () => {
     expect(ask({ ...LOCAL, from: [DEV] })).toBeUndefined();
     expect(ask({ ...LOCAL, kind: 'frame', from: [DEV] })).toBeUndefined();
-    expect(ask({ ...LOCAL, from: [DEV], says: 'http://localhost:4000/' })).toBeUndefined();
+    expect(ask({ ...LOCAL, from: [DEV], says: ['http://localhost:4000/'] })).toBeUndefined();
   });
 
   it('keeps a public page off the servers of this Mac, whatever was allowed', () => {
@@ -132,19 +156,19 @@ describe('which requests of a page go out', () => {
     for (const kind of ['frame', 'part'] as const) {
       expect(ask({ ...LOCAL, kind, from: [PAGE], allowed })).toContain("page from the internet can't");
       expect(ask({ ...LOCAL, kind, from: [DEV, PAGE], allowed })).toContain("page from the internet can't");
-      expect(ask({ ...LOCAL, kind, from: [DEV], says: PAGE, allowed })).toContain("page from the internet can't");
-      expect(ask({ ...LOCAL, kind, from: [PAGE], says: DEV, allowed })).toContain("page from the internet can't");
+      expect(ask({ ...LOCAL, kind, from: [DEV], says: [PAGE], allowed })).toContain("page from the internet can't");
+      expect(ask({ ...LOCAL, kind, from: [PAGE], says: [DEV], allowed })).toContain("page from the internet can't");
     }
   });
 
   it('judges a request from no known page by the origin it names, and refuses one that names none', () => {
-    expect(ask({ ...LOCAL, says: DEV })).toBeUndefined();
-    expect(ask({ ...LOCAL, says: PAGE })).toContain("page from the internet can't");
+    expect(ask({ ...LOCAL, says: [DEV] })).toBeUndefined();
+    expect(ask({ ...LOCAL, says: [PAGE] })).toContain("page from the internet can't");
     expect(ask({ ...LOCAL })).toContain("page from the internet can't");
   });
 
   it('refuses a request without an origin while a public page has only just left the frame', () => {
     expect(ask({ ...LOCAL, from: [DEV], wasPublic: true })).toContain("page from the internet can't");
-    expect(ask({ ...LOCAL, from: [DEV], wasPublic: true, says: DEV })).toBeUndefined();
+    expect(ask({ ...LOCAL, from: [DEV], wasPublic: true, says: [DEV] })).toBeUndefined();
   });
 });

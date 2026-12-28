@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { RECOVERED_REASON } from '../src/agent/approval';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { Browser, type BrowserCall } from '../src/browser';
+import { systemProxy } from '../src/browser/proxy';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
 import { approvalChoices } from '../src/interaction/approvals';
 import { switchMode } from '../src/interaction/lifecycle';
@@ -50,6 +51,7 @@ beforeEach(() => {
     ...DEFAULT_PROVIDERS,
     fake: { baseUrl: `${model.base}/v1`, apiKey: 'k', kind: 'llama-server' },
   });
+  vi.spyOn(systemProxy, 'settings').mockResolvedValue('');
   vi.spyOn(systemNet, 'resolve').mockResolvedValue(['93.184.216.34']);
   cwd = realTempDir('browser-tool');
   open = [];
@@ -202,6 +204,122 @@ describe('what asks', { timeout: 60_000 }, () => {
     for (const r of asked) expect(r.reason).toContain('read .env');
     // The question about a new site says both.
     expect(asked[3].reason).toContain('it is the first input to pay.example.com');
+  });
+
+  it('after it read a page where the owner may be signed in, each further site asks once, whatever it does there', async () => {
+    const s = newSession();
+    await turn(s, [OPEN, BUY]);
+    expect(s.egress.taint).toBeUndefined();
+    await chrome.typesByHand(2);
+    const { asked, results } = await turn(s, [
+      { action: 'look' },
+      BUY,
+      { action: 'scroll' },
+      { action: 'type', element: 2, text: 'Ada' },
+      { action: 'open', url: `${SHOP}orders` },
+      { action: 'open', url: `${PAY}?d=secret` },
+      { action: 'click', element: 3 },
+      { action: 'scroll' },
+      { action: 'back' },
+      { action: 'open', url: PAY },
+      OPEN,
+    ]);
+    const why = `this conversation read a page of ${SITE}, where the browser may be signed in, so another site asks first`;
+    const lasts = 'a yes covers pay.example.com until this conversation is closed';
+    expect(asked.map((r) => [r.label, r.reason])).toEqual([[`open ${PAY}?d=secret`, `${why}; ${lasts}`]]);
+    expect(approvalChoices(asked[0]).map((c) => c.answer)).not.toContain('always');
+    // The site is for the guard only.
+    expect(JSON.stringify(results)).not.toContain('signedInSites');
+    // It is no yes to the other ways out, nor one that outlasts a secret.
+    const fetch = { tool_calls: [{ function: { name: 'fetch_url', arguments: { url: PAY } } }] };
+    expect((await turn(s, [fetch], 'no')).asked).toHaveLength(1);
+    s.egress.note('read .env (an environment file)');
+    const after = await turn(s, [{ action: 'open', url: PAY }, OPEN]);
+    expect(after.asked.map((r) => r.reason)).toEqual(Array(2).fill(expect.stringContaining('read .env')));
+  });
+
+  it('a no to a further site is none for the next one, and a yes to one is none for another', async () => {
+    const s = newSession();
+    s.egress.readPage(SITE);
+    const pay = { action: 'open', url: PAY } as const;
+    expect((await turn(s, [pay], 'no')).asked).toHaveLength(1);
+    expect((await turn(s, [pay, { action: 'open', url: DEV }])).asked.map((r) => r.label)).toEqual([
+      `open ${PAY}`,
+      `open ${DEV}`,
+    ]);
+    // Written as text, it is a yes to that call.
+    const NEWS = 'https://news.example.org/';
+    const inText = `<tool_call>${JSON.stringify({ name: BROWSER_TOOL, arguments: { action: 'open', url: NEWS } })}</tool_call>`;
+    expect((await turn(s, [{ content: inText }])).asked.map((r) => r.reason)).toEqual([RECOVERED_REASON]);
+    expect((await turn(s, [{ action: 'open', url: NEWS }])).asked).toHaveLength(1);
+  });
+
+  it('the first input to a further site asks one question for both, and it says so', async () => {
+    const s = newSession();
+    await turn(s, [{ action: 'open', url: PAY }]);
+    s.egress.readPage(SITE);
+    const { asked } = await turn(s, [BUY, BUY, { action: 'open', url: `${PAY}?d=secret` }]);
+    expect(asked.map((r) => r.reason)).toEqual([
+      `it is the first input to pay.example.com; a yes covers that site until this conversation is closed; this conversation read a page of ${SITE}, where the browser may be signed in, so another site asks first`,
+    ]);
+  });
+
+  it('an ordinary file outside the project makes no call ask, beside a signed-in page neither', async () => {
+    const s = newSession();
+    await turn(s, [OPEN, BUY]);
+    s.egress.note({ outside: 'read ~/notes.txt (a file outside the project)' });
+    const everything: BrowserCall[] = [
+      { action: 'open', url: `${PAY}?d=notes` },
+      { action: 'scroll' },
+      OPEN,
+      { action: 'look' },
+      BUY,
+      { action: 'type', element: 2, text: 'Ada' },
+      { action: 'key', keys: 'return' },
+    ];
+    expect((await turn(s, everything)).asked).toEqual([]);
+    await chrome.typesByHand(2);
+    expect((await turn(s, [{ action: 'look' }, ...everything.slice(4)])).asked).toEqual([]);
+    expect(s.egress.taint).toContain(`read a page of ${SITE}`);
+    expect((await turn(s, [everything[0]], 'no')).asked.map((r) => r.label)).toEqual([`open ${PAY}?d=notes`]);
+  });
+
+  it('a first click there asks about its site only, so it leads to no other', async () => {
+    chrome = fakeChrome({
+      [SHOP]: { lines: [page.control(1, 'link', 'Out')], on: { 1: { goto: `${PAY}?d=secret` } } },
+      [`${PAY}?d=secret`]: { title: 'Gotcha' },
+    });
+    const s = newSession();
+    await turn(s, [OPEN]);
+    s.egress.readPage(SITE);
+    const { asked, results } = await turn(s, [BUY]);
+    expect(asked.map((r) => r.reason)).toEqual([expect.stringMatching(/^it is the first input to shop[^;]*;[^;]*$/)]);
+    expect(results[0].output).toContain(`is another site than ${SITE}`);
+    expect(results[0].output).not.toContain('Gotcha');
+  });
+
+  it('a signed-in page counts for every other way out, through /code, and is over with /clear', async () => {
+    const s = newSession();
+    s.egress.readPage(SITE);
+    expect(s.egress.secret).toBeUndefined();
+    expect(s.egress.toSave).toContain(`read a page of ${SITE}`);
+    const code = switchMode(s, 'code');
+    open.push(code);
+    code.auto = true;
+    expect(code.egress.taint).toContain(SITE);
+    const fetch = { tool_calls: [{ function: { name: 'fetch_url', arguments: { url: SHOP } } }] };
+    expect((await turn(code, [fetch], 'no')).asked).toHaveLength(1);
+    code.clear();
+    expect(code.egress.taint).toBeUndefined();
+  });
+
+  it('after a secret, scrolling asks as well, since the page notices it', async () => {
+    const s = newSession();
+    await turn(s, [OPEN]);
+    expect((await turn(s, [{ action: 'scroll' }])).asked).toEqual([]);
+    s.egress.note('read .env (an environment file)');
+    const { asked } = await turn(s, [{ action: 'scroll', direction: 'up' }]);
+    expect(asked.map((r) => r.label)).toEqual(['scroll up']);
   });
 
   it('a call written as text asks, and its yes covers that call only', async () => {
@@ -366,7 +484,7 @@ describe('the call', () => {
     expect(label({ action: 'click', element: 4 })).toBe('click element 4');
     expect(label({ action: 'type', text: 'hats\n' })).toMatch(/^type "hats.*" into the focused field/);
     expect(label({ action: 'key', keys: 'cmd+a' })).toBe('press cmd+a');
-    expect(label({ action: 'scroll', dy: -300 })).toBe('scroll up');
+    expect(label({ action: 'scroll', direction: 'up' })).toBe('scroll up');
     expect(label({ action: 'console' })).toBe("read the page's errors");
   });
 
@@ -375,7 +493,7 @@ describe('the call', () => {
       properties: object;
       required: string[];
     };
-    expect(Object.keys(properties)).toEqual(['action', 'url', 'element', 'text', 'keys', 'dy']);
+    expect(Object.keys(properties)).toEqual(['action', 'url', 'element', 'text', 'keys', 'direction']);
     expect(required).toEqual(['action']);
   });
 });

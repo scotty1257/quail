@@ -13,10 +13,22 @@ import { serverEnv } from '../util/childenv';
 import { notOwnersHome } from '../util/ownhome';
 import { within } from '../util/within';
 import { BrowserError } from './errors';
-import { inPageScript } from './inpage';
+import { inPageScript, TOLD } from './inpage';
 import { type CdpEvent, CdpPipe, type EventParams } from './pipe';
-import { HostReach, type PageRequest, requestRefusal } from './site';
-import { type Frame, pageWords, shownAddress, Tab, WORLD } from './tab';
+import { systemProxy, usesProxy } from './proxy';
+import { type Cookie, SignedIn } from './signedin';
+import { HostReach, type PageRequest, requestRefusal, USE_OPEN } from './site';
+import {
+  type Frame,
+  pageWords,
+  type SetOff,
+  shownAddress,
+  Tab,
+  type TabBrowser,
+  WORLD,
+  wasPublic,
+  wholeAddress,
+} from './tab';
 
 /** The browsers quail can drive, all built on Chrome's engine, in the order they are tried. */
 const APPS = [
@@ -59,15 +71,32 @@ const flags = (profile: string) => [
   '--disable-backgrounding-occluded-windows',
   '--disable-renderer-backgrounding',
   '--disable-background-timer-throttling',
-  // A page kept for the back button would come back without the events that tell quail of its frames.
-  '--disable-features=BackForwardCache',
-  // WebRTC goes around the request rules below; without UDP it can't probe the local network.
-  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+  // A page kept for the back button would come back without the events that tell quail of its frames. FedCM is Chrome's
+  // own dialog for signing in, which no page's event would tell of (see SignedIn); pages have another way without it.
+  '--disable-features=BackForwardCache,FedCm',
+  // WebRTC goes around the request rules below. No UDP, which leaves TCP through a relay the page names: Chrome's own
+  // check stops that one from an address of the local network, but not from a name that leads there. So the pages of
+  // the internet don't get WebRTC at all (WITHOUT_WEBRTC).
+  '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+  '--enable-features=LocalNetworkAccessChecksWebRTC',
 ];
+
+/**
+ * Takes WebRTC away from the pages of the internet, before their own scripts run: with it, one could connect to the
+ * local network by a name that leads there (see flags). Pages of this Mac keep it, since the owner may be building
+ * something with it. A hurdle and no wall: it runs among the page's own scripts, and one that finds a fresh copy of the
+ * constructor somewhere has it back.
+ */
+const WITHOUT_WEBRTC = [
+  'if (!/^(localhost|127[.]0[.]0[.]1|\\[::1\\]|.+[.]localhost)$/.test((URL.parse(self.origin) ?? {}).hostname))',
+  "  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) delete self[name];",
+].join('\n');
 
 /** The conversation a page belongs to: it says which sites the owner allowed, and hears of pages that come and go. */
 export interface TabOwner {
   allows(site: string): boolean;
+  /** Why a page may not go to an address after what quail did, though the rules let it, as a phrase like theirs. */
+  strays(tab: Tab, url: string): string | undefined;
   /** A page opened a window or tab of its own, or the owner did in the window. */
   opened(tab: Tab): void;
   closed(tab: Tab): void;
@@ -81,15 +110,15 @@ const ATTACH = {
   filter: [{ type: 'page' }, { type: 'iframe' }, { exclude: true }],
 };
 
-/** How long after a public page left a frame a request without an origin may still be that page's (requestRefusal). */
-const LEFT_BEHIND_MS = 2000;
+/** How long a trip may be under way that a page started before Chrome passed its words on (Tab.setOff). */
+const UNHEARD_MS = 1000;
 
 /**
  * quail's Chrome: one process for each profile folder, shared by the conversations of this quail, each with pages of
  * its own. It judges every request before it goes out, whichever page, frame or worker asks, and refuses downloads,
  * file choosers and permissions for all of them.
  */
-export class Chrome {
+export class Chrome implements TabBrowser {
   private static running = new Map<string, Promise<Chrome>>();
 
   readonly pipe: CdpPipe;
@@ -100,13 +129,25 @@ export class Chrome {
   /** Windows quail asked for whose page isn't known yet: a page without an owner may be one of them. */
   private asked = 0;
   private hosts = new HostReach((host) => systemNet.resolve(host));
+  /** The sessions whose words Chrome doesn't pass on yet, and when there was one last. */
+  private deaf = new Set<string>();
+  private deafAt = 0;
   private closing = false;
   private exited: Promise<void>;
   private code?: number | null;
+  proxied = false;
 
-  private constructor(private child: ChildProcess) {
+  private constructor(
+    private child: ChildProcess,
+    readonly signedIn: SignedIn,
+  ) {
     const [, , , commands, answers] = child.stdio as unknown as Duplex[];
-    this.pipe = new CdpPipe(commands, answers, (e) => this.on(e));
+    const broken = (why: BrowserError) => {
+      this.closing = true;
+      this.pipe.end(why);
+      child.kill('SIGKILL');
+    };
+    this.pipe = new CdpPipe(commands, answers, (e) => this.on(e), broken);
     this.exited = new Promise((resolve) => {
       const end = (code: number | null) => {
         this.code = code;
@@ -125,7 +166,10 @@ export class Chrome {
   static async start(): Promise<Chrome> {
     const profile = browserDir();
     const running = await Chrome.running.get(profile)?.catch(() => undefined);
-    if (running && !running.closing) return running;
+    if (running && !running.closing) {
+      await running.lookForProxy();
+      return running;
+    }
     await running?.exited;
     // Another conversation may have started it during the wait.
     const started = Chrome.running.get(profile);
@@ -144,11 +188,15 @@ export class Chrome {
     if (!bin) throw new BrowserError(NO_BROWSER, 'no-browser');
     await profileFree(profile);
     ensurePrivateDir(profile);
+    const signedIn = new SignedIn(profile, async () => {
+      const { cookies } = await chrome.pipe.send<{ cookies: Cookie[] }>('Storage.getCookies');
+      return cookies;
+    });
     const child = spawn(bin, flags(profile), {
       stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
       env: serverEnv(),
     });
-    const chrome = new Chrome(child);
+    const chrome = new Chrome(child, signedIn);
     try {
       await chrome.setUp();
       return chrome;
@@ -162,13 +210,20 @@ export class Chrome {
     }
   }
 
+  /** The network settings can change while the browser runs, so each page that is opened looks at them anew. */
+  private async lookForProxy(): Promise<void> {
+    this.proxied = usesProxy(await systemProxy.settings());
+  }
+
   /** The rules that hold for the whole browser, in place before it has a page. One that fails keeps it from starting. */
   private async setUp(): Promise<void> {
     await this.pipe.send('Browser.getVersion', {}, { ms: START_MS });
+    await this.lookForProxy();
     await this.pipe.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
     await this.pipe.send('Browser.setDownloadBehavior', { behavior: 'deny', eventsEnabled: true });
     // Granting nothing refuses everything else: camera, location, notifications, the local network, the clipboard.
     await this.pipe.send('Browser.grantPermissions', { permissions: [] });
+    await this.signedIn.readCookies();
     await this.pipe.send('Target.setAutoAttach', ATTACH);
   }
 
@@ -219,16 +274,31 @@ export class Chrome {
   private dropTab(tab: Tab): void {
     if (!this.tabs.delete(tab.target)) return;
     tab.gone = true;
-    for (const [session, of] of this.sessions) if (of === tab) this.sessions.delete(session);
+    for (const [session, of] of this.sessions) if (of === tab) this.dropSession(session);
     this.owners.get(tab)?.closed(tab);
     this.owners.delete(tab);
     if (this.code === undefined) void this.quitWhenEmpty();
+  }
+
+  private dropSession(session: string): void {
+    this.sessions.delete(session);
+    this.hears(session);
+  }
+
+  /** Chrome passes on the words of a session from now on, or there is nobody left there to have any. */
+  private hears(session: string): void {
+    if (this.deaf.delete(session)) this.deafAt = Date.now();
+  }
+
+  hearsAll(): boolean {
+    return !this.deaf.size && Date.now() - this.deafAt > UNHEARD_MS;
   }
 
   private on(e: CdpEvent): void {
     const { method, params: p, sessionId } = e;
     if (method === 'Target.attachedToTarget') this.attached(p, sessionId);
     else if (method === 'Target.detachedFromTarget') this.detached(p.sessionId);
+    else if (method === 'Page.frameRequestedNavigation') this.wanted(p);
     else if (method === 'Fetch.requestPaused') void this.judge(p);
     else if (method === 'Browser.downloadWillBegin') this.download(p);
     else if (sessionId) this.sessions.get(sessionId)?.on(e);
@@ -242,9 +312,15 @@ export class Chrome {
     const inTab = parent === undefined ? undefined : this.sessions.get(parent);
     if (inTab) {
       this.sessions.set(session, inTab);
-      inTab.frameSession(target.targetId, session);
+      inTab.frameSession(target.targetId, session, target.url);
     } else {
-      const tab = new Tab(this.pipe, target.targetId, session);
+      const tab = new Tab(this.pipe, target.targetId, session, this);
+      tab.byPage = target.openerId !== undefined;
+      if (opener) {
+        const { freed } = opener;
+        const tellsOpener = target.canAccessOpener !== false;
+        Object.assign(tab, { from: opener.asOpener(), freed, tellsOpener });
+      }
       this.tabs.set(target.targetId, tab);
       this.sessions.set(session, tab);
       const owner = opener && this.owners.get(opener);
@@ -266,16 +342,31 @@ export class Chrome {
     }
   }
 
+  /** A page asked for a trip of a frame, which can be another window's: the word comes from the page that asked. */
+  private wanted(p: EventParams): void {
+    const known = this.tabOf(p.frameId);
+    known?.tab.wants(known.frame, p);
+  }
+
   private prepare(session: string, page: boolean): void {
     const send = (method: string, params: object = {}) =>
       // The page can be gone again before it was ever shown; its events then say so.
-      void this.pipe.send(method, params, { session }).catch(() => {});
-    send('Page.enable');
+      this.pipe.send(method, params, { session }).catch(() => {});
+    this.deaf.add(session);
+    void send('Page.enable').then(() => this.hears(session));
     send('Page.setInterceptFileChooserDialog', { enabled: true, cancel: true });
     send('Page.addScriptToEvaluateOnNewDocument', { source: inPageScript(), worldName: WORLD, runImmediately: true });
+    send('Page.addScriptToEvaluateOnNewDocument', { source: WITHOUT_WEBRTC, runImmediately: true });
     send('Runtime.enable');
-    send('Network.enable');
+    // Only quail's own world has it, so no page can speak for the script. After Runtime.enable: a window that shares its
+    // opener's process has its first document already, and a binding made before that is one Chrome never tells of.
+    send('Runtime.addBinding', { name: TOLD, executionContextName: WORLD });
+    // Without what the pages send, which quail has no use for.
+    send('Network.enable', { maxPostDataSize: 1 });
     send('Log.enable');
+    // A worker of an earlier visit would answer a page itself and send on what it likes, without a request that quail
+    // could judge. None is let in either (judge), so an app's own service worker doesn't run in this browser.
+    send('Network.setBypassServiceWorker', { bypass: true });
     if (page) {
       send('Page.setPrerenderingAllowed', { isAllowed: false });
       // So that a page in a window behind others takes the focus and keys as if it were in front.
@@ -288,7 +379,7 @@ export class Chrome {
   private detached(session: string | undefined): void {
     const tab = session === undefined ? undefined : this.sessions.get(session);
     if (!tab || session === undefined) return;
-    this.sessions.delete(session);
+    this.dropSession(session);
     if (tab.session === session) this.dropTab(tab);
     else tab.worldGone(undefined, session);
   }
@@ -310,47 +401,70 @@ export class Chrome {
   /** Lets a request go out or stops it (requestRefusal). Whatever goes wrong on the way stops it. */
   private async judge(p: EventParams): Promise<void> {
     const { requestId, request } = p;
+    const document = p.resourceType === 'Document';
     let refusal: string | undefined = "couldn't be judged";
+    let setOff: SetOff = { by: 'input', free: false };
     try {
-      refusal = request && (await this.refusalOf(p, request));
+      const at = document ? this.tabOf(p.frameId) : undefined;
+      if (at && request) setOff = await at.tab.setOff(at.frame, p, request.url);
+      // One without its request was too large to be read (CdpPipe): nobody knows where it goes.
+      if (request) refusal = await this.refusalOf(p, request, setOff);
     } catch {}
     const known = this.tabOf(p.frameId);
-    const document = p.resourceType === 'Document';
     if (!refusal) {
-      if (document && known) known.frame.coming = true;
+      if (document && known && request) known.tab.expect(known.frame, p, request.url, setOff);
       return void this.pipe.send('Fetch.continueRequest', { requestId }).catch(() => {});
     }
-    const told = `${shownAddress(request?.url ?? 'an address')}, which ${refusal}`;
-    if (document) known?.tab.note(`quail stopped the page from going to ${told}.`);
-    known?.tab.log(`blocked request ${told}`);
+    const url = request?.url ?? '';
+    const address = refusal.includes(USE_OPEN) ? wholeAddress(url) : shownAddress(url);
+    if (document) known?.tab.note(`quail stopped the page from going to ${address}, which ${refusal}.`, known.frame);
+    known?.tab.log(`blocked request ${shownAddress(url)}, which ${refusal}`, known.frame);
     // A page that is stopped leaves the one before it standing; a part of it is just missing.
     const errorReason = document ? 'Aborted' : 'BlockedByClient';
     void this.pipe.send('Fetch.failRequest', { requestId, errorReason }).catch(() => {});
   }
 
-  private async refusalOf(p: EventParams, request: NonNullable<EventParams['request']>): Promise<string | undefined> {
+  private async refusalOf(
+    p: EventParams,
+    request: NonNullable<EventParams['request']>,
+    setOff: SetOff,
+  ): Promise<string | undefined> {
+    // Even one that answers nothing can send the pages of its site elsewhere (`client.navigate`), without a word for it.
+    if (Object.keys(request.headers).some((name) => name.toLowerCase() === 'service-worker')) return SERVICE_WORKER;
     const known = this.tabOf(p.frameId);
     const reach = await this.hosts.of(request.url);
     const kind = p.resourceType !== 'Document' ? 'part' : known?.frame === known?.tab.top ? 'page' : 'frame';
     if (kind === 'part' && reach === 'local' && known) await known.tab.arrival(known.frame);
-    return requestRefusal({ url: request.url, reach, kind, ...this.asker(kind, request.headers, known) });
+    const says = [request.headers.Origin, request.headers.Referer].filter((name) => name !== undefined);
+    const allowed = (site: string) => (known && this.owners.get(known.tab)?.allows(site)) ?? false;
+    const from = kind === 'page' && known ? known.tab.origins(p, request.url) : this.asker(kind, known);
+    // Where the owner goes by themselves is up to them, but for what isn't this Mac's nor the internet's.
+    if (setOff.by === 'owner' && p.redirectedRequestId === undefined && (reach === 'public' || reach === 'local'))
+      return;
+    const refusal = requestRefusal({ url: request.url, reach, kind, says, allowed, ...from });
+    if (refusal || kind === 'part' || !known) return refusal;
+    // What a page has in a frame it can send anywhere by itself; what was typed there goes by a link or a form.
+    const isFree = setOff.free || (kind === 'frame' && setOff.by === 'page');
+    if (isFree || (setOff.by === 'quail' && p.redirectedRequestId === undefined)) return;
+    return this.owners.get(known.tab)?.strays(known.tab, request.url);
   }
 
+  /** Who asks for a frame's page or a part of one: the frame and those around it. */
   private asker(
     kind: PageRequest['kind'],
-    headers: Record<string, string>,
     known: { tab: Tab; frame: Frame } | undefined,
-  ): Pick<PageRequest, 'from' | 'says' | 'wasPublic' | 'allowed'> {
-    const owner = known && this.owners.get(known.tab);
-    const chain = known ? known.tab.chain(known.frame) : [];
+  ): Pick<PageRequest, 'from' | 'wasPublic'> {
+    if (!known) return { from: [] };
+    const { tab, frame } = known;
+    const around = tab.chain(frame);
     return {
-      from: chain.slice(kind === 'frame' ? 1 : 0).map((f) => (known as { tab: Tab }).tab.addressOf(f)),
-      says: headers.Referer ?? headers.Origin,
-      wasPublic: chain.some((f) => Date.now() - (f.wasPublicAt ?? 0) < LEFT_BEHIND_MS),
-      allowed: (site) => owner?.allows(site) ?? false,
+      from: around.slice(kind === 'frame' ? 1 : 0).map((f) => tab.addressOf(f)),
+      wasPublic: around.some(wasPublic),
     };
   }
 }
+
+const SERVICE_WORKER = "is a service worker, and those don't run in this browser";
 
 const plainReason = (e: unknown) => (e instanceof Error ? e.message.replace(/\.$/, '') : String(e));
 

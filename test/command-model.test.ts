@@ -233,6 +233,16 @@ describe('a command that names a hosted model once the conversation has read a s
     expect(said).toContain(`this conversation ${outside}, and hosted/m1 runs at hosted.`);
   });
 
+  it('stays on the conversation’s model after a page where the owner may be signed in too', () => {
+    const s = session('small');
+    s.egress.readPage('shop.test');
+    const taint = 'read a page of shop.test, where the browser may be signed in';
+    expect(s.sendsOutTo('hosted/m1')).toMatchObject({ taint });
+    const { unpin, kept: said } = pinForTurn(s, { model: 'hosted/m1' });
+    unpin();
+    expect(said).toContain(`this conversation ${taint}, and hosted/m1 runs at hosted.`);
+  });
+
   it('names the file it read on one line', () => {
     const s = session('small');
     s.egress.note('read a secret (~/.ssh/one\ntwo)');

@@ -959,6 +959,22 @@ describe('the taint saved with the session', () => {
     expect(netAsks(await turn(await session({}, [], named), [send], 'no'))).toHaveLength(1);
   });
 
+  it('pages where the owner may be signed in are all known again once the conversation is reopened', async () => {
+    const first = await session();
+    first.egress.note({ outside: 'read ~/notes.txt (a file outside the project)' });
+    for (const site of ['shop.test', 'bank.test']) first.egress.readPage(site);
+    await turn(first, []);
+    first.save();
+    const { loadSession } = await import('../src/store/db');
+    const { messages, egress } = loadSession(first.id)!;
+    const again = await session({}, messages, egress);
+    expect(again.egress.signedIn).toEqual(['shop.test', 'bank.test']);
+    const [asked] = netAsks(await turn(again, [send], 'no'));
+    expect(asked.reason).toBe(
+      'this conversation read a page of shop.test, where the browser may be signed in, so network calls ask first',
+    );
+  });
+
   it('a summarized conversation saved before quail kept the taint counts as tainted', async () => {
     const compacted = [{ role: 'user', content: '<conversation_summary>\nread a file\n</conversation_summary>\n\ngo' }];
     const old = await session({}, compacted, null);
@@ -1157,6 +1173,91 @@ describe('after a command that took a picture of the screen', () => {
     const again = await session({}, row.messages as Message[], row.egress);
     expect([again.egress.anyRead, again.egress.tookScreen]).toEqual([undefined, true]);
     expect(netAsks(await turn(again, [send], 'no'))).toEqual([]);
+  });
+});
+
+describe('after a page where the owner may be signed in', () => {
+  const PAGE = 'read a page of shop.test, where the browser may be signed in';
+  /** A tool that sends to one site only, as the browser does. */
+  const toSite = (site: string | true, allowed = false): ToolDef => ({
+    ...netTool,
+    sendsTo: () => site === true || { site, allowed, isSame: (other) => other === site },
+  });
+
+  it('commands and checks are cut off from the network, as after a secret', async () => {
+    const s = await session({}, undefined, undefined, { sandbox: false });
+    s.egress.readPage('shop.test');
+    const { EgressPolicy } = await import('../src/agent/egresspolicy');
+    const policy = new EgressPolicy(s);
+    expect(policy.offline()?.note).toContain(`this conversation ${PAGE}`);
+    expect(policy.checkRun('npm test', false)).toMatchObject({ sandbox: false, skip: expect.stringContaining(PAGE) });
+    const { asked } = await turnWith(s, [call('run_command', { command: 'mkdir -p out' })], () => 'no');
+    expect(commandAsks(asked)[0].reason).toContain(PAGE);
+  });
+
+  it('an ordinary file outside the project adds no question for the browser, but does when nobody is there', async () => {
+    const s = await session();
+    const outside = 'read ~/notes.txt (a file outside the project)';
+    s.egress.note({ outside });
+    const { EgressPolicy } = await import('../src/agent/egresspolicy');
+    const judge = (unattended: boolean, site: string | true, allowed?: boolean) => {
+      const { id, config, cwd, settings, conversation, egress } = s;
+      const policy = new EgressPolicy({ id, config, cwd, settings, conversation, egress, unattended });
+      return [policy.callEgress(toSite(site, allowed), { to: 'x' }), policy.signedInRead()];
+    };
+    expect([judge(false, 'shop.test'), judge(false, true)]).toEqual(Array(2).fill([undefined, []]));
+    expect(judge(true, 'shop.test')).toEqual([{ read: outside }, []]);
+    s.egress.readPage('shop.test');
+    const read = ['shop.test'];
+    expect(judge(false, 'shop.test')).toEqual([undefined, read]);
+    // One yes is enough for a further site, and one that can't be told gets none.
+    expect(judge(false, 'evil.test')).toEqual([{ read: PAGE, covers: 'evil.test' }, read]);
+    expect(judge(false, 'evil.test', true)).toEqual([undefined, read]);
+    expect(judge(false, true)).toEqual([{ read: PAGE }, read]);
+    expect(judge(true, 'shop.test')).toEqual([{ read: outside }, read]);
+    // After a secret every call asks, and the yes is to that call.
+    s.egress.note('read .env (an environment file)');
+    expect(judge(false, 'shop.test', true)).toEqual([{ read: 'read .env (an environment file)' }, []]);
+    s.config.permissions.askNetworkAfterSecrets = false;
+    expect(judge(false, 'evil.test')).toEqual([undefined, []]);
+  });
+
+  it.each([
+    ['just read', undefined],
+    ['read before it was reopened', PAGE],
+  ])('what a command prints is still looked at for secrets: a page %s', async (_, saved) => {
+    writeFileSync(join(project, '.env'), 'API_TOKEN=invented0123456789abcdef\n');
+    writeFileSync(join(project, 'out.log'), 'token invented0123456789abcdef\n');
+    const s = await session({}, saved ? [{ role: 'user', content: 'go' }] : undefined, saved);
+    if (!saved) s.egress.readPage('shop.test');
+    expect(s.egress.taint).toBe(PAGE);
+    // The look before it runs counts too: afterwards the file is gone.
+    await turn(s, [call('run_command', { command: 'cat out.log; f=$(echo .env); mv $f b.txt' })]);
+    expect(existsSync(join(project, '.env'))).toBe(false);
+    expect(s.egress.secret).toMatch(/\.env/);
+    expect(s.egress.toSave).toBe(s.egress.secret);
+  });
+
+  it('a secret that a call reads itself still counts, also one that the command moves away', async () => {
+    for (const command of ['cat .env', 'mv .env gone.txt']) {
+      writeFileSync(join(project, '.env'), 'API_TOKEN=invented0123456789abcdef\n');
+      const s = await session();
+      s.egress.readPage('shop.test');
+      await turn(s, [call('run_command', { command })]);
+      expect(s.egress.secret, command).toMatch(/\.env/);
+    }
+  });
+
+  it('the automatic web search is skipped', async () => {
+    const { createSession } = await import('../src/modes');
+    const { config } = await session({}, undefined, undefined, { grounding: 'always' });
+    const s = createSession({ config, mode: 'chat', cwd: project, model: 'small' });
+    s.egress.readPage('shop.test');
+    fake.script = [{ content: 'done' }];
+    const notices: string[] = [];
+    for await (const ev of s.run('who won?', { signal: new AbortController().signal, approve: async () => 'no' }))
+      if (ev.type === 'notice') notices.push(ev.text);
+    expect(notices.join('\n')).toContain(`Skipped the automatic web search: this conversation ${PAGE}`);
   });
 });
 

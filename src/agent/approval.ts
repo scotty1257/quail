@@ -30,6 +30,9 @@ export const RECOVERED_REASON =
 export const asksAsText = (t: ToolDef, risk: ToolDef['risk'] = t.risk): boolean =>
   risk !== 'safe' || traitsOf(t).runsAgent;
 
+/** What a yes to a call covers beyond it, for the end of its reason (Egress.covers). */
+const yesCovers = (site: string) => `a yes covers ${site} until this conversation is closed`;
+
 /** What approvalFor reads from the session. */
 export interface ApprovalState {
   rules: Rules;
@@ -73,15 +76,14 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
   if (s.recovered && asksAsText(t, risk)) {
     // Whoever says yes to a click quail found in text said yes to that click, and not to the site from now on.
     const asked = t.covered && t.alwaysAsk?.(args as never, s.ctx);
-    return typeof asked === 'object'
-      ? { ask: true, reason: RECOVERED_REASON, covers: asked.covers, once: true }
-      : { ask: true, reason: RECOVERED_REASON };
+    const covers = typeof asked === 'object' ? asked.covers : s.egress?.covers;
+    return { ask: true, reason: RECOVERED_REASON, ...(covers !== undefined && { covers, once: true }) };
   }
   const asked = t.alwaysAsk?.(args as never, s.ctx);
   if (typeof asked === 'object') {
     // One question for both: a yes to the site is no answer to what the conversation read, unless it was told.
-    const secret = s.egress && sendsOut(t, args, risk) ? `; ${egressReason(s.egress)}` : '';
-    return { ask: true, reason: `${asked.reason}${secret}`, covers: asked.covers };
+    const read = s.egress && sendsOut(t, args, risk) ? `; ${egressReason(s.egress)}` : '';
+    return { ask: true, reason: `${asked.reason}${read}`, covers: asked.covers };
   }
   if (asked) return { ask: true, reason: asked };
   // Desktop input (the screen tool) runs no code, so whether the sandbox can cut the network off doesn't matter to it.
@@ -89,7 +91,9 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
   // Any command can send on a secret that is in the conversation; what one reads itself, only one that sends.
   const cantCutOff = runsCode && s.egressOffline === false && !s.egress?.thisCall;
   if (s.egress && (sendsOut(t, args, risk) || cantCutOff)) {
-    const egress = { ask: true, reason: egressReason(s.egress) };
+    const { covers } = s.egress;
+    const lasts = covers === undefined ? '' : `; ${yesCovers(covers)}`;
+    const egress = { ask: true, reason: `${egressReason(s.egress)}${lasts}`, covers };
     if (s.egressOffline !== true || !sendsOnlyThroughCode(t, args, risk)) return egress;
     const usual = usualApproval({ tool: t.name, judged, risk, rule, runsCode }, s);
     return usual.ask ? egress : usual;

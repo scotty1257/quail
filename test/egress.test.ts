@@ -20,7 +20,14 @@ import '../src/modes';
 import { inOneLook } from '../src/pathutil';
 import { classifyCommand, commandNetworkReason, commandRunsCode } from '../src/tools/classify';
 import { scratchRoot } from '../src/tools/output';
-import { builtinTool, defineTool, type Risk, type ToolDef, UNKNOWN_TRAITS } from '../src/tools/registry';
+import {
+  builtinTool,
+  type Destination,
+  defineTool,
+  type Risk,
+  type ToolDef,
+  UNKNOWN_TRAITS,
+} from '../src/tools/registry';
 import { realTempDir, stubHome, toolCtx } from './helpers';
 
 let home: string;
@@ -677,6 +684,73 @@ describe('EgressGuard', () => {
     found(undefined);
     await judged;
     expect(g.toSave).toMatch(/notes\.txt/);
+  });
+
+  /** The one site that a call sends to, which hasn't a yes and shares no cookies unless the test says so. */
+  const to = (site: string, more: Partial<Destination> = {}): Destination => ({
+    site,
+    allowed: false,
+    isSame: (other) => other === site,
+    ...more,
+  });
+
+  it('keeps a page where the owner may be signed in apart from both, between them in what is saved', async () => {
+    const outside = 'read ~/notes.txt (a file outside the project)';
+    const pageOf = (site: string) => `read a page of ${site}, where the browser may be signed in`;
+    const g = new EgressGuard();
+    g.note({ outside });
+    let found = (_: string | undefined) => {};
+    const judged = g.noteLater(new Promise((done) => (found = done)));
+    g.readPage('shop.test');
+    expect([g.taint, g.anyRead]).toEqual(Array(2).fill(pageOf('shop.test')));
+    // What may turn out to be a secret counts for more: every site asks after one.
+    expect(g.toSave).toMatch(/not checked for secrets/);
+    expect([g.secret, g.outside]).toEqual([undefined, outside]);
+    // Going on there tells nobody else; one other site makes both ask.
+    expect([g.taintBeside(to('shop.test')), g.signedIn]).toEqual([undefined, ['shop.test']]);
+    expect(g.taintBeside(to('evil.test'))).toBe(pageOf('shop.test'));
+    g.readPage('bank.test');
+    expect([g.taintBeside(to('shop.test')), g.signedIn]).toEqual([pageOf('bank.test'), ['shop.test', 'bank.test']]);
+    // One yes to a site is enough, and none is needed where the two are one to their owner.
+    expect(g.taintBeside(to('shop.test', { allowed: true }))).toBeUndefined();
+    expect(g.taintBeside(to('shop.test', { isSame: () => true }))).toBeUndefined();
+    found(taint);
+    await judged;
+    const beside = g.taintBeside(to('shop.test', { allowed: true }));
+    expect([g.taint, beside, g.anyRead, g.toSave]).toEqual(Array(4).fill(taint));
+    g.reset();
+    expect([g.taint, g.anyRead, g.signedIn, g.toSave]).toEqual([undefined, undefined, [], '']);
+  });
+
+  it('saves every site whose signed-in pages it read, so that going on there needs no question once it is reopened', () => {
+    const sites = ['shop.test', "a site quail can't name", 'localhost.test:8443'];
+    const g = new EgressGuard();
+    g.readPage(sites[0]);
+    expect(g.toSave).toBe('read a page of shop.test, where the browser may be signed in');
+    for (const site of sites) g.readPage(site);
+    const saved = g.toSave;
+    expect(saved).toBe(`read pages of ${sites.join(', ')}, where the browser may be signed in`);
+    const again = new EgressGuard();
+    again.resume([], { cwd: project, tools: [], saved });
+    expect([again.signedIn, again.toSave, again.secret, again.outside]).toEqual([sites, saved, undefined, undefined]);
+
+    const one = new EgressGuard();
+    one.resume([], { cwd: project, tools: [], saved: 'read a page of shop.test, where the browser may be signed in' });
+    expect(one.taintBeside(to('shop.test'))).toBeUndefined();
+    expect(one.taintBeside(to('evil.test'))).toContain('shop.test');
+  });
+
+  it('a saved signed-in page is no secret, and one found later comes first', () => {
+    const phrase = 'read a page of localhost.test:8443, where the browser may be signed in';
+    const g = new EgressGuard();
+    g.resume([], { cwd: project, tools: [], saved: phrase });
+    expect([g.taint, g.anyRead, g.toSave]).toEqual(Array(3).fill(phrase));
+    expect([g.secret, g.outside]).toEqual([undefined, undefined]);
+    // What its messages show is still looked at, and comes first.
+    g.resume([saved('read_file', { path: '~/.zshrc' })], { cwd: project, tools: [], saved: phrase });
+    expect([g.secret, g.toSave]).toEqual([taint, taint]);
+    g.reset();
+    expect(g.anyRead).toBeUndefined();
   });
 
   it('sees a call made through call_tool in a loaded conversation', () => {

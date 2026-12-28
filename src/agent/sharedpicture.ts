@@ -73,6 +73,8 @@ function isProjectFile({ real, links }: FilePlace, cwd: string): boolean {
  * file outside the project anyway, and following every copy costs more than it keeps. The same goes for a picture of
  * the screen that quail doesn't see being taken: by another program (`ffmpeg`), by a script, or in an earlier
  * conversation.
+ *
+ * Not judged here: a web page where the owner may be signed in (ToolRunner, by ToolResult.signedInSites).
  */
 export function isShareable(
   name: string,

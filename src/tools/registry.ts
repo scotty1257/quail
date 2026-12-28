@@ -102,6 +102,11 @@ export interface ToolContext {
    * their yes was to this one call, which the model wrote as text, and covers nothing after it.
    */
   approvedFor?: { what: string; once: boolean };
+  /**
+   * The sites whose pages the conversation read where the owner may be signed in: the browser's pages go to no further
+   * one in this call without a yes (EgressPolicy.signedInRead).
+   */
+  signedInRead?: readonly string[];
   /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
   openable?: Openable;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
@@ -259,6 +264,12 @@ export interface ToolResult {
    * to the scratch file the result then names, and drops it; the model sees only `output`.
    */
   fullOutput?: string;
+  /**
+   * browser: the sites of the pages it showed where the owner may be signed in, which the egress guard counts as
+   * private reads (EgressGuard.readPage), and whose picture never goes to a hosted model. For those two only: it never
+   * reaches the model or a client.
+   */
+  signedInSites?: string[];
   /** Base64 pictures the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
   /**
@@ -311,6 +322,16 @@ export interface AlwaysAsk {
   covers: string;
 }
 
+/** The one site a call sends something to (ToolDef.sendsTo), as the egress guard judges it. */
+export interface Destination {
+  /** Its name, which a yes is kept under. */
+  site: string;
+  /** The owner said yes to it in this conversation. */
+  allowed: boolean;
+  /** Whether another site is the same one to its owner, as the two share their cookies. */
+  isSame(other: string): boolean;
+}
+
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   name: string;
   description: string;
@@ -333,6 +354,12 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * validation.
    */
   readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
+  /**
+   * The site a call sends something to, for the egress guard: `true` when that can't be told, undefined for a call that
+   * sends nothing. For a tool that sends to one site at a time (browser): going on in a site whose page the
+   * conversation read tells no other one, and one yes to a further site is enough (EgressGuard.taintBeside).
+   */
+  sendsTo?: (args: Record<string, unknown>) => Destination | true | undefined;
   /**
    * The call reads state that other calls change (screen look): the repeated-call guard restarts its per-turn count
    * whenever a call that changes something succeeds, so checking after every action isn't taken for a loop.
