@@ -219,6 +219,8 @@ export function dependencyByName(abs: string, roots: string[]): boolean {
 export interface Reads {
   secret?: string;
   outside?: string;
+  /** A command took a picture of the screen (takesScreenPicture), which keeps later picture files here (isShareable). */
+  screen?: boolean;
 }
 
 /**

@@ -40,8 +40,8 @@ export const sharesWith = (sharing: PictureSharing | undefined): boolean => !!sh
 export interface PictureSource {
   /** The file as it was opened, for the picture that was taken of it; undefined when quail can't tell which it was. */
   file?: FilePlace;
-  /** Whether the egress guard holds anything against the conversation by now (EgressPolicy.hasRead). */
-  hasRead: () => boolean;
+  /** Whether a command in the conversation took a picture of the screen (EgressPolicy.tookScreen). */
+  tookScreen: boolean;
 }
 
 /** Whether a real path is that of a picture which an MCP server or another tool left in a project (saveToolImage). */
@@ -63,24 +63,26 @@ function isProjectFile({ real, links }: FilePlace, cwd: string): boolean {
  * at. The tool's traits say so, which an MCP tool with the name of a built-in one doesn't have. A call that the egress
  * guard would hold against the conversation keeps its picture here.
  *
- * A picture of a file goes only when the file is the project's own (isProjectFile) and nothing is held against the
- * conversation yet: a command can copy what it read into the project, where the copy looks like any other file. In a
- * chat without a project no file goes: it runs in the home folder, where being inside the folder says nothing.
+ * A picture of a file goes only when the file is the project's own (isProjectFile). In a chat without a project no file
+ * goes: it runs in the home folder, where being inside the folder says nothing. Once a command took a picture of the
+ * screen, which is an ordinary file from then on, no picture of a file goes for the rest of the conversation.
  *
- * Known limit: a copy in the project goes when the guard holds nothing against the command that made it. That is so for
- * a picture that an MCP server left (`cp .quail/images/a.png b.png`), for one that lay in a temp folder before, and for
- * any copy that was made in another conversation. It is so as well for what the guard can't see in a command: a script
- * that copies a file, or `curl file://`.
+ * What else the conversation did doesn't count, so a picture that is in the project is the project's own however it got
+ * there: a copy that a command made of one from elsewhere, or of one from an MCP server (`cp .quail/images/a.png b.png`),
+ * and one that an MCP server's tool saved elsewhere in the project itself. A hosted model can read any ordinary text
+ * file outside the project anyway, and following every copy costs more than it keeps. The same goes for a picture of
+ * the screen that quail doesn't see being taken: by another program (`ffmpeg`), by a script, or in an earlier
+ * conversation.
  */
 export function isShareable(
   name: string,
   args: Record<string, unknown>,
   c: TaintContext,
-  { file, hasRead }: PictureSource,
+  { file, tookScreen }: PictureSource,
 ): boolean {
   const { sharesPictures, underReadRules: readsFile } = traitsOf(c.tool);
   if (!sharesPictures || callTaint(name, args, c) !== undefined) return false;
-  if (readsFile) return !sandboxRootProblem(c.cwd) && !!file && isProjectFile(file, c.cwd) && !hasRead();
+  if (readsFile) return !tookScreen && !sandboxRootProblem(c.cwd) && !!file && isProjectFile(file, c.cwd);
   return typeof args.path !== 'string' || !leftByATool(realTarget(resolvePath(c.cwd, args.path)));
 }
 

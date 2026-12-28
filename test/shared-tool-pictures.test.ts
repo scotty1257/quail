@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { StoredMessage } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { isShareable } from '../src/agent/sharedpicture';
+import { shellContext } from '../src/attachments';
 import { CONFIG_TEMPLATE, type Config, DEFAULTS, type Mode, readConfig } from '../src/config';
 import { CONFIG_FIELDS } from '../src/config/fields';
 import { openedPicture } from '../src/documents/picture';
@@ -564,20 +565,24 @@ describe('a file is judged as it was when it was opened', TURNS, () => {
   });
 });
 
-describe('once the egress guard holds something against the conversation', TURNS, () => {
-  /** The calls that copy a file of the Desktop into the project as `name`, straight or by way of a temp folder. */
-  function copied(name: string, own: string, byWayOfTemp = false): Reply[] {
+/** Has `s` run its commands without running them: a test must not take a picture of the Mac's screen. */
+function unrun(s: Session, leaves = 'shot.png') {
+  const run = async () => {
+    writeFileSync(join(cwd, leaves), FILE);
+    return { output: 'Exit code: 0', summary: 'exit 0' };
+  };
+  replaceTool(s, { ...(builtinTool('run_command') as ToolDef), run });
+}
+const capture = call('run_command', { command: 'screencapture -x shot.png' });
+
+describe('what the conversation did before', TURNS, () => {
+  const command = (line: string) => call('run_command', { command: line });
+  /** The name a file of the project has on the Desktop, where it is copied to. */
+  function onDesktop(own: string): string {
     const outside = join(home, 'Desktop', own);
     mkdirSync(dirname(outside), { recursive: true });
     copyFileSync(join(cwd, own), outside);
-    const stop = join(realTempDir('shared-stop'), own);
-    const copies = byWayOfTemp
-      ? [
-          [outside, stop],
-          [stop, name],
-        ]
-      : [[outside, name]];
-    return copies.map(([from, to]) => call('run_command', { command: `cp ${from} ${to}` }));
+    return outside;
   }
   const opened: [string, string, string, Reply[]][] = [
     ['read_file', 'copy.png', 'chart.png', [call('read_file', { path: 'copy.png' })]],
@@ -589,113 +594,130 @@ describe('once the egress guard holds something against the conversation', TURNS
     ],
   ];
 
-  describe.each(opened)('a file that %s opens', (_, name, own, open) => {
-    it.each([
-      ['a copy', false, true],
-      ['a copy that went through a temp folder', true, true],
-      ['a copy, with the guard’s questions turned off', false, false],
-      ['a copy through a temp folder, with its questions turned off', true, false],
-    ])('stays, and a mockup still goes: %s', async (_how, byWayOfTemp, askNetworkAfterSecrets) => {
-      const s = session({ patch: { permissions: { ...DEFAULTS.permissions, askNetworkAfterSecrets } } });
-      const copies = copied(name, own, byWayOfTemp);
-      router.script = [...copies, ...open, ...LOOKS.mockup, { content: 'No.' }];
-      await say(s, 'Copy it, then look.');
-      expect(router.requests).toHaveLength(copies.length + open.length + 2);
-      expect(existsSync(join(cwd, name))).toBe(true);
-      expect(carried(lastSent(router))).toEqual(['mockup']);
+  describe.each(opened)('doesn’t keep a file of the project here that %s opens', (who, name, own, open) => {
+    const ways: [string, () => Reply[]][] = [
+      ['a copy of one from elsewhere', () => [command(`cp ${onDesktop(own)} ${name}`)]],
+      ['one that was moved from elsewhere', () => [command(`mv ${onDesktop(own)} ${name}`)]],
+      [
+        'a copy of one an MCP server left',
+        () => {
+          mkdirSync(join(cwd, '.quail', 'images'), { recursive: true });
+          copyFileSync(join(cwd, own), join(cwd, '.quail', 'images', own));
+          return [command(`cp .quail/images/${own} ${name}`)];
+        },
+      ],
+      ['its own, after a look outside the project', () => [command(`ls ..; cp ${own} ${name}`)]],
+      [
+        'its own, after a secret was read',
+        () => {
+          writeFileSync(join(cwd, '.env'), 'API_KEY=invented\n');
+          return [command(`cat .env; cp ${own} ${name}`)];
+        },
+      ],
+    ];
+    it.each(ways)('%s', async (_way, made) => {
+      const s = session();
+      const before = made();
+      router.script = [...before, ...open, { content: 'I see.' }];
+      expect(await say(s, 'Look at it.')).toEqual([]);
+      expect(router.requests).toHaveLength(before.length + open.length + 1);
+      expect(carried(lastSent(router))).toEqual([who]);
     });
   });
+});
 
-  it('a subagent’s file stays too, when the conversation that sent it made the copy', async () => {
-    // Where the subagent's model runs is looked up first, which asks Ollama as well.
-    const s = session({ patch: { host: local.base } });
+describe('once a command took a picture of the screen', TURNS, () => {
+  const STAY =
+    'A command in this conversation took a picture of the screen, so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.';
+
+  it.each(['screencapture -x shot.png', "sleep 1; sh -c '/usr/sbin/screencapture -x shot.png'"])(
+    'picture files and 3D views stay, a mockup still goes, and the owner is told once: %s',
+    async (command) => {
+      const s = session();
+      unrun(s);
+      router.script = [
+        call('run_command', { command }),
+        call('read_file', { path: 'shot.png' }),
+        ...LOOKS.view3d,
+        ...LOOKS.mockup,
+        { content: 'No.' },
+      ];
+      expect(await say(s, 'Take a picture of it, then look.')).toEqual([STAY]);
+      expect(router.requests).toHaveLength(6);
+      expect(carried(lastSent(router))).toEqual(['mockup']);
+      for (const again of kinds) expect(await look(s, again), again).toEqual([]);
+      s.model = GPT;
+      expect(await look(s, 'read_file')).toEqual([]);
+    },
+  );
+
+  it('so does it when the owner ran the command with !', async () => {
+    const s = session();
+    router.script = [...LOOKS.read_file, { content: 'No.' }];
+    const ran = shellContext('screencapture -x shot.png', '', 0);
+    expect(await say(s, `${ran}\n\nLook at the chart.`)).toEqual([STAY]);
+    expect(lastSent(router)).not.toContain('image_url');
+  });
+
+  it('also when it had read a secret and a file outside the project before that', async () => {
+    writeFileSync(join(cwd, '.env'), 'API_KEY=invented\n');
+    const s = session();
+    unrun(s);
     router.script = [
-      ...copied('copy.png', 'chart.png'),
-      call('task', { task: 'Look at copy.png', agent: 'general' }),
-      call('read_file', { path: 'copy.png' }),
+      call('run_command', { command: 'cat .env' }),
+      call('list_dir', { path: '..' }),
+      capture,
+      ...LOOKS.read_file,
+      { content: 'No.' },
+    ];
+    expect(await say(s, 'Look.')).toEqual([STAY]);
+    expect(lastSent(router)).not.toContain('image_url');
+    const again = session({ saved: savedConversation(store.loadSession(s.id)) });
+    expect(await look(again, 'read_file')).toEqual([STAY]);
+    expect(lastSent(router)).not.toContain('image_url');
+  });
+
+  it('they still stay when the conversation is opened again, and for a subagent', async () => {
+    const s = session({ patch: { host: local.base } });
+    unrun(s);
+    router.script = [capture, { content: 'Taken.' }];
+    expect(await say(s, 'Take it.')).toEqual([]);
+    const again = session({ patch: { host: local.base }, saved: savedConversation(store.loadSession(s.id)) });
+    router.script = [
+      call('task', { task: 'Look.', agent: 'general' }),
+      ...LOOKS.read_file,
       { content: 'No.' },
       { content: JSON.stringify({ conclusion: 'No.', evidence: [], files: [] }) },
       { content: 'Done.' },
     ];
-    await say(s, 'Have it looked at.');
+    // Nobody sees a subagent's own notices, so the conversation that sent it says it.
+    expect((await say(again, 'Have it looked at.')).filter((text) => text === STAY)).toHaveLength(1);
     expect(sent(router).join('\n')).toContain("you can't be shown it");
+    expect(await look(again, 'read_file')).toEqual([]);
     for (const request of sent(router)) expect(request).not.toContain('image_url');
   });
 
-  it('and it still does when the conversation is opened again', async () => {
+  it('not in the conversation that /clear starts', async () => {
     const s = session();
-    router.script = [...copied('copy.png', 'chart.png'), { content: 'Copied.' }];
-    await say(s, 'Copy it.');
-    const again = session({ saved: savedConversation(store.loadSession(s.id)) });
-    router.script = [call('read_file', { path: 'copy.png' }), ...LOOKS.mockup, { content: 'No.' }];
-    await say(again, 'Look at both.');
-    expect(carried(lastSent(router))).toEqual(['mockup']);
-  });
-
-  it.each(['screencapture -x shot.png', "sleep 1; sh -c '/usr/sbin/screencapture -x shot.png'"])(
-    'a picture of the screen that a command took stays, and a mockup still goes: %s',
-    async (command) => {
-      const s = session();
-      // The command itself doesn't run: a test must not take a picture of the Mac's screen.
-      const run = async () => {
-        writeFileSync(join(cwd, 'shot.png'), FILE);
-        return { output: 'Exit code: 0', summary: 'exit 0' };
-      };
-      replaceTool(s, { ...(builtinTool('run_command') as ToolDef), run });
-      router.script = [
-        call('run_command', { command }),
-        call('read_file', { path: 'shot.png' }),
-        ...LOOKS.mockup,
-        { content: 'No.' },
-      ];
-      await say(s, 'Take a picture of it, then look.');
-      expect(router.requests).toHaveLength(4);
-      expect(carried(lastSent(router))).toEqual(['mockup']);
-    },
-  );
-
-  it('one that went before still goes, in its place', async () => {
-    const s = session();
-    await look(s, 'read_file');
-    router.script = [...copied('copy.png', 'chart.png'), { content: 'Copied.' }, { content: 'Yes.' }];
-    await say(s, 'Copy the other one.');
-    await say(s, 'Sure?');
-    expect(carried(lastSent(router))).toEqual(['read_file']);
-    expect(new Set(extending(router))).toEqual(new Set([true]));
-  });
-});
-
-describe('the owner is told once why picture files stay', TURNS, () => {
-  /** Has the model read a file of the Desktop, which is held against the conversation from then on. */
-  const readNotes = (): Reply => {
-    mkdirSync(join(home, 'Desktop'), { recursive: true });
-    writeFileSync(join(home, 'Desktop', 'notes.txt'), 'hello\n');
-    return call('read_file', { path: join(home, 'Desktop', 'notes.txt') });
-  };
-  const STAY = /picture files and 3D views stay on this Mac/;
-
-  it.each(['read_file', 'view3d'] as const)('when the first one would have gone, and not again: %s', async (who) => {
-    const s = session();
-    router.script = [readNotes(), { content: 'Hello.' }];
-    expect(await say(s, 'Read my notes.')).toEqual([]);
-    const told = await look(s, who);
-    expect(told).toEqual([
-      'This conversation read ~/Desktop/notes.txt (a file outside the project), so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.',
-    ]);
-    for (const again of kinds) expect(await look(s, again), again).toEqual([]);
-    s.model = GPT;
-    expect(await look(s, 'read_file')).toEqual([]);
-  });
-
-  it('anew in the conversation that /clear starts', async () => {
-    const s = session();
-    router.script = [readNotes(), ...LOOKS.read_file, { content: 'No.' }];
-    expect((await say(s, 'Look.')).join()).toMatch(STAY);
+    unrun(s);
+    router.script = [capture, ...LOOKS.read_file, { content: 'No.' }];
+    expect(await say(s, 'Look.')).toEqual([STAY]);
     s.clear();
     expect(await look(s, 'read_file')).toEqual([]);
     expect(carried(lastSent(router))).toEqual(['read_file']);
-    router.script = [readNotes(), ...LOOKS.read_file, { content: 'No.' }];
-    expect((await say(s, 'Look again.')).join()).toMatch(STAY);
+    router.script = [capture, ...LOOKS.read_file, { content: 'No.' }];
+    expect(await say(s, 'Look again.')).toEqual([STAY]);
+  });
+
+  it('one that went before still goes, in its place', async () => {
+    const s = session();
+    unrun(s);
+    await look(s, 'read_file');
+    router.script = [capture, { content: 'Taken.' }, { content: 'Yes.' }];
+    await say(s, 'Take a picture of the screen.');
+    await say(s, 'Sure?');
+    expect(carried(lastSent(router))).toEqual(['read_file']);
+    expect(new Set(extending(router))).toEqual(new Set([true]));
   });
 
   it.each<[string, Options, Reply[]]>([
@@ -703,33 +725,22 @@ describe('the owner is told once why picture files stay', TURNS, () => {
     ['quail doesn’t know that the model takes pictures', { model: 'openrouter/blind/m1' }, LOOKS.read_file],
     ['it is a mockup, which goes', {}, LOOKS.mockup],
     ['the file is not the project’s own', {}, [call('read_file', { path: '.quail/images/shot.png' })]],
-  ])('but not when %s', async (_, options, looks) => {
+  ])('the owner isn’t told when %s', async (_, options, looks) => {
     mkdirSync(join(cwd, '.quail', 'images'), { recursive: true });
     writeFileSync(join(cwd, '.quail', 'images', 'shot.png'), FILE);
     const s = session(options);
-    router.script = [readNotes(), ...looks, { content: 'No.' }];
-    expect((await say(s, 'Look.')).join()).not.toMatch(STAY);
+    unrun(s);
+    router.script = [capture, ...looks, { content: 'No.' }];
+    expect(await say(s, 'Look.')).not.toContain(STAY);
     expect(router.requests).toHaveLength(looks.length + 2);
   });
 
   it('nor when a local model sees it', async () => {
     const s = session({ model: LOCAL });
-    local.script = [readNotes(), ...LOOKS.read_file, { content: 'Yes.' }];
+    unrun(s);
+    local.script = [capture, ...LOOKS.read_file, { content: 'Yes.' }];
     expect(await say(s, 'Look.')).toEqual([]);
     expect(lastSent(local)).toContain('image_url');
-  });
-
-  it('by the conversation that sent a subagent, whose own notices nobody sees', async () => {
-    const s = session({ patch: { host: local.base } });
-    const report = [
-      { content: 'No.' },
-      { content: JSON.stringify({ conclusion: 'No.', evidence: [], files: [] }) },
-      { content: 'Done.' },
-    ];
-    router.script = [readNotes(), call('task', { task: 'Look.', agent: 'general' }), ...LOOKS.read_file, ...report];
-    const told = await say(s, 'Have it looked at.');
-    expect(told.filter((text) => STAY.test(text))).toHaveLength(1);
-    expect(await look(s, 'read_file')).toEqual([]);
   });
 });
 
@@ -912,8 +923,8 @@ it('a subagent’s report is asked for without them when the setting went off af
 
 describe('which calls take a picture that may go', () => {
   const tool = (name: string) => builtinTool(name) as ToolDef;
-  const goes = (name: string, by: ToolDef | undefined, file?: FilePlace, hasRead = false) =>
-    isShareable(name, { path: 'chart.png' }, { cwd, tool: by }, { file, hasRead: () => hasRead });
+  const goes = (name: string, by: ToolDef | undefined, file?: FilePlace, tookScreen = false) =>
+    isShareable(name, { path: 'chart.png' }, { cwd, tool: by }, { file, tookScreen });
 
   it('those of quail’s own tools that say so, by the tool that runs and not by its name', () => {
     expect(goes('mockup', tool('mockup'))).toBe(true);
@@ -926,8 +937,8 @@ describe('which calls take a picture that may go', () => {
     const own = { real: join(cwd, 'chart.png'), links: 1 };
     for (const name of ['read_file', 'view3d']) {
       const args = name === 'view3d' ? { action: 'open', path: 'cube.stl' } : { path: 'chart.png' };
-      const of = (file: FilePlace | undefined, hasRead = false) =>
-        isShareable(name, args, { cwd, tool: tool(name) }, { file, hasRead: () => hasRead });
+      const of = (file: FilePlace | undefined, tookScreen = false) =>
+        isShareable(name, args, { cwd, tool: tool(name) }, { file, tookScreen });
       expect(of(own), name).toBe(true);
       expect(of(own, true), name).toBe(false);
       expect(of(undefined), name).toBe(false);
@@ -1155,6 +1166,7 @@ describe('what the owner is told', TURNS, () => {
     const told = await moved(true, CLAUDE);
     expect(told).toContain('screen');
     expect(told).toContain('MCP');
+    expect(told).toContain('of any file once a command took a picture of the screen');
     expect(told).not.toContain('toolPictures = true');
   });
 

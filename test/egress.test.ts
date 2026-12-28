@@ -191,14 +191,13 @@ describe('callTaint: what a call read that should not leave the machine', () => 
 });
 
 describe('a command that takes a picture of the screen', () => {
-  const PICTURE = 'took a picture of the screen';
   const reads = (command: string) => callReads('run_command', { command }, { cwd: project });
 
   it.each([
     'screencapture -x b.png',
     '/usr/sbin/screencapture -x b.png',
     'sudo screencapture b.png',
-    'env A=1 /usr/sbin/screencapture b.png',
+    'env A=1 screencapture b.png',
     'timeout 5 screencapture b.png',
     'cd src && screencapture b.png',
     'sleep 2; screencapture b.png',
@@ -212,8 +211,8 @@ describe('a command that takes a picture of the screen', () => {
     "cat > x.sh <<'EOF'\nscreencapture b.png\nEOF\nsh x.sh",
     'cat <<EOF\n$(screencapture b.png)\nEOF',
     'command -v screencapture && screencapture b.png',
-  ])('read something outside the project, and no secret: %j', (command) => {
-    expect(reads(command)).toEqual({ outside: PICTURE });
+  ])('is noted for that alone, and not as a read: %j', (command) => {
+    expect(reads(command)).toEqual({ screen: true });
   });
 
   it.each([
@@ -232,15 +231,24 @@ describe('a command that takes a picture of the screen', () => {
     expect(reads(command)).toEqual({});
   });
 
-  it('is a secret when the line read one as well', () => {
-    expect(reads('cat .env; screencapture b.png').secret).toMatch(/\.env/);
+  it('is noted beside what the line read', () => {
+    expect(reads('cat .env; screencapture b.png')).toMatchObject({ secret: expect.any(String), screen: true });
+    expect(reads('cat ~/notes.txt; screencapture b.png')).toMatchObject({ outside: expect.any(String), screen: true });
   });
 
-  it('counts as much when the owner ran it with !', () => {
+  it('is found again in the messages, also after a secret, and forgotten by /clear', () => {
     const msg = `<user_shell command=${JSON.stringify('screencapture -x b.png')} exit="0">\n</user_shell>`;
-    const g = new EgressGuard();
-    g.scan([{ role: 'user', content: msg }], project);
-    expect([g.taint, g.anyRead]).toEqual([undefined, PICTURE]);
+    for (const took of [saved('run_command', { command: 'screencapture b.png' }), { role: 'user', content: msg }]) {
+      const g = new EgressGuard();
+      g.scan([took], project, noTools);
+      expect([g.tookScreen, g.anyRead, g.toSave]).toEqual([true, undefined, '']);
+      g.reset();
+      expect(g.tookScreen).toBe(false);
+      g.scan([saved('read_file', { path: '~/.zshrc' })], project, noTools);
+      expect([g.tookScreen, g.taint]).toEqual([false, 'read ~/.zshrc (a secret file)']);
+      g.scan([{ ...took }], project, noTools);
+      expect(g.tookScreen).toBe(true);
+    }
   });
 });
 
@@ -432,21 +440,12 @@ describe('commandRunsCode: commands that run code quail cannot read', () => {
     expect(commandRunsCode(command)).toBeTruthy();
   });
 
-  it.each([
-    'ls',
-    'git status',
-    'cat src/a.ts',
-    "sh -c 'ls src'",
-    'node --version',
-    'mkdir -p out',
-    '/usr/sbin/screencapture -x b.png',
-  ])('not %s', (command) => {
-    expect(commandRunsCode(command)).toBeUndefined();
-  });
-
-  it('but a program of the project with the name of the Mac’s own is one', () => {
-    expect(commandRunsCode('./screencapture b.png')).toBeTruthy();
-  });
+  it.each(['ls', 'git status', 'cat src/a.ts', "sh -c 'ls src'", 'node --version', 'mkdir -p out'])(
+    'not %s',
+    (command) => {
+      expect(commandRunsCode(command)).toBeUndefined();
+    },
+  );
 });
 
 const netTool = defineTool({

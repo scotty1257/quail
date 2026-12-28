@@ -27,7 +27,7 @@ import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
 import type { FilePlace } from '../util/plainfile';
-import { nameInOneLine, normalizeText } from '../util/text';
+import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
 import {
   callReads,
@@ -626,32 +626,28 @@ export class ToolRunner {
     tool: ToolDef,
     args: Record<string, unknown>,
     file: FilePlace | undefined,
-    hasRead = () => this.host.policy.hasRead(),
+    tookScreen = this.host.policy.tookScreen(),
   ): boolean {
-    return isShareable(tool.name, args, this.host.policy.taintContext(tool), { file, hasRead });
+    return isShareable(tool.name, args, this.host.policy.taintContext(tool), { file, tookScreen });
   }
 
   /**
    * Whether the session's model is a hosted one that may have the picture this call is about to take. One that it would
-   * have had but for what the conversation read is noted, for picturesStayNotice.
+   * have had but for the picture of the screen is noted, for picturesStayNotice.
    */
   private mayShowHosted(tool: ToolDef, args: Record<string, unknown>, file: FilePlace | undefined): boolean {
     if (!sharesWith(pictureSharing(this.host.config, this.host.model))) return false;
     if (this.isShareable(tool, args, file)) return true;
-    if (this.isShareable(tool, args, file, () => false)) this.host.egress.picturesStay ??= 'untold';
+    if (this.isShareable(tool, args, file, false)) this.host.egress.picturesStay ??= 'untold';
     return false;
   }
 
-  /**
-   * What the owner is told, once a conversation, when what it read first keeps a picture here. Not while an output that
-   * is still being judged is all there is (EgressGuard.noteLater): then pictures may go again.
-   */
+  /** What the owner is told, once a conversation, when a picture of the screen first keeps another picture here. */
   private picturesStayNotice(): string | undefined {
     const { egress, ephemeral } = this.host;
-    const read = egress.anyRead;
-    if (ephemeral || !read || egress.picturesStay !== 'untold') return undefined;
+    if (ephemeral || egress.picturesStay !== 'untold') return undefined;
     egress.picturesStay = 'told';
-    return `This conversation ${nameInOneLine(read)}, so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.`;
+    return 'A command in this conversation took a picture of the screen, so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.';
   }
 
   /** Counts a failed or refused call of the tool towards the heavy model, unless it asks that model itself. */

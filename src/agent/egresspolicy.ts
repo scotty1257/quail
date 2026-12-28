@@ -4,18 +4,10 @@ import type { Config } from '../config';
 import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
-import { SCREEN_PICTURE } from '../tools/classify';
+import { sendsPicture } from '../tools/classify';
 import { scratchRoot } from '../tools/output';
-import type { ToolDef } from '../tools/registry';
-import {
-  callReads,
-  type Egress,
-  type EgressGuard,
-  localServicePorts,
-  offlineNote,
-  sendsOut,
-  type TaintContext,
-} from './egress';
+import { type ToolDef, traitsOf } from '../tools/registry';
+import { callReads, type Egress, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
 export interface EgressHost {
@@ -43,17 +35,18 @@ export class EgressPolicy {
   /**
    * What a call is judged under: the secret the conversation read, or else what this call reads itself
    * (`curl -d @../x`). An ordinary file outside the project counts for the call that reads it and no other. So does a
-   * picture of the screen, but only for a call that can send it out: any other runs as it would have, with the network
-   * on in the sandbox, since quail doesn't know that `screencapture` works there without it.
+   * picture of the screen, but only where the line itself says that it sends something: any other runs as it would have,
+   * with the network on in the sandbox, since nobody has tried whether `screencapture` works there without it.
    */
   callEgress(t: ToolDef, args: Record<string, unknown>): Egress | undefined {
     if (!this.guardOn()) return undefined;
     const known = this.egressTaint();
     if (known) return { read: known };
-    const { secret, outside } = callReads(t.name, args, this.taintContext(t));
+    const { secret, outside, screen } = callReads(t.name, args, this.taintContext(t));
     if (secret) return { read: secret };
-    if (outside === SCREEN_PICTURE && !sendsOut(t, args, 'exec')) return undefined;
-    return outside ? { read: outside, thisCall: true } : undefined;
+    if (outside) return { read: outside, thisCall: true };
+    const isSent = screen && (traitsOf(t).sendsOut || sendsPicture(String(args.command)));
+    return isSent ? { read: 'took a picture of the screen', thisCall: true } : undefined;
   }
 
   /**
@@ -131,14 +124,10 @@ export class EgressPolicy {
     return this.s.egress.anyRead;
   }
 
-  /**
-   * Whether the guard has noted anything that this conversation read, a secret or an ordinary file outside the project,
-   * or may yet: an output that is still being judged counts. Also when its questions are turned off, which says nothing
-   * about what was read (isShareable).
-   */
-  hasRead(): boolean {
+  /** Whether a command in this conversation took a picture of the screen, also when the guard's questions are off. */
+  tookScreen(): boolean {
     this.scan();
-    return this.s.egress.toSave !== '';
+    return this.s.egress.tookScreen;
   }
 
   private scan(): void {
