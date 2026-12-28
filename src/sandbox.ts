@@ -1,9 +1,11 @@
 import { type ChildProcessByStdio, spawn, spawnSync } from 'node:child_process';
-import { lstatSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { lfsStoreEnv } from './git/lfsstore';
 import { checkpointsDir, configPath, ownPrivatePaths, type PrivatePath } from './paths';
 import { inOneLook, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
 import { PRIVATE_LIBRARY } from './privatepaths';
@@ -292,7 +294,8 @@ function privateContentRule(): string {
  * same places closed in there, and the network is off when it is `offline`.
  *
  * The project is closed to it: nothing changes there in plan mode or before the owner was asked, and it also runs where
- * the project is the home folder or `/` (sandboxRootProblem). git does without the times it would note in its index.
+ * the project is the home folder or `/` (sandboxRootProblem). git does without the times it would note in its index, and
+ * git-lfs gets a store in a temp folder (spawnSandboxed).
  */
 export function readingProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
   const areas = inOneLook(() => findWriteAreas(cwd, { keepsProject: true, closesProject: true }));
@@ -895,16 +898,31 @@ function sandboxWords({ cwd, sandbox, offline }: SandboxedOptions): string[] {
 }
 
 /**
+ * Removes the folder at `path` when it is there, in the sandbox that `words` start a program in: a command can still
+ * exchange what is in there for links, and quail itself would follow one that came after its look.
+ */
+function removeConfined(words: string[], path: string) {
+  if (!existsSync(path)) return;
+  const [program, ...args] = [...words, '/bin/rm', '-rf', path];
+  // It goes on when quail quits.
+  spawn(program!, args, { detached: true, stdio: 'ignore' })
+    .on('error', () => {})
+    .unref();
+}
+
+/**
  * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) with a process group and a guard of its own
  * (spawnGuarded). A timeout or abort stops the group with SIGTERM, then SIGKILL after the grace period; the timer and
  * abort listener are removed once the command ends or fails to start. Its stdout and stderr deliver UTF-8 text, not
- * buffers.
+ * buffers. With `'reads'` git-lfs gets a store in a temp folder, which goes with the command (src/git/lfsstore.ts).
  */
 export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
   const shell = process.env.SHELL || '/bin/bash';
   const sandboxed = sandboxWords(o);
   const [program, ...args] = [...sandboxed, shell, '-c', command, ...(o.args ?? [])];
   const env = childEnv(sandboxed.length ? { ...o.env, [IN_SANDBOX]: '1' } : o.env);
+  const lfsStore = canSandbox && o.sandbox === 'reads' ? join(tmpdir(), `quail-lfs-${randomUUID()}`) : undefined;
+  if (lfsStore) Object.assign(env, lfsStoreEnv(lfsStore, o.cwd, env));
   const { child, group, onEnded } = spawnGuarded(program!, args, { cwd: o.cwd, env, stdin: o.stdin });
   // One decoder per pipe: 'data' then delivers text, and a multi-byte character that a chunk boundary splits comes
   // through whole. Decoding each chunk on its own turned both halves into U+FFFD (é, ✓ and emoji in long output).
@@ -928,6 +946,7 @@ export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedR
   const done = () => {
     clearTimeout(timer);
     o.signal?.removeEventListener('abort', onAbort);
+    if (lfsStore) removeConfined(sandboxed, lfsStore);
   };
   child.on('error', done);
   onEnded(done);

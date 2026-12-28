@@ -58,6 +58,8 @@ export interface ToolContext {
    * and a failed one that does more than read gets the note saying why and how to let it out.
    */
   offline?: Offline;
+  /** The session is in plan mode, which refuses every command that may write: what a tool advises must not be one. */
+  planMode?: boolean;
   /** The file as it was when the owner was asked about this call (fileAskedAbout). Unset when nobody was asked. */
   askedAbout?: AskedAbout;
   /** What the project's environment files hold as this call starts, for a background command's output (see Job). */

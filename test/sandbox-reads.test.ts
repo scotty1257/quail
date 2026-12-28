@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -119,6 +119,130 @@ function secretInHome(): Reply {
   writeFileSync(join(home, '.zshrc'), 'export OPENAI_API_KEY=sk-secret\n');
   return call('read_file', { path: '~/.zshrc' });
 }
+
+/** git-lfs in short: the content of a file goes to a store of its own, in .git unless it is told another place. */
+const LIKE_GIT_LFS = [
+  '#!/bin/sh',
+  'store=$(git config lfs.storage || echo "$(git rev-parse --path-format=absolute --git-common-dir)/lfs")',
+  'mkdir -p "$store/tmp" "$store/objects" || exit 2',
+  'if [ "$1" = clean ]; then',
+  '  cat > "$store/tmp/$$" || exit 2',
+  '  name=$(cksum < "$store/tmp/$$" | tr " " -)',
+  '  mv "$store/tmp/$$" "$store/objects/$name" && echo "$name"',
+  '  exit',
+  'fi',
+  'read -r name',
+  'for objects in "$store/objects" "${GIT_ALTERNATE_OBJECT_DIRECTORIES%/objects}/lfs/objects"; do',
+  '  [ -f "$objects/$name" ] && exec cat "$objects/$name"',
+  'done',
+  'echo "$name would be fetched" >&2',
+  'exit 2',
+].join('\n');
+
+/** Has the owner's git keep `*.bin` as git-lfs does, by the program that comes with it or by the one above. */
+function keepElsewhere(by: 'git-lfs' | 'a program like it') {
+  const own = join(place, 'like-git-lfs');
+  writeFileSync(own, LIKE_GIT_LFS);
+  chmodSync(own, 0o755);
+  const [clean, smudge] =
+    by === 'git-lfs' ? ['git-lfs clean -- %f', 'git-lfs smudge -- %f'] : [`'${own}' clean`, `'${own}'`];
+  const settings = { clean, smudge, required: 'true', ...(by === 'git-lfs' && { process: 'git-lfs filter-process' }) };
+  for (const [name, value] of Object.entries(settings)) git(place, 'config', '--global', `filter.lfs.${name}`, value);
+  // A diff shows what the committed file holds, which the filter gets from its store.
+  git(place, 'config', '--global', 'diff.lfs.textconv', 'cat');
+}
+
+/** Every file in a folder, with what it holds. */
+const filesIn = (folder: string) =>
+  readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort()
+    .map((file) => [file, readFileSync(file, 'base64')]);
+
+describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git', () => {
+  const hasGitLfs = spawnSync('git-lfs', ['version']).status === 0;
+
+  beforeEach(() => vi.stubEnv('TMPDIR', temp));
+
+  /** A repository with a picture that the filter keeps. */
+  function withPicture(by: Parameters<typeof keepElsewhere>[0]) {
+    // A commit has git tidy the repository in the background, which would show as a change by the next command.
+    git(place, 'config', '--global', 'maintenance.auto', 'false');
+    repository(project);
+    keepElsewhere(by);
+    mkdirSync(join(project, 'sub'));
+    writeFileSync(join(project, '.gitattributes'), '*.bin filter=lfs diff=lfs -text\n');
+    writeFileSync(join(project, 'sub', 'p.bin'), 'a picture\n');
+    git(project, 'add', '.');
+    git(project, 'commit', '-q', '-m', 'second');
+  }
+  /** What the model gets of the three questions, each of which needs the filter. */
+  async function look(way: Way): Promise<string[]> {
+    writeFileSync(join(project, 'new.txt'), 'new\n');
+    git(project, 'add', '-N', 'new.txt');
+    touch(join(project, 'p.bin'));
+    const before = filesIn(place);
+    const lines = ['git status --short', 'git diff --stat', 'git log -p --format=%s -- p.bin'];
+    const { asked, results } = await turn(
+      await session(way),
+      lines.map((line) => command(line)),
+    );
+    expect(asked).toEqual([]);
+    expect(filesIn(place)).toEqual(before);
+    return results;
+  }
+  const seen = [
+    ' A new.txt\n[exit 0]',
+    expect.stringMatching(/^ sub\/new.txt \| 1 \+\n 1 file changed, 1 insertion\(\+\)\n\[exit 0\]$/),
+    expect.stringMatching(/^second\n[\s\S]*\+a picture\n\[exit 0\]$/),
+  ];
+
+  for (const [by, isThere] of [
+    ['a program like it', true],
+    ['git-lfs', hasGitLfs],
+  ] as const)
+    it.runIf(isThere)(
+      `answers as before and leaves nothing behind, with ${by}`,
+      async () => {
+        withPicture(by);
+        project = join(project, 'sub');
+        for (const way of ['auto', 'ask', 'plan'] as const) expect(await look(way), way).toEqual(seen);
+        await vi.waitFor(() => expect(readdirSync(temp)).toEqual([]), 10_000);
+      },
+      60_000,
+    );
+
+  it('answers in a linked worktree and for a submodule', async () => {
+    withPicture('a program like it');
+    const [main, worktree] = [project, join(place, 'worktree')];
+    git(main, 'worktree', 'add', '-q', worktree);
+    project = join(worktree, 'sub');
+    expect(await look('plan')).toEqual(seen);
+
+    project = join(place, 'super');
+    mkdirSync(project);
+    repository(project);
+    // git-lfs fetches what a new clone needs. The program like it has no server to ask.
+    const fetched = ['-c', 'filter.lfs.smudge=echo a picture', '-c', 'protocol.file.allow=always'];
+    git(project, ...fetched, 'submodule', '--quiet', 'add', main, 'part');
+    git(project, 'commit', '-q', '-m', 'second');
+    touch(join(project, 'part', 'sub', 'p.bin'));
+    const { results } = await turn(await session('plan'), [command('git status --short')]);
+    expect(results).toEqual(['?? c.txt\n[exit 0]']);
+  }, 60_000);
+
+  it('goes by the settings that quail was started with too', async () => {
+    withPicture('a program like it');
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'status.short');
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'true');
+    writeFileSync(join(project, 'a.txt'), 'changed\n');
+    touch(join(project, 'sub', 'p.bin'));
+    const { results } = await turn(await session(), [command('git status')]);
+    expect(results).toEqual([' M a.txt\n[exit 0]']);
+  }, 60_000);
+});
 
 describe.runIf(canSandbox)('a planted program that a command which only reads starts', () => {
   /** Where a planted program leaves its name: in the temp folder it may, so there it shows that it ran. */
@@ -321,7 +445,8 @@ describe.runIf(canSandbox)('a command that only reads', () => {
     expect(readFileSync(join(project, '.git', 'index')).equals(index)).toBe(true);
   }, 60_000);
 
-  it('says how to get what a partial clone lacks, which git would store in the project', async () => {
+  /** A clone that has the names of older files and not what they hold. */
+  function partialClone() {
     const source = join(place, 'source');
     mkdirSync(source);
     repository(source);
@@ -330,6 +455,10 @@ describe.runIf(canSandbox)('a command that only reads', () => {
     git(source, 'config', 'uploadpack.allowFilter', 'true');
     git(source, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
     git(place, 'clone', '-q', '--filter=blob:none', `file://${source}`, project);
+  }
+
+  it('says how to get what a partial clone lacks, which git would store in the project', async () => {
+    partialClone();
     const s = await session();
     const { asked, results } = await turn(s, [
       command('git show HEAD~1:a.txt'),
@@ -339,6 +468,13 @@ describe.runIf(canSandbox)('a command that only reads', () => {
     expect(asked).toEqual([]);
     expect(results[0]).toMatch(/could not fetch[\s\S]*\[hint: this clone .*`git --no-pager .*\]\n\[exit 128\]$/);
     expect(results.slice(1)).toEqual(['one\n[exit 0]', 'one\n[exit 0]']);
+  }, 60_000);
+
+  it('names no command for it in plan mode, which refuses all that may write', async () => {
+    partialClone();
+    const { results } = await turn(await session('plan'), [command('git show HEAD~1:a.txt')]);
+    expect(results[0]).toMatch(/could not fetch[\s\S]*\[hint: this clone .* plan mode.*\]\n\[exit 128\]$/);
+    expect(results[0]).not.toContain('--no-pager');
   }, 60_000);
 
   it('works in the home folder, and above it', async () => {

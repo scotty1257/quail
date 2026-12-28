@@ -152,11 +152,15 @@ export function serverHint(output: string): string | undefined {
  * The hint for a git command that only reads and stopped at something its partial clone (`--filter=blob:none`) lacks, or
  * undefined for any other output. git downloads that when it is asked for and stores it in the project, which is closed
  * to such a command (readingProfile in src/sandbox.ts). With an option before its subcommand git's line no longer counts
- * as one that only reads, so it asks or runs as any other command. The caller adds the `[hint: …]` wrapper.
+ * as one that only reads, so it asks or runs as any other command. Plan mode refuses that one, so there the hint names
+ * none. The caller adds the `[hint: …]` wrapper.
  */
-export function partialCloneHint(output: string): string | undefined {
+export function partialCloneHint(output: string, { planMode }: { planMode: boolean }): string | undefined {
   if (!/^fatal: could not fetch [0-9a-f]{40,64} from promisor remote$/m.test(output)) return undefined;
-  return "this clone was made without all of the older content. git downloads it when it is needed, but a command that only reads can't store it in the project. Run it as `git --no-pager <the same subcommand and words>`: that runs as a command that may write.";
+  const missing = 'this clone was made without all of the older content. git downloads it when it is needed, but';
+  if (planMode)
+    return `${missing} can't store it in the project in plan mode, whatever the command. Go on without it, and say in your plan what you could not read.`;
+  return `${missing} a command that only reads can't store it in the project. Run it as \`git --no-pager <the same subcommand and words>\`: that runs as a command that may write.`;
 }
 
 /**

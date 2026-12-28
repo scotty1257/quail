@@ -418,7 +418,7 @@ export const runCommandTool = defineTool({
         if (blocked) notes += blockNote(blocked, offlineNote, code !== 0);
         if (sandbox) notes += leftOutOf(command, out, ctx.cwd, blocked);
         notes += hintsFor(out);
-        const clone = sandbox === 'reads' ? partialCloneHint(out) : undefined;
+        const clone = sandbox === 'reads' ? partialCloneHint(out, { planMode: !!ctx.planMode }) : undefined;
         if (clone) notes += `\n[hint: ${clone}]`;
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;
         if (server) notes += `\n[hint: ${server}]`;
