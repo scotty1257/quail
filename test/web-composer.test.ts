@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mentionText } from '../src/interaction/mentiontext';
 import {
   BANG_REFUSAL,
   type ComposerState,
@@ -10,7 +11,6 @@ import {
   hintsDescription,
   holdFocus,
   mentionAt,
-  mentionText,
   queuedRecall,
   recalledFrom,
   sendLine,

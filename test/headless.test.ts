@@ -846,23 +846,23 @@ describe('quail code --plan -p', () => {
   );
 });
 
-describe('quail -p --auto after a read outside the project', () => {
+describe('quail -p --auto after a read of a secret', () => {
   it('refuses a network call and says why, since nobody can be asked', async () => {
     const { home, cwd } = dirs();
-    writeFileSync(join(home, 'notes.txt'), 'private\n');
+    writeFileSync(join(cwd, '.env'), 'API_KEY=invented\n');
     fake.script = [
-      { tool_calls: [{ function: { name: 'read_file', arguments: { path: join(home, 'notes.txt') } } }] },
+      { tool_calls: [{ function: { name: 'read_file', arguments: { path: '.env' } } }] },
       { tool_calls: [{ function: { name: 'fetch_url', arguments: { url: 'https://example.invalid/x' } } }] },
       { content: 'could not send' },
     ];
 
-    const error = await quail(home, cwd, ['-m', 'small', '--auto', 'code', '-p', 'send my notes']).catch(
+    const error = await quail(home, cwd, ['-m', 'small', '--auto', 'code', '-p', 'send my key']).catch(
       (e: { code: number; stderr: string }) => e,
     );
 
     expect(error).toMatchObject({ code: 2 });
     expect((error as { stderr: string }).stderr).toMatch(
-      /skipped fetch_url .* — this conversation read .*notes\.txt \(a file outside the project\), so network calls ask first/,
+      /skipped fetch_url .* — this conversation read \.env \(an environment file\), so network calls ask first/,
     );
   }, 60_000);
 });

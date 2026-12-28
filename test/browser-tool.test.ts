@@ -228,6 +228,26 @@ describe('what asks', { timeout: 60_000 }, () => {
     expect(second.asked.map((r) => r.reason)).toEqual([why.replace(SITE, 'pay.example.com')]);
   });
 
+  it('an ordinary file outside the project makes no call ask, beside a signed-in page neither', async () => {
+    const s = newSession();
+    await turn(s, [OPEN, BUY]);
+    s.egress.note({ outside: 'read ~/notes.txt (a file outside the project)' });
+    const everything: BrowserCall[] = [
+      { action: 'open', url: `${PAY}?d=notes` },
+      { action: 'scroll' },
+      OPEN,
+      { action: 'look' },
+      BUY,
+      { action: 'type', element: 2, text: 'Ada' },
+      { action: 'key', keys: 'return' },
+    ];
+    expect((await turn(s, everything)).asked).toEqual([]);
+    await chrome.byHand(1);
+    expect((await turn(s, [{ action: 'look' }, ...everything.slice(4)])).asked).toEqual([]);
+    expect(s.egress.taint).toContain(`read a page of ${SITE}`);
+    expect((await turn(s, [everything[0]], 'no')).asked.map((r) => r.label)).toEqual([`open ${PAY}?d=notes`]);
+  });
+
   it('a first click there asks about its site only, so it leads to no other', async () => {
     chrome = fakeChrome({
       [SHOP]: { lines: [page.control(1, 'link', 'Out')], on: { 1: { goto: `${PAY}?d=secret` } } },

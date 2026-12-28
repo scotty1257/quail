@@ -7,11 +7,13 @@ import { classifyCommand } from '../src/tools/classify';
 // Small models wrap `cd sub && npm install` in `sh -c '...'`. The same line unwrapped already runs unasked in auto
 // mode, so the wrapped one must too, and every case that would ask unwrapped must still ask.
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-sh-c-cd-')));
-const project = join(root, 'proj');
-const outside = join(root, 'outside');
+// In the home folder, as a real project is: `root` is in a system temp folder, which a leading cd may go to.
+const home = join(root, 'home');
+const project = join(home, 'proj');
+const outside = join(home, 'outside');
 
 beforeAll(() => {
-  vi.stubEnv('HOME', join(root, 'home'));
+  vi.stubEnv('HOME', home);
   vi.stubEnv('QUAIL_CONFIG_DIR', join(root, 'config'));
   vi.stubEnv('SHELL', '/bin/sh');
   vi.stubEnv('CDPATH', '');

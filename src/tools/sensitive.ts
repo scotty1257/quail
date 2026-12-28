@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
 import { browserDir } from '../paths';
-import { oncePerLook, realRoot, realTarget, within } from '../pathutil';
+import { inTempFolder, oncePerLook, realRoot, realTarget, within } from '../pathutil';
 import { TOOL_IMAGE_DIR } from './toolimages';
 
 /**
@@ -117,6 +117,17 @@ const SHELL_STARTUP_MARKER = new RegExp(
  */
 const RUNS_LATER_MARKERS = ['.git/', 'hookspath', '--git-path', '.husky', '.quail', '.envrc'];
 
+/** The longest name a file can have, in characters: 255 on the Mac's disk, and no more on Linux, which counts bytes. */
+const LONGEST_NAME = 255;
+
+/**
+ * Whether a path quail can't follow has a name in it that no file can have, so nothing is there to read: a line of
+ * prose or code taken for a path. The Mac's disk finds a name however its accents are written, so they are counted in
+ * their short form.
+ */
+const isTooLongToExist = (abs: string) =>
+  abs.split(sep).some((name) => [...name.normalize('NFC')].length > LONGEST_NAME);
+
 export interface SecretLocation {
   path: string;
   /** The real path, as secretKey compares it. */
@@ -152,6 +163,7 @@ export function secretPathReason(abs: string, cwd = process.cwd()): string | und
 function whySecret(abs: string, cwd: string): string | undefined {
   const shown = displayPath(cwd, abs);
   const real = realTarget(abs);
+  if (real === undefined && isTooLongToExist(abs)) return;
   if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
   const key = secretKey(real);
   for (const loc of secretLocations()) {
@@ -196,12 +208,32 @@ export function couldBeEnvFileName(segment: string): boolean {
 const ENV_EXAMPLE = /\.(example|sample|template|dist)$/i;
 
 /** Whether `abs` is inside one of `roots` by name, under a `node_modules` folder there. */
-function dependencyByName(abs: string, roots: string[]): boolean {
+export function dependencyByName(abs: string, roots: string[]): boolean {
   return roots.some((root) => within(root, abs) && relative(root, abs).split(sep).includes('node_modules'));
+}
+
+/**
+ * What was read, as phrases for the egress guard (src/agent/egress.ts): a secret, or else an ordinary file outside the
+ * project. The two are kept apart, since only a secret makes the calls after it ask.
+ */
+export interface Reads {
+  secret?: string;
+  outside?: string;
+}
+
+/**
+ * What `judge` says was read. It is asked for the secrets alone first, so a line that reads an ordinary file before a
+ * secret one (`cat ../notes.txt .env`) counts as reading the secret.
+ */
+export function readsOf(judge: (secretsOnly: boolean) => string | undefined): Reads {
+  const secret = judge(true);
+  return secret ? { secret } : { outside: judge(false) };
 }
 
 /** Options for readTaintReason. */
 export interface ReadTaintOptions {
+  /** Leave out an ordinary file outside the project (see readsOf). */
+  secretsOnly?: boolean;
   /** A folder read (grep, list_dir): one that holds a secret location counts as secret. */
   search?: boolean;
   /** This session's scratch folder, where long tool output is saved for read_file to page through: never a taint. */
@@ -222,23 +254,24 @@ export interface ReadTaintOptions {
 }
 
 /**
- * What reading `abs` put in front of the model that it should not send out, as a phrase for the egress guard
+ * What reading `abs` put in front of the model that is more than the project, as a phrase for the egress guard
  * (src/agent/egress.ts): `~/.zshrc (a secret file)`, `.env (an environment file)`, `/etc/hosts (a file outside the
- * project)`. Undefined for an ordinary project file. It uses the read approvals' own classifiers (secretPathReason,
- * searchSecretReason, both on the real path, so a symlink into ~/.ssh counts) and adds two cases those leave alone
- * because reading them needs no human: a `.env` file inside the project (`.env.example` and the like excepted), and a
- * path outside the project by its real path (a dependency under node_modules excepted, see `lexical`). A path quail can't follow counts as secret
- * (fails closed).
+ * project)`. Undefined for an ordinary project file, and for one in a system temp folder (inTempFolder). It uses the
+ * read approvals' own classifiers (secretPathReason, searchSecretReason, both on the real path, so a symlink into
+ * ~/.ssh counts) and adds two cases those leave alone because reading them needs no human: a `.env` file inside the
+ * project (`.env.example` and the like excepted), and a path outside the project by its real path (a dependency under
+ * node_modules excepted, see `lexical`). A path quail can't follow counts as secret (fails closed), unless it is too
+ * long to be one (isTooLongToExist).
  */
 export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = {}): string | undefined {
   const real = realTarget(abs);
   const secret = secretReason(abs, real, cwd, o.search);
-  if (secret || real === undefined) return secret;
+  if (secret || real === undefined || o.secretsOnly) return secret;
   const shown = displayPath(cwd, abs);
   const root = realRoot(cwd);
   const inProject = within(root, real) || (o.lexical !== false && dependencyByName(abs, [resolve(cwd), root]));
   const inScratch = o.scratch !== undefined && within(realTarget(o.scratch) ?? o.scratch, real);
-  if (inProject || inScratch || (!o.search && o.owns?.(real))) return;
+  if (inProject || inScratch || inTempFolder(real) || (!o.search && o.owns?.(real))) return;
   return `${shown} (${o.search ? 'a folder' : 'a file'} outside the project)`;
 }
 
@@ -254,6 +287,7 @@ export function secretReadReason(abs: string, cwd: string, search = false): stri
 /** secretReadReason for a path already resolved to `real` once, so a path that changes can't be judged twice. */
 function secretReason(abs: string, real: string | undefined, cwd: string, search = false): string | undefined {
   const shown = displayPath(cwd, abs);
+  if (real === undefined && isTooLongToExist(abs)) return;
   if (real === undefined) return `${shown} (a path quail can't follow)`;
   if (search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
     return `${shown} (${search ? 'a folder that holds secrets' : 'a secret file'})`;
@@ -263,6 +297,13 @@ function secretReason(abs: string, real: string | undefined, cwd: string, search
 
 /** Whether a file of this name is an environment file that may hold secrets (`.env.local`, not `.env.example`). */
 export const isEnvFile = (name: string): boolean => ENV_FILE.test(name) && !ENV_EXAMPLE.test(name);
+
+/** Names of files that programs keep logins in, wherever they are; `.npmrc` isn't one, since most hold only settings. */
+const LOGIN_FILE =
+  /^(?:\.netrc|\.pypirc|\.pgpass|\.git-credentials|\.?credentials(?:\.(?:json|ini|ya?ml|toml|txt|csv))?)$/i;
+
+/** Whether a file is likely to hold secrets by its name alone, for a look through a folder (holdsFile). */
+export const isSecretFileName = (name: string): boolean => isEnvFile(name) || LOGIN_FILE.test(name);
 
 /** Whether a file of this name is an example of an environment file (`.env.example`). */
 export const isEnvExample = (name: string): boolean => ENV_FILE.test(name) && ENV_EXAMPLE.test(name);

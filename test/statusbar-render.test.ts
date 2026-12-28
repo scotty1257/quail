@@ -104,6 +104,12 @@ describe('the status bar', () => {
   });
 });
 
+it('says that the network asks after a secret, and not after an ordinary file outside the project', () => {
+  expect(bar(session(), 160)).toContain('net asks');
+  const egress = { anyRead: 'read ~/notes.txt (a file outside the project)' } as Session['egress'];
+  expect(bar(session({ egress }), 160)).not.toContain('net asks');
+});
+
 describe('statusGroups', () => {
   const base: BarState = { model: 'm', think: false, ctxPct: 0, tokens: 0, jobs: 0, untrusted: false, netAsks: false };
   it('omits empty groups', () => {

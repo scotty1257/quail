@@ -1,7 +1,7 @@
+import { mentionText } from '../../src/interaction/mentiontext';
 import { isPlainLine } from '../../src/interaction/plainline';
 import { nameInOneLine } from '../../src/util/text';
 import { isPicture } from './attachment';
-import { mentionText } from './composer';
 import { isPackage, MAX_MENTIONED_FILES } from './desktop';
 import { isFolder } from './filedrop';
 
@@ -37,16 +37,6 @@ export function sortDropped(items: Iterable<DataTransferItem>): Dropped {
 /** The longest path a mention is made of: macOS allows none this long. */
 const MAX_PATH_CHARS = 4096;
 
-/**
- * Whether the engine reads the mention of `path` as that path. To it a backslash belongs to the character after it, and
- * a mark at the end to the sentence, as does a `)` that closes no `(` (withoutPunctuation in src/attachments.ts, which
- * a page can't load; test/web-filemention.test.ts holds the two together).
- */
-function readsBack(path: string): boolean {
-  const closesNothing = path.endsWith(')') && path.split(')').length > path.split('(').length;
-  return !closesNothing && !/\\|[,.;:!?]$/.test(path);
-}
-
 /** What becomes of the files of a drop that are no pictures. */
 export interface Mentions {
   /** The paths to mention, in order. */
@@ -59,7 +49,7 @@ export interface Mentions {
 
 /**
  * The mentions of dropped files, given the path of each of the first MAX_MENTIONED_FILES. A path that would show
- * otherwise than it is, or that the engine would read as another file's, is refused and never put in the message.
+ * as something else is refused and never put in the message.
  */
 export function mentionsOf(
   { files, folders, packages }: Omit<Dropped, 'pictures'>,
@@ -68,17 +58,14 @@ export function mentionsOf(
   const paths: string[] = [];
   const pathless: File[] = [];
   const unseen: string[] = [];
-  const misread: string[] = [];
   files.slice(0, MAX_MENTIONED_FILES).forEach((file, i) => {
     const path = given[i];
     if (!path) pathless.push(file);
     else if (!isPlainLine(path, MAX_PATH_CHARS)) unseen.push(file.name);
-    else if (!readsBack(path)) misread.push(file.name);
     else paths.push(path);
   });
   const lines = [
     ...(unseen.length ? [NOT_MENTIONED.unseen(unseen)] : []),
-    ...(misread.length ? [NOT_MENTIONED.misread(misread)] : []),
     ...(folders.length ? [NOT_MENTIONED.folder(folders)] : []),
     ...(packages.length ? [NOT_MENTIONED.package(packages)] : []),
     ...(files.length > MAX_MENTIONED_FILES ? [tooMany(files.length)] : []),
@@ -87,15 +74,11 @@ export function mentionsOf(
 }
 
 /** What is said of names that were left out, by why. */
-const NOT_MENTIONED: Record<'unseen' | 'misread' | 'folder' | 'package', (names: string[]) => string> = {
+const NOT_MENTIONED: Record<'unseen' | 'folder' | 'package', (names: string[]) => string> = {
   unseen: (names) =>
     names.length === 1
       ? `“${nameInOneLine(names[0])}” was not mentioned, because its name or a folder’s has a character that can’t be seen or that breaks the line. Rename that, then drop it again.`
       : `${names.length} files were not mentioned, because their names or their folders’ have characters that can’t be seen or that break the line. Rename those, then drop them again.`,
-  misread: (names) =>
-    names.length === 1
-      ? `“${nameInOneLine(names[0])}” was not mentioned, because after an @ its path would be read as another. Rename what has a backslash in it, or a mark such as ? at its end, then drop it again.`
-      : `${names.length} files were not mentioned, because after an @ their paths would be read as others. Rename what has a backslash in it, or a mark such as ? at its end, then drop them again.`,
   folder: (names) =>
     names.length === 1
       ? `“${nameInOneLine(names[0])}” was not mentioned, because it is a folder. Drop it by itself to start a conversation there.`

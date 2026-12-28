@@ -25,6 +25,7 @@ import {
   type CostChoice,
   EMPTY_FILTER,
   EMPTY_TEXT,
+  filterHint,
   forgetModels,
   INCOMPLETE_TEXT,
   labOptions,
@@ -341,7 +342,7 @@ function ModelRows({
         type="search"
         label="Filter models"
         isLabelHidden
-        placeholder={`${list.models.length} models: type to filter`}
+        placeholder={filterHint(list.models.length)}
         value={filter.text}
         // The picker opened because the owner asked to choose, so typing is next; on a touch screen, reading is.
         hasAutoFocus={!coarsePointer()}

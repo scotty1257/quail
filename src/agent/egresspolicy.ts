@@ -6,7 +6,7 @@ import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
 import { scratchRoot } from '../tools/output';
 import type { ToolDef } from '../tools/registry';
-import { callTaint, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
+import { callReads, type Egress, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
 export interface EgressHost {
@@ -19,31 +19,38 @@ export interface EgressHost {
   readonly arriving?: Message;
   readonly egress: EgressGuard;
   readonly viewer3d?: Viewer3d;
+  /** Nobody is there to answer (SessionInit.unattended). */
+  readonly unattended?: boolean;
 }
 
 /**
- * The egress guard's rules for one session: what taint a call is judged under, whether commands that run code may
- * still run unasked after a taint (offline, in the sandbox: canRunOffline), and how checks run then. Security-sensitive
+ * The egress guard's rules for one session: what a call is judged under, whether commands that run code may still run
+ * unasked after a secret was read (offline, in the sandbox: canRunOffline), and how checks run then. Security-sensitive
  * like egress.ts: where the sandbox can't cut a command off from the network, it asks or skips, never runs online.
  */
 export class EgressPolicy {
   constructor(private s: EgressHost) {}
 
   /**
-   * What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). For a
-   * call that sends to one site only, the signed-in pages of that site are left out.
+   * What a call is judged under: the secret the conversation read, or a page where the owner may be signed in, or else
+   * what this call reads itself (`curl -d @../x`). An ordinary file outside the project counts for the call that reads
+   * it and no other. For a call that sends to one site only, the signed-in pages of that site are left out.
    */
-  callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
+  callEgress(t: ToolDef, args: Record<string, unknown>): Egress | undefined {
     if (!this.guardOn()) return undefined;
-    return this.egressTaint(t.sendsTo?.(args)) ?? callTaint(t.name, args, this.taintContext(t));
+    const known = this.egressTaint(t.sendsTo?.(args));
+    if (known) return { read: known };
+    const { secret, outside } = callReads(t.name, args, this.taintContext(t));
+    if (secret) return { read: secret };
+    return outside ? { read: outside, thisCall: true } : undefined;
   }
 
   /**
-   * The site a browser call has to stay on: it went ahead without the guard's question (`taint` is what the call was
+   * The site a browser call has to stay on: it went ahead without the guard's question (`egress` is what the call was
    * judged under), as it goes on in the only site whose signed-in pages the conversation read.
    */
-  staysOn(taint: string | undefined): string | undefined {
-    return this.guardOn() && taint === undefined ? this.s.egress.onlySite : undefined;
+  staysOn(egress: Egress | undefined): string | undefined {
+    return this.guardOn() && egress === undefined ? this.s.egress.onlySite : undefined;
   }
 
   /**
@@ -60,9 +67,17 @@ export class EgressPolicy {
     };
   }
 
-  /** How a command that runs unasked is cut off from the network once the conversation is tainted (`taint`). */
-  offline(taint = this.guardOn() ? this.egressTaint() : undefined): Offline | undefined {
-    return taint ? { note: offlineNote(taint), localPorts: localServicePorts(this.s.config) } : undefined;
+  /**
+   * How a command that runs unasked is cut off from the network: under what it was judged by (callEgress), or once the
+   * conversation has read a secret.
+   */
+  offline(egress = this.conversationEgress()): Offline | undefined {
+    return egress ? { note: offlineNote(egress), localPorts: localServicePorts(this.s.config) } : undefined;
+  }
+
+  private conversationEgress(): Egress | undefined {
+    const read = this.egressTaint();
+    return read ? { read } : undefined;
   }
 
   /** The egress guard is on (`[permissions] askNetworkAfterSecrets`). */
@@ -94,14 +109,26 @@ export class EgressPolicy {
   }
 
   /**
-   * What tainted this conversation, when the egress guard is on; scans the messages it hasn't looked at yet first. For
-   * a call that sends to one site only (`to`), the taint beside what was read there.
+   * The secret or the signed-in page that tainted this conversation, when the egress guard is on. With nobody there to
+   * ask, an ordinary file outside the project counts too. For a call that sends to one site only (`to`), what was read
+   * on that site's pages is left out.
    */
   egressTaint(to: string | true = true): string | undefined {
-    if (this.s.config.permissions.askNetworkAfterSecrets === false) return undefined;
+    if (this.anyRead() === undefined) return undefined;
+    const { egress, unattended } = this.s;
+    return egress.taintBeside(to) ?? (unattended ? egress.outside : undefined);
+  }
+
+  /**
+   * What the conversation read that keeps it from a model elsewhere its owner didn't choose (Session.sendsOutTo), when
+   * the egress guard is on: a secret, a signed-in page, or else an ordinary file outside the project. Scans the messages
+   * it hasn't looked at yet first.
+   */
+  anyRead(): string | undefined {
+    if (!this.guardOn()) return undefined;
     const { messages } = this.s.conversation.view;
     const { arriving } = this.s;
     this.s.egress.scan(arriving ? [...messages, arriving] : messages, this.s.cwd);
-    return this.s.egress.taintBeside(to);
+    return this.s.egress.anyRead;
   }
 }

@@ -125,7 +125,7 @@ describe('tool traits', () => {
         ctx: { cwd, config: {} as never, signal: new AbortController().signal },
         auto: true,
         allowed: new Set(),
-        egress: 'read a secret',
+        egress: { read: 'read a secret' },
       });
       expect(after.ask).toBe(true);
       const offline = approvalFor(t, {}, 'exec', {
@@ -134,7 +134,7 @@ describe('tool traits', () => {
         ctx: { cwd, config: { sandbox: false } as never, signal: new AbortController().signal },
         auto: true,
         allowed: new Set(),
-        egress: 'read a secret',
+        egress: { read: 'read a secret' },
         egressOffline: false,
       });
       expect(offline.ask).toBe(true);

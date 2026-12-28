@@ -148,6 +148,25 @@ describe('Ollama', () => {
     );
   });
 
+  it('is said to have one model, or several', async () => {
+    vi.unstubAllGlobals();
+    let models = [{ name: 'finch:8b', size: 5e9 }];
+    const server = createServer((_req, res) => res.end(JSON.stringify({ models, version: '0' })));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const config = offline((c) => {
+      setRoles(c, 'finch:8b');
+      c.host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+    const detail = async () => named(await modelChecks(config, 'app'), 'Ollama')?.detail;
+    try {
+      expect(await detail()).toContain(' · 1 model · ');
+      models = [...models, { name: 'wren:3b', size: 2e9 }];
+      expect(await detail()).toContain(' · 2 models · ');
+    } finally {
+      server.close();
+    }
+  });
+
   it('is given a missing model in a conversation’s terminal, or the role another one in Settings', async () => {
     vi.unstubAllGlobals();
     const server = createServer((_req, res) => res.end('{"models":[],"version":"0"}'));

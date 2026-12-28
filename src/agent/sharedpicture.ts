@@ -44,9 +44,7 @@ function leftByATool(path: string): boolean {
  * at. The tool's traits say so, which an MCP tool with the name of a built-in one doesn't have. Whatever the egress guard
  * would hold against the conversation stays here: a secret file, one outside the project, a 3D part from there. So does
  * every file in a chat without a project: it runs in the home folder, where being inside the folder says nothing.
- *
- * A web page where the owner may be signed in stays here too, but only the call's result tells of it
- * (ToolResult.signedInSites), so ToolRunner sees to that.
+ * Not judged here: a web page where the owner may be signed in (ToolRunner, by ToolResult.signedInSites).
  */
 export function isShareable(name: string, args: Record<string, unknown>, c: TaintContext): boolean {
   const { sharesPictures, underReadRules: readsFile } = traitsOf(c.tool);

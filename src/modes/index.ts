@@ -79,7 +79,8 @@ function webTools(c: Config): ToolDef[] {
 function groundingTaint(s: Session): string | undefined {
   if (s.config.permissions.askNetworkAfterSecrets === false) return undefined;
   s.egress.scan(s.conversation.view.messages, s.cwd);
-  return s.egress.taint;
+  // With nobody there to ask, whatever it read counts (EgressPolicy.egressTaint).
+  return s.unattended ? s.egress.anyRead : s.egress.taint;
 }
 
 /**

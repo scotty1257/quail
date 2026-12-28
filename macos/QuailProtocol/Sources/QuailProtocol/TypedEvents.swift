@@ -287,7 +287,8 @@ private func approvalAnsweredModel(_ f: [String: JSONValue]) -> ControllerEventM
     return .approvalAnswered(decisionId: decisionId, answer: answer)
 }
 
-/// The answer shapes from intents.ts: a verb string, `{"feedback": text}` or `{"edit": object}`.
+/// The answer shapes from intents.ts: a verb string, `{"feedback": text}` or `{"edit": object}`. A question's `pick` and
+/// `picks` have no model: the app that reads these never shows a question's options.
 private func decisionAnswer(_ value: JSONValue) -> DecisionAnswer? {
     if let verb = value.stringValue {
         return verbAnswer(verb)
