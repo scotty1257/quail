@@ -6,7 +6,7 @@ import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
 import { scratchRoot } from '../tools/output';
 import type { ToolDef } from '../tools/registry';
-import { callTaint, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
+import { callReads, type Egress, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
 export interface EgressHost {
@@ -19,20 +19,29 @@ export interface EgressHost {
   readonly arriving?: Message;
   readonly egress: EgressGuard;
   readonly viewer3d?: Viewer3d;
+  /** Nobody is there to answer (SessionInit.unattended). */
+  readonly unattended?: boolean;
 }
 
 /**
- * The egress guard's rules for one session: what taint a call is judged under, whether commands that run code may
- * still run unasked after a taint (offline, in the sandbox: canRunOffline), and how checks run then. Security-sensitive
+ * The egress guard's rules for one session: what a call is judged under, whether commands that run code may still run
+ * unasked after a secret was read (offline, in the sandbox: canRunOffline), and how checks run then. Security-sensitive
  * like egress.ts: where the sandbox can't cut a command off from the network, it asks or skips, never runs online.
  */
 export class EgressPolicy {
   constructor(private s: EgressHost) {}
 
-  /** What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). */
-  callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
+  /**
+   * What a call is judged under: the secret the conversation read, or else what this call reads itself
+   * (`curl -d @../x`). An ordinary file outside the project counts for the call that reads it and no other.
+   */
+  callEgress(t: ToolDef, args: Record<string, unknown>): Egress | undefined {
     if (!this.guardOn()) return undefined;
-    return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
+    const known = this.egressTaint();
+    if (known) return { read: known };
+    const { secret, outside } = callReads(t.name, args, this.taintContext(t));
+    if (secret) return { read: secret };
+    return outside ? { read: outside, thisCall: true } : undefined;
   }
 
   /**
@@ -49,9 +58,17 @@ export class EgressPolicy {
     };
   }
 
-  /** How a command that runs unasked is cut off from the network once the conversation is tainted (`taint`). */
-  offline(taint = this.guardOn() ? this.egressTaint() : undefined): Offline | undefined {
-    return taint ? { note: offlineNote(taint), localPorts: localServicePorts(this.s.config) } : undefined;
+  /**
+   * How a command that runs unasked is cut off from the network: under what it was judged by (callEgress), or once the
+   * conversation has read a secret.
+   */
+  offline(egress = this.conversationEgress()): Offline | undefined {
+    return egress ? { note: offlineNote(egress), localPorts: localServicePorts(this.s.config) } : undefined;
+  }
+
+  private conversationEgress(): Egress | undefined {
+    const read = this.egressTaint();
+    return read ? { read } : undefined;
   }
 
   /** The egress guard is on (`[permissions] askNetworkAfterSecrets`). */
@@ -82,12 +99,25 @@ export class EgressPolicy {
     };
   }
 
-  /** What tainted this conversation, when the egress guard is on; scans the messages it hasn't looked at yet first. */
+  /**
+   * The secret that tainted this conversation, when the egress guard is on. With nobody there to ask, an ordinary file
+   * outside the project counts too.
+   */
   egressTaint(): string | undefined {
-    if (this.s.config.permissions.askNetworkAfterSecrets === false) return undefined;
+    const read = this.anyRead();
+    return this.s.unattended ? read : read && this.s.egress.taint;
+  }
+
+  /**
+   * What the conversation read that keeps it from a model elsewhere its owner didn't choose (Session.sendsOutTo), when
+   * the egress guard is on: a secret, or else an ordinary file outside the project. Scans the messages it hasn't looked
+   * at yet first.
+   */
+  anyRead(): string | undefined {
+    if (!this.guardOn()) return undefined;
     const { messages } = this.s.conversation.view;
     const { arriving } = this.s;
     this.s.egress.scan(arriving ? [...messages, arriving] : messages, this.s.cwd);
-    return this.s.egress.taint;
+    return this.s.egress.anyRead;
   }
 }

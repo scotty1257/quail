@@ -232,6 +232,13 @@ describe('an unattended turn', () => {
     expect(result).toMatchObject(REFUSED);
   });
 
+  it('asks nothing of the network after a file outside the project, which with the owner there would not stop it', async () => {
+    const s = session();
+    s.egress.note({ outside: 'had /opt/list.txt (a file outside the project) attached' });
+    const [result] = await turn(s, call('fetch_url', { url: 'https://quail.invalid' }));
+    expect(result).toMatchObject(REFUSED);
+  });
+
   it('refuses every MCP tool, also of a trusted server and one that says it only reads', async () => {
     const run = vi.fn(async () => ({ output: 'ran' }));
     const client = {

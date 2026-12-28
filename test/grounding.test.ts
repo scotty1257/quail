@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { withSummary } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
 import { inputBlock, untypedBlock, withAttached } from '../src/attachments';
+import type { Reads } from '../src/tools/sensitive';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir } from './helpers';
 
@@ -309,7 +310,7 @@ const NEWS = 'what is new in the news today?';
 
 /** One turn; `words` says whose the message is, the owner's typing unless a test says otherwise. */
 async function chatTurn(
-  tainted: boolean,
+  read: string | Reads | undefined,
   words: { ownWords?: string; typedLine?: string } = { ownWords: NEWS },
 ): Promise<AgentEvent[]> {
   const { createSession } = await import('../src/modes');
@@ -321,7 +322,7 @@ async function chatTurn(
     models: { ...DEFAULTS.models, chat: 'small', fast: 'small' },
   };
   const s = createSession({ config, mode: 'chat', cwd: realTempDir('grounding-project'), model: 'small' });
-  if (tainted) s.egress.note('read ~/.zshrc (a secret file)');
+  s.egress.note(read);
   fake.script = [{ content: 'done' }];
   const events: AgentEvent[] = [];
   for await (const ev of s.run(NEWS, {
@@ -338,7 +339,7 @@ const noticesOf = (events: AgentEvent[]) => events.flatMap((ev) => (ev.type === 
 
 describe('automatic web search after the conversation read a secret', () => {
   it('is skipped when the conversation is tainted, with a notice saying why', async () => {
-    const events = await chatTurn(true);
+    const events = await chatTurn('read ~/.zshrc (a secret file)');
     const { search } = await import('../src/tools/web');
     expect(vi.mocked(search)).not.toHaveBeenCalled();
     const notices = noticesOf(events);
@@ -347,18 +348,25 @@ describe('automatic web search after the conversation read a secret', () => {
   });
 
   it('still searches when the conversation is untainted', async () => {
-    const events = await chatTurn(false);
+    const events = await chatTurn(undefined);
     const { search } = await import('../src/tools/web');
     expect(vi.mocked(search)).toHaveBeenCalled();
     expect(noticesOf(events).some((t) => t.includes('automatic web search'))).toBe(false);
   });
 });
 
+it('automatic web search still runs after an ordinary read outside the project', async () => {
+  const events = await chatTurn({ outside: 'read ~/notes.txt (a file outside the project)' });
+  const { search } = await import('../src/tools/web');
+  expect(vi.mocked(search)).toHaveBeenCalled();
+  expect(noticesOf(events).some((t) => t.includes('automatic web search'))).toBe(false);
+});
+
 describe('automatic web search for a message with piped text', () => {
   it('is planned from the words that were typed', async () => {
     const { complete } = await import('../src/llm/client');
     vi.mocked(complete).mockClear();
-    await chatTurn(false, { ownWords: `what is new?${inputBlock('Dear Ann, Clara is moving to Lisbon.')}` });
+    await chatTurn(undefined, { ownWords: `what is new?${inputBlock('Dear Ann, Clara is moving to Lisbon.')}` });
     const plan = vi.mocked(complete).mock.calls[0]?.[1].messages.at(-1)?.content;
     expect(plan).toBe('Latest message: what is new?');
   });
@@ -368,7 +376,7 @@ describe('automatic web search for a prompt the owner did not type', () => {
   const planned = async (words: { typedLine?: string }) => {
     const { complete } = await import('../src/llm/client');
     vi.mocked(complete).mockClear();
-    await chatTurn(false, words);
+    await chatTurn(undefined, words);
     return vi.mocked(complete).mock.calls[0]?.[1].messages.at(-1)?.content;
   };
 

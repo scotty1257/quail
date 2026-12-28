@@ -6,8 +6,9 @@ import { isHosted, ollamaLoads, remoteModel } from '../llm/providers';
 import { isLocalHost } from '../util/http';
 import { nameFromId } from '../util/modelname';
 import { nameInOneLine } from '../util/text';
+import { untilGone } from './gone';
 import { modelsHeldElsewhere, type UseNow, usedElsewhere, usesNow } from './inuse';
-import { askToUnload, inMemory, isWorking, llamaHealth, managedLocal, readModelList } from './llamastart';
+import { askToUnload, inMemory, isGone, isWorking, llamaHealth, managedLocal, readModelList } from './llamastart';
 import { endStartedServers, runningStartedServers, startableProvider } from './providerstart';
 import { beginUnload, unloadUnderWay } from './unloading';
 
@@ -134,7 +135,7 @@ async function inRouter(port: number | undefined): Promise<InMemory> {
   if (port === undefined) return { models: [] };
   const list = await readModelList(port);
   if (!list) {
-    if ((await llamaHealth(port)) === 'down') return { models: [] };
+    if (await isGone(port)) return { models: [] };
     return {
       models: [],
       failed: [`llama-server on port ${port} didn't say what it has loaded. Try again in a moment.`],
@@ -168,23 +169,13 @@ async function freeRouter(asked: string[], port = 0, o: UnloadOptions): Promise<
   return { models: gone.map((id) => `local/${id}`), failed };
 }
 
-/**
- * Waits until none of the models `asked` to unload is `there` any more. A server says yes before the model is gone, and
- * one that doesn't say what it has may have it still.
- */
+/** Waits for the models `asked` to unload (untilGone): those that went, and a sentence on each that didn't. */
 async function whenGone(
   asked: string[],
   there: () => Promise<string[] | undefined>,
-  { goneMs = 15_000, pollMs = 100 }: UnloadOptions,
+  { goneMs, pollMs }: UnloadOptions,
 ): Promise<{ gone: string[]; failed: string[] }> {
-  const until = Date.now() + goneMs;
-  let left = asked;
-  while (left.length) {
-    const now = await there();
-    if (now) left = left.filter((id) => now.includes(id));
-    if (!left.length || Date.now() >= until) break;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-  }
+  const left = await untilGone(asked, there, { goneMs, pollMs });
   return {
     gone: asked.filter((id) => !left.includes(id)),
     failed: left.map((id) => `${named(id)} didn't unload. Try again in a moment.`),

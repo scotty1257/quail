@@ -28,7 +28,16 @@ import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
-import { callTaint, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint } from './egress';
+import {
+  callReads,
+  type Egress,
+  type EgressGuard,
+  egressReason,
+  lookBefore,
+  outputTaint,
+  printedTaint,
+  sendsOut,
+} from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
@@ -114,7 +123,7 @@ export interface ToolRunnerHost {
   /** The tools the model may call right now (plan mode hides some). */
   visibleTools(): ToolDef[];
   /** The approval decision for a call (approvalFor with the session's rules, auto mode and taint). */
-  approval(tool: ToolDef, args: Record<string, unknown>, risk: Risk, taint?: string, recovered?: boolean): Approval;
+  approval(tool: ToolDef, args: Record<string, unknown>, risk: Risk, egress?: Egress, recovered?: boolean): Approval;
   /** The model wrote this call as text and the parser recovered it. */
   recovered(call: ToolCall): boolean;
   /** The call's raw argument text, when it could not be read as JSON. */
@@ -160,8 +169,8 @@ export interface ToolRunnerHost {
 /** A call as quail's own rules see it (ToolRunner.judge). */
 interface Judged {
   risk: Risk;
-  /** What tainted the conversation, when the call could send it out. */
-  taint: string | undefined;
+  /** What the call is judged under (EgressPolicy.callEgress): what it could send out, when it sends anything. */
+  egress: Egress | undefined;
   need: Approval;
 }
 
@@ -289,7 +298,7 @@ export class ToolRunner {
     }
 
     const judged = this.judge(tool, args, isText || state.sentBack !== undefined, opts.signal);
-    let { risk, taint } = judged;
+    let { risk, egress } = judged;
     answer.risk = risk;
     const label = answer.label;
     if (this.planModeStops(name, risk)) {
@@ -301,8 +310,9 @@ export class ToolRunner {
     }
     let need = judged.need;
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
-    // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
-    if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
+    // An unsandboxed command has the network: after a secret it asks, as any exec call does where nothing cuts it off.
+    const isSent = egress && (!egress.thisCall || sendsOut(tool, args, risk));
+    if (outside && egress && isSent && !need.ask && !need.deny) need = { ask: true, reason: egressReason(egress) };
     if (need.deny) {
       yield block(
         `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
@@ -380,7 +390,7 @@ export class ToolRunner {
         }
         args = edited.args;
         // Unset when the change changed nothing.
-        if (edited.judged) ({ risk, taint } = edited.judged);
+        if (edited.judged) ({ risk, egress } = edited.judged);
         answer.risk = risk;
         answer.label = tool.label?.(args as never) ?? answer.label;
         editNote = editedNote(asked.edit);
@@ -424,8 +434,8 @@ export class ToolRunner {
         }),
         // Commands that ran without a human looking at them are sandboxed.
         sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
-        // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
-        offline: this.host.policy.offline(taint),
+        // After a secret, the sandbox also cuts the network off, and for a call that reads outside the project itself.
+        offline: this.host.policy.offline(egress),
         envAtStart: before?.values[0],
         askedAbout,
         shownFiles,
@@ -451,11 +461,11 @@ export class ToolRunner {
           opts.signal,
         ));
       if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
-        const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
+        const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, egress, answerId: answer.id, opts });
         result = r.result;
         stopAfter = r.stop;
       }
-      this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
+      this.host.egress.note(callReads(name, args, this.host.policy.taintContext(tool)));
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
@@ -630,8 +640,8 @@ export class ToolRunner {
   private judge(tool: ToolDef, args: Record<string, unknown>, recovered: boolean, signal: AbortSignal): Judged {
     return inOneLook(() => {
       const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(signal)) : tool.risk;
-      const taint = this.host.policy.callEgress(tool, args);
-      return { risk, taint, need: this.host.approval(tool, args, risk, taint, recovered) };
+      const egress = this.host.policy.callEgress(tool, args);
+      return { risk, egress, need: this.host.approval(tool, args, risk, egress, recovered) };
     });
   }
 
@@ -689,11 +699,11 @@ export class ToolRunner {
     args: Record<string, unknown>,
     risk: Risk,
     first: ToolResult,
-    o: { ctx: ToolContext; taint?: string; answerId: string; opts: CallOptions },
+    o: { ctx: ToolContext; egress?: Egress; answerId: string; opts: CallOptions },
   ): AsyncGenerator<AgentEvent, { result: ToolResult; stop: boolean }> {
     if (!o.opts.interactive) return { result: first, stop: false };
     const command = String(args.command ?? '');
-    const network = o.taint ? egressReason(o.taint) : undefined;
+    const network = o.egress ? egressReason(o.egress) : undefined;
     // No "don't ask again" after a taint, or while a bare program name could resolve to a file the model wrote.
     const prefix = network || pathRunsFromWritable(this.host.cwd) ? undefined : rerunPrefix(command);
     const answer = await o.opts.approve({

@@ -13,6 +13,7 @@ import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { gb } from '../util/bytes';
+import { countOf } from '../util/count';
 import { holdsSignIn, shownAddress, withShownAddresses } from '../util/http';
 import { type Surface, surface } from '../util/surface';
 import { within } from '../util/within';
@@ -67,7 +68,7 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
     add({
       name: 'Ollama',
       status: 'ok',
-      detail: `${shownAddress(config.host)}${version ? ` · v${version}` : ''} · ${models.length} models · ${Date.now() - started} ms`,
+      detail: `${shownAddress(config.host)}${version ? ` · v${version}` : ''} · ${countOf(models.length, 'model')} · ${Date.now() - started} ms`,
     });
   } catch (e) {
     add({

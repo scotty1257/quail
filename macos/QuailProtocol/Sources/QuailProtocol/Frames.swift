@@ -8,6 +8,10 @@ public enum Frame: Equatable, Sendable {
     /// A reply carries `result` when `ok` is true and `error` when it is false.
     case reply(requestId: String, ok: Bool, result: [String: JSONValue]?, error: ReplyError?)
     case event(sessionId: String, seq: Int, turnId: String?, body: EventBody)
+    /// Hub only (1.19): whether a conversation runs, waits for its owner, or has a reply no page has shown (1.30).
+    case live(sessionId: String, running: Bool, waiting: Bool, unseen: Bool)
+    /// Hub only (1.25): the saved conversations changed; `deleted` holds the ids of those that are gone.
+    case saved(deleted: [String])
     case log(level: String, text: String)
 }
 

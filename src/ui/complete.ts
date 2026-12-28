@@ -1,4 +1,5 @@
 import { mentionRank } from '../interaction/mentionpaths';
+import { fromFolder, mentionText, typedInFolder, unescaped } from '../interaction/mentiontext';
 import { folded } from '../store/match';
 import { isQuoted } from '../util/mdtext';
 
@@ -119,10 +120,10 @@ export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
       return items.length ? { start: 0, end: cursor, items } : undefined;
     }
     // ASCII whitespace only ends the token: a name may hold U+202F, as a macOS screenshot's does.
-    const m = before.match(/(?:^|[ \t\n\r\f\v])@((?:[^ \t\n\r\f\v\\]|\\ )*)$/);
+    const m = before.match(/(?:^|[ \t\n\r\f\v])@((?:[^ \t\n\r\f\v\\]|\\.)*)$/);
     if (!m || isQuoted(value, cursor)) return;
     // Folded, so that an accent typed after its letter is not looked for among what the letter alone found.
-    const q = folded(m[1].replace(/\\ /g, ' '));
+    const q = folded(typedInFolder(unescaped(m[1])));
     const start = cursor - m[1].length - 1;
     const ranked = rank(q, paths).slice(0, limit);
     if (!ranked.length) return;
@@ -130,7 +131,7 @@ export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
       start,
       end: cursor,
       items: ranked.map((p) => ({
-        value: `@${p.replace(/ /g, '\\ ')}${p.endsWith('/') ? '' : ' '}`,
+        value: mentionText(fromFolder(p)),
         label: `@${p}`,
       })),
     };
