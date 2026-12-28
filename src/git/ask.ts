@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { realRoot } from '../pathutil';
 import { type Confinement, confinement } from '../sandbox';
+import { gitEnv, gitProgram } from './program';
 
 const run = promisify(execFile);
 
@@ -15,8 +16,8 @@ const run = promisify(execFile);
  *
  * git reads the config again for its answer, so a filter that something writes to it in the milliseconds after the
  * listing does run. A command in the background that changed the config all the time had that in 10 of 40 answers. So a
- * question that takes a look into files is asked in the sandbox of a command, and such a filter gets nothing that it
- * didn't have. Where there is no sandbox this is left.
+ * question that takes a look into files is asked in the sandbox of a command that is offline, and such a filter gets
+ * nothing that it didn't have. Where there is no sandbox this is left.
  *
  * git also compares and prints by the programs of `diff.external` and of the diff drivers: who asks for a diff gives
  * `--no-ext-diff` and `--no-textconv`.
@@ -25,12 +26,18 @@ const run = promisify(execFile);
 /** The repository and index to ask, in place of those git finds from the folder. */
 export type Repository = Partial<Record<'GIT_DIR' | 'GIT_WORK_TREE' | 'GIT_INDEX_FILE', string>>;
 
-interface Ask {
+export interface Ask {
   /**
    * git has to change the repository (`branch -D`). It is not in a sandbox then: one that lets it write the config would
-   * let a program write it too.
+   * let a program write it too. It must be a command that only starts hooks, which are off whatever their names
+   * (ALWAYS): a filter that comes after the listing would run with all that the owner may do.
    */
   changesIt?: true;
+  /**
+   * The repository's index, in which git may store the times of files that it has compared, as `git status` does. It
+   * reads them all again for every answer otherwise: 0.7 s for 20,000 small ones whose times had changed.
+   */
+  index?: string;
   /** Room for the answer in bytes; one that is longer is a failure. Node's own 1 MiB when left out. */
   maxBuffer?: number;
   repository?: Repository;
@@ -47,7 +54,11 @@ const LIST_CONFIG = ['config', '--list', '--name-only', '-z'];
  * What git prints when it is asked `args`, a subcommand and its words, in `folder`. It rejects when git fails or says too
  * much, when `signal` stops it, and when git can't be kept from running what a config names.
  */
-export async function askGit(folder: string, args: string[], o: Ask & { signal: AbortSignal }): Promise<string> {
+export async function askGit(
+  folder: string,
+  args: string[],
+  o: Omit<Ask, 'index'> & { signal: AbortSignal },
+): Promise<string> {
   if (readsNoContents(args)) return (await answer(folder, args, OUTSIDE, o)).toString();
   const listed = await answer(folder, LIST_CONFIG, OUTSIDE, { ...o, maxBuffer: MAX_CONFIG });
   return (await answer(folder, args, startFor(listed, o), o)).toString();
@@ -63,7 +74,8 @@ export function askGitSync(folder: string, args: string[], o: Ask & { timeoutMs:
       stdio: ['ignore', 'pipe', 'pipe'],
       // 0 would be no limit.
       timeout: Math.max(1, Math.ceil(until - performance.now())),
-      killSignal: 'SIGKILL',
+      // git takes away its lock on the index when it is told to end, and leaves it to the owner when it is killed.
+      killSignal: o.index ? 'SIGTERM' : 'SIGKILL',
       maxBuffer,
     });
   };
@@ -75,7 +87,7 @@ async function answer(
   folder: string,
   args: string[],
   start: Start,
-  { signal, maxBuffer, repository }: Ask & { signal: AbortSignal },
+  { signal, maxBuffer, repository }: Omit<Ask, 'index'> & { signal: AbortSignal },
 ): Promise<Buffer> {
   // execFile would start git and then stop it.
   signal.throwIfAborted();
@@ -87,24 +99,33 @@ async function answer(
   return (await running).stdout;
 }
 
-/** How git is started for one question: the settings it gets, and the sandbox it is in. */
+/** How git is started for one question: the settings it gets, the sandbox it is in, and whether it may store times. */
 interface Start {
   settings: Setting[];
   sandbox: Confinement;
+  storesTimes?: boolean;
 }
 
 /** For a question that starts nothing by itself. */
 const OUTSIDE: Start = { settings: [], sandbox: { words: [], env: {} } };
 
-/** For any other question: with what the config `listed` switched off, and in a sandbox that only temp folders are open in. */
-const startFor = (listed: Buffer, { changesIt }: Ask): Start => ({
+/**
+ * For any other question: with what the config `listed` switched off, and in a sandbox that only temp folders and the
+ * index are open in, if git may write that. The index says nothing of what git runs.
+ */
+const startFor = (listed: Buffer, { changesIt, index }: Ask): Start => ({
   settings: switchedOff(listed),
-  sandbox: changesIt ? OUTSIDE.sandbox : confinement(realRoot(tmpdir()), []),
+  sandbox: changesIt
+    ? OUTSIDE.sandbox
+    : confinement(realRoot(tmpdir()), index ? [index, `${index}.lock`] : [], { isOffline: true }),
+  storesTimes: !!index,
 });
 
-function commandFor(folder: string, args: string[], { settings, sandbox }: Start, repository?: Repository) {
+function commandFor(folder: string, args: string[], start: Start, repository?: Repository) {
+  const { settings, sandbox, storesTimes } = start;
   // `-C`, not `cwd`: it is git, which can be stopped, that waits for a folder on a disk that doesn't answer.
-  const words = [...sandbox.words, 'git', '--no-optional-locks', '-C', folder, ...args];
+  const own = [...(storesTimes ? [] : ['--no-optional-locks']), '-C', folder];
+  const words = [...sandbox.words, gitProgram(folder), ...own, ...args];
   return { program: words[0]!, rest: words.slice(1), env: { ...askingEnv(settings, repository), ...sandbox.env } };
 }
 
@@ -115,6 +136,7 @@ function commandFor(folder: string, args: string[], { settings, sandbox }: Start
 const NO_CONTENTS = [
   ...['rev-parse', 'rev-list', 'merge-base', 'for-each-ref', 'check-ref-format', 'check-ignore'].map((name) => [name]),
   ['branch', '--show-current'],
+  ['config', '--list'],
   ['worktree', 'list'],
 ];
 
@@ -130,34 +152,30 @@ function readsNoContents(args: string[]): boolean {
 /** A setting for one run of git, which wins over every config file. */
 type Setting = [key: string, value: string];
 
-/** For every question. A hooks folder that can't be there has no hooks in it. */
+/**
+ * For every question. A hooks folder that can't be there has no hooks in it. The hooks that a config names are off by
+ * their events, the two that git has for what quail asks, so one that comes after the listing is off as well. A git
+ * that knows no switch for an event has one for each hook by its name (switchedOff).
+ */
 const ALWAYS: Setting[] = [
   ['core.fsmonitor', 'false'],
   ['core.hooksPath', '/dev/null'],
+  ['hook.reference-transaction.enabled', 'false'],
+  ['hook.post-index-change.enabled', 'false'],
 ];
-
-/**
- * The variables of quail's own environment that git gets: where the owner's config and git itself are, and how far up to
- * look for a repository. Any other GIT_ variable is about another repository or run (quail started from a git hook has
- * GIT_DIR and GIT_INDEX_FILE set, which would answer for that one whatever the folder).
- */
-const KEPT_VARIABLES = new Set([
-  ...['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM', 'GIT_EXEC_PATH'],
-  ...['GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM'],
-]);
 
 /**
  * The settings go in the environment, as `-c` splits at the first `=` and a filter's name may hold one.
  */
 function askingEnv(settings: Setting[], repository: Repository = {}): NodeJS.ProcessEnv {
-  const own = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') || KEPT_VARIABLES.has(name));
   const all = [...ALWAYS, ...settings];
   const pairs = all.flatMap(([key, value], i) => [
     [`GIT_CONFIG_KEY_${i}`, key],
     [`GIT_CONFIG_VALUE_${i}`, value],
   ]);
   return {
-    ...Object.fromEntries([...own, ...pairs]),
+    ...gitEnv(),
+    ...Object.fromEntries(pairs),
     ...repository,
     GIT_CONFIG_COUNT: String(all.length),
     // A partial clone's missing objects: getting one runs the remote's programs (ssh, a helper, `uploadpack`). An older
@@ -197,6 +215,10 @@ const namedIn = (keys: string[], kind: 'filter.' | 'hook.'): string[] => [
   // git writes the kind in small letters.
   ...new Set(keys.filter((key) => key.startsWith(kind)).map((key) => key.slice(0, key.lastIndexOf('.')))),
 ];
+
+/** The names of the filters that a listing of the config's names (`config --list --name-only -z`) has. */
+export const filtersIn = (listed: string): string[] =>
+  namedIn(listed.split('\0'), 'filter.').map((section) => section.slice('filter.'.length));
 
 /**
  * For git an empty command is no filter (convert.c apply_filter), and the file is taken as it is; a filter that is still

@@ -1,11 +1,23 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Checkpoint, Checkpoints } from '../src/git/checkpoints';
-import { canSandbox, spawnSandboxed } from '../src/sandbox';
+import { checkpointsDir } from '../src/paths';
+import { canSandbox, sandboxBlocksWrite, spawnSandboxed } from '../src/sandbox';
 import { sweepCheckpoints } from '../src/telemetry/housekeeping';
-import { realTempDir, tempDir } from './helpers';
+import { gitThrough, realTempDir, tempDir } from './helpers';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch, WAYS } from './planted-git';
 
 /*
@@ -219,12 +231,7 @@ describe('a nested repository that names programs', () => {
     const { cwd, cps, marker, makeApp } = await started();
     const own = join(makeApp(), '.git');
     renameSync(own, `${own}-away`);
-    const bin = tempDir('planted-bin');
-    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    const script = `#!/bin/sh\nmv '${own}-away' '${own}'\n'${real}' "$@"\ncode=$?\nmv '${own}' '${own}-away'\nexit $code\n`;
-    writeFileSync(join(bin, 'git'), script);
-    chmodSync(join(bin, 'git'), 0o755);
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    gitThrough((real) => `mv '${own}-away' '${own}'\n${real} "$@"\ncode=$?\nmv '${own}' '${own}-away'\nexit $code`);
     ranIn(marker);
     for (const text of ['two\n', 'three\n']) {
       stir([join(cwd, 'app')]);
@@ -297,6 +304,75 @@ describe('a nested repository that a rewind leaves alone', () => {
   });
 });
 
+describe('a nested repository that stops being one', () => {
+  /** A project with a checkpoint that holds the repository `app` by its commit, and what `gone` does to it after that. */
+  async function broken(gone: (app: string) => void) {
+    const cwd = realTempDir('planted-broken');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    mkdirSync(join(cwd, 'app'));
+    const app = repository(join(cwd, 'app'));
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('turn', 0)).toBeDefined();
+    gone(app);
+    return { cwd, app, cps };
+  }
+
+  it.each<[string, (app: string) => void]>([
+    ['its HEAD is gone', (app) => rmSync(join(app, '.git', 'HEAD'))],
+    ['its .git leads nowhere', (app) => leadTo(app, 'gitdir: /nowhere/repository\n')],
+    ['its .git is no file of git', (app) => leadTo(app, 'nonsense\n')],
+  ])('is held by its files when %s, and the project goes on', async (_, gone) => {
+    const { cwd, app, cps } = await broken(gone);
+    const cp = await cps.snapshot('turn', 1);
+    expect(cp).toBeDefined();
+    writeFileSync(join(cwd, 'top.txt'), 'two\n');
+    writeFileSync(join(app, 'a.txt'), 'changed\n');
+    expect(await cps.changedSince(cp!)).toEqual(['M\tapp/a.txt', 'M\ttop.txt']);
+    await cps.restore(cp!);
+    expect(readFileSync(join(app, 'a.txt'), 'utf8')).toBe('one\n');
+    expect(readFileSync(join(cwd, 'top.txt'), 'utf8')).toBe('one\n');
+  });
+
+  const leadTo = (app: string, words: string) => {
+    rmSync(join(app, '.git'), { recursive: true });
+    writeFileSync(join(app, '.git'), words);
+  };
+
+  // Its entry is out of the index then: a checkpoint without the files would have a rewind delete them.
+  it('fails the snapshot when its files could not be taken in', async () => {
+    const { cwd, cps } = await broken((app) => rmSync(join(app, '.git'), { recursive: true }));
+    const failing = join(tempDir('planted-failing'), 'now');
+    // The add that comes right after the entry is taken out.
+    gitThrough(
+      (real) =>
+        `case " $* " in *' --force-remove '*) ${real} "$@"; code=$?; : > '${failing}'; exit $code ;; esac\n` +
+        `[ -e '${failing}' ] && case " $* " in *' add '*) rm '${failing}'; echo 'fatal: no space left' >&2; exit 128 ;; esac\n` +
+        `exec ${real} "$@"`,
+    );
+    expect(await cps.snapshot('turn', 1)).toBeUndefined();
+    expect(existsSync(failing)).toBe(false);
+    const next = (await cps.snapshot('turn', 2))!;
+    expect(git(cwd, `--git-dir=${storeOf(cps)}`, 'ls-tree', '-r', '--name-only', next.sha)).toContain('app/a.txt');
+  });
+
+  it('is not judged by a repository around the project', async () => {
+    const around = repository();
+    const cwd = join(around, 'project');
+    mkdirSync(join(cwd, 'app'), { recursive: true });
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    const app = repository(join(cwd, 'app'));
+    git(app, 'add', '.');
+    git(app, 'commit', '-q', '-m', 'second');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    expect((await cps.planRestore(cp)).untouched.nested).toEqual([]);
+    // It breaks right before git is asked. git would look further up for one then, and find no changes there.
+    appendFileSync(join(around, '.git', 'info', 'exclude'), '*\n');
+    gitThrough((real) => `case " $* " in *' config --list '*) rm -f '${app}/.git/HEAD' ;; esac\nexec ${real} "$@"`);
+    expect((await cps.planRestore(cp)).untouched.nested).toEqual(['app']);
+  });
+});
+
 describe('build output that auto mode may delete', () => {
   it('is known as such where there is no repository, in any language', async () => {
     const cwd = realTempDir('planted-language');
@@ -327,6 +403,41 @@ describe('the store of checkpoints', () => {
     expect(await new Checkpoints(cwd).snapshot('turn', 2)).toBeDefined();
   });
 
+  // A quail that a git hook started has these: the hook's git works on the owner's own index and objects.
+  it('is where a checkpoint goes, and not the index or the objects that the environment names', async () => {
+    const cwd = repository();
+    const own = join(cwd, '.git');
+    const objects = tempDir('planted-objects');
+    const index = readFileSync(join(own, 'index'));
+    vi.stubEnv('GIT_INDEX_FILE', join(own, 'index'));
+    vi.stubEnv('GIT_OBJECT_DIRECTORY', objects);
+    vi.stubEnv('GIT_DIR', own);
+    vi.stubEnv('GIT_WORK_TREE', cwd);
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    writeFileSync(join(cwd, 'a.txt'), 'two\n');
+    expect(await cps.changedSince(cp)).toEqual(['M\ta.txt']);
+    await cps.restore(cp);
+    expect(await sweepCheckpoints(checkpointsDir(), 30)).toMatchObject({ removed: 0 });
+    expect(readFileSync(join(own, 'index')).equals(index)).toBe(true);
+    expect(readdirSync(objects)).toEqual([]);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one\n');
+  });
+
+  it('is not made where git could not find the stand-in', async () => {
+    vi.stubEnv('QUAIL_DATA_DIR', join(realTempDir('planted-colon'), 'a:b'));
+    const cwd = realTempDir('planted-project');
+    const marker = newMarker();
+    mkdirSync(join(cwd, 'app'));
+    const app = repository(join(cwd, 'app'));
+    plant(join(app, '.git'), marker);
+    const cps = new Checkpoints(cwd);
+    stir([app]);
+    expect(await cps.snapshot('turn', 0)).toBeUndefined();
+    expect(cps.takeWarning()).toContain('as there is a “:” in the path');
+    expect(ranIn(marker)).toEqual([]);
+  });
+
   it('is packed without a hook, wherever the config of the owner says they are', async () => {
     const cwd = project();
     const marker = newMarker();
@@ -352,6 +463,52 @@ describe('the store of checkpoints', () => {
     expect(ranIn(marker)).toEqual([]);
     expect(existsSync(join(storeOf(cps), 'packed-refs'))).toBe(true);
     expect(await cps.changedSince(cp!)).toEqual(['A\t.githooks/reference-transaction']);
+  });
+});
+
+describe('a project that holds the folder with the checkpoints', () => {
+  /** Such a project, as ~/.local or a dotfiles folder is, in a place that is no temp folder. */
+  function holding(): string {
+    const cwd = realTempDir('planted-holding');
+    vi.stubEnv('QUAIL_DATA_DIR', join(cwd, 'share', 'quail'));
+    return cwd;
+  }
+
+  it('has them closed to its commands, however they are reached', () => {
+    const cwd = holding();
+    const inside = join(checkpointsDir(), '0123456789abcdef.git');
+    mkdirSync(inside, { recursive: true });
+    symlinkSync(checkpointsDir(), join(cwd, 'way'));
+    for (const path of [checkpointsDir(), join(inside, 'config'), join(inside, 'hooks', 'x'), join(cwd, 'way', 'x')])
+      expect(sandboxBlocksWrite(cwd, path), path).toBe(true);
+    expect(sandboxBlocksWrite(cwd, join(cwd, 'share', 'notes.txt'))).toBe(false);
+  });
+
+  it.runIf(canSandbox)('gets no program started from a store that a command wrote to', async () => {
+    const cwd = holding();
+    vi.stubEnv('SHELL', '/bin/sh');
+    writeFileSync(join(cwd, 'top.txt'), 'one\n');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('turn', 0)).toBeDefined();
+    const store = storeOf(cps);
+    const marker = newMarker();
+    const code = [
+      plantScript(store, [marker]),
+      `printf '#!/bin/sh\\necho stand-in >> "${marker}"\\n' > '${store}/stand-in/git'`,
+      `mv '${checkpointsDir()}' '${cwd}/moved'`,
+      `mv '${cwd}/share' '${cwd}/moved'`,
+      `echo ran >> '${cwd}/ran'`,
+    ];
+    const command = spawnSandboxed(code.join('\n'), { cwd, sandbox: true });
+    command.child.stdout.resume();
+    command.child.stderr.resume();
+    await new Promise<void>((resolve) => command.onEnded(() => resolve()));
+    expect(existsSync(join(cwd, 'ran'))).toBe(true);
+    expect(existsSync(join(cwd, 'moved'))).toBe(false);
+    expect(readFileSync(join(store, 'config'), 'utf8')).not.toContain('[filter');
+    writeFileSync(join(cwd, 'top.txt'), 'two\n');
+    expect(await cps.snapshot('turn', 1)).toBeDefined();
+    expect(ranIn(marker)).toEqual([]);
   });
 });
 

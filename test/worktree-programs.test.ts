@@ -12,9 +12,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { build } from 'esbuild';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { canSandbox } from '../src/sandbox';
 import { realTempDir, tempDir } from './helpers';
@@ -186,6 +187,55 @@ describe('a worktree whose files a program fills in', () => {
   }, 60_000);
 });
 
+describe('a worktree that is opened again by its name', () => {
+  it('is found by the name in other letters, on a disk that takes them for the same', () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'Fix');
+    if (!existsSync(join(dir, '.quail', 'worktrees', 'fix'))) return;
+    expect(createWorktree(dir, 'fix')).toEqual(w);
+    expect(finishWorktree(createWorktree(dir, 'FIX')).removed).toBe(true);
+    expect(git(dir, 'branch', '--list', 'quail/*')).toBe('');
+  }, 60_000);
+
+  it('is not opened when its name is a link to another repository', () => {
+    const dir = clean();
+    const other = clean();
+    mkdirSync(join(dir, '.quail', 'worktrees'), { recursive: true });
+    symlinkSync(other, join(dir, '.quail', 'worktrees', 'led'));
+    expect(() => createWorktree(dir, 'led')).toThrow(/led is a link, or lies in a folder that is a link/);
+  }, 60_000);
+
+  it('starts from where it left the project, by the repository it belongs to', () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'again');
+    git(w.path, 'commit', '-q', '--allow-empty', '-m', 'work');
+    // Another repository in the place of its own, that shares no commit with the project's.
+    rmSync(join(w.path, '.git'));
+    git(w.path, 'init', '-q');
+    git(w.path, 'commit', '-q', '--allow-empty', '-m', 'other');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'later');
+    expect(createWorktree(dir, 'again')).toEqual(w);
+  }, 60_000);
+});
+
+describe('a worktree of a quail that a git hook started', () => {
+  it("is made of the folder it was started in, and leaves the other repository's index alone", () => {
+    const [dir, other] = [clean(), clean()];
+    const index = join(other, '.git', 'index');
+    const before = [readFileSync(index), git(other, 'worktree', 'list'), git(other, 'branch')];
+    vi.stubEnv('GIT_DIR', join(other, '.git'));
+    vi.stubEnv('GIT_WORK_TREE', other);
+    vi.stubEnv('GIT_INDEX_FILE', index);
+    const w = createWorktree(dir, 'hooked');
+    expect(w.root).toBe(dir);
+    expect(read(w.path, 'a.txt')).toBe('one\n');
+    expect(finishWorktree(w).removed).toBe(true);
+    for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) vi.stubEnv(name, undefined);
+    expect([readFileSync(index), git(other, 'worktree', 'list'), git(other, 'branch')]).toEqual(before);
+    expect(git(dir, 'status', '--short')).toBe('');
+  }, 60_000);
+});
+
 describe('a worktree on exit', () => {
   it('is not called removed when git would not remove it', () => {
     const dir = clean();
@@ -242,6 +292,26 @@ describe('a worktree on exit', () => {
     expect(done.removed).toBe(false);
     expect(done.message).toMatch(/couldn't check it for changes/);
     expect(done.message).not.toContain('sandbox-exec');
+  }, 60_000);
+
+  it('says that no filter may write in a git folder that the owner put elsewhere', () => {
+    const dir = clean();
+    keepOutside(dir);
+    const elsewhere = join(folder('elsewhere'), 'repository');
+    git(dir, 'init', '-q', '--separate-git-dir', elsewhere);
+    writeFileSync(join(dir, 'big.bin'), 'another big file\n');
+    git(dir, 'commit', '-q', '-a', '-m', 'bigger');
+    // Its smudge writes a file of its own on the way, which it can't here.
+    expect(() => createWorktree(dir, 'apart')).toThrow(
+      `the project's git folder is ${elsewhere}, outside the project, so quail lets no filter (git-lfs) write there`,
+    );
+    git(dir, 'worktree', 'prune');
+    git(dir, 'config', '--global', 'filter.outside.smudge', 'cat');
+    const w = createWorktree(dir, 'apart');
+    touch(join(w.path, 'big.bin'));
+    expect(finishWorktree(w).message).toMatch(
+      /couldn't check it for changes[^\n]*\n {2}the project's git folder is .*, outside the project, so quail lets/,
+    );
   }, 60_000);
 
   it("is judged by the project's own repository, whatever is in the place of its .git", () => {
@@ -338,6 +408,76 @@ describe.runIf(canSandbox)('a program that was planted', () => {
     expect(existsSync(join(own, 'info', 'attributes'))).toBe(false);
     expect(readdirSync(join(own, 'worktrees'))).toEqual(['relative']);
     expect(git(dir, 'branch', '--list', 'x')).toBe('');
+  }, 60_000);
+
+  it("can't change what the project's git runs while the worktree is made", () => {
+    const dir = clean();
+    const own = join(dir, '.git');
+    const files = ['config', 'hooks/pre-commit', 'info/attributes', 'commondir', 'refs/heads/x', 'HEAD', 'objects/x'];
+    const code = [`echo ran >> '${open}'`, ...files.map((file) => `echo planted >> '${own}/${file}'`)];
+    const smudge = script(join(tempDir('planted-smudge'), 'smudge'), [...code, 'exec cat']);
+    script(join(own, 'hooks', 'post-checkout'), [...code, 'exit 0']);
+    git(dir, 'config', 'filter.own.smudge', smudge);
+    writeFileSync(join(dir, '.gitattributes'), '*.txt filter=own\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'attributes');
+    const before = [read(own, 'config'), read(own, 'HEAD'), readdirSync(join(own, 'hooks')).sort()];
+    const w = createWorktree(dir, 'making');
+    expect(ranIn(open)).toEqual(['ran']);
+    expect([read(own, 'config'), read(own, 'HEAD'), readdirSync(join(own, 'hooks')).sort()]).toEqual(before);
+    for (const file of ['info/attributes', 'commondir', 'refs/heads/x', 'objects/x'])
+      expect(existsSync(join(own, file)), file).toBe(false);
+    expect(finishWorktree(w).removed).toBe(true);
+  }, 60_000);
+
+  it("can't write in another repository that a file in the place of .git leads to", () => {
+    const [dir, other] = [clean(), clean()];
+    for (const name of ['lfs', 'objects/pack']) mkdirSync(join(other, '.git', name), { recursive: true });
+    // As in a partial clone, which may fetch.
+    writeFileSync(join(other, '.git', 'objects', 'pack', 'x.promisor'), '');
+    const files = [join(other, '.git', 'lfs', 'planted'), join(other, '.git', 'objects', 'planted')];
+    script(join(other, '.git', 'hooks', 'post-checkout'), [
+      `echo ran >> '${open}'`,
+      ...files.map((file) => `echo planted >> '${file}'`),
+      'exit 0',
+    ]);
+    rmSync(join(dir, '.git'), { recursive: true });
+    writeFileSync(join(dir, '.git'), `gitdir: ${join(other, '.git')}\n`);
+    const w = createWorktree(dir, 'led');
+    expect(ranIn(open)).toEqual(['ran']);
+    finishWorktree(w);
+    expect(files.filter((file) => existsSync(file))).toEqual([]);
+  }, 60_000);
+
+  it('starts no fsmonitor, not in the sandbox either', () => {
+    const dir = clean();
+    git(dir, 'config', 'core.fsmonitor', script(join(tempDir('planted-fsmonitor'), 'say'), [`echo ran >> '${open}'`]));
+    const w = createWorktree(dir, 'watched');
+    expect(finishWorktree(w).removed).toBe(true);
+    expect(ranIn(open)).toEqual([]);
+    git(dir, 'status');
+    expect(ranIn(open)).toEqual(['ran']);
+  }, 60_000);
+
+  // The session may have read a secret, and what runs on exit may be what it planted.
+  it('is off the network when the worktree goes', async () => {
+    const dir = clean();
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
+    const ask = `nc -z -w 5 127.0.0.1 ${port} </dev/null >/dev/null 2>&1; echo $? >> '${open}'`;
+    script(join(dir, '.git', 'hooks', 'post-checkout'), [ask]);
+    git(dir, 'config', 'filter.own.clean', script(join(tempDir('planted-net'), 'clean'), [ask, 'exec cat']));
+    writeFileSync(join(dir, '.gitattributes'), '*.txt filter=own\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'attributes');
+    ranIn(open);
+    const w = createWorktree(dir, 'offline');
+    expect(ranIn(open)).toEqual(['0']);
+    touch(join(w.path, 'a.txt'));
+    expect(finishWorktree(w).removed).toBe(true);
+    expect(ranIn(open)).toEqual(['1']);
   }, 60_000);
 
   it("isn't let out by a link in the place of a folder that git may write", () => {

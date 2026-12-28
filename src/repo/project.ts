@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { askGitSync, type Repository } from '../git/ask';
+import { type Ask, askGitSync } from '../git/ask';
 import { realRoot } from '../pathutil';
 import { secretsIn } from '../tools/sensitive';
 import { type Listing, listTree, nearestFiles } from './tree';
@@ -12,9 +12,9 @@ import { type Listing, listTree, nearestFiles } from './tree';
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 
 /** What git says of `cwd` (src/git/ask.ts), or undefined when it failed, timed out (3 s) or could not start. */
-export function gitSays(cwd: string, args: string[], repository?: Repository): string | undefined {
+export function gitSays(cwd: string, args: string[], o: Pick<Ask, 'index' | 'repository'> = {}): string | undefined {
   try {
-    return askGitSync(cwd, args, { timeoutMs: 3000, maxBuffer: GIT_MAX_BUFFER, repository });
+    return askGitSync(cwd, args, { ...o, timeoutMs: 3000, maxBuffer: GIT_MAX_BUFFER });
   } catch {
     return undefined;
   }
@@ -107,9 +107,9 @@ function withoutSecrets(cwd: string, paths: string[], isSecret: (real: string) =
 function listByOwnRules(cwd: string, isSecret: (real: string) => boolean): Listing | undefined {
   const gitDir = gitSays(cwd, ['rev-parse', '--absolute-git-dir'])?.trim();
   if (!gitDir) return undefined;
-  const asTop = { GIT_DIR: gitDir, GIT_WORK_TREE: '.', GIT_INDEX_FILE: join(gitDir, 'quail-no-index') };
+  const repository = { GIT_DIR: gitDir, GIT_WORK_TREE: '.', GIT_INDEX_FILE: join(gitDir, 'quail-no-index') };
   const skipped = [...NOT_PROJECT_FILES].map((name) => `--exclude=${name}`);
-  const listed = gitSays(cwd, ['ls-files', '-z', '--others', '--exclude-standard', ...skipped], asTop);
+  const listed = gitSays(cwd, ['ls-files', '-z', '--others', '--exclude-standard', ...skipped], { repository });
   const files = withoutSecrets(cwd, listed?.split('\0').filter(Boolean) ?? [], isSecret);
   return files.length ? nearestFiles(files, MAX_WALKED_PATHS, NOT_PROJECT_FILES) : undefined;
 }

@@ -18,13 +18,14 @@ import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
+import { gitSnapshot } from '../git/snapshot';
 import { keptOn } from '../interaction/turnpins';
 import { isHosted } from '../llm/providers';
 import { thinkAsAsked } from '../llm/thinklevels';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
-import { gitSays, insideGitWorkTree, isGone, listProjectFiles, projectFiles } from '../repo/project';
+import { insideGitWorkTree, isGone, listProjectFiles, projectFiles } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import type { Listing } from '../repo/tree';
 import { decide, type Instructions, type Rules, trustedInstructions } from '../settings';
@@ -412,29 +413,6 @@ function chatContext(s: Session, panes: string[] = []): string {
   ]
     .filter(Boolean)
     .join('\n');
-}
-
-/**
- * Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable).
- *
- * A submodule is listed when its commit is another one than the project's. No longer when only its files are changed: to
- * tell, git would start a `git status` in it, which goes by the submodule's own config. As filters are off
- * (src/git/ask.ts), a file that one of them turned (git-lfs, git-crypt) can be listed when only its date has changed.
- */
-function gitSnapshot(cwd: string): { branch: string; text: string; changes: number } | undefined {
-  if (!insideGitWorkTree(cwd)) return;
-  const says = (...args: string[]) => gitSays(cwd, args)?.trim();
-  const branch = says('branch', '--show-current') || `(detached at ${says('rev-parse', '--short', 'HEAD') ?? ''})`;
-  const lines = says('status', '--short', '--ignore-submodules=dirty')?.split('\n').filter(Boolean);
-  return { branch, changes: lines?.length ?? 0, text: `branch: ${branch}\n${changesText(lines)}` };
-}
-
-/** The lines of `git status --short` for the model; undefined ones are those of a git that failed or took too long. */
-function changesText(lines: string[] | undefined): string {
-  if (!lines) return 'uncommitted changes: unknown (git status failed or took too long)';
-  if (!lines.length) return 'working tree clean';
-  const more = lines.length > 20 ? `\n… ${lines.length - 20} more` : '';
-  return `uncommitted changes:\n${lines.slice(0, 20).join('\n')}${more}`;
 }
 
 /**

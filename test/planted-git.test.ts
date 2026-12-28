@@ -190,12 +190,21 @@ describe('what a turn says of the project', () => {
     const marker = join(tempDir('planted-marker'), 'ran');
     execFileSync('/bin/sh', ['-c', plantScript(join(dir, '.git', 'modules', 'lib'), [marker])]);
     writeFileSync(join(dir, 'lib', 'a.txt'), 'changed\n');
-    expect(await firstMessage('code', dir)).toContain('working tree clean');
+    const unseen = 'not looked at: changes inside the submodule lib';
+    expect(await firstMessage('code', dir)).toContain(`branch: main\nno uncommitted changes seen\n${unseen}\n`);
+    expect(ranIn(marker)).toEqual([]);
+    expect((await readChanges(withoutCheckpoints(dir), 'git')).heading).toContain(unseen);
     expect(ranIn(marker)).toEqual([]);
     git(join(dir, 'lib'), 'commit', '-q', '-a', '-m', 'newer');
     ranIn(marker);
-    expect(await firstMessage('code', dir)).toContain('uncommitted changes:\nM lib\n');
+    expect(await firstMessage('code', dir)).toContain(`uncommitted changes:\n M lib\n${unseen}\n`);
     expect(ranIn(marker)).toEqual([]);
+    expect((await readChanges(withoutCheckpoints(dir), 'git')).patch).toContain('+Subproject commit');
+    expect(ranIn(marker)).toEqual([]);
+    // Else the test would show nothing.
+    touch(join(dir, 'lib', 'a.txt'));
+    git(dir, 'diff', 'HEAD');
+    expect(ranIn(marker)).toContain('clean');
   }, 60_000);
 });
 
@@ -226,6 +235,7 @@ describe.runIf(canSandbox)('a command in the sandbox that plants programs', () =
     loadSettings(config(), dir);
     await gitGlance(dir, 30_000);
     expect(ranIn(marker)).toEqual([]);
+    touch(join(dir, 'a.txt'));
     plainStatus(dir);
     expect(ranIn(marker)).toContain('clean');
   }, 60_000);

@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fro
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { gitGlances } from '../git/glance';
+import { gitProgram } from '../git/program';
 import { projectsDir } from '../paths';
 import { realTarget } from '../pathutil';
 
@@ -54,7 +55,7 @@ export async function cloneProject(
   const allowed = o.allowFileUrls ? ['-c', 'protocol.file.allow=always'] : [];
   try {
     await run(
-      'git',
+      gitProgram(root),
       [
         '-c',
         'protocol.allow=never',

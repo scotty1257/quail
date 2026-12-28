@@ -5,6 +5,7 @@ import { realRoot, realTarget, within } from '../pathutil';
 import { confinement } from '../sandbox';
 import { childEnv } from '../util/childenv';
 import { askGitSync, type Repository } from './ask';
+import { gitProgram } from './program';
 
 /**
  * `quail code --worktree[=name]`: work in an isolated git worktree on its own branch
@@ -51,16 +52,20 @@ type RunGit = (folder: string, args: string[], repository?: Repository) => strin
  * so they get the sandbox of a command in that worktree, which may write in the folders `also` as well. Those must not
  * have anything in them that says what git runs elsewhere: the config and hooks of the project stay closed.
  *
+ * They have the network when the worktree `isNew`: git-lfs and a partial clone fetch files then. After a session it is
+ * off, as they may be the session's, and that may have read a secret.
+ *
  * The fsmonitor is off. Git's own is a daemon, which would stay behind in this sandbox and serve the owner's git.
  */
-function gitWithPrograms(path: string, also: string[]): RunGit {
-  const { words, env } = confinement(path, also);
+function gitWithPrograms(path: string, also: string[], { isNew }: { isNew: boolean }): RunGit {
+  const { words, env } = confinement(path, also, { isOffline: !isNew });
   return (folder, args, repository) => {
-    const [program, ...rest] = [...words, 'git', '-C', folder, '-c', 'core.fsmonitor=false', ...args];
-    const own = childEnv(env);
-    for (const name of ABOUT_ANOTHER_REPOSITORY) delete own[name];
+    const own = ['-C', folder, '-c', 'core.fsmonitor=false'];
+    const [program, ...rest] = [...words, gitProgram(path), ...own, ...args];
+    const variables = childEnv(env);
+    for (const name of ABOUT_ANOTHER_REPOSITORY) delete variables[name];
     return execFileSync(program!, rest, {
-      env: { ...own, ...repository },
+      env: { ...variables, ...repository },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: GIT_TIMEOUT_MS,
@@ -106,6 +111,9 @@ const branchFiles = (common: string, branch: string): string[] =>
 /**
  * Whether the repository's own folder is this checkout's: it is in it, or it knows the checkout as its worktree or its
  * submodule. A command can replace `.git` by a file that leads to any repository of the owner's.
+ *
+ * It says no of a folder that the owner put elsewhere (`git init --separate-git-dir`, a `.git` that is a link): nothing
+ * in there tells it from such a repository.
  */
 function isItsOwn(common: string, root: string): boolean {
   if (within(root, common)) return true;
@@ -185,6 +193,16 @@ function refuseLink(path: string): void {
   if (realTarget(path) !== path) throw new Error(`${path} is a link, or lies in a folder that is a link`);
 }
 
+/**
+ * The name of the worktree that `name` opens in `folder`, as the disk has it. The Mac's finds `Fix` under `fix` too, and
+ * git's own records of it have the first one's letters.
+ */
+function nameOnDisk(folder: string, name: string): string {
+  if (!existsSync(join(folder, name))) return name;
+  const names = readdirSync(folder);
+  return names.includes(name) ? name : (names.find((n) => n.toLowerCase() === name.toLowerCase()) ?? name);
+}
+
 export function createWorktree(cwd: string, name = defaultWorktreeName()): Worktree {
   let root: string;
   try {
@@ -192,10 +210,11 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   } catch {
     throw new Error('--worktree needs a git repository');
   }
-  const safe = name.replace(/[^\w.-]/g, '-').replace(/^-+|-+$/g, '') || defaultWorktreeName();
+  const all = join(root, '.quail', 'worktrees');
+  const safe = nameOnDisk(all, name.replace(/[^\w.-]/g, '-').replace(/^-+|-+$/g, '') || defaultWorktreeName());
   const branch = `quail/${safe}`;
   checkBranchName(root, name, safe);
-  const path = join(root, '.quail', 'worktrees', safe);
+  const path = join(all, safe);
   refuseLink(path);
   const sub = relative(root, cwd);
 
@@ -226,10 +245,11 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     };
   }
   try {
-    const git = gitWithPrograms(path, [
+    const also = [
       ...[newGitDir(common, safe), ...branchFiles(common, branch)],
       ...[...filterStores(common, root), ...fetchedObjects(common, root)],
-    ]);
+    ];
+    const git = gitWithPrograms(path, also, { isNew: true });
     // Both are git's to make, but in the sandbox it can't: they hold other worktrees too.
     for (const folder of [join(root, '.quail'), common]) mkdirSync(join(folder, 'worktrees'), { recursive: true });
     makeBranch(root, branch);
@@ -238,7 +258,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     // git takes back a worktree that it couldn't fill with files, and leaves one whose hook failed.
     const next = existsSync(path)
       ? `\nIts files are there, in ${path}, but the post-checkout hook failed. In quail's sandbox it may write in the worktree, but not in the project. Set up what is missing, then start quail with --worktree=${safe} again.`
-      : '';
+      : closedStoreNote(root);
     throw new Error(`git couldn't make the worktree: ${gitReason(e)}${next}`);
   }
   return { cwd: existingFolder(path, sub), path, branch, base, root };
@@ -276,7 +296,7 @@ function gitIn(w: Worktree): InWorktree {
   const gitDir = gitDirOf(common, w.path);
   if (!gitDir) throw new Error("git doesn't list it as a worktree of the project");
   const repository = { GIT_DIR: gitDir, GIT_WORK_TREE: w.path };
-  const git = gitWithPrograms(w.path, [gitDir, ...filterStores(common, w.root)]);
+  const git = gitWithPrograms(w.path, [gitDir, ...filterStores(common, w.root)], { isNew: false });
   return { ask: (args) => ask(w.path, args, repository), git, repository };
 }
 
@@ -327,6 +347,17 @@ function headNote(w: Worktree, { ask }: InWorktree): string {
   return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${w.path} branch <name> ${sha}`;
 }
 
+/** Why a filter may have failed that keeps files of its own, for a project whose repository lies elsewhere. */
+function closedStoreNote(root: string): string {
+  try {
+    const common = commonDir(root);
+    if (isItsOwn(common, root)) return '';
+    return `\n  the project's git folder is ${common}, outside the project, so quail lets no filter (git-lfs) write there`;
+  } catch {
+    return '';
+  }
+}
+
 /** Remove the worktree if nothing happened in it; otherwise keep it and say how to merge. */
 export function finishWorktree(w: Worktree): { removed: boolean; message: string } {
   const discard = `git worktree remove --force ${w.path} && git branch -D ${w.branch}`;
@@ -342,7 +373,7 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     ignored = ignoredFiles(w, inside);
   } catch (e) {
     return kept(
-      `worktree kept at ${w.path}: couldn't check it for changes (${gitReason(e)})\n  look at it yourself, then discard it if nothing's needed: ${discard}`,
+      `worktree kept at ${w.path}: couldn't check it for changes (${gitReason(e)})${closedStoreNote(w.root)}\n  look at it yourself, then discard it if nothing's needed: ${discard}`,
     );
   }
   if (!dirty && !ahead && ignored.length) {

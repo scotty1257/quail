@@ -18,7 +18,7 @@ import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { stripContext } from '../src/interaction/strip';
 import { FakeOllama } from './fake-ollama';
-import { toolCtx } from './helpers';
+import { gitThrough, toolCtx } from './helpers';
 
 /**
  * Code mode's project block: the Environment, the project's instructions, its file list and repo map ride in the
@@ -165,14 +165,8 @@ describe('the project map in the first message', () => {
   });
 
   /** Puts a `git` first on PATH that fails `ls-files` (as a timed-out listing does) and runs the real one otherwise. */
-  function failingListing() {
-    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
-    const bin = mkdtempSync(join(tmpdir(), 'quail-pmap-bin-'));
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *' ls-files '*) exit 128 ;; esac\nexec ${real} "$@"\n`, {
-      mode: 0o755,
-    });
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
-  }
+  const failingListing = () =>
+    gitThrough((real) => `case " $* " in *' ls-files '*) exit 128 ;; esac\nexec ${real} "$@"`);
 
   it('sends no changes while the files cannot be listed, and measures from the list sent once they can', async () => {
     const s = await session({ 'a.js': 'x\n', 'b.js': 'y\n' });

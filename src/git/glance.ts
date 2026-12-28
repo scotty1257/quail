@@ -29,7 +29,8 @@ const MAX_OUTPUT = 50_000_000;
  * alone would: it starts the fsmonitor, the filters and, once it has written the index, the hook that .git/config names,
  * and fetches what a partial clone left out. Here git starts no program at all. The owner's own config still says which
  * files are ignored, but their filters are off too: git-lfs goes by the repository's config for where it writes hooks
- * and objects. So a file of git-lfs's whose date changed since git last looked at it counts as changed.
+ * and objects. So a file of git-lfs's counts as changed when git compares it: when its date changed since git last did,
+ * and when it was written in the same second as the index, as after a clone or a switch of branches.
  *
  * Three things are left. git reads the config again for the status, so a filter that something writes to it in the
  * milliseconds after the listing does run, on a Mac in a sandbox (src/git/ask.ts). For a split or a sparse index git

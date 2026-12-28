@@ -1,18 +1,20 @@
 import { execFile } from 'node:child_process';
 import { accessSync, chmodSync, constants, renameSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { writePrivateFile } from '../privatefs';
+import { gitEnv, gitProgram } from './program';
 
 const run = promisify(execFile);
 
 /**
  * The one way quail starts git on the checkpoint store, the "shadow" repository that has the project as its work tree
- * (see Checkpoints). The store's own config names no program, and no command in the sandbox can write it. But a
- * repository nested in the project is an entry in the store's index, and to compare one with the disk git starts
- * another git in the nested repository (`git status`). That one goes by the config there, which a command in the
- * sandbox can write, and would start the filters, the fsmonitor and the hooks it names with all that the owner may do.
- * `git add -A` asks every such entry, and has no option against it (measured with git 2.56.1).
+ * (see Checkpoints). The store's own config names no program, and no command in the sandbox can write it, also when the
+ * project is a folder that holds the store (guardedAreas in src/sandbox.ts). But a repository nested in the project is
+ * an entry in the store's index, and to compare one with the disk git starts another git in the nested repository (`git
+ * status`). That one goes by the config there, which a command in the sandbox can write, and would start the filters,
+ * the fsmonitor and the hooks it names with all that the owner may do. `git add -A` asks every such entry, and has no
+ * option against it (measured with git 2.56.1).
  *
  * So the git that git would start is a stand-in here. git looks for its own programs in GIT_EXEC_PATH first, and there
  * is a script in the store that says of any repository that it has no changes. The entry is one commit id, which git
@@ -52,14 +54,25 @@ const OPTIONS = [
   '--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904',
 ];
 
-/** How git is started on the store with `args`, and `variables` for this one command. Throws without the stand-in. */
-export function storeCommand(gitDir: string, args: string[], variables: NodeJS.ProcessEnv = {}) {
+/** A store, and the folder it has the checkpoints of. */
+export interface Store {
+  gitDir: string;
+  project: string;
+}
+
+/**
+ * How git is started on the store with `args`, and `variables` for this one command. Throws when git would not find the
+ * stand-in: it goes on along PATH then, and finds itself.
+ */
+export function storeCommand({ gitDir, project }: Store, args: string[], variables: NodeJS.ProcessEnv = {}) {
   const standIn = join(gitDir, STAND_IN);
-  // git would go on along PATH, and find itself.
   accessSync(standIn, constants.X_OK);
-  const words = ['git', ...OPTIONS, `--git-dir=${gitDir}`, ...args];
+  // git puts the folder in front of PATH as it is.
+  if (gitDir.includes(delimiter))
+    throw new Error(`quail can't keep checkpoints in ${gitDir}, as there is a “${delimiter}” in the path`);
+  const rest = [...OPTIONS, `--git-dir=${gitDir}`, ...args];
   const env = { ...storeEnv(), ...variables, GIT_EXEC_PATH: dirname(standIn) };
-  return { program: words[0]!, rest: words.slice(1), env };
+  return { program: gitProgram(project), rest, env };
 }
 
 /**
@@ -69,11 +82,11 @@ export function storeCommand(gitDir: string, args: string[], variables: NodeJS.P
 export async function packStore(gitDir: string): Promise<void> {
   // In the store: quail's own folder is the project, where a command in the sandbox can write what a path leads to.
   const o = { cwd: gitDir, env: storeEnv(), timeout: 120_000 };
-  await run('git', [`--git-dir=${gitDir}`, 'gc', '--quiet', '--prune=now'], o);
+  await run(gitProgram(gitDir), [`--git-dir=${gitDir}`, 'gc', '--quiet', '--prune=now'], o);
 }
 
 /**
- * The environment for the store's git: quail's own, without the user's system and global git config. Those can define
+ * The environment for the store's git: gitEnv, without the user's system and global git config. Those can define
  * filters (git-lfs's clean and smudge), hooks (core.hooksPath, which may be a path in the project), fsmonitor and
  * line-ending rewrites, which would run programs on every snapshot and change what a rewind writes back.
  *
@@ -81,7 +94,7 @@ export async function packStore(gitDir: string): Promise<void> {
  * translations answers in the owner's language otherwise. File names are bytes to git and are not affected.
  */
 const storeEnv = (): NodeJS.ProcessEnv => ({
-  ...process.env,
+  ...gitEnv(),
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: '/dev/null',
   LC_ALL: 'C',

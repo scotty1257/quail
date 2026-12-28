@@ -20,13 +20,13 @@ import { link, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { dataDir } from '../paths';
+import { checkpointsDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { codeSpan } from '../util/mdtext';
 import { nameInOneLine } from '../util/text';
 import { askGit, askGitSync } from './ask';
 import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES, readSide, sameConflicts } from './fileside';
-import { prepareStore, storeCommand } from './store';
+import { prepareStore, type Store, storeCommand } from './store';
 import { hasAllWords, linesTakenOut, tookOneOf } from './words';
 
 const run = promisify(execFile);
@@ -253,7 +253,11 @@ export class Checkpoints {
 
   constructor(private cwd: string) {
     const id = createHash('sha1').update(cwd).digest('hex').slice(0, 16);
-    this.gitDir = join(dataDir(), 'checkpoints', `${id}.git`);
+    this.gitDir = join(checkpointsDir(), `${id}.git`);
+  }
+
+  private get store(): Store {
+    return { gitDir: this.gitDir, project: this.cwd };
   }
 
   /**
@@ -261,7 +265,7 @@ export class Checkpoints {
    * `variables` are for this one command (a separate index for settlePath).
    */
   private async git(args: string[], timeout = 20000, variables: NodeJS.ProcessEnv = {}) {
-    const { program, rest, env } = storeCommand(this.gitDir, [`--work-tree=${this.cwd}`, ...args], {
+    const { program, rest, env } = storeCommand(this.store, [`--work-tree=${this.cwd}`, ...args], {
       ...variables,
       GIT_AUTHOR_NAME: 'quail',
       GIT_AUTHOR_EMAIL: 'quail@localhost',
@@ -327,8 +331,30 @@ export class Checkpoints {
     writePrivateFile(join(this.gitDir, 'info', 'exclude'), [...EXCLUDES, ...extra].join('\n') + '\n');
   }
 
-  /** `git add -A`, leaving out files over MAX_SNAPSHOT_FILE_BYTES (see excludeBigFiles). */
+  /** Bring the index up to date with the work tree. */
   private async stage() {
+    try {
+      await this.stageAll();
+    } catch (e) {
+      if (!isDeath(e) || !(await this.dropGitlinks())) throw e;
+      await this.stageAll();
+    }
+  }
+
+  /**
+   * Take every nested repository out of the index, for an add that died: it dies of an entry whose `.git` is no
+   * repository any more (its HEAD went, or what a linked worktree's `.git` leads to), before it takes anything else, and
+   * the whole project would have no checkpoints until someone repairs that one. The next add takes in again the ones
+   * that are repositories, and of the others the files. Returns whether there were any.
+   */
+  private async dropGitlinks(): Promise<boolean> {
+    const nested = gitlinkPaths((await this.git(['ls-files', '--stage', '-z'])).stdout);
+    for (const chunk of chunks(nested)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
+    return nested.length > 0;
+  }
+
+  /** `git add -A`, leaving out files over MAX_SNAPSHOT_FILE_BYTES (see excludeBigFiles). */
+  private async stageAll() {
     const untracked = await this.excludeBigFiles();
     const skipped = await this.add(['add', '-A', '--ignore-errors', '.'], ['--exclude-standard']);
     await this.dropOldSpellings(untracked);
@@ -521,21 +547,22 @@ export class Checkpoints {
    * Read which folders the index holds as nested repositories, and tell the owner (#191): /rewind restores nothing
    * inside them, and nothing else says so. Run at every snapshot and before a rewind is planned.
    *
-   * A failure here is not the snapshot's: the list stays as it was and is marked unknown. What reads the list is
-   * safe without it: canRestore answers no until it is read again, and a rewind leaves alone whatever git reports as
-   * a gitlink.
+   * When the list can't be read, that is no failure of the snapshot: it stays as it was and is marked unknown. What
+   * reads the list is safe without it: canRestore answers no until it is read again, and a rewind leaves alone whatever
+   * git reports as a gitlink. But it throws when a folder was taken out of the index and its files could not be staged:
+   * the snapshot would be without them, and a rewind to it would delete them.
    */
   private async noteNestedRepos() {
     this.nestedKnown = false;
     try {
       const { stdout } = await this.git(['ls-files', '--stage', '-z']);
       this.nested = gitlinkPaths(stdout).sort();
-      // One the index took in an earlier session, or took and lost within a turn.
-      const skipped = await this.dropStaleGitlinks();
-      if (skipped.length) this.noteLeftOut([...this.leftOut, ...skipped]);
     } catch {
       return;
     }
+    // One the index took in an earlier session, or took and lost within a turn.
+    const skipped = await this.dropStaleGitlinks();
+    if (skipped.length) this.noteLeftOut([...this.leftOut, ...skipped]);
     this.nestedKnown = true;
     this.announce('nested', this.nested, nestedRepoNotice);
   }
@@ -695,7 +722,7 @@ export class Checkpoints {
         await this.git(checkout, 20000, own);
       }
       const args = [`--work-tree=${dir}`, 'check-ignore', '--no-index', '--stdin', '-z'];
-      const { program, rest, env } = storeCommand(this.gitDir, args);
+      const { program, rest, env } = storeCommand(this.store, args);
       const check = spawnSync(program, rest, {
         cwd: dir,
         // The `./` keeps git from reading a name that starts with `:` as pathspec magic.
@@ -1544,7 +1571,7 @@ export class Checkpoints {
    * would read as "all held" when in truth nobody looked.
    */
   private gitSync(args: string[]): string {
-    const command = storeCommand(this.gitDir, [`--work-tree=${this.cwd}`, '--literal-pathspecs', ...args]);
+    const command = storeCommand(this.store, [`--work-tree=${this.cwd}`, '--literal-pathspecs', ...args]);
     const git = spawnSync(command.program, command.rest, {
       cwd: this.cwd,
       timeout: 5000,
@@ -2021,7 +2048,7 @@ export class Checkpoints {
       }
     }
     const wanted = [...entries.values()].filter((e) => e.type === 'blob' && e.size <= MAX_DIFF_BYTES).map((e) => e.oid);
-    const blobs = await catBlobs(this.gitDir, wanted);
+    const blobs = await catBlobs(this.store, wanted);
     return paths.map((p): FileSide => {
       const e = entries.get(p);
       if (!e) return { kind: 'missing' };
@@ -2580,7 +2607,7 @@ export class RestoreError extends Error {
 }
 
 /** The paths `git ls-files --stage -z` lists as gitlinks: nested repositories, held as a commit id with no files. */
-function gitlinkPaths(staged: string): string[] {
+export function gitlinkPaths(staged: string): string[] {
   return staged
     .split('\0')
     .filter((entry) => entry.startsWith(`${GITLINK_MODE} `))
@@ -2630,7 +2657,7 @@ const LEFT_OUT_NAMED = 3;
  * `a, b and c`, or the first few names and how many more: `a, b, c and 2 more`. Each name is on one line, with
  * what can't be seen in it written out: a file or folder name can hold any character, a line break among them.
  */
-function nameList(names: string[]): string {
+export function nameList(names: string[]): string {
   const paths = names.map(nameInOneLine);
   const named = paths.length > LEFT_OUT_NAMED ? paths.slice(0, LEFT_OUT_NAMED) : paths.slice(0, -1);
   const last = paths.length > LEFT_OUT_NAMED ? `${paths.length - LEFT_OUT_NAMED} more` : paths.at(-1);
@@ -2661,9 +2688,11 @@ export function nestedRepoNotice(paths: string[]): string {
  * could not be added", and never died (a `fatal:` line, exit 128). A timeout or a missing git has no exit code.
  */
 function skippedFilesOnly(e: unknown): boolean {
-  const err = e as { code?: unknown; stderr?: string };
-  return err.code === 1 && !/^fatal:/m.test(err.stderr ?? '');
+  return (e as { code?: unknown }).code === 1 && !isDeath(e);
 }
+
+/** Whether git gave up by itself, with a `fatal:` line. One that was stopped, or could not start, says none. */
+const isDeath = (e: unknown): boolean => /^fatal:/m.test((e as { stderr?: string }).stderr ?? '');
 
 /**
  * `abs` relative to the project, by the project's path as given or its real path (/undo holds real paths, and a
@@ -2736,11 +2765,11 @@ async function mapLimit<T, R>(items: T[], limit: number, f: (item: T) => Promise
  * The bytes of each blob, from one `git cat-file --batch` that reads the ids on stdin. Its output is a header line
  * (`<oid> blob <size>`) and then exactly `size` bytes and a newline per object, so binary content parses safely.
  */
-function catBlobs(gitDir: string, oids: string[]): Promise<Map<string, Buffer>> {
+function catBlobs(store: Store, oids: string[]): Promise<Map<string, Buffer>> {
   const out = new Map<string, Buffer>();
   if (!oids.length) return Promise.resolve(out);
   return new Promise((resolve, reject) => {
-    const { program, rest, env } = storeCommand(gitDir, ['cat-file', '--batch']);
+    const { program, rest, env } = storeCommand(store, ['cat-file', '--batch']);
     const child = spawn(program, rest, { stdio: ['pipe', 'pipe', 'pipe'], env });
     const parts: Buffer[] = [];
     let stderr = '';

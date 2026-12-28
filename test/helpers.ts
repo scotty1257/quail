@@ -1,7 +1,8 @@
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import { type Config, DEFAULTS } from '../src/config';
 
@@ -18,6 +19,20 @@ export const tempDir = (name: string) => mkdtempSync(join(tmpdir(), `quail-${nam
  * checks compare real paths, so a test that asserts on a path or a project root needs this form.
  */
 export const realTempDir = (name: string) => realpathSync(tempDir(name));
+
+/**
+ * For the rest of a test, puts a shell script in the place of git, made from the real one's path as a word for the
+ * shell. Its folder is not a temp one: quail starts no program of its own from there (trustedProgram in
+ * src/sandbox.ts), as a command in the sandbox can write in it. Undo the PATH with vi.unstubAllEnvs.
+ */
+export function gitThrough(script: (real: string) => string): void {
+  const bin = mkdtempSync(join(__dirname, '.bin-'));
+  onTestFinished(() => rmSync(bin, { recursive: true, force: true }));
+  const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script(`'${real}'`)}\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+}
 
 /** The context a tool's run() gets: a project folder, a copy of the default config and a signal nobody aborts. */
 export const toolCtx = (cwd: string, config: Config = structuredClone(DEFAULTS)) => ({

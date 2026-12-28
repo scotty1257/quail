@@ -14,7 +14,7 @@ import {
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type GitGlance, gitGlance, gitGlances } from '../src/git/glance';
-import { realTempDir, tempDir } from './helpers';
+import { gitThrough, realTempDir, tempDir } from './helpers';
 
 /** Room for a loaded machine: only the tests of the time limit itself are about the two seconds. */
 const PATIENT_MS = 30_000;
@@ -209,15 +209,6 @@ function program(then = 'exec cat'): { file: string; ran: () => boolean } {
       return did;
     },
   };
-}
-
-/** Puts a script in the place of git, made from the real one's path. */
-function gitThrough(script: (real: string) => string): void {
-  const bin = tempDir('glance-bin');
-  const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script(`'${real}'`)}\n`);
-  chmodSync(join(bin, 'git'), 0o755);
-  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
 }
 
 /** Runs the owner's own `git status`, to show that the program would have run; what git makes of it is no matter. */

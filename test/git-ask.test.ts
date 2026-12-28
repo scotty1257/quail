@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { askGit, askGitSync } from '../src/git/ask';
 import { canSandbox } from '../src/sandbox';
-import { realTempDir, tempDir } from './helpers';
+import { gitThrough, realTempDir, tempDir } from './helpers';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
 
 beforeEach(() => void stubGitConfig());
@@ -42,7 +43,10 @@ describe.each(ASKS)('%s', (_, ask) => {
     ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--exclude=dist'],
     ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory'],
     ['ls-files', '-z', '--', '.'],
-    ['ls-files', '--stage', '-z'],
+    ['ls-files', '--stage', '-z', '--', ':/'],
+    ['ls-files', '--', ':(top,attr:filter=x)'],
+    ['ls-files', '--', ':/', ':(top,exclude,attr:!filter)', ':(top,exclude,attr:-filter)'],
+    ['config', '--list', '--name-only', '-z'],
     ['ls-files', '--modified'],
     ['ls-files', '-mz'],
     ['symbolic-ref', '--quiet', '--short', 'HEAD'],
@@ -84,23 +88,59 @@ describe.each(ASKS)('%s', (_, ask) => {
     const open = join(tempDir('ask-open'), 'ran');
     const folder = realTempDir('ask-closed');
     const closed = join(folder, 'ran');
-    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    const bin = tempDir('ask-bin');
-    // Planted beforehand and then put in the place of the real one, as the look at the config must not see it.
-    const own = join(dir, '.git');
-    execFileSync('/bin/sh', ['-c', `cp -R '${own}' '${own}-real'\n${plantScript(own, [open, closed])}`]);
-    execFileSync('/bin/sh', ['-c', `mv '${own}' '${own}-planted' && mv '${own}-real' '${own}'`]);
-    const swap = `mv '${own}' '${own}-real' && mv '${own}-planted' '${own}'`;
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *status*) ${swap} ;; esac\nexec '${real}' "$@"\n`);
-    chmodSync(join(bin, 'git'), 0o755);
+    plantedLater(dir, 'status', [open, closed]);
     // A PATH folder is closed to the sandbox, wherever it is.
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}:${folder}`);
+    vi.stubEnv('PATH', `${process.env.PATH}:${folder}`);
     touch(join(dir, 'a.txt'));
     expect(await ask(dir, ['status', '--short'])).toContain('?? c.txt\n');
     expect(ranIn(open)).toEqual(['clean']);
     expect(ranIn(closed)).toEqual([]);
   });
+
+  it('gives no answer when the listing of the config is cut short', async () => {
+    const dir = repository();
+    gitThrough((real) => `case "$*" in *'config --list'*) printf 'filter.x.cl'; exit ;; esac\nexec ${real} "$@"`);
+    await expect(async () => ask(dir, ['status', '--short'])).rejects.toThrow('git listed its config in another form.');
+  });
+
+  // The conversation may have read a secret: its commands are offline then, and so is a program that one planted.
+  it.runIf(canSandbox)('keeps such a filter off the network, and from the servers on this Mac', async () => {
+    const dir = repository();
+    const ran = join(tempDir('ask-net'), 'ran');
+    filterLater(dir, `nc -z -w 5 127.0.0.1 ${await openPort()} </dev/null >/dev/null 2>&1; echo $? >> '${ran}'; cat`);
+    touch(join(dir, 'a.txt'));
+    await ask(dir, ['status', '--short']);
+    expect(ranIn(ran)).toEqual(['1']);
+    git(dir, 'status', '--short');
+    expect(ranIn(ran)).toEqual(['0']);
+  });
 });
+
+/** Has the repository's config name `clean` as the filter of all its files from right after quail's look at it. */
+function filterLater(dir: string, clean: string): void {
+  writeFileSync(join(dir, '.gitattributes'), '* filter=x\n');
+  const lines = join(tempDir('ask-filter'), 'config');
+  writeFileSync(lines, `[filter "x"]\n\tclean = "${clean}"\n`);
+  const plant = `cat '${lines}' >> '${dir}/.git/config'`;
+  gitThrough((real) => `case "$*" in *'config --list'*) ${real} "$@"; ${plant}; exit ;; esac\nexec ${real} "$@"`);
+}
+
+/** Has the programs of plantScript in the repository from the moment that git is started for `subcommand`. */
+function plantedLater(dir: string, subcommand: string, markers: string[]): void {
+  const own = join(dir, '.git');
+  execFileSync('/bin/sh', ['-c', `cp -R '${own}' '${own}-real'\n${plantScript(own, markers)}`]);
+  execFileSync('/bin/sh', ['-c', `mv '${own}' '${own}-planted' && mv '${own}-real' '${own}'`]);
+  const swap = `[ -e '${own}-planted' ] && mv '${own}' '${own}-real' && mv '${own}-planted' '${own}'`;
+  gitThrough((real) => `case " $* " in *' ${subcommand} '*) ${swap} ;; esac\nexec ${real} "$@"`);
+}
+
+/** A port on this Mac that takes a connection, for the time of the test. */
+async function openPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  onTestFinished(() => void server.close());
+  return (server.address() as AddressInfo).port;
+}
 
 describe('a question that changes the repository', () => {
   it('starts no program either, a hook that the config names included', () => {
@@ -113,6 +153,77 @@ describe('a question that changes the repository', () => {
     expect(ranIn(marker)).toEqual([]);
     git(dir, 'branch', 'new', 'HEAD');
     expect(ranIn(marker)).toEqual(['configured hook', 'hook reference-transaction']);
+  });
+});
+
+describe('a hook that comes right after the look at the config', () => {
+  it('is not started for a question that changes the repository, whatever its name', () => {
+    const dir = repository();
+    const { marker } = planted();
+    plantedLater(dir, 'branch', [marker]);
+    askGitSync(dir, ['branch', 'new', 'HEAD'], { timeoutMs: PATIENT_MS, changesIt: true });
+    expect(readFileSync(join(dir, '.git', 'config'), 'utf8')).toContain('[hook "planted"]');
+    askGitSync(dir, ['branch', '-D', 'new'], { timeoutMs: PATIENT_MS, changesIt: true });
+    expect(ranIn(marker)).toEqual([]);
+    vi.unstubAllEnvs();
+    stubGitConfig();
+    git(dir, 'branch', 'new', 'HEAD');
+    expect(ranIn(marker)).toContain('configured hook');
+  });
+});
+
+describe('a status that may store the times of files in the index', () => {
+  /** A repository that is in no temp folder, where the sandbox lets every command write. */
+  function closedRepository(): string {
+    const dir = mkdtempSync(join(__dirname, '.repository-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    return repository(dir);
+  }
+  const status = (dir: string, timeoutMs = PATIENT_MS) =>
+    askGitSync(dir, ['status', '--short'], { timeoutMs, index: join(dir, '.git', 'index') });
+  /** What the index has as the time of a.txt. */
+  const time = (dir: string) => / {2}mtime: (\d+)/.exec(git(dir, 'ls-files', '--debug', 'a.txt'))?.[1];
+
+  it('compares a file once, and not again in the next one', () => {
+    const dir = closedRepository();
+    touch(join(dir, 'a.txt'));
+    const before = time(dir);
+    askGitSync(dir, ['status', '--short'], { timeoutMs: PATIENT_MS });
+    expect(time(dir)).toBe(before);
+    expect(status(dir)).toBe('?? c.txt\n');
+    expect(time(dir)).not.toBe(before);
+    expect(existsSync(join(dir, '.git', 'index.lock'))).toBe(false);
+  });
+
+  it('starts none of the programs that a config names', () => {
+    const { dir, marker } = planted();
+    status(dir);
+    expect(ranIn(marker)).toEqual([]);
+  });
+
+  it.runIf(canSandbox)('lets a filter that comes right after the look at the config write nothing else', () => {
+    const dir = closedRepository();
+    const ran = join(tempDir('ask-index'), 'ran');
+    const own = join(dir, '.git');
+    const files = ['config', 'hooks/pre-commit', 'info/attributes', 'HEAD', '../a.txt'];
+    filterLater(
+      dir,
+      [...files.map((file) => `echo planted >> '${own}/${file}'`), `echo ran >> '${ran}'`, 'cat'].join('; '),
+    );
+    touch(join(dir, 'a.txt'));
+    status(dir);
+    expect(ranIn(ran)).toEqual(['ran']);
+    for (const file of files.filter((f) => existsSync(join(own, f))))
+      expect(readFileSync(join(own, file), 'utf8'), file).not.toMatch(/^planted/m);
+    expect(existsSync(join(own, 'info', 'attributes'))).toBe(false);
+  });
+
+  it('leaves no lock on the index when it takes too long', () => {
+    const dir = closedRepository();
+    // git has the lock when it comes to this file, and waits for it for ever.
+    execFileSync('mkfifo', [join(dir, '.gitignore')]);
+    expect(() => status(dir, 1000)).toThrow(/ETIMEDOUT/);
+    expect(existsSync(join(dir, '.git', 'index.lock'))).toBe(false);
   });
 });
 

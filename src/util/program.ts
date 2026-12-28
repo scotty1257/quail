@@ -46,10 +46,11 @@ function isKind(path: string, kind: 'isFile' | 'isDirectory'): boolean {
   }
 }
 
-function mayRun(file: string): boolean {
+/** Whether `file` is a file that may be run. */
+export function mayRun(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);
-    return true;
+    return isKind(file, 'isFile');
   } catch {
     return false;
   }

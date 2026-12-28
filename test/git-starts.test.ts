@@ -5,21 +5,28 @@ import { describe, expect, it } from 'vitest';
 
 /*
  * A command in the sandbox can write the project's .git, and git starts the programs that are named there. So quail asks
- * git about a project only through src/git/ask.ts, which switches them off. This keeps it so.
+ * git about a project only through src/git/ask.ts, which switches them off. A command can also put a `git` of its own
+ * in a folder that is on PATH, so quail starts git by the path that gitProgram gives, never by its name. This keeps it
+ * so.
  */
 
 const SRC = join(__dirname, '..', 'src');
 
-/**
- * The files that hand `git` over as the program to start, or look as if they did: in how many places, and why they may.
- * With another place in one of them, look at it before you change its number here.
- */
-const MAY_NAME_GIT: Record<string, [places: number, why: string]> = {
+/** Files, in how many places they do something, and why they may. */
+type Allowed = Record<string, [places: number, why: string]>;
+
+/** The files that start git. With another place in one of them, look at it before you change its number here. */
+const MAY_START_GIT: Allowed = {
   'git/ask.ts': [1, 'the one way to ask: it switches off every program that a config names'],
   'git/worktree.ts': [1, 'runs the programs that fill a worktree with files, in the sandbox'],
   'git/store.ts': [2, 'the checkpoint store: a git that git starts there is a stand-in, but for the one that packs it'],
   'engine/workspace.ts': [1, 'clones a repository, before there is a project'],
   'doctor/system.ts': [1, 'asks for the version of git, in no repository'],
+};
+
+/** The files that hand `git` over by its name as the program to start, or look as if they did. */
+const MAY_NAME_GIT: Allowed = {
+  'git/program.ts': [1, 'looks up where git is, in the folders that no command may write'],
   'tools/classify.ts': [4, 'reads the words of a command and starts nothing'],
   'tools/sensitive.ts': [1, 'looks for a folder of this name, ~/.config/git'],
   'settings.ts': [1, 'lists the tools whose second word is a subcommand, for "always allow"'],
@@ -67,23 +74,30 @@ function eachNode(value: unknown, see: (n: ESTree.Node) => void): void {
   for (const inside of Object.values(value)) eachNode(inside, see);
 }
 
-/** In how many places the file hands `git` over. Read with a parser, so that a comment doesn't count. */
-function placesOfGit(file: string, text: string): number {
+/** Whether this piece of a file asks for the git to start. */
+const callsForGit = (n: ESTree.Node): boolean =>
+  n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'gitProgram';
+
+/** In how many places the file does what `isPlace` looks for. Read with a parser, so that a comment doesn't count. */
+function placesIn(file: string, text: string, isPlace: (n: ESTree.Node) => boolean): number {
   const { program, errors } = parseSync(file, text);
   if (errors.length) throw new Error(`${file} can't be parsed: ${errors[0].message}`);
   let places = 0;
   eachNode(program, (n) => {
-    if (namesGit(n)) places++;
+    if (isPlace(n)) places++;
   });
   return places;
 }
 
 describe('starting git', () => {
-  it('is left to the files that are listed here with their reason', () => {
+  it.each([
+    ['by the path that gitProgram gives', callsForGit, MAY_START_GIT],
+    ['by its name', namesGit, MAY_NAME_GIT],
+  ])('%s is left to the files that are listed here with their reason', (_, isPlace, allowed) => {
     const sources = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
-    const places = sources.map((f) => [f, placesOfGit(f, readFileSync(join(SRC, f), 'utf8'))] as const);
-    const allowed = Object.entries(MAY_NAME_GIT).map(([f, [count]]) => [f, count]);
-    expect(Object.fromEntries(places.filter(([, count]) => count))).toEqual(Object.fromEntries(allowed));
+    const places = sources.map((f) => [f, placesIn(f, readFileSync(join(SRC, f), 'utf8'), isPlace)] as const);
+    const counts = Object.entries(allowed).map(([f, [count]]) => [f, count]);
+    expect(Object.fromEntries(places.filter(([, count]) => count))).toEqual(Object.fromEntries(counts));
   });
 
   it.each([
@@ -96,13 +110,13 @@ describe('starting git', () => {
     "spawn('/bin/sh', ['-c', 'git status'])",
     'spawnSandboxed(`git status -- ${file}`, { cwd })',
   ])('is seen in %s', (code) => {
-    expect(placesOfGit('a.ts', code)).toBeGreaterThan(0);
+    expect(placesIn('a.ts', code, namesGit)).toBeGreaterThan(0);
   });
 
   it.each(["// execFileSync('git')", "note('git could not clone it')", "askGitSync(cwd, ['status'])", "x === 'git'"])(
     'is not seen in %s',
     (code) => {
-      expect(placesOfGit('a.ts', code)).toBe(0);
+      expect(placesIn('a.ts', code, namesGit)).toBe(0);
     },
   );
 });

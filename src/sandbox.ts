@@ -3,11 +3,11 @@ import type { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import { configPath, ownPrivatePaths, type PrivatePath } from './paths';
+import { checkpointsDir, configPath, ownPrivatePaths, type PrivatePath } from './paths';
 import { inOneLook, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
 import { PRIVATE_LIBRARY } from './privatepaths';
 import { childEnv } from './util/childenv';
-import { startProblem } from './util/program';
+import { mayRun, startProblem } from './util/program';
 
 /**
  * The macOS sandbox that auto mode runs shell commands in (and every mode those that only read, see readingProfile),
@@ -85,14 +85,15 @@ export interface Offline {
  *   vitest run as usual.
  * - Launch Services and Apple Events are denied, so `open "https://…?d=…"` and `osascript` telling a browser or Mail
  *   to open a URL fail (error -13056 and -600) instead of sending the data through another app.
- * - localhost stays reachable for test suites' own servers, but only when no known local service listens there.
+ * - localhost stays reachable (`withLocalhost`) for test suites' own servers, but only when no known local service
+ *   listens there.
  *   Seatbelt can't deny one localhost port beside an allow of the rest: with `(remote ip "localhost:*")` anywhere in
  *   the profile, a rule for `localhost:11434` is ignored, whatever the order, and a profile that lists every other
  *   port fails to compile. So with a local model server (Ollama's default), localhost is denied as well. Other
  *   localhost services quail doesn't know of stay reachable when localhost is allowed.
  */
-function offlineRules(localPorts: number[]): string {
-  const localhost = localPorts.length ? '' : '\n(allow network-outbound (remote ip "localhost:*"))';
+function offlineRules(withLocalhost: boolean): string {
+  const localhost = withLocalhost ? '\n(allow network-outbound (remote ip "localhost:*"))' : '';
   return `
 (deny network-outbound)${localhost}
 (deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.coreservices.quarantine-resolver"))
@@ -108,9 +109,12 @@ const privateLibrary = (): Area[] => PRIVATE_LIBRARY.map(({ path }) => ({ path: 
 /** The areas by real path, which is the one that macOS goes by. */
 const reallyAt = (areas: Area[]): Area[] => areas.map(({ path, isStart }) => ({ path: realish(path), isStart }));
 
-/** What no command changes without a question: what is private, and the settings that say what quail may do by itself. */
+/**
+ * What no command changes without a question: what is private, the settings that say what quail may do by itself, and
+ * the stores of checkpoints. quail runs git on those outside the sandbox, by the config in them (src/git/store.ts).
+ */
 const guardedAreas = (): Area[] =>
-  [...privateLibrary(), ...ownPrivatePaths(), { path: configPath() }].map((area) => ({
+  [...privateLibrary(), ...ownPrivatePaths(), { path: configPath() }, { path: checkpointsDir() }].map((area) => ({
     ...area,
     path: resolve(area.path),
   }));
@@ -142,22 +146,22 @@ interface WriteAreas {
 const writeAreas = (cwd: string): WriteAreas =>
   oncePerLook(`write areas ${cwd}`, () => inOneLook(() => findWriteAreas(cwd)));
 
+/** The folders that every command may write in, whatever its project: those for temp files and the caches. */
+const sharedAreas = (): string[] => [
+  ...[realish(tmpdir()), '/private/tmp', '/private/var/folders'],
+  ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
+];
+
 /**
- * What the profile lets a command write, and what it still denies in there: the PATH folders, what is private or
- * quail's settings where the project is a folder that holds it (~/.local, ~/Library, a dotfiles folder that config.toml
- * leads to), the links on the way there, and the folders above all of these. A folder that could be renamed would be
- * readable under its new name (privateRules). `also` are folders to write in besides the project, by their real paths.
+ * What the profile lets a command write, and what it still denies in there: the PATH folders, what is private, quail's
+ * settings or its checkpoints where the project is a folder that holds it (~/.local, ~/Library, a dotfiles folder that
+ * config.toml leads to), the links on the way there, and the folders above all of these. A folder that could be renamed
+ * would be readable under its new name (privateRules). `also` are folders to write in besides the project, by their
+ * real paths.
  */
 function findWriteAreas(cwd: string, also: string[] = []): WriteAreas {
   const project = realish(cwd);
-  const writable = [
-    project,
-    ...also,
-    realish(tmpdir()),
-    '/private/tmp',
-    '/private/var/folders',
-    ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
-  ];
+  const writable = [project, ...also, ...sharedAreas()];
   const isWritable = (path: string) => writable.some((area) => inside(area, path));
   const guarded = guardedAreas();
   const closed = closedToChanges(guarded).filter(({ path }) => isWritable(path));
@@ -212,6 +216,30 @@ export function pathRunsFromWritable(cwd: string): boolean {
   });
 }
 
+/**
+ * Where a program is that quail starts for itself outside the sandbox: the first of that name on PATH that no command
+ * in a sandbox can have written. The project's `.venv/bin` and `node_modules/.bin` are often first on PATH, and a
+ * command may write there (protectedPathDirs), so a `git` that it left would run with all that the owner may do.
+ *
+ * What is on this quail's PATH is closed to its own commands, but for those. Another quail may have another PATH, so
+ * nothing in the project, in such a folder of any project, in a temp folder or in a cache counts, nor a relative entry.
+ * (`/` holds every program, but no command runs unasked there: sandboxRootProblem.) The path is the real one of its
+ * folder: a link in there can't be led elsewhere before the start.
+ *
+ * Throws like a start of a program that isn't there.
+ */
+export function trustedProgram(name: string, project: string): string {
+  const open = [...(sandboxRootProblem(project) ? [] : [realish(project)]), ...sharedAreas()];
+  const isOpen = (path: string) => PROJECT_TOOL_BINS.test(dirname(path)) || open.some((area) => inside(area, path));
+  for (const entry of (process.env.PATH ?? '/usr/bin:/bin').split(':')) {
+    if (!entry.startsWith('/') || !mayRun(join(entry, name))) continue;
+    const file = join(realish(entry), name);
+    if (!isOpen(file) && !isOpen(realish(file))) return file;
+  }
+  const problem = `${name} is not on PATH in a folder that is closed to the commands quail runs in its sandbox`;
+  throw Object.assign(new Error(problem), { code: 'ENOENT' });
+}
+
 /** The devices sandboxProfile lets every command write: /dev/null, /dev/zero, /dev/dtracehelper, terminals, /dev/fd. */
 const DEVICE_WRITES = /^\/dev\/(?:null|zero|dtracehelper)$|^\/dev\/tty|^\/dev\/fd\//;
 
@@ -238,10 +266,11 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
  * is denied in the writable folders comes after the allow list, and what is private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
-  return writingProfile(writeAreas(cwd), offline);
+  return writingProfile(writeAreas(cwd), offline ? offlineRules(!offline.localPorts.length) : '');
 }
 
-function writingProfile({ writable, denied, fixed }: WriteAreas, offline?: Pick<Offline, 'localPorts'>): string {
+/** The profile for these areas, with the rules for the `network` where it isn't on. */
+function writingProfile({ writable, denied, fixed }: WriteAreas, network: string): string {
   const closed = [...denied.map(filterFor), ...fixed.map((p) => `(literal ${quoted(p)})`)];
   const denyWrite = closed.length ? `\n(deny file-write*\n  ${closed.join('\n  ')})` : '';
   return `(version 1)
@@ -250,7 +279,7 @@ function writingProfile({ writable, denied, fixed }: WriteAreas, offline?: Pick<
 (allow file-write*
   ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyWrite}${offline ? offlineRules(offline.localPorts) : ''}${privateRules()}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyWrite}${network}${privateRules()}`;
 }
 
 /**
@@ -675,17 +704,21 @@ export interface Confinement {
  * fills a worktree with files (src/git/worktree.ts) or looks into the project's (src/git/ask.ts). So a program that a
  * command planted can do there what the command could.
  *
+ * With `isOffline` it reaches nothing outside this Mac, nor a server on it. That is for all that needs no network: the
+ * conversation may have read a secret, and its commands are offline then.
+ *
  * All these folders are given by their real paths, and it throws when one of them isn't there: a command can put a link
  * in its place, and the sandbox would open the folder that the link leads to.
  *
  * Nothing where there is no sandbox. Nothing either when this quail is in quail's own already (isInQuailsSandbox): that
  * one holds the program too. In a sandbox that isn't quail's the program fails to start.
  */
-export function confinement(cwd: string, also: string[]): Confinement {
+export function confinement(cwd: string, also: string[], { isOffline = false } = {}): Confinement {
   if (!canSandbox || isInQuailsSandbox()) return { words: [], env: {} };
   const led = [cwd, ...also].find((path) => realTarget(path) !== path);
   if (led) throw new Error(`${led} is a link, or lies in a folder that is a link`);
-  const profile = writingProfile(inOneLook(() => findWriteAreas(cwd, also)));
+  const areas = inOneLook(() => findWriteAreas(cwd, also));
+  const profile = writingProfile(areas, isOffline ? offlineRules(false) : '');
   return { words: [SANDBOX_EXEC, '-p', profile], env: { [IN_SANDBOX]: '1' } };
 }
 
