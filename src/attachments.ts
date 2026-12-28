@@ -2,6 +2,7 @@ import { readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import type { StoredMessage } from './agent/request';
+import { withoutPunctuation, writtenPath } from './interaction/mentiontext';
 import { hasInputBlock, inputBlock, pipedAlone, splitInput, typedWords, untypedBlock } from './interaction/pipedtext';
 import { shareDocument } from './interaction/share';
 import { LEADING_SUMMARY, stripContext } from './interaction/strip';
@@ -15,29 +16,11 @@ import { withoutQuotes } from './util/mdtext';
 import { mentionsIn, PATH_SPACE, pathsIn } from './util/pathwords';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
-/** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
-const PUNCTUATION = ',.;:!?)';
 /** Why a mention or a typed image path a deny rule covers is left out. */
 const DENIED = 'a deny rule in your permissions covers it';
 /** The largest image quail attaches from disk. */
 const MAX_IMAGE_BYTES = 20_000_000;
 
-/**
- * A path as written, without the sentence punctuation after it. An escaped character is part of the name, and so is a
- * `)` that closes a `(` in it: `@Notes\ (old).` names `Notes (old)`, `(see @notes.md)` names notes.md.
- */
-function withoutPunctuation(raw: string): string {
-  let unopened = raw.split(')').length - raw.split('(').length;
-  let end = raw.length;
-  while (end > 0 && PUNCTUATION.includes(raw[end - 1]) && raw[end - 2] !== '\\') {
-    if (raw[end - 1] === ')' && unopened-- <= 0) break;
-    end--;
-  }
-  return raw.slice(0, end);
-}
-
-/** The path that text written like this names: its backslash escapes undone, without the punctuation after it. */
-const writtenPath = (raw: string) => withoutPunctuation(raw).replace(/\\(.)/g, '$1');
 /** A candidate as the path it names, with or without an `@`. */
 const pathToken = (raw: string) => writtenPath(raw.replace(/^@/, ''));
 /** No mention or path to leave unread. */

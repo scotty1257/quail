@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { expandMentions, namedPaths } from '../src/attachments';
-import { mentionText } from '../web/src/composer';
+import { mentionText } from '../src/interaction/mentiontext';
 import { isPackage, MAX_MENTIONED_FILES } from '../web/src/desktop';
 import { mentionsOf, namesOnly, sortDropped, withMentions } from '../web/src/filemention';
 import { realTempDir } from './helpers';
@@ -84,22 +84,14 @@ describe('the mentions of dropped files', () => {
     expect(refusal).toBeUndefined();
   });
 
-  it('are only of what the engine reads back as the same file', () => {
-    // A mention's backslash belongs to the character after it, and the punctuation at its end to the sentence.
-    for (const path of ['back\\slash.txt', 'what now?', 'wow!', 'et al.', 'a) b)', 'ends\\']) {
-      const { paths, refusal } = mentions([path]);
-      expect(paths, path).toEqual([]);
-      expect(refusal, path).toContain('would be read as another');
-    }
-    expect(mentions(['Report (1)']).paths).toEqual(['Report (1)']);
-  });
-
-  it('are refused exactly when the engine would read them as another path', () => {
-    const ends = ['', '.', ',', ';', ':', '!', '?', ')', '?)', ').', '))', '"', "'", ']', '>', '…', '~', '/x'];
+  it('are read back by the engine as the same file, whatever is in its name', () => {
+    const ends = ['', '.', ',', ';', ':', '!', '?', ')', '?)', ').', '))', '"', "'", ']', '>', '…', '~', '/x', '\\'];
     const starts = ['a', '(a', 'a b', '((a', 'a) b', '"a', '~a', 'a\\b', 'a\\ b', '@a', 'é', '~/a b', '/a (1)/b'];
     for (const path of starts.flatMap((start) => ends.map((end) => start + end))) {
-      const isRead = [...namedPaths(mentionText(path))][0] === path;
-      expect(mentions([path]).paths, path).toEqual(isRead ? [path] : []);
+      const { paths, refusal } = mentions([path]);
+      expect(paths, path).toEqual([path]);
+      expect(refusal, path).toBeUndefined();
+      expect([...namedPaths(mentionText(path))][0], path).toBe(path);
     }
   });
 
@@ -114,7 +106,7 @@ describe('the mentions of dropped files', () => {
       ...names,
       ...odd,
     ]);
-    expect(paths).toEqual([...names, 'a:2', '-rf', '#1', '$HOME', '`ls`.txt', '"q".txt']);
+    expect(paths).toEqual([...names, ...odd]);
     const { value } = withMentions('Look at', 7, paths);
     const sent = expandMentions(value, cwd, { allow: [], deny: [], ask: [] });
     expect(sent.files).toEqual(paths);
