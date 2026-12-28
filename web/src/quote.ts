@@ -91,10 +91,10 @@ function hasWordsBeside(range: Range, answer: Element): boolean {
   return wordsIn(range, root, answer.closest('[data-message], .tool-run-aside') ?? answer) !== '';
 }
 
-/** The part of `range` that is in `el`. */
-function within(range: Range, el: Element): Range {
+/** The part of `range` that is in `node`. */
+function within(range: Range, node: Node): Range {
   const part = document.createRange();
-  part.selectNodeContents(el);
+  part.selectNodeContents(node);
   if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) {
     part.setStart(range.startContainer, range.startOffset);
   }
@@ -220,38 +220,99 @@ class PlainText {
 }
 
 /** An edge-to-edge box in the window, as getBoundingClientRect gives one. */
-type Box = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>;
+export type Box = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>;
 
-/** How far the button stands from the line it is for, in pixels. */
+/** What quotePlace needs to know of the page. */
+export interface QuoteSpace {
+  /** The button's own size. */
+  size: { width: number; height: number };
+  /** Where it may stand. */
+  room: Box;
+  /**
+   * Where the page starts to show, above the room: words can be read in the fade under the top bar, where the button
+   * would be faded too.
+   */
+  seenFrom: number;
+  /** The selection was drawn from its end back to its start (Quotable). */
+  backward: boolean;
+  /** Where each selected word in view is drawn (wordBoxes). Asked only when the lines leave no room. */
+  words: () => readonly Box[];
+}
+
+/** How far the button stands from the words it is for, in pixels. */
 const GAP_PX = 6;
 
+const clamp = (at: number, from: number, to: number) => Math.max(from, Math.min(at, to));
+
 /**
- * Where the button's left and top edges go for a selection drawn as `lines`, from top to bottom: under the last line of
- * those in the `room` there is, or above the first for one that was drawn backward, so it is beside the pointer or the
- * caret and never in the selection's way. It takes the other side when it does not fit there, and stays in the room.
- * A line shows from `seenFrom` on, which is above the room: words can be read in the fade under the top bar, where the
- * button would be faded too. Undefined with no line in view.
+ * Where the button's left and top edges go for a selection drawn as `lines`, from top to bottom: under all of those in
+ * view, or over them all for one that was drawn backward, so it is beside the pointer or the caret. With no room there
+ * it takes the other side, and with none on either, as when the selection fills the page, a gap beside the words. It
+ * covers selected words only where they leave no gap for it. Undefined with no line in view.
  */
-export function quotePlace(
-  lines: readonly Box[],
-  o: { size: { width: number; height: number }; room: Box; seenFrom: number; backward: boolean },
-): { left: number; top: number } | undefined {
-  const { size, room } = o;
-  const seen = lines.filter((l) => l.bottom > o.seenFrom && l.top < room.bottom);
-  const end = seen.at(o.backward ? 0 : -1);
-  if (!end) return undefined;
-  // A line is drawn in a box for each piece of it: a link, a word in bold.
-  const pieces = seen.filter((l) => l.top < end.bottom && l.bottom > end.top);
-  const middle = (Math.min(...pieces.map((l) => l.left)) + Math.max(...pieces.map((l) => l.right))) / 2;
-  const above = end.top - GAP_PX - size.height;
-  const below = end.bottom + GAP_PX;
-  const [first, other] = o.backward ? [above, below] : [below, above];
-  const fits = (top: number) => top >= room.top && top + size.height <= room.bottom;
-  const clamp = (at: number, from: number, to: number) => Math.max(from, Math.min(at, to));
-  return {
-    left: clamp(middle - size.width / 2, room.left, room.right - size.width),
-    top: clamp(fits(first) || !fits(other) ? first : other, room.top, room.bottom - size.height),
+export function quotePlace(lines: readonly Box[], space: QuoteSpace): { left: number; top: number } | undefined {
+  const { size, room, backward } = space;
+  const seen = lines.filter((l) => l.bottom > space.seenFrom && l.top < room.bottom);
+  const [first, last] = [seen.at(0), seen.at(-1)];
+  if (!first || !last) return undefined;
+  const lowest = room.bottom - size.height;
+  const over = { line: first, top: Math.min(...seen.map((l) => l.top - GAP_PX - size.height), lowest) };
+  const under = { line: last, top: Math.max(...seen.map((l) => l.bottom + GAP_PX), room.top) };
+  const sides = backward ? [over, under] : [under, over];
+  const side = sides.find(({ top }) => top >= room.top && top <= lowest);
+  if (!side) {
+    const gap = gapBeside(space);
+    if (gap) return gap;
+  }
+  const { line, top } = side ?? sides[0];
+  const left = middleOf(line, seen) - size.width / 2;
+  return { left: clamp(left, room.left, room.right - size.width), top: clamp(top, room.top, lowest) };
+}
+
+/** The middle of the row that `line` is in: a line is drawn in a box for each piece of it, a link or a word in bold. */
+function middleOf(line: Box, lines: readonly Box[]): number {
+  const row = lines.filter((l) => l.top < line.bottom && l.bottom > line.top);
+  return (Math.min(...row.map((l) => l.left)) + Math.max(...row.map((l) => l.right))) / 2;
+}
+
+/** A place beside a short line where the button covers no selected word, the nearest to the selection's moving end. */
+function gapBeside({ size, room, backward, words }: QuoteSpace): { left: number; top: number } | undefined {
+  const boxes = words();
+  const isFree = (left: number, top: number) =>
+    left >= room.left &&
+    left + size.width <= room.right &&
+    top >= room.top &&
+    top + size.height <= room.bottom &&
+    !boxes.some((b) => left < b.right && left + size.width > b.left && top < b.bottom && top + size.height > b.top);
+  for (const box of backward ? boxes : boxes.toReversed()) {
+    for (const top of [box.top, box.bottom - size.height]) {
+      const left = [box.right + GAP_PX, box.left - GAP_PX - size.width].find((at) => isFree(at, top));
+      if (left !== undefined) return { left, top };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Where the words that `range` covers are drawn, from top to bottom, of those between the edges of `view`. The range's
+ * own rectangles have a paragraph that is selected whole as one box, as wide as its column.
+ */
+export function wordBoxes(range: Range, view: Pick<Box, 'top' | 'bottom'>): Box[] {
+  const shows = (b: Box) => b.bottom > view.top && b.top < view.bottom;
+  const boxes: Box[] = [];
+  const read = (node: Node): void => {
+    if (!range.intersectsNode(node)) return;
+    if (node instanceof Text) {
+      for (const box of within(range, node).getClientRects()) if (shows(box)) boxes.push(box);
+      return;
+    }
+    if (!(node instanceof Element)) return;
+    // Of an element out of view nothing shows; one with no height of its own can still hold something that does.
+    const around = node.getBoundingClientRect();
+    if (around.height === 0 || shows(around)) node.childNodes.forEach(read);
   };
+  read(range.commonAncestorContainer);
+  return boxes;
 }
 
 /** How long a selection stands still before the button comes up, so it is never there while one is being drawn. */

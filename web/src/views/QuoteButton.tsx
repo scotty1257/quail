@@ -6,7 +6,7 @@ import { holdFocus } from '../composer';
 import { type KeyTarget, layerOpen, pressedElsewhere } from '../escape';
 import { Quote } from '../icons';
 import { isChord, notePick } from '../questionfocus';
-import { offerQuotes, type Quotable, quotable, quoteInMessage, quotePlace, watchQuotable } from '../quote';
+import { offerQuotes, type Quotable, quotable, quoteInMessage, quotePlace, watchQuotable, wordBoxes } from '../quote';
 import { coarsePointer } from '../viewport';
 
 type ButtonRef = RefObject<HTMLButtonElement | null>;
@@ -69,11 +69,14 @@ function keepBeside(shown: Quotable, button: ButtonRef, gone: () => void): () =>
     const now = quotable();
     if (now?.words !== shown.words) return gone();
     const { width, height } = el.getBoundingClientRect();
+    const room = roomFor(el, scroller, shown.answer);
+    const seenFrom = scroller.getBoundingClientRect().top;
     const at = quotePlace([...now.range.getClientRects()], {
       size: { width, height },
-      room: roomFor(el, scroller, shown.answer),
-      seenFrom: scroller.getBoundingClientRect().top,
+      room,
+      seenFrom,
       backward: now.backward,
+      words: () => wordBoxes(now.range, { top: seenFrom, bottom: room.bottom }),
     });
     if (!at) return gone();
     const from = content.getBoundingClientRect();

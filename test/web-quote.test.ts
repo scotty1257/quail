@@ -25,8 +25,14 @@ describe('quotePlace', () => {
   const room = { left: 0, top: 50, right: 400, bottom: 500 };
   const size = { width: 80, height: 30 };
   const line = (top: number, left = 100, right = 300) => ({ left, right, top, bottom: top + 20 });
-  const place = (lines: ReturnType<typeof line>[], backward = false) =>
-    quotePlace(lines, { size, room, seenFrom: 10, backward });
+  const place = (lines: ReturnType<typeof line>[], backward = false, words = lines) =>
+    quotePlace(lines, { size, room, seenFrom: 10, backward, words: () => words });
+  /** Whether the button there stands on any of the words. */
+  const covers = (at: ReturnType<typeof place>, words: ReturnType<typeof line>[]) =>
+    at !== undefined &&
+    words.some(
+      (l) => at.left < l.right && at.left + size.width > l.left && at.top < l.bottom && at.top + size.height > l.top,
+    );
 
   it('is under the line a selection ends on, or over the one it was drawn back to', () => {
     const lines = [line(100), line(120), line(140, 100, 200)];
@@ -49,6 +55,30 @@ describe('quotePlace', () => {
     const tall = place([{ left: 0, right: 400, top: -900, bottom: 900 }]);
     expect(tall?.top).toBeGreaterThanOrEqual(room.top);
     expect((tall?.top ?? 0) + size.height).toBeLessThanOrEqual(room.bottom);
+  });
+
+  it('stands over the first line in view, not over the last, where there is no room under that', () => {
+    const lines = [line(400), line(420), line(440), line(470)];
+    expect(place(lines)?.top).toBeLessThanOrEqual(400 - size.height);
+    // And under the last for one drawn back to its start.
+    const high = [line(55), line(75), line(95)];
+    expect(place(high, true)?.top).toBeGreaterThanOrEqual(115);
+  });
+
+  it('stands beside the words where the selection fills the page, by the end the pointer is at', () => {
+    const full = Array.from({ length: 30 }, (_, i) => line(-50 + i * 20, 0, 400));
+    const short = (at: number) => full.map((l, i) => (i >= at && i < at + 2 ? { ...l, right: 200 } : l));
+    // Two lines end early: the only place that covers nothing.
+    const words = short(12);
+    expect(covers(place(full, false, words), words)).toBe(false);
+    expect(place(full, false, words)).toMatchObject({ top: expect.any(Number) });
+    // With two such places, the nearer one to where the selection was let go.
+    const both = short(6).map((l, i) => (i === 20 || i === 21 ? { ...l, right: 200 } : l));
+    expect(place(full, false, both)?.top).toBeGreaterThan(300);
+    expect(place(full, true, both)?.top).toBeLessThan(150);
+    // Right to left, the room is at the other side.
+    const mirrored = words.map((l) => ({ ...l, left: 400 - l.right, right: 400 - l.left }));
+    expect(covers(place(full, false, mirrored), mirrored)).toBe(false);
   });
 
   it('goes by the lines in view, and is nowhere with none', () => {
@@ -611,6 +641,49 @@ describe.runIf(process.platform === 'darwin')('the Quote button', () => {
       return { keywords: words('tok-keyword') };
     `);
     expect(got.keywords).toEqual(['function', 'if', 'return', 'true'].map((word) => ['StaticRange', word]));
+  }, 60_000);
+
+  it('covers none of several lines that are selected, whatever of them is in view', async () => {
+    const got = await page(
+      `
+      const scroller = document.querySelector('.astryx-chat-layout');
+      const dock = () => document.querySelector('.dock').getBoundingClientRect().top;
+      /** Where each selected word is drawn. */
+      const words = () => {
+        const range = getSelection().getRangeAt(0);
+        const texts = document.createTreeWalker(document.querySelector('.assistant'), NodeFilter.SHOW_TEXT);
+        const boxes = [];
+        for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+          if (!range.intersectsNode(node) || node.parentElement.closest('.katex, .code-head, button')) continue;
+          const part = document.createRange();
+          part.setStart(node, node === range.startContainer ? range.startOffset : 0);
+          part.setEnd(node, node === range.endContainer ? range.endOffset : node.length);
+          boxes.push(...part.getClientRects());
+        }
+        return boxes;
+      };
+      const spots = [];
+      const spans = { some: [find('function'), find('return true')], all: [find('The '), find('dives at last')] };
+      for (const [name, [from, to]] of Object.entries(spans))
+        for (const backward of [false, true])
+          for (const off of [0, 40, 80, 120]) {
+            scroller.scrollTop = 0;
+            select(from, to, backward);
+            // The last line stands at the message box, or the first at the top bar, and then further out of view.
+            const all = words();
+            const by = backward ? all[0].top - scroller.getBoundingClientRect().top - 60 + off : all.at(-1).bottom - dock() + 4 - off;
+            scroller.scrollTop += by;
+            await later();
+            const b = button()?.getBoundingClientRect();
+            const on = b && words().filter((w) => b.left < w.right && b.right > w.left && b.top < w.bottom && b.bottom > w.top);
+            if (!b || on.length > 0) spots.push([name, backward, off, b?.toJSON() ?? 'none', on?.[0]?.toJSON()]);
+            getSelection().removeAllRanges(); await soon();
+          }
+      return spots;
+    `,
+      { width: 800, height: 420 },
+    );
+    expect(got).toEqual([]);
   }, 60_000);
 
   it('moves with the page as it scrolls', async () => {
