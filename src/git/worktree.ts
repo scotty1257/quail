@@ -234,6 +234,26 @@ function nameOnDisk(folder: string, name: string): string {
   return names.includes(name) ? name : (names.find((n) => n.toLowerCase() === name.toLowerCase()) ?? name);
 }
 
+/**
+ * Takes away an empty folder in the place of a new worktree, as a quail that was killed can leave one. It throws for any
+ * other folder there: a session in it would be without the project's files, and git in it would work on the checkout
+ * around it, which is the owner's own.
+ */
+function makeRoom(path: string): void {
+  if (!existsSync(path)) return;
+  try {
+    rmdirSync(path);
+  } catch {
+    throw new Error(
+      `${path} is there already, but git doesn't list it as a worktree of this project. Move it away, or start with another name: --worktree=<name>`,
+    );
+  }
+}
+
+/** The commit that a worktree and `head` both come from; `head` when the branch in it shares none, or has no commit. */
+const sharedCommit = (path: string, gitDir: string, head: string): string =>
+  safely(() => ask(path, ['merge-base', 'HEAD', head], { GIT_DIR: gitDir, GIT_WORK_TREE: path })) || head;
+
 export function createWorktree(cwd: string, name = defaultWorktreeName()): Worktree {
   let root: string;
   try {
@@ -258,18 +278,12 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   } catch {
     throw new Error('--worktree needs at least one commit');
   }
-  if (existsSync(path)) {
+  const gitDir = gitDirOf(common, path);
+  if (gitDir && existsSync(path)) {
     // Re-entering an existing worktree by name.
-    const gitDir = gitDirOf(common, path);
-    const own = gitDir ? { GIT_DIR: gitDir, GIT_WORK_TREE: path } : undefined;
-    return {
-      cwd: existingFolder(path, sub),
-      path,
-      branch,
-      base: ask(path, ['merge-base', 'HEAD', base], own) || base,
-      root,
-    };
+    return { cwd: existingFolder(path, sub), path, branch, base: sharedCommit(path, gitDir, base), root };
   }
+  makeRoom(path);
   try {
     const also = [
       ...[newGitDir(common, safe), ...branchFiles(common, branch)],
