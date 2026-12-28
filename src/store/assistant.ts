@@ -374,12 +374,23 @@ const WAIT = z
 /** A row of `waits`; undefined when it can't be read. Nothing meets such a one, and it ends when its time is up. */
 export const parseWait = (row: unknown): (NewWait & { id: number }) | undefined => WAIT.safeParse(row).data;
 
+/** Whom the end of a wait concerns: who is woken, and which others end with it. */
+export type Waiter = Pick<NewWait, 'runner' | 'ref' | 'group'> & { id: number };
+
+/** A group that can't be read is none: whoever waited is still woken. */
+const WAITER = z
+  .object({ id: z.int(), runner: RUNNER_NAME, ref: z.string(), grp: z.string().catch('') })
+  .transform(({ grp: group, ...same }): Waiter => ({ ...same, group }));
+
+/** Who waits, also when the rest of a row of `waits` can't be read; undefined when nobody can tell. */
+export const parseWaiter = (row: unknown): Waiter | undefined => WAITER.safeParse(row).data;
+
 const JOB = z.object({
   id: z.int(),
   runner: RUNNER_NAME,
   ref: z.string(),
-  /** The ids of the inbox rows that woke it, oldest first. One that can't be read is a job a time woke. */
-  woke: jsonOf(z.array(z.int())).catch([]),
+  /** The ids of the inbox rows that woke it, oldest first. Empty: a time did. */
+  woke: jsonOf(z.array(z.int())),
   due: z.int(),
   state: z.enum(['waiting', 'running', 'done', 'failed']),
   tries: z.int(),
@@ -391,7 +402,10 @@ const JOB = z.object({
 });
 export type JobRow = z.infer<typeof JOB>;
 
-/** A row of `jobs`, as NEXT_JOB gives one. */
+/**
+ * A row of `jobs`, as NEXT_JOB gives one; undefined when it can't be read. Without what woke it nobody knows whose words
+ * led to it, so such a one isn't done.
+ */
 export const parseJob = (row: unknown): JobRow | undefined => JOB.safeParse(row).data;
 
 const SOURCE = z.object({

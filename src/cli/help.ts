@@ -35,6 +35,7 @@ ${chalk.bold('Usage')}
   quail remote status|logout     sync memory now and say how it went, or forget this Mac's token
   quail mail setup               connect your mail account: asks for an app password, checks it and keeps it on this Mac
   quail mail test|remove         sign in again and say how it went (--send mails you), or forget the account and password
+  quail keep                     do the assistant's work here while the Quail app is closed (ctrl+c ends it)
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
   quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling

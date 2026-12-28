@@ -829,10 +829,9 @@ describe('a row that can’t be read', () => {
     expect(store.parseWait(all('SELECT * FROM waits ORDER BY id DESC')[0])).toBeUndefined();
   });
 
-  it('is a job that a time woke', () => {
+  it('is no job, since nobody knows what woke it', () => {
     const job = { runner: 'missions', due: 1, made: 1, changed: 1 };
-    const woke = readings('jobs', job, 'woke', (row) => store.parseJob(row)?.woke, ['[7]']);
-    expect(woke).toEqual(woke.map(() => []));
+    nothing(readings('jobs', job, 'woke', store.parseJob, ['[7]']));
     insert('jobs', { ...job, woke: '[7]' });
     expect(store.parseJob(get('SELECT * FROM jobs'))?.woke).toEqual([7]);
     expect(store.parseJob({ ...get('SELECT * FROM jobs'), runner: 'somebody' })).toBeUndefined();

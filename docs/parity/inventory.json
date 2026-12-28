@@ -249,6 +249,19 @@
     }
   },
   {
+    "id": "cli:keep",
+    "kind": "cli",
+    "label": "keep",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "It looks after the calendar, mail and messages of the Mac it runs on; a server has none of them."
+    }
+  },
+  {
     "id": "cli:mail",
     "kind": "cli",
     "label": "mail",

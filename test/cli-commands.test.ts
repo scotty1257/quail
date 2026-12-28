@@ -1,9 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMMANDS, commandFor, editDistance, mistypedCommand } from '../src/cli/commands';
+import { keepCommand, keepUntilStopped } from '../src/cli/keep';
+import { readConfig } from '../src/config';
+import { configPath } from '../src/paths';
+import { startRunning, stopRunning } from '../src/store/assistant';
+import { closeDb } from '../src/store/db';
+import { type FakeParts, fakeLock, fakeParts } from './fakes/keeper-parts';
+import { realTempDir } from './helpers';
 
 describe('commandFor', () => {
   it('finds each subcommand that runs without a session', () => {
-    for (const name of ['models', 'memory', 'memories', 'sessions', 'doctor', 'shell-init', 'bench', 'profile'])
+    for (const name of ['models', 'memory', 'memories', 'sessions', 'doctor', 'shell-init', 'bench', 'profile', 'keep'])
       expect(commandFor(name)).toBe(COMMANDS[name]);
   });
 
@@ -119,5 +128,142 @@ describe('quail memory rm', () => {
       exit.mockRestore();
       err.mockRestore();
     }
+  });
+});
+
+describe('quail keep', () => {
+  const NOW = new Date(2026, 11, 28, 12).getTime();
+  /** Each has to be true whatever led to the state it is said in. */
+  const PAUSED = "Quail does nothing by itself now: the assistant is paused, or config.toml can't be read.";
+  const ELSEWHERE =
+    "This quail doesn't do the work yet: the Quail app or quail keep in another terminal does it already, or quail can't tell whether one does. It tries again every 30 seconds.";
+  let printed: string[] = [];
+  let complained: string[] = [];
+
+  beforeEach(() => {
+    vi.stubEnv('QUAIL_DB', join(realTempDir('keep'), 'quail.db'));
+    vi.stubEnv('QUAIL_DATA_DIR', realTempDir('keep-data'));
+    vi.stubEnv('QUAIL_CONFIG_DIR', realTempDir('keep-config'));
+    vi.stubEnv('QUAIL_STATE_DIR', join(realTempDir('keep-state'), 'quail'));
+    printed = [];
+    complained = [];
+    vi.spyOn(console, 'log').mockImplementation((line: string) => void printed.push(line));
+    vi.spyOn(process.stderr, 'write').mockImplementation((line) => complained.push(String(line)) > 0);
+  });
+  afterEach(() => {
+    closeDb();
+    process.exitCode = undefined;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  const settings = (on: boolean) => {
+    mkdirSync(dirname(configPath()), { recursive: true });
+    writeFileSync(configPath(), `[assistant]\non = ${on}\n`);
+  };
+
+  /** Runs it on a fake Mac. `ctrlC` does what the first ctrl+c does, and `isOver` tells whether the command ended. */
+  async function run(parts: FakeParts) {
+    settings(true);
+    const at = { ctrlC: async () => {}, isOver: false };
+    void keepUntilStopped(readConfig(configPath()), parts, (stop) => {
+      at.ctrlC = stop;
+    }).then(() => {
+      at.isOver = true;
+    });
+    await vi.waitFor(() => expect(printed).not.toEqual([]));
+    await parts.clock.advance(0);
+    return at;
+  }
+
+  it('says what it does, and that ctrl+c ends it, and lets go of the lock then', async () => {
+    startRunning(NOW);
+    const parts = fakeParts({ start: NOW });
+    const at = await run(parts);
+    expect(printed[0]).toMatch(/without the Quail app/);
+    expect(printed[0]).toMatch(/ctrl\+c/);
+    expect(printed.slice(1)).toEqual(['It works now.']);
+    expect(parts.theLock.isTaken).toBe(true);
+    await at.ctrlC();
+    expect(parts.theLock.isTaken).toBe(false);
+    expect(printed.at(-1)).toBe('Ending. What quail has begun is finished first, which can take a minute.');
+  });
+
+  it('says when it is paused and when it goes on, once each', async () => {
+    const parts = fakeParts({ start: NOW });
+    const at = await run(parts);
+    expect(printed.slice(1)).toEqual([PAUSED]);
+    startRunning(NOW);
+    await parts.clock.advance(20_000);
+    stopRunning(NOW);
+    await parts.clock.advance(20_000);
+    expect(printed.slice(2)).toEqual(['It works now.', PAUSED]);
+    await at.ctrlC();
+  });
+
+  it('says the same when config.toml can’t be read, and the log names the file', async () => {
+    startRunning(NOW);
+    const parts = fakeParts({ start: NOW });
+    const at = await run(parts);
+    writeFileSync(configPath(), '[assistant\non = true');
+    await parts.clock.advance(20_000);
+    expect(printed.slice(1)).toEqual(['It works now.', PAUSED]);
+    expect(parts.logged).toEqual([expect.stringContaining(configPath())]);
+    await at.ctrlC();
+  });
+
+  it('says that another quail does the work, and takes over from it', async () => {
+    startRunning(NOW);
+    const lock = fakeLock();
+    const other = lock.take();
+    const parts = fakeParts({ start: NOW, lock });
+    const at = await run(parts);
+    expect(printed.slice(1)).toEqual([ELSEWHERE]);
+    other?.release();
+    await parts.clock.advance(31_000);
+    expect(printed.at(-1)).toBe('It works now.');
+    await at.ctrlC();
+  });
+
+  it('doesn’t claim that another quail does the work when nobody can tell', async () => {
+    startRunning(NOW);
+    const parts = fakeParts({ start: NOW });
+    parts.lock = () => {
+      throw new Error('EACCES: permission denied');
+    };
+    const at = await run(parts);
+    expect(printed.slice(1)).toEqual([ELSEWHERE]);
+    expect(parts.logged).toEqual([expect.stringContaining('EACCES: permission denied')]);
+    await at.ctrlC();
+  });
+
+  it('ends by itself when the assistant is switched off meanwhile', async () => {
+    startRunning(NOW);
+    const parts = fakeParts({ start: NOW });
+    const at = await run(parts);
+    settings(false);
+    await parts.clock.advance(1_000);
+    await vi.waitFor(() => expect(at.isOver).toBe(true));
+    expect(printed.at(-1)).toBe('The assistant was switched off, so this ends too.');
+    expect(parts.theLock.isTaken).toBe(false);
+  });
+
+  it('does nothing while the assistant is off, and names the setting', async () => {
+    settings(false);
+    await keepCommand(readConfig(configPath()), { sub: 'keep', rest: [], values: {} } as never, 'darwin');
+    expect(complained.join('')).toMatch(/quail config set assistant\.on true/);
+    expect(process.exitCode).toBe(1);
+    expect(printed).toEqual([]);
+  });
+
+  it('is for a Mac, and takes no words', async () => {
+    settings(true);
+    const config = readConfig(configPath());
+    await keepCommand(config, { sub: 'keep', rest: [], values: {} } as never, 'linux');
+    expect(complained.join('')).toMatch(/on a Mac/);
+    complained = [];
+    await keepCommand(config, { sub: 'keep', rest: ['it', 'short'], values: {} } as never, 'darwin');
+    expect(complained.join('')).toMatch(/quail chat keep it short/);
+    expect(printed).toEqual([]);
   });
 });

@@ -52,8 +52,11 @@ export const waitsFor = (e: EffectRow, now: number): string | undefined => perfo
 /** Whether doing this row takes the screen, the mouse and the keyboard (Performer.takes). For the keeper. */
 export const usesScreen = (e: EffectRow): boolean => performerFor(e).takes?.(e)?.screen === true;
 
-/** What another program said, or an error, as one sentence of ordinary length. */
-function asSentence(e: unknown): string {
+/**
+ * What another program said, or an error, as one sentence of ordinary length. For every text that is kept for the owner:
+ * it can be a server's words, which could clear a terminal or look like quail's own lines on a card.
+ */
+export function asSentence(e: unknown): string {
   const text = headText(plainLine(displayText(e instanceof Error ? e.message : String(e))), 300);
   return /[.!?…]$/.test(text) ? text : `${text || 'Something went wrong'}.`;
 }

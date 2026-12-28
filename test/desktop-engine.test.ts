@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type Engine,
+  type EngineOptions,
   type EngineProcess,
   messagePortFrames,
   type ParentChannel,
@@ -22,10 +23,15 @@ import {
 import { type Config, DEFAULTS } from '../src/config';
 import type { FramePort } from '../src/engine/channel';
 import { PROTOCOL } from '../src/engine/protocol';
+import { holdNow } from '../src/keeper/holds';
+import { keeperLockPath } from '../src/keeper/lockpath';
+import type { Keeper, KeeperParts } from '../src/keeper/types';
 import { CAPTURE_EXIT_MS } from '../src/memory/capture';
 import * as store from '../src/store/db';
+import { isLocked } from '../src/store/oslock';
 import { QUAIL_VERSION } from '../src/version';
 import { FakeOllama } from './fake-ollama';
+import { noteUseElsewhere } from './fakes/keeper-parts';
 
 const fake = new FakeOllama();
 const TIMEOUT_MS = 15_000;
@@ -79,7 +85,7 @@ function fakeParent() {
 }
 
 /** Starts an engine on the fake model with a fake voice and a fake closeDb; the test's afterEach shuts it down. */
-function start(o: { config?: Config; closeDb?: () => void } = {}) {
+function start(o: { config?: Config; closeDb?: () => void; startKeeper?: EngineOptions['startKeeper'] } = {}) {
   const p = fakeParent();
   const closeDb = o.closeDb ?? (() => {});
   const logged: string[] = [];
@@ -89,6 +95,7 @@ function start(o: { config?: Config; closeDb?: () => void } = {}) {
     roots: [root],
     closeDb,
     log: (text) => logged.push(text),
+    startKeeper: o.startKeeper,
   });
   return { ...p, engine, logged };
 }
@@ -357,6 +364,151 @@ describe('the engine process', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/^--- \d{4}-\d\d-\d\dT[\d:.]+Z The Mac woke from sleep\.\n$/);
     expect(posted.map((m) => m.type)).toEqual(['ready']);
+  });
+});
+
+describe('the keeper in the app', () => {
+  /** A keeper that notes what it is told, and what it was given. `end` is what its stop() waits for. */
+  function fakeKeeper(end: Promise<void> = Promise.resolve()) {
+    const told: string[] = [];
+    const given: { config?: Config; parts?: KeeperParts } = {};
+    const startKeeper = (config: Config, parts: KeeperParts): Keeper => {
+      Object.assign(given, { config, parts });
+      return {
+        state: 'working',
+        start: () => void told.push('start'),
+        poke: (why) => void told.push(why),
+        async stop() {
+          told.push('stop');
+          await end;
+          told.push('stopped');
+        },
+      };
+    };
+    return { told, given, startKeeper };
+  }
+
+  it('starts with the engine, and looks again when the Mac woke', () => {
+    const { told, given, startKeeper } = fakeKeeper();
+    const config = testConfig();
+    const { send } = start({ config, startKeeper });
+    expect(told).toEqual(['start']);
+    expect(given.config).toBe(config);
+    expect(given.parts?.sources.map((s) => s.name)).toContain('schedules');
+    send({ type: 'resumed' });
+    expect(told).toEqual(['start', 'woke']);
+  });
+
+  it('writes what it says to engine.log, with nothing in it that a terminal acts on', () => {
+    const { given, startKeeper } = fakeKeeper();
+    const { logged } = start({ startKeeper });
+    given.parts?.log('The job 1 failed: no\x1b[2J page');
+    expect(logged.join('')).toMatch(/^--- \S+ The job 1 failed: no page\n$/);
+  });
+
+  it('stops before the conversations are closed, and has ended before the database is', async () => {
+    const { told, startKeeper } = fakeKeeper();
+    const { engine } = start({ startKeeper, closeDb: () => told.push('closeDb') });
+    const closeAll = engine.hub.closeAll.bind(engine.hub);
+    engine.hub.closeAll = () => {
+      told.push('closeAll');
+      return closeAll();
+    };
+    await engine.shutdown();
+    expect(told).toEqual(['start', 'stop', 'stopped', 'closeAll', 'closeDb']);
+  });
+
+  it('saves the conversations while an act goes on to its end, and keeps the database open for it', async () => {
+    let end = () => {};
+    const { told, startKeeper } = fakeKeeper(new Promise((resolve) => (end = resolve)));
+    const { engine } = start({ startKeeper, closeDb: () => told.push('closeDb') });
+    const closeAll = engine.hub.closeAll.bind(engine.hub);
+    engine.hub.closeAll = () => {
+      told.push('closeAll');
+      return closeAll();
+    };
+    const over = engine.shutdown();
+    await waitFor(() => told.includes('closeAll') || undefined, 'the conversations to be closed');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(told).toEqual(['start', 'stop', 'closeAll']);
+    end();
+    await over;
+    expect(told).toEqual(['start', 'stop', 'closeAll', 'stopped', 'closeDb']);
+  });
+
+  it('counts the time since a conversation last worked, and none while one does', async () => {
+    const { given, startKeeper } = fakeKeeper();
+    const { engine } = start({ startKeeper });
+    const idle = () => given.parts?.idleMs() ?? -1;
+    const began = Date.now();
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(began + 5 * 60_000);
+      expect(idle()).toBeGreaterThan(4 * 60_000);
+      expect(idle()).toBeLessThan(6 * 60_000);
+
+      const lists = vi.spyOn(engine.hub, 'lists');
+      const none = { waiting: [], running: [], unseen: [] };
+      const one = { sessionId: 'a', title: null, cwd: root };
+      lists.mockReturnValue({ ...none, running: [one] });
+      expect(idle()).toBe(0);
+      now.mockReturnValue(began + 8 * 60_000);
+      expect(idle()).toBe(0);
+      // It waits for the owner, so the model is free.
+      lists.mockReturnValue({ ...none, waiting: [one] });
+      now.mockReturnValue(began + 9 * 60_000);
+      expect(idle()).toBe(0);
+      now.mockReturnValue(began + 10 * 60_000);
+      expect(idle()).toBe(60_000);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('counts what another quail does with a model too', () => {
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-engine-data-')));
+    const { given, startKeeper } = fakeKeeper();
+    start({ startKeeper });
+    const began = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(began + 5 * 60_000);
+    try {
+      expect(given.parts?.idleMs()).toBeGreaterThan(4 * 60_000);
+      noteUseElsewhere(began + 4 * 60_000);
+      expect(given.parts?.idleMs()).toBe(0);
+    } finally {
+      now.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('works as soon as a window switches the assistant on, and no longer once one switches it off', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-engine-config-')));
+    vi.stubEnv('QUAIL_STATE_DIR', mkdtempSync(join(tmpdir(), 'quail-engine-state-')));
+    try {
+      const { send } = start();
+      const window = connect(send);
+      const isAtWork = () => existsSync(keeperLockPath()) && isLocked(keeperLockPath());
+      expect(isAtWork()).toBe(false);
+      await window.result('config.set', { key: 'assistant.on', value: true });
+      await waitFor(() => isAtWork() || undefined, 'the keeper to take its lock');
+      await window.result('config.set', { key: 'assistant.on', value: false });
+      await waitFor(() => !isAtWork() || undefined, 'the keeper to let go of its lock');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('lets no hold run out while nobody has said where the owner is', () => {
+    const { given, startKeeper } = fakeKeeper();
+    start({ startKeeper });
+    const now = Date.now();
+    expect(holdNow(now, now, false, given.parts?.presence())).toBe('wait');
+  });
+
+  it('takes no lock and watches nothing while the assistant is off, as it is by default', async () => {
+    start();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(existsSync(keeperLockPath())).toBe(false);
   });
 });
 

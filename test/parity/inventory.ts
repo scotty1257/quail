@@ -165,6 +165,7 @@ const TERMINAL_LOOK = 'How the terminal draws quail; the browser has its own loo
 const SCRIPTING = 'For scripts and pipes: stdout and exit codes reach a shell, not a page.';
 const SCHEDULES = 'launchd starts them on the Mac; the cloud engine runs in a container that has none.';
 const MAIL_ACCOUNT = 'The account and its password stay on the Mac whose assistant reads the mail, never on a server.';
+const KEEPER = 'It looks after the calendar, mail and messages of the Mac it runs on; a server has none of them.';
 const PROVIDER_KEY = 'Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page.';
 
 /**
@@ -231,6 +232,7 @@ const WEB: Record<string, WebMapping> = {
   'cli:cmd': notInBrowser('Suggests a command for your shell prompt; the ?? widget from shell-init calls it.'),
   'cli:schedule': notInBrowser(SCHEDULES),
   'cli:mail': notInBrowser(MAIL_ACCOUNT),
+  'cli:keep': notInBrowser(KEEPER),
   'cli:serve': notInBrowser("A local HTTP API for scripts on the Mac; quail web is the browser's server."),
   'cli:web': native('It is the server the browser talks to', T.server),
   'cli:remote': native('The Mac side of a device link; the browser approves it at /approve', T.pages),

@@ -1,8 +1,12 @@
 import type { Config } from '../src/config';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ConversationLists, SessionHub } from '../src/engine/hub';
+import { createKeeper, macParts, withFeatures } from '../src/keeper/keeper';
+import type { Keeper } from '../src/keeper/types';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { closeDb as closeStore } from '../src/store/db';
+import { displayAlone } from '../src/util/text';
+import { within } from '../src/util/within';
 import { QUAIL_VERSION } from '../src/version';
 import { oncePerTurn, onlyChanges } from './changes';
 import {
@@ -37,13 +41,18 @@ export interface EngineOptions {
   startMcp?: (config: Config) => McpHost;
   /** Writes to engine.log. Default the engine's stderr, which the main process appends there. */
   log?: (text: string) => void;
+  /** Makes what works while nobody asks (src/keeper). Default createKeeper; the tests pass a fake. */
+  startKeeper?: typeof createKeeper;
   /** The environment an `env` message changes. Default process.env, where quail reads its keys; the tests pass one. */
   env?: Record<string, string | undefined>;
 }
 
 export interface Engine {
   hub: SessionHub;
-  /** Saves and closes every conversation, closes the database, then posts `closed`. Every call gets the same run. */
+  /**
+   * Ends the keeper, saves and closes every conversation, closes the database, then posts `closed`. Every call gets the
+   * same run.
+   */
   shutdown(): Promise<void>;
 }
 
@@ -60,7 +69,7 @@ export function startEngine(o: EngineOptions): Engine {
   // builds a session.
   const mcp = (o.startMcp ?? createMcpHost)(o.config);
   const log = o.log ?? ((text: string) => process.stderr.write(text));
-  const hub = new SessionHub({ config: o.config, roots: o.roots, mcp });
+  const hub = new SessionHub({ config: o.config, roots: o.roots, mcp, onSetting: () => keeper.poke('setting') });
   const stopObserving = hub.observe(({ sessionId, cwd, frame }) => {
     const controller = frame.controller;
     if (isAttentionKind(controller?.kind)) o.parent.post({ type: 'attention', sessionId, cwd, controller });
@@ -70,12 +79,33 @@ export function startEngine(o: EngineOptions): Engine {
     (lists) => o.parent.post({ type: 'conversations', ...lists }),
     NO_CONVERSATIONS,
   );
-  const lists = oncePerTurn(() => postLists(hub.lists()));
+  const idleMs = idleClock(() => hub.lists().running.length > 0);
+  const lists = oncePerTurn(() => {
+    postLists(hub.lists());
+    idleMs();
+  });
   const stopWatching = hub.watchLists(lists.ask);
+
+  const mac = macParts();
+  const started = Date.now();
+  const parts = {
+    ...mac,
+    // Another quail's conversations are the owner's too. Those are asked for only when none of these works.
+    idleMs: () => {
+      const own = idleMs();
+      return own && Math.min(own, mac.idleMs());
+    },
+    // The main process doesn't say yet where the owner is, and the app may have opened by itself at login. So nobody is
+    // taken to be here to stop anything, and no hold runs out.
+    presence: () => ({ state: 'locked' as const, since: started }),
+    log: (line: string) => log(`--- ${new Date().toISOString()} ${displayAlone(line)}\n`),
+  };
+  const keeper = (o.startKeeper ?? createKeeper)(o.config, withFeatures(o.config, parts));
+  keeper.start();
 
   let stopping: Promise<void> | undefined;
   const shutdown = () => {
-    stopping ??= closeEverything(hub, mcp, o.closeDb ?? closeStore, () => {
+    stopping ??= closeEverything({ keeper, hub, mcp }, o.closeDb ?? closeStore, () => {
       stopObserving();
       stopWatching();
       lists.cancel();
@@ -96,6 +126,7 @@ export function startEngine(o: EngineOptions): Engine {
       case 'resumed':
         // A turn the sleep stopped or slowed shows in the log next to this line.
         log(`--- ${new Date().toISOString()} The Mac woke from sleep.\n`);
+        keeper.poke('woke');
         return;
       case 'env':
         applyEnv(o.env ?? process.env, msg.vars);
@@ -110,6 +141,22 @@ export function startEngine(o: EngineOptions): Engine {
   });
   postLists(hub.lists());
   return { hub, shutdown };
+}
+
+/**
+ * How long nothing has run, counted from when this is made. What it gives has to be called whenever `runs` may have
+ * changed, since that is how it learns when the last one ended.
+ */
+function idleClock(runs: () => boolean): () => number {
+  let ranBefore = false;
+  let last = Date.now();
+  return () => {
+    const runsNow = runs();
+    if (ranBefore) last = Date.now();
+    ranBefore = runsNow;
+    // Either side of now, or a clock that was set back would make the last turn go on for as long.
+    return runsNow ? 0 : Math.abs(Date.now() - last);
+  };
 }
 
 /**
@@ -170,12 +217,27 @@ export function runEngineProcess(o: EngineOptions, proc: EngineProcess, guardMs 
 }
 
 /**
- * Saves and closes every conversation, stops the MCP servers, closes the database, then calls `done`. Each step runs
- * even when an earlier one failed, so a broken conversation can't keep the database open or the app from quitting.
+ * How long the conversations wait for the keeper to end. It starts nothing any more from the moment it is told to, so
+ * this is only for what it has begun. An act of up to a minute must not cost them the time they have to be saved in.
+ */
+const KEEPER_FIRST_MS = 1_000;
+
+/**
+ * Stops the keeper, saves and closes every conversation, stops the MCP servers, closes the database, then calls `done`.
+ * Each step runs even when an earlier one failed, so a broken conversation can't keep the database open or the app from
+ * quitting. The database stays open until the keeper has ended, since an act writes there what came of it.
  * The attention frames closing sends (an interrupted turn ending) still reach the main process, so its counts come
  * back to zero.
  */
-async function closeEverything(hub: SessionHub, mcp: McpHost, closeDb: () => void, done: () => void): Promise<void> {
+async function closeEverything(
+  { keeper, hub, mcp }: { keeper: Keeper; hub: SessionHub; mcp: McpHost },
+  closeDb: () => void,
+  done: () => void,
+): Promise<void> {
+  const keeperEnded = keeper.stop().catch((e: unknown) => {
+    process.stderr.write(`The engine could not stop the assistant's work: ${messageOf(e)}\n`);
+  });
+  await within(KEEPER_FIRST_MS, keeperEnded);
   try {
     await hub.closeAll();
   } catch (e) {
@@ -186,6 +248,7 @@ async function closeEverything(hub: SessionHub, mcp: McpHost, closeDb: () => voi
   } catch (e) {
     process.stderr.write(`The engine could not stop the MCP servers: ${messageOf(e)}\n`);
   }
+  await keeperEnded;
   try {
     closeDb();
   } catch (e) {

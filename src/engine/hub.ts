@@ -96,6 +96,8 @@ export interface HubOptions {
   mcp?: McpHost;
   /** Replaces launchd and the program a scheduled question runs (see DataContext.mac; the tests). */
   mac?: Parts;
+  /** Told each time a client saved a setting. The desktop app's assistant starts when it is switched on this way. */
+  onSetting?: () => void;
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -260,11 +262,13 @@ export class SessionHub {
   private readonly keyAdvice?: HostOptions['keyAdvice'];
   private readonly mcp?: McpHost;
   private readonly mac?: Parts;
+  private readonly onSetting?: () => void;
 
   constructor(o: HubOptions) {
     this.config = o.config;
     this.mcp = o.mcp;
     this.mac = o.mac;
+    this.onSetting = o.onSetting;
     this.voiceOption = o.voice;
     this.clipIdleMs = o.clipIdleMs;
     this.offeredModels = o.offeredModels;
@@ -689,8 +693,9 @@ export class SessionHub {
     return [...[...this.conversations.values()].map((c) => c.host), ...this.opening];
   }
 
-  /** Gives every open conversation a setting that was just changed; what the change does not reach, each thing once. */
+  /** Gives every open conversation, and the assistant, a setting that was just changed; what the change does not reach, each thing once. */
   private applySetting(key: string): string | undefined {
+    this.onSetting?.();
     const notes = this.hosts().flatMap((host) => host.applySetting(key) ?? []);
     return [...new Set(notes)].join(' ') || undefined;
   }

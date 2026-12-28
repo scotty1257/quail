@@ -81,6 +81,7 @@ Classifications:
 | cli:doctor | cli | doctor |  |
 | cli:eval | cli | eval |  |
 | cli:help | cli | help |  |
+| cli:keep | cli | keep |  |
 | cli:mail | cli | mail |  |
 | cli:memories | cli | memories |  |
 | cli:memory | cli | memory |  |
@@ -563,6 +564,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:bench | cli | Measures local models from the command line; nothing to measure from a browser. |
 | cli:cmd | cli | Suggests a command for your shell prompt; the ?? widget from shell-init calls it. |
 | cli:eval | cli | Measures local models from the command line; nothing to measure from a browser. |
+| cli:keep | cli | It looks after the calendar, mail and messages of the Mac it runs on; a server has none of them. |
 | cli:mail | cli | The account and its password stay on the Mac whose assistant reads the mail, never on a server. |
 | cli:profile | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | cli:pull | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
