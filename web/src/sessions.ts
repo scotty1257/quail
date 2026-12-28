@@ -7,7 +7,7 @@ import { folded, literally, writtenForms } from '../../src/store/match';
 import { type Connection, connectionDropped, DROPPED } from './connection';
 import { isLate, LATE, tooLateText } from './late';
 import { listed } from './listed';
-import { MODES } from './pickers';
+import { MODES, type Mode } from './pickers';
 import { calendarDaysAgo } from './recent';
 import { liveTerminals } from './terminal/live';
 import { setTerminalOpen } from './terminal/pane';
@@ -515,11 +515,14 @@ export function shownSessions(o: {
 /**
  * The mode chips to show: one for each mode the rows have, with how many of them are in it, in the Mode picker's order
  * (MODES in pickers.ts, where a new mode is added), and none when the rows are all in one mode (a single chip would
- * filter nothing). The rows are the page's conversations (conversationPool), not what the search shows, so a count
- * changes only when a search finds conversations older than the loaded list. A mode with no rows has no chip, unless
- * it is pressed: it keeps its chip, at 0, so it can be released.
+ * filter nothing). The rows are the page's conversations (conversationPool) or its projects, not what the search shows,
+ * so a count changes only when a search finds conversations older than the loaded list. A mode with no rows has no
+ * chip, unless it is pressed: it keeps its chip, at 0, so it can be released.
  */
-export function modeChoices(rows: SessionRow[], pressed: string[]): { value: string; label: string; count: number }[] {
+export function modeChoices(
+  rows: readonly { mode: string }[],
+  pressed: readonly string[],
+): { value: Mode; label: string; count: number }[] {
   const count = (mode: string) => rows.filter((s) => s.mode === mode).length;
   const choices = MODES.map((m) => ({ ...m, count: count(m.value) })).filter(
     (m) => m.count > 0 || pressed.includes(m.value),
@@ -606,6 +609,12 @@ export function conversationPool(loaded: SessionRow[], hits: SessionRow[] | unde
   const have = new Set(loaded.map((s) => s.id));
   const older = (hits ?? []).filter((s) => !have.has(s.id) && have.add(s.id));
   return older.length > 0 ? [...loaded, ...older] : loaded;
+}
+
+/** The rows that are not among `those`. */
+export function without(rows: SessionRow[], those: SessionRow[]): SessionRow[] {
+  const gone = new Set(those.map((s) => s.id));
+  return rows.filter((s) => !gone.has(s.id));
 }
 
 /**

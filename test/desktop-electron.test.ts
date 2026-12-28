@@ -276,8 +276,9 @@ describe('restorable', () => {
       { path: 42 },
       {},
       { path: '/sessions?q=x' },
+      { path: '/sessions?folder=%2Fw%2Fsite' },
     ];
-    expect(restorable(saved)).toEqual([{ path: '/sessions?q=x' }]);
+    expect(restorable(saved)).toEqual([{ path: '/sessions?q=x' }, { path: '/sessions?folder=%2Fw%2Fsite' }]);
   });
 
   it('keeps the window but not bounds that are malformed', () => {

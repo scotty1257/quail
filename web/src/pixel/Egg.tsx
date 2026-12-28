@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { EGG_H, EGG_W, eggAngle, eggPixels, SPOT_COUNT, speckleCount } from '../../../src/art/egg';
+import { EGG_H, EGG_W, eggAngle, eggPixels, eggSeed, projectEgg, SPOT_COUNT, speckleCount } from '../../../src/art/egg';
 import { SPECKLE_TICK_MS } from '../../../src/art/motion';
 import { useTheme } from '../theme';
 import { useFrame, useReducedMotion } from './frame';
@@ -9,8 +9,12 @@ import { useFrame, useReducedMotion } from './frame';
  * shows through. Every egg on the page holds this one angle; only the busy egg changes how many speckles it has.
  */
 export function eggRgba(light: boolean, spots = SPOT_COUNT): Uint8ClampedArray {
+  return rgbaOf(eggPixels(eggAngle(0), light, spots));
+}
+
+/** An egg's pixels as RGBA bytes. */
+function rgbaOf(pixels: (string | undefined)[][]): Uint8ClampedArray {
   const bytes = new Uint8ClampedArray(EGG_W * EGG_H * 4);
-  const pixels = eggPixels(eggAngle(0), light, spots);
   for (let y = 0; y < EGG_H; y++) {
     for (let x = 0; x < EGG_W; x++) {
       const hex = pixels[y][x];
@@ -28,12 +32,10 @@ export function eggRgba(light: boolean, spots = SPOT_COUNT): Uint8ClampedArray {
 /** The egg for each speckle count (0 to SPOT_COUNT) of each theme, built the first time it is shown. */
 const cache: Record<'dark' | 'light', ImageData[]> = { dark: [], light: [] };
 
+const imageOf = (rgba: Uint8ClampedArray) => new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, EGG_W, EGG_H);
+
 function imageFor(spots: number, theme: 'dark' | 'light'): ImageData {
-  cache[theme][spots] ??= new ImageData(
-    eggRgba(theme === 'light', spots) as Uint8ClampedArray<ArrayBuffer>,
-    EGG_W,
-    EGG_H,
-  );
+  cache[theme][spots] ??= imageOf(eggRgba(theme === 'light', spots));
   return cache[theme][spots];
 }
 
@@ -71,4 +73,17 @@ export function Egg({ className, mode = 'still' }: { className: string; mode?: E
   }, [spots, theme]);
   // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas with no fallback content takes no focus.
   return <canvas ref={canvas} className={`pixel-egg ${className}`} width={EGG_W} height={EGG_H} aria-hidden="true" />;
+}
+
+/**
+ * A project's own egg (projectEgg), told by its folder's path or its name: still, and the same in both themes. It is
+ * decoration too, so a screen reader hears the project's name alone.
+ */
+export function ProjectEgg({ of }: { of: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    canvas.current?.getContext('2d')?.putImageData(imageOf(rgbaOf(projectEgg(eggSeed(of)))), 0, 0);
+  }, [of]);
+  // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas with no fallback content takes no focus.
+  return <canvas ref={canvas} className="pixel-egg project-egg" width={EGG_W} height={EGG_H} aria-hidden="true" />;
 }

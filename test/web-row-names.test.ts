@@ -2,9 +2,10 @@ import { List } from '@astryxdesign/core/List';
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { clonedProject, folderProject } from '../web/src/projects';
 import { rowAction, rowSubjects } from '../web/src/rowname';
 import { MemoryView } from '../web/src/views/Memory';
-import { LocalProjectsView, ProjectItem, ProjectsView } from '../web/src/views/Projects';
+import { ProjectCard, ProjectCards } from '../web/src/views/ProjectCard';
 import { KeyRow } from '../web/src/views/Settings';
 
 /*
@@ -25,6 +26,16 @@ function rowButtons(element: ReactElement): { shows: string; name: string }[] {
   return buttons;
 }
 
+/** Every button on a project's card, the same way: they stand in its corner and at its foot. */
+function cardButtons(element: ReactElement): { shows: string; name: string }[] {
+  return [...renderToStaticMarkup(element).matchAll(/<button\b([^>]*)>(.*?)<\/button>/gs)].map(
+    ([, attributes, inside]) => {
+      const shows = inside.replace(/<[^>]*>/g, '').trim();
+      return { shows, name: /aria-label="([^"]*)"/.exec(attributes)?.[1] ?? shows };
+    },
+  );
+}
+
 const names = (element: ReactElement) => rowButtons(element).map((b) => b.name);
 const nothing = async () => {};
 
@@ -43,27 +54,17 @@ const memory = createElement(MemoryView, {
   rebuild: { state: 'idle', run: nothing } as never,
 });
 
-const project = (name: string) => ({ name, path: `/p/${name}`, branch: 'main', dirty: false });
-const projects = createElement(ProjectsView, {
-  projects: [project('alpha'), project('beta')],
-  cloneOpen: false,
-  onToggleClone: () => {},
-  cloning: false,
-  onClone: nothing,
-  onOpen: nothing,
-  onRemove: nothing,
-});
-
-const folders = createElement(LocalProjectsView, {
-  folders: [
-    { path: '/Users/me/quail', mode: 'code', openedAt: 0 },
-    { path: '/Users/me/notes', mode: 'work', openedAt: 0 },
-  ] as never,
-  onOpen: nothing,
-  onChoose: nothing,
-  onReveal: () => {},
-  onForget: nothing,
-});
+const acts = { open: nothing, pin: () => {}, remove: nothing };
+const activities = new Map();
+const clone = (name: string) => clonedProject({ name, path: `/p/${name}`, branch: 'main', dirty: false });
+const projects = createElement(ProjectCards, { projects: [clone('alpha'), clone('beta')], activities, acts });
+const cardsOf = (paths: string[]) =>
+  createElement(ProjectCards, {
+    projects: paths.map((path) => folderProject({ path, mode: 'code', openedAt: 0 })),
+    activities,
+    acts,
+  });
+const folders = cardsOf(['/Users/me/quail', '/Users/me/notes']);
 
 describe('the buttons of a row', () => {
   it('in Memory name the fact', () => {
@@ -78,33 +79,27 @@ describe('the buttons of a row', () => {
   });
 
   it('in Projects name the project, also while it asks before removing', () => {
-    expect(names(projects)).toEqual([
-      'Open in code mode: alpha',
-      'Open in work mode: alpha',
-      'Remove: alpha',
-      'Open in code mode: beta',
-      'Open in work mode: beta',
-      'Remove: beta',
+    const cardNames = (element: ReactElement) => cardButtons(element).map((b) => b.name);
+    expect(cardNames(projects)).toEqual([
+      'More for alpha',
+      'New conversation: alpha',
+      'More for beta',
+      'New conversation: beta',
     ]);
-    const asking = createElement(ProjectItem, {
-      project: project('alpha'),
-      onOpen: nothing,
-      onRemove: nothing,
-      startConfirming: true,
-    });
-    expect(names(createElement(List, null, asking))).toEqual(['Keep it: alpha', 'Remove: alpha']);
+    const asking = { project: clone('alpha'), subject: 'alpha', activities, now: 0, acts, startConfirming: true };
+    expect(cardNames(createElement(ProjectCard, asking))).toEqual([
+      'More for alpha',
+      'Keep it: alpha',
+      'Remove: alpha',
+    ]);
   });
 
   it("in the app's Projects name the folder", () => {
-    expect(names(folders)).toEqual([
-      'Open: quail',
-      'Continue: quail',
-      'Reveal in Finder: quail',
-      'Forget: quail',
-      'Open: notes',
-      'Continue: notes',
-      'Reveal in Finder: notes',
-      'Forget: notes',
+    expect(cardButtons(folders).map((b) => b.name)).toEqual([
+      'More for quail',
+      'New conversation: quail',
+      'More for notes',
+      'New conversation: notes',
     ]);
   });
 
@@ -119,22 +114,11 @@ describe('the buttons of a row', () => {
       `Forget: ${start}, without headings.`,
       `Forget: ${start}, with a list of the tests.`,
     ]);
-    const sameName = createElement(LocalProjectsView, {
-      folders: ['/Users/me/quail', '/Users/me/old/quail', '/Users/me/notes'].map((path) => ({
-        path,
-        mode: 'code',
-        openedAt: 0,
-      })) as never,
-      onOpen: nothing,
-      onChoose: nothing,
-      onReveal: () => {},
-      onForget: nothing,
-    });
-    expect(names(sameName).filter((n) => n.startsWith('Forget'))).toEqual([
-      'Forget: quail, /Users/me/quail',
-      'Forget: quail, /Users/me/old/quail',
-      'Forget: notes',
-    ]);
+    const sameName = cardsOf(['/Users/me/quail', '/Users/me/old/quail', '/Users/me/notes']);
+    const words = 'New conversation: ';
+    expect(
+      cardButtons(sameName).flatMap((b) => (b.name.startsWith(words) ? [b.name.slice(words.length)] : [])),
+    ).toEqual(['quail, /Users/me/quail', 'quail, /Users/me/old/quail', 'notes']);
   });
 
   it('in the list of keys name the key', () => {
@@ -147,8 +131,7 @@ describe('the buttons of a row', () => {
   });
 
   it('show the words they always did, which each name starts with', () => {
-    for (const element of [memory, projects, folders]) {
-      const buttons = rowButtons(element);
+    for (const buttons of [rowButtons(memory), cardButtons(projects), cardButtons(folders)]) {
       expect(new Set(buttons.map((b) => b.name)).size).toBe(buttons.length);
       for (const { shows, name } of buttons) expect(name.startsWith(shows)).toBe(true);
     }

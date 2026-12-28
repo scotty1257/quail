@@ -46,16 +46,23 @@ export interface SavedStore {
    */
   onScreen(id: string | undefined): void;
   /**
-   * The conversations whose title or messages hold the phrase; not kept, since each search box has its own words. A
-   * search the connection dropped under is asked again, as nothing else would: the list alone is read on reconnecting.
+   * The newest conversations of one folder, up to SESSIONS_LIMIT, however old: the list may not reach them. The engine
+   * knows the folder by its real path too, which is what its conversations carry. Not kept, so the list stays that of
+   * every folder. Undefined on an engine from before protocol 1.32, which can't read the request.
    */
-  search(query: string): Promise<SessionRow[]>;
+  inFolder(folder: string): Promise<SessionRow[] | undefined>;
   /**
-   * The conversations the action search (⌘P) lists for the words typed: by title alone, however old, best first and
-   * TITLES_SHOWN at most. Asked once: a drop fails it, and only the action search knows whether its words still stand
-   * once the connection is back. An engine from before protocol 1.30 can't read the request, and finds none.
+   * The conversations whose title or messages hold the phrase; not kept, since each search box has its own words. With
+   * a `folder`, those in it, or everyone's on an engine that can't read that (inFolder). A search the connection
+   * dropped under is asked again, as nothing else would: the list alone is read on reconnecting.
    */
-  titles(query: string): Promise<SessionRow[]>;
+  search(query: string, folder?: string): Promise<SessionRow[]>;
+  /**
+   * The conversations whose title holds the words typed, however old, best first: the TITLES_SHOWN the action search
+   * (⌘P) lists, or as many as `limit`. Asked once: a drop fails it, and only who asked knows whether its words still
+   * stand once the connection is back. An engine from before protocol 1.30 can't read the request, and finds none.
+   */
+  titles(query: string, limit?: number): Promise<SessionRow[]>;
   rename(id: string, title: string): Promise<void>;
   /** Pins the conversation to the top of the lists, or unpins it. */
   pin(id: string, pinned: boolean): Promise<void>;
@@ -70,7 +77,7 @@ export interface SavedStore {
 }
 
 /** Whether the engine refused a request because it could not read it, as one older than this page may. */
-const isUnread = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'invalid';
+export const isUnread = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'invalid';
 
 /** How long changes made elsewhere are gathered before the list is read again. */
 const GATHER_MS = 150;
@@ -97,6 +104,8 @@ export function savedStore(request: Request): SavedStore {
   let takesInclude = true;
   // Nor `titles`, when it is older than 1.30.
   let takesTitles = true;
+  // Nor `folder`, when it is older than 1.32.
+  let takesFolder = true;
 
   const set = (next: Partial<SavedView>) => {
     view = { ...view, ...next };
@@ -143,6 +152,18 @@ export function savedStore(request: Request): SavedStore {
     }
   };
 
+  /** What a list held to one folder has; undefined when the engine can't hold it to one. */
+  const heldToFolder = async (params: { folder: string; query?: string; limit: number }) => {
+    if (!takesFolder) return undefined;
+    try {
+      return (await request('sessions.list', params)).sessions;
+    } catch (e) {
+      if (!isUnread(e)) throw e;
+      takesFolder = false;
+      return undefined;
+    }
+  };
+
   return {
     view: () => view,
     subscribe(listener, limit) {
@@ -156,13 +177,15 @@ export function savedStore(request: Request): SavedStore {
     onScreen(id) {
       shownId = id;
     },
-    async search(query) {
-      const reply = await untilAnswered(() => request('sessions.list', { query: query.trim(), limit: SESSIONS_LIMIT }));
-      return reply.sessions;
+    inFolder: (folder) => heldToFolder({ folder, limit: SESSIONS_LIMIT }),
+    async search(query, folder) {
+      const params = { query: query.trim(), limit: SESSIONS_LIMIT };
+      const held = folder ? await untilAnswered(() => heldToFolder({ ...params, folder })) : undefined;
+      return held ?? (await untilAnswered(() => request('sessions.list', params))).sessions;
     },
-    async titles(query) {
+    async titles(query, limit = TITLES_SHOWN) {
       if (!takesTitles) return [];
-      const params = { query: query.trim(), titles: true, limit: TITLES_SHOWN };
+      const params = { query: query.trim(), titles: true, limit };
       try {
         return (await request('sessions.list', params)).sessions;
       } catch (e) {

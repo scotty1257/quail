@@ -1,10 +1,10 @@
-import { List } from '@astryxdesign/core/List';
 import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MockupSummary } from '../src/mockup/limits';
 import { attachmentFrom } from '../web/src/attachment';
 import type { MockupSource } from '../web/src/mockup/link';
+import { folderProject } from '../web/src/projects';
 import { extensionsList, pluginRow, serverRow, skillRow } from './fake-extensions';
 import { fakePage } from './mounted-page';
 
@@ -28,8 +28,7 @@ let views: {
   thumbnail: typeof import('../web/src/views/Composer').ThumbnailFace;
   viewer: typeof import('../web/src/views/ImageViewer').ImageViewer;
   extensions: typeof import('../web/src/views/Extensions').ExtensionsView;
-  project: typeof import('../web/src/views/Projects').ProjectItem;
-  folders: typeof import('../web/src/views/Projects').LocalProjectsView;
+  cards: typeof import('../web/src/views/ProjectCard').ProjectCards;
   pane: typeof import('../web/src/views/Mockups').MockupsPane;
   compare: typeof import('../web/src/views/MockupCompare').MockupCompare;
   output: typeof import('../web/src/views/Conversation').LastOutput;
@@ -38,14 +37,12 @@ let views: {
 
 beforeAll(async () => {
   const composer = await import('../web/src/views/Composer');
-  const projects = await import('../web/src/views/Projects');
   views = {
     attachments: composer.Attachments,
     thumbnail: composer.ThumbnailFace,
     viewer: (await import('../web/src/views/ImageViewer')).ImageViewer,
     extensions: (await import('../web/src/views/Extensions')).ExtensionsView,
-    project: projects.ProjectItem,
-    folders: projects.LocalProjectsView,
+    cards: (await import('../web/src/views/ProjectCard')).ProjectCards,
     pane: (await import('../web/src/views/Mockups')).MockupsPane,
     compare: (await import('../web/src/views/MockupCompare')).MockupCompare,
     output: (await import('../web/src/views/Conversation')).LastOutput,
@@ -65,10 +62,16 @@ function expectShown(markup: string, times: number) {
 }
 
 describe('a name on the page reads as it is written, on one line', () => {
+  /** A folder's card, with this branch. */
+  const card = (path: string, branch: string) => {
+    const project = { ...folderProject({ path, mode: 'code', openedAt: 0 }), git: { branch, changed: 0 } };
+    const acts = { open: nothing, pin: () => {}, forget: () => {} };
+    return html(createElement(views.cards, { projects: [project], activities: new Map(), acts }));
+  };
+
   it('a project’s branch', () => {
-    const project = { name: 'alpha', path: '/p/alpha', branch: NAME, dirty: false };
-    const row = createElement(views.project, { project, onOpen: nothing, onRemove: nothing });
-    expectShown(html(createElement(List, null, row)), 1);
+    // The words and their tooltip.
+    expectShown(card('/p/alpha', NAME), 2);
   });
 
   it('the last tool output, which keeps its lines', () => {
@@ -93,9 +96,7 @@ describe('a name on the page reads as it is written, on one line', () => {
     const name = '❤️ Screenshot at 9.38\u202fPM.png';
     const face = { name, src: 'data:', failed: 'data:', onBroken: () => {} };
     expect(html(createElement(views.thumbnail, face))).toContain(`>${name}<`);
-    const folders = [{ path: `/Users/me/${name}`, mode: 'code' as const, openedAt: 0 }];
-    const o = { folders, onOpen: nothing, onReveal: () => {}, onForget: nothing, onChoose: nothing };
-    expect(html(createElement(views.folders, o as never))).toContain(`~/${name}`);
+    expect(card(`/Users/me/${name}`, 'main')).toContain(`~/${name}`);
   });
 
   it('a skill that was skipped or waits, a plugin and a skipped plugin', () => {
@@ -130,9 +131,7 @@ describe('a name on the page reads as it is written, on one line', () => {
   });
 
   it('a recent folder', () => {
-    const folders = [{ path: `/Users/me/${NAME}`, mode: 'code' as const, openedAt: 0 }];
-    const o = { folders, onOpen: nothing, onReveal: () => {}, onForget: nothing, onChoose: nothing };
-    const markup = html(createElement(views.folders, o as never));
+    const markup = card(`/Users/me/${NAME}`, 'main');
     expect(markup).toContain(`~/${SHOWN}`);
     expect(markup).not.toContain('\u202E');
     expect(markup).not.toContain('exe\nb');

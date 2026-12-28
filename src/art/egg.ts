@@ -1,6 +1,6 @@
 import { mix } from './colour';
 import { SPECKLE_STEPS } from './motion';
-import { EGG_DARK, EGG_LIGHT } from './palette';
+import { EGG_DARK, EGG_LIGHT, type EggColours, PROJECT_SHELLS } from './palette';
 
 export { EGG_DARK, EGG_LIGHT };
 
@@ -152,22 +152,25 @@ interface Spot {
 }
 
 /**
- * A fixed scatter of blotches from a seeded generator, so every run draws the same egg. Quail eggs carry big
+ * A scatter of blotches from a seeded generator, so a seed draws the same egg on every run. Quail eggs carry big
  * irregular blotches; at ten pixels across, spots of one to two pixels are what survive as visible marks.
  */
-const SPOTS: Spot[] = (() => {
-  let seed = 7;
+function scatter(from: number, count: number): Spot[] {
+  let seed = from;
   const rand = () => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return seed / 2147483648;
   };
-  return Array.from({ length: SPOT_COUNT }, () => ({
+  return Array.from({ length: count }, () => ({
     u: rand() * 1.7 - 0.85,
     phi: rand() * 2 * Math.PI,
     r: 0.75 + rand() * 0.85,
     dark: rand(),
   }));
-})();
+}
+
+/** The one egg quail draws of its own. */
+const SPOTS = scatter(7, SPOT_COUNT);
 
 /** The order spots are drawn in when only some are: the busy egg's first. */
 const SPOT_ORDER: readonly number[] = [
@@ -175,11 +178,20 @@ const SPOT_ORDER: readonly number[] = [
   ...Array.from({ length: SPOT_COUNT }, (_, i) => i).filter((i) => !BUSY_SPOTS.includes(i)),
 ];
 
-/** Each spot's centre on the shell, in the egg's frame before spinning. */
-const SPOT_POINTS: Vec[] = SPOTS.map(({ u, phi }) => {
+/** A spot's centre on the shell, in the egg's frame before spinning. */
+function spotPoint({ u, phi }: Spot): Vec {
   const r = Math.sqrt(radius2(u * HALF));
   return [r * Math.cos(phi), u * HALF, r * Math.sin(phi)];
-});
+}
+
+const SPOT_POINTS: Vec[] = SPOTS.map(spotPoint);
+
+/** How the spot centred on `q` marks the shell point `p`: 0 outside it, up to 1 at the core of a dark one. */
+function markOf(p: Vec, q: Vec, r: number, dark: number): number {
+  const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  if (d >= r) return 0;
+  return d < r * 0.55 ? 0.6 + 0.4 * dark : 0.45;
+}
 
 /** How a shell point is marked: 0 plain shell, up to 1 the core of a dark blotch. */
 function speckle(at: Vec, angle: number, spots: number): number {
@@ -188,12 +200,8 @@ function speckle(at: Vec, angle: number, spots: number): number {
   const s = Math.sin(angle);
   const p: Vec = [at[0] * c - at[2] * s, at[1], at[0] * s + at[2] * c];
   let mark = 0;
-  for (const i of SPOT_ORDER.slice(0, spots)) {
-    const spot = SPOTS[i];
-    const q = SPOT_POINTS[i];
-    const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-    if (d < spot.r) mark = Math.max(mark, d < spot.r * 0.55 ? 0.6 + 0.4 * spot.dark : 0.45);
-  }
+  for (const i of SPOT_ORDER.slice(0, spots))
+    mark = Math.max(mark, markOf(p, SPOT_POINTS[i], SPOTS[i].r, SPOTS[i].dark));
   return mark;
 }
 
@@ -205,13 +213,42 @@ function speckle(at: Vec, angle: number, spots: number): number {
  * (BUSY_SPOTS) first, which is how the busy egg speckles in; all of them is the still egg.
  */
 export function eggPixels(angle: number, light = false, spots = SPOT_COUNT): (string | undefined)[][] {
-  const colours = light ? EGG_LIGHT : EGG_DARK;
+  return paint(light ? EGG_LIGHT : EGG_DARK, (at) => speckle(at, angle, spots));
+}
+
+/** The egg in these colours, each point of its shell marked as `mark` says (0 plain, 1 the darkest). */
+function paint(colours: EggColours, mark: (at: Vec) => number): (string | undefined)[][] {
   return shellHits().map((row) =>
     row.map((hit) => {
       if (!hit) return undefined;
-      const base = mix(colours.shell, colours.spot, speckle(hit.at, angle, spots));
+      const base = mix(colours.shell, colours.spot, mark(hit.at));
       const lit = mix(colours.shade, base, hit.light);
       return mix(lit, colours.shine, hit.shine * 0.6);
     }),
   );
+}
+
+// ── a project's own egg ──
+
+/** The seed of a project's egg: FNV-1a over its folder's path or its name, so the same project has the same egg. */
+export function eggSeed(key: string): number {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(key)) hash = Math.imul(hash ^ byte, 0x01000193);
+  return hash >>> 0;
+}
+
+/**
+ * The still egg of the project with this seed (eggSeed), as eggPixels draws one: a shell from PROJECT_SHELLS under a
+ * scatter of its own, as real quail eggs differ, and one drawing for both themes. How many spots it has and how large
+ * they are vary too, each from its own bits of the seed, so a shell's colour says nothing of its spots.
+ */
+export function projectEgg(seed: number): (string | undefined)[][] {
+  const size = 0.75 + ((seed >>> 8) % 5) * 0.14;
+  const spots = scatter(seed, 14 + ((seed >>> 16) % 12)).map((s) => ({
+    at: spotPoint(s),
+    r: s.r * size,
+    dark: s.dark,
+  }));
+  const mark = (at: Vec) => Math.max(...spots.map((s) => markOf(at, s.at, s.r, s.dark)));
+  return paint(PROJECT_SHELLS[seed % PROJECT_SHELLS.length], mark);
 }

@@ -1,5 +1,6 @@
 import { createElement, Fragment, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { savedStore } from '../web/src/saved';
 import { extensionsList, serverRow, skillRow } from './fake-extensions';
 import { fakePage } from './mounted-page';
 
@@ -33,7 +34,7 @@ afterEach(() => page.close());
 afterAll(() => vi.unstubAllGlobals());
 
 const project = (name: string) => ({ name, path: `/p/${name}`, branch: 'main', dirty: false, updated: 0 });
-const folder = (path: string) => ({ path, mode: 'code', at: 0 });
+const folder = (path: string) => ({ path, mode: 'code', openedAt: 0 });
 
 /** What the engine and the app answer once they answer. */
 const ANSWERS: Record<string, unknown> = {
@@ -42,6 +43,8 @@ const ANSWERS: Record<string, unknown> = {
   'memory.people': { people: [] },
   'episodes.list': { episodes: [] },
   'projects.list': { projects: [project('one'), project('two')] },
+  'projects.glance': { projects: [] },
+  'sessions.list': { sessions: [] },
   'extensions.list': extensionsList({ skills: [skillRow()], servers: [serverRow()] }),
   'config.fields': { fields: [] },
   'doctor.run': { markdown: 'No voice yet: get [the model](https://example.test/model.bin).' },
@@ -60,7 +63,8 @@ function engine(method: string, times = 1) {
     return ANSWERS[asked];
   };
   const bridge = new Proxy({}, { get: (_, name) => () => answer(String(name)) });
-  return { request: answer as never, bridge: bridge as never };
+  const request = answer as never;
+  return { request, bridge: bridge as never, saved: savedStore(request) };
 }
 
 type Engine = ReturnType<typeof engine>;
@@ -75,15 +79,16 @@ const PAGES: [string, string, string, (e: Engine) => ReactNode][] = [
   [
     'Projects',
     'projects.list',
-    'one',
-    ({ request }) => createElement(views.ProjectsPage, { request, onOpen: async () => {} }),
+    'Search projects',
+    ({ request, saved }) => createElement(views.ProjectsPage, { request, saved, onOpen: async () => {} }),
   ],
   ['the app’s keys', 'keys', 'Set', ({ bridge }) => createElement(views.KeysSection, { bridge })],
   [
     'Projects in the app',
     'recentFolders',
-    'Open a folder',
-    ({ bridge }) => createElement(views.LocalProjectsPage, { desktop: bridge, onOpen: async () => {} }),
+    'New conversation',
+    ({ bridge, request, saved }) =>
+      createElement(views.LocalProjectsPage, { desktop: bridge, request, saved, onOpen: async () => {} }),
   ],
   [
     'Extensions',
@@ -121,14 +126,14 @@ describe('Retry, once the load works', () => {
   });
 
   it('gives it to the nearest control when nothing was loaded that can take it', async () => {
-    const { request } = engine('projects.list');
+    const { request, saved } = engine('projects.list');
     const none = (async (method: string) => {
       await (request as (m: string) => Promise<unknown>)(method);
       return { projects: [] };
     }) as never;
     // A closed dialog of the page's, whose button is nearer but cannot be seen.
     const dialog = createElement('div', { hidden: true }, createElement('button', { type: 'button' }, 'Cancel'));
-    const projects = createElement(views.ProjectsPage, { request: none, onOpen: async () => {} });
+    const projects = createElement(views.ProjectsPage, { request: none, saved, onOpen: async () => {} });
     await page.show(createElement(Fragment, null, projects, dialog));
     await page.press('Retry');
     expect(page.win.document.activeElement?.className).toContain('nest-button');
@@ -234,20 +239,21 @@ describe('Retry, once the load works', () => {
     await page.press('Retry');
     expect(page.focused()).toBe('Retry');
     await page.press('Retry');
-    expect(page.focused()).toBe('one');
+    expect(page.focused()).toBe('Search projects');
   });
 
   it('leaves the focus alone when it is elsewhere by then', async () => {
     let answered = nothing;
-    const { request } = engine('projects.list');
+    const { request, saved } = engine('projects.list');
     const slow = (async (method: string) => {
       const reply = await (request as (m: string) => Promise<unknown>)(method);
-      await new Promise<void>((resolve) => {
-        answered = resolve;
-      });
+      if (method === 'projects.list')
+        await new Promise<void>((resolve) => {
+          answered = resolve;
+        });
       return reply;
     }) as never;
-    await page.show(createElement(views.ProjectsPage, { request: slow, onOpen: async () => {} }));
+    await page.show(createElement(views.ProjectsPage, { request: slow, saved, onOpen: async () => {} }));
     await page.press('Retry');
     page.controls('Clone a repository')[0].focus();
     const { act } = await import('react');
