@@ -3,13 +3,21 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { approvalFor } from '../src/agent/approval';
-import { callReads, callTaint, EgressGuard, sendsOut, type TaintContext, userTaint } from '../src/agent/egress';
+import {
+  callReads,
+  callTaint,
+  EgressGuard,
+  outputTaint,
+  sendsOut,
+  type TaintContext,
+  userTaint,
+} from '../src/agent/egress';
 import { DEFAULTS } from '../src/config';
 import { mayReadFiles, mcpToolDefs, mcpToolName, readsFiles } from '../src/mcp/tools';
 // The built-in tools register their traits as their modules load; these tests call them by name only.
 import '../src/modes';
 import { inOneLook } from '../src/pathutil';
-import { commandNetworkReason, commandRunsCode } from '../src/tools/classify';
+import { classifyCommand, commandNetworkReason, commandRunsCode } from '../src/tools/classify';
 import { scratchRoot } from '../src/tools/output';
 import { builtinTool, defineTool, type Risk, type ToolDef, UNKNOWN_TRAITS } from '../src/tools/registry';
 import { realTempDir, stubHome, toolCtx } from './helpers';
@@ -204,6 +212,40 @@ describe('callTaint for MCP tools', () => {
 
   it('a tool quail no longer knows (a saved conversation) is checked like an MCP tool', () => {
     expect(taintOf('gone_tool', { path: '~/.zshrc' })).toMatch(/~\/\.zshrc/);
+  });
+});
+
+describe('text that is too long to be a file name', () => {
+  /** A line of prose with no slash in it, which was read as one file's name. */
+  const prose = 'the stops are listed in the order the train calls at them '.repeat(6).trim();
+
+  it('is no secret file in what a command prints, before a colon', () => {
+    expect(outputTaint('run_command', `${prose}: 14 stops`, project)).toBeUndefined();
+    expect(outputTaint('grep', `docs/${prose}:3: stops`, project)).toBeUndefined();
+    expect(outputTaint('run_command', `${prose}: 14 stops\n.env:KEY=1`, project)).toMatch(
+      /\.env \(an environment file\)/,
+    );
+  });
+
+  it('is no secret file as a word of a command', () => {
+    for (const command of [
+      `git commit -m "${prose}/${prose}"`,
+      `python3 -c 'print("${prose}/x")'`,
+      `cat > notes.md <<'EOF'\n"${prose}/x"\nEOF`,
+    ]) {
+      expect(callReads('run_command', { command }, { cwd: project }), command).toEqual({});
+      expect(classifyCommand(command, project).danger, command).toBeUndefined();
+    }
+  });
+
+  it('still counts as one when the disk could hold it, or for any other reason quail can’t follow a path', () => {
+    const reads = (path: string) => callReads('read_file', { path }, { cwd: project }).secret;
+    symlinkSync('loop', join(project, 'loop'));
+    expect(reads('loop')).toMatch(/a path quail can't follow/);
+    expect(reads(`/.nofollow${home}/notes.txt`)).toMatch(/a path quail can't follow/);
+    expect(reads(`/.nofollow${home}/${'a'.repeat(255)}`)).toMatch(/a path quail can't follow/);
+    // The Mac's disk takes 200 of these for one name however they are written: é as one character, or as e and ´.
+    expect(reads(`/.nofollow${home}/${'e\u0301'.repeat(200)}`)).toMatch(/a path quail can't follow/);
   });
 });
 

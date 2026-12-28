@@ -116,6 +116,17 @@ const SHELL_STARTUP_MARKER = new RegExp(
  */
 const RUNS_LATER_MARKERS = ['.git/', 'hookspath', '--git-path', '.husky', '.quail', '.envrc'];
 
+/** The longest name a file can have, in characters: 255 on the Mac's disk, and no more on Linux, which counts bytes. */
+const LONGEST_NAME = 255;
+
+/**
+ * Whether a path quail can't follow has a name in it that no file can have, so nothing is there to read: a line of
+ * prose or code taken for a path. The Mac's disk finds a name however its accents are written, so they are counted in
+ * their short form.
+ */
+const isTooLongToExist = (abs: string) =>
+  abs.split(sep).some((name) => [...name.normalize('NFC')].length > LONGEST_NAME);
+
 export interface SecretLocation {
   path: string;
   /** The real path, as secretKey compares it. */
@@ -149,6 +160,7 @@ export function secretPathReason(abs: string, cwd = process.cwd()): string | und
 function whySecret(abs: string, cwd: string): string | undefined {
   const shown = displayPath(cwd, abs);
   const real = realTarget(abs);
+  if (real === undefined && isTooLongToExist(abs)) return;
   if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
   const key = secretKey(real);
   for (const loc of secretLocations()) {
@@ -245,7 +257,8 @@ export interface ReadTaintOptions {
  * read approvals' own classifiers (secretPathReason, searchSecretReason, both on the real path, so a symlink into
  * ~/.ssh counts) and adds two cases those leave alone because reading them needs no human: a `.env` file inside the
  * project (`.env.example` and the like excepted), and a path outside the project by its real path (a dependency under
- * node_modules excepted, see `lexical`). A path quail can't follow counts as secret (fails closed).
+ * node_modules excepted, see `lexical`). A path quail can't follow counts as secret (fails closed), unless it is too
+ * long to be one (isTooLongToExist).
  */
 export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = {}): string | undefined {
   const real = realTarget(abs);
@@ -271,6 +284,7 @@ export function secretReadReason(abs: string, cwd: string, search = false): stri
 /** secretReadReason for a path already resolved to `real` once, so a path that changes can't be judged twice. */
 function secretReason(abs: string, real: string | undefined, cwd: string, search = false): string | undefined {
   const shown = displayPath(cwd, abs);
+  if (real === undefined && isTooLongToExist(abs)) return;
   if (real === undefined) return `${shown} (a path quail can't follow)`;
   if (search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
     return `${shown} (${search ? 'a folder that holds secrets' : 'a secret file'})`;
