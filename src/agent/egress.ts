@@ -486,14 +486,15 @@ export const UNKNOWN_COMPACTED = 'was summarized before quail kept track of what
 const SAVED_OUTSIDE = /\((?:a file|a folder) outside the project\)(?: in view3d| attached| to \S+)?$/;
 
 /**
- * A saved phrase about a path that quail couldn't follow because it was no path: code or prose, with more between two
- * slashes than a file name and the phrase's own words can have. Such text counted as a secret file for a while.
+ * Whether a saved phrase is about a path that quail couldn't follow because it was no path: code or prose, with more
+ * between two slashes than a file name and the phrase's own words can have. Such text counted as a secret file once.
  */
-const SAVED_TEXT = /[^/]{300}[^/]*\(a path quail can't follow\)$/;
+const isSavedText = (saved: string): boolean =>
+  saved.endsWith("(a path quail can't follow)") && saved.split('/').some((part) => part.length > 300);
 
 /** What a saved phrase says was read; nothing for one that quail wouldn't save now, so the messages alone tell. */
 function savedReads(saved: string | null | undefined): Reads | undefined {
-  if (!saved || SAVED_TEXT.test(saved)) return;
+  if (!saved || isSavedText(saved)) return;
   return SAVED_OUTSIDE.test(saved) ? { outside: saved } : { secret: saved };
 }
 

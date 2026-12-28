@@ -121,6 +121,9 @@ export function filesNamed(word: string, cwd: string, hidden = false): NamedFile
 /** The most folders gone through to see whether one below holds a secret: a large project has fewer. */
 const MAX_BELOW = 5000;
 
+/** How long that may take, in ms: nothing else in quail runs meanwhile, and a network drive can be slow. */
+const MAX_LOOK_MS = 500;
+
 /** Which files holdsFile looks for. */
 export interface SecretFiles {
   /** Also below the folder. */
@@ -133,12 +136,13 @@ export interface SecretFiles {
 
 /**
  * Whether a folder has an environment file or a link that `isSecret`, with `isDeep` also below it, hidden folders and
- * linked ones included. node_modules and .git aren't gone into. Undefined when there are too many folders to look in.
+ * linked ones included. node_modules and .git aren't gone into. Undefined when that is too much to look through.
  */
 export function holdsFile(folder: string, { isDeep, isSecret, isRead }: SecretFiles): boolean | undefined {
   const folders = new Set([folder]);
+  const until = performance.now() + MAX_LOOK_MS;
   for (const from of folders) {
-    if (folders.size > MAX_BELOW) return;
+    if (folders.size > MAX_BELOW || performance.now() > until) return;
     for (const e of entries(from)) {
       const path = join(from, e.name);
       const isLink = e.isSymbolicLink();

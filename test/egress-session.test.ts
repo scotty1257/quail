@@ -389,9 +389,25 @@ describe('an environment file in a folder outside the project', () => {
     'sh ../other/dump.sh',
     'cp -R ../other copied; cat copied/*',
     'mkdir -p a b c d e; cat ../a/x ../b/x ../c/x ../d/x ../e/x; grep -rh KEY ../other',
+    'grep -rh KEY ../o*',
+    'grep -rh KEY ../*/',
+    'find ../o* -type f | xargs cat',
+    'python3 dump.py ../o*',
+    'for d in ../o*/; do grep -rh KEY "$d"; done',
+    'cd ../o* && cat .env',
+    'cd ..; cd ..; cat */other/.env',
+    'echo ../other | xargs grep -rh KEY',
+    'printf "%s\\n" ../other | xargs grep -rh KEY',
+    'echo .env | env -C ../other xargs cat',
+    'ls -d ../o*/ | while read d; do cat $d/.env; done',
+    'rg -uu --files ../other | xargs cat',
+    'cd ../other && git ls-files -o | xargs cat',
+    'find ../other -type f -name "*.md" -o -type f | xargs cat',
+    'docker compose -f ../other/compose.yml config',
   ])('makes later network calls ask: %j', async (command) => {
     writeFileSync(join(project, 'dump.sh'), 'cat "$1"/*/.env*');
     writeFileSync(join(folder(), 'dump.sh'), 'cat "$(dirname "$0")/.env"');
+    writeFileSync(join(folder(), 'compose.yml'), 'services: {}\n');
     const s = await session();
     const asked = await turn(s, [call('run_command', { command }), send], 'no');
     expect(netAsks(asked)).toHaveLength(1);
@@ -419,6 +435,19 @@ describe('an environment file in a folder outside the project', () => {
     'mkdir -p app && cd app && touch .env',
     'ls .env < /dev/null',
     'grep -H KEY .env /dev/null',
+    'ls ../other; echo "$(date)"',
+    'for i in 1 2; do echo $i; done; ls ../other',
+    'ls ../other; echo hi | node',
+    'find ../other -name "*.md" -not -path "*/sub/*" | xargs grep -n KEY',
+    'find ../other \\( -name "*.md" -o -name "*.txt" \\) -exec cat {} +',
+    'grep -rn --include="*.md" KEY ../o*',
+    'python3 convert.py ../other/readme.md',
+    'python3 -m json.tool ../other/readme.md',
+    'cd ../other && node -v',
+    "cd ../other && sed -n '$p' readme.md",
+    'git diff --no-index ../other/readme.md ../other/docs/use.md',
+    'git log -p -- ../other',
+    'git grep "/users"',
   ])('leaves them alone when the command read none: %j', async (command) => {
     mkdirSync(join(folder(), 'docs'));
     writeFileSync(join(folder(), 'docs', 'use.md'), 'How to use API_KEY=YOUR_API_KEY_HERE\n');
@@ -428,14 +457,35 @@ describe('an environment file in a folder outside the project', () => {
     expect(sent).toBe(1);
   });
 
-  it.each(['git -C ../other log -p', 'git -C ../other show HEAD', 'cd ../other && git diff HEAD~1'])(
-    'counts what git kept of older files, which quail cannot look through: %s',
-    async (command) => {
-      const s = await session();
-      const asked = await turn(s, [call('run_command', { command }), send], 'no');
-      expect(netAsks(asked)).toHaveLength(1);
-    },
-  );
+  it.each([
+    'git -C ../other/docs show --stat HEAD',
+    'git -C ../other/docs diff --name-only HEAD~1',
+    'git -C ../other/docs stash list',
+    'git -C ../other/docs show HEAD:use.md',
+    'git -C ../other/docs blame use.md',
+    'git -C ../other/docs grep KEY',
+    'git -C ../other/docs log --oneline && git show HEAD',
+  ])('leaves them alone after a look at another repository: %s', async (command) => {
+    mkdirSync(join(folder(), 'docs'));
+    writeFileSync(join(folder(), 'docs', 'use.md'), 'How to use it\n');
+    const s = await session();
+    expect(netAsks(await turn(s, [call('run_command', { command }), send]))).toEqual([]);
+  });
+
+  it.each([
+    'git -C ../other log -p',
+    'git -C ../other show HEAD',
+    'git -C ../other show HEAD:.env',
+    'git -C ../other show --stat -p HEAD',
+    'git -C ../other reflog -p',
+    'git --git-dir=../other/.git show HEAD',
+    'cd ../other && git diff HEAD~1',
+  ])('counts what git kept of older files, which quail cannot look through: %s', async (command) => {
+    mkdirSync(join(folder(), '.git'));
+    const s = await session();
+    const asked = await turn(s, [call('run_command', { command }), send], 'no');
+    expect(netAsks(asked)).toHaveLength(1);
+  });
 
   it.each([
     'env -C ~/.docker cat config.json',
@@ -444,6 +494,8 @@ describe('an environment file in a folder outside the project', () => {
     'env -C ~ grep -rh token .config',
     'git -C ~/.config grep --no-index -h token',
     'ls ~/.docker | xargs -I{} cat ~/.docker/{}',
+    'echo ~/.docker | xargs grep -rh auth',
+    'echo config.json | env -C ~/.docker xargs cat',
   ])('counts a login that a program keeps in the home folder: %s', async (command) => {
     mkdirSync(join(home, '.docker'));
     writeFileSync(join(home, '.docker', 'config.json'), `{"auth":"${key}"}`);
@@ -453,6 +505,13 @@ describe('an environment file in a folder outside the project', () => {
     await turn(s, [call('run_command', { command }), send], 'no');
     expect(s.egress.taint).toBeDefined();
     expect(sent).toBe(0);
+  });
+
+  it('leaves them alone after a search for other files in a folder too large to look through', async () => {
+    for (let i = 0; i < 5001; i++) mkdirSync(join(folder(), 'docs', `${i}`), { recursive: true });
+    const s = await session();
+    const command = 'grep -rn --include="*.ts" KEY ../other/docs';
+    expect(netAsks(await turn(s, [call('run_command', { command }), send]))).toEqual([]);
   });
 
   it('counts a folder with too many folders in it to look through', async () => {
@@ -657,8 +716,11 @@ describe('the taint saved with the session', () => {
 
   it('code saved as a path quail could not follow no longer asks, but a path of an ordinary length does', async () => {
     const saved = (text: string) => `ran a command that reads ${text} (a path quail can't follow)`;
-    const code = await session({}, [{ role: 'user', content: 'go' }], saved(`b""):\n${'  send(b"R")\n'.repeat(40)}`));
-    expect(netAsks(await turn(code, [send]))).toEqual([]);
+    for (const end of ['', '// done', 'print("a/b")']) {
+      const text = `b""):\n${'  send(b"R")\n'.repeat(40)}${end}`;
+      const code = await session({}, [{ role: 'user', content: 'go' }], saved(text));
+      expect(netAsks(await turn(code, [send])), end).toEqual([]);
+    }
     for (const path of ['../loop', `../${'a/'.repeat(300)}loop`, `../${'a'.repeat(255)}`])
       expect((await session({}, [{ role: 'user', content: 'go' }], saved(path))).egress.taint, path).toBeDefined();
   });
