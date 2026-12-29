@@ -319,11 +319,12 @@ function endValues(accountId: number): void {
   if (get('SELECT 1 FROM holdings WHERE account_id = ?', accountId)) return;
   const today = localDay(Date.now());
   run('DELETE FROM investment_values WHERE account_id = ? AND day >= ?', accountId, today);
-  const last = get<{ cents: number | null }>(
-    'SELECT cents FROM investment_values WHERE account_id = ? ORDER BY day DESC LIMIT 1',
+  // Not the cents themselves: one too large to read must not stop a removal.
+  const last = get<{ isMark: number }>(
+    'SELECT cents IS NULL AS isMark FROM investment_values WHERE account_id = ? ORDER BY day DESC LIMIT 1',
     accountId,
   );
-  if (last && last.cents !== null) saveInvestmentValue(accountId, today, null);
+  if (last?.isMark === 0) saveInvestmentValue(accountId, today, null);
 }
 
 /** What the account's holdings are worth on a day, in place of what was stored for it; null: they are gone. */

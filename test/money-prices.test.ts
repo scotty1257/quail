@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeMoneyDb } from '../src/money/db';
+import { closeMoneyDb, getMoneyDb } from '../src/money/db';
 import { addHolding, portfolio, resetPrices } from '../src/money/prices';
 import {
   listHoldings,
@@ -12,6 +12,7 @@ import {
   saveAccount,
   setCurrency,
 } from '../src/money/records';
+import { MAX_CENTS } from '../src/money/types';
 import { chartReply, FakeYahoo, type Json } from './fake-yahoo';
 
 /** What holdings are worth, at Yahoo's prices or the last ones known, and what is stored of it by day. */
@@ -99,6 +100,43 @@ describe('adding a holding', () => {
     isDown = true;
     await expect(add('AAPL')).rejects.toThrow('Could not reach Yahoo Finance. Check the connection and ask again.');
     expect(listHoldings()).toEqual([]);
+  });
+
+  it('refuses a holding worth more than quail keeps, or a larger cost', async () => {
+    const tooMuch =
+      'That is worth more than quail can keep, which is 10 billion USD for one holding. Check the amount.';
+    await expect(add('AAPL', '1000000000000')).rejects.toThrow(tooMuch);
+    await expect(add('AAPL', '100000000.0001')).rejects.toThrow(tooMuch);
+    await expect(add('AAPL', '9'.repeat(400))).rejects.toThrow(tooMuch);
+    const cost = 'The cost can be at most 10 billion. Check it.';
+    await expect(add('AAPL', '1', { costCents: MAX_CENTS + 1 })).rejects.toThrow(cost);
+    await expect(add('AAPL', '1', { costCents: -MAX_CENTS - 1 })).rejects.toThrow(cost);
+    expect(listHoldings()).toEqual([]);
+    await add('AAPL', '100000000', { costCents: MAX_CENTS });
+    expect((await portfolio(signal))?.cents).toBe(MAX_CENTS);
+    expect(listInvestmentValues()[0]?.cents).toBe(MAX_CENTS);
+  });
+
+  it('searches once for a name in capitals that is no symbol', async () => {
+    yahoo.searches.NVIDIA = { quotes: [{ symbol: 'NVDA', quoteType: 'EQUITY', longname: 'NVIDIA Corporation' }] };
+    price('NVDA', 220);
+    expect((await add('NVIDIA')).symbol).toBe('NVDA');
+    expect(yahoo.searched).toEqual(['NVIDIA']);
+  });
+
+  it('changes a holding by its stored price when Yahoo dropped the symbol or is down', async () => {
+    const { id } = await add('MSFT');
+    later(20 * MINUTE);
+    delete yahoo.charts.MSFT;
+    expect((await add('MSFT', '2', { id })).units).toBe('2');
+    isDown = true;
+    later(2 * MINUTE);
+    expect((await add('MSFT', '3', { id })).units).toBe('3');
+    await expect(add('MSFT', '1000000000000', { id })).rejects.toThrow(/worth more than quail can keep/);
+    // A new holding, or another symbol, is still refused.
+    await expect(add('MSFT', '4')).rejects.toThrow('Could not reach Yahoo Finance.');
+    await expect(add('AAPL', '4', { id })).rejects.toThrow('Could not reach Yahoo Finance.');
+    expect(listHoldings().map((h) => [h.symbol, h.units])).toEqual([['MSFT', '3']]);
   });
 
   it('saves nothing once aborted', async () => {
@@ -223,6 +261,28 @@ describe('the portfolio', () => {
 
 describe('values by day', () => {
   const values = () => listInvestmentValues().map((v) => [v.accountId, v.on, v.cents]);
+
+  it('keeps none over the most an amount may be, for one holding or an account', async () => {
+    const grown = await add('AAPL', '100000000', { costCents: 700 });
+    price('AAPL', 101);
+    later(20 * MINUTE);
+    expect(await portfolio(signal)).toEqual({ cents: 0, costCents: 0, holdings: [{ ...grown, name: 'AAPL Inc.' }] });
+    price('AAPL', 60);
+    later(20 * MINUTE);
+    await add('AAPL', '100000000');
+    expect((await portfolio(signal))?.cents).toBe(1_200_000_000_000);
+    expect(values()).toEqual([]);
+  });
+
+  it('end also after a value too large to read', async () => {
+    const { id } = await add('AAPL');
+    getMoneyDb()
+      .prepare('INSERT INTO investment_values(account_id, day, cents) VALUES (?, ?, 10000000000000000)')
+      .run(accountId, '2026-03-02');
+    expect(removeHolding(id)).toBe(true);
+    const marks = getMoneyDb().prepare('SELECT day FROM investment_values WHERE cents IS NULL').all();
+    expect(marks.map((row) => row.day)).toEqual(['2026-03-04']);
+  });
 
   it("keeps one for each account and day, the local day's latest", async () => {
     await add('AAPL');

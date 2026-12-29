@@ -3,6 +3,9 @@
  * it too. Amounts are whole cents and dates are `YYYY-MM-DD` text, so neither a float nor a time zone can move them.
  */
 
+/** The most any one amount may be, either side of zero. SQLite can hold more than a number can, and won't read it back. */
+export const MAX_CENTS = 1_000_000_000_000;
+
 export type AccountKind = 'checking' | 'savings' | 'card' | 'cash' | 'loan' | 'property' | 'investment';
 
 export interface Account {

@@ -65,7 +65,7 @@ const UNUSUAL_SHOWN = 6;
 const USUAL_MONTHS = 3;
 const UPCOMING_DAYS = 30;
 
-const sumOf = (values: number[]): number => values.reduce((sum, value) => sum + value, 0);
+export const sumOf = (values: number[]): number => values.reduce((sum, value) => sum + value, 0);
 
 // --- Money in and out ---
 

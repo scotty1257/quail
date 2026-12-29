@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { suggestCategories } from '../src/money/categorise';
 import { closeMoneyDb, getMoneyDb } from '../src/money/db';
 import { editTransactions, listTransactions, saveAccount, saveRule } from '../src/money/records';
@@ -97,6 +97,37 @@ describe('where the model runs', () => {
   });
 });
 
+describe('beside an open conversation', () => {
+  const router = new FakeOpenAI('llama');
+  beforeAll(() => router.start());
+  afterAll(() => router.close());
+  beforeEach(() => router.reset());
+
+  /** The fast model and the conversation's share the local server, which holds one model. */
+  function sharedServer(): Config {
+    const c = config('local/small');
+    c.local = { ...c.local, port: Number(new URL(router.base).port), start: false };
+    c.providers = { ...c.providers, local: localProvider(c.local.port) };
+    setProviders(c.providers);
+    return c;
+  }
+
+  it("asks the conversation's model rather than unload it, and the fast one otherwise", async () => {
+    addRow('Lidl');
+    router.script = [answer({}), answer({})];
+    await suggestCategories(sharedServer(), new AbortController().signal, 'local/open');
+    await suggest(sharedServer());
+    expect(router.requests.map((r) => r.model)).toEqual(['open', 'small']);
+  });
+
+  it('asks the fast model when the conversation has a hosted one', async () => {
+    addRow('Lidl');
+    router.script = [answer({})];
+    await suggestCategories(sharedServer(), new AbortController().signal, 'away/large');
+    expect(router.requests.map((r) => r.model)).toEqual(['small']);
+  });
+});
+
 describe('what is sent', () => {
   it('holds merchant names and in or out, and no amount, date, account, description or note', async () => {
     addRow('Lidl Leeds', -98765, { on: '2026-03-14', note: 'for grandma' });
@@ -126,8 +157,19 @@ describe('what is sent', () => {
     // What merchantOf leaves when a description has no name in it.
     const unnamed = ['12/11 4.50', '1234567', '3 Mar', 'De89370400440532013000'];
     // What it leaves at the start of one.
-    const numbered = ['4.5 Fee', '£5 Lidl', '3. Mai Lidl', '450 Eur Lidl', '5.50gbp Lidl', '12gbp Lidl', '1/3 Lidl'];
-    for (const merchant of [...unnamed, ...numbered]) addRow(merchant);
+    const numbered = [
+      '4.5 Fee',
+      '£5 Lidl',
+      '3. Mai Lidl',
+      '450 Eur Lidl',
+      '5.50gbp Lidl',
+      '12gbp Lidl',
+      '5gbp Lidl',
+      '£5lidl',
+      '1/3 Lidl',
+    ];
+    const joined = ['Rs450 Swiggy', 'Lidl 45kr', 'Kr45 Ica', '12mai Lidl', '14mrt Albert Heijn', 'Xx123 Smith'];
+    for (const merchant of [...unnamed, ...numbered, ...joined]) addRow(merchant);
     expect(await suggest()).toEqual({ suggested: 0 });
     expect(server.requests).toHaveLength(0);
     addRow('7-Eleven');

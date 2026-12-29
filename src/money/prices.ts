@@ -1,9 +1,10 @@
-import { resolveSymbol } from '../tools/finance/symbols';
+import { withSymbol } from '../tools/finance/symbols';
 import { majorCurrency } from '../tools/finance/text';
 import { fetchChart } from '../tools/finance/yahoo';
 import { rejectOnStop } from '../util/within';
 import { localDay } from './dates';
 import { inMoneyTransaction } from './db';
+import { sumOf } from './figures';
 import { groupBy } from './group';
 import {
   getCurrency,
@@ -15,7 +16,7 @@ import {
   saveInvestmentValue,
   savePrice,
 } from './records';
-import type { Holding, Portfolio } from './types';
+import { type Holding, MAX_CENTS, type Portfolio } from './types';
 
 /** What holdings are worth, at Yahoo Finance's prices. Yahoo is sent symbols, and nothing else of the records. */
 
@@ -62,6 +63,8 @@ function valueInCents(units: string, price: number): number {
   const half = digits < 0n ? -one / 2n : one / 2n;
   return Number((digits + half) / one);
 }
+
+const isTooLarge = (cents: number): boolean => Math.abs(cents) > MAX_CENTS;
 
 /** A hundredth of a price, moved by its decimal point: 72.46 / 100 is 0.7245999999999999 in floating point. */
 function hundredthOf(price: number): number {
@@ -114,33 +117,57 @@ function checkAccount(id: number): void {
     throw new Error(`${account.name} is not an investment account. Choose one that is, or add one.`);
 }
 
-function checkCurrency(symbol: string): void {
+function checkCost(cents: number): void {
+  if (isTooLarge(cents)) throw new Error('The cost can be at most 10 billion. Check it.');
+}
+
+/** Refuses a price in another currency, and units that are worth too much at this one. */
+function checkPrice(symbol: string, units: string): void {
   const own = getCurrency();
-  const { currency } = getPrice(symbol)!;
+  const { currency, price } = getPrice(symbol)!;
   if (!own) throw new Error('Choose the currency of your money first.');
   if (currency !== own)
     throw new Error(
       `${symbol} is priced in ${currency}, and your money is in ${own}. Choose a listing priced in ${own}.`,
     );
+  if (isTooLarge(valueInCents(units, price)))
+    throw new Error(
+      `That is worth more than quail can keep, which is 10 billion ${own} for one holding. Check the amount.`,
+    );
+}
+
+/** The symbol the text means, once its price is stored. */
+const pricedSymbol = (text: string, signal: AbortSignal): Promise<string> =>
+  withSymbol(text, signal, async (symbol) => {
+    await refreshPrice(symbol, signal);
+    return symbol;
+  });
+
+/** Refreshes the price of a symbol that a holding has already. When that fails, one stored earlier will do. */
+async function refreshKnown(symbol: string, signal: AbortSignal): Promise<string> {
+  await refreshPrice(symbol, signal).catch((error: unknown) => {
+    if (!getPrice(symbol)) throw error;
+  });
+  return symbol;
 }
 
 /**
  * Adds a holding, or changes the one with `id`. `symbol` can be a ticker or a name, and the holding returned has the
  * symbol it was taken for. Throws a sentence when it can't be saved, also when Yahoo can't be reached: its currency
- * can't be checked then.
+ * can't be checked then, unless the holding had the symbol before and a price of it is stored.
  */
 export async function addHolding(
   holding: Omit<Holding, 'id'> & { id?: number },
   signal: AbortSignal,
 ): Promise<Holding> {
   checkUnits(holding.units);
+  checkCost(holding.costCents);
   checkAccount(holding.accountId);
   // Its own symbol isn't looked up again: CORN, found by a fund's name, would now be taken for the future.
   const isUnchanged = listHoldings().some((h) => h.id === holding.id && h.symbol === holding.symbol);
-  const symbol = isUnchanged ? holding.symbol : await resolveSymbol(holding.symbol, signal);
-  await refreshPrice(symbol, signal);
+  const symbol = await (isUnchanged ? refreshKnown : pricedSymbol)(holding.symbol, signal);
   signal.throwIfAborted();
-  checkCurrency(symbol);
+  checkPrice(symbol, holding.units);
   return inMoneyTransaction(() => {
     checkAccount(holding.accountId); // it may have gone in the meantime
     return saveHolding({ ...holding, symbol });
@@ -149,20 +176,20 @@ export async function addHolding(
 
 type Valued = Portfolio['holdings'][number];
 
-/** The holding with its value, as far as a price in your currency is known. */
+/** The holding with its value, as far as a price in your currency is known. One worth too much counts as having none. */
 function valued(holding: Holding, price: Price | undefined, now: number): Valued {
   const name = price?.name ?? holding.symbol;
   if (!price || price.currency !== getCurrency()) return { ...holding, name };
+  const cents = valueInCents(holding.units, price.price);
+  if (isTooLarge(cents)) return { ...holding, name };
   return {
     ...holding,
     name,
     price: price.price,
-    cents: valueInCents(holding.units, price.price),
+    cents,
     ...(!isRecent(price.at, FRESH_MS, now) && { stale: true }),
   };
 }
-
-const sumOf = (values: number[]): number => values.reduce((sum, value) => sum + value, 0);
 
 /** Stores today's value of each account whose holdings all have a price from today, for the net worth line. */
 function storeValues(holdings: Valued[], prices: Map<string, Price | undefined>): void {
@@ -172,8 +199,10 @@ function storeValues(holdings: Valued[], prices: Map<string, Price | undefined>)
     return h.cents !== undefined && !h.stale && at !== undefined && localDay(at) === today;
   };
   inMoneyTransaction(() => {
-    for (const [accountId, own] of groupBy(holdings, (h) => h.accountId))
-      if (own.every(isFromToday)) saveInvestmentValue(accountId, today, sumOf(own.map((h) => h.cents ?? 0)));
+    for (const [accountId, own] of groupBy(holdings, (h) => h.accountId)) {
+      const cents = sumOf(own.map((h) => h.cents ?? 0));
+      if (own.every(isFromToday) && !isTooLarge(cents)) saveInvestmentValue(accountId, today, cents);
+    }
   });
 }
 
