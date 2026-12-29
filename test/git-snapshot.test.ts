@@ -25,6 +25,27 @@ import { git, repository, stubGitConfig, touch } from './planted-git';
  * and nothing asked of a submodule (src/git/ask.ts), and must not say more than it knows from that.
  */
 
+/** What the owner does right before or after quail reads their index, once. */
+const meanwhile: { before?: () => void; after?: () => void } = {};
+vi.mock('../src/util/plainfile', async (original) => {
+  const actual = await original<typeof import('../src/util/plainfile')>();
+  const act = (when: keyof typeof meanwhile) => {
+    const { [when]: owner } = meanwhile;
+    delete meanwhile[when];
+    owner?.();
+  };
+  return {
+    ...actual,
+    readPlainFileSync: (path: string) => {
+      const isIndex = path.endsWith('/index');
+      if (isIndex) act('before');
+      const bytes = actual.readPlainFileSync(path);
+      if (isIndex) act('after');
+      return bytes;
+    },
+  };
+});
+
 beforeEach(() => void stubGitConfig());
 afterEach(() => vi.unstubAllEnvs());
 
@@ -235,6 +256,16 @@ describe('a file that a filter rewrites', () => {
     for (const file of ['one.bin', 'two.bin', 'three.bin']) writeFileSync(join(dir, file), 'the owner knows\n');
     expect(told(dir)).toEqual(['no uncommitted changes seen', unknown('three.bin')]);
     expect((await diff(dir)).heading).toContain(`; ${unknown('three.bin')})`);
+  });
+
+  // The copy would hold the files of one index and the marks of another, and call the new file changed, or gone.
+  it.each(['before', 'after'] as const)('is not looked for in an index that changes right %s it is read', (when) => {
+    const dir = filtered();
+    meanwhile[when] = () => commit(dir, ['two.bin']);
+    expect(told(dir)).toEqual(['uncommitted changes: unknown (git status failed or took too long)']);
+    expect(meanwhile).toEqual({});
+    // The owner's git has compared the other file meanwhile.
+    expect(told(dir)).toEqual(['no uncommitted changes seen', unknown('two.bin')]);
   });
 
   it('leaves git to see another file that changed in the second of the last commit', () => {
