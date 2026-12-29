@@ -210,17 +210,19 @@ interface AccountFacts {
 }
 
 /**
- * One account's value by day. Its typed balances count until the first stored value of its holdings, and the latest
- * stored value from then on. After the last one the account either still has holdings, or is an ordinary one again.
+ * One account's value by day. Until the first stored value of its holdings the balances typed by then count, and the
+ * latest stored value from then on. After the last one the account either still has holdings, or is an ordinary one again.
  */
 function dailyValues({ balances, moves, stored, held }: AccountFacts, today: number): Daily | undefined {
-  const typed = dailyBalances(balances, moves, today);
-  if (stored.length === 0 && !held) return typed;
+  if (stored.length === 0 && !held) return dailyBalances(balances, moves, today);
 
   const storedOn = new Map(stored.map((v) => [dayNumber(v.on), v.cents]));
   // Without a stored value, today is the first day the holdings count.
   const firstStored = Math.min(today, ...storedOn.keys());
   const lastStored = Math.max(...storedOn.keys());
+  // A later balance isn't run back across the time with holdings: buying shares needn't be a transaction.
+  const earlierBalances = balances.filter((b) => dayNumber(b.on) <= firstStored);
+  const typed = dailyBalances(earlierBalances, moves, today);
   const laterBalances = balances.filter((b) => dayNumber(b.on) > lastStored);
   const later = held ? undefined : dailyBalances(laterBalances, moves, today, lastStored + 1);
 

@@ -528,6 +528,27 @@ describe('net worth', () => {
       expect(of({ investments }).netWorth.at(-1)).toEqual({ on: '2026-03-05', cents: 1230 });
     });
 
+    it('runs no balance back across the time an account had holdings', () => {
+      // Account 2 moved 10 on the 1st, and its first value was stored on the 3rd.
+      const from = (on: string, investments?: Portfolio) =>
+        points(
+          of({
+            accounts: accounts.slice(1, 2),
+            balances: [known(2, on, 700)],
+            transactions: [tx('2026-03-01', 10, undefined, { accountId: 2 })],
+            investmentValues: [known(2, '2026-03-03', 400), known(2, '2026-03-04', 500)],
+            investments,
+          }),
+        );
+      const held = portfolio([2, 600]);
+      // Typed while it has holdings: nothing is known before the 3rd.
+      expect(from('2026-03-04', held)).toEqual({ 3: 400, 4: 500, 5: 500, 6: 600 });
+      // Typed after they are gone: it counts from the 5th only.
+      expect(from('2026-03-06')).toEqual({ 3: 400, 4: 500, 5: 700, 6: 700 });
+      // Typed on the first stored day: it still runs back.
+      expect(from('2026-03-03', held)).toEqual({ 1: 700, 2: 700, 3: 400, 4: 500, 5: 500, 6: 600 });
+    });
+
     it('ignores stored values after today', () => {
       const o = of({ investmentValues, investments: portfolio([2, 1], [3, 2]) }, '2026-03-02');
       expect(cents(o)).toEqual([1230, 1003]);
