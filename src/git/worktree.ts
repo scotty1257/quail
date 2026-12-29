@@ -211,8 +211,8 @@ function checkBranchName(root: string, name: string, safe: string): void {
 }
 
 /**
- * Git's own reason for a failed command, or the last words of a program it started, without the command line and hints
- * Node's error message puts round it: that would be the whole sandbox.
+ * Git's own reason for a failed command, or the last words of a program that it or quail started, without the command
+ * line and hints Node's error message puts round it: that would be the whole sandbox.
  */
 function gitReason(e: unknown): string {
   const { stderr, status, message, code } = e as Error & {
@@ -350,18 +350,26 @@ function makeBranch({ root, common }: Checkout, branch: string): void {
 /** More than anyone writes by hand in a list of names. */
 const MAX_EXCLUDE = 1024 * 1024;
 
-/** Keeps the worktrees out of the main checkout's `git status`. */
+/** The line that keeps the worktrees out of the main checkout's `git status`. */
+const EXCLUDED = '.quail/worktrees/';
+
+/** Adds that line where it is missing. Throws a sentence when it can't. */
 function excludeWorktrees({ root, common }: Checkout): void {
   const info = join(common, 'info');
   const exclude = join(info, 'exclude');
+  const refusal = (why: string) =>
+    new Error(`--worktree can't be used in ${root}: quail adds a line to ${exclude}, and ${why}`);
   // A command can have put a pipe there, and quail would wait for good, deaf to Ctrl-C.
   const found = readSmallFile(exclude, MAX_EXCLUDE) ?? { text: '' };
-  if ('problem' in found)
-    throw new Error(`--worktree can't be used in ${root}: quail adds a line to ${exclude}, and ${found.problem}`);
+  if ('problem' in found) throw refusal(found.problem);
   const current = found.text;
-  if (current.split('\n').includes('.quail/worktrees/')) return;
-  const line = `${current && !current.endsWith('\n') ? '\n' : ''}.quail/worktrees/`;
-  writeWithin([info, exclude], '/bin/mkdir -p -- "$1" && printf "%s\\n" "$3" >> "$2"', [info, exclude, line]);
+  if (current.split('\n').includes(EXCLUDED)) return;
+  const line = `${current && !current.endsWith('\n') ? '\n' : ''}${EXCLUDED}`;
+  try {
+    writeWithin([info, exclude], '/bin/mkdir -p -- "$1" && printf "%s\\n" "$3" >> "$2"', [info, exclude, line]);
+  } catch (e) {
+    throw refusal(`${gitReason(e)}. You can add it yourself: ${EXCLUDED}`);
+  }
 }
 
 /** How many names `finishWorktree` lists before saying "and N more". */

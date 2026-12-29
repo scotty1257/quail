@@ -289,6 +289,32 @@ describe('a worktree of a quail that a git hook started', () => {
   }, 60_000);
 });
 
+describe('a project where quail may not add its line to .git/info/exclude', () => {
+  /** What createWorktree says instead of making one. */
+  const refusal = (dir: string): string => {
+    try {
+      return createWorktree(dir, 'refused').path;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const line = '.quail/worktrees/';
+
+  it('gets the reason in a sentence, and a worktree once the owner has added it', () => {
+    const dir = clean();
+    const exclude = join(dir, '.git', 'info', 'exclude');
+    writeFileSync(exclude, '*.log\n');
+    chmodSync(exclude, 0o444);
+    expect(refusal(dir)).toMatch(
+      /^--worktree can't be used in \S+: quail adds a line to \S+\/exclude, and .*Permission denied\. You can add it yourself: \.quail\/worktrees\/$/,
+    );
+    chmodSync(exclude, 0o644);
+    writeFileSync(exclude, `*.log\n${line}\n`);
+    chmodSync(exclude, 0o444);
+    expect(finishWorktree(createWorktree(dir, 'added')).removed).toBe(true);
+  }, 60_000);
+});
+
 describe('a worktree on exit', () => {
   it('is not called removed when git would not remove it', () => {
     const dir = clean();
