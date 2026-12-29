@@ -1,0 +1,236 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parseCents } from '../src/money/cells';
+import { merchantOf, readStatement } from '../src/money/statement';
+import type { CsvMapping, Read } from '../src/money/types';
+
+const fixture = (name: string) => readFileSync(join(__dirname, 'fixtures/money', name), 'utf8');
+const csv = (...lines: string[]) => lines.join('\n');
+
+function rowsOf(read: Read) {
+  if (read.kind !== 'rows') throw new Error(`asked about ${read.about}`);
+  return read;
+}
+function askOf(read: Read) {
+  if (read.kind !== 'ask') throw new Error('did not ask');
+  return read;
+}
+const short = (read: Read) => rowsOf(read).rows.map((r) => [r.on, r.cents, r.description]);
+
+describe('parseCents', () => {
+  it.each([
+    ['12.50', '.', 1250],
+    ['(12.50)', '.', -1250],
+    ['-12.50', '.', -1250],
+    ['12.50-', '.', -1250],
+    ['\u221212.50', '.', -1250],
+    ['+12.5', '.', 1250],
+    ['1.234,56', ',', 123456],
+    ['1\u00a0234,56', ',', 123456],
+    ["1'234.50", '.', 123450],
+    ['£1,234.56', '.', 123456],
+    ['-£5', '.', -500],
+    ['(£ 5.00)', '.', -500],
+    ['GBP 5.00', '.', 500],
+    ['1,234', '.', 123400],
+    ['.50', '.', 50],
+    ['12.5000', '.', 1250],
+    ['0.29', '.', 29],
+  ] as const)('reads %s with %s as %i', (text, decimal, cents) => {
+    expect(parseCents(text, decimal)).toBe(cents);
+  });
+
+  it.each([
+    ['', '.'],
+    ['-', '.'],
+    ['twelve', '.'],
+    ['12.345', '.'],
+    ['1,23', '.'],
+    ['1,2345', '.'],
+    ['12.50', ','],
+    ['(-5.00)', '.'],
+    ['-5.00-', '.'],
+    ['1.2.3', '.'],
+    ['REF 123', '.'],
+    ['99999999999999999', '.'],
+  ] as const)('does not read %j with %s', (text, decimal) => {
+    expect(parseCents(text, decimal)).toBeUndefined();
+  });
+
+  it('has no negative zero', () => {
+    expect(Object.is(parseCents('-0.00', '.'), 0)).toBe(true);
+  });
+});
+
+describe('a CSV statement', () => {
+  it('reads commas, and quotes holding commas, quotes and newlines', () => {
+    const read = rowsOf(readStatement(fixture('comma.csv')));
+    expect(short(read)).toEqual([
+      ['2026-04-23', -2340, 'LIDL GB LEEDS'],
+      ['2026-04-24', -450, 'BAKERY, CAFE & SONS'],
+      ['2026-04-25', -125000, 'TRANSFER REF "RENT"'],
+      ['2026-04-28', 210000, 'SALARY ACME LTD'],
+    ]);
+    expect(read.skipped).toEqual([]);
+    expect(read.mapping).toEqual({
+      date: 0,
+      description: [1],
+      dateOrder: 'ymd',
+      decimal: '.',
+      amount: { column: 2, flip: false },
+    });
+  });
+
+  it('reads semicolons and decimal commas', () => {
+    expect(short(readStatement(fixture('semicolon.csv')))).toEqual([
+      ['2026-04-23', -1250, 'CAFÉ MÜLLER'],
+      ['2026-04-24', -123456, 'LANDLORD'],
+    ]);
+  });
+
+  it('reads tabs, a byte order mark and Windows line ends', () => {
+    expect(short(readStatement(`\ufeff${fixture('tab.tsv').replaceAll('\n', '\r\n')}`))).toEqual([
+      ['2026-04-23', -325, 'COFFEE, LARGE'],
+      ['2026-04-24', 90000, 'PAYROLL'],
+    ]);
+  });
+
+  it('finds the header below other lines, and reads separate columns for paid out and paid in', () => {
+    const read = rowsOf(readStatement(fixture('preamble.csv')));
+    expect(short(read)).toEqual([
+      ['2026-04-23', -2340, 'LIDL'],
+      ['2026-04-24', 123456, 'SALARY'],
+    ]);
+    expect(read.mapping?.amount).toEqual({ debit: 3, credit: 4 });
+    expect(read.currency).toBe('GBP');
+    expect(read.skipped.map((s) => s.line)).toEqual([8, 9]);
+  });
+
+  it('takes money out as negative when its own column has a minus too', () => {
+    const text = csv('Date,Description,Debit,Credit', '2026-04-23,LIDL,-23.40,', '2026-04-24,SALARY,0.00,10.00');
+    expect(rowsOf(readStatement(text)).rows.map((r) => r.cents)).toEqual([-2340, 1000]);
+  });
+
+  it('turns the amounts of a card file round when its purchases are positive', () => {
+    const read = rowsOf(readStatement(fixture('card.csv')));
+    expect(read.mapping?.amount).toEqual({ column: 2, flip: true });
+    expect(read.rows.map((r) => r.cents)).toEqual([-2340, -320, 15000, -1200]);
+  });
+
+  it('asks when nothing tells whether positive amounts are purchases', () => {
+    const ask = askOf(readStatement(csv('Date,Description,Amount', '25/04/2026,LIDL,23.40', '26/04/2026,CAFE,3.20')));
+    expect(ask).toMatchObject({ about: 'columns', guess: { date: 0, description: [1], dateOrder: 'dmy' } });
+  });
+
+  it('asks when a small card file has as many payments as purchases', () => {
+    const text = csv('Date,Description,Amount', '25/04/2026,LIDL,23.40', '26/04/2026,AUTOPAY,-150.00');
+    expect(askOf(readStatement(text)).about).toBe('columns');
+  });
+
+  it('refuses unsigned amounts whose direction is in another column', () => {
+    const text = csv('Date,Description,Type,Amount', '25/04/2026,LIDL,Debit,23.40', '26/04/2026,SALARY,Credit,900.00');
+    expect(() => readStatement(text)).toThrow(/OFX or QFX/);
+  });
+
+  it('asks which comes first when every date could be day-first or month-first', () => {
+    const ask = askOf(readStatement(fixture('ambiguous-dates.csv')));
+    expect(ask).toEqual({
+      kind: 'ask',
+      about: 'dateOrder',
+      header: ['Date', 'Description', 'Amount'],
+      sample: [
+        ['03/04/2026', 'LIDL LEEDS', '-23.40'],
+        ['05/04/2026', 'COFFEE HOUSE', '-3.20'],
+      ],
+      guess: { date: 0, description: [1], decimal: '.', amount: { column: 2, flip: false } },
+    });
+  });
+
+  it('is settled by one date that can only be day-first', () => {
+    const read = readStatement(`${fixture('ambiguous-dates.csv')}25/04/2026,TEA,-1.00\n`);
+    expect(rowsOf(read).rows.map((r) => r.on)).toEqual(['2026-04-03', '2026-04-05', '2026-04-25']);
+  });
+
+  it('reads with the answer it is given', () => {
+    const mapping: CsvMapping = {
+      date: 0,
+      description: [1],
+      decimal: '.',
+      amount: { column: 2, flip: false },
+      dateOrder: 'mdy',
+    };
+    const read = rowsOf(readStatement(fixture('ambiguous-dates.csv'), mapping));
+    expect(read.rows.map((r) => r.on)).toEqual(['2026-03-04', '2026-05-04']);
+    expect(read.mapping).toEqual(mapping);
+  });
+
+  it('lists every line it could not read, with its number and without its text', () => {
+    const read = rowsOf(readStatement(fixture('unreadable-lines.csv')));
+    expect(read.rows.map((r) => r.description)).toEqual(['LIDL LEEDS', 'LAST ONE']);
+    expect(read.skipped.map((s) => s.line)).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(read.skipped.map((s) => s.why).join(' ')).not.toMatch(/COFFEE|twelve|TEA|99999/);
+  });
+
+  it('counts lines, not records, after a quoted newline', () => {
+    const text = csv('Date,Description,Amount', '2026-04-23,"A\nB",-1.00', 'nonsense,C,-1.00');
+    expect(rowsOf(readStatement(text)).skipped.map((s) => s.line)).toEqual([4]);
+  });
+
+  it('loses no line to a quote that is never closed', () => {
+    const text = csv('Date,Description,Amount', '2026-04-23,"LIDL,-1.00', '2026-04-24,"ALDI",-2.00');
+    expect(rowsOf(readStatement(text)).rows.map((r) => r.cents)).toEqual([-100, -200]);
+  });
+
+  it('asks about the columns when the header and the cells do not tell', () => {
+    const text = csv('When,Foo,Bar,One,Two', '2026-04-23,LIDL,FOOD,-1.00,99.00', '2026-04-24,ALDI,FOOD,-2.00,97.00');
+    const ask = askOf(readStatement(text));
+    expect(ask.about).toBe('columns');
+    expect(ask.guess).toEqual({ date: 0, dateOrder: 'ymd' });
+  });
+
+  it('reads a file without a header when its cells leave no doubt', () => {
+    expect(short(readStatement(csv('25/04/2026,LIDL,-23.40', '26/04/2026,SALARY,900.00')))).toEqual([
+      ['2026-04-25', -2340, 'LIDL'],
+      ['2026-04-26', 90000, 'SALARY'],
+    ]);
+  });
+
+  it('asks when the amounts mix decimal commas and decimal points', () => {
+    const text = csv('Date;Description;Amount', '2026-04-23;LIDL;-1,50', '2026-04-24;ALDI;-1.50');
+    expect(askOf(readStatement(text)).guess.decimal).toBeUndefined();
+  });
+
+  it('takes the currency from its column, and skips a line in another', () => {
+    const text = csv(
+      'Date,Description,Amount,Currency',
+      '2026-04-23,LIDL,-1.00,EUR',
+      '2026-04-24,ALDI,-2.00,EUR',
+      '2026-04-25,TESCO,-3.00,GBP',
+    );
+    const read = rowsOf(readStatement(text));
+    expect([read.currency, read.rows.length, read.skipped.map((s) => s.line)]).toEqual(['EUR', 2, [4]]);
+  });
+
+  it.each(['', 'Dear customer,\nthank you.', 'Date,Description,Amount\n'])('finds no rows in %j', (text) => {
+    expect(rowsOf(readStatement(text)).rows).toEqual([]);
+  });
+});
+
+describe('merchantOf', () => {
+  it.each([
+    ['SQ *LIDL 0423 LEEDS 12/11', 'Lidl Leeds'],
+    ['LIDL LEEDS', 'Lidl Leeds'],
+    ['CARD PAYMENT TO TESCO STORES 3021 ON 12 NOV', 'Tesco Stores'],
+    ['AMZN MKTP US*2A3BC4D5E', 'Amzn Mktp Us'],
+    ['7-ELEVEN 34512', '7-Eleven'],
+    ["SAINSBURY'S", "Sainsbury's"],
+    ['STALL 3 MARKET', 'Stall Market'],
+    ['M&S FOOD', 'M&S Food'],
+    ['CAFÉ MÜLLER', 'Café Müller'],
+    ['UBER   *TRIP', 'Uber Trip'],
+    ['12345678', '12345678'],
+  ])('reads %s as %s', (description, merchant) => {
+    expect(merchantOf(description)).toBe(merchant);
+  });
+});

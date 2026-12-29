@@ -58,6 +58,66 @@ export interface Portfolio {
   holdings: (Holding & { name: string; price?: number; cents?: number; stale?: true })[];
 }
 
+/** One transaction as a statement gives it. */
+export interface StatementRow {
+  on: string;
+  /** Negative: money out. */
+  cents: number;
+  description: string;
+  /** The bank's own id for it (FITID), which OFX files have. */
+  bankId?: string;
+}
+
+/** How the columns of a CSV file are read. Columns count from 0. */
+export interface CsvMapping {
+  date: number;
+  /** Joined with spaces when there are several. */
+  description: number[];
+  dateOrder: 'ymd' | 'dmy' | 'mdy';
+  decimal: '.' | ',';
+  /** `flip`: the file writes money out as positive, as many card statements do. */
+  amount: { column: number; flip: boolean } | { debit: number; credit: number };
+}
+
+/** A line of a statement that was left out. `why` never quotes it. */
+export interface SkippedLine {
+  /** Counted from 1, as an editor shows it. */
+  line: number;
+  why: string;
+}
+
+/** What reading a statement gives: its rows, or a question that only a person can answer. */
+export type Read =
+  | {
+      kind: 'rows';
+      rows: StatementRow[];
+      skipped: SkippedLine[];
+      /** How a CSV file was read. */
+      mapping?: CsvMapping;
+      currency?: string;
+      balance?: { cents: number; on: string };
+    }
+  | {
+      kind: 'ask';
+      about: 'dateOrder' | 'columns';
+      /** Empty when the file has no header line. */
+      header: string[];
+      /** The first lines below the header. */
+      sample: string[][];
+      guess: Partial<CsvMapping>;
+    };
+
+/** What importing a statement would do. */
+export interface Preview {
+  /** How many rows are new, and how many the account has already. */
+  fresh: number;
+  known: number;
+  skipped: SkippedLine[];
+  /** The first rows. */
+  sample: StatementRow[];
+  read: Read;
+}
+
 export type WidgetId =
   | 'networth'
   | 'in'

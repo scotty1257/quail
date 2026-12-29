@@ -164,13 +164,20 @@ export function editTransactions(ids: number[], change: { category?: string | nu
   return Number(run(sql, ...values, JSON.stringify(ids)).changes);
 }
 
-/** Splits the transfer that `id` is one side of, on both sides. */
+/** Splits the transfer that `id` is one side of, on both sides, and notes it so that no import pairs them again. */
 export function unpairTransfer(id: number): boolean {
-  return changed(
-    'UPDATE transactions SET transfer_id = NULL WHERE (id = ? OR transfer_id = ?) AND transfer_id IS NOT NULL',
-    id,
-    id,
-  );
+  return inMoneyTransaction(() => {
+    run(
+      `INSERT OR IGNORE INTO unpaired_transfers(low_id, high_id)
+       SELECT min(id, transfer_id), max(id, transfer_id) FROM transactions WHERE id = ? AND transfer_id IS NOT NULL`,
+      id,
+    );
+    return changed(
+      'UPDATE transactions SET transfer_id = NULL WHERE (id = ? OR transfer_id = ?) AND transfer_id IS NOT NULL',
+      id,
+      id,
+    );
+  });
 }
 
 /** Every rule, by merchant. */
