@@ -154,26 +154,59 @@ export function dateOrderOf(cells: string[]): DateOrder | undefined {
   return orders.size === 1 && only !== 'ymd' ? only : undefined;
 }
 
-const MONTH = '(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*';
-const DAY = `(?:\\d{1,2} ${MONTH}(?: \\d{2,4})?|${MONTH} \\d{1,2}(?:,? \\d{4})?|\\d{1,4}[-/.]\\d{1,2}(?:[-/.]\\d{1,4})?)`;
-const WHICH = '(?:(?:your|total|closing|final|statement|available|current|ledger|account) )*';
-const CARRIED = '(?:(?:(?:brought|carried) )?(?:forward|down|fwd)|[bc]/(?:f|d|fwd))';
+/** Whether the cell says nothing: `-` and `n/a` are ways to leave it empty. */
+export const isBlank = (cell: string): boolean => !/[\p{L}\p{N}\p{Sc}]/u.test(cell) || /^n\/a$/i.test(cell.trim());
+
+/** A number with at most a word of three letters on either side, once currency codes and `US$` are gone. */
+const MARKED_NUMBER = /^(?=.*\d)[-−+(]?(\p{L}{0,3})[-−+\d.,'’\s]+[)]?\s?(\p{L}{0,3})[-−)]?$/u;
+
+/**
+ * Whether the cell is a number and no more, be it one that `parseCents` doesn't read: `US$0.50`, `1.50 DR` and `0.5012`
+ * are. A date isn't, nor is a day such as `24 Apr`.
+ */
+export function isNumber(cell: string): boolean {
+  if (isDate(cell)) return false;
+  const [match, before = '', after = ''] =
+    MARKED_NUMBER.exec(withoutCurrency(cell.replace(/(?<!\p{L})\p{L}{1,2}(?=\p{Sc})/gu, '')).trim()) ?? [];
+  return match !== undefined && !monthOf(before) && !monthOf(after);
+}
+
+/** Whether the cell is text that a person would write, and not a number, a date or a dash. */
+export const isText = (cell: string): boolean =>
+  /\p{L}/u.test(cell) && !isBlank(cell) && !isDate(cell) && !isNumber(cell);
 
 /** What a balance line starts with, whatever comes after it. */
 const BALANCE_START =
-  /^(?:(?:opening|closing|beginning|ending|starting|previous) bal(?:ance)?|bal(?:ance)? (?:(?:brought|carried) forward|[bc]\/(?:f|fwd)))\b/i;
+  /^(?:(?:opening|closing|beginning|ending|starting|previous) bal(?:ance)?|bal(?:ance)? (?:(?:brought|carried) (?:forward|down|fwd)|[bc]\/(?:f|d|fwd)))\b/i;
 
-/** Other wordings, which have to be the whole text but for a day or an amount: `Balance as of 30 Apr`. */
-const BALANCE = new RegExp(
-  `^(?:${WHICH}bal(?:ance)?(?: ${CARRIED})?|(?:brought|carried) (?:forward|down|fwd)|[bc]/(?:f|d|fwd))` +
-    `(?: (?:as (?:of|at|on) |on |at )?${DAY})?(?: \\p{Sc}?[\\d.,]+[.,]\\d\\d)?$`,
-  'iu',
+/** What names a balance; `b/f` is short for brought forward. */
+const BALANCE_NAME = /\b(?:bal(?:ance)?|(?:brought|carried) (?:forward|down|fwd)|[bc]\/(?:f|d|fwd))\b/i;
+
+/** The words that only say which balance it is, and of when. */
+const BALANCE_WORDS = new Set(
+  (
+    'balance bal your the account statement ledger available current opening closing beginning ending starting ' +
+    'previous last next final total brought carried forward fwd down as of at on from to for page'
+  ).split(' '),
 );
 
+const isBalanceWord = (word: string) =>
+  BALANCE_WORDS.has(word.toLowerCase()) || monthOf(word) > 0 || CURRENCIES.has(word.toUpperCase());
+
+/** The words of a text without the letters of `b/f`, `30th`, `94.00 CR` and `US$`. */
+const plainWords = (text: string) =>
+  text
+    .replace(/\b[bc]\/(?:f|d|fwd)\b/gi, ' ')
+    .replace(/(\d) ?(?:st|nd|rd|th|cr|dr)\b/gi, '$1 ')
+    .replace(/(?<!\p{L})\p{L}{1,2}(?=\p{Sc})/gu, ' ')
+    .match(/\p{L}+/gu) ?? [];
+
 /**
- * Whether the text names a balance between the transactions, which is no money in or out. NEW BALANCE is a shop, and a
- * balance transfer moves money.
+ * Whether the text names a balance between the transactions, which is no money in or out: it starts as such a line
+ * does, or it names a balance and has no word that is about anything else. NEW BALANCE is a shop, and a balance
+ * transfer moves money.
  */
-export const isBalance = (text: string): boolean => BALANCE_START.test(text) || BALANCE.test(text);
+export const isBalance = (text: string): boolean =>
+  BALANCE_START.test(text) || (BALANCE_NAME.test(text) && plainWords(text).every(isBalanceWord));
 
 export const BALANCE_ROW = 'It is a balance, not a transaction.';

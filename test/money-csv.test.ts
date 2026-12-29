@@ -162,11 +162,15 @@ describe('a CSV statement', () => {
   it.each(['Fee Amount', 'Fee charged', 'Commission amount', 'Bank charges amount', 'Fee amount in account currency'])(
     'knows %s as a fee',
     (header) => {
-      const charged = ['0.50', '0.5012', '-£1.00', '(2)'].map((fee) => `2026-04-23,A,-10.00,${fee}`);
-      const free = ['', '-', '0', '£0.00', '0,00', 'waived', '2026-04-24'].map((fee) => `2026-04-26,D,-1.00,"${fee}"`);
+      const charged = ['0.50', '0.5012', '-£1.00', '(2)', 'US$0.50', '1.50 DR', '0.50 GBP'].map(
+        (fee) => `2026-04-23,A,-10.00,${fee}`,
+      );
+      const free = ['', '-', '0', '£0.00', '0,00', 'waived', '2026-04-24', '24 Apr', 'US$0.00', '0.00 DR'].map(
+        (fee) => `2026-04-26,D,-1.00,"${fee}"`,
+      );
       const read = rowsOf(readStatement(csv(`Date,Description,Amount,${header}`, ...charged, ...free)));
       expect(read.rows.map((r) => r.cents)).toEqual(free.map(() => -100));
-      expect(read.skipped.map((s) => s.line)).toEqual([2, 3, 4, 5]);
+      expect(read.skipped.map((s) => s.line)).toEqual([2, 3, 4, 5, 6, 7, 8]);
     },
   );
 
@@ -201,6 +205,13 @@ describe('a CSV statement', () => {
       'decimal commas': ['Date;Description;Amount', '2026-04-23;A;-1,00', '2026-04-24;B;-2,00'],
       tabs: ['Date\tDescription\tAmount', ...rows.map((row) => row.replaceAll(',', '\t'))],
       'debit and credit': ['Date,Description,Debit,Credit', '2026-04-23,A,1.00,', '2026-04-24,B,2.00,'],
+      'extra commas and a balance line with more': [
+        'Date,Description,Amount',
+        ...rows.map((row) => `${row},`),
+        '2026-04-30,Closing balance,,6.00,',
+      ],
+      'a balance word in the memo': ['Date,Description,Amount,Memo', `${rows[0]},Balance`, `${rows[1]},`],
+      'dashes for no currency': ['Date,Description,Amount,Currency', `${rows[0]},-`, `${rows[1]},n/a`],
       'empty ends left out': ['Date,Description,Amount,Check', ...rows],
       'one transaction between two balances': [
         'Date,Description,Amount,Balance',
@@ -254,6 +265,12 @@ describe('a CSV statement', () => {
         [CHECK, '2026-04-23,TEA, 5,-2.00,'],
         ['Date,Description,Check,Amount,Memo', '2026-04-23,RENT,,-1,234.56,'],
         [CHECK, '2026-04-23,TEA, 5,-2.00,', '2026-04-30,Closing balance,94.00,'],
+        // The balance line is as long, but by a comma of its own and not by an empty cell.
+        [
+          'Date,Description,Debit,Credit,Balance',
+          '2026-04-23,LOAN,,2,182.23,',
+          '2026-04-30,Closing balance, APRIL,,,90.00',
+        ],
       ])
         expect(() => cents(...lines)).toThrow(/more columns than the header/);
     });
@@ -265,7 +282,25 @@ describe('a CSV statement', () => {
       const early = ['Date,Amount,Description,Memo', '2026-04-21,-5.00,A,', '2026-04-23,-1,234.56,RENT,'];
       expect([cents(...early), skipped(...early)]).toEqual([[-500], [3]]);
       const filled = [BARE, '2026-04-23,A,-1.00,', '2026-04-24,TEA, 5,-2.00'];
-      expect(skipped(...filled)).toEqual([2, 3]);
+      expect([cents(...filled), skipped(...filled)]).toEqual([[-100], [3]]);
+    });
+
+    it('takes the fewest extra empty cells for the habit of the file, and skips the longer lines', () => {
+      const lines = [BARE, '2026-04-21,A,-1.00,', '2026-04-22,B,-2.00,', '2026-04-23,C, x,-3.00,'];
+      expect([cents(...lines), skipped(...lines)]).toEqual([[-100, -200], [4]]);
+      const some = [...lines.slice(0, 3), '2026-04-23,C,-3.00'];
+      expect([cents(...some), skipped(...some)]).toEqual([[-300], [2, 3]]);
+    });
+
+    it.each(['LOAN, CAR,', 'LOAN,note'])('flags a file in which %s has more cells than the header', (rest) => {
+      const lines = ['Date,Amount,Description,Memo', '2026-04-21,-1,234.56,RENT,', `2026-04-22,-1,100.00,${rest}`];
+      const read = rowsOf(readStatement(csv(...lines), undefined, { kind: 'checking' }));
+      // The first line is shifted too, which only the flag can tell.
+      expect([read.rows.map((row) => row.cents), read.skipped.map((s) => s.line), read.uneven]).toEqual([
+        [-100],
+        [3],
+        true,
+      ]);
     });
 
     it('skips a line with text in a debit or credit cell', () => {
@@ -385,13 +420,29 @@ describe('a CSV statement', () => {
     'Your closing balance',
     'Balance fwd',
     'Brought fwd',
+    'Previous statement balance',
+    'Opening ledger balance',
+    'Opening available balance',
+    'Opening account balance',
+    'Beginning ledger balance',
+    'Ending statement balance',
+    'Statement opening balance',
+    'Account opening balance',
+    'Your opening balance',
+    'The balance on your account at 30th April 2026',
+    'Last statement balance: £94.00 CR',
+    'Statement balance US$94.00',
+    'Next page balance EUR',
+    'Balance carried down',
+    'Bal c/d',
+    'Balance brought fwd HSBC',
   ])('skips %s', (row) => {
     const read = rowsOf(readStatement(csv('Date,Description,Amount', `2026-04-23,${row},-9.00`, '2026-04-24,A,-1.00')));
     expect(read.rows.map((r) => r.cents)).toEqual([-100]);
     expect(read.skipped).toEqual([{ line: 2, why: expect.stringMatching(/balance/) }]);
   });
 
-  it.each(['Type', 'Transaction type'])('skips a balance named under %s', (header) => {
+  it.each(['Type', 'Transaction type', 'Trans type', 'Trans. type'])('skips a balance named under %s', (header) => {
     const text = csv(
       `Date,${header},Description,Amount`,
       '2026-04-21,Opening balance,Main account,500.00',
@@ -401,13 +452,57 @@ describe('a CSV statement', () => {
     expect([read.rows.map((r) => r.cents), read.skipped.map((s) => s.line)]).toEqual([[-100], [2]]);
   });
 
-  it.each(['NEW BALANCE LEEDS', 'NEW BALANCE', 'BALANCE TRANSFER', 'CREDIT BALANCE REFUND', 'BALANCE YOGA STUDIO'])(
-    'keeps %s',
-    (name) => {
-      const text = csv('Date,Description,Amount', `2026-04-23,${name},-9.00`);
-      expect(rowsOf(readStatement(text)).rows).toHaveLength(1);
-    },
-  );
+  it.each([
+    'NEW BALANCE LEEDS',
+    'NEW BALANCE',
+    'BALANCE TRANSFER',
+    'CREDIT BALANCE REFUND',
+    'BALANCE YOGA STUDIO',
+    'BALANCE DUE PLUMBER',
+    'STATEMENT PRINT FEE',
+  ])('keeps %s', (name) => {
+    const text = csv('Date,Description,Amount', `2026-04-23,${name},-9.00`);
+    expect(rowsOf(readStatement(text)).rows).toHaveLength(1);
+  });
+
+  describe('with a balance named outside the description', () => {
+    const EARLY = 'Date,Amount,Description,Memo,Ref';
+    const good = ['2026-04-21,-5.00,A,x,r1', '2026-04-22,-6.00,B,y,r2'];
+    const read = (...lines: string[]) => rowsOf(readStatement(csv(...lines), undefined, { kind: 'checking' }));
+    const balance = (line: number) => ({ line, why: expect.stringMatching(/balance/) });
+
+    it.each(['1,234.56', '1,234.56 CR', '1,', '1,-', '1,n/a'])(
+      'skips the line when the description holds no text: %s',
+      (amount) => {
+        const { rows, skipped, uneven } = read(EARLY, ...good, `2026-04-23,${amount},Closing balance`);
+        expect([rows.map((r) => r.cents), skipped, uneven]).toEqual([[-500, -600], [balance(4)], undefined]);
+      },
+    );
+
+    it('skips it beside an empty description', () => {
+      const lines = ['2026-04-21,Opening balance,,500.00', '2026-04-22,Card,A,-1.00'];
+      const { rows, skipped } = read('Date,Transaction,Description,Amount', ...lines);
+      expect([rows.map((r) => r.cents), skipped]).toEqual([[-100], [balance(2)]]);
+    });
+
+    it('reads the line when the description is text', () => {
+      expect(read(EARLY, ...good, '2026-04-23,-7.00,C,Statement balance,r3').rows.map((r) => r.cents)).toEqual([
+        -500, -600, -700,
+      ]);
+    });
+
+    it('goes by the description that a mapping names, not by the header', () => {
+      const mapping: CsvMapping = {
+        date: 0,
+        description: [3],
+        dateOrder: 'ymd',
+        decimal: '.',
+        amount: { column: 1, flip: false },
+      };
+      const text = csv(EARLY, '2026-04-21,-5.00,Closing balance,A,r1', '2026-04-22,-6.00,B,Closing balance,r2');
+      expect(rowsOf(readStatement(text, mapping)).rows.map((r) => r.cents)).toEqual([-500]);
+    });
+  });
 
   it('refuses unsigned amounts whose direction is in another column', () => {
     const text = csv('Date,Description,Type,Amount', '25/04/2026,LIDL,Debit,23.40', '26/04/2026,SALARY,Credit,900.00');
@@ -525,6 +620,38 @@ describe('a CSV statement', () => {
 
     it('is not taken for the own one when its cell names something else', () => {
       expect(linesOf(skippedIn('GBP', '2026-04-23,A,-1.00,BTC', '2026-04-24,B,-1.00,'))).toEqual([2]);
+    });
+
+    it('is said to be unknown when its cell holds a name that is no code', () => {
+      expect(skippedIn('EUR', '2026-04-23,A,-1.00,Euro', '2026-04-24,B,-1.00,EUR')).toEqual([
+        { line: 2, why: expect.stringMatching(/doesn't know/) },
+      ]);
+    });
+
+    it("is the accounts' own for a cell that says nothing", () => {
+      expect(skippedIn('GBP', '2026-04-23,A,-1.00,-', '2026-04-24,B,-1.00,n/a', '2026-04-25,C,-1.00,N/A')).toEqual([]);
+    });
+
+    it('is no number, which another cell must have moved there', () => {
+      const why = expect.stringMatching(/don't match/);
+      const skippedOf = (...lines: string[]) =>
+        rowsOf(readStatement(csv(...lines), undefined, { kind: 'checking', currency: 'GBP' })).skipped;
+      for (const moved of ['TEA, 5,-2.00', 'TEA, 5,-£2.00', 'B,-2.00,826'])
+        expect(skippedOf('Date,Description,Amount,Currency', '2026-04-23,A,-1.00,GBP', `2026-04-24,${moved}`)).toEqual([
+          { line: 3, why },
+        ]);
+      const early = ['2026-04-21,-5.00,GBP,A,x', '2026-04-22,-1,234.56,GBP,RENT'];
+      expect(skippedOf('Date,Amount,Currency,Description,Memo', ...early)).toEqual([{ line: 3, why }]);
+    });
+
+    it.each([
+      ['Currency code', 1],
+      ['CCY', 1],
+      ['Account currency', 1],
+      ['Transaction currency', 2],
+    ])('is read under %s, or not', (header, count) => {
+      const text = csv(`Date,Description,Amount,${header}`, '2026-04-23,A,-1.00,EUR', '2026-04-24,B,-1.00,GBP');
+      expect(rowsOf(readStatement(text, undefined, { currency: 'GBP' })).rows).toHaveLength(count);
     });
 
     it('can be named by the header of the amounts', () => {

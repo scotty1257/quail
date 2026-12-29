@@ -96,7 +96,8 @@ export type Read =
       mapping?: CsvMapping;
       /**
        * The lines of a CSV file leave out empty cells at their end. A comma that belongs to a cell can then have moved an
-       * amount without a sign of it, so the owner has to check the amounts.
+       * amount without a sign of it, so the owner has to check the amounts. Also set when a transaction was skipped for
+       * having more cells than the header: the same may have happened to others.
        */
       uneven?: true;
       /** An OFX file's. A CSV file can name one for each row, and rows in another than the accounts' are skipped. */
