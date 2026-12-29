@@ -793,9 +793,12 @@ describe('every tool in the background', () => {
       ]),
       'waiting for you': here([
         ...['memory save', 'notes add', 'todos add', 'todos done', 'reminders add', 'reminders add_event'],
+        ...(canSandbox ? ['run_command'] : []),
       ]),
+      // It runs in the sandbox or not at all.
+      ...(!canSandbox && { 'bad arguments': ['run_command'] }),
       'not in the background': here([
-        ...['memory delete', 'notes delete', 'todos delete', 'fetch_url', 'run_command'],
+        ...['memory delete', 'notes delete', 'todos delete', 'fetch_url'],
         ...['apps', 'look', 'screenshot', 'click', 'type', 'key', 'scroll', 'focus'].map((a) => `screen ${a}`),
         ...['open', 'info', 'view', 'zoom', 'pan', 'clip', 'color', 'select', 'flag'].map((a) => `view3d ${a}`),
         ...['view3d snapshot', 'view3d reset', 'mockup show', 'mockup look', 'mockup list', 'mockup remove'],

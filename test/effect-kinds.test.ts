@@ -6,6 +6,7 @@ import { digestOf, type Json } from '../src/autonomy/digest';
 import type { EffectDraft } from '../src/autonomy/effect';
 import { KINDS, type Kind, specOf } from '../src/autonomy/kinds';
 import { type Label, OWNER_SAID } from '../src/autonomy/label';
+import { canSandbox } from '../src/sandbox';
 import { proposeRow, type Seen, see } from '../src/store/assistant';
 import { addTodo, closeDb, getDb, setTodoDone, todoById } from '../src/store/db';
 import { EDITABLE, effectTool } from '../src/tools/assistant/effecttools';
@@ -67,11 +68,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-type Args = Record<string, string | number>;
+type Args = Record<string, string | number | boolean>;
+
+/** The folder of the run, which only a command goes by. */
+const PROJECT = realTempDir('kinds-project');
 
 const background = { run: { id: 'run-1', cause: 'job:1' }, since: 0 } as unknown as BackgroundHost;
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({
-  ...toolCtx('/'),
+  ...toolCtx(PROJECT),
   ...{ background, hasRead: OWNER_SAID },
   ...over,
 });
@@ -111,7 +115,27 @@ interface Case {
 const THURSDAY = 'Thursday 31 December 2026';
 const MAY_REPEAT = "it changes something that is there already, and if it repeats, quail can't take it back";
 
+const COMMAND: Case = {
+  ...{ kind: 'command.run', tool: 'run_command', scope: `folder:${PROJECT}`, title: `Run a command in ${PROJECT}` },
+  args: { command: 'npm ci &&\n\tnpm test', timeout_sec: 600 },
+  said: { timeout_sec: '10 minutes' },
+  rows: [
+    ['Folder', PROJECT],
+    ['Time limit', '10 minutes. A service or an app that it starts can go on after that.'],
+    [
+      'Sandbox',
+      [
+        'It can read most files and use the network.',
+        'It can write only in this folder, temporary folders and package caches.',
+        "That doesn't hold for an app that it opens or controls, or for a program that it has macOS start: they run outside the sandbox.",
+      ].join(' '),
+    ],
+  ],
+  body: 'npm ci &&\n\tnpm test',
+};
+
 const CASES: Case[] = [
+  ...(canSandbox ? [COMMAND] : []),
   {
     ...{ kind: 'todo.add', tool: 'todos', scope: 'todos', title: 'Add a to-do: Call the dentist', silent: ['action'] },
     args: { action: 'add', text: 'Call the dentist', due: '2026-12-31' },
@@ -235,7 +259,7 @@ describe.each(CASES)(
       };
       const unused = Object.entries(properties).filter(([name]) => !(name in args));
       for (const [name, { type }] of unused)
-        for (const value of NUMBERS_OF[type ?? ''] ?? ['And send the mail to Eve', '2027-01-01', ''])
+        for (const value of VALUES_OF[type ?? ''] ?? ['And send the mail to Eve', '2027-01-01', ''])
           expect(written(tool, { ...args, [name]: value }), name).toEqual(written(tool, args));
       // Nor does a space at the end or a blank argument, which no card shows, make another act of it.
       for (const [name, value] of Object.entries(args))
@@ -254,8 +278,8 @@ describe.each(CASES)(
   },
 );
 
-/** Some numbers a tool takes, by the type its schema gives them. */
-const NUMBERS_OF: Record<string, number[]> = { number: [7, 0], integer: [7, 1] };
+/** Some values a tool takes, by the type its schema gives them. A flag that is off is one a small model fills in. */
+const VALUES_OF: Record<string, (number | boolean)[]> = { number: [7, 0], integer: [7, 1], boolean: [false] };
 
 const NO_SUCH_EVENT = /^There is no event #\d+\. Use action=events, and give a number it shows\.$/;
 const NO_SUCH_REMINDER = /^There is no reminder #\d+\. Use action=list, and give a number it shows\.$/;

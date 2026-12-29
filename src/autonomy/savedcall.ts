@@ -5,6 +5,7 @@ import { configPath } from '../paths';
 import { type Rules, unattendedSettings } from '../settings';
 import { effectTool } from '../tools/assistant/effecttools';
 import { parseArgs, type ToolContext, type ToolDef } from '../tools/registry';
+import { proposedFolder } from '../tools/shell';
 import { contextWithoutSession, type EffectSource } from './actions';
 import type { Json } from './digest';
 import type { EffectDraft, EffectRow } from './effect';
@@ -36,9 +37,14 @@ const sourceOf = (row: EffectRow): EffectSource => ({
   ...{ mission: row.mission ?? undefined, job: row.job ?? undefined, run: row.run ?? undefined },
 });
 
-/** What the tool was asked with the first time. In a chat some give another place, such as the list set as default. */
+/**
+ * What the tool was asked with the first time. In a chat some give another place, such as the list set as default. A
+ * command runs in the folder of its session, which only the row's place names: the owner's rules there count as well.
+ */
 function contextOf(row: EffectRow, config: Config, signal: AbortSignal): ToolContext {
-  const ctx = contextWithoutSession(sourceOf(row), row.control, signal, config);
+  const bare = contextWithoutSession(sourceOf(row), row.control, signal, config);
+  const folder = row.kind === 'command.run' ? proposedFolder(row.scope) : undefined;
+  const ctx = folder === undefined ? bare : { ...bare, cwd: folder };
   if (!isFromChat(row)) return ctx;
   return { ...ctx, background: undefined, carries: () => ({ ...ctx.carries(), background: false }) };
 }

@@ -1,6 +1,7 @@
 import { NotDone, type Performer } from '../effect';
 import type { Kind } from '../kinds';
 import { APPLE } from './apple';
+import { COMMANDS } from './command';
 import { QUAILS_OWN } from './quail';
 
 /**
@@ -18,6 +19,7 @@ const notYet: Performer = {
 const PERFORMERS: Record<Kind, Performer> = {
   ...QUAILS_OWN,
   ...APPLE,
+  ...COMMANDS,
   'event.invite': notYet,
   'mail.draft': notYet,
   'mail.file': notYet,
@@ -27,7 +29,6 @@ const PERFORMERS: Record<Kind, Performer> = {
   'message.send': notYet,
   'file.write': notYet,
   'file.move': notYet,
-  'command.run': notYet,
   'skill.run': notYet,
   'skill.finish': notYet,
   // For good: the owner starts a mission on its own page, and no tool proposes one.

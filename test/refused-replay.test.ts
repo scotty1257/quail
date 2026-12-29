@@ -19,6 +19,7 @@ import { readQuestion } from '../src/interaction/question';
 import { NOTHING_WRITTEN } from '../src/interaction/refusals';
 import { replayFrames } from '../src/interaction/replay';
 import { configPath } from '../src/paths';
+import { canSandbox } from '../src/sandbox';
 import { addGrant, startRunning } from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
 import { readFileTool } from '../src/tools/fs';
@@ -516,12 +517,19 @@ describe('a reopened call that would leave something behind', () => {
     const url = 'https://a.example/x';
     expect(
       await sameAgain(s, add('one'), call('todos', { action: 'delete', id: 1 }), call('fetch_url', { url }), {
-        ...call('bash', { command: 'ls' }),
+        ...call('jobs', { action: 'list' }),
       }),
     ).toEqual(['not written down', ...Array(3).fill('not in the background')]);
     expect(
       await sameAgain(Object.assign(await session({}, 'chat'), { tools: [postTool], actions: NO_ACTIONS }), post('x')),
     ).toEqual(['not written down']);
+  });
+
+  it.runIf(canSandbox)('is a command, by whatever name the model called it, as it was live', async () => {
+    const command = "printf '%s' 'one\ntwo'";
+    expect(await sameAgain(await inBackground('job:1'), call('bash', { command }))).toEqual(['waiting for you']);
+    getDb().exec("CREATE TRIGGER broken BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect(await sameAgain(await inBackground('job:2'), call('bash', { command: 'ls' }))).toEqual(['not written down']);
   });
 
   it('came too late in a chat, as it was live', async () => {
@@ -545,10 +553,16 @@ describe('a reopened call that would leave something behind', () => {
     await turn(s, [add('one')]);
     const said = s.conversation.view.messages.find((m) => m.role === 'tool')?.content ?? '';
     expect(said).toMatch(/^Waiting for the owner: /);
-    for (const tool of ['fetch_url', 'read_file', 'run_command', 'logs_show'])
+    for (const tool of ['fetch_url', 'read_file', 'jobs', 'logs_show'])
       expect(reopened(saved(said, tool), []), tool).toEqual([{ output: '', summary: 'earlier' }]);
     expect(reopened(saved(said, 'todos'), [])).toEqual([{ output: said, summary: 'waiting for you' }]);
     // Two tools have this name, and the one that writes to Apple Notes acts.
     expect(reopened(saved(said, 'notes'), [])).toEqual([{ output: said, summary: 'waiting for you' }]);
+    // run_command acts in the background alone. In a chat it can print these words, and then says how it ended.
+    writeFileSync(join(project, 'said.txt'), said);
+    const chat = await session();
+    const [{ output }] = await turn(chat, [call('run_command', { command: 'cat said.txt' })]);
+    expect(output).toBe(`${said}\n[exit 0]`);
+    expect(reopened(chat.conversation.view.messages, chat.tools)).toEqual([{ output: '', summary: 'earlier' }]);
   });
 });
