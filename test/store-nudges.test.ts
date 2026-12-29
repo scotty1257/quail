@@ -1001,6 +1001,19 @@ describe('whom the owner writes to', () => {
     expect(store.correspondent('bob@example.com')).toMatchObject({ name: 'Bob', last: NOW });
     expect(store.correspondent('eve@example.com')).toBeUndefined();
   });
+
+  it('says whom the owner wrote to most since a time, the one of last week before the one of last month', () => {
+    const wrote = (address: string, times: number, at: number) => {
+      for (let i = 0; i < times; i++) store.noteWritten([{ address }], at);
+    };
+    wrote('old@example.com', 9, NOW - 100);
+    wrote('bob@example.com', 1, NOW - 10);
+    wrote(ANA, 3, NOW - 20);
+    wrote('eve@example.com', 1, NOW - 5);
+    expect(store.mostWritten(NOW - 50, 10)).toEqual([ANA, 'eve@example.com', 'bob@example.com']);
+    expect(store.mostWritten(NOW - 50, 1)).toEqual([ANA]);
+    expect(store.mostWritten(NOW, 10)).toEqual([]);
+  });
 });
 
 /** What stands in a column that was damaged, and what an older or newer quail may have written there. */

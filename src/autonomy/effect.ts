@@ -122,7 +122,9 @@ export class NotDone extends Error {}
 export interface Performer {
   /**
    * Why what the owner was shown is out of date, from quail's own database alone: "Ana has written again since this was
-   * drafted." Asked before every claim.
+   * drafted." Asked before every claim. A yes to a card that says so counts, so what happens after it has to read
+   * differently: name when it was. What the owner can't agree to, such as a switch that is off, is for act() to refuse
+   * as well (NotDone).
    */
   stale?(e: EffectRow): string | undefined;
   /**

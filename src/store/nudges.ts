@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Surface } from '../autonomy/desk';
 import type { Json } from '../autonomy/digest';
 import type { EffectState } from '../autonomy/effect';
 import type { Label, Writer } from '../autonomy/label';
@@ -162,9 +163,6 @@ export const TOLD = `SELECT went FROM notices WHERE counts = 1 AND went > :now -
 export type NudgeState = 'new' | 'ready' | 'shown' | 'ended' | 'silent';
 /** What the owner did with it. 'later' is no stored one: it brings the nudge back. */
 export type Reacted = 'opened' | 'closed' | 'acted' | 'done' | 'later' | 'quiet' | 'sooner';
-
-/** Where the owner is when they press. 'passkey': a page on the web just after a passkey check. */
-type Surface = 'desktop' | 'terminal' | 'passkey' | 'web' | 'phone';
 
 /** What the model, the sorting or a rule answered about it. */
 export interface NudgeSaid extends Said {
@@ -783,3 +781,10 @@ export function correspondent(address: string): Correspondent | undefined {
   const row = getDb().prepare('SELECT * FROM correspondents WHERE address = ?').get(address.toLowerCase());
   return row && ({ ...row, name: row.name ?? undefined } as unknown as Correspondent);
 }
+
+/** Whom the owner has written to since then, whom they wrote to most first. */
+export const mostWritten = (since: number, most: number): string[] =>
+  getDb()
+    .prepare('SELECT address FROM correspondents WHERE last > ? ORDER BY written DESC, last DESC LIMIT ?')
+    .all(since, most)
+    .map(({ address }) => String(address));

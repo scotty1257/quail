@@ -333,6 +333,17 @@ describe('asking again', () => {
     expect(inbox()).toEqual([]); // a card that waits is no end of anything
   });
 
+  it('is not needed for news that was on the card when the owner said yes, and is for what came after it', async () => {
+    const mail = standIn('mail.send');
+    mail.stale = () => 'Ana wrote again at 14:20.';
+    const [read, older] = [held(), held()];
+    exec(`UPDATE effects SET why = 'Ana wrote again at 14:20.' WHERE id = ${read.id}`); // as YES leaves it
+    exec(`UPDATE effects SET why = 'Ana wrote again at 14:05.' WHERE id = ${older.id}`);
+    expect(await run(read.id)).toMatchObject({ state: 'done', why: null });
+    expect(await run(older.id)).toMatchObject({ state: 'waiting', why: 'Ana wrote again at 14:20.' });
+    expect(mail.did).toHaveLength(1);
+  });
+
   it('is what happens when the standing yes ended, or can’t be read', async () => {
     const mail = standIn('mail.send');
     store.startRunning(NOW);

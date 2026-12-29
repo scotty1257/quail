@@ -197,6 +197,12 @@ describe('a yes', () => {
     expect(yes(id)).toBe(0);
   });
 
+  it('keeps the news that was on the card, so that it isn’t asked about again', () => {
+    const id = addEffect({ why: 'It asks.' });
+    expect(yes(id, { news: 'Ana has written again.' })).toBe(1);
+    expect(effect(id)).toMatchObject({ state: 'held', why: 'Ana has written again.' });
+  });
+
   it.each(['declined', 'edited', 'expired', 'stopped', 'done', 'failed', 'unknown', 'sending', 'undone', 'held'])(
     'does not count for a row that is %s',
     (state) => {
@@ -397,6 +403,138 @@ describe('what no longer makes sense', () => {
       { title: store.UNREADABLE, label: UNLABELLED },
     ]);
     expect(store.withdraw(999, 'No such row.', NOW)).toBe(false);
+  });
+});
+
+describe('what the owner does to a row', () => {
+  const stateOf = (id: number) => effect(id)?.state;
+  const heard = (id: number) => all('SELECT kind FROM inbox WHERE external = :e ORDER BY id', { e: `effect:${id}` });
+
+  it('turns down the card they read, once, and says where', () => {
+    const id = addEffect({ why: 'Quail always asks before this.' });
+    const turnDown = (o: Row = {}) =>
+      changes(store.TURN_DOWN, { id, digest: digest(id), state: 'declined', on: 'phone', now: NOW, ...o });
+    expect(turnDown({ digest: 'another card' })).toBe(0);
+    expect(turnDown()).toBe(1);
+    expect(effect(id)).toMatchObject({ state: 'declined', decided: NOW, decided_by: 'owner', decided_on: 'phone' });
+    expect(turnDown({ state: 'edited' })).toBe(0);
+  });
+
+  it('stops what is held, whoever let it through, and nothing that has begun', () => {
+    const [byQuail, byOwner] = [heldBy(grant()), addEffect({ state: 'held', due: NOW, decided_by: 'owner' })];
+    expect([byQuail, byOwner].map((id) => store.stopHeld(id, NOW + 1))).toEqual([true, true]);
+    expect([byQuail, byOwner].map(stateOf)).toEqual(['stopped', 'stopped']);
+    expect(heard(byQuail)).toEqual([{ kind: 'effect.stopped' }]);
+    expect(store.stopHeld(byQuail, NOW + 2)).toBe(false);
+    expect(effect(byQuail)?.changed).toBe(NOW + 1);
+    for (const state of ['waiting', 'sending', 'done']) {
+      const id = addEffect({ state, decided_by: 'owner' });
+      expect(store.stopHeld(id, NOW)).toBe(false);
+      expect(stateOf(id)).toBe(state);
+    }
+    expect(heard(byQuail)).toHaveLength(1);
+  });
+
+  it('is not stopped when nobody could be told', () => {
+    const id = heldBy(grant());
+    refuse('inbox');
+    expect(() => store.stopHeld(id, NOW)).toThrow('no room');
+    expect(stateOf(id)).toBe('held');
+  });
+
+  it('sends now what is held for later, and never what waits for a yes', () => {
+    store.startRunning(NOW);
+    const later = heldBy(grant(), { due: NOW + HOUR });
+    expect(claim(later)).toBe(0);
+    expect(changes(store.SEND_NOW, { id: later, now: NOW })).toBe(1);
+    expect(claim(later)).toBe(1);
+    const card = addEffect();
+    expect(changes(store.SEND_NOW, { id: card, now: NOW })).toBe(0);
+    expect(effect(card)).toMatchObject({ state: 'waiting', due: null });
+    // It only ever makes it sooner: one that is due already keeps the time that says since when.
+    const due = heldBy(Number(effect(later)?.grant_id), { due: NOW - MINUTE });
+    changes(store.SEND_NOW, { id: due, now: NOW });
+    expect(effect(due)?.due).toBe(NOW - MINUTE);
+  });
+
+  it('takes back what was done, and says once that a standing yes was wrong', () => {
+    const id = heldBy(grant(), { state: 'done' });
+    expect(changes(store.WRONG, { id, now: NOW + 1 })).toBe(1);
+    expect(changes(store.WRONG, { id, now: NOW + 2 })).toBe(0);
+    expect(effect(id)).toMatchObject({ state: 'done', wrong: NOW + 1, changed: NOW });
+    expect(changes(store.UNDONE, { id, now: NOW + 3 })).toBe(1);
+    expect(effect(id)).toMatchObject({ state: 'undone', changed: NOW + 3 });
+    expect(changes(store.UNDONE, { id, now: NOW + 4 })).toBe(0);
+    // Their own yes has no standing yes to be wrong about.
+    expect(changes(store.WRONG, { id: addEffect({ state: 'done', decided_by: 'owner' }), now: NOW })).toBe(0);
+  });
+
+  it('gives a card another reason only while it is one', () => {
+    const [card, done] = [addEffect(), addEffect({ state: 'done', decided_by: 'owner' })];
+    const says = (id: number) => changes(store.ASKS_BECAUSE, { id, why: 'Ana has written again.', now: NOW + 5 });
+    expect([says(card), says(done)]).toEqual([1, 0]);
+    expect(effect(card)).toMatchObject({ why: 'Ana has written again.', changed: NOW + 5 });
+  });
+});
+
+describe('an offer that was put away', () => {
+  const offers = (now = NOW) => all(store.OFFERABLE, { now }).map((o) => o.scope);
+  const putOff = (until: number) => changes(store.PUT_OFF, { kind: 'mail.send', scope: `to:${ANA}`, until, now: NOW });
+
+  it('comes back when its time is over, and the last answer counts', () => {
+    addEffect({ state: 'done', decided_by: 'owner', decided: NOW });
+    expect(offers()).toEqual([`to:${ANA}`]);
+    putOff(NOW + DAY);
+    expect(offers()).toEqual([]);
+    expect(offers(NOW + DAY)).toEqual([`to:${ANA}`]);
+    putOff(NOW + 2 * DAY);
+    expect(offers(NOW + DAY)).toEqual([]);
+  });
+});
+
+describe('a place to choose', () => {
+  const event = (calendar: string, canChange: boolean) => ({
+    ...{ title: 'Dentist', calendar, start: '2026-12-31 14:00:00', end: '2026-12-31 14:45:00' },
+    ...{ allDay: false, repeats: false, guests: 0, canChange },
+  });
+
+  it('is a list or a calendar that a look-up showed, and that can be changed', () => {
+    const label = OWNER_SAID;
+    const note = (items: Parameters<typeof store.see>[0], at: number) => store.see(items, at);
+    const milk = { title: 'Milk', list: 'Groceries', due: null };
+    note([{ what: 'reminder', external: 'r1', label, data: milk }], NOW);
+    note([{ what: 'reminder', external: 'r2', label, data: { ...milk, list: 'Home' } }], NOW + 1);
+    note([{ what: 'reminder', external: 'r3', label, data: { ...milk, title: 'Eggs' } }], NOW + 2);
+    note([{ what: 'event', external: 'e1', label, data: event('Home', true) }], NOW);
+    note([{ what: 'event', external: 'e2', label, data: event('Birthdays', false) }], NOW);
+    insert('seen', { what: 'reminder', external: 'r4', data: '{"list":7}', label: '{}', at: NOW + 3 });
+    expect(store.seenPlaces('reminder')).toEqual(['Groceries', 'Home']);
+    expect(store.seenPlaces('event')).toEqual(['Home']);
+  });
+});
+
+describe('a question', () => {
+  const ask = (o: Row = {}) =>
+    insert('questions', {
+      runner: 'missions',
+      ref: 'm1',
+      text: 'Which day?',
+      label: JSON.stringify(FROM_ANA),
+      until: NOW + DAY,
+      made: NOW,
+      changed: NOW,
+      ...o,
+    });
+  const reply = (id: number, answer: string, now = NOW) => get(store.REPLY, { id, answer, on: 'web', now });
+
+  it('is answered once, and while somebody waits for it', () => {
+    const id = ask();
+    expect(store.parseQuestion(reply(id, 'Thursday'))).toMatchObject({
+      ...{ id, state: 'answered', answer: 'Thursday', answered_on: 'web' },
+    });
+    expect(reply(id, 'Friday')).toBeUndefined();
+    expect(reply(ask({ until: NOW }), 'Thursday')).toBeUndefined();
+    expect(reply(ask({ state: 'lapsed' }), 'Thursday')).toBeUndefined();
   });
 });
 
@@ -701,6 +839,26 @@ describe('standing yeses', () => {
     expect(end()).toBe(0);
     expect(store.readGrants(NOW).map((g) => g.id)).toEqual([other]);
     grant();
+  });
+
+  it('are listed with what the owner agreed to, those that ended lately too', () => {
+    const [lasting, short, old] = [
+      grant(),
+      grant({ scope: 'to:a', expires: NOW + DAY }),
+      grant({ scope: 'to:b', expires: NOW + HOUR }),
+    ];
+    exec(`UPDATE grants SET ended = ${NOW + 5}, ended_why = 'You ended it.' WHERE id = ${lasting}`);
+    expect(store.grantRecord(lasting)).toEqual({
+      ...{ id: lasting, ...GRANT, said: 'Answer Ana by itself.', made: NOW },
+      ...{ ended: NOW + 5, endedWhy: 'You ended it.' },
+    });
+    expect(store.grantRecord(short)?.ended).toBeUndefined();
+    expect(store.grantRecords(NOW).map(({ id }) => id)).toEqual([lasting, short, old]);
+    // Since then: neither what was ended before it, nor what had run out by then.
+    expect(store.grantRecords(NOW + HOUR).map(({ id }) => id)).toEqual([short]);
+    exec("UPDATE grants SET reads_from = 'x'");
+    expect(store.grantRecords(NOW)).toEqual([]);
+    expect(store.grantRecord(short)).toBeUndefined();
   });
 
   it('come from the Mac alone', () => {
@@ -1260,6 +1418,14 @@ describe('looking things up', () => {
       ANSWERED: 'INDEX effects_record (kind=? AND scope=? AND changed>?)',
       HELD_TO_NEW: 'INDEX effects_grant (grant_id=?)',
       TAKEN_BACK: 'INDEX effects_record (kind=? AND scope=?)',
+      TURN_DOWN: KEY,
+      STOP: KEY,
+      SEND_NOW: KEY,
+      UNDONE: KEY,
+      WRONG: KEY,
+      ASKS_BECAUSE: KEY,
+      REPLY: KEY,
+      PUT_OFF: '',
       SEE: 'INDEX sqlite_autoindex_seen_1 (what=? AND external=? AND data=?)',
     };
     expect(STATEMENTS.map(([name]) => name).sort()).toEqual(Object.keys(by).sort());

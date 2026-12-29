@@ -35,7 +35,7 @@ function postedActs(): Posted[] {
 }
 
 /** The job whose run asked something. */
-const jobOfRun = (run: string | undefined) =>
+export const jobOfRun = (run: string | undefined) =>
   parseJob(
     getDb()
       .prepare('SELECT jobs.* FROM runs JOIN jobs ON jobs.id = runs.job WHERE runs.id = ?')

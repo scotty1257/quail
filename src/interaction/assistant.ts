@@ -1,0 +1,259 @@
+import type { EffectShown, EffectState } from '../autonomy/effect';
+import type { Grant } from '../autonomy/grant';
+import type { DataKind } from '../autonomy/label';
+import type { Outcome } from '../autonomy/outcomes';
+import type { AssistantNotice, KeeperState, SourceHealth, SourceName } from '../keeper/types';
+
+/**
+ * What every surface shows of the assistant: the shape of the page, and the words of a notification
+ * (docs/superpowers/specs/2026-12-27-assistant/01-core.md, 16). The page bundles this file, so it loads types alone.
+ */
+
+/** What the Assistant page, `/assistant` and `quail assistant` all draw. src/autonomy/desk.ts builds it. */
+export interface AssistantView {
+  /** Higher than before when there may be something new to read. */
+  rev: number;
+  /** The engine's clock when it made this. A page counts down with it, not with its own. */
+  now: number;
+  on: boolean;
+  state: KeeperState;
+  paused?: { since: number; until?: number };
+  /** When the database was found to be another one, while the owner has not pressed Resume since. */
+  recordsReplaced?: number;
+  /** The one line under the title. */
+  status: string;
+  waiting: EffectView[];
+  questions: QuestionView[];
+  held: EffectView[];
+  unknown: EffectView[];
+  grants: GrantView[];
+  /** Standing yeses that ended in the last 14 days. */
+  ended: GrantView[];
+  offers: OfferView[];
+  starters: StarterView[];
+  sources: SourceView[];
+  /** The questions of setup, each with how it stands. */
+  outcomes: OutcomeView[];
+  model: { name: string; hosted: boolean };
+  spending: { today: number; most: number; unknown: number };
+  recording: ('screen' | 'demonstration' | 'call' | 'live')[];
+  /** Set while assistant.phone is on. */
+  phone?: { reaches: boolean; devices: string[] };
+  /** Initiative's own part of the page. That feature says what is in it. */
+  initiative?: unknown;
+  /** The missions' part, in the same way. */
+  missions?: unknown;
+}
+
+export interface OutcomeView {
+  name: Outcome['name'];
+  asks: string;
+  /** What the owner answered; absent: not yet. */
+  say?: 'yes' | 'here' | 'no';
+  /**
+   * The sentence of each standing yes that a yes or 'here' gives, a line each, to stand under the question. Absent when it
+   * gives none that isn't in force. The desk wants back what the owner read of it (Desk.setUp).
+   */
+  gives?: string;
+  /** Answered with a yes, and yet nothing would happen: what is missing. */
+  missing?: string;
+}
+
+export interface EffectView {
+  id: number;
+  digest: string;
+  kind: string;
+  shown: EffectShown;
+  state: EffectState;
+  /** A card: why it asks ("Quail asks because: ..." stands before it). Held: why it was put off. Else what went wrong. */
+  why?: string;
+  /** What led to it, by code from the inbox rows: "a mail from ana@example.com, 27 December 09:12". */
+  because: string[];
+  /** "Left out: 3 mails, ...". */
+  leftOut?: string;
+  /** "Quail has seen no mail between you and this address." Worked out when it is drawn, so it isn't in the digest. */
+  heed?: string;
+  receipt?: string;
+  /** "You, on the Mac", "You, on your iPhone", "Allowed since 3 December". */
+  decided?: string;
+  /** Held: when it goes out. Absent: nobody is here to stop it, so the time starts when the owner is back. */
+  due?: number;
+  /** A card: when it was made. Everything else: when it last changed. */
+  at: number;
+  can: ('answer' | 'change' | 'fromNowOn' | 'takeBack' | 'sendNow' | 'settle' | 'again' | 'wrong')[];
+  /** With 'change' in `can`: what the owner may change, with what it is now. */
+  fields?: { name: string; label: string; type: 'line' | 'text' | 'when' | 'minutes' | 'inputs'; value: string }[];
+  /** The sentence of the standing yes this card can give, and under it what still asks. */
+  offer?: string;
+  stillAsks?: string;
+  /** Why this card can't give one. Never with `offer`. */
+  noOffer?: string;
+  sessionUid?: string;
+}
+
+export interface QuestionView {
+  id: number;
+  text: string;
+  choices: string[];
+  /** What quail does when nobody answers in time. */
+  otherwise?: string;
+  because: string[];
+  until: number;
+  sessionUid?: string;
+}
+
+/**
+ * A standing yes. It has all of the Grant, so that the page can work out what a new one at the same place would be, with
+ * widened() and grantSentence(), before the owner agrees to it.
+ */
+export interface GrantView {
+  id: number;
+  kind: string;
+  scope: string;
+  from: Grant['from'];
+  mayTell: readonly DataKind[];
+  /** "Send mail to ana@example.com". */
+  title: string;
+  said: string;
+  /** When the owner allowed it: the day a new one says it takes the place of. */
+  made: number;
+  /** "On trial, 2 of 5" or "Trusted". Absent for what can be undone. */
+  stage?: string;
+  /** Why it is on trial again. */
+  trialWhy?: string;
+  /** "You took back 3 of the last 10. Go on?" */
+  takenBack?: string;
+  used: number;
+  usedToday: number;
+  perDay: number;
+  lastUsed?: number;
+  expires: number;
+  mission?: string;
+  ended?: { at: number; why: string };
+}
+
+export interface OfferView {
+  from: { effect: number };
+  said: string;
+  /** "You have said yes to this 3 times in a row." */
+  record: string;
+  /** "In the last 30 days it would have covered 3 of the 4 you answered." */
+  covers: string;
+  stillAsks: string;
+}
+
+export interface StarterView {
+  name: string;
+  /** What it lets quail do, as the line beside its button. */
+  said: string;
+  ticked: boolean;
+  /** All it gives is in force. */
+  on: boolean;
+  /** Whose words may lead to it, and what it may tell. Absent where that depends on the place. */
+  from?: Grant['from'];
+  mayTell?: readonly DataKind[];
+  /**
+   * What the owner agrees to: the sentence of each standing yes it gives, a line each. Absent with a place to choose: then
+   * the desk's first answer has it (Told.said in src/autonomy/desk.ts).
+   */
+  gives?: string;
+  /** Why it can't be given now, and what to do. */
+  problem?: string;
+  place?: { label: string; typed: boolean; choices: string[] };
+}
+
+export interface SourceView extends SourceHealth {
+  name: SourceName;
+  label: string;
+  on: boolean;
+  looked?: number;
+  /** Its data goes to a hosted model. */
+  shared: { kind: DataKind; on: boolean }[];
+}
+
+const two = (n: number) => String(n).padStart(2, '0');
+
+/** clockSaid() of src/autonomy/said.ts for a notification that goes up now. That file can't be loaded here. */
+function clock(at: number): string {
+  const then = new Date(at);
+  const time = `${two(then.getHours())}:${two(then.getMinutes())}`;
+  if (then.toDateString() === new Date().toDateString()) return time;
+  return `${time} on ${then.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`;
+}
+
+type NoticeOf<W extends AssistantNotice['what']> = Extract<AssistantNotice, { what: W }>;
+type NoticeText = { title: string; body: string };
+
+/** A card's title in the middle of a sentence: "send a mail to ana@example.com". */
+const inSentence = (title: string): string => title.charAt(0).toLowerCase() + title.slice(1);
+
+function waitingText({ count, title }: NoticeOf<'waiting'>): NoticeText {
+  const body = count > 1 ? `${count} actions need your answer.` : 'An action needs your answer.';
+  return {
+    title: 'Quail is waiting for you',
+    body: title !== undefined && count === 1 ? `${title}. It needs your answer.` : body,
+  };
+}
+
+function heldText({ due, title, again, screen }: NoticeOf<'held'>): NoticeText {
+  const will = title === undefined ? 'send something' : inSentence(title);
+  const when = `${screen ? 'It starts' : 'It goes out'} at ${clock(due)}.`;
+  return {
+    title: `Quail is about to ${screen ? 'use your screen' : will}`,
+    body: again ? `It was held while you were away. ${when}` : when,
+  };
+}
+
+const unknownText = ({ title }: NoticeOf<'unknown'>): NoticeText =>
+  title === undefined
+    ? { title: "Quail isn't sure something was sent", body: 'Look at it on the Assistant page.' }
+    : { title: "Quail isn't sure this was done", body: `${title}. Look at it on the Assistant page.` };
+
+function nudgeText({ kind, title, text, more = 0 }: NoticeOf<'nudge'>, details: boolean): NoticeText {
+  if (details) return { title, body: more ? `${text} And ${more} more on the Assistant page.` : text };
+  if (kind === 'leave') return { title: 'Time to leave', body: 'Open Quail to see where to.' };
+  return more
+    ? { title: `Quail has ${more + 1} things for you`, body: 'Open the Assistant page to see them.' }
+    : { title: 'Quail has something for you', body: 'Open the Assistant page to see it.' };
+}
+
+function missionText({ came, title }: NoticeOf<'mission'>): NoticeText {
+  const about = title === undefined ? '' : `: ${title}`;
+  return came === 'done'
+    ? { title: `A mission is done${about}`, body: 'Open the Assistant page to see what came of it.' }
+    : { title: `A mission is back with you${about}`, body: 'Open the Assistant page to see where it stands.' };
+}
+
+/** It goes up when the summary comes, so the hour says which one that is. From 14:00 on it is about the next day. */
+function digestText({ count, events }: NoticeOf<'digest'>): NoticeText {
+  const hour = new Date().getHours();
+  const which = hour < 12 ? 'morning summary' : hour < 17 ? 'summary' : 'evening summary';
+  const news = count ? `${count} ${count === 1 ? 'thing' : 'things'}` : '';
+  const day = events ? `what's on ${hour < 14 ? 'today' : 'tomorrow'}` : '';
+  const said = news && day ? `${news}, and ${day}` : news || day || 'nothing new';
+  return { title: `Your ${which}`, body: `${said.charAt(0).toUpperCase()}${said.slice(1)}.` };
+}
+
+/**
+ * The words of a notification. It can stand on a locked screen, so it names nothing unless the owner allowed that
+ * (`details`: assistant.noticeDetails).
+ */
+export function noticeText(n: AssistantNotice, details: boolean): { title: string; body: string } {
+  const title = details && 'title' in n ? n.title : undefined;
+  switch (n.what) {
+    case 'waiting':
+      return waitingText({ ...n, title });
+    case 'held':
+      return heldText({ ...n, title });
+    case 'unknown':
+      return unknownText({ ...n, title });
+    case 'source':
+      return { title: `Quail can't read your ${n.source} any more`, body: 'Open the Assistant page to see why.' };
+    case 'nudge':
+      return nudgeText(n, details);
+    case 'mission':
+      return missionText({ ...n, title });
+    case 'digest':
+      return digestText(n);
+  }
+}

@@ -43,3 +43,13 @@ export function widened(d: GrantDraft, live?: GrantDraft): GrantDraft {
     expires: Math.max(live.expires, d.expires),
   };
 }
+
+/**
+ * What the owner's yes to a mission's first mail to somebody gives: one reminder a day to them, in that mission alone, and
+ * only when nobody else's words led to it. offerFor() can't make this one, since nobody has written back yet.
+ */
+export function offerInMission(address: string, mission: string, until: number): GrantDraft {
+  const person = address.toLowerCase();
+  const place = { kind: 'mail.send', scope: `to:${person}`, mission };
+  return { ...place, from: [`mail:${person}`], mayTell: [], perDay: 1, expires: until };
+}

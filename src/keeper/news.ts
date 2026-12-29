@@ -240,7 +240,7 @@ export class News {
 }
 
 /** Ends a question and says so in the inbox, in one. False when the owner has answered it by now. */
-function lapse(id: number, now: number): boolean {
+export function lapse(id: number, now: number): boolean {
   return inTransaction(() => {
     const row = getDb()
       .prepare("UPDATE questions SET state = 'lapsed', changed = :now WHERE id = :id AND state = 'open' RETURNING *")

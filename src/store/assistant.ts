@@ -27,10 +27,11 @@ export { ASSISTANT_SCHEMA } from './assistant-schema';
 
 /**
  * The owner's yes to the row they were shown (`:digest`), once, and only while it is of use. It is due at once, or when
- * they said it should go out.
+ * they said it should go out. `:news`: what they read on the card that is out of date about it (Performer.stale), which
+ * the claim then doesn't ask them about again.
  */
 export const YES = `UPDATE effects SET state = 'held', due = max(:now, coalesce(not_before, :now)),
-  decided = :now, decided_by = 'owner', decided_on = :on, grant_id = NULL, why = NULL, changed = :now
+  decided = :now, decided_by = 'owner', decided_on = :on, grant_id = NULL, why = :news, changed = :now
 WHERE id = :id AND state = 'waiting' AND digest = :digest AND expires > :now`;
 
 /**
@@ -108,6 +109,33 @@ WHERE id = :id AND state = 'held' AND due <= :now AND expires > :due
 /** Quail or a runner takes back what no longer makes sense. Not 'stopped', which says that the owner did it. */
 export const WITHDRAW = `UPDATE effects SET state = 'expired', why = :why, changed = :now
 WHERE id = :id AND state IN ('waiting', 'held')`;
+
+/** The owner's no to the card they read (`:digest`), or that they changed it: their own version is another row. */
+export const TURN_DOWN = `UPDATE effects SET state = :state, decided = :now, decided_by = 'owner', decided_on = :on,
+  changed = :now
+WHERE id = :id AND state = 'waiting' AND digest = :digest`;
+
+/** The owner's Stop. The kind and place asks for a day after it (STOPPED). No row changed: it is out, or it has ended. */
+export const STOP = `UPDATE effects SET state = 'stopped', changed = :now WHERE id = :id AND state = 'held'`;
+
+/**
+ * The owner's Send now. CLAIM goes by `due` alone, and so does the count of two unknown in a row, so nothing else has to
+ * change. It only ever makes a row sooner.
+ */
+export const SEND_NOW = `UPDATE effects SET due = min(due, :now), changed = :now WHERE id = :id AND state = 'held'`;
+
+/** The performer has taken it back. */
+export const UNDONE = `UPDATE effects SET state = 'undone', changed = :now WHERE id = :id AND state = 'done'`;
+
+/** The owner says of something a standing yes let through that it was wrong. The first time they said so is kept. */
+export const WRONG = `UPDATE effects SET wrong = :now WHERE id = :id AND wrong IS NULL AND decided_by = 'grant'`;
+
+/** Another reason why a card asks, which the owner has to read before their yes counts. */
+export const ASKS_BECAUSE = `UPDATE effects SET why = :why, changed = :now WHERE id = :id AND state = 'waiting'`;
+
+/** The owner's answer to a question, once, and while somebody still waits for it. */
+export const REPLY = `UPDATE questions SET state = 'answered', answer = :answer, answered_on = :on, changed = :now
+WHERE id = :id AND state = 'open' AND until > :now RETURNING *`;
 
 /**
  * For each pass, with the runners that are on (:on). A runner that is off has no cursor, so switching it on starts at
@@ -208,6 +236,10 @@ WHERE state = 'done' AND decided_by = 'owner' AND origin NOT IN ('chat', 'live')
   AND NOT EXISTS (SELECT 1 FROM offer_answers o
     WHERE o.kind = effects.kind AND o.scope = effects.scope AND o.until > :now)
 GROUP BY kind, scope ORDER BY effect DESC`;
+
+/** The owner put an offer away, until then. OFFERABLE reads it; a card for the same place still has its button. */
+export const PUT_OFF = `INSERT INTO offer_answers (kind, scope, until, changed) VALUES (:kind, :scope, :until, :now)
+ON CONFLICT (kind, scope) DO UPDATE SET until = excluded.until, changed = excluded.changed`;
 
 /** The calls the owner answered at one place in 30 days, for coverOf(). */
 export const ANSWERED = `SELECT * FROM effects WHERE kind = :kind AND scope = :scope AND changed > :now - 2592000000
@@ -363,6 +395,19 @@ const GRANT = z
 
 /** A row of `grants`, live or ended; undefined when it can't be read, which is no standing yes. */
 export const parseGrant = (row: unknown): Grant | undefined => GRANT.safeParse(row).data;
+
+const GRANT_NOTES = z
+  .object({ said: z.string(), made: z.int(), ended: maybe(z.int()), ended_why: maybe(z.string()) })
+  .transform(({ ended_why: endedWhy, ...same }) => ({ ...same, endedWhy }));
+
+/** A standing yes, live or ended, with what the owner agreed to and when. */
+export type GrantRecord = Grant & z.infer<typeof GRANT_NOTES>;
+
+/** The same for the lists that show it; undefined when any of it can't be read. */
+function parseGrantRecord(row: unknown): GrantRecord | undefined {
+  const [grant, notes] = [parseGrant(row), GRANT_NOTES.safeParse(row).data];
+  return grant && notes && { ...grant, ...notes };
+}
 
 const INBOX = z.object({
   id: z.int(),
@@ -627,6 +672,18 @@ export function readGrants(now: number): Grant[] {
     .flatMap((row) => parseGrant(row) ?? []);
 }
 
+/** One standing yes, live or ended; undefined when there is none, or it can't be read. */
+export const grantRecord = (id: number): GrantRecord | undefined =>
+  parseGrantRecord(getDb().prepare('SELECT * FROM grants WHERE id = ?').get(id));
+
+/** The standing yeses in force after `since`, and those that ended or whose time was up later than that. */
+export function grantRecords(since: number): GrantRecord[] {
+  return getDb()
+    .prepare('SELECT * FROM grants WHERE min(coalesce(ended, expires), expires) > ? ORDER BY id')
+    .all(since)
+    .flatMap((row) => parseGrantRecord(row) ?? []);
+}
+
 /**
  * Writes a standing yes and gives its id. Only the desk may load this (test/layering.test.ts), and only for the owner
  * in front of the Mac. There is one live yes for a kind, place and mission, so the one there is has to be ended first.
@@ -853,6 +910,18 @@ export function withdraw(effect: number, why: string, now = Date.now()): boolean
   });
 }
 
+/**
+ * Takes back what is held, for the owner who said Stop: on a surface, or in a chat. It only ever takes away, so whoever
+ * hears them say it may call this. False when it is out, or was never held.
+ */
+export function stopHeld(effect: number, now = Date.now()): boolean {
+  return inTransaction(() => {
+    if (!getDb().prepare(STOP).run({ id: effect, now }).changes) return false;
+    noteEffect(effect, now);
+    return true;
+  });
+}
+
 /** Asks for a job of `runner` about `ref`. One that waits already gets this reason too, and the sooner of the times. */
 export function wake(
   runner: RunnerName,
@@ -926,3 +995,14 @@ export function see(items: readonly Seen[], now: number): number[] {
 /** What was shown with this number; undefined when it was something else, nothing, or can't be read any more. */
 export const seen = (id: number, what: Seen['what']): Seen | undefined =>
   SEEN.safeParse(getDb().prepare('SELECT * FROM seen WHERE id = ? AND what = ?').get(id, what)).data;
+
+/** The lists of reminders, or the calendars that can be changed, that look-ups have shown. The one seen last is first. */
+export function seenPlaces(what: Seen['what']): string[] {
+  const rows = getDb().prepare('SELECT * FROM seen WHERE what = ? ORDER BY at DESC, id DESC').all(what);
+  const names = rows.flatMap((row) => {
+    const thing = SEEN.safeParse(row).data;
+    if (thing?.what === 'reminder') return [thing.data.list];
+    return thing?.data.canChange ? [thing.data.calendar] : [];
+  });
+  return [...new Set(names)];
+}

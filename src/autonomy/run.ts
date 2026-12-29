@@ -105,7 +105,7 @@ function whyAskAgain(row: EffectRow, performer: Performer, now: number): string 
   if (digestOf({ tool, args, kind, scope, recipients, shown: row.shown as unknown as Json }) !== row.digest)
     return NOT_WHAT_WAS_ASKED;
   const news = performer.stale?.(row);
-  if (news) return news;
+  if (news && news !== row.why) return news; // YES keeps there what the owner had read of it
   return row.decidedBy !== 'grant' || isStillGranted(row, now) ? undefined : NO_LONGER_ALLOWED;
 }
 

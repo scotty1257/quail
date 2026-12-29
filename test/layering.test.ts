@@ -400,6 +400,9 @@ describe('the assistant that acts', () => {
     ['src/store/assistant', 'addGrant', ['src/autonomy/desk']],
     ['src/store/assistant', 'startRunning', ['src/autonomy/desk']],
     ['src/store/assistant', 'endPause', ['src/keeper/']],
+    // The owner's yes to one act, and their Send now: a standing yes is judged again at the claim, and these are not.
+    ['src/store/assistant', 'YES', ['src/autonomy/desk']],
+    ['src/store/assistant', 'SEND_NOW', ['src/autonomy/desk']],
   ];
 
   /**
@@ -497,7 +500,7 @@ describe('the assistant that acts', () => {
       ],
     },
     {
-      says: 'who makes the actions of a session, reads the mail password, adds a standing yes, or says that quail runs or that its records are whole',
+      says: 'who makes the actions of a session, reads the mail password, says yes for the owner, or says that quail runs or that its records are whole',
       broken: (l) =>
         FUNCTION_ONLY_FROM.some(
           ([module, name, from]) =>
@@ -521,12 +524,14 @@ describe('the assistant that acts', () => {
         ['src/autonomy/state.ts', "import { startRunning } from '../store/assistant';"],
         ['src/web/routes.ts', "import { endPause } from '../store/assistant';"],
         ['src/engine/assistant.ts', "import * as store from '../store/assistant';"],
+        ['src/autonomy/actions.ts', "import { proposeRow, YES } from '../store/assistant';"],
+        ['src/keeper/pass.ts', "import { SEND_NOW as SOONER } from '../store/assistant';"],
       ],
       allows: [
         ['src/modes/index.ts', "import { createActions } from '../autonomy/actions';"],
         ['src/doctor/index.ts', "import { readAccount } from '../mail/account';"],
         ['src/mail/imap.ts', "import { readMailPassword } from './account';"],
-        ['src/autonomy/desk.ts', "import { addGrant, startRunning } from '../store/assistant';"],
+        ['src/autonomy/desk.ts', "import { addGrant, SEND_NOW, startRunning, YES } from '../store/assistant';"],
         ['src/autonomy/desk.ts', "import { startEpoch } from './epoch';"],
         ['src/keeper/keeper.ts', "import { checkEpoch } from '../autonomy/epoch';"],
         ['src/keeper/keeper.ts', "import { endPause, NEXT_JOB, stopRunning } from '../store/assistant';"],
@@ -666,11 +671,16 @@ describe('the assistant that acts', () => {
   describe('standing authority', () => {
     /**
      * SQL that gives some, and the files it may stand in: the store has every statement on its tables, the desk uses
-     * these two, and the keeper the second when a pause is over. Who may load them from the store is a row in
+     * these, and the keeper the last when a pause is over. Who may load them from the store is a row in
      * FUNCTION_ONLY_FROM. A row whose name is a parameter isn't seen: the store's putStateRow refuses this one.
      */
     const GIVES: readonly (readonly [what: string, sql: RegExp, files: readonly string[]])[] = [
       ['a standing yes', /\binto\s+grants\b/i, ['src/store/assistant', 'src/autonomy/desk']],
+      [
+        'more into a standing yes', // to end one is free: that only ever makes quail ask
+        /\bupdate\s+(?:or\s+\w+\s+)?grants\s+set\b(?:(?!\bwhere\b)[^;`])*?\b(?:(?:kind|scope|reads_from|may_tell|mission|per_day|expires)\s*=|ended\s*=\s*null\b)/i,
+        ['src/store/assistant', 'src/autonomy/desk'],
+      ],
       [
         'that quail is running',
         /\binto\s+assistant_state\b[^;`]*'running'/i,
@@ -691,6 +701,12 @@ describe('the assistant that acts', () => {
       const by = (file: string, text: string) => giving([{ file, text }]);
       expect(by('src/keeper/keeper.ts', grant)).toEqual(['src/keeper/keeper.ts writes a standing yes']);
       expect(by('src/tools/assistant/assistant.ts', grant)).toHaveLength(1);
+      for (const set of ['expires = ?', "ended_why = NULL, may_tell = '[]'", 'per_day=9', 'ended = NULL'])
+        expect(by('src/keeper/keeper.ts', `db.prepare('UPDATE grants SET ${set} WHERE id = ?')`), set).toEqual([
+          'src/keeper/keeper.ts writes more into a standing yes',
+        ]);
+      const ends = "db.prepare('UPDATE grants SET ended = ?, ended_why = ? WHERE ended = NULL OR expires = 0');";
+      expect(by('src/autonomy/epoch.ts', ends)).toEqual([]);
       expect(by('src/web/routes.ts', runs)).toEqual(['src/web/routes.ts writes that quail is running']);
       expect(by('src/autonomy/state.ts', runs)).toHaveLength(1);
       expect(by('src/autonomy/desk.ts', grant + runs)).toEqual([]);

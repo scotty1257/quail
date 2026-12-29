@@ -340,9 +340,16 @@ function noRun({ cause, mission, job, run }: EffectSource): BackgroundHost {
   };
 }
 
-/** What a tool is asked with where no session makes the call. It throws when the settings can't be read. */
-function contextWithoutSession(source: EffectSource, control: Label, signal: AbortSignal): ToolContext {
-  const config = readConfig(configPath());
+/**
+ * What a tool is asked with where no session makes the call. The desk asks with it too when it looks at a saved call
+ * again: another context could give another card, and then no yes would count. It throws when the settings can't be read.
+ */
+export function contextWithoutSession(
+  source: EffectSource,
+  control: Label,
+  signal: AbortSignal,
+  config = readConfig(configPath()),
+): ToolContext {
   const shared = sharedKinds(config);
   return {
     ...{ cwd: homedir(), config, signal, model: source.model(), hasRead: control, background: noRun(source) },
