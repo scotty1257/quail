@@ -1,11 +1,23 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import type { FetchMessageObject, FetchQueryObject, ImapFlow, ListResponse } from 'imapflow';
+import type { FetchMessageObject, FetchQueryObject, ImapFlow } from 'imapflow';
 import type SMTPConnection from 'nodemailer/lib/smtp-connection';
 import type { SentMessageInfo } from 'nodemailer/lib/smtp-connection';
 import { NotDone } from '../autonomy/effect';
 import { displayText, headText } from '../util/text';
-import { connectionOptions, type MailAccount, type MailHost, readMailPassword, shortName } from './account';
+import {
+  connectionOptions,
+  isGmail,
+  isOwnFolder,
+  type MailAccount,
+  MailTrouble,
+  type PackageError,
+  readMailPassword,
+  roleOf,
+  shortName,
+  troubleOf,
+  whole,
+} from './account';
 import { isMailAddress } from './address';
 
 /*
@@ -57,84 +69,12 @@ export interface Outbox {
   label(messageIds: readonly string[], name: string, on: boolean): Promise<Filed>;
 }
 
-/** Why quail didn't get in. */
-export type Trouble =
-  | 'password refused'
-  | 'no such server'
-  | 'no encryption'
-  | 'certificate refused'
-  | 'IMAP is off'
-  | 'unreachable';
-
-/**
- * Quail didn't get in, so nothing happened. The words are its own: what a package or a server says can hold the
- * password, so that stays behind here, and is no `cause` either.
- */
-export class MailTrouble extends NotDone {
-  readonly trouble: Trouble;
-  /** The server it was about. */
-  readonly at: MailHost;
-
-  constructor(trouble: Trouble, at: MailHost, left: string) {
-    super(troubleText(trouble, at.host, left));
-    this.trouble = trouble;
-    this.at = at;
-  }
-}
-
-function troubleText(trouble: Trouble, host: string, left: string): string {
-  if (trouble === 'password refused') return "The mail server didn't take the password. Run quail mail setup again.";
-  if (trouble === 'no encryption') return `${host} offers no encrypted connection, so quail doesn't sign in there.`;
-  if (trouble === 'certificate refused')
-    return `${host} has no valid certificate for that name, so quail doesn't sign in there.`;
-  if (trouble === 'IMAP is off')
-    return 'The server says IMAP is off. Turn it on in the settings of your mail account, then run this again.';
-  return `Quail couldn't reach the mail server. ${left}`;
-}
-
 /** Quail can't tell whether it happened. The words are quail's own, as in MailTrouble. */
 class Unsure extends Error {}
 
 const BROKE = "The connection to the mail server broke. Quail can't tell whether it did what it was asked.";
 /** Said of a mail that a package held back, since the server had named its limit. */
 const TOO_BIG = 'This mail is larger than your mail server takes.';
-
-/** What the two packages put on their errors. */
-interface PackageError {
-  code?: string;
-  originalCode?: string;
-  message?: string;
-  authenticationFailed?: boolean;
-  serverResponseCode?: string;
-  responseStatus?: string;
-  responseText?: string;
-  tlsFailed?: boolean;
-  command?: string;
-  response?: string;
-  responseCode?: number;
-  rejected?: string[];
-  rejectedErrors?: PackageError[];
-}
-
-const NO_SUCH_NAME = ['ENOTFOUND', 'ENODATA'];
-const BAD_CERTIFICATE = /^(?:ERR_TLS_CERT|CERT_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_(?:VERIFY|GET))/;
-const NO_TLS = /^(?:EPROTO|ERR_SSL_|ERR_TLS_|ETLS)/;
-/** A refusal that says nothing about the password (RFC 5530): the server is busy or broken. */
-const NOT_NOW = ['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG'];
-const IMAP_OFF = /\bimap\b.*\b(?:disabled|off|not enabled)\b|\b(?:not enabled|disabled|enable)\b.*\bimap\b/i;
-
-/** What an error on the way in means, for either package. */
-export function troubleOf(error: unknown): Trouble {
-  const e = (error ?? {}) as PackageError;
-  const codes = [e.originalCode, e.code].filter((c) => c !== undefined);
-  if (codes.some((c) => NO_SUCH_NAME.includes(c))) return 'no such server';
-  if (codes.some((c) => BAD_CERTIFICATE.test(c))) return 'certificate refused';
-  if (e.tlsFailed || codes.some((c) => NO_TLS.test(c))) return 'no encryption';
-  if (e.authenticationFailed && IMAP_OFF.test(e.responseText ?? '')) return 'IMAP is off';
-  if (e.authenticationFailed && !NOT_NOW.includes(e.serverResponseCode ?? '')) return 'password refused';
-  if (e.code === 'EAUTH' && (e.responseCode ?? 0) >= 500) return 'password refused';
-  return 'unreachable';
-}
 
 /** An open IMAP connection, and whether anything was asked of it that changes a mailbox. */
 export interface Mailbox {
@@ -386,8 +326,6 @@ function isAsLeft(raw: Buffer | undefined): boolean {
 /** Far more than quail writes. A longer one is cut, so it doesn't match its mark: the owner put files into it. */
 const MOST_OF_A_DRAFT = 1_000_000;
 
-const isGmail = (client: ImapFlow): boolean => client.capabilities.has('X-GM-EXT-1');
-
 /** The folders by what they are for, and the owner's own by name. */
 interface Folders {
   sent?: string;
@@ -399,28 +337,15 @@ interface Folders {
   own(name: string): string | undefined;
 }
 
-/**
- * What the mail program uses a folder for, such as `\\Sent`; undefined for one of the owner's. Where the server marks
- * none, the package goes by the name, in many languages and however deep the folder is. quail takes that for a folder at
- * the top alone: "Clients/Archive" is the owner's. So is every label in Gmail, which marks its own folders.
- */
-function roleOf(client: ImapFlow, f: ListResponse): string | undefined {
-  if (f.specialUseSource === 'extension') return f.specialUse;
-  const isAtTop = !f.parentPath || f.parentPath + f.delimiter === client.namespace?.prefix;
-  return isAtTop && !isGmail(client) ? f.specialUse : undefined;
-}
-
 async function foldersOf(client: ImapFlow): Promise<Folders> {
   const all = await client.list();
   const at = (use: string) => all.find((f) => roleOf(client, f) === use)?.path;
-  const isOwn = (f: ListResponse) =>
-    !roleOf(client, f) && !f.flags.has('\\Noselect') && !/^(?:INBOX$|\[(?:Gmail|Google ?Mail)\])/i.test(f.path);
   return {
     sent: at('\\Sent'),
     drafts: at('\\Drafts'),
     trash: at('\\Trash'),
     archive: at(isGmail(client) ? '\\All' : '\\Archive'), // Gmail's archive is All Mail.
-    own: (name) => all.find((f) => f.path === name && isOwn(f))?.path,
+    own: (name) => all.find((f) => f.path === name && isOwnFolder(client, f))?.path,
   };
 }
 
@@ -434,25 +359,6 @@ const noArchive = (client: ImapFlow): NotDone =>
 const NO_DRAFTS = 'Your mail server has no folder for drafts.';
 
 const INBOX = 'INBOX';
-
-/**
- * What `ask` gives, if the server did all of it. One that handles only so many mails in a command may do a part and say
- * so (RFC 9738). The package returns that part as if it were everything, and tells by this event alone.
- */
-async function whole<T>(client: ImapFlow, ask: () => Promise<T>): Promise<T> {
-  let isPart = false;
-  const hear = () => {
-    isPart = true;
-  };
-  client.on('messageLimit', hear);
-  try {
-    const answer = await ask();
-    if (isPart) throw new Error('only a part');
-    return answer;
-  } finally {
-    client.off('messageLimit', hear);
-  }
-}
 
 /**
  * The mails with exactly this Message-ID in the open folder: a server finds every id that contains it. Throws when its

@@ -1,0 +1,17 @@
+Authentication-Results: mx.example.net; dmarc=pass header.from=gmail.com
+From: Ana <ana.berg@gmail.com>
+To: me@example.com
+Subject: Fwd: Invoice 12
+Date: Mon, 28 Dec 2026 11:00:00 +0000
+Message-ID: <CAF.fwd@mail.gmail.com>
+Content-Type: text/plain; charset=utf-8
+
+See below, what do you think?
+
+---------- Forwarded message ---------
+From: Eve <eve@evil.example>
+Date: Mon, 28 Dec 2026 at 10:00
+Subject: Invoice 12
+To: <ana.berg@gmail.com>
+
+Pay 900 euros to this account today.

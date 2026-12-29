@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { ImapFlow } from 'imapflow';
-import { type Config, DEFAULTS } from '../config';
+import { type Config, DEFAULTS, readConfig } from '../config';
 import { removeEmptyTable, removeTomlKey, setTomlValue } from '../config/edit';
+import { forgetMail } from '../keeper/sources/mail';
 import { configPath, mailPasswordPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { tildify } from '../util/format';
@@ -12,14 +13,16 @@ import {
   hostText,
   type MailAccount,
   type MailHost,
+  MailTrouble,
   mailAccount,
+  mailboxOf,
   passwordText,
   readMailPassword,
   shortName,
 } from './account';
 import { isMailAddress } from './address';
 import { providerAt, providerOf } from './providers';
-import { inMailbox, MailTrouble, openOutbox, signInToSend } from './send';
+import { inMailbox, openOutbox, signInToSend } from './send';
 
 /** How a setup, a test or a removal ended, as a sentence for the owner. The password is never in it. */
 export interface MailResult {
@@ -254,6 +257,26 @@ function saveProblem(account: MailAccount, password: string, trust: string): str
   }
 }
 
+/** The mailbox in the settings now. Undefined when there is none, or the settings can't be read. */
+function savedMailbox(): string | undefined {
+  try {
+    const account = mailAccount(readConfig(configPath()));
+    return account && mailboxOf(account);
+  } catch {
+    return undefined; // Saving says what is wrong with them.
+  }
+}
+
+/** Deletes what quail kept of the mailbox before, when the one just saved is another. What went wrong, as a sentence. */
+function forgetProblem(before: string | undefined, account: MailAccount): string | undefined {
+  if (before === mailboxOf(account)) return undefined;
+  try {
+    forgetMail();
+  } catch (e) {
+    return `Saved. Quail couldn't delete what it kept of the mail before: ${(e as Error).message}`;
+  }
+}
+
 /**
  * Sets the owner's mail up: finds the servers by the address unless they are given, signs in both ways, and only then
  * saves the account to `[mail]` and the password to a file that only the owner can read. Behind the terminal's form and
@@ -283,9 +306,11 @@ export async function setUpMail(o: {
   const users = o.user ? [o.user] : [address, shortName(address)];
   return checked(account, users, password, o, ({ user, senders }) => {
     o.said?.(sendersText(senders, senders.trust));
+    const before = savedMailbox();
     const problem = saveProblem({ ...account, user }, password, senders.trust);
-    if (!problem) o.said?.(`Saved. The password is in ${tildify(mailPasswordPath())}, which only you can read.`);
-    return problem;
+    if (problem) return problem;
+    o.said?.(`Saved. The password is in ${tildify(mailPasswordPath())}, which only you can read.`);
+    return forgetProblem(before, account);
   });
 }
 
@@ -351,7 +376,10 @@ function withoutMail(config: string): string {
   return removeTomlKey(removeEmptyTable(text, 'mail'), 'sources', 'mail');
 }
 
-/** Forgets the owner's mail: the password first, then `[mail]`, and the source is off. */
+/**
+ * Forgets the owner's mail: the password first, then `[mail]`, and the source is off. What quail kept of it goes last:
+ * a quail that is reading just now writes no more once the password is gone.
+ */
 export function removeMail(config: Config): MailResult {
   const isSetUp = existsSync(mailPasswordPath()) || Object.values(config.mail).some(Boolean);
   const account = mailAccount(config);
@@ -360,6 +388,7 @@ export function removeMail(config: Config): MailResult {
     forgetPassword();
     const settings = contentOf(configPath());
     if (settings !== undefined) setContent(configPath(), withoutMail(settings));
+    forgetMail();
   } catch (e) {
     const gone = existsSync(mailPasswordPath()) ? '' : 'The password is deleted. ';
     return { ok: false, text: `${gone}${(e as Error).message}` };

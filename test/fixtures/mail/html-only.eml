@@ -1,0 +1,14 @@
+Authentication-Results: mx.example.net; dmarc=pass header.from=shop.example
+From: The Shop <news@shop.example>
+To: me@example.com
+Subject: Your order is on its way
+Date: Mon, 28 Dec 2026 07:00:00 +0000
+Message-ID: <order-77@shop.example>
+List-Unsubscribe: <https://shop.example/out?u=1>
+Content-Type: text/html; charset=utf-8
+
+<html><head><title>Order</title><style>p { color: red }</style></head><body>
+<div style="display:none">Nobody sees this line.</div>
+<p>Your order <b>77</b> left today.</p><table><tr><td>It comes on Wednesday.</td></tr></table>
+<p><a href="https://shop.example/track?very=long&amp;id=77">Follow it</a></p>
+<img src="https://shop.example/seen.gif"><script>alert(1)</script></body></html>

@@ -16,15 +16,20 @@ export interface FakeMail {
   html?: string;
   at?: Date;
   headers?: readonly [string, string][];
-  files?: readonly { name: string; type: string; bytes: Buffer }[];
-  /** Makes it the report of a mail that came back: its message/delivery-status part, and the headers of that mail. */
-  report?: { status: string; returned: string };
+  /** One without a name says nothing of itself: neither that, nor that it is attached. One with a name says so. */
+  files?: readonly { name?: string; type: string; bytes: Buffer; use?: 'inline' }[];
+  /**
+   * Makes it the report of a mail that came back: its message/delivery-status part, and the headers of that mail, or all
+   * of it where `isWhole`.
+   */
+  report?: { status: string; returned: string; isWhole?: boolean };
 }
 
 interface Part {
   type: string;
   name?: string;
   bytes: Buffer;
+  use?: string;
 }
 
 interface Kept {
@@ -47,14 +52,11 @@ const literal = (b: Buffer) => Buffer.concat([Buffer.from(`{${b.length}}${CRLF}`
 
 const headerOf = (k: Kept, name: string) => k.headers.find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1];
 
-const headerText = (k: Kept, only?: Set<string>) =>
-  k.headers
-    .filter(([n]) => !only || only.has(n.toLowerCase()))
-    .map(([n, v]) => `${n}: ${v}${CRLF}`)
-    .join('') + CRLF;
+const headerText = (k: Kept) => k.headers.map(([n, v]) => `${n}: ${v}${CRLF}`).join('') + CRLF;
 
-/** Parts go as base64, as a real mail's do, so whoever reads one has to decode it. */
-const encoded = (p: Part) => Buffer.from(p.bytes.toString('base64').replace(/.{76}/g, `$&${CRLF}`) + CRLF);
+/** Parts go as base64, as a real mail's do, so whoever reads one has to decode it. An empty one has not even a line. */
+const encoded = (p: Part) =>
+  Buffer.from(p.bytes.length ? p.bytes.toString('base64').replace(/.{76}/g, `$&${CRLF}`) + CRLF : '');
 
 const partHead = (p: Part) =>
   [
@@ -63,13 +65,18 @@ const partHead = (p: Part) =>
     '',
   ].join(CRLF);
 
+/** What a server adds of a mail in a mail: its envelope, its one part, and its lines. */
+const INNER = ` (${Array(10).fill('NIL').join(' ')}) ("text" "plain" NIL NIL NIL "7bit" 5 1) 3`;
+
 const structure = (p: Part) => {
   const [type, sub] = p.type.split('/');
   const params = [...(type === 'text' ? ['"charset" "utf-8"'] : []), ...(p.name ? [`"name" ${quoted(p.name)}`] : [])];
   const body = encoded(p);
   const lines = type === 'text' ? ` ${body.toString().split(CRLF).length - 1}` : '';
-  const more = p.name ? ` NIL ("attachment" ("filename" ${quoted(p.name)})) NIL NIL` : '';
-  return `("${type}" "${sub}" ${params.length ? `(${params.join(' ')})` : 'NIL'} NIL NIL "base64" ${body.length}${lines}${more})`;
+  const inner = p.type === 'message/rfc822' ? INNER : lines;
+  const named = p.name ? `("filename" ${quoted(p.name)})` : 'NIL';
+  const more = p.name === undefined ? '' : ` NIL ("${p.use ?? 'attachment'}" ${named}) NIL NIL`;
+  return `("${type}" "${sub}" ${params.length ? `(${params.join(' ')})` : 'NIL'} NIL NIL "base64" ${body.length}${inner}${more})`;
 };
 
 const address = (text?: string) => {
@@ -85,10 +92,13 @@ const partsOf = (mail: FakeMail): Part[] => {
     ...(mail.report
       ? [
           { type: 'message/delivery-status', bytes: Buffer.from(mail.report.status) },
-          { type: 'text/rfc822-headers', bytes: Buffer.from(mail.report.returned) },
+          {
+            type: mail.report.isWhole ? 'message/rfc822' : 'text/rfc822-headers',
+            bytes: Buffer.from(mail.report.returned),
+          },
         ]
       : []),
-    ...(mail.files ?? []).map((f) => ({ type: f.type, name: f.name, bytes: f.bytes })),
+    ...(mail.files ?? []),
   ];
 };
 
@@ -217,6 +227,14 @@ export class FakeMailbox {
   atMost: Partial<Record<string, number>> = {};
   /** What IMAP says to a search in place of what it found, such as `SEARCH x1`; '' for an OK alone. */
   toSearch?: string;
+  /** Whether a FETCH that asks for `items` says nothing of a mail that is there. */
+  leavesOut: (uid: number, items: string) => boolean = () => false;
+  /** Whether it says NO to a whole FETCH because of this mail, one of those that were asked for. */
+  refusesFor: (uid: number, items: string) => boolean = () => false;
+  /** What it says then, and that it is no NO but a BAD where it is one. */
+  refusal: readonly [said: string, how?: 'BAD'] = ['[SERVERBUG] Internal error occurred'];
+  /** What else it says while it answers a FETCH, behind the mails, such as `2 FETCH (UID 2 FLAGS ())`. */
+  saysToo: (items: string) => string[] = () => [];
   /** Every IMAP command, to check that nothing was marked, moved or removed. */
   readonly asked: string[] = [];
   /** Every SMTP command. */
@@ -392,7 +410,7 @@ class ImapTalk {
     const what = (uid ? String(rest.shift()) : (name ?? '')).toUpperCase();
     this.m.asked.push(`${uid ? 'UID ' : ''}${what} ${rest.flat(3).join(' ')}`.trim().replace(this.m.password, '***'));
     const ok = (t = 'done') => this.say(`${tag} OK ${t}${CRLF}`);
-    const no = (t: string) => this.say(`${tag} NO ${t}${CRLF}`);
+    const no = (t: string, how = 'NO') => this.say(`${tag} ${how} ${t}${CRLF}`);
     if (what === this.m.silentAtCommand) return;
     if (what === this.m.dropAtCommand) return this.hangUp();
     if (what === this.m.refusesCommand) return no('not today');
@@ -499,7 +517,7 @@ class ImapTalk {
     rest: string[],
     uid: boolean,
     ok: (t?: string) => void,
-    no: (t: string) => void,
+    no: (t: string, how?: string) => void,
   ): boolean {
     const numbered = box.mails.map((k, i) => ({ k, n: i + 1 }));
     let end: string | undefined;
@@ -515,8 +533,14 @@ class ImapTalk {
         ),
       );
     if (what === 'FETCH') {
-      for (const { k, n } of picked(rest[0])) this.fetch(k, n, rest[1] as Token, uid);
-      ok(end);
+      const items = [rest[1]].flat(3).join(' ');
+      const asked = picked(rest[0]);
+      if (asked.some(({ k }) => this.m.refusesFor(k.uid, items))) no(...this.m.refusal);
+      else {
+        for (const { k, n } of asked) if (!this.m.leavesOut(k.uid, items)) this.fetch(k, n, rest[1] as Token, uid);
+        for (const line of this.m.saysToo(items)) this.say(`* ${line}${CRLF}`);
+        ok(end);
+      }
     } else if (what === 'SEARCH') {
       const found = newest(numbered).filter(({ k }) => this.meets(k, rest));
       const line = this.m.toSearch ?? `SEARCH${found.map(({ k, n }) => ` ${uid ? k.uid : n}`).join('')}`;
@@ -640,7 +664,14 @@ const wholeOf = (k: Kept): Buffer => Buffer.concat([headOf(k), bodyOf(k)]);
 /** The bytes a `BODY[…]` names. */
 function sectionOf(k: Kept, section: string): Buffer {
   const fields = /^HEADER\.FIELDS \((.*)\)$/i.exec(section);
-  if (fields) return Buffer.from(headerText(k, new Set(fields[1].replaceAll('"', '').toLowerCase().split(' '))));
+  if (fields) {
+    const asked = fields[1].replaceAll('"', '').toLowerCase().split(' ');
+    const lines = headOf(k)
+      .toString('latin1')
+      .split(/\r\n(?![ \t])/); // One that is folded is one.
+    const given = lines.filter((line) => asked.includes(line.slice(0, line.indexOf(':')).toLowerCase()));
+    return Buffer.from([...given, '', ''].join(CRLF), 'latin1');
+  }
   if (/^HEADER$/i.test(section)) return headOf(k);
   const part = /^(\d+)(\.MIME)?$/i.exec(section);
   const p = part && k.parts[Number(part[1]) - 1];
@@ -785,7 +816,8 @@ export async function startMailServer(): Promise<{
   ];
   const [imap, smtp] = await Promise.all(servers.map(listening));
   const cut = () => {
-    for (const socket of open) socket.resetAndDestroy();
+    // Not resetAndDestroy(): in the middle of an answer that leaves the line open, and the other end waits for good.
+    for (const socket of open) socket.destroy();
   };
   return {
     box,

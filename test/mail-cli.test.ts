@@ -13,6 +13,9 @@ import type { MailAccount } from '../src/mail/account';
 import { PROVIDERS, providerOf } from '../src/mail/providers';
 import { setUpMail, trustedName } from '../src/mail/setup';
 import { configPath, mailPasswordPath } from '../src/paths';
+import { putStateRow } from '../src/store/assistant';
+import { closeDb, getDb } from '../src/store/db';
+import { noteWritten } from '../src/store/nudges';
 import { type FakeMail, startMailServer } from './fakes/mail-server';
 
 /** Hears of each file quail is about to write, and can keep it from being written. */
@@ -121,7 +124,36 @@ afterEach(async () => {
   process.exitCode = undefined;
 });
 
+/** What the mail source has written, as it is after a while. */
+function keepsMail(): void {
+  const label = '{"writers":["unknown"],"holds":{}}';
+  getDb().exec(`INSERT INTO inbox (source, external, kind, at, got, title, label)
+    VALUES ('mail', 'in:a', 'mail.new', 1, 1, 'Hello', '${label}');
+    INSERT OR REPLACE INTO sources (name, state, cursor, looked, changed) VALUES ('mail', 'ok', '{}', 1, 1)`);
+  noteWritten([{ address: 'ana@example.com' }], 1);
+  putStateRow('mail.labels', '{}', 1);
+}
+const keptMail = () =>
+  getDb()
+    .prepare(
+      `SELECT external AS kept FROM inbox UNION ALL SELECT address FROM correspondents
+       UNION ALL SELECT name FROM assistant_state WHERE name = 'mail.labels'
+       UNION ALL SELECT name FROM sources WHERE cursor IS NOT NULL OR looked IS NOT NULL`,
+    )
+    .all()
+    .map(({ kept }) => kept);
+
 describe('quail mail setup', () => {
+  it('keeps the mails of the same mailbox, and deletes those of another', async () => {
+    await quail('mail setup', ownServer());
+    keepsMail();
+    expect((await quail('mail setup', ownServer())).failed).toBe(false);
+    expect(keptMail()).toEqual(['in:a', 'ana@example.com', 'mail.labels', 'mail']);
+    server.box.user = 'me.too@example.com';
+    await quail('mail setup', ownServer({ 'Your mail address: ': 'me.too@example.com' }));
+    expect(keptMail()).toEqual([]);
+  });
+
   it('finds iCloud by the address, checks both ways, and saves', async () => {
     elsewhere.set('imap.mail.me.com', server.account.imap).set('smtp.mail.me.com', server.account.smtp);
     Object.assign(server.box, { user: 'me@icloud.com', password: 'abcdefghijklmnop' });
@@ -700,6 +732,22 @@ describe('quail mail remove', () => {
     expect(written()).toBe(before + after);
   });
 
+  it('deletes the mails quail kept, and says so when it can’t', async () => {
+    await quail('mail setup', ownServer());
+    keepsMail();
+    await quail('mail remove');
+    expect(keptMail()).toEqual([]);
+
+    vi.stubEnv('QUAIL_DB', dirname(configPath())); // A folder is no database.
+    closeDb();
+    await quail('mail setup', ownServer());
+    const { failed, screen } = await quail('mail remove');
+    vi.unstubAllEnvs();
+    closeDb();
+    expect(failed).toBe(true);
+    expect(screen).toMatch(/^✗ The password is deleted\. .+/);
+  });
+
   it('deletes the password behind a link too', async () => {
     const real = join(dirname(mailPasswordPath()), 'elsewhere');
     mkdirSync(dirname(real), { recursive: true });
@@ -743,7 +791,7 @@ it('loads the two mail packages when mail is used, not each time quail starts', 
   });
   const loaded = Object.values(metafile.outputs).flatMap((o) => o.imports);
   const ofMail = loaded.filter(({ path }) => /^(?:imapflow|nodemailer)\b/.test(path));
-  expect(ofMail.map(({ path, kind }) => `${path}: ${kind}`).sort()).toEqual([
+  expect([...new Set(ofMail.map(({ path, kind }) => `${path}: ${kind}`))].sort()).toEqual([
     'imapflow: dynamic-import',
     'nodemailer/lib/mail-composer: dynamic-import',
     'nodemailer/lib/smtp-connection: dynamic-import',

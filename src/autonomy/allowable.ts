@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Config } from '../config';
 import { isMailAddress } from '../mail/address';
+import { PINS_FROM } from '../mail/parse';
 import type { Rules } from '../settings';
 import { type GrantRecord, grantRecord, grantRecords, readGrants, seenPlaces } from '../store/assistant';
 import { getDb } from '../store/db';
@@ -84,8 +85,8 @@ const isAt = (one: Place, other: Place): boolean =>
 /** The standing yes in force at this place. */
 export const liveAt = (place: Place, now: number): Grant | undefined => readGrants(now).find((g) => isAt(g, place));
 
-/** Which domains prove the person who wrote a mail. None is known yet, so the sentence says that quail can't tell. */
-const pins = () => false;
+/** Which domains prove the person who wrote a mail. Of one at any other the sentence says that quail can't tell. */
+const pins = (domain: string): boolean => PINS_FROM.includes(domain);
 
 /** The words of a standing yes. `replaces`: when the owner gave the one it takes the place of. */
 export const sentenceOf = (d: GrantDraft, replaces?: number): string =>

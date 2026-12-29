@@ -4,8 +4,8 @@ import { ImapFlow } from 'imapflow';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotDone } from '../src/autonomy/effect';
 import { type Config, DEFAULTS } from '../src/config';
-import { connectionOptions, mailAccount, passwordText } from '../src/mail/account';
-import { notTaken, type OutgoingMail, openOutbox, troubleOf } from '../src/mail/send';
+import { connectionOptions, mailAccount, passwordText, troubleOf } from '../src/mail/account';
+import { notTaken, type OutgoingMail, openOutbox } from '../src/mail/send';
 import { mailPasswordPath } from '../src/paths';
 import { writePrivateFile } from '../src/privatefs';
 import { FakeBox, type FakeMailbox, startMailServer } from './fakes/mail-server';
@@ -88,6 +88,11 @@ describe('connecting', () => {
     expect(imap.clientInfo).toEqual({ name: 'quail', version: '', vendor: '', 'support-url': '', os: '' });
   });
 
+  /** What imapflow makes of a NO to the password. */
+  const no = (responseText: string, serverResponseCode?: string) => ({
+    ...{ authenticationFailed: true, responseText },
+    ...(serverResponseCode && { serverResponseCode }),
+  });
   it.each(['localhost.example.com', '127.0.0.10', '::ffff:127.0.0.1', '0.0.0.0'])('%s is not this Mac', (host) => {
     const { imap, smtp } = at([host, 1143], [host, 1025]);
     expect(imap.doSTARTTLS).toBe(true);
@@ -113,6 +118,19 @@ describe('connecting', () => {
     ['one refused, sending', { code: 'EAUTH', responseCode: 535 }, 'password refused'],
     ['a server that is busy, sending', { code: 'EAUTH', responseCode: 454 }, 'unreachable'],
     ['a server that is busy', { authenticationFailed: true, serverResponseCode: 'LIMIT' }, 'unreachable'],
+    ['one that had too much', no('Account exceeded command or bandwidth limits.', 'OVERQUOTA'), 'unreachable'],
+    ['one that slows quail down', no('Slow down', 'THROTTLED'), 'unreachable'],
+    ['one that has too many of quail’s lines', no('Too many simultaneous connections. (Failure)'), 'turned away'],
+    ['one that wants less', no('Account exceeded command or bandwidth limits.', 'ALERT'), 'turned away'],
+    ['one that wants to be asked later', no('Try again later'), 'turned away'],
+    ['one that says so in a code too', no('Try again later', 'UNAVAILABLE'), 'unreachable'],
+    ['one that is broken, by its code', no('Bad answer from the login service', 'UNAVAILABLE'), 'unreachable'],
+    ['IMAP that is off', no('IMAP access is disabled', 'AUTHENTICATIONFAILED'), 'IMAP is off'],
+    ['a refusal without a code', no('Invalid credentials. Please try again.', 'ALERT'), 'password refused'],
+    ['one about the password', no('Refused, 3 connections', 'AUTHENTICATIONFAILED'), 'password refused'],
+    ['one that names it, whatever else it says', no('Invalid password. Try again later.'), 'password refused'],
+    ['the same in another order', no('The password is incorrect, or there is a limit'), 'password refused'],
+    ['the same beside IMAP', no('LOGIN invalid credentials or IMAP is disabled', 'ALERT'), 'password refused'],
     ['nobody there', { code: 'ECONNREFUSED' }, 'unreachable'],
   ])('tells %s from the rest', (_, error, trouble) => {
     expect(troubleOf(error)).toBe(trouble);

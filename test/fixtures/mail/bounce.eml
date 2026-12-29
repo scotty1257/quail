@@ -1,0 +1,29 @@
+Authentication-Results: mx.example.net; dmarc=pass header.from=example.net
+From: Mail Delivery System <mailer-daemon@example.net>
+To: me@example.com
+Subject: Undelivered Mail Returned to Sender
+Date: Mon, 28 Dec 2026 12:20:00 +0000
+Message-ID: <back-1@example.net>
+Auto-Submitted: auto-replied
+Content-Type: multipart/report; report-type=delivery-status; boundary="back"
+
+--back
+Content-Type: text/plain; charset=utf-8
+
+I'm sorry to have to inform you that your message could not be delivered.
+--back
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mx.example.net
+
+Final-Recipient: rfc822; gone@example.org
+Action: failed
+Status: 5.1.1
+--back
+Content-Type: text/rfc822-headers
+
+From: me@example.com
+To: gone@example.org
+Subject: Hello
+Message-ID: <hello-9@example.com>
+--back--

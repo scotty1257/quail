@@ -1,0 +1,27 @@
+Authentication-Results: mx.example.net; dmarc=pass action=none header.from=work.example
+From: Eva Lind <eva@office.work.example>
+To: me@example.com
+Subject: RE: The offer
+Date: Mon, 28 Dec 2026 10:01:00 +0000
+Message-ID: <AM0PR01.outlook@office.work.example>
+In-Reply-To: <offer-1@example.com>
+References: <offer-1@example.com>
+Content-Type: multipart/alternative; boundary="_000_"
+
+--_000_
+Content-Type: text/plain; charset=utf-8
+
+We take it. Can you send the contract by Friday?
+
+From: Me <me@example.com>
+Sent: Sunday, December 27, 2026 6:40 PM
+To: Eva Lind <eva@office.work.example>
+Subject: The offer
+
+Here is our offer. It holds until the end of January.
+
+--_000_
+Content-Type: text/html; charset=utf-8
+
+<div>We take it. Can you send the contract by Friday?</div><div style="border-top:solid"><b>From:</b> Me</div>
+--_000_--
