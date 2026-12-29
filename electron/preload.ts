@@ -47,6 +47,9 @@ const bridge: DesktopBridge = {
   pinFolder: async (path, pinned) => {
     await ipcRenderer.invoke(IPC.pinFolder, path, pinned);
   },
+  setFolderEgg: async (path, egg) => {
+    await ipcRenderer.invoke(IPC.setFolderEgg, path, egg);
+  },
   opened: (folder) => ipcRenderer.send(IPC.opened, folder),
   state: (s) => ipcRenderer.send(IPC.state, s),
   reveal: (path) => ipcRenderer.send(IPC.reveal, path),

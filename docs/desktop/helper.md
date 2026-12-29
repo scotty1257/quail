@@ -890,3 +890,15 @@ hub may send both methods; the stdio helper serves neither.
   `include` of another folder adds no row.
 
 No frame tells the other clients of a pin. They have it when they read the list again.
+
+## Protocol 1.33
+
+1.33 changes no earlier shape. It adds one method and one optional field, for the eggs of the Projects page. Any client
+of the hub may send it; the stdio helper does not serve it.
+
+- `projects.egg`: takes `{ name, egg }`, a clone's name from `projects.list` and the egg its owner chose, and replies
+  with `{ egg }`. An egg is `{ shell, marks, pattern, seed }`: a name from each of the sets in `src/art/egglook.ts`, and a
+  whole number from 0 up to 4294967295 that arranges the markings. `null` is the egg drawn from the clone's name. A
+  clone that is not in the list is `notFound`.
+- `projects.list` then sends the clone with `egg`, left out when none was chosen, or when the one saved has a name this
+  engine does not know. Removing a clone drops its egg.

@@ -913,6 +913,24 @@ describe('Pinning a folder', () => {
     expect(readFileSync(recentFile(), 'utf8')).toBe(untouched);
   });
 
+  it('and its egg are saved side by side, and only an egg or none is taken', async () => {
+    const { home, older } = await withFolders();
+    const egg = { shell: 'sky', marks: 'navy', pattern: 'bands', seed: 7 };
+    const eggs = () => (fromPage(home, IPC.recentFolders) as unknown as RecentFolder[]).map((f) => f.egg);
+    fromPage(home, IPC.pinFolder, older, true);
+    fromPage(home, IPC.setFolderEgg, older, { ...egg, more: 'x' });
+    expect(eggs()).toEqual([undefined, egg]);
+    const untouched = `${readFileSync(recentFile(), 'utf8')}\n\n`;
+    writeFileSync(recentFile(), untouched);
+    const asks = [[older], [older, 'sky'], [older, { ...egg, shell: 'opal' }], [tmpdir(), egg], [[older], egg], []];
+    for (const ask of asks) fromPage(home, IPC.setFolderEgg, ...ask);
+    expect(readFileSync(recentFile(), 'utf8')).toBe(untouched);
+    const elsewhere = { sender: home.webContents, senderFrame: { parent: null, url: 'https://example.com/' } };
+    expect(() => fake.listeners.get(IPC.setFolderEgg)?.(elsewhere, older, null)).toThrow('only its own pages');
+    fromPage(home, IPC.setFolderEgg, older, null);
+    expect(eggs()).toEqual([undefined, undefined]);
+  });
+
   it('is asked only by a page of the app', async () => {
     const { home, older, pins } = await withFolders();
     const elsewhere = { sender: home.webContents, senderFrame: { parent: null, url: 'https://example.com/' } };

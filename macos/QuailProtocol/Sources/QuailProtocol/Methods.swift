@@ -26,6 +26,16 @@ enum Methods {
         req("model", .text(min: 1, max: 500)), req("mode", .oneOf(["code", "work", "chat", "ask"])),
     ]
 
+    /// An egg chosen for a project (src/art/egglook.ts): names from its sets, and a seed that arranges the markings.
+    private static let egg: Rule = .strict([
+        req(
+            "shell",
+            .oneOf(["cream", "olive", "sage", "grey", "tan", "butter", "rose", "clay", "sky", "lilac"])),
+        req("marks", .oneOf(["umber", "charcoal", "rust", "moss", "navy", "plum"])),
+        req("pattern", .oneOf(["speckles", "blotches", "bands", "zigzag", "plain"])),
+        req("seed", .refined(.count) { ($0.numberValue ?? .infinity) < 4_294_967_296 }),
+    ])
+
     /// The params fields of each method. The keys are the method names a request may carry.
     static let paramFields: [String: [Field]] = [
         "session.open": [
@@ -136,6 +146,8 @@ enum Methods {
         // 1.32: the Projects page: what a card says of each folder (git, the saved conversations), and a clone's pin.
         "projects.glance": [req("paths", .arrayOf(shortPath, min: 1, max: 100))],
         "projects.pin": [req("name", .text(min: 1, max: 64)), req("pinned", .bool)],
+        // 1.33: the egg its owner chose for a clone, or null for the one of its name.
+        "projects.egg": [req("name", .text(min: 1, max: 64)), req("egg", .anyOf([egg, .null]))],
         // 1.12, hub only: the Extensions page. All but list and a skill's get are for the operator (the desktop app);
         // the engine checks names and origins against what is on disk. extensions.get of a skill sends origin (and
         // optionally sessionId); of a server, only name: the zod schema refuses the other mix, which this list can't say.

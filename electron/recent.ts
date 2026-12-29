@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { asEggLook, type EggLook } from '../src/art/egglook';
 import type { DesktopCommand, OpenedFolder, RecentFolder } from '../web/src/desktop';
 
 /**
@@ -19,7 +20,7 @@ function kept(list: RecentFolder[]): RecentFolder[] {
 
 /**
  * The saved list, newest first, pinned or not: malformed entries and repeats of a folder are dropped, and it is cut to
- * what the app keeps. A pin the file has wrong is dropped on its own, since the folder is still one that was opened.
+ * what the app keeps. A pin or an egg the file has wrong is dropped on its own, since the folder is still one that was opened.
  */
 export function recentFrom(saved: unknown): RecentFolder[] {
   if (!Array.isArray(saved)) return [];
@@ -27,9 +28,10 @@ export function recentFrom(saved: unknown): RecentFolder[] {
     const folder = asOpenedFolder(item);
     if (!folder) return [];
     // asOpenedFolder accepts only an object, so a null or a string in the file never gets this far.
-    const { openedAt, pinnedAt } = item as { openedAt?: unknown; pinnedAt?: unknown };
+    const { openedAt, pinnedAt, egg } = item as { openedAt?: unknown; pinnedAt?: unknown; egg?: unknown };
+    const look = asEggLook(egg);
     if (!isTime(openedAt)) return [];
-    return [{ ...folder, openedAt, ...(isTime(pinnedAt) ? { pinnedAt } : {}) }];
+    return [{ ...folder, openedAt, ...(isTime(pinnedAt) ? { pinnedAt } : {}), ...(look ? { egg: look } : {}) }];
   });
   folders.sort((a, b) => b.openedAt - a.openedAt);
   const seen = new Set<string>();
@@ -38,14 +40,15 @@ export function recentFrom(saved: unknown): RecentFolder[] {
 
 const isTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
-/** `folder` first, opened at `now`; the same folder in another mode is replaced, and keeps its pin. */
+/** `folder` first, opened at `now`; the same folder in another mode is replaced, and keeps its pin and its egg. */
 export function withOpened(list: RecentFolder[], folder: OpenedFolder, now: number): RecentFolder[] {
-  const pinnedAt = list.find((f) => f.path === folder.path)?.pinnedAt;
+  const { pinnedAt, egg } = list.find((f) => f.path === folder.path) ?? {};
   const entry = {
     path: folder.path,
     mode: folder.mode,
     openedAt: now,
     ...(pinnedAt === undefined ? {} : { pinnedAt }),
+    ...(egg ? { egg } : {}),
   };
   return kept([entry, ...list.filter((f) => f.path !== folder.path)]);
 }
@@ -64,6 +67,19 @@ export function withPinned(list: RecentFolder[], path: string, pinned: boolean, 
       return pinned ? { ...folder, pinnedAt: now } : folder;
     }),
   );
+}
+
+/**
+ * The list with this egg on the folder at `path`, or without one, for the egg drawn from its path. As withPinned does,
+ * it gives back the very same list for a path it does not hold.
+ */
+export function withEgg(list: RecentFolder[], path: string, egg: EggLook | undefined): RecentFolder[] {
+  if (!list.some((f) => f.path === path)) return list;
+  return list.map((f) => {
+    if (f.path !== path) return f;
+    const { egg: _before, ...folder } = f;
+    return egg ? { ...folder, egg } : folder;
+  });
 }
 
 /**

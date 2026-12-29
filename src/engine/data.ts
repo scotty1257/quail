@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs';
+import type { EggLook } from '../art/egglook';
 import { type Config, followServers, type Mode, readConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
@@ -102,6 +103,7 @@ export const DATA_METHODS = [
   'projects.remove',
   'projects.glance',
   'projects.pin',
+  'projects.egg',
   'extensions.list',
   'extensions.get',
   'extensions.skill.save',
@@ -288,6 +290,8 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return projectsGlance(ctx, frame.params.paths);
     case 'projects.pin':
       return projectsPin(frame.params.name, frame.params.pinned);
+    case 'projects.egg':
+      return projectsEgg(frame.params.name, frame.params.egg);
     case 'files.complete': {
       const cwd = ctx.cwdOf(frame.params.sessionId);
       if (cwd === undefined) return failure('notFound', 'No open conversation has that session id.');
@@ -586,10 +590,17 @@ function handedBack({ sessionId, queue }: Waiting): WaitedMessages {
 async function projectsList(): Promise<DataResult> {
   const projects = await listProjects();
   const pins = store.pinnedProjects();
+  const eggs = store.projectEggs();
   return ok<'projects.list'>({
     projects: projects.map((project) => {
       const pinnedAt = pins.get(project.name);
-      return { ...project, ...(pinnedAt === undefined ? {} : { pinnedAt }), ...store.lastUseIn(namesOf(project.path)) };
+      const egg = eggs.get(project.name);
+      return {
+        ...project,
+        ...(pinnedAt === undefined ? {} : { pinnedAt }),
+        ...(egg ? { egg } : {}),
+        ...store.lastUseIn(namesOf(project.path)),
+      };
     }),
   });
 }
@@ -626,6 +637,13 @@ function projectsPin(name: string, pinned: boolean): DataResult {
   return ok<'projects.pin'>({ pinned });
 }
 
+/** Gives a clone the egg its owner chose, or with null the one of its name. Any client may, as it may pin the clone. */
+function projectsEgg(name: string, egg: EggLook | null): DataResult {
+  if (!hasProject(name)) return failure('notFound', `There is no project called ${name}.`);
+  store.setProjectEgg(name, egg ?? undefined);
+  return ok<'projects.egg'>({ egg });
+}
+
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {
   try {
     return ok<'projects.clone'>({ project: await cloneProject(url, name) });
@@ -645,6 +663,7 @@ async function projectsRemove(ctx: DataContext, name: string): Promise<DataResul
     });
     // The folder is gone by now, whoever removed it: a new clone under its name is another project.
     store.pinProject(name, false);
+    store.setProjectEgg(name, undefined);
     return removed
       ? ok<'projects.remove'>({ removed: true })
       : failure('notFound', `There is no project called ${name}.`);

@@ -2,6 +2,7 @@
  * The Projects page's own logic, kept out of React so tests can call it: the cards made of what the list and the
  * engine say, their order, and which of them a search and a mode leave.
  */
+import type { EggLook } from '../../src/art/egglook';
 import type { ProjectGlance, ProjectRow, SessionRow } from '../../src/engine/protocol/results';
 import { folded } from '../../src/store/match';
 import { nameInOneLine } from '../../src/util/text';
@@ -14,7 +15,7 @@ import { folderName, type Request } from './views/page';
 
 /** One card of the page: a folder opened in the app, or a repository cloned on the server. */
 export interface Project {
-  /** What it is known by, and what its egg is drawn from: the folder's path in the app, the clone's name on the web. */
+  /** What it is known by, and what its automatic egg is drawn from: the folder's path in the app, the clone's name on the web. */
   key: string;
   name: string;
   path: string;
@@ -23,6 +24,8 @@ export interface Project {
   /** When it was last used, in ms since the epoch; 0 when nothing says. */
   used: number;
   pinnedAt?: number;
+  /** The egg its owner chose. */
+  egg?: EggLook;
   /** Absent outside a repository, and while git has not said or could not. */
   git?: ProjectGlance['git'];
   /** How many conversations it has; its newest three are `conversations`, or those a search found in it. */
@@ -45,14 +48,14 @@ const glanced = (glance: ProjectGlance | undefined): Pick<Project, 'git' | 'tota
 
 /** The card of a folder in the app's recent list, in the mode it was last opened in. */
 export function folderProject(folder: RecentFolder, glance?: ProjectGlance): Project {
-  const { path, mode, openedAt: used, pinnedAt } = folder;
-  return { key: path, name: folderName(path), path, mode, used, pinnedAt, ...glanced(glance) };
+  const { path, mode, openedAt: used, pinnedAt, egg } = folder;
+  return { key: path, name: folderName(path), path, mode, used, pinnedAt, egg, ...glanced(glance) };
 }
 
 /** The card of a clone on the server: the list says when it was last used, and in which mode. */
 export function clonedProject(row: ProjectRow, glance?: ProjectGlance): Project {
-  const { name, path, pinnedAt, used = 0, mode = 'code' } = row;
-  return { key: name, name, path, mode, used, pinnedAt, ...glanced(glance) };
+  const { name, path, pinnedAt, egg, used = 0, mode = 'code' } = row;
+  return { key: name, name, path, mode, used, pinnedAt, egg, ...glanced(glance) };
 }
 
 const newestFirst = (a: SessionRow, b: SessionRow) => b.updated - a.updated;

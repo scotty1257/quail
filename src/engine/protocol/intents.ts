@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MARKS, PATTERNS, SEEDS, SHELLS } from '../../art/egglook';
 import { isTickedList } from '../../interaction/question';
 import { isLongTitle, LONG_TITLE, tooLong } from '../../interaction/text';
 import { MAX_STARTUP_TIMEOUT_S } from '../../mcp/transport';
@@ -14,6 +15,20 @@ import {
 } from '../../mockup/limits';
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 import { SCHEDULE_LIMITS, VOICE_LIMITS } from './version';
+
+const idsOf = <T extends string>(set: readonly { id: T }[]) => z.enum(set.map((one) => one.id) as [T, ...T[]]);
+
+/** An egg chosen for a project (EggLook): asEggLook's rules, as a schema. */
+const eggSchema = z.strictObject({
+  shell: idsOf(SHELLS),
+  marks: idsOf(MARKS),
+  pattern: idsOf(PATTERNS),
+  seed: z
+    .number()
+    .int()
+    .min(0)
+    .max(SEEDS - 1),
+});
 
 /** The options of a `picks` answer. The message stands alone: zod gives it in place of the union's own. */
 const tickedList = z
@@ -326,6 +341,8 @@ function dataMethodSchemas() {
     'projects.glance': z.strictObject({ paths: z.array(absolutePath.max(4096)).min(1).max(100) }),
     /** 1.32: pin a clone, by its name, or unpin it. projects.list then sends it with `pinnedAt`, in its usual place. */
     'projects.pin': z.strictObject({ name: z.string().min(1).max(64), pinned: z.boolean() }),
+    /** 1.33: give a clone the egg its owner chose, or with null the one of its name. projects.list then sends it as `egg`. */
+    'projects.egg': z.strictObject({ name: z.string().min(1).max(64), egg: eggSchema.nullable() }),
     ...extensionMethodSchemas(),
   };
 }

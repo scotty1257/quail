@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { EggLook } from '../../art/egglook';
 import type { CommandArgs, CommandCategory } from '../../interaction/commands';
 import type { ContextBreakdown } from '../../interaction/contextview';
 import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
@@ -291,6 +292,8 @@ export type ProjectRow = {
   dirty: boolean;
   /** When it was pinned, in ms, while it is (1.32). */
   pinnedAt?: number;
+  /** The egg its owner chose for it (1.33). Left out for one that has the egg of its name. */
+  egg?: EggLook;
   /** When its newest conversation, in any mode, was last active, in ms (1.32). Left out when it has none. */
   used?: number;
   /** The mode of its newest code or work conversation (1.32). Left out when it has neither. */
@@ -534,6 +537,7 @@ export type MethodResults = {
   /** One for each path asked about, in the same order. */
   'projects.glance': { projects: ProjectGlance[] };
   'projects.pin': { pinned: boolean };
+  'projects.egg': { egg: EggLook | null };
   'extensions.list': ExtensionsList;
   'extensions.get': ExtensionDetail;
   'extensions.skill.save': { saved: true; file: string };

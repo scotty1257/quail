@@ -88,6 +88,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('projects.remove'),
   requestFor('projects.glance'),
   requestFor('projects.pin'),
+  requestFor('projects.egg'),
   requestFor('extensions.list'),
   requestFor('extensions.get'),
   requestFor('extensions.skill.save'),

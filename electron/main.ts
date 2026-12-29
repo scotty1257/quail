@@ -47,6 +47,7 @@ import {
   utilityProcess,
   type WebContents,
 } from 'electron';
+import { asEggLook } from '../src/art/egglook';
 import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { nameInOneLine } from '../src/util/text';
@@ -92,7 +93,7 @@ import {
   trayState,
   wakeLockStep,
 } from './presence';
-import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder, withPinned } from './recent';
+import { asOpenedFolder, folderCommand, recentFrom, withEgg, withOpened, withoutFolder, withPinned } from './recent';
 import {
   APP_ORIGIN,
   APP_SECURITY_HEADERS,
@@ -875,6 +876,14 @@ function listenToPages(): void {
     if (changed === list) return;
     writeJson(recentFile(), changed);
     updateMenu();
+  });
+  answer(IPC.setFolderEgg, (_event, path, value) => {
+    const egg = asEggLook(value);
+    // null is the automatic egg; anything else that is no egg changes nothing.
+    if (typeof path !== 'string' || (!egg && value !== null)) return;
+    const list = recentFolders();
+    const changed = withEgg(list, path, egg);
+    if (changed !== list) writeJson(recentFile(), changed);
   });
   answer(IPC.terminalOpen, (event, value): TerminalOpened => {
     const request = asTerminalOpenRequest(value);
