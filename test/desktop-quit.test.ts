@@ -1350,4 +1350,11 @@ describe('Starting up', () => {
     const log = readFileSync(join(process.env.HOME as string, 'engine.log'), 'utf8');
     expect(log).toContain("The login shell's environment could not be read");
   });
+
+  it("keeps the page's compiled script between launches", async () => {
+    await launchApp();
+    expect(fake.state.schemes).toEqual([
+      { scheme: 'quail', privileges: { standard: true, secure: true, codeCache: true } },
+    ]);
+  });
 });

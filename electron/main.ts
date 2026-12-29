@@ -165,7 +165,14 @@ app.setAppLogsPath(SMOKE ? join(homedir(), 'Library', 'Logs', 'Quail') : undefin
 
 // Standard, so the client's history routes (/c/<id>) and same-origin module scripts work; secure, so the page is a
 // secure context (clipboard). Must happen before `ready`.
-protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true } }]);
+//
+// codeCache keeps V8's compiled form of the page's 3.4 MB script between launches (in userData, `Code Cache`), as
+// Chromium does for a site. It writes one the second time it runs a script, and uses it from the third. app.js keeps
+// its name across builds, and that is safe: for a scheme like this one Chromium matches the cache against a hash of
+// the script's text, so a rebuilt one, even of the same length, is compiled afresh.
+protocol.registerSchemesAsPrivileged([
+  { scheme: SCHEME, privileges: { standard: true, secure: true, codeCache: true } },
+]);
 
 const windowsFile = () => join(app.getPath('userData'), 'windows.json');
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
