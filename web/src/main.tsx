@@ -33,6 +33,7 @@ import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
 import { appBridge, tellAppSignedOut } from './iosapp';
+import { lastList } from './lastlist';
 import { type Activities, liveActivity } from './live';
 import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
@@ -99,6 +100,10 @@ const request = connection.request.bind(connection) as Connection['request'];
 /** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
 const saved = savedStore(request);
 connection.onSaved(() => saved.changedElsewhere());
+/** The sidebar's list as it last was, drawn while the app's engine starts; a browser keeps none (lastlist.ts). */
+const lastRows = bridge
+  ? lastList({ storage: browserStorage(), saved, onSaved: (fn) => connection.onSaved(fn) })
+  : () => [];
 /** Which conversations run, wait for an answer or have a new reply, for the marks in the lists. */
 const live = liveActivity(connection);
 /** Says which conversation its owner sees, so that its reply is marked as new nowhere. */
@@ -190,7 +195,7 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
-  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
+  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? lastRows();
   // Until the engine has said what an opened address holds, the tab must not call it untitled.
   const conversation = openId ? openTitle(savedRows, { id: openId, title: liveTitle }) : undefined;
   const title = openId ? (conversation ?? 'Untitled conversation') : undefined;
