@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Session } from '../agent/session';
+import type { Surface } from '../autonomy/desk';
 import type { Config } from '../config';
 import type { McpHost } from '../mcp/host';
 import { cancelCapture, flushAllCaptures } from '../memory/capture';
@@ -21,11 +22,12 @@ import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import { type ShownImage, singleQuoted, type ToolDef } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
+import { AssistantService, type OwnKeeper } from './assistant';
 import { changesSaved, type DataContext, type DataRequest, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
 import { type Asked, madeUnder, RequestMemory, whenLost } from './outcomes';
 import type { ErrorCode } from './protocol/errors';
-import { type Frame, isVoiceRequest } from './protocol/frames';
+import { type Frame, isAssistantRequest, isVoiceRequest } from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
 import { CAPABILITIES, type Capability, DELETED_KEPT_MS, ONCE_METHODS } from './protocol/version';
 import { MARKS_EVERY_MS, SEEN_WAIT_MS, UnseenReplies } from './unseen';
@@ -96,8 +98,11 @@ export interface HubOptions {
   mcp?: McpHost;
   /** Replaces launchd and the program a scheduled question runs (see DataContext.mac; the tests). */
   mac?: Parts;
-  /** Told each time a client saved a setting. The desktop app's assistant starts when it is switched on this way. */
-  onSetting?: () => void;
+  /**
+   * What works by itself in this process (the desktop app's). It is told of what the owner decides, and of each setting
+   * that is saved, so it starts when it is switched on that way. Absent: the assistant works elsewhere (quail web).
+   */
+  keeper?: OwnKeeper;
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -124,6 +129,11 @@ export interface HubClientOptions {
    * its undo (request.outcome). The clients of a transport that serves one owner alone, as the desktop app's does, have none.
    */
   signIn?: string;
+  /**
+   * Whether the owner behind that sign-in confirmed in the last five minutes, with their passkey, that it is them.
+   * Asked at each request, as it runs out. Absent: they never did.
+   */
+  fresh?: () => boolean;
 }
 
 /** One client's connection to the hub. */
@@ -183,6 +193,12 @@ const AT_REST: Activity = { running: false, waiting: false };
 const isBefore = (a: string | undefined, b: string | undefined): boolean =>
   a !== undefined && b !== undefined && Number(a.slice(1)) < Number(b.slice(1));
 
+/** Where the owner is, by their connection. What the assistant and the settings let them do goes by this. */
+const surfaceOf = ({ operator, fresh }: Client): Surface => (operator ? 'desktop' : fresh() ? 'passkey' : 'web');
+
+/** Nobody confirmed anything. */
+const never = () => false;
+
 interface Client {
   id: number;
   out: HubClient;
@@ -190,6 +206,8 @@ interface Client {
   operator: boolean;
   /** Its sign-in, also from the transport; '' when that has none. */
   signIn: string;
+  /** Whether its owner confirmed lately, from the transport as well. */
+  fresh: () => boolean;
   /** The conversations this client follows: it opened or attached to them. */
   following: Set<string>;
   /** Set when the transport detached it: a request still waiting on a host must not add it to a conversation. */
@@ -206,7 +224,8 @@ interface Client {
  * Security: this is the gate between a browser and the engine. A conversation runs only in a folder inside the
  * configured roots after symlinks are resolved, and a client can act only on a conversation it opened or attached to.
  * An approval is still answered once (the host's broker), whichever client answers it. Only a client its transport
- * attached as the operator (the desktop app, never the WebSocket) may change the machine settings. An observer sees
+ * attached as the operator (the desktop app, never the WebSocket) may change the machine settings, and what the
+ * assistant's methods let a client do goes by where its transport says the owner is (surfaceOf). An observer sees
  * every conversation's event frames but is handed only copies of them, never a way to act on a conversation. A voice
  * clip answers only to the client that started it (voice.ts), and voice.* is refused unless the hub offers `voice`.
  */
@@ -262,13 +281,20 @@ export class SessionHub {
   private readonly keyAdvice?: HostOptions['keyAdvice'];
   private readonly mcp?: McpHost;
   private readonly mac?: Parts;
-  private readonly onSetting?: () => void;
+  private readonly assistant: AssistantService;
 
   constructor(o: HubOptions) {
     this.config = o.config;
     this.mcp = o.mcp;
     this.mac = o.mac;
-    this.onSetting = o.onSetting;
+    this.assistant = new AssistantService({
+      config: o.config,
+      keeper: o.keeper,
+      isHeard: () => this.attached.size > 0,
+      tell: (frame) => {
+        for (const client of this.attached) send(client, frame);
+      },
+    });
     this.voiceOption = o.voice;
     this.clipIdleMs = o.clipIdleMs;
     this.offeredModels = o.offeredModels;
@@ -295,6 +321,7 @@ export class SessionHub {
       out,
       operator: o.operator === true,
       signIn: o.signIn ?? '',
+      fresh: o.fresh ?? never,
       following: new Set(),
       detached: false,
     };
@@ -355,6 +382,11 @@ export class SessionHub {
     };
   }
 
+  /** Has every page told that the assistant's rows may have changed: something wrote them past the hub. */
+  assistantChanged(): void {
+    this.assistant.changed();
+  }
+
   /**
    * What this hub offers in a ready frame: everything, except `voice` when transcription or speech does not work
    * with its config (see voiceOff), so a client shows no voice control that cannot work.
@@ -387,10 +419,11 @@ export class SessionHub {
 
   /**
    * Interrupt every turn, save every conversation and close them all, then remember what was just said in them (the
-   * process is stopping).
+   * process is stopping). What the owner had the assistant begin gets a while to end beside that.
    */
   async closeAll(): Promise<void> {
     this.stopping = true;
+    const actsEnded = this.assistant.close();
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.closeAll();
     const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
     this.conversations.clear();
@@ -403,6 +436,7 @@ export class SessionHub {
     // Here and not in the host's closeAll: only a process that is ending has to run these early. After an idle close
     // they keep their own time.
     await flushAllCaptures();
+    await actsEnded;
   }
 
   /** The conversations running now, for session.live and the server's home page. */
@@ -473,7 +507,8 @@ export class SessionHub {
       case 'request.outcome':
         return this.tellOutcome(client, frame);
     }
-    if (isDataRequest(frame) && ONCE_METHODS.has(frame.method)) return this.dataOnce(client, frame);
+    if (isDataRequest(frame) && ONCE_METHODS.has(frame.method))
+      return this.replyOnce(client, frame.requestId, () => this.dataOutcome(client, frame));
     if (isDataRequest(frame))
       return send(client, { kind: 'reply', requestId: frame.requestId, ...(await this.dataOutcome(client, frame)) });
     // Speech needs no conversation. Any client attached to the hub may use it, as any may submit a turn: the
@@ -487,6 +522,11 @@ export class SessionHub {
       if (served.ok)
         return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
       return reply(client, frame.requestId, served.error.code, served.error.message);
+    }
+    if (isAssistantRequest(frame)) {
+      const work = () => this.assistant.serve(surfaceOf(client), frame);
+      if (ONCE_METHODS.has(frame.method)) return this.replyOnce(client, frame.requestId, work);
+      return send(client, { kind: 'reply', requestId: frame.requestId, ...(await work()) });
     }
     const sessionId = frame.params.sessionId;
     const conversation = this.conversations.get(sessionId);
@@ -536,17 +576,24 @@ export class SessionHub {
   }
 
   /**
-   * Serves a data method of ONCE_METHODS, and keeps its reply for the page that asked, by its sign-in and the id of its
-   * request: only the reply says what was undone or added, or has the messages that waited in a deleted conversation,
-   * and the page may have lost it with its connection. Another delete of the same conversation is another request, and
-   * is never answered with these. The messages are let go after a minute, and the reply then says that they are.
+   * Serves a request of ONCE_METHODS that is for no conversation (a data method, or the assistant's), and keeps its
+   * reply for the page that asked, by its sign-in and the id of its request: only the reply says what was undone or
+   * added, or has the messages that waited in a deleted conversation, and the page may have lost it with its
+   * connection. Another delete of the same conversation is another request, and is never answered with these. The
+   * messages are let go after a minute, and the reply then says that they are. One that comes again under its id gets
+   * the first one's reply, and nothing is done for it.
    */
-  private async dataOnce(client: Client, frame: DataRequest): Promise<void> {
-    const { requestId } = frame;
+  private async replyOnce(client: Client, requestId: string, work: () => Promise<RequestOutcome>): Promise<void> {
     const place = madeUnder(client.signIn);
     if (this.asked.gaveBack(place, requestId)) return reply(client, requestId, 'cancelled', GAVE_BACK);
+    const earlier = this.asked.known(place, requestId);
+    if (earlier) {
+      await earlier.served;
+      if (earlier.reply) send(client, { kind: 'reply', requestId, ...earlier.reply });
+      return;
+    }
     const asked = this.asked.remember(place, requestId);
-    const served = this.dataOutcome(client, frame).then((outcome) => {
+    const served = work().then((outcome) => {
       this.asked.answered(asked, outcome);
       if (outcome.ok && outcome.result.waited) {
         const { waited: _, ...rest } = outcome.result;
@@ -664,6 +711,8 @@ export class SessionHub {
         return client.search.signal;
       },
       operator: client.operator,
+      surface: () => surfaceOf(client),
+      hasAssistant: this.assistant.isHere(),
       mcp: this.mcp,
       mac: this.mac,
       applySetting: (key) => this.applySetting(key),
@@ -695,7 +744,7 @@ export class SessionHub {
 
   /** Gives every open conversation, and the assistant, a setting that was just changed; what the change does not reach, each thing once. */
   private applySetting(key: string): string | undefined {
-    this.onSetting?.();
+    this.assistant.settingSaved(key);
     const notes = this.hosts().flatMap((host) => host.applySetting(key) ?? []);
     return [...new Set(notes)].join(' ') || undefined;
   }
@@ -773,6 +822,10 @@ export class SessionHub {
       ...(this.keyAdvice ? { keyAdvice: this.keyAdvice } : {}),
       viewers: () => [...(conversation?.clients ?? [])].map((c) => c.id),
       clientsId: (requestId) => this.inFlight.get(requestId)?.requestId,
+      surfaceOf: (requestId) => {
+        const client = this.inFlight.get(requestId)?.client;
+        return client && surfaceOf(client);
+      },
       toolsReplaced: () => this.stopUnusedServers(),
       openCopy: (copy, said) => this.openCopy(copy, said),
       ready,
@@ -940,6 +993,7 @@ export class SessionHub {
       out: { send: keepRefusal },
       operator: false,
       signIn: '',
+      fresh: never,
       following: new Set(),
       detached: false,
     };

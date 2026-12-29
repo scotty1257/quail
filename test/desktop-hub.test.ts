@@ -1484,6 +1484,19 @@ describe('what became of a request whose reply was lost (request.outcome, protoc
     expect(facts()).toEqual(['Likes tea.']);
   });
 
+  it('undoes once for one id, however often that comes', async () => {
+    for (const text of ['Rows on Sundays.', 'Has a boat.']) addRecord({ text, source: 'user' });
+    const a = client('laptop');
+    const undo = { kind: 'request', requestId: 'page-1', method: 'memory.undo', params: {} } as const;
+    await a.conn.handle(undo);
+    await a.conn.handle(undo);
+    const facts = activeRecords().map((r) => r.text);
+    expect([facts.includes('Rows on Sundays.'), facts.includes('Has a boat.')]).toEqual([true, false]);
+    const replies = a.frames.filter((f) => f.kind === 'reply');
+    expect(replies).toHaveLength(2);
+    expect(replies[1]).toEqual(replies[0]);
+  });
+
   it('refuses an undo that arrives after its page was told it never came', async () => {
     addRecord({ text: 'Plays the cello.', source: 'user' });
     const a = client();

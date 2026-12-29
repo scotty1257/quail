@@ -527,9 +527,32 @@ const sourcesSchema = z
 const shownImagesSchema = z.array(z.strictObject({ path: z.string().min(1), mime: z.enum(SHOWN_IMAGE_MIMES) }));
 
 /**
+ * What the owner reads before they say yes (EffectShown in src/autonomy/effect.ts). Strict, so that nothing goes along
+ * that a client doesn't show.
+ */
+const effectShownSchema = z.strictObject({
+  title: z.string(),
+  rows: z.array(z.strictObject({ label: z.string(), value: z.string() })),
+  body: z.string().optional(),
+  files: z
+    .array(
+      z.strictObject({
+        name: z.string(),
+        path: z.string(),
+        size: z.number().int().nonnegative(),
+        sha256: z.string(),
+        start: z.string().optional(),
+      }),
+    )
+    .readonly()
+    .optional(),
+});
+
+/**
  * What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources, pictures, forecast
  * (`weather`, 1.18), prices or company figures (`finance`, 1.23) and a display card (`card`, 1.24) it found for the
- * clients.
+ * clients. `effect` (1.33) is the id of what the call did for the owner, such as a mail that was sent: its row, under
+ * assistant.receipts, says what came of it and takes the Undo.
  */
 const toolResultSchema = z.looseObject({
   output: z.string(),
@@ -540,6 +563,7 @@ const toolResultSchema = z.looseObject({
   weather: weatherDisplaySchema.optional(),
   finance: financeDisplaySchema.optional(),
   card: cardDisplaySchema.optional(),
+  effect: positive.optional(),
 });
 
 /**
@@ -723,6 +747,12 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * there are some), words without a tick, or a skip.
      */
     question: questionSchema.optional(),
+    /**
+     * 1.33: the call acts for the owner where others may see it (a mail, an event), and this is what it would do, made
+     * by code from its arguments and complete. A client shows all of it, wraps it and never cuts it: a yes is a yes to
+     * this.
+     */
+    shown: effectShownSchema.optional(),
     choices: z.array(choiceSchema),
   }),
   /**

@@ -82,12 +82,12 @@ export class Watching {
   }
 
   /**
-   * Has each look now, also one that waits to be opened again: after a sleep what kept it may be over. One that can't
-   * look goes on watching. It says itself when it can't do that any more.
+   * Has each look now, or `only` one, also when it waits to be opened again: after a sleep what kept it may be over. One
+   * that can't look goes on watching. It says itself when it can't do that any more.
    */
-  look(): void {
+  look(only?: SourceName): void {
     this.o.troubles.forEach(
-      this.watched.values(),
+      [...this.watched.values()].filter(({ source }) => only === undefined || source.name === only),
       ({ source }) => `The source ${source.name} could not look again`,
       (watched) => {
         if (watched.notAgain) this.openAgain(watched);

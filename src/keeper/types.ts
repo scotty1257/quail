@@ -167,6 +167,11 @@ export interface Keeper {
   stop(): Promise<void>;
   /** Looks now: a row was written, a setting changed, the owner pressed Resume, or the Mac woke. */
   poke(why: 'row' | 'setting' | 'resume' | 'woke'): void;
+  /**
+   * Has one source look now: the owner pressed Refresh. No poke('woke'), after which nothing is over or goes out for a
+   * while, since what came during the sleep may not be here yet.
+   */
+  lookAt(source: SourceName): void;
   readonly state: KeeperState;
 }
 

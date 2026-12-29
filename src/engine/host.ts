@@ -15,6 +15,7 @@ import {
 import type { Steering } from '../agent/steer';
 import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone, typedWords } from '../attachments';
+import type { Surface } from '../autonomy/desk';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type Expansion, expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
@@ -59,7 +60,7 @@ import { unlessStopped } from '../util/unlessstopped';
 import { within } from '../util/within';
 import type { ClientId } from './asked';
 import { DecisionBroker } from './broker';
-import { isDataRequest } from './data';
+import { isDataRequest, settingRefusal } from './data';
 import {
   type Input,
   inputToSave,
@@ -74,7 +75,7 @@ import {
 } from './input';
 import { MockupBridge, type MockupRequest } from './mockuplink';
 import type { ErrorCode } from './protocol/errors';
-import { type Frame, isVoiceRequest } from './protocol/frames';
+import { type Frame, isAssistantRequest, isVoiceRequest } from './protocol/frames';
 import type { Method } from './protocol/intents';
 import type { ContextFigures, MethodResult, SessionSnapshot } from './protocol/results';
 import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
@@ -114,6 +115,11 @@ export interface HostOptions {
    * that waits (Input.asked). Absent for a client that is alone with the host: it can't ask what became of a request.
    */
   clientsId?: (requestId: string) => string | undefined;
+  /**
+   * Where the owner is who made a request, by the id it has here: which settings a command of theirs may save goes by
+   * that. Unsaid: whoever isn't at this machine (Sender) has confirmed nothing.
+   */
+  surfaceOf?: (requestId: string) => Surface | undefined;
   /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
@@ -327,6 +333,7 @@ export class SessionHost {
   private readonly sendEffect?: (frame: Frame, requestId: string) => void;
   /** See HostOptions. */
   private readonly clientsId: (requestId: string) => string | undefined;
+  private readonly surfaceOf?: HostOptions['surfaceOf'];
   private readonly leftBehind: (requestId: string) => string | undefined;
   /** See HostOptions.toolsReplaced. */
   private readonly toolsReplaced?: () => void;
@@ -357,6 +364,7 @@ export class SessionHost {
     if (o.sendEffect) this.sendEffect = o.sendEffect;
     this.leftBehind = o.leftBehind ?? (() => undefined);
     this.clientsId = o.clientsId ?? (() => undefined);
+    this.surfaceOf = o.surfaceOf;
     if (o.toolsReplaced) this.toolsReplaced = o.toolsReplaced;
     if (o.openCopy) this.openCopy = o.openCopy;
     if (o.ready) this.ready = o.ready;
@@ -443,7 +451,8 @@ export class SessionHost {
       frame.method === 'viewer.mesh' ||
       frame.method === 'image.read' ||
       isDataRequest(frame) ||
-      isVoiceRequest(frame)
+      isVoiceRequest(frame) ||
+      isAssistantRequest(frame)
     ) {
       return failure('unavailable', 'Only the session hub (quail web) serves that.');
     }
@@ -1181,14 +1190,22 @@ export class SessionHost {
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     if (cmd === '/say') return failure('unavailable', this.hubServed ? SAY_ON_AN_OLD_PAGE : SAY_NOT_HERE);
     // A command that is no built-in takes its place at once: a message read with it from the socket would go first.
-    let refused: string | undefined;
+    let refused: Served | undefined;
     const refuse = (why: string) => {
-      refused = why;
+      refused = failure('invalid', why);
+    };
+    // The rule of config.set, with its code: a page that hears `needsPasskey` has the owner confirm and asks again.
+    const surface = () => this.surfaceOf?.(requestId) ?? 'web';
+    const client = { operator: sender.mentionRoots === undefined, surface };
+    const maySave: CommandHost['maySave'] = (key, value) => {
+      const refusal = settingRefusal(client, key, value);
+      if (refusal) refused = refusal;
+      return !refusal;
     };
     const outcome = findBuiltin(cmd)
-      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand({ ...host, refuse }, line))
+      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand({ ...host, refuse, maySave }, line))
       : 'unknown';
-    if (refused !== undefined) return failure('invalid', refused);
+    if (refused !== undefined) return refused;
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
     const command = { line, images, asked: this.clientsId(requestId) };

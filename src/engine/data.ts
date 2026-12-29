@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs';
+import type { Surface } from '../autonomy/desk';
 import { type Config, followServers, type Mode, readConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
@@ -55,6 +56,7 @@ import { readTelemetry } from '../telemetry';
 import { statsByModel } from '../telemetry/perf';
 import { isInside } from '../tools/fs';
 import { tildify } from '../util/format';
+import { isStrong, mayBeOn, WORKS_ON_THE_MAC } from './assistant';
 import { type Input, queueLabel, savedQueue } from './input';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
@@ -154,6 +156,13 @@ export interface DataContext {
    * may change the machine settings in OPERATOR_ONLY; absent means a browser client, which may not.
    */
   operator?: boolean;
+  /**
+   * Where the owner is, by the client's connection: a browser is 'passkey' for five minutes after a check, and 'web'
+   * otherwise. What NEEDS_STRONG names can be changed from a strong one (isStrong).
+   */
+  surface(): Surface;
+  /** Whether the assistant works in this process (the desktop app's). Unsaid counts as no: it can't be switched on. */
+  hasAssistant?: boolean;
   /** Replaces fetch for the hosted model catalogues (the tests: the real ones are on the network). */
   catalogFetch?: typeof fetch;
   /**
@@ -183,16 +192,48 @@ export type DataResult =
  * The owner sets those in config.toml on the machine, or in the desktop app (an operator client); a stolen session
  * cookie must not be enough to widen them.
  */
-const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|startOllama$|web\.searxngUrl$|mail\.)/;
+const OPERATOR_ONLY =
+  /^(local\.|sandbox$|autoApprove|permissions\.|startOllama$|web\.searxngUrl$|mail\.|live\.wakeWord$)/;
 
 /**
- * The operator's too, but only for now: what the assistant does, looks at and lets out, and the model that gets it. Item
- * C10a of docs/superpowers/plans/2026-12-27-assistant.md puts a passkey check (NEEDS_STRONG) in the place of this
- * refusal, so the owner can change them from a browser, and turn one off without the check.
+ * What quail does by itself, looks at, records and lets out, and the models that get it. The owner may change these
+ * from a browser after a check with their passkey in the last five minutes: the cookie alone doesn't show who is there.
+ * That is for config.set and for a slash command that saves a setting (CommandHost.maySave). What a program that a
+ * conversation ran writes in config.toml doesn't come by here (docs/web-seam.md).
  */
-const OPERATOR_FOR_NOW = /^((assistant|sources|share)\.|models\.assistant$)/;
+export const NEEDS_STRONG =
+  /^(assistant\.|sources\.|share\.|recall\.|live\.(transport|model|speakerCheck)$|models\.assistant$)/;
 
-const isOperatorOnly = (key: string) => OPERATOR_ONLY.test(key) || OPERATOR_FOR_NOW.test(key);
+/** The switches among them that are a check themselves: turning one off lets more through, not less. */
+const IS_A_CHECK: ReadonlySet<string> = new Set(['live.speakerCheck']);
+
+/** Less than before, which nobody has to prove who they are for: the owner in a hurry has no time for a passkey. */
+const onlyTurnsOff = (key: string, value: TomlScalar): boolean => value === false && !IS_A_CHECK.has(key);
+
+/** The switches that start something. Where no assistant works, they would say it is on, and nothing would happen. */
+const STARTS_IT = /^(assistant\.on$|sources\.)/;
+
+/**
+ * Whether it changes what the assistant may do or who gets what it reads. The chat's model does while the assistant is
+ * on: it does the work when there is no models.assistant, and what the owner wants done with the model here.
+ */
+const needsStrong = (key: string): boolean => NEEDS_STRONG.test(key) || (key === 'models.chat' && mayBeOn());
+
+/** Why this client may not set that, or undefined when it may. */
+export function settingRefusal(
+  ctx: Pick<DataContext, 'operator' | 'surface' | 'hasAssistant'>,
+  key: string,
+  value: TomlScalar,
+): Extract<DataResult, { ok: false }> | undefined {
+  if (ctx.operator) return undefined;
+  if (OPERATOR_ONLY.test(key))
+    return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
+  if (!needsStrong(key) || onlyTurnsOff(key, value)) return undefined;
+  if (STARTS_IT.test(key) && !ctx.hasAssistant) return failure('unavailable', WORKS_ON_THE_MAC);
+  return isStrong(ctx.surface())
+    ? undefined
+    : failure('needsPasskey', 'Confirm it is you, to change what quail may do.');
+}
 
 /** One @-mention file list per folder, shared by every client: listing is what's slow, not filtering. */
 const mentionPaths = createPathCache();
@@ -750,22 +791,24 @@ function todosSet(id: number, done: boolean): DataResult {
   return ok<'todos.set'>({ todo: { id, text, ...(due ? { due } : {}), done: todo.done === 1 }, at });
 }
 
-/** A setting as the settings page shows it: its value, and whether this client may change it. */
+/**
+ * A setting as the settings page shows it: its value, and whether this client may change it. One that takes a passkey
+ * can be: the page asks for that when the owner changes it.
+ */
 function fieldWithValue(field: ConfigField, value: TomlScalar, operator: boolean) {
-  return { ...field, value, editable: operator || !isOperatorOnly(field.key) };
+  return { ...field, value, editable: operator || !OPERATOR_ONLY.test(field.key) };
 }
 
 /**
- * Saves one setting to config.toml, and gives it to the open conversations; a machine setting only for an operator
- * client. Text loses the spaces around it, as in the terminal's settings and `quail config set`: a pasted " model "
- * would name no model.
+ * Saves one setting to config.toml, and gives it to the open conversations, when this client may set it
+ * (settingRefusal). Text loses the spaces around it, as in the terminal's settings and `quail config set`: " model ",
+ * pasted, would name no model.
  */
 function configSet(ctx: DataContext, key: string, value: TomlScalar): DataResult {
   const field = CONFIG_FIELDS.find((f) => f.key === key);
   if (!field) return failure('invalid', `There is no setting called ${key}.`);
-  if (!ctx.operator && isOperatorOnly(key)) {
-    return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
-  }
+  const refusal = settingRefusal(ctx, key, value);
+  if (refusal) return refusal;
   return sentenceOnThrow(() => {
     const changes = saveField(configPath(), ctx.config, field, typeof value === 'string' ? value.trim() : value);
     const note = [changes, ctx.applySetting?.(field.key)].filter(Boolean).join(' ');
@@ -1051,6 +1094,6 @@ function ok<M extends DataMethod = never>(result: NoInfer<MethodResult<M>>): Dat
   return { ok: true, result };
 }
 
-function failure(code: ErrorCode, message: string): DataResult {
+function failure(code: ErrorCode, message: string): Extract<DataResult, { ok: false }> {
   return { ok: false, error: { code, message } };
 }

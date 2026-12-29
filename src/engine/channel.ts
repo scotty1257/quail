@@ -9,6 +9,12 @@ export const MAX_INVALID_FRAMES = 5;
 const SIGN_IN_CHECK_MS = 30_000;
 
 /**
+ * What the hub tells every attached client: what runs, what is saved, and that the assistant's rows changed. One that
+ * has not said hello yet is told nothing.
+ */
+const TOLD_TO_ALL: ReadonlySet<Frame['kind']> = new Set(['live', 'saved', 'assistant']);
+
+/**
  * What the frame loop needs from a transport: text in, text out, and a way to hang up. A browser WebSocket and an
  * Electron MessagePort both fit, so the hello, the size limit and the invalid-frame cut-off are one piece of code.
  * `isBinary` is set by transports that can tell (a WebSocket): binary is refused, since frames are JSON text.
@@ -32,14 +38,15 @@ export interface FramePort {
  * transport. `hub` is anything that attaches clients: the session hub, or the terminal's viewer-only server
  * (src/web/termviewer.ts), which serves only the viewer's methods. The client's conversations keep running when the
  * port closes. `operator` is the transport's claim that this client is the machine's owner (the desktop app's own
- * windows), and `signIn` names the sign-in it came with (HubClientOptions); neither is read from a frame. The ready
+ * windows), `signIn` names the sign-in it came with, and `fresh` says whether its owner confirmed lately that it is
+ * them (HubClientOptions); none of them is read from a frame. The ready
  * frame's capabilities are the hub's own when it says them. `signedIn` is asked before each request and every 30
  * seconds; once it says no the port closes. With no `signedIn` there is no check.
  */
 export function serveChannel(
   port: FramePort,
   hub: Pick<SessionHub, 'attach'> & Partial<Pick<SessionHub, 'capabilities' | 'instance'>>,
-  o: { operator: boolean; signIn?: string; signedIn?: () => boolean },
+  o: { operator: boolean; signIn?: string; fresh?: () => boolean; signedIn?: () => boolean },
 ): void {
   let helloSeen = false;
   const signedOut = () => {
@@ -51,15 +58,14 @@ export function serveChannel(
   recheck?.unref?.();
   let invalidCount = 0;
   const send = (frame: Frame) => {
-    // The hub tells every attached client what runs and what is saved; one that has not said hello yet is told nothing.
-    if ((frame.kind === 'live' || frame.kind === 'saved') && !helloSeen) return;
+    if (!helloSeen && TOLD_TO_ALL.has(frame.kind)) return;
     port.post(JSON.stringify(frame));
   };
   const binary =
     port.postBinary && port.maxBinaryBytes !== undefined
       ? { sendBinary: (bytes: Uint8Array) => port.postBinary?.(bytes), maxBinaryBytes: port.maxBinaryBytes }
       : {};
-  const conn = hub.attach({ send, ...binary }, { operator: o.operator, signIn: o.signIn });
+  const conn = hub.attach({ send, ...binary }, { operator: o.operator, signIn: o.signIn, fresh: o.fresh });
 
   const refuse = (message: string, requestId?: string, code: 'invalid' | 'tooLarge' = 'invalid') => {
     invalidCount += 1;
@@ -87,8 +93,8 @@ export function serveChannel(
         kind: 'ready',
         protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
         engine: { version: pkg.version, ...(hub.instance === undefined ? {} : { instance: hub.instance }) },
-        // The session hub says what it offers (`voice` only where speech works); anything else offers no voice.
-        capabilities: hub.capabilities?.() ?? CAPABILITIES.filter((c) => c !== 'voice'),
+        // The session hub says what it offers (`voice` only where speech works); anything else has neither of these.
+        capabilities: hub.capabilities?.() ?? CAPABILITIES.filter((c) => c !== 'voice' && c !== 'assistant'),
         limits: { maxFrameBytes: MAX_FRAME_BYTES },
       });
     }

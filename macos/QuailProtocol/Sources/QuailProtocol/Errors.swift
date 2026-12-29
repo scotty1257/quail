@@ -23,6 +23,8 @@ public enum ProtocolErrorCode: String, CaseIterable, Sendable {
     case busy
     case notFound
     case untrusted
+    /// 1.33: an action that takes a passkey check first, in the browser. A helper never sends it.
+    case needsPasskey
     case invalid
     case unavailable
     case cancelled

@@ -80,8 +80,9 @@ export async function webCommand(config: Config, { rest, values }: CliArgs) {
 async function serveWeb(config: Config, values: CliArgs['values']) {
   const options = webServeOptions(config, values);
   if (typeof options === 'string') fail(options);
-  const [{ SessionHub }, { startWebServer }, { closeDb, getDb }] = await Promise.all([
+  const [{ SessionHub }, { settleOnceStarted }, { startWebServer }, { closeDb, getDb }] = await Promise.all([
     import('../engine/hub'),
+    import('../engine/assistant'),
     import('../web/server'),
     import('../store/db'),
   ]);
@@ -104,7 +105,9 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
   // Said once at startup: a container without whisper.cpp or the Caramel-2 model serves no voice, and the log says why.
   const voiceOff = hub.voiceOff();
   say(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Caramel-2 speaks.');
+  const cancelSettling = settleOnceStarted({ changed: () => hub.assistantChanged(), log: say });
   stopOnSignals(async () => {
+    cancelSettling();
     server.close();
     await hub.closeAll();
     closeDb();

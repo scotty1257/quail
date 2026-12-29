@@ -1,4 +1,5 @@
 import type { Config } from '../src/config';
+import { settleOnceStarted } from '../src/engine/assistant';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ConversationLists, SessionHub } from '../src/engine/hub';
 import { createKeeper, macParts, withFeatures } from '../src/keeper/keeper';
@@ -69,7 +70,17 @@ export function startEngine(o: EngineOptions): Engine {
   // builds a session.
   const mcp = (o.startMcp ?? createMcpHost)(o.config);
   const log = o.log ?? ((text: string) => process.stderr.write(text));
-  const hub = new SessionHub({ config: o.config, roots: o.roots, mcp, onSetting: () => keeper.poke('setting') });
+  const hub = new SessionHub({
+    ...{ config: o.config, roots: o.roots, mcp },
+    // The keeper is made below, of parts that need the hub.
+    keeper: {
+      get state() {
+        return keeper.state;
+      },
+      poke: (why) => keeper.poke(why),
+      lookAt: (source) => keeper.lookAt(source),
+    },
+  });
   const stopObserving = hub.observe(({ sessionId, cwd, frame }) => {
     const controller = frame.controller;
     if (isAttentionKind(controller?.kind)) o.parent.post({ type: 'attention', sessionId, cwd, controller });
@@ -88,6 +99,7 @@ export function startEngine(o: EngineOptions): Engine {
 
   const mac = macParts();
   const started = Date.now();
+  const toLog = (line: string) => log(`--- ${new Date().toISOString()} ${displayAlone(line)}\n`);
   const parts = {
     ...mac,
     // Another quail's conversations are the owner's too. Those are asked for only when none of these works.
@@ -98,13 +110,17 @@ export function startEngine(o: EngineOptions): Engine {
     // The main process doesn't say yet where the owner is, and the app may have opened by itself at login. So nobody is
     // taken to be here to stop anything, and no hold runs out.
     presence: () => ({ state: 'locked' as const, since: started }),
-    log: (line: string) => log(`--- ${new Date().toISOString()} ${displayAlone(line)}\n`),
+    // Before withFeatures, which hands these on to the parts it adds.
+    changed: () => hub.assistantChanged(),
+    log: toLog,
   };
   const keeper = (o.startKeeper ?? createKeeper)(o.config, withFeatures(o.config, parts));
   keeper.start();
+  const cancelSettling = settleOnceStarted({ changed: () => hub.assistantChanged(), log: toLog });
 
   let stopping: Promise<void> | undefined;
   const shutdown = () => {
+    cancelSettling();
     stopping ??= closeEverything({ keeper, hub, mcp }, o.closeDb ?? closeStore, () => {
       stopObserving();
       stopWatching();

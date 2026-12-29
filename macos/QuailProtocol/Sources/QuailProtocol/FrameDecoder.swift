@@ -21,6 +21,7 @@ public enum FrameDecoder {
         case "reject": return reject(object)
         case "reply": return reply(object)
         case "event": return event(object)
+        case "assistant": return assistant(object)
         case "log": return log(object)
         default: return refuse(.invalid, "Unknown frame kind \"\(kind)\".")
         }
@@ -70,6 +71,16 @@ public enum FrameDecoder {
         opt("at", .count),
         opt("event", .agentEvent),
         opt("controller", .controllerEvent),
+        extensions,
+    ]
+
+    private static let assistantFields: [Field] = [
+        kindIs("assistant"),
+        req("rev", .count),
+        req("state", .oneOf(["off", "starting", "working", "paused", "elsewhere"])),
+        req("waiting", .count),
+        req("held", .count),
+        req("recording", .array(.oneOf(["screen", "demonstration", "call", "live"]))),
         extensions,
     ]
 
@@ -187,6 +198,19 @@ public enum FrameDecoder {
                 seq: object.whole("seq"),
                 turnId: object.optionalText("turnId"),
                 body: body
+            )
+        )
+    }
+
+    private static func assistant(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {
+        guard matchesObject(object, assistantFields, strict: true) else { return mismatch }
+        return .success(
+            .assistant(
+                rev: object.whole("rev"),
+                state: object.text("state"),
+                waiting: object.whole("waiting"),
+                held: object.whole("held"),
+                recording: object.texts("recording")
             )
         )
     }

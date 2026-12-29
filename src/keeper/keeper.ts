@@ -18,7 +18,7 @@ import { followSettings, type Switch, worksElsewhere } from './settings';
 import { isTime, Shift } from './shift';
 import { SOURCES } from './sources';
 import { Troubles } from './troubles';
-import type { Keeper, KeeperParts, KeeperState, Lock, Source } from './types';
+import type { Keeper, KeeperParts, KeeperState, Lock, Source, SourceName } from './types';
 
 /**
  * The part of quail that works while nobody asks: it watches the sources, does what is due and starts the features'
@@ -108,6 +108,10 @@ class OneKeeper implements Keeper {
     }
     if (why === 'woke') this.shift?.look();
     this.passSoon();
+  }
+
+  lookAt(source: SourceName): void {
+    this.shift?.lookAt(source);
   }
 
   async stop(): Promise<void> {

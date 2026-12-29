@@ -1,4 +1,5 @@
 import type { Session } from '../../agent/session';
+import type { TomlScalar } from '../../config/edit';
 import type { OfferedModels } from '../modellist';
 import type { TurnPins } from '../turnpins';
 
@@ -75,6 +76,11 @@ export interface CommandHost {
    * read too. Without it that is a notice.
    */
   refuse?(why: string): void;
+  /**
+   * Whether whoever typed the command may save that setting in config.toml. When they may not, they are told why, as with
+   * `refuse`, and the command does nothing. For a client that may be anywhere; without it they are at this machine.
+   */
+  maySave?(key: string, value: TomlScalar): boolean;
   /** Ask the owner to choose from a list; undefined when they cancel. */
   pick(p: { title: string; items: PickItem[] }): Promise<string | undefined>;
   /**

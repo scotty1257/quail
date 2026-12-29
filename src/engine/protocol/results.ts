@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { AssistantView, EffectView } from '../../interaction/assistant';
 import type { CommandArgs, CommandCategory } from '../../interaction/commands';
 import type { ContextBreakdown } from '../../interaction/contextview';
 import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
@@ -409,6 +410,13 @@ export type ExtensionDetail =
 /** Methods whose reply says nothing beyond ok. */
 type Empty = Record<string, never>;
 
+/**
+ * What came of something the owner did about the assistant (1.33), as a sentence to show. With `said` nothing was done
+ * yet: it is what the owner would allow, by now or at this place. The page shows it, and sends it back when they press
+ * again. A plain refusal is an `invalid` error with its sentence.
+ */
+export type AssistantTold = { text: string; said?: string };
+
 /** The result of each method's ok reply. Every method in intents.ts has one (test/desktop-results.test.ts checks). */
 export type MethodResults = {
   'session.open': OpenResult;
@@ -568,6 +576,31 @@ export type MethodResults = {
   'mockup.point': Empty;
   /** Saved; or a file is already there, and the pane asks before it sends overwrite. */
   'mockup.keep': { kept: true; path: string } | { exists: true; path: string };
+  /**
+   * `leftOut` is how many rows of the page had no room in one frame: each that is there is whole, and those that are
+   * not come once the ones before them are dealt with.
+   */
+  'assistant.get': { view: AssistantView; leftOut?: number };
+  /** `more` when there may be older ones: ask again with the id of the last one here as `before`. */
+  'assistant.receipts': { receipts: EffectView[]; more?: true };
+  'assistant.answer': AssistantTold;
+  'assistant.reply': AssistantTold;
+  'assistant.takeBack': AssistantTold;
+  'assistant.sendNow': AssistantTold;
+  'assistant.settle': AssistantTold;
+  'assistant.again': AssistantTold;
+  'assistant.wrong': AssistantTold;
+  'assistant.pause': AssistantTold;
+  'assistant.resume': AssistantTold;
+  'assistant.notNow': AssistantTold;
+  'assistant.allow': AssistantTold;
+  'assistant.renew': AssistantTold;
+  'assistant.end': AssistantTold;
+  'assistant.refresh': AssistantTold;
+  'assistant.permission': AssistantTold;
+  'assistant.setUp': AssistantTold;
+  'assistant.mailSetup': AssistantTold;
+  'assistant.phone': AssistantTold;
 };
 
 /** What an ok reply to `M` carries. */

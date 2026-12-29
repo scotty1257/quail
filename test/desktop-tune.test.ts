@@ -96,6 +96,7 @@ async function ask(
     cwdOf: () => undefined,
     isLive: () => false,
     operator,
+    surface: () => (operator ? 'desktop' : 'web'),
     ...(working === 'unsaid' ? {} : { working }),
   };
   return serveData(ctx, decoded.frame as Parameters<typeof serveData>[1]);
@@ -232,7 +233,7 @@ describe('tune.set', () => {
       );
     expect(frame('0.5').ok).toBe(true);
     expect(frame('1e999')).toMatchObject({ ok: false, code: 'invalid' });
-    const ctx: DataContext = { config, cwdOf: () => undefined, isLive: () => false };
+    const ctx: DataContext = { config, cwdOf: () => undefined, isLive: () => false, surface: () => 'web' };
     for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '1', undefined]) {
       const request = { kind: 'request', requestId: 'r', method: 'tune.set', params: { ...A, key: 'topP', value } };
       expect(await serveData(ctx, request as never), String(value)).toEqual({

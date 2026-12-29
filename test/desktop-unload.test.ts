@@ -70,7 +70,7 @@ describe('models.unload', () => {
     const line = JSON.stringify({ kind: 'request', requestId: `r${++requests}`, method: 'models.unload', params });
     const decoded = decodeFrame(line);
     if (!decoded.ok) return { ok: false as const, error: { code: decoded.code, message: decoded.message } };
-    const ctx: DataContext = { config, cwdOf: () => undefined, isLive: () => false, ...client };
+    const ctx: DataContext = { config, cwdOf: () => undefined, isLive: () => false, surface: () => 'web', ...client };
     return serveData(ctx, decoded.frame as Parameters<typeof serveData>[1]);
   }
 

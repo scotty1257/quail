@@ -137,6 +137,7 @@ export async function cmdModel(ctx: CommandContext) {
     // The heavy model is a one-off: saving it would make it the mode's default for every later session.
     if (s.model === s.config.models.heavy && s.config.models.heavy !== s.config.models[s.mode])
       return notice("You're on the heavy model; /heavy to switch back, then /model save", 'warn');
+    if (host.maySave?.(`models.${s.mode}`, s.model) === false) return;
     // Make the current model this mode's default, editing only that line of config.toml.
     try {
       saveModelChoice(configPath(), s.mode, s.model);

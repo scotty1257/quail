@@ -9,7 +9,7 @@ import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
 import { diffReply, projectEvent, queuedAt, SessionHost } from '../src/engine/host';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
-import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
+import { HELPER_CAPABILITIES, MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import { FrameTransport } from '../src/engine/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
@@ -679,6 +679,15 @@ describe('session host', () => {
     await host.handle(tick);
     expect(replyFor(tick.requestId)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(store.listTodos().map((t) => t.id)).toContain(id);
+  });
+
+  it('has no assistant: only the session hub serves that', async () => {
+    expect(HELPER_CAPABILITIES).not.toContain('assistant');
+    const give = request('assistant.allow', { starter: 'calendar.create:own' });
+    for (const asked of [request('assistant.get', {}), give]) {
+      await host.handle(asked);
+      expect(replyFor(asked.requestId)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    }
   });
 
   it('queues a message sent with queue while a turn runs, runs it next, and recall takes the newest back', async () => {

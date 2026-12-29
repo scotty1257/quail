@@ -58,7 +58,22 @@ func isMapDisplay(_ object: [String: JSONValue]) -> Bool {
     return !(object["points"]?.arrayValue ?? []).isEmpty || object["origin"] != nil
 }
 
-private let toolResult: Rule = .loose([req("output", .string), opt("summary", .string), opt("map", .mapDisplay)])
+private let toolResult: Rule = .loose([
+    req("output", .string), opt("summary", .string), opt("map", .mapDisplay),
+    // 1.33: the id of what the call did for the owner, such as a mail that was sent.
+    opt("effect", .sequence),
+])
+
+/// What the owner reads before they say yes (src/engine/protocol/events.ts effectShownSchema). Strict, so that nothing
+/// goes along that a client doesn't show.
+private let effectShown: Rule = .strict([
+    req("title", .string),
+    req("rows", .array(.strict([req("label", .string), req("value", .string)]))),
+    opt("body", .string),
+    opt("files", .array(.strict([
+        req("name", .string), req("path", .string), req("size", .count), req("sha256", .string), opt("start", .string),
+    ]))),
+])
 
 private let planStep: Rule = .strict([req("text", .string), req("status", .oneOf(["pending", "in_progress", "done"]))])
 
@@ -133,6 +148,8 @@ let controllerFields: [String: [Field]] = [
         opt("args", .string),
         // 1.25: the command keeps running in the background after its call.
         opt("background", .bool),
+        // 1.33: what a call that others may see would do. A client shows all of it: a yes is a yes to this.
+        opt("shown", effectShown),
         req("choices", .array(.oneOf(["yes", "always", "project", "no", "feedback", "edit"]))),
     ],
     "approval.answered": [

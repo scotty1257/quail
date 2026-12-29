@@ -16,6 +16,9 @@ export interface Passkey {
 export const SESSION_DAYS = 30;
 const DAY_MS = 24 * 60 * 60_000;
 
+/** How long a check of the passkey counts, for what a sign-in alone may not do (isFresh). */
+export const FRESH_MS = 5 * 60_000;
+
 /** The schema is created on first use, per database handle (the tests swap databases between cases). */
 const ready = new WeakSet<DB>();
 
@@ -140,6 +143,30 @@ export function sessionPasskey(id: string, now: number): string | undefined {
   if (!row || row.expires <= now) return undefined;
   return row.passkey ?? undefined;
 }
+
+/**
+ * The last passkey check of each sign-in, by the hash of its cookie (signInOf in auth.ts). In memory: a restart of the
+ * server forgets them, and the owner confirms once more.
+ */
+const checks = new Map<string, { at: number; passkey: string }>();
+
+/** Notes that the owner behind a sign-in has just confirmed with `passkey` that it is them. */
+export function noteFresh(signIn: string, passkey: string, now: number): void {
+  for (const [other, { at }] of checks) if (!isRecent(at, now)) checks.delete(other);
+  checks.set(signIn, { at: now, passkey });
+}
+
+/**
+ * Whether the owner behind a sign-in confirmed in the last five minutes that it is them, with a passkey that still
+ * counts. Signing in is no such check: whoever has the cookie may have it from a page that signed in a moment ago.
+ */
+export function isFresh(signIn: string, now: number): boolean {
+  const check = checks.get(signIn);
+  return check !== undefined && isRecent(check.at, now) && passkeyById(check.passkey) !== undefined;
+}
+
+/** A check from later than now is none: the clock was set back, and it would count for longer than it should. */
+const isRecent = (at: number, now: number): boolean => at <= now && now - at < FRESH_MS;
 
 export function endSession(id: string): void {
   db().prepare('DELETE FROM web_sessions WHERE hash = ?').run(hashSecret(id));

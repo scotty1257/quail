@@ -21,6 +21,7 @@ import {
   type MainToEngine,
 } from '../electron/messages';
 import { type Config, DEFAULTS } from '../src/config';
+import { settleOnceStarted } from '../src/engine/assistant';
 import type { FramePort } from '../src/engine/channel';
 import { PROTOCOL } from '../src/engine/protocol';
 import { holdNow } from '../src/keeper/holds';
@@ -32,6 +33,11 @@ import { isLocked } from '../src/store/oslock';
 import { QUAIL_VERSION } from '../src/version';
 import { FakeOllama } from './fake-ollama';
 import { noteUseElsewhere } from './fakes/keeper-parts';
+
+vi.mock('../src/engine/assistant', async (real) => {
+  const own = await real<typeof import('../src/engine/assistant')>();
+  return { ...own, settleOnceStarted: vi.fn(own.settleOnceStarted) };
+});
 
 const fake = new FakeOllama();
 const TIMEOUT_MS = 15_000;
@@ -378,6 +384,7 @@ describe('the keeper in the app', () => {
         state: 'working',
         start: () => void told.push('start'),
         poke: (why) => void told.push(why),
+        lookAt: (source) => void told.push(`look at ${source}`),
         async stop() {
           told.push('stop');
           await end;
@@ -397,6 +404,43 @@ describe('the keeper in the app', () => {
     expect(given.parts?.sources.map((s) => s.name)).toContain('schedules');
     send({ type: 'resumed' });
     expect(told).toEqual(['start', 'woke']);
+  });
+
+  it('tells a window how it stands and that something changed, and hears what a window decided', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-engine-config-')));
+    try {
+      const { given, told, startKeeper } = fakeKeeper();
+      const { send } = start({ startKeeper });
+      const window = connect(send);
+      given.parts?.changed();
+      const frame = await waitFor(() => window.received.find((f) => f.kind === 'assistant'), 'the frame');
+      expect(frame).toMatchObject({ state: 'off', waiting: 0, held: 0 });
+
+      await window.result('config.set', { key: 'assistant.on', value: true });
+      expect(told).toEqual(['start', 'setting']);
+      await window.result('assistant.resume', {});
+      expect(told.slice(2).sort()).toEqual(['resume', 'row']);
+      const { view } = await window.result('assistant.get', {});
+      expect((view as { state: string }).state).toBe('working');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('has what another quail left undone looked after once, with the assistant off too', async () => {
+    const cancel = vi.fn();
+    vi.mocked(settleOnceStarted).mockClear();
+    vi.mocked(settleOnceStarted).mockReturnValueOnce(cancel);
+    const { send, engine, logged } = start();
+    const window = connect(send);
+    expect(settleOnceStarted).toHaveBeenCalledOnce();
+    const [{ changed, log }] = vi.mocked(settleOnceStarted).mock.calls[0];
+    changed();
+    await waitFor(() => window.received.find((f) => f.kind === 'assistant'), 'the frame');
+    log('It could not.');
+    expect(logged.join('')).toMatch(/^--- \S+ It could not\.\n$/);
+    await engine.shutdown();
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it('writes what it says to engine.log, with nothing in it that a terminal acts on', () => {

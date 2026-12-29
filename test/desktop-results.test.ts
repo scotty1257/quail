@@ -128,7 +128,7 @@ describe('data replies carry the fields their result declares', () => {
     n += 1;
     const decoded = decodeFrame(JSON.stringify({ kind: 'request', requestId: `r${n}`, method, params }));
     if (!decoded.ok) throw new Error(`${method} does not decode: ${decoded.message}`);
-    const ctx = { config: config(), cwdOf: () => undefined, isLive: () => false };
+    const ctx = { config: config(), cwdOf: () => undefined, isLive: () => false, surface: () => 'web' as const };
     const served = await serveData(ctx, decoded.frame as Parameters<typeof serveData>[1]);
     if (!served.ok) throw new Error(`${method}: ${served.error.message}`);
     return served.result as MethodResult<M>;

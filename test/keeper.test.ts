@@ -2444,6 +2444,39 @@ describe('a sleep and the clock', () => {
     expect(source.looks).toBe(1);
   });
 
+  it('has one source look when the owner wants that, and holds nothing back for it, as after a sleep', async () => {
+    resume();
+    const mail = standIn('mail.send');
+    const parts = fakeParts({ start: NOW });
+    const [asked, other] = [fakeSource('schedules'), fakeSource('weather')];
+    parts.sources.push(asked, other);
+    const keeper = await keep(parts);
+    const due = NOW + 10 * MINUTE;
+    const planned = held({ due, notBefore: due });
+    await parts.clock.advance(10 * MINUTE - 30 * SECOND);
+    keeper.lookAt('schedules');
+    expect([asked.looks, other.looks]).toEqual([1, 0]);
+    expect(mail.did).toEqual([]);
+    await parts.clock.advance(30 * SECOND + A_PASS);
+    expect(mail.did.map((e) => e.id)).toEqual([planned.id]);
+  });
+
+  it('looks at nothing for the owner while it is paused, off or done', async () => {
+    const parts = fakeParts({ start: NOW });
+    const source = fakeSource('schedules');
+    parts.sources.push(source);
+    const keeper = await keep(parts); // nobody pressed Resume
+    keeper.lookAt('schedules');
+    resume();
+    await parts.clock.advance(A_PASS);
+    settings({ on: false });
+    await parts.clock.advance(2 * SECOND);
+    keeper.lookAt('schedules');
+    await keeper.stop();
+    keeper.lookAt('schedules');
+    expect([source.opened.length, source.looks]).toEqual([1, 0]);
+  });
+
   it.each(['the app says so', 'the keeper sees it'])('has every source look when one can’t, when %s', async (how) => {
     resume();
     const parts = fakeParts({ start: NOW });

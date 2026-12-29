@@ -65,11 +65,12 @@ export function leftSaid(ms: number): string {
 }
 
 /**
- * What comes of an act that has no end yet, also when it was stopped halfway: only the keeper looks after it
- * (settleUnfinished in run.ts), so it stays as it is while the assistant is off or paused, or Quail is closed.
+ * What comes of an act that has no end yet, also when it was stopped halfway. The keeper looks after it while it works.
+ * With the assistant off or paused only an engine does, from five minutes after its start until none is left
+ * (settleOnceStarted in src/engine/assistant.ts), so it stays as it is until the app is opened again.
  */
 export const LOOKS_LATER =
-  "While the assistant works, it checks by itself how this ended, some minutes after the longest this can take, and asks you if it can't tell.";
+  "Quail checks by itself how this ended, some minutes after the longest this can take, and asks you if it can't tell. While the assistant is off or paused, it does that only once you have opened the Quail app again.";
 
 /**
  * Whether a name has something in it that nobody sees, or that turns or breaks its line: it can't be shown as it is. What

@@ -35,10 +35,24 @@ the Mac app use.
 The hub fails closed: a conversation runs only in a folder inside its roots after symlinks are resolved, a client
 acts only on conversations it opened or attached to, and an approval is answered once whichever tab answers it.
 Settings that widen what runs without a person (auto-approval, the sandbox, permissions, `local.*`) can't be changed
-from a browser, and neither can what the assistant does, looks at and shares, its model and the mail account
-(`assistant.*`, `sources.*`, `share.*`, `models.assistant`, `mail.*`), nor what `/tune` has a local model load with. The
+from a browser, and neither can the mail account (`mail.*`), nor what `/tune` has a local model load with. The
 scheduled questions (`schedules.*`), which make macOS run quail later by itself, are neither shown to a browser nor
 changed from one.
+
+What the assistant does, looks at and shares, and its model (`assistant.*`, `sources.*`, `share.*`,
+`models.assistant`), take a passkey check from a browser that is no older than five minutes: the hub answers
+`needsPasskey`, the page asks for the passkey and makes the request again (`web/src/connection.ts`). So does the chat's
+model (`models.chat`) while the assistant is on, since the assistant works with it too, in Settings and with
+`/model save` in a chat. Turning one of them off takes none. While the assistant is off the chat's model takes none
+either, so a stolen cookie is enough to turn the assistant off and then change that model: look at it before you turn
+the assistant on again. `quail web` has no assistant of its own, so it refuses to turn on `assistant.on` or a source at
+all.
+
+Where the owner is decides what they may do about the assistant: the desktop app's windows, a browser that confirmed
+within five minutes, or a browser that only is signed in. The hub works that out from the connection
+(`DataContext.surface()`), never from a frame. A browser may answer a card, stop, undo and pause, each through the desk
+(`src/autonomy/desk.ts`), and it can never give a standing yes, set up mail or ask for a macOS permission
+(`src/engine/assistant.ts`).
 
 ## How the desktop app attaches
 
@@ -72,6 +86,17 @@ says so through `web/src/iosapp.ts`, and the app shows its own signed-out screen
 Two kinds of sign-in reach the server. A passkey sign-in (the session cookie) may do anything: open the socket,
 approve a device, sign devices out. A device token (`quail remote login`, `quail web token`) only syncs memory
 through `/api/memory/*`. An open socket checks its sign-in before each request and every 30 seconds.
+
+A session cookie can be stolen, so a change to what quail may do by itself asks for the passkey once more
+(`/auth/fresh/options` and `/auth/fresh/verify`). The challenge is for that one sign-in, is used once and runs out, and
+the passkey has to have checked who is there (Touch ID, Face ID or a PIN). A check starts no sign-in and sets no cookie.
+The server remembers in memory for five minutes that this sign-in confirmed, and the open socket asks at each request
+whether it still holds. A sign-in that no passkey of quail's stands behind is told to add one to the device first.
+
+That check guards the settings a browser changes, in Settings or with `/model save`, and nothing more. Whoever has the
+cookie can also open a conversation, have it run a command and say yes to that, and a command can do what quail's own
+user can on that machine: write `config.toml`, or register another passkey (`quail web enroll`). So a stolen cookie is as
+good as a shell there. End it by signing the device out in Settings, and look there for a passkey that isn't yours.
 
 ## Memory sync
 

@@ -14,6 +14,8 @@ export const ERROR_CODES = [
   'stale',
   'incompatible',
   'tooLarge',
+  /** 1.33: ask again after a passkey check: the page has the owner confirm that it is them. */
+  'needsPasskey',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

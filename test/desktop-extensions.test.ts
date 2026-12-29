@@ -37,6 +37,7 @@ beforeEach(() => {
     cwdOf: (id) => (id === 'live1' ? project : undefined),
     isLive: () => false,
     operator: true,
+    surface: () => 'desktop',
   };
 });
 afterEach(() => vi.unstubAllEnvs());

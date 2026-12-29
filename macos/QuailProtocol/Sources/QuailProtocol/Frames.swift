@@ -8,6 +8,8 @@ public enum Frame: Equatable, Sendable {
     /// A reply carries `result` when `ok` is true and `error` when it is false.
     case reply(requestId: String, ok: Bool, result: [String: JSONValue]?, error: ReplyError?)
     case event(sessionId: String, seq: Int, turnId: String?, body: EventBody)
+    /// How the assistant that works by itself stands (1.33). The hub sends it to its clients; the helper never does.
+    case assistant(rev: Int, state: String, waiting: Int, held: Int, recording: [String])
     case log(level: String, text: String)
 }
 

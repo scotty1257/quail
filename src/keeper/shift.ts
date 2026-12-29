@@ -8,7 +8,7 @@ import { HeldRows } from './held';
 import { News } from './news';
 import type { Switch } from './settings';
 import { Troubles } from './troubles';
-import type { KeeperParts, Lock } from './types';
+import type { KeeperParts, Lock, SourceName } from './types';
 import { Watching } from './watching';
 import { cutOff, Work } from './work';
 
@@ -140,6 +140,11 @@ export class Shift {
   look(): void {
     if (this.watchingSince !== undefined) this.watchingSince = this.parts.now();
     this.watching.look();
+  }
+
+  /** The owner wants one source to look now. The Mac was awake, so nothing has to wait for what that brings. */
+  lookAt(source: SourceName): void {
+    this.watching.look(source);
   }
 
   /**

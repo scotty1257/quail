@@ -890,3 +890,68 @@ hub may send both methods; the stdio helper serves neither.
   `include` of another folder adds no row.
 
 No frame tells the other clients of a pin. They have it when they read the list again.
+
+## Protocol 1.33
+
+1.33 changes no earlier shape. It adds the assistant that works by itself, which is still being built and is off: the
+capability `assistant`, one frame, twenty methods, two optional fields and the error code `needsPasskey`. The hub serves
+it all, on `quail web` too; the stdio helper offers none of it and answers these methods with `unavailable`.
+
+The `assistant` frame is `{ kind: "assistant", rev, state, waiting, held, recording }`. The hub sends it to every client
+at most twice a second when something changed. It has no word of the owner's in it: a client that shows more reads
+`assistant.get` again when `rev` is higher than the one it drew. `state` is `off`, `starting`, `working`, `paused` or
+`elsewhere`, which is what `quail web` says, since the assistant works on the Mac. `waiting` counts cards and questions,
+and `recording` names what records now (`screen`, `demonstration`, `call`, `live`).
+
+- `assistant.get` replies with `{ view, leftOut? }`, all of the Assistant page (`AssistantView` in
+  `src/interaction/assistant.ts`). `leftOut` counts the rows that one frame had no room for: each row that is there is
+  whole.
+- `assistant.receipts` replies with `{ receipts, more? }`, what quail did, the newest first and 50 at a time. It takes
+  `before` (the id of the last one the client has), `find` (words to look for) or `ids` (at most 50).
+
+Every other method replies with `{ text, said? }`. `text` is the sentence to show. With `said` nothing was done yet: it
+is what the owner would allow, by now or at that place, so the client shows it and sends it back as `said` when they
+press again. A refusal is an error with its sentence.
+
+| Method | Params | Who may ask |
+|---|---|---|
+| `assistant.answer` | `id`, `digest`, `answer` (`yes` or `no`), `why?`, `edit?`, `fromNowOn?`, `said?` | any client; `fromNowOn` the app |
+| `assistant.reply` | `question`, `answer` | any client |
+| `assistant.takeBack`, `assistant.sendNow`, `assistant.again`, `assistant.wrong` | `id` | any client |
+| `assistant.settle` | `id`, `happened` | any client |
+| `assistant.pause` | `until?` | any client |
+| `assistant.resume` | | any client |
+| `assistant.notNow` | `effect`, `forGood?` | any client |
+| `assistant.end` | `grant` | any client |
+| `assistant.refresh` | `source` | any client |
+| `assistant.allow` | one of `effect`, `grant` and `starter` (with `place?`), `said?` | the app |
+| `assistant.renew` | `grant` | the app |
+| `assistant.setUp` | `outcome`, `choice` (`yes`, `here` or `no`), `from` and `by` together or neither, `said?` | the app |
+| `assistant.mailSetup` | `address`, `password`, `user?`, `imap?`, `smtp?` | the app |
+| `assistant.permission` | `name` | the app |
+| `assistant.phone` | one of `believe` and `forget`, a passkey's id | the app |
+
+- "The app" is a window of Quail.app, by its connection and never by what a frame says. Any other client gets
+  `untrusted`, also one that confirmed with a passkey: a standing yes is given in front of the Mac.
+- `digest` is the card's, as `assistant.get` had it: what the owner read is what is done, or nothing is. `why` is the
+  reason it asks, as the card had it, and `edit` has the fields that they changed.
+- An answer or `sendNow` whose act takes longer than about a second is replied to before it ends, with a sentence that
+  says so. The row has what came of it, and an `assistant` frame tells when it changed.
+- `assistant.permission` and `assistant.phone` answer `unavailable` so far: nothing can carry them out yet.
+- The methods that would do something twice (`answer`, `reply`, `takeBack`, `sendNow`, `again`, `wrong`, `allow`,
+  `renew`, `setUp`, `mailSetup`, `phone`) are done once for one request id: sent again under it, they get the first
+  reply. `request.outcome` (1.25) has that too.
+- The password of `assistant.mailSetup` is in no reply and no log.
+
+`needsPasskey` answers a client that is signed in and has not shown lately that its owner is there: for `config.set` of
+`assistant.*`, `sources.*`, `share.*` and `models.assistant` with anything but off, and of `models.chat` while the
+assistant is on. `command.invoke` gets it then too, for `/model save` in a chat, and the command has done nothing. The
+client has the owner confirm with their passkey and makes the request again with a new request id, since the hub keeps
+the first one's answer. A check counts for five minutes (docs/web-seam.md). The app's windows never get it.
+
+- `approval.requested` may carry `shown`: `{ title, rows: [{ label, value }], body?, files? }`, what a call that others
+  may see (a mail, an event) would do, made by code from its arguments. A client shows all of it, wraps it and never
+  cuts it: a yes is a yes to this. A file is `{ name, path, size, sha256, start? }`. It is strict: a frame whose `shown`
+  has an unknown key is refused.
+- A `tool_end` event's `result` may carry `effect`, the id of what the call did for the owner. Its row, under
+  `assistant.receipts`, says what came of it and whether it can be undone.

@@ -96,7 +96,7 @@ import { resetCalibrationCache, updateCalibration } from '../src/llm/calibration
 describe('the terminal check', () => {
   /** The checks a page's Health shows, from the engine it talks to. */
   const onHealth = async (config: ReturnType<typeof offline>) => {
-    const ctx = { config, cwdOf: () => undefined, isLive: () => false };
+    const ctx = { config, cwdOf: () => undefined, isLive: () => false, surface: () => 'web' as const };
     const served = await serveData(ctx, { kind: 'request', requestId: 'r', method: 'doctor.run', params: {} });
     if (!served.ok) throw new Error(served.error.message);
     return (served.result as { markdown: string }).markdown;

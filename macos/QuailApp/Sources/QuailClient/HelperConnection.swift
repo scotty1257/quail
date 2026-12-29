@@ -252,7 +252,8 @@ public actor HelperConnection {
             messageSink.yield(.event(EventFrame(sessionId: sessionId, seq: seq, turnId: turnId, body: body)))
         case .log(let level, let text):
             messageSink.yield(.log(level: level, text: text))
-        case .hello, .request:
+        case .hello, .request, .assistant:
+            // The app sends the first two itself, and the last is the hub's: a helper sends none of them.
             warn(about: .invalid)
         }
     }

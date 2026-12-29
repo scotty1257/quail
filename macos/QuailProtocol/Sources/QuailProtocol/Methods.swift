@@ -15,6 +15,18 @@ enum Methods {
         req("model", .text(min: 1, max: 500)), req("mode", .oneOf(["code", "work", "chat", "ask"])),
     ]
 
+    /// What the owner read before they agreed to a standing yes, which the engine compares with what it would be now.
+    private static let said = opt("said", .text(min: 0, max: 20_000))
+    /// The data an assistant may look at (src/autonomy/view.ts SourceName).
+    private static let sources = [
+        "calendar", "reminders", "mail", "messages", "contacts", "apps", "screen", "weather", "pages", "schedules",
+        "quail",
+    ]
+    private static let permissions = [
+        "fullDisk", "calendar", "reminders", "contacts", "screen", "accessibility", "inputMonitoring", "microphone",
+        "callAudio",
+    ]
+
     /// The params fields of each method. The keys are the method names a request may carry.
     static let paramFields: [String: [Field]] = [
         "session.open": [
@@ -158,5 +170,44 @@ enum Methods {
             sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter),
             req("path", .text(min: 1, max: 500)), opt("overwrite", .bool),
         ],
+        // 1.33, hub only: the assistant that works by itself. Three of the zod schemas say more than this flat list
+        // can: `allow` takes exactly one of effect, grant and starter (a place only with a starter), `setUp` takes from
+        // and by together or not at all, and `phone` takes one of believe and forget.
+        "assistant.get": [],
+        "assistant.receipts": [
+            opt("before", .sequence), opt("find", .text(min: 0, max: 200)),
+            opt("ids", .arrayOf(.sequence, min: 0, max: 50)),
+        ],
+        "assistant.answer": [
+            req("id", .sequence), req("digest", .text(min: 1, max: 128)), req("answer", .oneOf(["yes", "no"])),
+            opt("why", .text(min: 0, max: 20_000)), opt("edit", .record), opt("fromNowOn", .bool), said,
+        ],
+        "assistant.reply": [req("question", .sequence), req("answer", .string)],
+        "assistant.takeBack": [req("id", .sequence)],
+        "assistant.sendNow": [req("id", .sequence)],
+        "assistant.settle": [req("id", .sequence), req("happened", .bool)],
+        "assistant.again": [req("id", .sequence)],
+        "assistant.wrong": [req("id", .sequence)],
+        "assistant.pause": [opt("until", .sequence)],
+        "assistant.resume": [],
+        "assistant.notNow": [req("effect", .sequence), opt("forGood", .bool)],
+        "assistant.allow": [
+            opt("effect", .sequence), opt("grant", .sequence), opt("starter", .text(min: 1, max: 100)),
+            opt("place", .text(min: 0, max: 500)), said,
+        ],
+        "assistant.renew": [req("grant", .sequence)],
+        "assistant.end": [req("grant", .sequence)],
+        "assistant.refresh": [req("source", .oneOf(sources))],
+        "assistant.permission": [req("name", .oneOf(permissions))],
+        "assistant.setUp": [
+            req("outcome", .oneOf(["day", "mail"])), req("choice", .oneOf(["yes", "here", "no"])),
+            opt("from", .text(min: 0, max: 500)), opt("by", .oneOf(["car", "bike", "foot"])), said,
+        ],
+        "assistant.mailSetup": [
+            req("address", .text(min: 0, max: 320)), req("password", .text(min: 0, max: 1000)),
+            opt("user", .text(min: 0, max: 320)), opt("imap", .text(min: 0, max: 300)),
+            opt("smtp", .text(min: 0, max: 300)),
+        ],
+        "assistant.phone": [opt("believe", .text(min: 1, max: 400)), opt("forget", .text(min: 1, max: 400))],
     ]
 }

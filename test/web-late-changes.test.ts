@@ -149,6 +149,16 @@ const PRESSES: Partial<Record<Method, string>> = {
   'mockup.pick': late('take your pick', 'Press Use this again'),
   'mockup.point': late('take the element you pointed at', 'Point at it again'),
   'mockup.keep': late('save the mockup', 'Press Save again'),
+  'assistant.sendNow': late('send it now', 'Press Send now again'),
+  'assistant.again': late('ask again', 'Do it again'),
+  'assistant.pause': late('pause the assistant', 'Press Pause again'),
+  'assistant.resume': late('start the assistant again', 'Press Resume again'),
+  'assistant.allow': late('allow it', 'Allow it again'),
+  'assistant.renew': late('keep it', 'Press Keep again'),
+  'assistant.permission': late('ask macOS', 'Press Allow again'),
+  'assistant.setUp': late('set this up', 'Answer again'),
+  'assistant.mailSetup': late('set up mail', 'Press Connect again'),
+  'assistant.phone': late('set up your phone', 'Press it again'),
 };
 /** The changes that go however late it is: they do no harm then, or say themselves what they are for. */
 const ANY_TIME: Method[] = [
@@ -162,6 +172,8 @@ const ANY_TIME: Method[] = [
   'projects.clone',
   'viewer.snapshot',
   'mockup.picture',
+  ...(['assistant.answer', 'assistant.reply', 'assistant.takeBack', 'assistant.settle'] as const),
+  ...(['assistant.wrong', 'assistant.notNow', 'assistant.end'] as const),
 ];
 const changes = [...(Object.keys(PRESSES) as Method[]), ...ANY_TIME];
 const HOUR = 3_600_000;

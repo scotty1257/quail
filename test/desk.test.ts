@@ -1479,7 +1479,7 @@ describe('what nobody could tell', () => {
     for (const happened of [true, false])
       expect(desk.settle(id, happened, 'terminal')).toEqual({
         ok: false,
-        text: "Quail can't note that yet. While the assistant works, it checks by itself how this ended, some minutes after the longest this can take, and asks you if it can't tell.",
+        text: "Quail can't note that yet. Quail checks by itself how this ended, some minutes after the longest this can take, and asks you if it can't tell. While the assistant is off or paused, it does that only once you have opened the Quail app again.",
       });
     expect(stateOf(id)).toBe('sending');
   });
@@ -2273,7 +2273,16 @@ describe('after a start', () => {
     standIn('mail.send');
     const { id } = propose(mail(), BY_OWNER as Partial<store.NewEffect>);
     exec(`UPDATE effects SET state = 'sending', changed = ${NOW - DAY} WHERE id = ${id}`);
-    await settleAfterStart(NOW);
+    expect(await settleAfterStart(NOW)).toEqual({ changed: true, isLeft: false });
     expect(stateOf(id)).toBe('failed');
+    expect(await settleAfterStart(NOW)).toEqual({ changed: false, isLeft: false });
+  });
+
+  it('says that an act is left, for one it is too early to tell about', async () => {
+    standIn('mail.send');
+    const { id } = propose(mail(), BY_OWNER as Partial<store.NewEffect>);
+    exec(`UPDATE effects SET state = 'sending', changed = ${NOW - MINUTE} WHERE id = ${id}`);
+    expect(await settleAfterStart(NOW)).toEqual({ changed: false, isLeft: true });
+    expect(stateOf(id)).toBe('sending');
   });
 });

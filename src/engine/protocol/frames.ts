@@ -113,6 +113,26 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('mockup.pick'),
   requestFor('mockup.point'),
   requestFor('mockup.keep'),
+  requestFor('assistant.get'),
+  requestFor('assistant.receipts'),
+  requestFor('assistant.answer'),
+  requestFor('assistant.reply'),
+  requestFor('assistant.takeBack'),
+  requestFor('assistant.sendNow'),
+  requestFor('assistant.settle'),
+  requestFor('assistant.again'),
+  requestFor('assistant.wrong'),
+  requestFor('assistant.pause'),
+  requestFor('assistant.resume'),
+  requestFor('assistant.notNow'),
+  requestFor('assistant.allow'),
+  requestFor('assistant.renew'),
+  requestFor('assistant.end'),
+  requestFor('assistant.refresh'),
+  requestFor('assistant.permission'),
+  requestFor('assistant.setUp'),
+  requestFor('assistant.mailSetup'),
+  requestFor('assistant.phone'),
 ]);
 
 const readyFrame = z.strictObject({
@@ -197,6 +217,21 @@ const savedFrame = z.strictObject({
   extensions: extensionsSchema.optional(),
 });
 
+/**
+ * How the assistant that works by itself stands (1.33), for the badge of every client. The hub sends it to every
+ * client, at most twice a second, when something changed. It has no word of the owner's in it: a client that shows more
+ * reads assistant.get again when `rev` is higher than the one it drew. `waiting` counts cards and questions.
+ */
+export const assistantFrame = z.strictObject({
+  kind: z.literal('assistant'),
+  rev: count,
+  state: z.enum(['off', 'starting', 'working', 'paused', 'elsewhere']),
+  waiting: count,
+  held: count,
+  recording: z.array(z.enum(['screen', 'demonstration', 'call', 'live'])),
+  extensions: extensionsSchema.optional(),
+});
+
 const logFrame = z.strictObject({
   kind: z.literal('log'),
   level: z.enum(['debug', 'info', 'warn', 'error']),
@@ -214,6 +249,7 @@ const framesByKind = {
   event: eventFrame,
   live: liveFrame,
   saved: savedFrame,
+  assistant: assistantFrame,
   log: logFrame,
 };
 
@@ -227,6 +263,7 @@ export const frameSchema = z.union([
   framesByKind.event,
   framesByKind.live,
   framesByKind.saved,
+  framesByKind.assistant,
   framesByKind.log,
 ]);
 
@@ -239,6 +276,17 @@ export type VoiceRequest = Extract<Frame, { kind: 'request'; method: `voice.${st
 export function isVoiceRequest(frame: Extract<Frame, { kind: 'request' }>): frame is VoiceRequest {
   return frame.method.startsWith('voice.');
 }
+
+/** A request about the assistant that works by itself (1.33), which needs no conversation. */
+export type AssistantRequest = Extract<Frame, { kind: 'request'; method: `assistant.${string}` }>;
+
+/** Whether a request is one of the assistant's methods, which only the hub serves. */
+export function isAssistantRequest(frame: Extract<Frame, { kind: 'request' }>): frame is AssistantRequest {
+  return frame.method.startsWith('assistant.');
+}
+
+/** What the assistant's frame says (1.33). */
+export type AssistantFrame = z.infer<typeof assistantFrame>;
 
 /** The result of decoding one line: the frame, or why it was refused. */
 export type DecodeResult =

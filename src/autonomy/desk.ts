@@ -998,5 +998,13 @@ export const createDesk = (
   keeper: () => KeeperState | undefined = () => undefined,
 ): Desk => new OwnersDesk(config, changed, keeper);
 
-/** Looks after what a quail left when it died. For whoever starts one, a while after: what it had begun may take that. */
-export const settleAfterStart = (now: number): Promise<void> => settleUnfinished(now);
+/**
+ * Looks after what a quail left when it died. For whoever starts one, a while after. `changed`: something has its end
+ * now. `isLeft`: an act has none yet, since it may take longer than that, or another quail is at it.
+ */
+export async function settleAfterStart(now: number): Promise<{ changed: boolean; isLeft: boolean }> {
+  const before = writtenSoFar();
+  await settleUnfinished(now);
+  const left = getDb().prepare("SELECT 1 FROM effects WHERE state = 'sending' LIMIT 1").get();
+  return { changed: writtenSoFar() !== before, isLeft: left !== undefined };
+}

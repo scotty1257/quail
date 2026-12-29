@@ -113,6 +113,16 @@ describe('serveChannel', () => {
     expect(m.posted.at(-1)).toEqual(saved);
   });
 
+  it('offers neither voice nor the assistant for a hub that says nothing of either', () => {
+    const m = memoryPort();
+    // The terminal's viewer server, which attaches clients and has no capabilities() of its own.
+    serveChannel(m.port, { attach: () => ({ handle: async () => {}, detach: () => {} }) }, { operator: false });
+    m.send(hello);
+    const ready = m.posted.find((f) => f.kind === 'ready') as { capabilities: string[] };
+    expect(ready.capabilities).toContain('viewer3d');
+    for (const absent of ['voice', 'assistant']) expect(ready.capabilities).not.toContain(absent);
+  });
+
   it('does not offer voice in its ready frame when the hub has no speech', () => {
     const m = memoryPort();
     serveChannel(m.port, hub, { operator: false });

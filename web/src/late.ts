@@ -148,6 +148,34 @@ export const LATE = {
   'mockup.point': press('take the element you pointed at', 'Point at it again'),
   'mockup.keep': press('save the mockup', 'Press Save again'),
 
+  // The assistant that works by itself. What answers a card or a question names it, and the engine refuses it when that
+  // one was answered, ran out or reads otherwise by then.
+  'assistant.get': 'reads',
+  'assistant.receipts': 'reads',
+  'assistant.answer': 'own',
+  'assistant.reply': 'own',
+  'assistant.takeBack': 'own',
+  'assistant.settle': 'own',
+  // The owner wanted it out now, and may have stopped it on another device since.
+  'assistant.sendNow': press('send it now', 'Press Send now again'),
+  'assistant.again': press('ask again', 'Do it again'),
+  // These three only ever have quail do less by itself.
+  'assistant.wrong': 'safe',
+  'assistant.notNow': 'safe',
+  'assistant.end': 'safe',
+  // Each could undo the other, pressed on another device since.
+  'assistant.pause': press('pause the assistant', 'Press Pause again'),
+  'assistant.resume': press('start the assistant again', 'Press Resume again'),
+  // What widens what quail may do goes while the owner is there, or not at all.
+  'assistant.allow': press('allow it', 'Allow it again'),
+  'assistant.renew': press('keep it', 'Press Keep again'),
+  'assistant.setUp': press('set this up', 'Answer again'),
+  'assistant.mailSetup': press('set up mail', 'Press Connect again'),
+  'assistant.phone': press('set up your phone', 'Press it again'),
+  // A question from macOS with nobody there to answer it.
+  'assistant.permission': press('ask macOS', 'Press Allow again'),
+  'assistant.refresh': 'reads',
+
   // Speech to words and back: nothing of it is kept.
   'voice.transcribe.start': 'reads',
   'voice.transcribe.append': 'reads',

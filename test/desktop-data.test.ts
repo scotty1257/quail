@@ -1,10 +1,20 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { type DataContext, serveData } from '../src/engine/data';
+import { CONFIG_FIELDS } from '../src/config/fields';
+import { type DataContext, NEEDS_STRONG, serveData } from '../src/engine/data';
 import { type HubConnection, SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import type { ProjectGlance, ProjectRow } from '../src/engine/protocol/results';
@@ -44,7 +54,12 @@ beforeEach(() => {
   store.closeDb();
   fake.reset();
   project = realpathSync(mkdtempSync(join(tmpdir(), 'quail-data-proj-')));
-  ctx = { config: testConfig(), cwdOf: (id) => (id === 'live1' ? project : undefined), isLive: (id) => id === 'live1' };
+  ctx = {
+    config: testConfig(),
+    cwdOf: (id) => (id === 'live1' ? project : undefined),
+    isLive: (id) => id === 'live1',
+    surface: () => 'web',
+  };
 });
 
 /** Decodes the request as the transport would (so its params meet the protocol), then serves it. */
@@ -854,17 +869,10 @@ describe('settings', () => {
       const r = await call('config.set', { key, value: key === 'local.models' ? '/tmp' : true });
       expect(r.ok === false && r.error.code, key).toBe('untrusted');
     }
-    // What quail may do by itself, what it reads for that, what may leave the Mac and to whom, and where mail goes out.
-    for (const [key, value] of [
-      ['assistant.on', true],
-      ['sources.mail', true],
-      ['share.mail', true],
-      ['models.assistant', 'openrouter/some/model'],
-      ['mail.smtp', 'smtp.example.com:465'],
-    ] as const) {
-      const r = await call('config.set', { key, value });
-      expect(r.ok === false && r.error.code, key).toBe('untrusted');
-    }
+    // Where the owner's mail goes out, also for one who confirmed that it is them.
+    ctx.surface = () => 'passkey';
+    const mail = await call('config.set', { key: 'mail.smtp', value: 'smtp.example.com:465' });
+    expect(mail.ok === false && mail.error.code).toBe('untrusted');
     const unknown = await call('config.set', { key: 'nope', value: 1 });
     expect(unknown.ok === false && unknown.error.code).toBe('invalid');
     const bad = await call('config.set', { key: 'maxSteps', value: 'many' });
@@ -873,11 +881,69 @@ describe('settings', () => {
     expect(spaced.ok === false && spaced.error.message).toContain('A model name has no spaces.');
   });
 
-  it('an operator client may set autoApprove and local.port; a browser client still may not', async () => {
-    const editable = async (key: string) =>
-      ((await result('config.fields', {})).fields as { key: string; editable: boolean }[]).find((f) => f.key === key)
-        ?.editable;
+  it('config.set takes a passkey check for what the assistant does, reads and lets out, and none to stop it', async () => {
+    // Every row of the settings page is in test/engine-assistant.test.ts.
+    const settings = [
+      ['assistant.on', true],
+      ['sources.mail', true],
+      ['share.mail', true],
+      ['models.assistant', 'openrouter/some/model'],
+    ] as const;
+    ctx.hasAssistant = true;
+    for (const surface of ['web', 'phone'] as const) {
+      ctx.surface = () => surface;
+      for (const [key, value] of settings)
+        expect(await call('config.set', { key, value }), key).toEqual({
+          ok: false,
+          error: { code: 'needsPasskey', message: 'Confirm it is you, to change what quail may do.' },
+        });
+      expect(await result('config.set', { key: 'share.mail', value: false })).toMatchObject({ saved: true });
+    }
+    ctx.surface = () => 'passkey';
+    for (const [key, value] of settings)
+      expect(await result('config.set', { key, value }), key).toMatchObject({ saved: true });
+  });
 
+  it('takes "off" without a passkey for a switch alone: no other setting is changed by it', async () => {
+    ctx.hasAssistant = true;
+    const others = CONFIG_FIELDS.filter((f) => NEEDS_STRONG.test(f.key) && f.kind !== 'bool');
+    expect(others.map((f) => f.key)).toContain('assistant.quietHours');
+    for (const { key } of others) expect((await call('config.set', { key, value: false })).ok, key).toBe(false);
+    expect(existsSync(configPath())).toBe(false);
+  });
+
+  it('knows the settings of live voice and recall before there are any', async () => {
+    for (const key of ['recall.on', 'live.transport', 'live.model', 'live.speakerCheck', 'assistant.anything'])
+      expect(NEEDS_STRONG.test(key), key).toBe(true);
+    for (const key of ['live.voice', 'live.wakeWord', 'models.chat', 'ui.notify', 'my.assistant.on'])
+      expect(NEEDS_STRONG.test(key), key).toBe(false);
+
+    const field = { section: 'Live voice', label: '', help: '', kind: 'bool', applies: 'now' } as const;
+    const there = CONFIG_FIELDS.length;
+    CONFIG_FIELDS.push({ ...field, key: 'live.speakerCheck' }, { ...field, key: 'live.wakeWord' });
+    try {
+      // Whose voice it is: with this off, anybody's would do. So it is no switch to turn off without a passkey.
+      const check = await call('config.set', { key: 'live.speakerCheck', value: false });
+      expect(check.ok === false && check.error.code).toBe('needsPasskey');
+      ctx.surface = () => 'passkey';
+      const wakeWord = await call('config.set', { key: 'live.wakeWord', value: false });
+      expect(wakeWord.ok === false && wakeWord.error.code).toBe('untrusted');
+    } finally {
+      CONFIG_FIELDS.length = there;
+    }
+  });
+
+  const editable = async (key: string) =>
+    ((await result('config.fields', {})).fields as { key: string; editable: boolean }[]).find((f) => f.key === key)
+      ?.editable;
+
+  it('config.fields lets a browser change what takes a passkey check, and not the mail account', async () => {
+    for (const key of ['assistant.on', 'sources.mail', 'share.mail', 'models.assistant'])
+      expect(await editable(key), key).toBe(true);
+    expect(await editable('mail.smtp')).toBe(false);
+  });
+
+  it('an operator client may set autoApprove and local.port; a browser client still may not', async () => {
     for (const [key, value] of [
       ['autoApprove', true],
       ['local.port', 8090],
