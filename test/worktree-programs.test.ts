@@ -483,6 +483,56 @@ describe('a worktree on exit', () => {
   }, 60_000);
 });
 
+/** A quail that makes a worktree called `inner` of the project it is given and leaves it, as a program of its own. */
+async function innerQuail(): Promise<string> {
+  const quail = join(realTempDir('inner-quail'), 'worktree.mjs');
+  await build({
+    entryPoints: [join(__dirname, 'fixtures', 'inner-worktree.ts')],
+    outfile: quail,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    logLevel: 'error',
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  });
+  return quail;
+}
+
+// macOS starts no sandbox within another one, and quail has git write no files without.
+describe.runIf(canStartSandbox)("--worktree in another program's sandbox", () => {
+  /** What a quail says there that is asked for the worktree `inner`. */
+  async function inner(dir: string): Promise<string> {
+    const profile = '(version 1)(allow default)(deny file-write* (subpath "/Library"))';
+    const words = ['-p', profile, process.execPath, await innerQuail(), dir];
+    const { QUAIL_IN_SANDBOX: _, ...env } = process.env;
+    return spawnSync('/usr/bin/sandbox-exec', words, { encoding: 'utf8', env }).stdout;
+  }
+
+  it('is refused in one sentence that says why, whether the line is in .git/info/exclude or not', async () => {
+    const dir = clean();
+    const why = `--worktree can't be used in ${dir}: quail runs in another program's sandbox, where it can't have git fill a worktree with files. Start quail outside of that sandbox\n`;
+    expect(await inner(dir)).toBe(why);
+    appendFileSync(join(dir, '.git', 'info', 'exclude'), '.quail/worktrees/\n');
+    expect(await inner(dir)).toBe(why);
+    expect(git(dir, 'branch', '--list', 'quail/*')).toBe('');
+    expect(existsSync(join(dir, '.quail'))).toBe(false);
+  }, 60_000);
+
+  it('goes back into one that is there, and keeps it with the reason why it could not look at it', async () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'inner');
+    const [first, done] = (await inner(dir)).split('\n');
+    expect(first).toBe('one');
+    expect(JSON.parse(done!)).toEqual({
+      removed: false,
+      message: expect.stringContaining(
+        "couldn't check it for changes (quail runs in another program's sandbox, where it can't start one of its own)\n",
+      ),
+    });
+    expect(finishWorktree(w).removed).toBe(true);
+  }, 60_000);
+});
+
 describe.runIf(canStartSandbox)('a program that was planted', () => {
   /** What it writes where any command may, and in a folder that is closed to the sandbox. */
   let open: string;
@@ -744,16 +794,7 @@ describe.runIf(canStartSandbox)('a program that was planted', () => {
   }, 60_000);
 
   it('runs in the sandbox that quail itself is in, when there is one', async () => {
-    const quail = join(realTempDir('inner-quail'), 'worktree.mjs');
-    await build({
-      entryPoints: [join(__dirname, 'fixtures', 'inner-worktree.ts')],
-      outfile: quail,
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      logLevel: 'error',
-      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
-    });
+    const quail = await innerQuail();
     const { spawnSandboxed } = await import('../src/sandbox');
     const dir = clean();
     plant(join(dir, '.git'));

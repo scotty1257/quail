@@ -3,7 +3,7 @@ import { existsSync, readdirSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { linkProblem, realRoot, realTarget, within } from '../pathutil';
-import { confinement, isOpenToAll } from '../sandbox';
+import { confinement, isOpenToAll, stoppedByAnotherSandbox } from '../sandbox';
 import { singleQuoted } from '../tools/registry';
 import { childEnv } from '../util/childenv';
 import { readSmallFile } from '../util/smallfile';
@@ -222,6 +222,10 @@ function gitReason(e: unknown): string {
   };
   if (code === 'ETIMEDOUT') return `it took longer than ${GIT_TIMEOUT_MS / 1000} seconds`;
   const said = String(stderr ?? '');
+  // A hook or filter that starts a sandbox of its own gets these words too, in quail's.
+  const stopped =
+    /sandbox_apply: Operation not permitted/.test(said) && stoppedByAnotherSandbox('start one of its own');
+  if (stopped) return stopped;
   // Git ends the line with a semicolon when a hint follows on the next.
   const reason = said.match(/^fatal: (.*?);?$/m)?.[1] ?? said.split('\n').filter(Boolean).at(-1);
   return reason ?? (typeof status === 'number' ? `git ended with exit code ${status}` : message.split('\n')[0]!);
@@ -294,6 +298,11 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     throw new Error(
       `--worktree can't be used in ${root}: its .git leads to ${common}, and that repository doesn't have this folder as a checkout. A command may have changed .git, so look at it first${ownersRemedy(checkout)}`,
     );
+  const gitDir = gitDirOf(common, path);
+  const isThere = gitDir !== undefined && existsSync(path);
+  // One that is there can be gone back into: git writes nothing for that.
+  const stopped = isThere ? undefined : stoppedByAnotherSandbox('have git fill a worktree with files');
+  if (stopped) throw new Error(`--worktree can't be used in ${root}: ${stopped}. Start quail outside of that sandbox`);
   excludeWorktrees(checkout);
 
   let base: string;
@@ -302,8 +311,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   } catch {
     throw new Error('--worktree needs at least one commit');
   }
-  const gitDir = gitDirOf(common, path);
-  if (gitDir && existsSync(path)) {
+  if (isThere) {
     // Re-entering an existing worktree by name.
     return { cwd: existingFolder(path, sub), path, branch, base: sharedCommit(path, gitDir, base), root };
   }
