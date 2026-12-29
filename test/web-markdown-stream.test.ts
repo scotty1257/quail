@@ -2,6 +2,7 @@ import { Marked } from 'marked';
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Source } from '../src/interaction/citations';
+import { extractEditBlocks } from '../src/llm/toolparse';
 import { MATH_SYNTAX } from '../src/util/mathsyntax';
 import { type Cut, type CutState, nextCuts } from '../web/src/arrive';
 import { type Lexed, lexStream } from '../web/src/lexstream';
@@ -146,8 +147,8 @@ const FAR_REACHING = [
 function numbers(seed: number): () => number {
   let state = seed;
   return () => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state / 2147483648;
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return state / 0x80000000;
   };
 }
 
@@ -229,6 +230,18 @@ describe('an answer that streams', () => {
     expectSame({ text: 'One.\n\nOther.\n\nThree.\nfour', cuts: [] });
     expectSame({ text: 'One.', cuts: [] });
   });
+
+  it('shows a finished answer that an edit block was taken out of', () => {
+    const { expectSame } = sideBySide();
+    const text = [
+      'Two files:\n\n- src/a.ts\n\n<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE',
+      '- src/b.ts has the same fault, which I will fix next.',
+    ].join('\n');
+    for (let end = 1; end <= text.length; end++) expectSame({ text: text.slice(0, end), cuts: [] });
+    const { calls, rest } = extractEditBlocks(text);
+    expect(calls).toHaveLength(1);
+    expectSame({ text: rest });
+  });
 });
 
 describe('what a few more words of an answer cost', () => {
@@ -283,7 +296,8 @@ function counting() {
       lengths.push(text.length);
       return marked.lexer(text);
     },
-  } as Pick<Marked, 'lexer'>;
+    walkTokens: marked.walkTokens.bind(marked),
+  } as Pick<Marked, 'lexer' | 'walkTokens'>;
   return { lexer, lengths };
 }
 
@@ -315,6 +329,38 @@ describe('lexStream', () => {
     const open = '[a]: https://quail.test "open\n\nOne [a].\n\nTwo.\n\nThree\nthree';
     expect(stream(open).settled.text).toBe('');
     expect(stream(`${open}"\n\nEnd.\nend`).settles).toBe(false);
+  });
+
+  const TITLE_OPEN = 'https://quail.test "open';
+  it.each([
+    ['a heading', `# b]: ${TITLE_OPEN}`],
+    ['a quote', `> b]: ${TITLE_OPEN}`],
+    ['a list', `- b]: ${TITLE_OPEN}`],
+    ['the first line of a fence', `\`\`\`]: ${TITLE_OPEN}\n\`\`\``],
+    ['the code in a fence', `\`\`\`\nb]: ${TITLE_OPEN}\n\`\`\``],
+    ['a paragraph after an escaped line break', `\\\n\nb\nc]: ${TITLE_OPEN}`],
+  ])('settles nothing before a definition whose label runs on into %s', (_, label) => {
+    const open = `See [a].\n\n[a\n${label}\n\nmid\n\nText\nend`;
+    expect(stream(open).settled.text).toBe('See [a].\n\n');
+    expect(stream(`${open}"\n`).settles).toBe(false);
+  });
+
+  it('reads all of a text that goes on differently after the settled part', () => {
+    const { lexer } = counting();
+    const last = stream('1. a\n\nText\nend');
+    expect(last.settled.text).toBe('1. a\n\n');
+    const text = '1. a\n\n2. b\n';
+    expect([...lexStream(lexer, text, last).tokens]).toEqual([...lexer.lexer(text)]);
+  });
+
+  it('settles past an <a> that is code', () => {
+    const text = 'One `<a href="x">` here.\n\n- and `<a >`\n\nhttps://quail.test/c\n\nEnd.\nend';
+    expect(stream(text).settled.text).toBe(text.slice(0, text.indexOf('End.')));
+  });
+
+  it('settles nothing from an <a> on in a quote, which marked may read twice', () => {
+    const text = 'One.\n\n> - a `<a href="x">\nb`\n\nhttps://quail.test/c\n\nEnd.\nend';
+    expect(stream(text).settled.text).toBe('One.\n\n');
   });
 
   it('settles nothing from an open <a> on, which keeps the addresses after it from being links', () => {
