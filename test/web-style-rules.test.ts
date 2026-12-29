@@ -982,7 +982,7 @@ function unkeyedAfterHas(css: string): string[] {
 
 /** The boxes that hold the whole transcript, from the shell in. */
 const AROUND_TRANSCRIPT =
-  /^(?::root|html|body|#root|\.astryx-app-shell|\.astryx-layout-content|\[role="main"\]|\.chat-area|\.conversation|\.astryx-chat-layout|\.chat-messages|\.transcript)(?![\w-])/;
+  /^(?::root|html|body|#root|\.astryx-app-shell|\.astryx-layout-content|\[role="main"\]|\.chat-area|\.conversation|\.conversation-row|\.astryx-chat-layout|\.chat-messages|\.transcript)(?![\w-])/;
 
 /** The selectors that ask `:has()` of a box around the transcript to style something else in it. */
 function reachesPastHas(css: string): string[] {
