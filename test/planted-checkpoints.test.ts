@@ -1392,6 +1392,141 @@ describe('a repository without a commit that stands where a checkpoint has files
   });
 });
 
+// git takes such a folder for one until the last of its files is gone, and for a repository from then on.
+describe('a folder with a `git init` in it whose files quail takes away', () => {
+  const MAIN = 'the owner wrote this\n';
+  const UTIL = 'and this\n';
+
+  /** A project with a checkpoint of the folder app, and with a second one from after a `git init` there. */
+  async function project() {
+    const cwd = realTempDir('planted-emptied');
+    const at = (path: string) => join(cwd, path);
+    const read = (path: string) => (existsSync(at(path)) ? readFileSync(at(path), 'utf8') : 'none');
+    mkdirSync(at('app/lib'), { recursive: true });
+    writeFileSync(at('app/main.py'), MAIN);
+    writeFileSync(at('app/lib/util.py'), UTIL);
+    const cps = new Checkpoints(cwd);
+    const first = (await cps.snapshot('turn', 0))!;
+    await cps.settle();
+    git(at('app'), 'init', '-q');
+    const second = (await cps.snapshot('turn', 1))!;
+    return { at, read, cps, first, second };
+  }
+
+  const FILES = ['app/lib/util.py', 'app/main.py'];
+  const BACK = FILES.map((path) => `D\t${path}`);
+  type At = (path: string) => string;
+  const clean = (at: At) => void git(at('app'), 'clean', '-fdxq');
+
+  it.each<[string, string[], ((at: At) => void)[]]>([
+    ['deletes them', [], [clean]],
+    [
+      'moves them away',
+      ['A\tsrc/lib/util.py', 'A\tsrc/main.py'],
+      [
+        (at) => {
+          mkdirSync(at('src'));
+          for (const name of ['lib', 'main.py']) renameSync(at(`app/${name}`), at(`src/${name}`));
+        },
+      ],
+    ],
+    [
+      'deletes them, and then writes another there',
+      [],
+      [clean, (at) => writeFileSync(at('app/index.ts'), 'by quail\n')],
+    ],
+    ['deletes them, and then writes one anew', [], [clean, (at) => writeFileSync(at('app/main.py'), 'by quail\n')]],
+    [
+      'deletes them, and has git ignore the folder',
+      ['A\t.gitignore'],
+      [clean, (at) => writeFileSync(at('.gitignore'), 'app/\n')],
+    ],
+  ])('gets them back when quail %s', async (_, made, calls) => {
+    for (const to of ['first', 'second'] as const) {
+      const { at, read, cps, [to]: cp } = await project();
+      for (const call of calls) await toolCall(cps, () => call(at));
+      await cps.settle();
+      expect(await cps.planRestore(cp)).toMatchObject({
+        changed: expect.arrayContaining([...made, ...BACK]),
+        conflicts: [],
+        untouched: { nested: [] },
+      });
+      await cps.restore(cp, { seen: [] });
+      expect(FILES.map(read)).toEqual([UTIL, MAIN]);
+      expect(existsSync(at('src/main.py'))).toBe(false);
+      expect(existsSync(at('app/.git/HEAD'))).toBe(true);
+    }
+  });
+
+  // No checkpoint has a copy of what is made there after that.
+  it("has a new file of the owner's asked about before the old one takes its place", async () => {
+    const { at, read, cps, second } = await project();
+    await toolCall(cps, () => clean(at));
+    writeFileSync(at('app/main.py'), 'the only copy\n');
+    await toolCall(cps, () => writeFileSync(at('top.txt'), 'by quail\n'));
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(second);
+    expect(conflicts).toEqual(['app/main.py']);
+    await cps.restore(second, { keep: conflicts });
+    expect(FILES.map(read)).toEqual([UTIL, 'the only copy\n']);
+  });
+
+  it.each(EDITS)("has it asked about also after %s of quail's changed it", async (_, edit) => {
+    const { at, cps, second } = await project();
+    await toolCall(cps, () => clean(at));
+    writeFileSync(at('app/main.py'), 'the only copy\n');
+    await edit(cps, at('app/main.py'));
+    await cps.settle();
+    expect((await cps.planRestore(second)).conflicts).toEqual(['app/main.py']);
+  });
+
+  // Nothing of the owner's is in there: the folder is as much quail's as the files it deleted.
+  it('gets them back when quail deletes the folder and makes a repository in its place', async () => {
+    const { at, read, cps, first } = await project();
+    await toolCall(cps, () => rmSync(at('app'), { recursive: true }));
+    await toolCall(cps, () => {
+      mkdirSync(at('app'));
+      git(at('app'), 'init', '-q');
+    });
+    await cps.settle();
+    expect(await cps.planRestore(first)).toMatchObject({ changed: BACK, conflicts: [], untouched: { nested: [] } });
+    await cps.restore(first, { seen: [] });
+    expect(FILES.map(read)).toEqual([UTIL, MAIN]);
+  });
+
+  // A file that a checkpoint holds goes in the place of no repository, also not of one that is older than it.
+  it('is left alone when an older one is moved to where a checkpoint has a file', async () => {
+    const cwd = realTempDir('planted-moved-in');
+    const older = join(realTempDir('planted-moved-in-from'), 'work');
+    mkdirSync(older);
+    git(older, 'init', '-q');
+    writeFileSync(join(older, 'mine.txt'), 'the only copy\n');
+    writeFileSync(join(cwd, 'p'), 'a file\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await toolCall(cps, () => rmSync(join(cwd, 'p')));
+    await cps.settle();
+    renameSync(older, join(cwd, 'p'));
+    expect(await cps.planRestore(cp)).toMatchObject({ changed: [], conflicts: [], untouched: { nested: ['p'] } });
+    await cps.restore(cp);
+    expect(readFileSync(join(cwd, 'p', 'mine.txt'), 'utf8')).toBe('the only copy\n');
+  });
+
+  it('gets the last copy of a file back that the owner made there', async () => {
+    const { at, read, cps, first } = await project();
+    await cps.settle();
+    writeFileSync(at('app/notes.md'), 'the only copy\n');
+    expect(await cps.snapshot('turn', 2)).toBeDefined();
+    await toolCall(cps, () => clean(at));
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(first);
+    expect(conflicts).toEqual(['app/notes.md']);
+    await cps.restore(first, { keep: conflicts });
+    expect(FILES.map(read)).toEqual([UTIL, MAIN]);
+    expect(read('app/notes.md')).toBe('the only copy\n');
+  });
+});
+
 describe('build output that auto mode may delete', () => {
   it('is known as such where there is no repository, in any language', async () => {
     const cwd = realTempDir('planted-language');

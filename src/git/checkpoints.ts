@@ -1794,6 +1794,22 @@ export class Checkpoints {
     return folders.filter((_, i) => isRepo[i]);
   }
 
+  /**
+   * Those of the repositories around these paths that a rewind leaves alone, when a checkpoint of `time` has files there.
+   * Not one in a folder that is older: that is the folder the checkpoint has. Somebody ran `git init` in it, and git
+   * takes it for a repository only since quail took its last file away. Nor one that a tool call made anew, as long as
+   * nothing stands where the files go. But a rewind never puts a file in the place of a repository.
+   */
+  private async reposLeftAlone(paths: string[], time: number): Promise<string[]> {
+    return (await this.reposAround(paths)).filter((repo) => {
+      if (paths.includes(repo)) return true;
+      const folder = lstatSync(join(this.cwd, repo), { bigint: true });
+      if (Number(folder.birthtimeNs) / 1e6 <= time) return false;
+      const isByCall = this.calls.some((call) => madeWithin(folder, call));
+      return !isByCall || paths.some((path) => isUnder(path, repo) && this.onDisk(path));
+    });
+  }
+
   /** What stands at a project path: a link itself, not what it leads to. Undefined for nothing, and below a file. */
   private onDisk(rel: string): Stats | undefined {
     try {
@@ -1833,9 +1849,9 @@ export class Checkpoints {
    * with uncommitted work: a repository whose own commit did not move shows in no diff, however many of its files
    * changed. One that is clean and where the checkpoint left it has nothing a rewind could have restored, and is
    * not named: a submodule nobody touched would get the line on every rewind and retry. One that git could not add, or
-   * that the project ignores, shows in no diff either. It is named when the checkpoint has files in its place: a rewind
-   * would write them into the repository, over work that nothing has a copy of, and the checkpoints would take it for a
-   * plain folder from then on.
+   * that the project ignores, shows in no diff either. It is named when the checkpoint has files in its place, unless
+   * they can go back there (see reposLeftAlone): a rewind would write them into the repository, over work that nothing
+   * has a copy of, and the checkpoints would take it for a plain folder from then on.
    *
    * Then the files a rewind would delete as "made since": each path staged now that the checkpoint lacks. That is
    * only right for a file that did not exist when the checkpoint was taken, and a file can be on disk and in no
@@ -1860,7 +1876,8 @@ export class Checkpoints {
     const nested = new Set<string>();
     const former: string[] = [];
     const lost: string[] = [];
-    const repos = await this.reposAround(changes.filter((c) => c.status === 'D').map((c) => c.path));
+    const gone = changes.filter((c) => c.status === 'D').map((c) => c.path);
+    const repos = await this.reposLeftAlone(gone, cp.time);
     for (const c of changes) {
       const around = repos.find((repo) => isUnder(c.path, repo));
       if (c.now === GITLINK_MODE) nested.add(c.path);
@@ -2156,9 +2173,9 @@ export class Checkpoints {
    * What stands on disk where a rewind would put back a path that is staged no more, and is not staged itself: an
    * ignored file under a name quail freed (it moved `config.json` away and ignored the name, and the owner wrote a
    * new one), a folder with ignored files in it where the checkpoint has a file, or an ignored file where it has a
-   * folder. No snapshot holds a copy, not even the one a rewind takes first. A file quail's calls made there is not
-   * listed: quail generated again what it had deleted. What stands in a repository of its own does not come here: git
-   * would not list it, and the rewind leaves that alone (see untouchedBy).
+   * folder. Or a file in a folder that is a repository to git now (see reposLeftAlone): git lists nothing in there. No
+   * snapshot holds a copy, not even the one a rewind takes first. A file quail's calls made there is not listed: quail
+   * generated again what it had deleted.
    */
   private async unsavedInTheWay(changes: Change[]): Promise<string[]> {
     const listings: Listings = new Map();
@@ -2172,7 +2189,9 @@ export class Checkpoints {
     }
     // A path is in the way when it is one of those names or a folder above one.
     const taken = new Set(unsaved.flatMap((name) => withParents(nameKey(name))));
-    return standing.filter((path) => taken.has(nameKey(path)) && !this.madeByCalls(path));
+    const repos = await this.reposAround(standing);
+    const isUnsaved = (path: string) => taken.has(nameKey(path)) || repos.some((repo) => isUnder(path, repo));
+    return standing.filter((path) => isUnsaved(path) && !this.madeByCalls(path));
   }
 
   /** What is on disk in the way of a file at `path`: that path itself, or a file where it needs a folder. */
@@ -2388,7 +2407,7 @@ export class Checkpoints {
   /**
    * Put back the last copies of the kept files that quail deleted, before the rewind does anything else: from then on
    * they are kept files like any other. When something stands in the place of one, nothing is rewound. A repository does,
-   * unless the checkpoints hold it by its files: with a file of it in the index it would be a plain folder.
+   * unless the file can go back there (see reposLeftAlone): with a file of it in the index it would be a plain folder.
    */
   private async putBackCopies(cp: Checkpoint, keep: string[]) {
     const bySha = this.lastCopiesOf(keep, this.planned.get(cp.sha)?.lastCopies);
@@ -2396,7 +2415,11 @@ export class Checkpoints {
       throw new RestoreError(why, [], [], '', this.gitDir, true);
     };
     const back = [...bySha.values()].flat();
-    const repos = [...(await this.gitlinks()), ...(await this.reposAround(back))];
+    const repos = await this.gitlinks();
+    for (const [sha, paths] of bySha) {
+      const { time = 0 } = this.list.find((c) => c.sha === sha) ?? {};
+      repos.push(...(await this.reposLeftAlone(paths, time)));
+    }
     for (const path of back) {
       const around = repos.find((repo) => isUnder(path, repo));
       if (around)
