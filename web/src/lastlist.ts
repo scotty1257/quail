@@ -8,14 +8,18 @@ import type { SavedStore } from './saved';
 /** The localStorage key: the sidebar's rows as the engine last sent them, a JSON array. */
 export const LAST_LIST_KEY = 'quail.recent.last';
 
-/** The only fields kept: what a row draws, and `waiting`, which the question before a delete names. */
-function keptRow({ id, title, updated, pinnedAt, mode, waiting }: SavedConversation): SavedConversation {
+/**
+ * The only fields kept: what a row draws, `cwd`, which its menu reveals in Finder, and `waiting`, which the question
+ * before a delete names.
+ */
+function keptRow({ id, title, updated, pinnedAt, mode, cwd, waiting }: SavedConversation): SavedConversation {
   return {
     id,
     title,
     updated,
     ...(pinnedAt !== undefined ? { pinnedAt } : {}),
     ...(mode !== undefined ? { mode } : {}),
+    ...(cwd ? { cwd } : {}),
     ...(waiting ? { waiting } : {}),
   };
 }
@@ -25,7 +29,7 @@ const isTime = (value: unknown): value is number => typeof value === 'number' &&
 /** A stored row, checked field by field; undefined when it lacks what every row has. */
 function readRow(value: unknown): SavedConversation | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { id, title, updated, pinnedAt, mode, waiting } = value as Record<string, unknown>;
+  const { id, title, updated, pinnedAt, mode, cwd, waiting } = value as Record<string, unknown>;
   if (typeof id !== 'string' || !id || !isTime(updated)) return undefined;
   if (typeof title !== 'string' && title !== null) return undefined;
   return keptRow({
@@ -34,6 +38,7 @@ function readRow(value: unknown): SavedConversation | undefined {
     updated,
     pinnedAt: isTime(pinnedAt) ? pinnedAt : undefined,
     mode: shownMode(mode),
+    cwd: typeof cwd === 'string' ? cwd : undefined,
     waiting: isTime(waiting) && waiting > 0 ? waiting : undefined,
   });
 }
@@ -84,24 +89,33 @@ export function lastList({
   // A list read just before a delete can arrive after it, and must not bring the conversation back.
   const deleted = new Set<string>();
 
-  const keep = (rows: SavedConversation[]) => {
-    const next = rows.filter((row) => !deleted.has(row.id));
-    if (JSON.stringify(next) === JSON.stringify(last)) return;
-    last = next;
+  const withoutDeleted = (rows: SavedConversation[]) => rows.filter((row) => !deleted.has(row.id));
+  // Compared with what is stored, not with `last`: the app's other windows write their own lists there.
+  const store = (rows: SavedConversation[]) => {
+    const text = JSON.stringify(rows);
     try {
-      storage?.setItem(LAST_LIST_KEY, JSON.stringify(next));
+      if (storage?.getItem(LAST_LIST_KEY) !== text) storage?.setItem(LAST_LIST_KEY, text);
     } catch {
       // A full or blocked storage: the next launch draws an older list, or none, until the engine answers.
     }
   };
+  // The answer kept last: the store also tells of edits and failed loads, whose rows are the ones from before.
+  let kept: SessionRow[] | undefined;
   // It wants no rows of its own: it keeps what the sidebar's listener has loaded.
   saved.subscribe(() => {
     const { rows } = saved.view();
-    if (rows) keep(sidebarRows(rows));
+    if (!rows || rows === kept) return;
+    kept = rows;
+    last = withoutDeleted(sidebarRows(rows));
+    store(last);
   }, 0);
   onSaved((frame) => {
     for (const id of frame.deleted) deleted.add(id);
-    keep(last);
+    last = withoutDeleted(last);
+    // Another window's list may hold one that this window's never did, an old conversation it had open.
+    const stored = readRows(storage);
+    const left = withoutDeleted(stored);
+    if (left.length < stored.length) store(left);
   });
   return () => last;
 }

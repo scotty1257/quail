@@ -38,8 +38,11 @@ function fakeStorage(text?: string) {
 }
 
 /** A window opened on `storage`, whose engine answers sessions.list with what `engine.rows` holds then. */
-function openWindow(storage: ReturnType<typeof fakeStorage>, engine: { rows: SessionRow[] }) {
-  const saved = savedStore((async () => ({ sessions: engine.rows })) as never);
+function openWindow(storage: ReturnType<typeof fakeStorage>, engine: { rows: SessionRow[]; fails?: boolean }) {
+  const saved = savedStore((async () => {
+    if (engine.fails) throw new Error('The list could not be read.');
+    return { sessions: [...engine.rows] };
+  }) as never);
   let tell: (frame: SavedFrame) => void = () => {};
   const last = lastList({
     storage,
@@ -74,7 +77,14 @@ describe('the last known list', () => {
 
     const next = openWindow(storage, { rows: [row('a', 30, { title: 'Renamed' })] });
     expect(next.ids()).toEqual(['p', 'a', 'b']);
-    expect(recentItems(next.last())[0]).toEqual({ id: 'p', title: 'Title p', updated: 1, pinned: true, mode: 'code' });
+    expect(recentItems(next.last())[0]).toEqual({
+      id: 'p',
+      title: 'Title p',
+      updated: 1,
+      pinned: true,
+      mode: 'code',
+      cwd: '/p',
+    });
     await next.answer();
     expect(next.ids()).toEqual(['a']);
     expect(openWindow(storage, { rows: [] }).last()[0].title).toBe('Renamed');
@@ -93,7 +103,7 @@ describe('the last known list', () => {
     await openWindow(storage, { rows: [long, ...many] }).answer();
     const kept = JSON.parse(storage.text() ?? '');
     expect(kept).toHaveLength(RECENT_LIMIT);
-    expect(kept[0]).toEqual({ id: 's0', title: 'Title s0', updated: 99, mode: 'code', waiting: 2 });
+    expect(kept[0]).toEqual({ id: 's0', title: 'Title s0', updated: 99, mode: 'code', cwd: '/p', waiting: 2 });
   });
 
   it('keeps room for the newest when many are pinned, as the sidebar does', async () => {
@@ -118,6 +128,38 @@ describe('the last known list', () => {
     expect(lastIds(storage)).toEqual(['b']);
   });
 
+  it("drops a deleted conversation another window's list put there", async () => {
+    const storage = fakeStorage();
+    const b = openWindow(storage, { rows: [row('a', 30)] });
+    await b.answer();
+    // Window A has an old conversation open, so its list holds that one too.
+    const a = openWindow(storage, { rows: [row('a', 30), row('old', 1)] });
+    await a.answer();
+    b.deleted('old');
+    expect(lastIds(storage)).toEqual(['a']);
+  });
+
+  it("puts a window's newer answer over what another window wrote since, though it is the one it had", async () => {
+    const storage = fakeStorage();
+    const b = openWindow(storage, { rows: [row('a', 30)] });
+    await b.answer();
+    await openWindow(storage, { rows: [row('a', 30), row('gone', 1)] }).answer();
+    await b.answer();
+    expect(lastIds(storage)).toEqual(['a']);
+  });
+
+  it("does not put a window's old rows over another window's newer ones when a load fails", async () => {
+    const storage = fakeStorage();
+    const engine = { rows: [row('a', 30)], fails: false };
+    const old = openWindow(storage, engine);
+    await old.answer();
+    await openWindow(storage, { rows: [row('new', 40), row('a', 30)] }).answer();
+    engine.fails = true;
+    await old.answer();
+    expect(old.saved.view().error).toBe('The list could not be read.');
+    expect(lastIds(storage)).toEqual(['new', 'a']);
+  });
+
   it('is written only when it changed', async () => {
     const storage = fakeStorage();
     const engine = { rows: [row('a', 30)] };
@@ -138,7 +180,7 @@ describe('the last known list', () => {
       { ...good, id: 7 },
       { ...good, id: 'x', title: { evil: 1 } },
       { ...good, id: 'y', updated: 'soon' },
-      { ...good, pinnedAt: 'yes', mode: 'root', waiting: -1, cwd: '/etc', extra: 1 },
+      { ...good, pinnedAt: 'yes', mode: 'root', waiting: -1, cwd: 7, extra: 1 },
       { ...good, title: 'The same id again' },
     ]);
     expect(openWindow(fakeStorage(text), { rows: [] }).last()).toEqual([good]);
