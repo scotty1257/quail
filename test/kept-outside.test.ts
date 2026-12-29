@@ -1,8 +1,17 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { remindersTool } from '../src/apple';
 import { DEFAULTS, type Mode } from '../src/config';
+import { loadAgents, taskTool } from '../src/custom/agents';
+import type { Skill } from '../src/custom/skills';
+import { resourceTools } from '../src/mcp/resources';
 import { toolsFor } from '../src/modes';
-import { notesTool } from '../src/tools/personal';
+import { apiDocsTool } from '../src/tools/code';
+import { toolSurface } from '../src/tools/meta';
+import { macNotesTool, notesTool } from '../src/tools/personal';
 import type { ToolContext, ToolDef } from '../src/tools/registry';
+import { skillTool } from '../src/tools/skill';
 
 /**
  * In a conversation with the owner's money records, whatever a tool keeps for other conversations is asked about first
@@ -22,19 +31,38 @@ const KEEPS: Record<string, Record<string, unknown>[]> = {
 };
 /**
  * The rest: they only read or work something out, keep what they have with the conversation (plan, mockup, view3d), or
- * act on files, programs, pages and other models, each of which has rules of its own.
+ * act on files, programs, pages, MCP servers and other models, each of which has rules of its own. call_tool runs
+ * another tool, whose own rules hold.
  */
 const KEEPS_NOTHING = new Set(
   `api_docs ask_expert ask_user browser calculate code_nav company edit_file exit_plan fetch_url generate_image grep jobs
-  list_dir location mockup money now places plan quote read_file route run_command screen view3d weather web_search
-  write_file`.split(/\s+/),
+  list_dir list_resources location mockup money now places plan quote read_file read_resource route run_command screen
+  skill task tool_search call_tool view3d weather web_search write_file`.split(/\s+/),
 );
 
 const modes: Mode[] = ['ask', 'chat', 'code', 'work'];
+const skill: Skill = {
+  ...{ name: 'tidy', description: 'Tidies', dir: '/skills/tidy', file: '/skills/tidy/SKILL.md', body: 'Tidy up.' },
+  ...{ source: 'user' as const, origin: { kind: 'user' } as unknown as Skill['origin'] },
+};
+const server = { name: 'files', hasResources: true } as unknown as Parameters<typeof resourceTools>[0][number];
+const builtIn = modes.flatMap((mode) => toolsFor(mode, structuredClone(DEFAULTS), true, undefined, true));
 const all = [
-  ...modes.flatMap((mode) => toolsFor(mode, structuredClone(DEFAULTS), true, undefined, true)),
+  ...toolSurface(builtIn, 'core').core, // with tool_search and call_tool
+  ...builtIn,
   notesTool, // in place of the Mac's, on an engine elsewhere
+  macNotesTool,
+  remindersTool,
+  apiDocsTool,
+  skillTool([skill]),
+  taskTool(loadAgents('/work')),
+  ...resourceTools([server]),
 ];
+/** The places in src that define a tool. */
+const definitions = () =>
+  readdirSync('src', { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.tsx?$/.test(file) && !file.endsWith('registry.ts'))
+    .flatMap((file) => readFileSync(join('src', file), 'utf8').match(/\bdefineTool\(/g) ?? []);
 const ctx = (holdsMoney: boolean) => ({ cwd: '/work', config: DEFAULTS, holdsMoney }) as unknown as ToolContext;
 const reasonOf = (tool: ToolDef, args: Record<string, unknown>, holdsMoney: boolean) => {
   const asked = tool.alwaysAsk?.(args as never, ctx(holdsMoney));
@@ -42,6 +70,14 @@ const reasonOf = (tool: ToolDef, args: Record<string, unknown>, holdsMoney: bool
 };
 
 describe('what a tool keeps outside a conversation with money records', () => {
+  it('is asked of every tool there is', () => {
+    // Both kinds of notes have one name. A tool that is defined and missing from `all` makes these differ.
+    expect(new Set(all.map((t) => t.name)).size + 1).toBe(definitions().length);
+    expect(all.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['skill', 'task', 'screen', 'tool_search', 'call_tool']),
+    );
+  });
+
   it('is known of every tool', () => {
     const unknown = all.map((t) => t.name).filter((name) => !(name in KEEPS) && !KEEPS_NOTHING.has(name));
     expect([...new Set(unknown)]).toEqual([]);
@@ -49,9 +85,7 @@ describe('what a tool keeps outside a conversation with money records', () => {
 
   it('is asked about with all of its text, and only there', () => {
     const keeping = all.filter((t) => t.name in KEEPS);
-    expect(new Set(keeping.map((t) => t.name))).toEqual(
-      new Set(Object.keys(KEEPS).filter((name) => name !== 'reminders' || process.platform === 'darwin')),
-    );
+    expect(new Set(keeping.map((t) => t.name))).toEqual(new Set(Object.keys(KEEPS)));
     for (const tool of keeping)
       for (const args of KEEPS[tool.name]) {
         expect(reasonOf(tool, args, true), tool.name).toContain(TEXT);

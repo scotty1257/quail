@@ -603,12 +603,25 @@ describe('what a tool keeps outside the conversation', () => {
 });
 
 describe('the network after money', () => {
-  it('asks when the money is read in the same reply, before it or after it', async () => {
-    const page = { function: { name: 'fetch_url', arguments: { url: 'https://nowhere.invalid/42' } } };
-    const money = MONEY.tool_calls?.[0] as typeof page;
+  const fetches = (url: string) => ({ function: { name: 'fetch_url', arguments: { url } } });
+  const page = fetches('https://nowhere.invalid/42');
+  const money = MONEY.tool_calls?.[0] as typeof page;
+  const aboutMoney = (asked: ApprovalRequest[]) => asked.filter((a) => a.reason?.includes('read your money records'));
+
+  it('asks when the money is read earlier in the same reply', async () => {
     const s = chat(config({ permissions: DEFAULTS.permissions }));
     const { asked } = await turn(s, [{ tool_calls: [money, page] }], 'no');
-    expect(asked[0]?.reason).toContain('read your money records');
+    expect(aboutMoney(asked)).toHaveLength(1);
+  });
+
+  it('asks from the next call on when it is read later in the same reply', async () => {
+    const s = chat(config({ permissions: DEFAULTS.permissions }));
+    // That page was asked for before there was a figure in the conversation.
+    const first = await turn(s, [{ tool_calls: [fetches('http://127.0.0.1:9/'), money] }, { content: 'ok' }]);
+    expect(first.results[1]).toContain('42.50');
+    expect(aboutMoney(first.asked)).toEqual([]);
+    const { asked } = await turn(s, [{ tool_calls: [page] }], 'no');
+    expect(aboutMoney(asked)).toHaveLength(1);
   });
 
   it('sends the expert nothing when the money is read in the same reply', async () => {

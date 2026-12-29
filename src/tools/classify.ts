@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, inTempFolder, oncePerLook, realRoot, realTarget, scratchRoots, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
-import { changesJobs, installFolders, positionals, schedulesText, valuesOf } from './installs';
+import { changesJobs, installFolders, positionals, schedulesText, showsConversations, valuesOf } from './installs';
 import { type MadeLink, pathsThrough } from './linkedpaths';
 import { filesNamed, holdsFile, matchesName, type NamedFile, type SecretFiles, WILDCARD } from './namedfiles';
 import {
@@ -2608,6 +2608,9 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
         : secretPathReason(path, root);
       if (reason) return reason;
     }
+
+  const shown = firstReason(line.commands, ({ argv }) => showsConversations(argv.flatMap((w) => fillIn(w) ?? [w])));
+  if (shown) return shown;
 
   const links = linksMadeOn(line, cwd, filledIn);
   const hidden = HIDDEN_MATCH.test(line.texts[0]);

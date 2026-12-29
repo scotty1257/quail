@@ -251,6 +251,25 @@ function quailArgs([program = '', ...args]: string[]): string[] | undefined {
   return at === -1 ? undefined : args.slice(at + 1);
 }
 
+/** `-r ID`, `-rID` and `-c`, alone or behind options without a value, and their long names. */
+const RESUMES = /^(?:-[wvh]*[rc]|--(?:resume|continue)(?:=|$))/;
+
+/**
+ * Why a quail command shows saved conversations, or undefined: it lists or searches them, goes on with one, or exports
+ * one. It reads quail.db as naming the file does, only without the name.
+ */
+export function showsConversations(argv: string[]): string | undefined {
+  const args = quailArgs(argv);
+  if (!args) return;
+  const options = args.slice(0, args.indexOf('--') >>> 0);
+  const bench = subcommandAt(args, /^bench$/);
+  const shows =
+    options.some((a) => RESUMES.test(a)) ||
+    subcommandAt(args, /^sessions$/) !== -1 ||
+    (bench !== -1 && subcommandAt(args.slice(bench + 1), /^export$/) !== -1);
+  return shows ? 'shows your saved conversations (quail)' : undefined;
+}
+
 const CHANGES_SCHEDULES = 'changes your scheduled runs (quail schedule), which go on without you';
 
 /**

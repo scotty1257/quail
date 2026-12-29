@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatStream, embed } from '../src/llm/client';
+import { backendFor, chatStream, embed } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, noteOllamaModel, setProviders } from '../src/llm/providers';
 import { stubDataFolder } from './money-fixture';
 
@@ -66,6 +66,25 @@ async function send(model: string, holdsMoney: boolean, signal?: AbortSignal): P
     return (e as Error).message;
   }
 }
+
+describe('a redirect when the server is asked to render or count a prompt', () => {
+  const messages = [{ role: 'user', content: 'x' }];
+  const backend = () => backendFor(nearHost, 'llama/m').backend;
+
+  it('is refused with a sentence that blames no money records when there are none', async () => {
+    for (const asked of [backend().renderPrompt?.({ model: 'm', messages }), backend().tokenize?.('x', 'm')]) {
+      const said = await asked?.then(() => '').catch((e: Error) => e.message);
+      expect(said).toContain('passed the request on to another address');
+      expect(said).toContain('baseUrl');
+      expect(said).not.toContain('money');
+    }
+    expect(reached).toEqual([]);
+  });
+
+  it('and with the usual one when there are', async () => {
+    await expect(backend().renderPrompt?.({ model: 'm', messages, holdsMoney: true })).rejects.toThrow(/money records/);
+  });
+});
 
 describe('a redirect to another address', () => {
   it.each(MODELS)('is not followed by a request to %s that holds money, and the owner reads why', async (model) => {

@@ -20,14 +20,14 @@ export const mustStayHere = (ollamaHost: string, model: string, holdsMoney: bool
 export const redirectFor = (holdsMoney: boolean | undefined): RequestRedirect => (holdsMoney ? 'error' : 'follow');
 
 /**
- * What the owner reads when `server` tried to pass such a request on; undefined for any other error. Node says so in the
- * cause of its "fetch failed".
+ * What the owner reads when `server` tried to pass on a request that may not be; undefined for any other error. Node
+ * says so in the cause of its "fetch failed". Money records are named only when the request holds them (`holdsMoney`).
  */
-export function redirectRefused(e: unknown, server: string): BackendError | undefined {
+export function redirectRefused(e: unknown, server: string, holdsMoney = false): BackendError | undefined {
   const cause = (e as { cause?: { message?: unknown } } | undefined)?.cause?.message;
   if (typeof cause !== 'string' || !/unexpected redirect/i.test(cause)) return;
-  return new BackendError(
-    `${server} passed the request on to another address, so it was stopped: this conversation has your money records in it and stays on this Mac. Pick another local model, or start a new conversation.`,
-    'bad_request',
-  );
+  const why = holdsMoney
+    ? ': this conversation has your money records in it and stays on this Mac. Pick another local model, or start a new conversation.'
+    : ". Set the provider's baseUrl to the address that answers.";
+  return new BackendError(`${server} passed the request on to another address, so it was stopped${why}`, 'bad_request');
 }

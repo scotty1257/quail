@@ -796,7 +796,7 @@ export class OpenAIBackend implements Backend {
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
       if (e instanceof BackendError) throw e;
-      const passedOn = redirectRefused(e, serverAt(r));
+      const passedOn = redirectRefused(e, serverAt(r), req.holdsMoney);
       if (passedOn) throw passedOn;
       const timeout = timeoutPhase(e);
       const failed = timeout

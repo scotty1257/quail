@@ -83,9 +83,11 @@ const ENV_FILE = /^\.env(\..+)?$/i;
  */
 const SECRET_MARKERS = [
   ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains' && !SHELL_STARTUP.includes(p)),
-  ...['keychains', 'credentials', 'environ', 'gcloud', '_history', 'quail/browser'],
-  ...['quail.db', 'money.db', 'money-backups', 'money-scratch'],
+  ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
 ];
+
+/** The same for quail's own files. Apart, since a memory may name one: that gives nothing away (nameSecretReason). */
+const OWN_MARKERS = ['quail/browser', 'quail.db', 'money.db', 'money-backups', 'money-scratch'];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -96,10 +98,20 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * Only a letter after the name ends the match: `_`, a digit or punctuation still counts (`credentials_prod`,
  * `.ssh_backup`, `environ2`, `.ssh/`, `.ssh*`, `.npmrc.bak`), since a backup or dump of a secret holds the same secret.
  */
-const SECRET_MARKER_PATTERNS = SECRET_MARKERS.map((m) => ({
-  marker: m,
-  pattern: new RegExp(`${escapeRegex(m)}(?![a-z])`, 'i'),
-}));
+const markerPatterns = (markers: string[]) =>
+  markers.map((marker) => ({ marker, pattern: new RegExp(`${escapeRegex(marker)}(?![a-z])`, 'i') }));
+const SECRET_MARKER_PATTERNS = markerPatterns(SECRET_MARKERS);
+const OWN_MARKER_PATTERNS = markerPatterns(OWN_MARKERS);
+
+/**
+ * Whether a line names quail's own history of what was typed, by its whole path or below the usual data folder. The
+ * name alone doesn't count: many a project has a history.jsonl.
+ */
+function namesHistory(text: string): boolean {
+  const path = historyPath();
+  const lower = text.toLowerCase();
+  return ['share/quail/history.jsonl', path, realTarget(path) ?? path].some((p) => lower.includes(p.toLowerCase()));
+}
 
 /**
  * A shell startup file named in a shell line, as a whole file name only: `.profile` as a substring would catch
@@ -424,6 +436,13 @@ export function runsLaterTextReason(text: string): string | undefined {
 
 /** The secret half of sensitiveTextReason: a shell line that names a secret location or a shell startup file. */
 export function secretTextReason(text: string): string | undefined {
+  const own = OWN_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
+  const found = own ?? (namesHistory(text) ? 'history.jsonl' : undefined);
+  return nameSecretReason(text) ?? (found && `the command mentions ${found}, which can hold secrets`);
+}
+
+/** secretTextReason without quail's own files: for text that is kept, where their names are ordinary words. */
+export function nameSecretReason(text: string): string | undefined {
   const secret = SECRET_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
   if (secret) return `the command mentions ${secret}, which can hold secrets`;
   const startup = SHELL_STARTUP_MARKER.exec(text)?.[1];

@@ -100,7 +100,7 @@ export function mapOllamaError(e: unknown, host: string): Error {
   if (holdsSignIn(host)) return new BackendError(advice('ollamaSignIn'), 'bad_request');
   const msg = withShownAddresses((e as Error)?.message ?? String(e));
   const server = `Ollama at ${shownAddress(host)}`;
-  const passedOn = redirectRefused(e, server);
+  const passedOn = redirectRefused(e, server, true);
   if (passedOn) return passedOn;
   // ollama-js, when the response closed before its `done` chunk.
   if (/did not receive done/i.test(msg)) return truncatedError(server);
