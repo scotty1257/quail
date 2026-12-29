@@ -1,4 +1,4 @@
-import { tooBroadFolder } from '../sandbox';
+import { stoppedByAnotherSandbox, tooBroadFolder } from '../sandbox';
 import { LspClient, type ServerLimits } from './client';
 import { installHint, type ResolvedServer, serverFor } from './servers';
 
@@ -25,7 +25,7 @@ const servers = new Map<string, Started>();
  * Why a server failed to start within its limits, and when: one that can't do without the network may start with it. A failed start is remembered so every edit doesn't respawn a broken server,
  * but only for LSP_FAILURE_TTL_MS: a cold start that timed out once (a big project, a busy machine) is tried again.
  */
-const failures = new Map<string, { reason: string; at: number }>();
+const failures = new Map<string, { error: LspStartError; at: number }>();
 
 /** How long a failed start is remembered before quail tries the server again. */
 export const LSP_FAILURE_TTL_MS = 60_000;
@@ -93,6 +93,29 @@ function newClient(server: ResolvedServer, cwd: string, limits: ServerLimits): L
   }
 }
 
+/**
+ * Why `client` didn't start. A server is not to blame when quail's own sandbox may be why, and the owner has something
+ * else to do then than to install it.
+ */
+function startFailure(client: LspClient, e: Error, { isSandboxed }: Required<ServerLimits>): LspStartError {
+  const { id, command } = client.server;
+  const stopped = isSandboxed && stoppedByAnotherSandbox('have a language server in one of its own');
+  if (stopped)
+    return new LspStartError(
+      id,
+      `${id} language server was not started: ${stopped}`,
+      `Start quail outside of that sandbox, or set [lsp] ${id} = "off" to stop this notice.`,
+    );
+  const said = client.stderr ? `\n${client.stderr.trim().split('\n').slice(-3).join('\n')}` : '';
+  const reason = `${id} language server (${command[0]}) failed to start: ${client.dead ?? e.message}${said}`;
+  if (!client.isOffline) return new LspStartError(id, reason);
+  return new LspStartError(
+    id,
+    reason,
+    `This conversation has read a secret, so the server had no network. If that is why, start over with /clear or set [permissions] askNetworkAfterSecrets = false. If not, install or fix that server, or set [lsp] ${id} = "<command>" (or "off" to stop this notice).`,
+  );
+}
+
 /** Whether a server that runs, or is starting, will do for a conversation with these limits. */
 const suits = ({ client, isSandboxed }: Started, limits: Required<ServerLimits>): boolean =>
   isSandboxed === limits.isSandboxed && (limits.isOffline || !client.isOffline);
@@ -107,14 +130,14 @@ function start(server: ResolvedServer, cwd: string, limits: Required<ServerLimit
   const ready = client.initialize().then(
     () => client,
     (e: Error) => {
-      const reason = `${server.id} language server (${server.command[0]}) failed to start: ${client.dead ?? e.message}${client.stderr ? `\n${client.stderr.trim().split('\n').slice(-3).join('\n')}` : ''}`;
+      const error = startFailure(client, e, limits);
       // One that quail stopped itself, for another or with the session, has not failed.
       if (servers.get(key) === started) {
-        failures.set(failure, { reason, at: lspClock.now() });
+        failures.set(failure, { error, at: lspClock.now() });
         servers.delete(key);
       }
       client.kill();
-      throw new LspStartError(server.id, reason);
+      throw error;
     },
   );
   const started: Started = { client, isSandboxed: limits.isSandboxed, ready };
@@ -144,7 +167,7 @@ export async function lspFor(
   if (!started || !suits(started, limits)) {
     const failure = `${key}\0${isSandboxed}\0${isOffline}`;
     const failed = failures.get(failure);
-    if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS) throw new LspStartError(server.id, failed.reason);
+    if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS) throw failed.error;
     failures.delete(failure);
     started = start(server, cwd, limits, failure);
   }

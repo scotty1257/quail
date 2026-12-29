@@ -839,8 +839,14 @@ let isRefusedProfile: boolean | undefined;
  */
 export const isInQuailsSandbox = (): boolean => !!process.env[IN_SANDBOX] && refusesProfiles();
 
-/** Whether this quail runs in a sandbox that isn't quail's. What confinement() is for can't be started there. */
-export const isInAnotherSandbox = (): boolean => canSandbox && !process.env[IN_SANDBOX] && refusesProfiles();
+/**
+ * Why quail can't do `what`, for which it needs confinement(): a clause for the owner when this quail runs in a sandbox
+ * that isn't quail's, where that starts nothing. Undefined elsewhere.
+ */
+export const stoppedByAnotherSandbox = (what: string): string | undefined =>
+  canSandbox && !process.env[IN_SANDBOX] && refusesProfiles()
+    ? `quail runs in another program's sandbox, where it can't ${what}`
+    : undefined;
 
 function refusesProfiles(): boolean {
   isRefusedProfile ??= /sandbox_apply: Operation not permitted/.test(

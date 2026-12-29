@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitSays } from '../repo/project';
-import { isInAnotherSandbox } from '../sandbox';
+import { stoppedByAnotherSandbox } from '../sandbox';
 import { gitlinkPaths, nameList } from './checkpoints';
 import { comparisonFor } from './indexcopy';
 
@@ -33,9 +33,7 @@ export function unseenClauses({ filtered, submodules }: Unseen): string[] {
 
 /** Why there is no answer to a question for which git has to look into files (`command`). */
 export const whyUnknown = (command: string): string =>
-  isInAnotherSandbox()
-    ? "quail runs in another program's sandbox, where it can't have git look at files"
-    : `${command} failed or took too long`;
+  stoppedByAnotherSandbox('have git look at files') ?? `${command} failed or took too long`;
 
 /** The words to ask git for all that the index holds, for submodulesIn. */
 export const LIST_INDEX = ['ls-files', '--stage', '-z', '--', ':/'];

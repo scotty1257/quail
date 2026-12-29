@@ -100,11 +100,26 @@ describe.runIf(canStartSandbox)('a quail in a sandbox', () => {
     expect(read.output).not.toContain('PRIVATE');
   });
 
+  /** What it says in a sandbox that isn't quail's. A profile with no more than quail tries it out with is let through. */
+  const startElsewhere = (given: object): string => {
+    const words = ['-p', '(version 1)(allow default)(deny file-write* (subpath "/Library"))', ...quailWith(given)];
+    const { QUAIL_IN_SANDBOX: _, ...env } = process.env;
+    return spawnSync('/usr/bin/sandbox-exec', words, { encoding: 'utf8', env }).stdout;
+  };
+
   it("runs nothing in a sandbox that isn't quail's, which may leave what is private open", () => {
-    const reading = quailWith({ command: `cat ${home}/Library/Messages/chat.db`, sandbox: 'reads' });
-    const anyone = ['-p', '(version 1)(allow default)', ...reading];
-    const { stdout } = spawnSync('/usr/bin/sandbox-exec', anyone, { encoding: 'utf8' });
+    const stdout = startElsewhere({ command: `cat ${home}/Library/Messages/chat.db`, sandbox: 'reads' });
     expect(stdout).toMatch(/sandbox_apply: Operation not permitted[\s\S]*\[exit 71\]/);
     expect(stdout).not.toContain('PRIVATE');
+  }, 30_000);
+
+  it('blames no language server for a sandbox that keeps quail from starting any', () => {
+    for (const offline of [undefined, { note: '', localPorts: [] }]) {
+      const [why, fix] = startElsewhere({ server: '/usr/bin/true', offline }).trim().split('\n');
+      expect(why).toBe(
+        "Error: typescript language server was not started: quail runs in another program's sandbox, where it can't have a language server in one of its own",
+      );
+      expect(fix).toBe('Start quail outside of that sandbox, or set [lsp] typescript = "off" to stop this notice.');
+    }
   }, 30_000);
 });

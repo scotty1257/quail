@@ -241,6 +241,33 @@ describe.runIf(canStartSandbox)('the sandbox of a language server', () => {
     await expect(lspFor(project, 'a.ts', lsp)).rejects.toThrow(/code 3/);
     expect(probed()).toMatchObject({ network: 'none' });
   });
+
+  it('is named to the owner as why a server may not have started, who is told of a broken one all the same', async () => {
+    writeFileSync(join(project, 'a.ts'), 'export const a = 1;\n');
+    const config: Config = { ...structuredClone(DEFAULTS), lsp: probe(await listener()) };
+    const failure =
+      /^Checks after edits are off in this folder: the typescript language server .* failed to start: .*3\n/;
+    const { notice: offline } = await afterEdit(project, config, { offline: true });
+    expect(offline).toMatch(failure);
+    expect(offline?.split('\n').at(-1)).toBe(
+      'This conversation has read a secret, so the server had no network. If that is why, start over with /clear or set [permissions] askNetworkAfterSecrets = false. If not, install or fix that server, or set [lsp] typescript = "<command>" (or "off" to stop this notice).',
+    );
+    const { notice: online } = await afterEdit(project, config);
+    expect(online).toMatch(failure);
+    expect(online?.split('\n').at(-1)).toMatch(/^Install or fix that server/);
+    // Each once.
+    expect((await afterEdit(project, config, { offline: true })).notice).toBeUndefined();
+    expect((await afterEdit(project, config)).notice).toBeUndefined();
+  }, 30_000);
+
+  // An edit waits for a start only so long, and the one after it gets the failure that quail remembers.
+  it('is named again when the start is not tried again yet', async () => {
+    const lsp = probe();
+    for (const _ of ['a start', 'its failure, remembered'])
+      await expect(lspFor(project, 'a.ts', lsp, { isOffline: true })).rejects.toMatchObject({
+        fix: expect.stringContaining('had no network'),
+      });
+  });
 });
 
 describe('a language server of an owner who switched the sandbox off', () => {

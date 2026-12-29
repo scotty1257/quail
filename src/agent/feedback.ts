@@ -35,16 +35,19 @@ export function apiHints(config: Config, cwd: string, errors: string): string {
 const withHints = (text: string, hints: string) =>
   hints ? `${text}\n\n<api_reference>\n${hints}\n</api_reference>` : text;
 
-/** The folders, and the server in each, the user has already been told about a server that won't start. */
+/** What the user has already been told of servers that won't start: the folder, the server, and what to do about it. */
 const reportedStartFailures = new Set<string>();
 
 /**
  * The notice for a language server that failed to start, the first time it happens for that server in `cwd`; '' after
  * that. Without it a broken server meant no checks at all, silently (typescript-language-server in a project without
  * its own typescript), and the user had no way to know their model was editing blind.
+ *
+ * One that didn't start without the network may be broken as well, which shows in a conversation that has it: there is
+ * something else to do about that, so it is told too.
  */
 function startFailureNotice(cwd: string, e: LspStartError): string {
-  const key = `${cwd}\0${e.server}`;
+  const key = [cwd, e.server, e.fix].join('\0');
   if (reportedStartFailures.has(key)) return '';
   reportedStartFailures.add(key);
   return [`Checks after edits are off in this folder: the ${e.message}`, e.fix].join('\n');
