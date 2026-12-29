@@ -1,8 +1,10 @@
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { getEventListeners } from 'node:events';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { findExecutable } from '../src/voice/dictate';
 import { closeSpeech, type SpeechPlan, synthesize } from '../src/voice/tts';
 
 /**
@@ -27,7 +29,6 @@ function plan(python: string): SpeechPlan {
 
 afterEach(() => {
   closeSpeech();
-  vi.unstubAllEnvs();
 });
 
 describe('Caramel-2 subprocess protocol', () => {
@@ -124,56 +125,201 @@ for line in sys.stdin:
 });
 
 /**
- * A folder standing in for the Caramel-2 repo: a caramel.py whose engine uses `output` as the real one does (a Path,
- * never a string), and just enough numpy and soundfile for the helper, so the real quail_tts.py runs without MLX.
+ * Stand-ins for the helper's two imports, so the real quail_tts.py runs without MLX. The fake model's behaviour is
+ * picked by the request's text, "<mode> <hz>": `tone` yields three 0.2 s pieces, `slow` twenty with a pause before
+ * each, `tiny` 0.05 s of silence. It records what it was given. The numpy stand-in does only what the helper asks.
  */
-function fakeCaramelRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'quail-tts-caramel-'));
-  writeFileSync(
-    join(dir, 'caramel.py'),
-    `
-class CaramelEngine:
-    def generate(self, text, voice, style, best_of, output=None):
-        if output.suffix.lower() != ".wav" or not output.is_absolute():
-            raise ValueError("expected an absolute .wav path")
-        output.write_bytes(b"audio")
-`,
-  );
-  writeFileSync(
-    join(dir, 'numpy.py'),
-    `
+const FAKE_MODEL = `
+import json, math, os, time
+
+class Result:
+    def __init__(self, audio):
+        self.audio = audio
+
+class Model:
+    def generate(self, text, ref_audio, ref_text, lang_code, stream, streaming_interval, verbose):
+        with open(os.environ["FAKE_RECORD"], "w") as f:
+            json.dump(dict(text=text, ref_audio=ref_audio, ref_text=ref_text, lang_code=lang_code,
+                           stream=stream, offline=os.environ.get("HF_HUB_OFFLINE")), f)
+        mode, _, hz = text.partition(" ")
+        if mode == "tiny":
+            yield Result([0.0] * 1200)
+            return
+        for i in range(20 if mode == "slow" else 3):
+            if mode == "slow":
+                time.sleep(0.3)
+            yield Result([0.5 * math.sin(2 * math.pi * int(hz) * (i * 4800 + n) / 24000) for n in range(4800)])
+
+def load_model(path):
+    if os.environ.get("FAKE_LOAD_ERROR"):
+        raise FileNotFoundError(os.environ["FAKE_LOAD_ERROR"])
+    print("a library printing to stdout must not break the frames")
+    return Model()
+`;
+
+const FAKE_NUMPY = `
 import struct
+
+float32 = "float32"
+
 class Samples(list):
     def __mul__(self, other):
-        return Samples(a * b for a, b in zip(self, other if isinstance(other, list) else [other] * len(self)))
+        others = other if isinstance(other, list) else [other] * len(self)
+        return Samples(a * b for a, b in zip(self, others))
+    def reshape(self, shape):
+        return self
     def astype(self, kind):
         return self
     def tobytes(self):
         return struct.pack("<%dh" % len(self), *(int(x) for x in self))
+
+def asarray(xs, dtype=None): return Samples(xs)
 def clip(xs, lo, hi): return Samples(max(lo, min(hi, x)) for x in xs)
 def sign(xs): return Samples((x > 0) - (x < 0) for x in xs)
 def abs(xs): return Samples(x if x >= 0 else -x for x in xs)
 def round(xs): return Samples(int(x + 0.5) for x in xs)
-`,
-  );
-  writeFileSync(
-    join(dir, 'soundfile.py'),
-    `
-def read(path, dtype, always_2d):
-    with open(path, "rb") as f:
-        assert f.read() == b"audio"
-    return [0.0, 1.0, -1.0], 48000
-`,
-  );
-  return dir;
+`;
+
+interface Frame {
+  kind: string;
+  payload: Buffer;
 }
 
-describe('the Caramel-2 helper (quail_tts.py)', () => {
-  it('gives the engine a Path to write to and streams back what it wrote', async () => {
-    const model = fakeCaramelRepo();
-    vi.stubEnv('PYTHONPATH', model);
-    vi.stubEnv('PYTHONDONTWRITEBYTECODE', '1');
-    const { pcm } = await synthesize({ ...plan('python3'), model }, 'Hello.');
-    expect([...pcm]).toEqual([0, 32767, -32767]);
+const sox = findExecutable('sox');
+
+describe.skipIf(!sox)('Qwen3-TTS helper', () => {
+  let helper: ChildProcessWithoutNullStreams | undefined;
+
+  afterEach(() => {
+    helper?.kill('SIGKILL');
+    helper = undefined;
   });
+
+  /** Run the real helper against the fakes. `next` gives its frames one at a time. */
+  function startHelper(env: Record<string, string> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-tts-mlx-'));
+    mkdirSync(join(dir, 'mlx_audio', 'tts'), { recursive: true });
+    writeFileSync(join(dir, 'mlx_audio', '__init__.py'), '');
+    writeFileSync(join(dir, 'mlx_audio', 'tts', '__init__.py'), '');
+    writeFileSync(join(dir, 'mlx_audio', 'tts', 'utils.py'), FAKE_MODEL);
+    writeFileSync(join(dir, 'numpy.py'), FAKE_NUMPY);
+    const record = join(dir, 'record.json');
+    const child = spawn('python3', [resolve('src/voice/quail_tts.py'), dir], {
+      env: {
+        ...process.env,
+        PYTHONPATH: dir,
+        PYTHONDONTWRITEBYTECODE: '1',
+        QUAIL_SOX: sox,
+        FAKE_RECORD: record,
+        FAKE_LOAD_ERROR: '',
+        ...env,
+      },
+    });
+    helper = child;
+    let stderr = '';
+    child.stderr.on('data', (d: Buffer) => (stderr += d));
+    let isClosed = false;
+
+    const frames: Frame[] = [];
+    let buffer = Buffer.alloc(0);
+    let wake = () => {};
+    child.stdout.on('data', (d: Buffer) => {
+      buffer = Buffer.concat([buffer, d]);
+      while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32LE(0)) {
+        const end = 4 + buffer.readUInt32LE(0);
+        frames.push({ kind: String.fromCharCode(buffer[4]), payload: buffer.subarray(5, end) });
+        buffer = buffer.subarray(end);
+      }
+      wake();
+    });
+    child.on('close', () => {
+      isClosed = true;
+      wake();
+    });
+    const next = async (): Promise<Frame> => {
+      while (!frames.length) {
+        if (isClosed) throw new Error(`the helper exited: ${stderr}`);
+        await new Promise<void>((r) => (wake = r));
+      }
+      return frames.shift() as Frame;
+    };
+    /** Frames up to and including the first of kind `last`. */
+    const until = async (last: string): Promise<Frame[]> => {
+      const got = [await next()];
+      while (got[got.length - 1].kind !== last) got.push(await next());
+      return got;
+    };
+    const ask = (text: string) =>
+      child.stdin.write(`${JSON.stringify({ text, ref_audio: '/v/clip.wav', ref_text: 'Said so.', speed: 1.06 })}\n`);
+    return { child, next, until, ask, record };
+  }
+
+  const kinds = (frames: Frame[]) => frames.map((f) => f.kind).join('');
+  const audio = (frames: Frame[]) => Buffer.concat(frames.filter((f) => f.kind === 'W').map((f) => f.payload));
+
+  /** The pitch of 16-bit PCM at 24 kHz, from how often it crosses zero. */
+  function hertz(pcm: Buffer): number {
+    let crossings = 0;
+    for (let i = 2; i < pcm.length; i += 2) {
+      if (pcm.readInt16LE(i - 2) < 0 !== pcm.readInt16LE(i) < 0) crossings++;
+    }
+    return (crossings / 2) * (24000 / (pcm.length / 2));
+  }
+
+  it('streams several W frames before D, at 24 kHz', async () => {
+    const h = startHelper();
+    h.ask('tone 440');
+    const got = await h.until('D');
+    expect(kinds(got)).toMatch(/^RW{2,}D$/);
+    for (const f of got.filter((f) => f.kind === 'W')) expect(f.payload.length % 2).toBe(0);
+    const expected = (0.6 * 24000) / 1.06;
+    expect(Math.abs(audio(got).length / 2 - expected)).toBeLessThan(expected * 0.1);
+  });
+
+  it('passes the reference clip and transcript to generate', async () => {
+    const h = startHelper();
+    h.ask('tone 440');
+    await h.until('D');
+    expect(JSON.parse(readFileSync(h.record, 'utf8'))).toEqual({
+      text: 'tone 440',
+      ref_audio: '/v/clip.wav',
+      ref_text: 'Said so.',
+      lang_code: 'english',
+      stream: true,
+      offline: '1',
+    });
+  });
+
+  it('cancel leaves no stray frames', async () => {
+    const h = startHelper();
+    h.ask('slow 440');
+    await h.until('W');
+    h.child.kill('SIGINT');
+    await h.until('C');
+    h.ask('tone 1760');
+    const second = await h.until('D');
+    expect(kinds(second)).toMatch(/^W+D$/);
+    // Every sample after the C is the second request's tone.
+    expect(hertz(second[0].payload)).toBeGreaterThan(1500);
+    expect(hertz(audio(second))).toBeGreaterThan(1500);
+  });
+
+  it('a one-word request still ends with D', async () => {
+    const h = startHelper();
+    h.ask('tiny 0');
+    expect(kinds(await h.until('D'))).toMatch(/^RW*D$/);
+  });
+
+  it('a missing model file is an error, not a download', async () => {
+    const h = startHelper({ FAKE_LOAD_ERROR: 'config.json' });
+    // R comes first even so: quail sends nothing before it.
+    expect((await h.next()).kind).toBe('R');
+    for (let i = 0; i < 2; i++) {
+      h.ask('tone 440');
+      const reply = await h.next();
+      expect(reply.kind).toBe('E');
+      expect(reply.payload.toString()).toContain('config.json');
+    }
+    expect(h.child.exitCode).toBeNull();
+  }, 5000);
 });
