@@ -46,6 +46,8 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather. It takes no words of its own |
 | `quail schedule [add\|run\|rm]` | Have quail ask itself something at set times, such as `today` every weekday at 8 (see [Ask something at set times](#ask-something-at-set-times-quail-schedule)) |
 | `quail mail [setup\|test\|remove]` | Connect your mail account, for the assistant that is still being built (see [Your mail account](#your-mail-account-quail-mail)) |
+| `quail assistant [setup\|on\|off\|may\|did\|back 41\|…]` | What waits for your answer and what quail did, with Undo; set up the assistant that is still being built (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)) |
+| `quail keep` | Do the assistant's work in this terminal while the Quail app is closed, until ctrl+c |
 | `quail cmd "…"` | Suggest a shell command. It uses the first 8,000 characters of piped text. Better: the `??` widget (below) |
 | `quail code --auto -p "…"` | Headless run for scripts, cron or git hooks. The answer goes to stdout, tool activity to stderr. Add `--output-format json` or `stream-json` for machine-readable output (`"estimated": true` in its usage marks token counts the provider didn't report). The prompt needs no quotes and may start with a dash, and piped text goes with it. In a `while read` loop or a git hook, add `< /dev/null`, or quail reads the loop's input |
 | `quail code --worktree[=name]` | Work in an isolated git worktree on branch `quail/<name>` |
@@ -64,7 +66,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions (prune keeps pinned ones); the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/assistant`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A small ring beside the message box's Send button fills as the model's context does, green through amber to red, and its tip gives the tokens the last request used out of the window (`[context]` for the conversation's model); a tick marks where quail starts summarising, and it appears after a conversation's first reply.
 
@@ -293,7 +295,7 @@ command = "npx prettier --write \"$QUAIL_FILE\""
 
 ### Status line
 
-In fullscreen (the default) the header card at the start of the transcript has a speckled quail egg that spins in 3D while the card is in view; inline mode shows it still. A title bar at the top shows the conversation's title, the folder and the git branch with its count of changed files. The status bar under the input has two rows: the mode and approval badge, the model, thinking, web grounding, how full the context is and the speed; then cache reuse, the last turn's time, tokens used this session, plan progress, background jobs and warnings (`▲ /trust`, `⚿ net asks` after the conversation read a secret).
+In fullscreen (the default) the header card at the start of the transcript has a speckled quail egg that spins in 3D while the card is in view; inline mode shows it still. A title bar at the top shows the conversation's title, the folder and the git branch with its count of changed files. The status bar under the input has two rows: the mode and approval badge, the model, thinking, web grounding, how full the context is and the speed; then cache reuse, the last turn's time, tokens used this session, plan progress, what waits for you in `/assistant` when the assistant is on (`2 waiting`), background jobs and warnings (`▲ /trust`, `⚿ net asks` after the conversation read a secret).
 
 The status line shows:
 - the permission mode (ask first, auto or plan)
@@ -348,6 +350,10 @@ With `assistant.on = true`, a new conversation can do more in both apps: tick of
 either, give an event a place, and use a list or a calendar you name ("put milk on the list Groceries"). quail asks each
 time before it ticks off, moves or writes in a place you named, whatever you allowed before. It doesn't move an event that
 repeats, has guests or is in a calendar you can't change. This is new, so look in the app the first times.
+
+What quail did in Reminders, Calendar and Notes can be taken back, with the assistant off too. In the terminal its line
+ends in `undo: /assistant back 41`; type that, or `quail assistant back 41` in a shell. Undo leaves alone what you have
+changed since. It can't take back a tick on a reminder that repeats, because Reminders has made the next one by then.
 
 With `assistant.on = true` quail can also follow both apps by itself, for the assistant that is still being built: it says
 nothing about them yet. `sources.calendar` has it ask Calendar every 5 minutes for the next 60 days, and `sources.reminders`
@@ -729,6 +735,33 @@ you which model it was.
 A run doesn't see keys that only your shell has: save them with `quail setup`. A schedule runs the quail it was made with,
 so rebuilding a linked checkout changes what the next run executes. `quail doctor` says why one doesn't run.
 
+### What quail does by itself: `quail assistant`
+
+```sh
+quail assistant setup          # say what you want from it, then turn it on
+quail assistant                # what waits for your answer, and what quail did today
+quail assistant yes 12         # show the whole card and ask you; no 12 turns it down, edit 12 changes it first
+quail assistant did            # the last 20 things quail did; did 41 shows one whole
+quail assistant back 41        # undo it
+quail assistant may            # what it may do without asking; may allow reminders, may end 5
+quail assistant pause 1h       # or pause 8:00; pause alone lasts until you type resume
+quail assistant off
+```
+
+The assistant is still being built. So far it follows your calendar, your reminders and the weather, and starts nothing by
+itself. A card waits for you only after you had quail ask again for something that was not done, with
+`quail assistant again 41`. It works while the Quail app is open, or while `quail keep` runs in a terminal. A Quail app
+that is open already hears that you turned it on when your Mac wakes, when you save a setting in it, or when it next
+starts.
+
+`/assistant` does most of this inside quail, while a turn runs too. `setup`, `on`, `off`, `edit` and `reply` are for the
+shell. In quail web and the Quail app it only says to use the terminal.
+
+Whatever allows something shows you all of it first and then asks you at the terminal. A script or a pipe can look, say
+no, undo, pause and switch off, but it can't say yes, and it can't end a pause sooner. When quail can't tell whether
+something was done, look there yourself and type `quail assistant settle 41 yes` or `no`. If you stopped it halfway, quail
+first looks itself, some minutes after the longest it could take, and only while the assistant works.
+
 ### Your mail account: `quail mail`
 
 ```sh
@@ -955,7 +988,7 @@ Other settings worth knowing:
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file, except when it holds something you don't share under `[share]` |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
-| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` does nothing so far. `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
+| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `quail assistant setup` asks what you want from it and sets what that needs (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)). `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` does nothing so far. `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
 
