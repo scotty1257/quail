@@ -270,7 +270,7 @@ readonly holdsMoney: boolean;
       files: PASS. Run `quail bench verify` on the local model: the prefix is stable. `npm run check`.
 - [ ] Commit: `feat(money): answer questions about your money, on this Mac only`.
 
-### Task 7: The mockup (the author approves it before Task 8)
+### Task 7: The mockup (approved 2026-12-29)
 
 **Files:** create `docs/superpowers/specs/2026-12-29-money-mockups/index.html`.
 
@@ -295,6 +295,8 @@ export function money(cents: number, currency: string, o?: { short?: boolean; si
 export function barsAround(values: number[], w: number, h: number): { x: number; y: number; w: number; h: number }[];
 export function meter(spent: number, limit: number): { share: number; over: boolean; words: string };
 export function calendarCells(days: { on: string; cents: number }[], month: string): { on: string; row: number; column: number; step: 0 | 1 | 2 | 3 | 4 | 5 }[];
+export function smoothPath(points: { x: number; y: number }[]): string; // monotone cubic (Fritsch and Carlson)
+export function netWorthPoints(all: { on: string; cents: number }[], range: '3M' | '6M' | '1Y' | 'All'): { on: string; cents: number }[];
 export function tableOf(id: WidgetId, o: Overview): { head: string[]; rows: string[][] };
 export function movedWidget(layout: WidgetPlace[], id: WidgetId, by: -1 | 1): WidgetPlace[];
 // route: { page: 'money'; tab?: 'transactions' | 'budgets' | 'investments'; category?: string; month?: string }
@@ -303,12 +305,17 @@ export function movedWidget(layout: WidgetPlace[], id: WidgetId, by: -1 | 1): Wi
 - [ ] Failing pure tests: `money(-123456, 'GBP')` is `-£1,234.56`; `barsAround` with all zeros, one value, and only
       negatives has no NaN and every bar starts on the zero line; `meter(0, 0)` and spending over the limit; a month
       that starts on a Sunday; `tableOf` for every widget id.
+- [ ] Failing line tests: `smoothPath` never leaves the range of two neighbouring points, a flat run stays flat, and one
+      or no point gives no NaN; `netWorthPoints` keeps the first and the newest day, and else the last day of each month
+      (1Y, All), every 14th day (6M) or 7th (3M), counted back from the newest.
 - [ ] Failing mounted tests: no Money entry, route or action in a browser; the empty page's two actions; every widget
       drawn from a full `Overview` and from a first month's; a month change asks again; "Show as table"; a category bar
       opens Transactions filtered; edit mode moves, resizes, removes and adds back by keyboard, says so to a screen
       reader and saves; an engine error leaves a sentence and Try again.
 - [ ] Build it. Colours as `--quail-chart-1` to `-8`: In is 1 and Out is 2, ranked bars and the heatmap are one hue
-      (blue), over budget is the error colour with an icon and "£12.40 over". Add `--quail-page-money` and measure it as
+      (blue), over budget is the error colour with an icon and "£12.40 over". Lines are `--quail-chart-line`
+      (`#3b78b8` light, `#7fb2e5` dark) at 2.5px over a fading fill, on the rules `--quail-chart-rule` (`#dfe8e8`,
+      `#243434`), as in the mockup. Add `--quail-page-money` and measure it as
       the other page colours are.
 - [ ] Look at it in the app at 1280 and 390 wide, both themes, on made-up data. `npm run check`. Commit:
       `feat(web): a Money page with widgets, charts and figures`.
