@@ -1072,6 +1072,18 @@ describe('a reply that a run has written', () => {
     expect(numbers).toEqual([2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Number ${n}`));
   });
 
+  it('shows no mail of the owner’s where they only read or put one away in their mail program', async () => {
+    const did = (rev: string): NewItem =>
+      mail('m1', { rev, kind: `mail.${rev}`, who: 'owner', body: undefined, at: at + 1000 });
+    newThread(mail('m1'), did('read'), did('gone'));
+    near.script = [draft(), { content: 'Yes.' }, finish()];
+    await start(initiative(), withOwn());
+    const [, { content }] = messagesOf(near, 1);
+    expect(content).toMatch(/Shall we on Friday\?/);
+    expect(content.match(/^Subject: Lunch$/gm)).toHaveLength(1);
+    expect(content).not.toMatch(/from you/);
+  });
+
   it('is a message when its thread is one, with none of the owner’s mails', async () => {
     const holds = { messages: ['+441736000000'] };
     newThread(

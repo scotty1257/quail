@@ -46,9 +46,14 @@ interface Reply {
   kind: Kind;
 }
 
-const THREAD = `SELECT * FROM inbox WHERE source = ? AND thread = ? ORDER BY at DESC, id DESC LIMIT ${LAST_OF_THREAD}`;
+/**
+ * That the owner read a mail or put it away in their mail program is a row of its thread too, from them and without a
+ * text: a model would take it for an answer of theirs.
+ */
+const THREAD = `SELECT * FROM inbox WHERE source = ? AND thread = ? AND kind NOT IN ('mail.read', 'mail.gone')
+ORDER BY at DESC, id DESC LIMIT ${LAST_OF_THREAD}`;
 
-/** The rows of a thread, the newest first, with the kind of effect that answers it. */
+/** The mails or messages of a thread, the newest first, with the kind of effect that answers it. */
 function threadOf(thread: string): { rows: unknown[]; kind: Kind } | undefined {
   for (const [source, kind] of Object.entries(KINDS)) {
     const rows = getDb().prepare(THREAD).all(source, thread);
