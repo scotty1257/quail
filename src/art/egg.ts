@@ -1,4 +1,5 @@
 import { mix } from './colour';
+import { type EggLook, lookColours, type PatternId, SEEDS } from './egglook';
 import { SPECKLE_STEPS } from './motion';
 import { EGG_DARK, EGG_LIGHT, type EggColours, PROJECT_SHELLS } from './palette';
 
@@ -243,12 +244,75 @@ export function eggSeed(key: string): number {
  * they are vary too, each from its own bits of the seed, so a shell's colour says nothing of its spots.
  */
 export function projectEgg(seed: number): (string | undefined)[][] {
+  return paint(PROJECT_SHELLS[seed % PROJECT_SHELLS.length], speckles(seed));
+}
+
+// ── an egg its owner chose ──
+
+/** How a point of the shell is marked, as `paint` asks: 0 plain, 1 the darkest. */
+type Mark = (at: Vec) => number;
+
+/** The egg its owner chose (EggLook), as projectEgg draws an automatic one: still, and one drawing for both themes. */
+export function lookEgg(look: EggLook): (string | undefined)[][] {
+  return paint(lookColours(look), PATTERN_MARKS[look.pattern](look.seed));
+}
+
+const PATTERN_MARKS: Record<PatternId, (seed: number) => Mark> = {
+  speckles,
+  blotches,
+  bands,
+  zigzag,
+  plain: () => () => 0,
+};
+
+/** Many small spots all round, as real quail eggs have them. */
+function speckles(seed: number): Mark {
   const size = 0.75 + ((seed >>> 8) % 5) * 0.14;
-  const spots = scatter(seed, 14 + ((seed >>> 16) % 12)).map((s) => ({
-    at: spotPoint(s),
-    r: s.r * size,
-    dark: s.dark,
-  }));
-  const mark = (at: Vec) => Math.max(...spots.map((s) => markOf(at, s.at, s.r, s.dark)));
-  return paint(PROJECT_SHELLS[seed % PROJECT_SHELLS.length], mark);
+  return spotted(scatter(seed, 14 + ((seed >>> 16) % 12)).map((s) => ({ ...s, r: s.r * size })));
+}
+
+const BLOTCHES = 5;
+
+/**
+ * A few large spots. So few would often miss the side the egg shows, so all are put there (its angles are 0 to π), one
+ * in each fifth of its height.
+ */
+function blotches(seed: number): Mark {
+  return spotted(
+    scatter(seed, BLOTCHES).map((s, i) => ({
+      u: -0.85 + ((i + (s.u + 0.85) / 1.7) * 1.7) / BLOTCHES,
+      phi: 0.35 + (s.phi / (2 * Math.PI)) * (Math.PI - 0.7),
+      r: 1.3 + (s.r - 0.75) * 1.3,
+      dark: 0.6 + s.dark * 0.4,
+    })),
+  );
+}
+
+function spotted(spots: readonly Spot[]): Mark {
+  const placed = spots.map((s) => ({ at: spotPoint(s), r: s.r, dark: s.dark }));
+  return (at) => Math.max(...placed.map((s) => markOf(at, s.at, s.r, s.dark)));
+}
+
+/** How dark a painted line is: a little shell shows through, as it does through a speckle. */
+const LINE = 0.85;
+
+/** Rings round the shell, from two broad ones to four narrow ones. */
+function bands(seed: number): Mark {
+  return rings({ gap: [4.2, 5.2, 6.2][(seed >>> 8) % 3], from: seed / SEEDS, width: 0.42, wave: () => 0 });
+}
+
+/** Rings that go up and down as they go round. */
+function zigzag(seed: number): Mark {
+  const turn = ((seed >>> 8) % 16) / 16;
+  // Six points round the shell leave three in view, each wide enough for its two slopes at this size.
+  const wave = (phi: number) => 2.6 * Math.abs((((phi / (2 * Math.PI)) * 6 + turn + 6) % 1) * 2 - 1);
+  return rings({ gap: 5.4, from: seed / SEEDS, width: 0.32, wave });
+}
+
+/** Rings `gap` pixels apart that take up `width` of it, the first `from` (0 to 1) of a gap up, each moved by `wave`. */
+function rings(o: { gap: number; from: number; width: number; wave: (phi: number) => number }): Mark {
+  return ([x, y, z]) => {
+    const at = (y + HALF + o.wave(Math.atan2(z, x))) / o.gap + o.from;
+    return at % 1 < o.width ? LINE : 0;
+  };
 }
