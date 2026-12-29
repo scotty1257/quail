@@ -108,12 +108,14 @@ function freeName(shared: string, taken: readonly string[]): string {
 
 /**
  * How little an event looks like what another has become: the smallest is the best guess. One that is over is the last
- * to have moved, and a title tells more than a time.
+ * to have moved, and a title tells more than a time. Copies of one event in two calendars may differ in the owner's
+ * answer alone. One whose guests can't be read is rather taken for a copy they didn't say yes to.
  */
 const unlike = (old: Meeting, now: Meeting, from: number): number[] => [
   Number(old.end <= from),
   Number(old.title !== now.title),
   Math.abs(old.start - now.start),
+  Number(now.guestsUnread ? old.accepted === true : old.accepted !== now.accepted),
 ];
 
 function byParts(a: readonly number[], b: readonly number[]): number {
@@ -123,8 +125,7 @@ function byParts(a: readonly number[], b: readonly number[]): number {
 
 /** The lasting name of each event of `seen`, all of which share one: first of those that didn't change, then by guess. */
 function lastingNames(shared: string, was: readonly Meeting[], seen: readonly Meeting[], from: number) {
-  // Those the owner said yes to come last: of two that one with unread guests may be, it is taken for the other.
-  const left = was.toSorted((a, b) => Number(a.accepted === true) - Number(b.accepted === true));
+  const left = [...was];
   const names = new Map<Meeting, string>();
   const nameEach = (find: (now: Meeting) => Meeting | undefined) => {
     for (const now of seen) {
@@ -134,10 +135,17 @@ function lastingNames(shared: string, was: readonly Meeting[], seen: readonly Me
       left.splice(left.indexOf(old), 1);
     }
   };
+  const likest = (now: Meeting, among: readonly Meeting[]): Meeting | undefined =>
+    among.toSorted((a, b) => byParts(unlike(a, now, from), unlike(b, now, from)))[0];
   // What is the same in all goes first: one with unread guests is also the same as any that differs only in those.
   nameEach((now) => left.find((old) => said(old) === said(now)));
-  nameEach((now) => left.find((old) => sameMeeting(old, now)));
-  nameEach((now) => left.toSorted((a, b) => byParts(unlike(a, now, from), unlike(b, now, from)))[0]);
+  nameEach((now) =>
+    likest(
+      now,
+      left.filter((old) => sameMeeting(old, now)),
+    ),
+  );
+  nameEach((now) => likest(now, left));
   for (const now of seen) if (!names.has(now)) names.set(now, freeName(shared, [...names.values()]));
   return names;
 }

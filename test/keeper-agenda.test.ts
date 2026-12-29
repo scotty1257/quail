@@ -281,11 +281,54 @@ describe('two events with one uid', () => {
       expect(answers(window)).toEqual({ X: [accepted, ana], 'X#2': [undefined, undefined] });
     });
 
-    it('aren’t taken for the one the owner said yes to while nothing tells which of them is left', () => {
-      const read = at(14, 'X#2', { accepted: undefined, people: ana });
-      const { windows, kinds } = looks([own, read], [at(14, 'X', unread)], [{ ...own, external: 'X' }]);
-      expect(windows[1].map(({ accepted }) => accepted)).toEqual([undefined]);
-      expect(windows[2].map(({ accepted }) => accepted)).toEqual([true]);
+    const moved = { start: on(28, 17), end: on(28, 18) };
+    const read = at(14, 'X#2', { accepted: undefined, people: ana });
+    const rowsOf = (rows: readonly { external: string; data?: Json }[]) =>
+      Object.fromEntries(rows.map((row) => [row.external, [dataOf(row).was?.accepted, dataOf(row).now?.accepted]]));
+
+    it.each<[string, Seen, boolean]>([
+      ['guests can never be read', shared, true],
+      ['guests can be read', read, true],
+      ['guests can be read, while the owner says no to their own', read, false],
+    ])('keep their names when both move at once and the other’s %s', (_, other, accepted) => {
+      const now = [
+        { ...own, ...moved, accepted },
+        { ...other, ...moved },
+      ];
+      const { rows } = looks([own, other], now);
+      expect(rowsOf(rows.slice(2))).toEqual({ X: [true, accepted], 'X#2': [undefined, undefined] });
+    });
+
+    it('keep their names when both move at once and Calendar gives them in another order', () => {
+      const { rows } = looks(
+        [own, shared],
+        [
+          { ...shared, ...moved, external: 'X' },
+          { ...own, ...moved, external: 'X#2' },
+        ],
+      );
+      expect(rowsOf(rows.slice(2))).toEqual({ X: [true, true], 'X#2': [undefined, undefined] });
+    });
+
+    it('don’t say the owner’s own is gone when it moved and the other was taken out', () => {
+      const { rows } = looks([own, shared], [{ ...own, ...moved }]);
+      expect(rows.slice(2).map(({ kind, external }) => [kind, external])).toEqual([
+        ['event.changed', 'X'],
+        ['event.gone', 'X#2'],
+      ]);
+    });
+
+    it.each<[string, boolean | undefined]>([
+      ['didn’t answer', undefined],
+      ['said no to', false],
+    ])('aren’t taken for the one the owner said yes to while it may be one they %s', (_, accepted) => {
+      const { windows, kinds } = looks(
+        [own, { ...read, accepted }],
+        [at(14, 'X', unread)],
+        [{ ...own, external: 'X' }],
+      );
+      expect(windows[1].map((m) => m.accepted)).toEqual([accepted]);
+      expect(windows[2].map((m) => m.accepted)).toEqual([true]);
       expect(kinds.slice(2)).toEqual(['event.gone', 'event.changed']);
     });
   });
