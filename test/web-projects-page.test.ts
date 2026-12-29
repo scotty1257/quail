@@ -204,16 +204,24 @@ describe('the ⋯ menu', () => {
       'All 41 conversations',
       'Reveal in Finder',
       'Unpin',
+      'Customize egg…',
       'Forget',
     ]);
     // Nothing to list, and nothing that would lead to an empty page.
-    expect(await menuOf('notes')).toEqual(['Open in code mode', 'Reveal in Finder', 'Pin to top', 'Forget']);
+    expect(await menuOf('notes')).toEqual([
+      'Open in code mode',
+      'Reveal in Finder',
+      'Pin to top',
+      'Customize egg…',
+      'Forget',
+    ]);
     expect(await menuOf('parser')).toEqual([
       'Open in code mode',
       'Open in work mode',
       'All conversations',
       'Reveal in Finder',
       'Pin to top',
+      'Customize egg…',
       'Forget',
     ]);
     await page.press('More for site');
@@ -226,7 +234,7 @@ describe('the ⋯ menu', () => {
   it('on the web removes the clone, once the card has asked', async () => {
     const o = projectsWorld({ clones: ['one', 'two'] });
     await page.show(o.web(views));
-    expect(await menuOf('one')).toEqual(['Open in work mode', 'Pin to top', 'Remove']);
+    expect(await menuOf('one')).toEqual(['Open in work mode', 'Pin to top', 'Customize egg…', 'Remove']);
     await page.press('More for one');
     await page.press('Remove');
     expect(page.text()).toContain('Remove the clone from the server?');
@@ -236,9 +244,9 @@ describe('the ⋯ menu', () => {
     expect(names()).toEqual(['two']);
   });
 
-  it('has no Pin in an app that can’t keep one', async () => {
+  it('has no Pin or egg in an app that can’t keep one', async () => {
     const o = projectsWorld({ folders: [folderAt(SITE)] });
-    const { pinFolder: _, ...desktop } = o.desktop;
+    const { pinFolder: _, setFolderEgg: _egg, ...desktop } = o.desktop;
     await page.show(o.app(views, { desktop }));
     expect(await menuOf('site')).toEqual(['Open in work mode', 'Reveal in Finder', 'Forget']);
   });

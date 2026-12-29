@@ -45,6 +45,7 @@ interface World {
 export function projectsWorld(o: World = {}) {
   const world = { clones: [], folders: [], facts: {}, saved: [], before: {}, ...o } as Required<World>;
   const pins = new Map<string, number>();
+  const eggs = new Map<string, unknown>();
   const asked: [method: string, params: unknown][] = [];
   const heard = async (method: string, params: unknown) => {
     asked.push([method, params]);
@@ -70,6 +71,7 @@ export function projectsWorld(o: World = {}) {
         branch: 'main',
         dirty: false,
         pinnedAt: pins.get(name),
+        egg: eggs.get(name),
         ...lastUse(`/p/${name}`),
       })),
     }),
@@ -78,6 +80,10 @@ export function projectsWorld(o: World = {}) {
       if (p.pinned) pins.set(p.name, pins.size + 1);
       else pins.delete(p.name);
       return { pinned: p.pinned };
+    },
+    'projects.egg': (p: { name: string; egg: unknown }) => {
+      eggs.set(p.name, p.egg ?? undefined);
+      return { egg: p.egg };
     },
     'projects.remove': (p: { name: string }) => {
       world.clones = world.clones.filter((name) => name !== p.name);
@@ -107,6 +113,10 @@ export function projectsWorld(o: World = {}) {
     pinFolder: async (path, pinned) => {
       await heard('pinFolder', [path, pinned]);
       world.folders = world.folders.map((f) => (f.path === path ? { ...f, pinnedAt: pinned ? 1 : undefined } : f));
+    },
+    setFolderEgg: async (path, egg) => {
+      await heard('setFolderEgg', [path, egg]);
+      world.folders = world.folders.map((f) => (f.path === path ? { ...f, egg: egg ?? undefined } : f));
     },
     chooseFolder: async () => {
       await heard('chooseFolder', undefined);

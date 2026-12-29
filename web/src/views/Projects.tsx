@@ -24,6 +24,7 @@ import {
 import { RECENT_LIMIT } from '../recent';
 import { isUnread, type SavedStore, useSaved } from '../saved';
 import { countLine, modeChoices, type SearchAnswer, type SearchRunner, searchRunner } from '../sessions';
+import { EggDialog, type SetEgg } from './EggDialog';
 import { CountChip, SearchBox } from './Filters';
 import { NestAction } from './Nest';
 import { type ProjectActs, ProjectCards } from './ProjectCard';
@@ -287,6 +288,7 @@ export function ProjectsView({
   news,
   activities = NO_ACTIVITIES,
   acts,
+  setEgg,
 }: {
   projects?: readonly Project[];
   action: MainAction;
@@ -300,7 +302,10 @@ export function ProjectsView({
   news: number;
   activities?: Activities;
   acts: ProjectActs;
+  /** Saves the egg chosen for a project. Not given, no card offers to choose one. */
+  setEgg?: SetEgg;
 }): ReactNode {
+  const [customized, setCustomized] = useState<Project>();
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<Mode>();
   const searchBox = useRef<HTMLInputElement>(null);
@@ -365,7 +370,13 @@ export function ProjectsView({
           />
         </div>
       )}
-      <ProjectCards projects={shown} activities={activities} acts={acts} last={() => showAll.current ?? main.current} />
+      <ProjectCards
+        projects={shown}
+        activities={activities}
+        acts={setEgg ? { ...acts, customizeEgg: setCustomized } : acts}
+        last={() => showAll.current ?? main.current}
+      />
+      {setEgg && <EggDialog project={customized} onSave={setEgg} onClose={() => setCustomized(undefined)} />}
     </Page>
   );
 }
@@ -547,6 +558,15 @@ export function ProjectsPage({
       news={news}
       activities={activities}
       acts={acts}
+      // An engine that keeps no pin keeps no egg either.
+      setEgg={
+        glances.data?.isOlder
+          ? undefined
+          : async (p, egg) => {
+              await request('projects.egg', { name: p.name, egg: egg ?? null });
+              list.reload();
+            }
+      }
     >
       <ErrorLine text={error} onDismiss={clear} next={() => refusedField(error) ?? main.current} />
       <LoadError what="projects" error={list.error} onRetry={list.reload} />
@@ -568,7 +588,10 @@ export function LocalProjectsPage({
   activities,
   onOpen,
 }: ProjectsPageProps & {
-  desktop: Pick<DesktopBridge, 'recentFolders' | 'forgetFolder' | 'pinFolder' | 'chooseFolder' | 'reveal'>;
+  desktop: Pick<
+    DesktopBridge,
+    'recentFolders' | 'forgetFolder' | 'pinFolder' | 'setFolderEgg' | 'chooseFolder' | 'reveal'
+  >;
   onOpen: (start: FolderStart) => Promise<void>;
 }): ReactNode {
   const [error, setError] = useState<string>();
@@ -597,7 +620,7 @@ export function LocalProjectsPage({
     const start = await chosenFolderStart(desktop).catch((e: Error) => void fail(e));
     if (start) await open(start);
   };
-  const { pinFolder } = desktop;
+  const { pinFolder, setFolderEgg } = desktop;
   const acts: ProjectActs = {
     open: (p, mode) => open({ cwd: p.path, mode }),
     reveal: desktop.reveal,
@@ -622,6 +645,13 @@ export function LocalProjectsPage({
       news={news}
       activities={activities}
       acts={acts}
+      setEgg={
+        setFolderEgg &&
+        (async (p, egg) => {
+          await setFolderEgg(p.path, egg ?? null);
+          folders.reload();
+        })
+      }
     >
       <ErrorLine text={error} onDismiss={clear} next={() => main.current} />
       <LoadError what="folders" error={folders.error} onRetry={folders.reload} />

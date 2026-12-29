@@ -1,5 +1,16 @@
 import { useLayoutEffect, useRef } from 'react';
-import { EGG_H, EGG_W, eggAngle, eggPixels, eggSeed, projectEgg, SPOT_COUNT, speckleCount } from '../../../src/art/egg';
+import {
+  EGG_H,
+  EGG_W,
+  eggAngle,
+  eggPixels,
+  eggSeed,
+  lookEgg,
+  projectEgg,
+  SPOT_COUNT,
+  speckleCount,
+} from '../../../src/art/egg';
+import type { EggLook } from '../../../src/art/egglook';
 import { SPECKLE_TICK_MS } from '../../../src/art/motion';
 import { useTheme } from '../theme';
 import { useFrame, useReducedMotion } from './frame';
@@ -76,14 +87,25 @@ export function Egg({ className, mode = 'still' }: { className: string; mode?: E
 }
 
 /**
- * A project's own egg (projectEgg), told by its folder's path or its name: still, and the same in both themes. It is
- * decoration too, so a screen reader hears the project's name alone.
+ * A project's own egg: the one its owner chose (`look`), else the automatic one (projectEgg), told by its folder's path
+ * or its name. It is still, and the same in both themes. It is decoration too, so a screen reader hears the project's
+ * name alone. `className` picks its size.
  */
-export function ProjectEgg({ of }: { of: string }) {
+export function ProjectEgg({
+  of,
+  look,
+  className = 'project-egg',
+}: {
+  of: string;
+  look?: EggLook;
+  className?: string;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a look is told by its fields; its object is new each time the list is read.
   useLayoutEffect(() => {
-    canvas.current?.getContext('2d')?.putImageData(imageOf(rgbaOf(projectEgg(eggSeed(of)))), 0, 0);
-  }, [of]);
+    const pixels = look ? lookEgg(look) : projectEgg(eggSeed(of));
+    canvas.current?.getContext('2d')?.putImageData(imageOf(rgbaOf(pixels)), 0, 0);
+  }, [of, look?.shell, look?.marks, look?.pattern, look?.seed]);
   // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas with no fallback content takes no focus.
-  return <canvas ref={canvas} className="pixel-egg project-egg" width={EGG_W} height={EGG_H} aria-hidden="true" />;
+  return <canvas ref={canvas} className={`pixel-egg ${className}`} width={EGG_W} height={EGG_H} aria-hidden="true" />;
 }

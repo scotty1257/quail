@@ -3017,6 +3017,21 @@ button.row-title:disabled {
   margin-inline-end: calc(var(--spacing-1-5) * -1);
 }
 
+/* The egg is a button that opens its dialog: the art alone, on a tint the size of the art while it is pointed at. */
+.project-egg-button {
+  display: block;
+  margin: calc(var(--spacing-1) * -1);
+  padding: var(--spacing-1);
+  border: 0;
+  border-radius: var(--radius-element);
+  background: none;
+  cursor: pointer;
+}
+
+.project-egg-button:hover {
+  background-color: var(--color-overlay-hover);
+}
+
 .project-id {
   display: flex;
   flex-direction: column;
@@ -10301,6 +10316,165 @@ button.row-title:disabled {
 
 .tune-facts:empty + * {
   margin-inline-start: calc(var(--spacing-3) * -1);
+}
+
+/*
+ * Customize egg… (EggDialog): the preview beside the three sets, or over them where there is no room, and the answers
+ * at the foot. The contents start on the header's inset, as the preview dialog's do.
+ */
+.egg-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-6);
+  min-width: 0;
+  padding-inline: var(--spacing-4);
+  padding-block-end: var(--spacing-4);
+}
+
+.egg-dialog-title {
+  overflow-wrap: anywhere;
+}
+
+.egg-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-6);
+}
+
+.egg-preview {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-4);
+  padding-inline: var(--spacing-2);
+}
+
+/* 140 by 160: ten pixels an art pixel. */
+.egg-preview-art {
+  --quail-pixel: calc(var(--spacing-0-5) * 5);
+}
+
+/* 28 by 32: two pixels an art pixel. */
+.egg-sample {
+  --quail-pixel: var(--spacing-0-5);
+}
+
+.egg-sets {
+  display: flex;
+  flex: 1 1 calc(var(--spacing-10) * 7);
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+
+.egg-set {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.egg-legend {
+  display: flex;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-1);
+  padding: 0;
+  font-weight: var(--font-weight-semibold);
+}
+
+.egg-chosen {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-normal);
+}
+
+.egg-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+
+/* The radio itself is for the keyboard and a screen reader; what is pressed is its label, 36px or more. */
+.egg-option {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-inline-size: var(--spacing-9);
+  min-block-size: var(--spacing-9);
+  padding: var(--spacing-1);
+  border: 2px solid transparent;
+  border-radius: var(--radius-element);
+  cursor: pointer;
+}
+
+.egg-option:hover {
+  background-color: var(--color-overlay-hover);
+}
+
+.egg-option:has(:checked) {
+  border-color: var(--color-accent);
+}
+
+.egg-option:has(:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.egg-set:disabled .egg-options {
+  opacity: 0.4;
+}
+
+.egg-set:disabled .egg-option {
+  cursor: default;
+}
+
+.egg-swatch {
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  border-radius: var(--radius-inner);
+  background-color: var(--egg-swatch);
+  /* The lightest shells near the light card, and the darkest markings near the dark one, keep an edge. */
+  box-shadow: inset 0 0 0 1px var(--color-border-emphasized);
+  forced-color-adjust: none;
+}
+
+.egg-foot,
+.egg-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.egg-foot {
+  justify-content: space-between;
+}
+
+/* Its word starts where the preview's column does, its padding outside the form. */
+.egg-foot > :first-child {
+  margin-inline-start: calc(var(--spacing-3) * -1);
+}
+
+.egg-answers {
+  margin-inline-start: auto;
+}
+
+/* On a phone the preview is smaller, 84 by 96, with Surprise me beside it, so Save is in view without scrolling. */
+@media (max-width: 640px) {
+  .egg-form,
+  .egg-choices {
+    gap: var(--spacing-4);
+  }
+
+  .egg-preview {
+    flex: 1 0 100%;
+    flex-direction: row;
+  }
+
+  .egg-preview-art {
+    --quail-pixel: calc(var(--spacing-0-5) * 3);
+  }
 }
 
 /* Screenshot…'s picker (ScreenshotPicker): the screens, then the windows, each a grid of thumbnails over their names,

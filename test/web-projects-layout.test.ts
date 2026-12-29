@@ -37,6 +37,7 @@ const PAGE = {
           recentFolders: async () => folders,
           forgetFolder: async (path) => void (folders = folders.filter((f) => f.path !== path)),
           pinFolder: async (path, pinned) => void (folders = folders.map((f) => (f.path === path ? { ...f, pinnedAt: pinned ? 1 : undefined } : f))),
+          setFolderEgg: async (path, egg) => void (folders = folders.map((f) => (f.path === path ? { ...f, egg } : f))),
           chooseFolder: async () => undefined,
           reveal: (path) => asked.push(path),
         };
@@ -207,6 +208,54 @@ describe.runIf(process.platform === 'darwin')('the Projects page, in a real page
     });
   }, 60_000);
 
+  it('opens the egg’s dialog from the menu and the egg, and gives the focus back to what opened it', async () => {
+    const got = await drawn(`
+      T.start(document.getElementById('root')).tell();
+      await settled();
+      const dialog = () => document.querySelector('dialog[open]');
+      const inDialog = (label) => [...dialog().querySelectorAll('button')].find((b) => b.textContent === label);
+      const pixels = () => cards()[1].querySelector('canvas').toDataURL();
+      const before = pixels();
+      const later = () => new Promise((resolve) => setTimeout(resolve, 500));
+      await choose('two', 'Customize egg…');
+      const isInside = dialog().contains(document.activeElement);
+      inDialog('Cancel').click();
+      await later();
+      const cancelled = { focus: focused(), isOpen: !!dialog(), isSame: pixels() === before };
+      const egg = cards()[1].querySelector('.project-egg-button');
+      egg.focus();
+      egg.click();
+      await later();
+      dialog().querySelector('input[value="rose"]').click();
+      dialog().querySelector('input[value="zigzag"]').click();
+      await settled();
+      inDialog('Save').click();
+      await later();
+      return { isInside, cancelled, saved: { focus: focused(), isOpen: !!dialog(), isSame: pixels() === before } };`);
+    expect(got).toEqual({
+      isInside: true,
+      cancelled: { focus: 'More for two', isOpen: false, isSame: true },
+      saved: { focus: 'Customize egg: two', isOpen: false, isSame: false },
+    });
+  }, 60_000);
+
+  it('fits the egg’s dialog in a phone, every choice big enough to press', async () => {
+    const got = await drawn(
+      `T.start(document.getElementById('root')).tell();
+       await settled();
+       cards()[0].querySelector('.project-egg-button').click();
+       await new Promise((resolve) => setTimeout(resolve, 500));
+       const dialog = document.querySelector('dialog[open]');
+       const box = dialog.getBoundingClientRect();
+       const inside = [...dialog.querySelectorAll('.egg-option, .egg-form button')].map((e) => e.getBoundingClientRect());
+       return { fits: box.left >= 0 && box.right <= innerWidth && inside.every((b) => b.left >= box.left && b.right <= box.right),
+         least: Math.min(...[...dialog.querySelectorAll('.egg-option')].flatMap((e) => [e.offsetWidth, e.offsetHeight])) };`,
+      320,
+    );
+    expect(got.fits).toBe(true);
+    expect(got.least).toBeGreaterThanOrEqual(36);
+  }, 60_000);
+
   it('opens the same menu at the pointer on a right-click on the card', async () => {
     const got = await drawn(`
       T.start(document.getElementById('root')).tell();
@@ -223,7 +272,7 @@ describe.runIf(process.platform === 'darwin')('the Projects page, in a real page
     expect(got).toMatchObject({
       native: false,
       name: 'More for two',
-      items: ['Open in work mode', 'All conversations', 'Reveal in Finder', 'Pin to top', 'Forget'],
+      items: ['Open in work mode', 'All conversations', 'Reveal in Finder', 'Pin to top', 'Customize egg…', 'Forget'],
     });
     expect(got.near).toBeLessThanOrEqual(12);
   }, 60_000);
