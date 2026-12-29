@@ -167,8 +167,6 @@ describe('Customize egg…', () => {
 
   it('has no marking colours to choose for a plain egg', async () => {
     await opened(EGG);
-    const sets = () =>
-      page.win.document.querySelectorAll('.egg-set').map((set) => set.getAttribute('disabled') !== null);
     expect(disabledSets()).toEqual([false, false, false]);
     await page.press('Plain');
     expect(disabledSets()).toEqual([false, true, false]);

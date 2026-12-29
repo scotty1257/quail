@@ -77,8 +77,9 @@ conversation with, across a relaunch (today's briefing doesn't count); a folder 
 forget, goes back to No project. Projects shows a card for each folder you opened: its
 own quail egg, the mode it opens in, its git branch and how many files changed, its latest three conversations and New
 conversation. The card's ⋯ menu, or a right-click, has the other mode, all its conversations, Reveal in Finder, Pin to
-top and Forget. The app keeps your 20 latest folders and every pinned one, so a folder you unpin after opening 20 others
-leaves the page. Conversations run inside your home folder
+top, Customize egg… and Forget. Customize egg…, or a press on the egg, chooses how it looks; the app keeps the choice with
+the folder in its list. The app keeps your 20 latest folders and every pinned one, so a folder you unpin after opening
+20 others leaves the page, and its egg with it. Conversations run inside your home folder
 only: a folder on another volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder
 quail may use.
 
