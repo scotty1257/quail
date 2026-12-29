@@ -196,6 +196,11 @@ export class Checkpoints {
    */
   private userTouched = new Set<string>();
   /**
+   * Those of them that nobody but quail changed: endTool found the owner's words in them after an earlier call. When a
+   * call deletes one, that is quail's doing, and the record says so.
+   */
+  private withOwnersWords = new Set<string>();
+  /**
    * When quail's tool calls ran, in order: what was made in between is theirs (see madeByCalls). Of this session only:
    * what an earlier one made in an ignored folder reads as the owner's, which costs a question.
    */
@@ -1189,6 +1194,7 @@ export class Checkpoints {
       this.settled = undefined; // the turn starts: quail's edits are measured from this snapshot until it settles
       this.turnTree = tree;
       this.userTouched.clear();
+      this.withOwnersWords.clear();
       this.planned.clear();
       this.list.push(cp);
       this.recover();
@@ -1546,7 +1552,7 @@ export class Checkpoints {
   /**
    * Count the paths that changed since beginTool as quail's, at the content they had when the call finished. A file
    * the user changes later in the turn then differs from that record and is a conflict. So is one that may hold the
-   * owner's words (see ownersAmong), which is left out of the record. A failure leaves the paths unattributed,
+   * owner's words (see ownersAmong): the record never gets its content. A failure leaves the paths unattributed,
    * which only means a question at rewind time, never an overwrite.
    */
   endTool(before: ToolMark | undefined): Promise<void> {
@@ -1562,12 +1568,15 @@ export class Checkpoints {
         const changes = after === before.tree ? [] : await this.changesBetween(before.tree, after);
         const owners = await this.ownersAmong(changes, before, after, span);
         const changed = new Set(changes.map((c) => c.path));
-        // Files of earlier calls are in the record already. Out of it, they differ from it like any change of the user's.
+        // Files of earlier calls are in the record already. As a marker, they differ from it like any change of the
+        // user's, also when the user deletes them: out of it, they would look like files that quail deleted.
         const recorded = owners.filter((p) => !changed.has(p) && !this.userTouched.has(p));
+        for (const path of recorded) this.withOwnersWords.add(path);
         for (const path of owners) this.userTouched.add(path);
+        const deleted = changes.filter((c) => c.status === 'D' && this.withOwnersWords.has(c.path)).map((c) => c.path);
         // A path the user changed earlier in the turn stays theirs, whatever this call did to it.
         const paths = [...changed].filter((p) => !this.userTouched.has(p));
-        if (!paths.length && !recorded.length) return;
+        if (!paths.length && !recorded.length && !deleted.length) return;
         // Of a path that is a folder now git lists all that is in it, the owner's files too.
         const own = new Set(paths);
         const entries = new Map<string, string>();
@@ -1578,8 +1587,12 @@ export class Checkpoints {
             if (m && own.has(m[3])) entries.set(m[3], `${m[1]},${m[2]},${m[3]}`);
           }
         }
+        if (recorded.length) {
+          const marker = await this.markerBlob();
+          for (const path of recorded) entries.set(path, `100644,${marker},${path}`);
+        }
         await this.git(['read-tree', base], 20000, env);
-        const gone = [...recorded, ...paths.filter((p) => !entries.has(p))];
+        const gone = [...deleted, ...paths.filter((p) => !entries.has(p))];
         for (const chunk of chunks(gone))
           await this.git(['update-index', '--force-remove', '--', ...chunk], 20000, env);
         for (const chunk of chunks([...entries.values()]))

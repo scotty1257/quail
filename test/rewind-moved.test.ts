@@ -651,3 +651,51 @@ describe('everyday work brings no question', () => {
     expect(await p.conflicts(cp)).toEqual(['mine.md']);
   });
 });
+
+// The words are the owner's, so quail's record of the turn says that it can't tell whose the file is, not that it is gone.
+describe("a rewind asks about a file with the owner's words that quail took from another", () => {
+  const WORDS = 'the first thing to do\nthe second thing to do\nthe third thing to do\n';
+  const PLACES: [where: string, make: (p: Project) => void][] = [
+    ['a git repository in the project', (p) => p.repository('lib')],
+    ['an ignored folder', (p) => p.write('.gitignore', 'lib/\n')],
+  ];
+
+  /** A turn before the owner copied lib/todo.txt out of `make`'s folder, and the start of the one after that. */
+  async function project(make: (p: Project) => void) {
+    const p = new Project();
+    make(p);
+    p.write('lib/todo.txt', WORDS);
+    const first = await p.turn(() => p.write('a.txt', 'a1'));
+    p.write('docs/todo.txt', WORDS);
+    const second = await p.turnStarts();
+    await p.quail(() => p.write('lib/todo.txt', 'done\n'));
+    return { p, first, second };
+  }
+
+  it.each(PLACES)('and which the owner then deleted (%s)', async (_, make) => {
+    for (const later of [false, true]) {
+      const { p, second } = await project(make);
+      await p.cps.settle();
+      rmSync(p.at('docs/todo.txt'));
+      if (later) await p.turn(() => p.write('a.txt', 'a2'));
+      expect(await p.rewindKeeping(second)).toEqual(['docs/todo.txt']);
+      expect(p.read('docs/todo.txt')).toBe('MISSING');
+    }
+  });
+
+  it.each(PLACES)('but not when quail deleted it and the checkpoint has it (%s)', async (_, make) => {
+    const { p, second } = await project(make);
+    await p.quail(() => rmSync(p.at('docs/todo.txt')));
+    await p.cps.settle();
+    expect(await p.rewindKeeping(second)).toEqual([]);
+    expect(p.read('docs/todo.txt')).toBe(WORDS);
+  });
+
+  it.each(PLACES)('and when quail deleted it and the checkpoint is from before it (%s)', async (_, make) => {
+    const { p, first } = await project(make);
+    await p.quail(() => rmSync(p.at('docs/todo.txt')));
+    await p.cps.settle();
+    expect(await p.rewindKeeping(first)).toEqual(['docs/todo.txt']);
+    expect(p.read('docs/todo.txt')).toBe(WORDS);
+  });
+});
