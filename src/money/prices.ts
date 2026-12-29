@@ -1,10 +1,13 @@
+import { FINANCE_MAX_NAME } from '../interaction/finance';
+import { plainLabel } from '../interaction/plainline';
 import { withSymbol } from '../tools/finance/symbols';
 import { majorCurrency } from '../tools/finance/text';
-import { fetchChart } from '../tools/finance/yahoo';
+import { fetchChart, SymbolNotFound, YahooRefused, YahooUnreachable, YahooUnreadable } from '../tools/finance/yahoo';
 import { rejectOnStop, within } from '../util/within';
 import { isTooLarge } from './cells';
 import { localDay } from './dates';
 import { inMoneyTransaction } from './db';
+import { smallest } from './extremes';
 import { sumOf } from './figures';
 import { groupBy } from './group';
 import {
@@ -152,13 +155,25 @@ async function refreshKnown(symbol: string, signal: AbortSignal): Promise<string
   return symbol;
 }
 
-/** The errors that the search for a symbol and its price throws in sentences, by name. */
-const WRITTEN = ['Error', 'SymbolNotFound', 'YahooRefused'];
+/**
+ * Why there is no price, for the page: yahoo.ts words its errors for the chat, whose model can search the web instead.
+ * Any other error goes on as it is, and is none of the owner's. A failed request isn't made again for a minute.
+ */
+function forThePage(error: unknown): never {
+  const why = whyNoPrice(error);
+  throw why === undefined ? error : new MoneyRefusal(why, { cause: error });
+}
 
-/** Passes such an error on as a sentence for the owner. One of the database has a code, and is none; nor is a bug. */
-function asRefusal(error: unknown): never {
-  const isWritten = error instanceof Error && WRITTEN.includes(error.name) && !('code' in error);
-  throw isWritten ? new MoneyRefusal(error.message, { cause: error }) : error;
+function whyNoPrice(error: unknown): string | undefined {
+  if (error instanceof SymbolNotFound)
+    return `Yahoo Finance has nothing called "${plainLabel(error.text, FINANCE_MAX_NAME)}". Check the spelling, or type its ticker symbol, like AAPL.`;
+  if (error instanceof YahooRefused)
+    return 'Yahoo Finance would not give the price just now. Wait a minute, then save again.';
+  if (error instanceof YahooUnreachable)
+    return 'Quail could not reach Yahoo Finance for the price. Check your connection, wait a minute, then save again.';
+  if (error instanceof YahooUnreadable)
+    return 'Yahoo Finance sent an answer that Quail could not read. Wait a minute, then save again.';
+  return undefined;
 }
 
 /**
@@ -175,7 +190,7 @@ export async function addHolding(
   checkAccount(holding.accountId);
   // Its own symbol isn't looked up again: CORN, found by a fund's name, would now be taken for the future.
   const isUnchanged = listHoldings().some((h) => h.id === holding.id && h.symbol === holding.symbol);
-  const symbol = await (isUnchanged ? refreshKnown : pricedSymbol)(holding.symbol, signal).catch(asRefusal);
+  const symbol = await (isUnchanged ? refreshKnown : pricedSymbol)(holding.symbol, signal).catch(forThePage);
   signal.throwIfAborted();
   checkPrice(symbol, holding.units);
   return inMoneyTransaction(() => {
@@ -239,7 +254,7 @@ export async function portfolio(signal: AbortSignal, patience?: number): Promise
   return {
     cents: sumOf(counted.map((h) => h.cents ?? 0)),
     costCents: sumOf(counted.map((h) => h.costCents)),
-    ...(times.length > 0 && { asOf: Math.min(...times) }),
+    ...(times.length > 0 && { asOf: smallest(times) }),
     holdings,
   };
 }

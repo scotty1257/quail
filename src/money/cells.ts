@@ -1,4 +1,4 @@
-import { type CsvMapping, MAX_CENTS } from './types';
+import { type CsvMapping, MAX_CENTS, STATEMENT_TEXT_CHARS } from './types';
 
 /** Reading one amount or one date of a statement. Whatever can't be read for certain is undefined, never a guess. */
 
@@ -219,3 +219,11 @@ export const isBalance = (text: string): boolean =>
   BALANCE_START.test(text) || (BALANCE_NAME.test(text) && plainWords(text).every(isBalanceWord));
 
 export const BALANCE_ROW = 'It is a balance, not a transaction.';
+
+/** The text as it is kept: at most STATEMENT_TEXT_CHARS characters, none of them cut in two. */
+export function cutText(text: string): string {
+  if (text.length <= STATEMENT_TEXT_CHARS) return text;
+  // A character is at most two units of a string.
+  const characters = [...text.slice(0, 2 * STATEMENT_TEXT_CHARS)];
+  return characters.slice(0, STATEMENT_TEXT_CHARS).join('').trimEnd();
+}

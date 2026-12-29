@@ -1,3 +1,4 @@
+import { cutText } from './cells';
 import { type CsvHints, readCsv } from './csv';
 import { isOfx, readOfx } from './ofx';
 import type { CsvMapping, Read } from './types';
@@ -30,9 +31,10 @@ function isReference(word: string, index: number): boolean {
  */
 export function merchantOf(description: string): string {
   const plain = description.replace(/\s+/g, ' ').trim();
-  return (nameWords(plain).join(' ') || plain)
+  const name = (nameWords(plain).join(' ') || plain)
     .toLowerCase()
     .replace(/(^|[^\p{L}\p{N}'’.])\p{L}/gu, (start) => start.toUpperCase());
+  return cutText(name); // a capital can be longer than its small letter
 }
 
 /** Whether merchantOf found a name. Without one it gives the description itself, which can be a date or an account. */

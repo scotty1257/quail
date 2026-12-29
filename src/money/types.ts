@@ -6,6 +6,12 @@
 /** The most any one amount may be, either side of zero. SQLite can hold more than a number can, and won't read it back. */
 export const MAX_CENTS = 1_000_000_000_000;
 
+/** The first day a balance can be of: net worth has a value for each day or month since. */
+export const FIRST_BALANCE_DAY = '1970-01-01';
+
+/** How many characters a text from a statement keeps. A bank's are far shorter, and a page of them has to fit a reply. */
+export const STATEMENT_TEXT_CHARS = 500;
+
 export type AccountKind = 'checking' | 'savings' | 'card' | 'cash' | 'loan' | 'property' | 'investment';
 
 export interface Account {

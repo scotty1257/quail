@@ -907,7 +907,8 @@ are `YYYY-MM-DD`. The shapes of the records are in `src/money/types.ts`, and tha
   `overview` is null without an account. `usual` is `{ category, cents }` for what each category took a month on average
   over the three whole months before, and `invested` is `{ on, cents }` for what all holdings were worth by day, without
   the days on which one of them has no value. The engine waits three seconds for new prices. Holdings with an older one
-  are then `stale`, and the next request has the new ones.
+  are then `stale`, and the next request has the new ones. `overview.netWorth` and `invested` have a point a day for ten
+  years, and one a month, its last, before that.
 - `money.transactions`: takes `q`, `accountId`, `category` (null for those without one), `from`, `to` and `before`, all
   optional. It replies with `{ rows, total, next? }`: at most 100 rows, the newest first, how many the whole filter
   finds, and the `before` of the next page when there is one.
@@ -916,7 +917,7 @@ are `YYYY-MM-DD`. The shapes of the records are in `src/money/types.ts`, and tha
   doesn't count other rows that a rule changed. `money.unpair` splits the transfer that `id` is one side of, and
   replies with `{ done }`.
 - `money.account.save` adds an account or changes the one with `id`, and replies with `{ account }`. The first one needs
-  a `currency`, which stays from then on. `money.balance` sets what an account held on a day and replies the same way.
+  a `currency`, which stays from then on. `money.balance` sets what an account held on a day, 1970-01-01 at the earliest, and replies the same way.
   `money.account.remove` replies with `{ removed }`.
 - `money.budget` takes a `category` and the `cents` of a month, null for no limit, and replies with both.
 - `money.holding.save` takes `accountId`, `symbol` (a name will do), `units` as decimal text and `costCents`. It replies
@@ -930,7 +931,7 @@ A statement is sent as text with `money.upload`, in up to 1,024 parts of at most
 counted in UTF-8. `upload` is a name that the client makes up for the file. The parts are numbered from 1, come in any
 order, and one sent again takes the place of the first. The reply, `{ received }`, is how many are there. The engine
 keeps an upload in memory only, for ten minutes after its last use, and at most four for a client. It goes with the
-import and with the client.
+import and with the client. One that is too large stays refused under its name for as long.
 
 - `money.preview`: takes `upload`, `accountId` and, when the owner has said how the columns are to be read, `mapping`. It
   replies with what an import would do, or with the question to ask first (`read.kind` is `ask`). When the rows are too
@@ -939,6 +940,6 @@ import and with the client.
 - `money.undo`: takes an `importId` and replies with `{ removed }`.
 
 What the owner can put right is refused as `invalid`, with the sentence to show, which never quotes the statement. A
-damaged file is `unavailable`, with a sentence that names the folder of the copies, and is left as it is.
+damaged file is `unavailable`, with a sentence that says how to go back to the last backup.
 `money.import`, `money.account.save` and `money.holding.save` are among the requests that must not be made twice: after a
 dropped connection, a client asks `request.outcome` what became of one. Only a client that is the desktop app too is told.

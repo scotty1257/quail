@@ -530,7 +530,7 @@ export type MethodResults = {
    * The Money page (1.33). Amounts are cents, signed as in the params. `overview` is null while there is no account.
    * `usual` is what each category took a month on average over the three whole months before the one shown, largest
    * first, and empty when there are no three. `invested` is what all holdings were worth by day; it has no point for a
-   * day on which one of them has no value.
+   * day on which one of them has no value. Like `overview.netWorth` it has one point a month before the last ten years.
    */
   'money.overview': {
     overview: Overview | null;

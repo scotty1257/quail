@@ -65,14 +65,30 @@ export class NotACompany extends Error {
 }
 
 /** Yahoo answered with an HTTP error. */
-class YahooRefused extends Error {
+export class YahooRefused extends Error {
   constructor(readonly status: number) {
     super(`Yahoo Finance refused the request (HTTP ${status}). Wait a minute and ask again.`);
     this.name = 'YahooRefused';
   }
 }
 
-const unreadable = () => new Error('Yahoo Finance sent an answer quail could not read. Try again, or use web_search.');
+/** Yahoo's answer is not what it should be. */
+export class YahooUnreadable extends Error {
+  constructor() {
+    super('Yahoo Finance sent an answer quail could not read. Try again, or use web_search.');
+    this.name = 'YahooUnreadable';
+  }
+}
+
+const unreadable = () => new YahooUnreadable();
+
+/** No answer came from Yahoo. */
+export class YahooUnreachable extends Error {
+  constructor(cause: unknown) {
+    super('Could not reach Yahoo Finance. Check the connection and ask again.', { cause });
+    this.name = 'YahooUnreachable';
+  }
+}
 
 /** Yahoo has nothing by this name or symbol. Its own class, so a tool can search for text it had taken as a symbol. */
 export class SymbolNotFound extends Error {
@@ -141,7 +157,7 @@ async function reached<T>(step: Promise<T>, signal: AbortSignal): Promise<T> {
     return await step;
   } catch (error) {
     if (signal.aborted) throw error;
-    throw new Error('Could not reach Yahoo Finance. Check the connection and ask again.', { cause: error });
+    throw new YahooUnreachable(error);
   }
 }
 

@@ -35,7 +35,6 @@ import { MoneyRefusal } from '../money/refusal';
 import { type Account, DEFAULT_LAYOUT, type Holding, type Preview } from '../money/types';
 import { moneyBackupsDir, moneyDbPath } from '../paths';
 import { noSchedulesHere } from '../schedule/manage';
-import { tildify } from '../util/format';
 import { surface } from '../util/surface';
 import { within } from '../util/within';
 import type { DataContext, DataRequest, DataResult } from './data';
@@ -244,10 +243,15 @@ function refusalFor(e: unknown): DataResult {
   // The low byte is the kind of error; the rest says more of it.
   const kind = typeof errcode === 'number' ? errcode & 0xff : -1;
   if (BUSY.includes(kind)) return failure('busy', 'Your money records are in use. Try again in a moment.');
-  if (UNREADABLE.includes(kind) || NOT_OPENED.includes(String(code)))
-    return failure(
-      'unavailable',
-      `Quail can't read your money records in ${tildify(moneyDbPath())}, and has left the file as it is. The copies made before your last imports are in ${tildify(moneyBackupsDir())}. To use one, quit Quail and put it in the file's place.`,
-    );
+  if (UNREADABLE.includes(kind) || NOT_OPENED.includes(String(code))) return failure('unavailable', howToGoBack());
   return failure('unavailable', 'Quail could not do that with your money records. Try again.');
+}
+
+/**
+ * What to do about a file that can't be read. SQLite would write a log that was left beside it into the copy put in its
+ * place, and ruin that too, so all three files go. The copy stays in its folder, in case this one goes wrong as well.
+ */
+function howToGoBack(): string {
+  const db = moneyDbPath();
+  return `Quail can't read your money records, and has left them as they are. To go back to the last backup, quit Quail, move ${db}, ${db}-wal and ${db}-shm to another folder, and copy the newest file in ${moneyBackupsDir()} to ${db}.`;
 }

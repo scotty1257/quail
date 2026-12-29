@@ -15,6 +15,7 @@ import {
   setCurrency,
   unpairTransfer,
 } from '../src/money/records';
+import { merchantOf } from '../src/money/statement';
 import type { CsvMapping } from '../src/money/types';
 import { moneyBackupsDir } from '../src/paths';
 
@@ -449,10 +450,59 @@ describe('an amount too large to keep', () => {
   });
 
   it('leaves its row and the balance of an OFX file out', () => {
-    const row = (amount: string) => `<STMTTRN>\n<DTPOSTED>20260401\n<TRNAMT>${amount}\n<NAME>LIDL\n</STMTTRN>\n`;
-    const balance = '<LEDGERBAL>\n<BALAMT>99999999999.00\n<DTASOF>20260401\n</LEDGERBAL>';
-    const read = readOfx(`<OFX>\n<CURDEF>GBP\n${row('-1.00')}${row('99999999999.00')}${balance}\n</OFX>`);
-    expect(read).toMatchObject({ rows: [{ cents: -100 }], skipped: [{ why }] });
+    const read = readOfx(paidToLidl(['-1.00', '99999999999.00'], '99999999999.00', '20260401'));
+    expect(read).toMatchObject({
+      rows: [{ cents: -100 }],
+      skipped: [
+        { line: 8, why },
+        { line: 13, why },
+      ],
+    });
     expect(read).not.toHaveProperty('balance');
+  });
+});
+
+/** An OFX file with a payment to LIDL for each amount, and a balance. */
+const paidToLidl = (amounts: string[], balance: string, on: string) =>
+  [
+    '<OFX>',
+    '<CURDEF>GBP',
+    ...amounts.flatMap((a) => ['<STMTTRN>', '<DTPOSTED>20260401', `<TRNAMT>${a}`, '<NAME>LIDL', '</STMTTRN>']),
+    '<LEDGERBAL>',
+    `<BALAMT>${balance}`,
+    `<DTASOF>${on}`,
+    '</LEDGERBAL>',
+    '</OFX>',
+  ].join('\n');
+
+describe('a balance from before 1970', () => {
+  it('is left out with a reason, and one of 1970 is kept', () => {
+    const read = readOfx(paidToLidl(['-1.00'], '5.00', '19691231'));
+    expect(read).toMatchObject({
+      skipped: [{ line: 8, why: 'It is a balance from before 1970, which quail does not keep.' }],
+    });
+    expect(read).not.toHaveProperty('balance');
+    expect(readOfx(paidToLidl(['-1.00'], '5.00', '19700101'))).toMatchObject({
+      skipped: [],
+      balance: { cents: 500, on: '1970-01-01' },
+    });
+  });
+});
+
+describe('a long description', () => {
+  const long = `LIDL ${'🛒'.repeat(600)}`;
+  const kept = `LIDL ${'🛒'.repeat(495)}`;
+
+  it('is cut to 500 characters, never inside one', () => {
+    expect(readCsv(`Date,Description,Amount\n2026-04-01,${long},-1.00\n2026-04-02,ALDI,-2.00`)).toMatchObject({
+      rows: [{ description: kept }, { description: 'ALDI' }],
+    });
+    expect(readOfx(paidToLidl(['-1.00'], '5.00', '20260401').replace('LIDL', long))).toMatchObject({
+      rows: [{ description: kept }],
+    });
+  });
+
+  it('gives a merchant of 500 characters at most, also when capitals are longer', () => {
+    expect([...merchantOf('ŉa '.repeat(166))].length).toBeLessThanOrEqual(500);
   });
 });

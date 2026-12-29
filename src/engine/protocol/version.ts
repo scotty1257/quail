@@ -38,9 +38,9 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter(
  * The requests that change a conversation and would change it again if they were made twice (1.25), or do harm if they
  * came late: a Stop that arrives after its turn stops the next one, a delete made again deletes a conversation that
  * was continued on another device meanwhile, an undo made again takes back the change before, a scheduled question
- * added or run again (1.30) asks everything twice, and an account or a holding added again (1.33) counts twice. The hub remembers its reply to each, so a client whose connection
- * dropped before that reply asks for it (request.outcome) and never has to guess whether to ask again. Shared by the
- * hub and the browser client.
+ * added or run again (1.30) asks everything twice, and an account or a holding added again (1.33) counts twice. The hub
+ * remembers its reply to each, so a client whose connection dropped before that reply asks for it (request.outcome) and
+ * never has to guess whether to ask again. Shared by the hub and the browser client.
  */
 export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'turn.submit',

@@ -143,7 +143,7 @@ enum Methods {
             opt("currency", .matches("[A-Z]{3}")),
         ],
         "money.account.remove": [req("id", .sequence)],
-        "money.balance": [req("accountId", .sequence), req("cents", MoneyShapes.cents), req("on", MoneyShapes.day)],
+        "money.balance": [req("accountId", .sequence), req("cents", MoneyShapes.cents), req("on", MoneyShapes.balanceDay)],
         "money.budget": [
             req("category", MoneyShapes.category), req("cents", .anyOf([MoneyShapes.centsFromZero, .null])),
         ],

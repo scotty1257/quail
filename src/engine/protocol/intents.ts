@@ -14,7 +14,7 @@ import {
 } from '../../mockup/limits';
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 import { isDay, isMonth } from '../../money/dates';
-import { CATEGORIES, DEFAULT_LAYOUT, MAX_CENTS } from '../../money/types';
+import { CATEGORIES, DEFAULT_LAYOUT, FIRST_BALANCE_DAY, MAX_CENTS } from '../../money/types';
 import { MONEY_LIMITS, SCHEDULE_LIMITS, UPLOAD_LIMITS, VOICE_LIMITS } from './version';
 
 /** The options of a `picks` answer. The message stands alone: zod gives it in place of the union's own. */
@@ -399,7 +399,11 @@ function moneyMethodSchemas() {
         .optional(),
     }),
     'money.account.remove': z.strictObject({ id }),
-    'money.balance': z.strictObject({ accountId: id, cents, on: day }),
+    'money.balance': z.strictObject({
+      accountId: id,
+      cents,
+      on: day.refine((on) => on >= FIRST_BALANCE_DAY, `A balance can be from ${FIRST_BALANCE_DAY} at the earliest.`),
+    }),
     /** The limit for a month; null removes it. */
     'money.budget': z.strictObject({ category, cents: notNegative.nullable() }),
     /** Adds a holding, or changes the one with `id`. `symbol` can be a name. `units` is a decimal number as text. */

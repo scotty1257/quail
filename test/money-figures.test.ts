@@ -361,6 +361,18 @@ describe('investedByDay', () => {
     ]);
   });
 
+  it('has one point a month, its last, for what is older than ten years', () => {
+    const stored = ['2015-12-01', '2015-12-02', '2016-01-05', '2016-01-06', '2016-02-29', '2016-03-01', '2016-03-02'];
+    expect(invested(stored.map((on) => value(1, on, 100))).map((point) => point.on)).toEqual([
+      '2015-12-01',
+      '2015-12-02',
+      '2016-01-06',
+      '2016-02-29',
+      '2016-03-01',
+      '2016-03-02',
+    ]);
+  });
+
   it('is empty without holdings, and ignores what comes after today', () => {
     expect(invested([])).toEqual([]);
     expect(invested([value(1, '2026-03-11', 5)])).toEqual([]);
@@ -441,6 +453,19 @@ describe('net worth', () => {
       { cents: -540, on: '2026-03-04' },
     ]);
     expect(sumOf(o)).toBe(2460);
+  });
+
+  it('has one point a month, its last known day, for what is older than ten years', () => {
+    const { netWorth } = overview([tx('2016-02-10', 500)], '2026-03', '2026-03-10', {
+      balances: [known(1, '1970-01-15', 1000)],
+    });
+    const days = netWorth.map((point) => point.on);
+    expect(days.slice(0, 3)).toEqual(['1970-01-15', '1970-01-31', '1970-02-28']);
+    const cut = days.indexOf('2016-02-29');
+    expect(days.slice(cut - 1, cut + 3)).toEqual(['2016-01-31', '2016-02-29', '2016-03-01', '2016-03-02']);
+    expect(netWorth.slice(cut - 1, cut + 1).map((point) => point.cents)).toEqual([1000, 1500]);
+    expect(days.at(-1)).toBe('2026-03-10');
+    expect(new Set(days).size).toBe(days.length);
   });
 
   it('is empty when an account has no balance, or none yet', () => {

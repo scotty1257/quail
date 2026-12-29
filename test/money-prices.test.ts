@@ -12,6 +12,7 @@ import {
   saveAccount,
   setCurrency,
 } from '../src/money/records';
+import { MoneyRefusal } from '../src/money/refusal';
 import { MAX_CENTS } from '../src/money/types';
 import { chartReply, FakeYahoo, type Json } from './fake-yahoo';
 
@@ -48,6 +49,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+const UNREACHABLE =
+  'Quail could not reach Yahoo Finance for the price. Check your connection, wait a minute, then save again.';
 const signal = new AbortController().signal;
 function price(symbol: string, regularMarketPrice: number, meta: Json = {}): void {
   yahoo.charts[symbol] = chartReply({ symbol, longName: `${symbol} Inc.`, regularMarketPrice, ...meta });
@@ -96,9 +99,9 @@ describe('adding a holding', () => {
     await expect(add('SAP.DE')).rejects.toThrow(
       'SAP.DE is priced in EUR, and your money is in USD. Choose a listing priced in USD.',
     );
-    await expect(add('NOPE')).rejects.toThrow('No market symbol found for "NOPE". Try the ticker.');
+    await expect(add('NOPE')).rejects.toThrow('Yahoo Finance has nothing called "NOPE".');
     isDown = true;
-    await expect(add('AAPL')).rejects.toThrow('Could not reach Yahoo Finance. Check the connection and ask again.');
+    await expect(add('AAPL')).rejects.toThrow(UNREACHABLE);
     expect(listHoldings()).toEqual([]);
   });
 
@@ -115,6 +118,40 @@ describe('adding a holding', () => {
     await add('AAPL', '100000000', { costCents: MAX_CENTS });
     expect((await portfolio(signal))?.cents).toBe(MAX_CENTS);
     expect(listInvestmentValues()[0]?.cents).toBe(MAX_CENTS);
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      'finds nothing',
+      () => {},
+      'Yahoo Finance has nothing called "NOPE". Check the spelling, or type its ticker symbol, like AAPL.',
+    ],
+    [
+      'refuses',
+      () => {
+        yahoo.charts.NOPE = 429;
+      },
+      'Yahoo Finance would not give the price just now. Wait a minute, then save again.',
+    ],
+    [
+      'can’t be reached',
+      () => {
+        isDown = true;
+      },
+      UNREACHABLE,
+    ],
+    [
+      'answers with something else',
+      () => {
+        yahoo.charts.NOPE = { nonsense: true };
+      },
+      'Yahoo Finance sent an answer that Quail could not read. Wait a minute, then save again.',
+    ],
+  ])('says what to do on the page when Yahoo %s', async (_, prepare, message) => {
+    prepare();
+    const error = await add('NOPE').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MoneyRefusal);
+    expect((error as Error).message).toBe(message);
   });
 
   it('searches once for a name in capitals that is no symbol', async () => {
@@ -134,8 +171,8 @@ describe('adding a holding', () => {
     expect((await add('MSFT', '3', { id })).units).toBe('3');
     await expect(add('MSFT', '1000000000000', { id })).rejects.toThrow(/worth more than quail can keep/);
     // A new holding, or another symbol, is still refused.
-    await expect(add('MSFT', '4')).rejects.toThrow('Could not reach Yahoo Finance.');
-    await expect(add('AAPL', '4', { id })).rejects.toThrow('Could not reach Yahoo Finance.');
+    await expect(add('MSFT', '4')).rejects.toThrow(UNREACHABLE);
+    await expect(add('AAPL', '4', { id })).rejects.toThrow(UNREACHABLE);
     expect(listHoldings().map((h) => [h.symbol, h.units])).toEqual([['MSFT', '3']]);
   });
 

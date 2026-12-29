@@ -8,6 +8,8 @@ enum MoneyShapes {
     static let cents = whole(-1_000_000_000_000...1_000_000_000_000)
     static let centsFromZero = whole(0...1_000_000_000_000)
     static let day: Rule = .refined(.matches("(?:19|[2-9][0-9])[0-9]{2}-(?:0[1-9]|1[0-2])-[0-9]{2}"), isCalendarDay)
+    /// From FIRST_BALANCE_DAY on. Days written like this sort as text.
+    static let balanceDay: Rule = .refined(day) { ($0.stringValue ?? "") >= "1970-01-01" }
     static let month: Rule = .matches("(?:19|[2-9][0-9])[0-9]{2}-(?:0[1-9]|1[0-2])")
 
     /// CATEGORIES.

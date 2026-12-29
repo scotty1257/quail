@@ -1,6 +1,7 @@
 import {
   BALANCE_ROW,
   currencyIn,
+  cutText,
   dateOrderOf,
   dateOrdersIn,
   decimalsIn,
@@ -19,6 +20,7 @@ import {
   withoutCurrency,
   yearDigits,
 } from './cells';
+import { largest, smallest } from './extremes';
 import { MoneyRefusal } from './refusal';
 import type { AccountKind, CsvMapping, Read, SkippedLine, StatementRow } from './types';
 
@@ -87,7 +89,7 @@ function delimiterOf(text: string): string {
     const counts = new Map<number, number>();
     for (const { cells } of linesOf(sample, delimiter))
       if (cells.length >= MIN_COLUMNS) counts.set(cells.length, (counts.get(cells.length) ?? 0) + 1);
-    const count = Math.max(0, ...counts.values());
+    const count = Math.max(0, largest(counts.values()));
     if (count > best.count) best = { delimiter, count };
   }
   return best.delimiter;
@@ -201,7 +203,7 @@ const overflows = ({ cells }: Line, header: string[]) => header.length > 0 && ce
  */
 function widest(header: string[], lines: TableLine[], transactions: TableLine[]): number {
   if (!header.length) return usualWidth(lines, header);
-  const width = Math.min(...transactions.map(({ cells }) => cells.length));
+  const width = smallest(transactions.map(({ cells }) => cells.length));
   if (!transactions.length || width <= header.length) return header.length;
   if (
     transactions.length === 1 &&
@@ -256,7 +258,7 @@ export const csvHeader = (text: string): string[] => tableOf(text).header;
 const column = (lines: Line[], index: number) => lines.flatMap(({ cells }) => cells[index] || []);
 
 /** How many columns the first lines have. */
-const widthOf = (lines: Line[]) => Math.max(...lines.slice(0, HEADER_WITHIN).map((l) => l.cells.length));
+const widthOf = (lines: Line[]) => largest(lines.slice(0, HEADER_WITHIN).map((l) => l.cells.length));
 
 const mostly = (cells: string[], is: (cell: string) => boolean) => cells.filter(is).length * 2 >= cells.length;
 
@@ -510,7 +512,7 @@ function readRows(
     const foreign = whyForeign(cells);
     if (foreign) return foreign;
     const texts = mapping.description.flatMap((i) => cells[i] || []);
-    return { on, cents: value, description: texts.join(' ') || 'No description' };
+    return { on, cents: value, description: cutText(texts.join(' ')) || 'No description' };
   };
 
   const rows: StatementRow[] = [];

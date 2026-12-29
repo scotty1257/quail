@@ -1,6 +1,6 @@
-import { BALANCE_ROW, calendarDay, isBalance, isTooLarge, parseCents, TOO_LARGE } from './cells';
+import { BALANCE_ROW, calendarDay, cutText, isBalance, isTooLarge, parseCents, TOO_LARGE } from './cells';
 import { MoneyRefusal } from './refusal';
-import type { Read, SkippedLine, StatementRow } from './types';
+import { FIRST_BALANCE_DAY, type Read, type SkippedLine, type StatementRow } from './types';
 
 /** Reads OFX and QFX statements: text in, rows out. QFX is OFX with Quicken's own fields added. */
 
@@ -38,7 +38,7 @@ function dayOf(posted: string): string | undefined {
 function descriptionOf(values: Map<string, string>): string {
   const name = values.get('NAME') ?? '';
   const memo = values.get('MEMO') ?? '';
-  return (memo.startsWith(name) ? memo : name) || 'No description';
+  return cutText(memo.startsWith(name) ? memo : name) || 'No description';
 }
 
 /** The entry as a row, or why it can't be one. */
@@ -79,6 +79,16 @@ const GROUPS = [...ACCOUNT_GROUPS, 'LEDGERBAL', 'AVAILBAL', 'CURRENCY', 'ORIGCUR
 const accountKey = (values: Map<string, string>) =>
   JSON.stringify(['BANKID', 'ACCTID', 'ACCTTYPE'].map((tag) => values.get(tag)?.toUpperCase()));
 
+/** The balance the statement gives, or why it is left out; undefined when it gives none that can be read. */
+function balanceOf(ledger: Map<string, string>): { cents: number; on: string } | string | undefined {
+  const cents = centsOf(ledger.get('BALAMT') ?? '');
+  const on = dayOf(ledger.get('DTASOF') ?? '');
+  if (cents === undefined || !on) return undefined;
+  if (isTooLarge(cents)) return TOO_LARGE;
+  if (on < FIRST_BALANCE_DAY) return 'It is a balance from before 1970, which quail does not keep.';
+  return { cents, on };
+}
+
 /**
  * Reads both forms: OFX 1.x is SGML whose values have no closing tags, 2.x is XML. In either a value is the text behind
  * its opening tag, and only the groups are always closed.
@@ -90,8 +100,14 @@ export function readOfx(text: string): Read {
   let currency: string | undefined;
   let entry: Entry | undefined;
   let group = '';
+  let ledgerLine = 1;
   let line = 1;
   let counted = 0;
+  const lineAt = (index: number) => {
+    line += text.slice(counted, index).split('\n').length - 1;
+    counted = index;
+    return line;
+  };
 
   for (const match of text.matchAll(/<(\/?)([A-Z0-9.]+)\s*>([^<]*)/gi)) {
     const tag = match[2]!.toUpperCase();
@@ -102,12 +118,11 @@ export function readOfx(text: string): Read {
     }
     const value = decode(match[3]!);
     if (tag === 'STMTTRN') {
-      line += text.slice(counted, match.index).split('\n').length - 1;
-      counted = match.index;
-      entries.push((entry = { line, values: new Map() }));
+      entries.push((entry = { line: lineAt(match.index), values: new Map() }));
     } else if (!value) {
       if (GROUPS.includes(tag)) group = tag;
       if (ACCOUNT_GROUPS.includes(tag)) accounts.push(new Map());
+      if (tag === 'LEDGERBAL') ledgerLine = lineAt(match.index);
     } else if (entry) {
       const name = tag === 'CURSYM' ? `${group}/${tag}` : tag;
       if (!entry.values.has(name)) entry.values.set(name, value);
@@ -127,13 +142,13 @@ export function readOfx(text: string): Read {
     if (typeof row === 'string') skipped.push({ line: each.line, why: row });
     else rows.push(row);
   }
-  const cents = centsOf(ledger.get('BALAMT') ?? '');
-  const on = dayOf(ledger.get('DTASOF') ?? '');
+  const balance = balanceOf(ledger);
+  if (typeof balance === 'string') skipped.push({ line: ledgerLine, why: balance });
   return {
     kind: 'rows',
     rows: withoutSharedIds(rows),
     skipped,
     ...(currency && { currency }),
-    ...(cents !== undefined && !isTooLarge(cents) && on && { balance: { cents, on } }),
+    ...(typeof balance === 'object' && { balance }),
   };
 }

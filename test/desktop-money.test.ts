@@ -1,6 +1,16 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type WebSocket from 'ws';
 import { type Config, DEFAULTS } from '../src/config';
@@ -12,6 +22,7 @@ import { type Method, methodSchemas } from '../src/engine/protocol/intents';
 import type { MethodResult } from '../src/engine/protocol/results';
 import { MAX_FRAME_BYTES, MONEY_LIMITS, PROTOCOL, UPLOAD_LIMITS } from '../src/engine/protocol/version';
 import { StatementUploads } from '../src/engine/uploads';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { closeMoneyDb, getMoneyDb } from '../src/money/db';
 import { resetPrices } from '../src/money/prices';
 import {
@@ -27,11 +38,13 @@ import {
 import { DEFAULT_LAYOUT, MAX_CENTS } from '../src/money/types';
 import { moneyBackupsDir, moneyDbPath } from '../src/paths';
 import * as store from '../src/store/db';
+import * as yahooFinance from '../src/tools/finance/yahoo';
 import * as surfaces from '../src/util/surface';
 import { serveSocket } from '../src/web/wschannel';
 import { FakeOllama } from './fake-ollama';
+import { FakeOpenAI } from './fake-openai';
 import { chartReply, FakeYahoo } from './fake-yahoo';
-import { NO_LOCAL_SERVER, tempDir } from './helpers';
+import { NO_LOCAL_SERVER, realTempDir, tempDir } from './helpers';
 
 /*
  * The Money page's requests (protocol 1.33). They are for the desktop app on the owner's Mac alone, whatever another
@@ -263,6 +276,19 @@ describe('the overview', () => {
     expect(refusal('money.overview', { month: '2026-13' })).toMatch(/month/);
   });
 
+  it('fits a frame with a balance of 1970', async () => {
+    today('2026-05-10');
+    for (const [name, on] of [
+      ['Current', '1970-01-01'],
+      ['Savings', '1970-01-01'],
+    ] as const)
+      await answer('money.balance', { accountId: await addAccount(name), cents: -123_456_789_012, on });
+    const { overview } = await answer('money.overview');
+    expect(overview?.netWorth[0]).toEqual({ on: '1970-01-01', cents: -246_913_578_024 });
+    expect(overview?.netWorth.at(-1)?.on).toBe('2026-05-10');
+    expect(Buffer.byteLength(JSON.stringify(overview))).toBeLessThan(MAX_FRAME_BYTES / 2);
+  });
+
   it('says what each category usually takes, over the three months before', async () => {
     today('2026-05-10');
     const accountId = await addAccount();
@@ -350,6 +376,8 @@ describe('accounts, balances, budgets, holdings and rules', () => {
     expect(balance({ cents: 1.5 })).toBeTruthy();
     for (const on of ['2026-02-30', '2026-4-1', '1026-04-01', '2026-04-01T00:00', ''])
       expect(balance({ on }), on).toMatch(/^A date has to be a day/);
+    expect(balance({ on: '1970-01-01' })).toBeUndefined();
+    expect(balance({ on: '1969-12-31' })).toBe('A balance can be from 1970-01-01 at the earliest.');
     expect(refusal('money.budget', { category: 'Travel', cents: -1 })).toBe("That amount can't be below zero.");
     expect(refusal('money.budget', { category: 'Yachts', cents: 1 })).toMatch(/one of the categories/);
   });
@@ -374,13 +402,22 @@ describe('accounts, balances, budgets, holdings and rules', () => {
     expect(saved).toEqual({ id: saved.id, ...typed, symbol: 'AAPL', name: 'AAPL Inc.' });
     expect((await refused('money.holding.save', { ...typed, units: '1,5' }))?.message).toMatch(/^The amount has to be/);
     expect((await refused('money.holding.save', { ...typed, symbol: 'NOPE' }))?.message).toMatch(
-      /^No market symbol found for "NOPE"/,
+      /^Yahoo Finance has nothing called "NOPE"/,
     );
     expect(await answer('money.holding.remove', { id: saved.id })).toEqual(saved);
     expect(listHoldings()).toEqual([]);
     expect(await refused('money.holding.remove', { id: saved.id })).toEqual({
       code: 'invalid',
       message: 'That holding is no longer there.',
+    });
+  });
+
+  it('passes on nothing about a price that was not written for the owner', async () => {
+    const accountId = await addAccount('Broker', 'investment');
+    vi.spyOn(yahooFinance, 'fetchChart').mockRejectedValue(new Error('meta is not iterable'));
+    expect(await refused('money.holding.save', { accountId, symbol: 'AAPL', units: '1', costCents: 1 })).toEqual({
+      code: 'unavailable',
+      message: 'Quail could not do that with your money records. Try again.',
     });
   });
 
@@ -433,8 +470,10 @@ describe('transactions', () => {
     await importText(await addAccount(), csv(...shops.map((s): Line => ['2026-04-01', s, '-1.00'])));
     const page = await answer('money.transactions');
     expect(JSON.stringify(page).length).toBeLessThan(MAX_FRAME_BYTES);
-    expect(page.rows.length).toBeGreaterThan(0);
-    expect(page).toMatchObject({ total: 15, next: { id: page.rows.at(-1)?.id } });
+    expect(page.rows).toHaveLength(15);
+    expect(page.rows.every((t) => t.description.length <= 500 && t.merchant.length <= 500)).toBe(true);
+    // The same text again is the same transaction, though its end was cut off.
+    expect(await importText(1, csv(...shops.map((s): Line => ['2026-04-01', s, '-1.00'])))).toEqual({ added: 0 });
   });
 
   it('take a category and a note, and give them up again', async () => {
@@ -545,7 +584,13 @@ describe('a statement', () => {
       code: 'invalid',
       message: 'A statement can be at most 16 MiB. Export a shorter period, then try again.',
     });
-    expect((await refused('money.preview', { upload: 'april', accountId: 1 }))?.message).toMatch(/^Quail doesn't have/);
+    // Whatever else of it arrives, it stays refused, for as long as an upload is kept.
+    const tooLarge = 'A statement can be at most 16 MiB. Export a shorter period, then try again.';
+    expect((await refused('money.upload', part(2, 'x', { parts })))?.message).toBe(tooLarge);
+    expect((await refused('money.preview', { upload: 'april', accountId: 1 }))?.message).toBe(tooLarge);
+    expect((await refused('money.import', { upload: 'april', accountId: 1 }))?.message).toBe(tooLarge);
+    // Another file under the same name begins again.
+    expect(await answer('money.upload', part(1, 'x'))).toEqual({ received: 1 });
   });
 
   it('is let go ten minutes after it was last used', async () => {
@@ -601,6 +646,16 @@ describe('a statement', () => {
     expect(preview.leftOut).toEqual({ rows: 4_000 - shown, skipped: 100 });
     expect(await answer('money.import', { upload: 'april', accountId })).toMatchObject({ added: 4_000 });
   });
+
+  it('can have more than a hundred thousand lines, near 16 MiB', async () => {
+    const accountId = await addAccount();
+    const memo = 'x'.repeat(80);
+    const lines = Array.from({ length: 140_000 }, (_, i) => `2026-04-01,SHOP,-${(i % 900) + 1}.00,${memo}`);
+    const text = ['Date,Description,Amount,Memo', ...lines].join('\n');
+    expect(text.length).toBeGreaterThan(14 * 1024 ** 2);
+    const preview = await answer('money.preview', { upload: await upload(text), accountId });
+    expect(preview.fresh).toBe(140_000);
+  }, 20_000);
 
   it('leaves out an amount too large to keep, and says so', async () => {
     const accountId = await addAccount();
@@ -687,6 +742,75 @@ describe('suggesting categories', () => {
     expect(await answer('money.suggest')).toEqual({ suggested: 0 });
   });
 
+  describe('beside open conversations', () => {
+    const router = new FakeOpenAI('llama');
+    beforeAll(() => router.start());
+    afterAll(() => router.close());
+    afterEach(() => setProviders(DEFAULT_PROVIDERS));
+
+    /** Imports APRIL, opens a conversation for each model in turn, and says which models the suggestions asked. */
+    async function askedBeside(...models: string[]): Promise<unknown[]> {
+      const port = Number(new URL(router.base).port);
+      router.reset();
+      router.routerModels = ['small', 'big'].map((id) => ({ id, status: 'unloaded' }));
+      router.script = [ANSWER];
+      config.local = { ...config.local, port };
+      config.providers = {
+        ...config.providers,
+        local: { kind: 'llama-server', baseUrl: `http://127.0.0.1:${port}/v1` },
+        away: { baseUrl: 'https://hosted.example/v1', apiKey: 'test-key', models: ['large'] },
+      };
+      config.models = { ...config.models, fast: 'local/small', embed: '' };
+      setProviders(config.providers);
+      const folder = realTempDir('money-hub');
+      const hub = new SessionHub({ config, roots: [folder], voice: false });
+      const frames: Frame[] = [];
+      const page = hub.attach({ send: (f) => frames.push(f) }, { operator: true });
+      for (const model of models) {
+        await page.handle(frameOf('session.open', { cwd: folder, mode: 'chat', model }));
+        expect(frames.findLast((f) => f.kind === 'reply')).toMatchObject({ ok: true });
+      }
+      await importText(await addAccount());
+      await page.handle(frameOf('money.suggest', {}));
+      expect(frames.findLast((f) => f.kind === 'reply')).toMatchObject({ ok: true, result: { suggested: 3 } });
+      await hub.closeAll();
+      return router.requests.map((r) => r.model);
+    }
+
+    /** Answers for the hosted provider, which offers one model, and gives the paths it was asked for. */
+    function hostedServer(): string[] {
+      const elsewhere: string[] = [];
+      const local = globalThis.fetch;
+      vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.host !== 'hosted.example') return local(input, init);
+        elsewhere.push(url.pathname);
+        return Response.json({ data: [{ id: 'large' }] });
+      });
+      return elsewhere;
+    }
+
+    it('asks the fast model when none is open', async () => {
+      expect(await askedBeside()).toEqual(['small']);
+    });
+
+    it('asks the model of the open one, which the fast one would push out of memory', async () => {
+      expect(await askedBeside('local/big')).toEqual(['big']);
+    });
+
+    it('never asks a hosted one, and passes it over for one on this Mac', async () => {
+      const elsewhere = hostedServer();
+      expect(await askedBeside('local/big', 'away/large')).toEqual(['big']);
+      expect(elsewhere.filter((path) => path.includes('chat'))).toEqual([]);
+    });
+
+    it('asks the fast model when only a hosted one is open', async () => {
+      const elsewhere = hostedServer();
+      expect(await askedBeside('away/large')).toEqual(['small']);
+      expect(elsewhere.filter((path) => path.includes('chat'))).toEqual([]);
+    });
+  });
+
   it('sends nothing to a model of Ollama’s cloud', async () => {
     config.models.fast = 'looks-local';
     ollama.cloud = ['looks-local'];
@@ -712,15 +836,69 @@ describe('when something is wrong with the file', () => {
     closeMoneyDb();
     const damaged = Buffer.concat([Buffer.from('not a database'), Buffer.alloc(5000, 7)]);
     writeFileSync(moneyDbPath(), damaged);
+    const db = moneyDbPath();
     const before = readdirSync(moneyBackupsDir());
     for (const method of ['money.overview', 'money.transactions', 'money.account.save'] as const) {
       const error = await refused(method, REQUESTS[method]);
       expect(error?.code).toBe('unavailable');
-      expect(error?.message).toMatch(/^Quail can't read your money records in .*money\.db, and has left the file/);
-      expect(error?.message).toContain('money-backups. To use one, quit Quail');
+      expect(error?.message).toBe(
+        `Quail can't read your money records, and has left them as they are. To go back to the last backup, quit Quail, move ${db}, ${db}-wal and ${db}-shm to another folder, and copy the newest file in ${moneyBackupsDir()} to ${db}.`,
+      );
     }
     expect(readFileSync(moneyDbPath())).toEqual(damaged);
     expect(readdirSync(moneyBackupsDir())).toEqual(before);
+  });
+
+  it('has advice that brings the last backup back, also when a log was left beside the damaged file', async () => {
+    const accountId = await addAccount();
+    const payments = (count: number, to: string) =>
+      csv(
+        ...Array.from(
+          { length: count },
+          (_, i): Line => ['2026-04-01', `${to} ${'ABCDEFGHIJ'[i % 10]}`, `-${i + 1}.00`],
+        ),
+      );
+    await importText(accountId, payments(300, 'FIRST'));
+    await importText(accountId, payments(500, 'SECOND'));
+    const db = moneyDbPath();
+    const log = readFileSync(`${db}-wal`);
+    expect(log.length).toBeGreaterThan(0);
+    closeMoneyDb();
+    writeFileSync(db, Buffer.alloc(8192, 7));
+    const message = (await refused('money.transactions'))?.message ?? 'it was read';
+    writeFileSync(`${db}-wal`, log); // as a crash leaves it
+
+    // Does what the sentence says, with the paths it names.
+    const [, moved = '', folder = '', to = ''] =
+      / move (.*) to another folder, and copy the newest file in (.*) to (.*)\.$/.exec(message) ?? [];
+    const elsewhere = tempDir('moved');
+    for (const path of moved.split(/, | and /)) if (existsSync(path)) renameSync(path, join(elsewhere, basename(path)));
+    copyFileSync(join(folder, readdirSync(folder).sort().at(-1) ?? ''), to);
+    expect((await answer('money.transactions')).total).toBe(300);
+  });
+
+  it.each([
+    ['is a file', (folder: string) => writeFileSync(folder, '')],
+    [
+      'can’t be written',
+      (folder: string) => {
+        mkdirSync(folder);
+        chmodSync(folder, 0o500);
+      },
+    ],
+  ])('imports nothing when the folder of the copies %s, and names it', async (_, spoil) => {
+    const accountId = await addAccount();
+    const folder = moneyBackupsDir();
+    rmSync(folder, { recursive: true, force: true });
+    spoil(folder);
+    expect(await refused('money.import', { upload: await upload(APRIL), accountId })).toEqual({
+      code: 'invalid',
+      message: `Quail could not make a backup in ${folder}, so it imported nothing. Check that the folder can be written to and the disk has room, then import again.`,
+    });
+    expect(rows()).toEqual([]);
+    chmodSync(folder, 0o700);
+    rmSync(folder, { recursive: true, force: true });
+    expect(await answer('money.import', { upload: 'april', accountId })).toMatchObject({ added: 3 });
   });
 
   it('passes on no error that is not written for the owner', async () => {

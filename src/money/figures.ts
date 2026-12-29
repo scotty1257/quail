@@ -1,4 +1,5 @@
 import { addDays, addMonths, byDay, dayIn, dayNumber, dayOf, dayOfMonth, daysIn, monthOf } from './dates';
+import { largest, smallest } from './extremes';
 import { groupBy } from './group';
 import { type Bill, findBills } from './recurring';
 import type { Account, Budget, Portfolio, Transaction } from './types';
@@ -13,7 +14,10 @@ export interface Compared {
 export interface Overview {
   month: string;
   currency: string;
-  /** A point for each day up to today on which every account is known; the days between two points may be missing. */
+  /**
+   * A point for each day up to today on which every account is known; the days between two points may be missing. What
+   * is older than ten years has one a month.
+   */
   netWorth: { on: string; cents: number }[];
   in: Compared;
   /** Net of refunds, so a large one can take it below zero. */
@@ -190,7 +194,7 @@ function dailyBalances(
     movedOn.set(day, (movedOn.get(day) ?? 0) + t.cents);
   }
   const knownOn = new Map(balances.map((b) => [dayNumber(b.on), b.cents]));
-  const firstKnown = Math.min(...knownOn.keys());
+  const firstKnown = smallest(knownOn.keys());
   let start = firstKnown;
   for (const day of movedOn.keys()) start = Math.min(start, day);
   start = Math.max(start, earliest);
@@ -301,6 +305,21 @@ function holdingsByAccount(investments: Portfolio | undefined): Map<number, { ce
   );
 }
 
+/** How far back a line by day has every day. */
+const DAILY_MONTHS = 120;
+
+/**
+ * Points by day, oldest first, with only the last one of each month that began more than ten years ago, and the very
+ * first: one for each day since 1970 would not fit a reply. A chart as wide as that shows no single days.
+ */
+function thinned<T extends { on: string }>(points: T[], today: string): T[] {
+  const firstDaily = addMonths(monthOf(today), -DAILY_MONTHS);
+  return points.filter(({ on }, i) => {
+    const next = points[i + 1];
+    return i === 0 || !next || monthOf(on) >= firstDaily || monthOf(next.on) !== monthOf(on);
+  });
+}
+
 /** Net worth by day, and each account with its balance today. `transactions` are those up to today. */
 function worthOf(data: MoneyData, transactions: Transaction[], today: string): Pick<Overview, 'netWorth' | 'accounts'> {
   const todayNumber = dayNumber(today);
@@ -322,13 +341,13 @@ function worthOf(data: MoneyData, transactions: Transaction[], today: string): P
   });
 
   const netWorth: Overview['netWorth'] = [];
-  const start = Math.max(...worked.map(({ daily }) => daily?.start ?? Number.POSITIVE_INFINITY));
+  const start = largest(worked.map(({ daily }) => daily?.start ?? Number.POSITIVE_INFINITY));
   for (let day = start; worked.length > 0 && day <= todayNumber; day++) {
     const values = worked.map(({ daily }) => valueOn(daily, day));
     // A sum without one of the accounts would be wrong, so that day has none.
     if (values.every((cents) => cents !== undefined)) netWorth.push({ on: dayOf(day), cents: sumOf(values) });
   }
-  return { netWorth, accounts: worked.map(({ account }) => account) };
+  return { netWorth: thinned(netWorth, today), accounts: worked.map(({ account }) => account) };
 }
 
 // --- Beside the overview ---
@@ -364,6 +383,7 @@ export function usualSpending(
 /**
  * What all holdings together were worth by day, oldest first. Only a day on which every account that held something has
  * a value of its own is there: a sum without one of them would be wrong, so days between two points can be missing.
+ * What is older than ten years has one point a month, as net worth has.
  */
 export function investedByDay(
   { investments, investmentValues }: Pick<MoneyData, 'investments' | 'investmentValues'>,
@@ -388,10 +408,11 @@ export function investedByDay(
   });
 
   const days = [...new Set(accounts.flatMap(({ valueBy }) => [...valueBy.keys()]))].sort();
-  return days.flatMap((on) => {
+  const points = days.flatMap((on) => {
     const values = accounts.filter(({ isHolding }) => isHolding(on)).map(({ valueBy }) => valueBy.get(on));
     return values.length && values.every((cents) => cents !== undefined) ? { on, cents: sumOf(values) } : [];
   });
+  return thinned(points, today);
 }
 
 // --- The overview ---

@@ -5,6 +5,7 @@ import { moneyBackupsDir, moneyDbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 // Importing it also keeps node:sqlite's ExperimentalWarning off the terminal, so it comes before the import below.
 import { turnOnWal } from '../store/db';
+import { MoneyRefusal } from './refusal';
 
 const sqlite = await import('node:sqlite');
 
@@ -146,11 +147,34 @@ const backupsIn = (folder: string) =>
 /**
  * Copy the database into money-backups/ beside it and drop all but the newest five: it is the only copy of what was
  * typed. Does nothing when there is no database yet. Call it before a transaction, not inside inMoneyTransaction:
- * SQLite refuses to VACUUM there.
+ * SQLite refuses to VACUUM there. Throws a sentence that names the folder when the copy can't be written.
  */
 export function backUpMoney(): void {
   if (!existsSync(moneyDbPath())) return;
+  const handle = getMoneyDb();
   const folder = moneyBackupsDir();
+  try {
+    copyInto(folder, handle);
+  } catch (e) {
+    throw isAboutTheCopy(e)
+      ? new MoneyRefusal(
+          `Quail could not make a backup in ${folder}, so it imported nothing. Check that the folder can be written to and the disk has room, then import again.`,
+          { cause: e },
+        )
+      : e;
+  }
+}
+
+/** SQLite's codes for a disk that is full and a file it can't open. */
+const NO_COPY = [13, 14];
+
+/** Whether the folder or the disk is at fault, and not the database that is copied, which is open by now. */
+function isAboutTheCopy(e: unknown): boolean {
+  const { syscall, errcode } = (e ?? {}) as { syscall?: unknown; errcode?: unknown };
+  return syscall !== undefined || (typeof errcode === 'number' && NO_COPY.includes(errcode & 0xff));
+}
+
+function copyInto(folder: string, handle: DatabaseSync): void {
   ensurePrivateDir(folder);
   // Later than the newest there is, also after the clock was set back or within one millisecond, so that the pruning
   // below never takes the copy just made.
@@ -160,7 +184,7 @@ export function backUpMoney(): void {
   // VACUUM INTO accepts an empty file, and one made 0600 first stays private.
   closeSync(openSync(copy, 'wx', PRIVATE_FILE_MODE));
   try {
-    getMoneyDb().prepare('VACUUM INTO ?').run(copy);
+    handle.prepare('VACUUM INTO ?').run(copy);
   } catch (e) {
     rmSync(copy, { force: true }); // half a copy must not push a whole one out
     throw e;

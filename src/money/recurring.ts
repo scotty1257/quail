@@ -1,4 +1,5 @@
 import { addDays, addMonths, byDay, dayIn, dayNumber, dayOfMonth, daysIn, monthOf } from './dates';
+import { largest } from './extremes';
 import { groupBy } from './group';
 import type { Transaction } from './types';
 
@@ -59,7 +60,7 @@ function evenRun(charges: Transaction[]): { run: Transaction[]; period: Period }
  */
 function billingDay(run: Transaction[], latest: string): number {
   const isMonthEnd = dayOfMonth(latest) === daysIn(monthOf(latest));
-  return isMonthEnd ? Math.max(...run.map((t) => dayOfMonth(t.on))) : dayOfMonth(latest);
+  return isMonthEnd ? largest(run.map((t) => dayOfMonth(t.on))) : dayOfMonth(latest);
 }
 
 /** The middle value, or the average of the middle two in whole cents. */
