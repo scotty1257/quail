@@ -64,6 +64,12 @@ describe('importing a statement', () => {
     expect(all()).toHaveLength(1);
   });
 
+  it('passes on that the lines of a file are uneven', () => {
+    const uneven = 'Date,Amount,Description,Memo\n2026-04-23,-1395.89,A\n2026-04-24,-2,225.18,C';
+    expect(previewImport(current, uneven).uneven).toBe(true);
+    expect(previewImport(current, csv(COFFEE))).not.toHaveProperty('uneven');
+  });
+
   it('adds nothing the second time', () => {
     expect(applyImport(current, fixture('comma.csv')).added).toBe(4);
     expect(previewImport(current, fixture('comma.csv'))).toMatchObject({ fresh: 0, known: 4 });

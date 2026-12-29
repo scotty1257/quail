@@ -94,6 +94,11 @@ export type Read =
       skipped: SkippedLine[];
       /** How a CSV file was read. */
       mapping?: CsvMapping;
+      /**
+       * The lines of a CSV file leave out empty cells at their end. A comma that belongs to a cell can then have moved an
+       * amount without a sign of it, so the owner has to check the amounts.
+       */
+      uneven?: true;
       /** An OFX file's. A CSV file can name one for each row, and rows in another than the accounts' are skipped. */
       currency?: string;
       balance?: { cents: number; on: string };
@@ -116,6 +121,8 @@ export interface Preview {
   skipped: SkippedLine[];
   /** The first rows. */
   sample: StatementRow[];
+  /** The amounts have to be checked, as in Read. */
+  uneven?: true;
   read: Read;
 }
 

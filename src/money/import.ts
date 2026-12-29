@@ -145,6 +145,7 @@ export function previewImport(accountId: number, text: string, mapping?: CsvMapp
     known: read.rows.length - fresh,
     skipped: read.skipped,
     sample: read.rows.slice(0, PREVIEW_SAMPLE),
+    ...(read.uneven && { uneven: read.uneven }),
     read,
   };
 }

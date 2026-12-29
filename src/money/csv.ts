@@ -148,6 +148,8 @@ interface Table {
   misfits: Line[];
   /** How many cells most of `lines` have. */
   usual: number;
+  /** The transactions differ in how many cells they have, or all have fewer than the header. */
+  uneven: boolean;
 }
 
 /** The most frequent number of cells; of two as frequent the header's, else the larger. */
@@ -163,9 +165,8 @@ function usualWidth(lines: Line[], header: string[]): number {
  * habit of the whole file: every transaction ends in the same number of empty ones. A single transaction shows a habit
  * only together with a balance line, and is refused without one.
  */
-function widest(header: string[], lines: Line[]): number {
+function widest(header: string[], lines: Line[], transactions: Line[]): number {
   if (!header.length) return usualWidth(lines, header);
-  const transactions = lines.filter((line) => isTransaction(line) && !statesBalance(line));
   const width = transactions[0]?.cells.length ?? 0;
   if (width <= header.length) return header.length;
   if (transactions.length === 1 && !lines.some((line) => statesBalance(line) && line.cells.length === width))
@@ -186,19 +187,23 @@ function tableOf(text: string): Table {
   let at = lines.slice(0, HEADER_WITHIN).findIndex(({ cells }) => isHeader(cells));
   if (at === -1) {
     const first = lines.findIndex(isTransaction);
-    if (first === -1) return { header: [], lines: [], misfits: [], usual: 0 };
+    if (first === -1) return { header: [], lines: [], misfits: [], usual: 0, uneven: false };
     const above = lines[first - 1]?.cells.filter(Boolean) ?? [];
     if (above.length >= MIN_COLUMNS && !above.some((cell) => isDate(cell) || isAmount(cell))) at = first - 1;
   }
   const header = lines[at]?.cells ?? [];
   const below = lines.slice(at + 1);
-  const width = widest(header, below);
+  const transactions = below.filter((line) => isTransaction(line) && !statesBalance(line));
+  const width = widest(header, below, transactions);
   const fitting = below.filter(({ cells }) => cells.length <= width);
   return {
     header,
     lines: fitting,
     misfits: below.filter(({ cells }) => cells.length > width),
     usual: usualWidth(fitting, header),
+    uneven:
+      new Set(transactions.map(({ cells }) => cells.length)).size > 1 ||
+      transactions.some(({ cells }) => cells.length < header.length),
   };
 }
 
@@ -396,7 +401,7 @@ const skipMisfit = (line: Line): SkippedLine => ({ line: line.line, why: statesB
 
 /** The rows as `mapping` says. Every line that gives none is in `skipped`. */
 function readRows(
-  { header, lines, misfits, usual }: Table,
+  { header, lines, misfits, usual, uneven }: Table,
   mapping: CsvMapping,
   currency: string | undefined,
 ): Read & { kind: 'rows' } {
@@ -468,7 +473,7 @@ function readRows(
     else rows.push(row);
   }
   skipped.sort((a, b) => a.line - b.line);
-  return { kind: 'rows', rows, skipped, mapping };
+  return { kind: 'rows', rows, skipped, mapping, ...(uneven && { uneven }) };
 }
 
 /** How many lines a question shows. */

@@ -305,6 +305,24 @@ describe('a CSV statement', () => {
       expect(skipped(paid, '2026-04-23,TEA, 5,2.00,', '2026-04-24,B,3.00,')).toEqual([2]);
     });
 
+    it('flags a file whose lines leave out their empty ends, where a shifted line does not show', () => {
+      const uneven = (...lines: string[]) =>
+        rowsOf(readStatement(csv(...lines), undefined, { kind: 'checking' })).uneven;
+      const early = 'Date,Amount,Description,Memo';
+      const pair = 'Date,Description,Check Number,Debit,Credit';
+      expect(uneven(early, '2026-04-23,-1395.89,A', '2026-04-24,-2,225.18,C')).toBe(true);
+      expect(uneven(pair, '2026-04-23,A,,2667.72', '2026-04-24,D, LEEDS,,727.81')).toBe(true);
+      expect(uneven(CHECK, '2026-04-23,A,-1.00', '2026-04-24,B,-2.00')).toBe(true);
+      expect(uneven('2026-04-23,A,-1.00', '2026-04-24,B,-2.00,')).toBe(true);
+
+      const even = ['2026-04-23,A,-1.00', '2026-04-24,B,-2.00'];
+      const extra = even.map((row) => `${row},`);
+      expect(uneven(BARE, ...even)).toBeUndefined();
+      expect(uneven(...even)).toBeUndefined();
+      expect(uneven(BARE, ...extra)).toBeUndefined();
+      expect(uneven(BARE, ...extra, CLOSING, 'Total,-3.00')).toBeUndefined();
+    });
+
     it('skips a short row that lacks a column it needs', () => {
       expect(skipped('Date,Amount,Description', '2026-04-23,-1.00', '2026-04-24,-2.00,B')).toEqual([2]);
     });
