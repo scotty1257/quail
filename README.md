@@ -760,7 +760,8 @@ shell. In quail web and the Quail app it only says to use the terminal.
 Whatever allows something shows you all of it first and then asks you at the terminal. A script or a pipe can look, say
 no, undo, pause and switch off, but it can't say yes, and it can't end a pause sooner. When quail can't tell whether
 something was done, look there yourself and type `quail assistant settle 41 yes` or `no`. If you stopped it halfway, quail
-first looks itself, some minutes after the longest it could take, and only while the assistant works.
+first looks itself, some minutes after the longest it could take. While the assistant is off or paused, it does so only
+once you have opened the Quail app again.
 
 ### Your mail account: `quail mail`
 
@@ -994,7 +995,7 @@ Other settings worth knowing:
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file, except when it holds something you don't share under `[share]` |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
-| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `quail assistant setup` asks what you want from it and sets what that needs (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)). `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` needs [your mail account](#your-mail-account-quail-mail). `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
+| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `quail assistant setup` asks what you want from it and sets what that needs (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)). `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` needs [your mail account](#your-mail-account-quail-mail). `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them. In quail web a switch turns off at once, and any other change asks for your passkey, once in five minutes; `assistant.on` and `[sources]` can't be turned on there, and `[mail]` can't be changed. While the assistant is on, changing `models.chat` there asks for your passkey too, also with `/model save`. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
 
@@ -1368,9 +1369,9 @@ attached; quail reads the files when you send.
 Closing a window never stops its conversation: an approval waits for you, the Dock badge counts the approvals
 waiting in every conversation, and a notification (following `ui.notify` and `ui.notifyAfter`) names the folder,
 never a file, a command or the model's words. ⌘Q asks first while a turn runs. Settings can change the machine
-settings a browser can't (`local.*`, auto-approve, the sandbox, permissions, and those of the assistant that is being
-built), shows where config.toml is, and shows the engine's last output whenever it has stopped unexpectedly. `/say`
-reads answers aloud, and macOS Dictation types for you.
+settings a browser can't (`local.*`, auto-approve, the sandbox, permissions and your mail account), shows where
+config.toml is, and shows the engine's last output whenever it has stopped unexpectedly. `/say` reads answers aloud, and
+macOS Dictation types for you.
 
 **Sidebar.** The sidebar has no logo: its top row holds the window's buttons and a round sidebar button that hides
 it (the same button after the window's buttons brings it back, and Quail remembers which). On macOS 26 and later it is
@@ -1457,6 +1458,8 @@ appears as "iPhone app" under Signed-in devices in quail web's Settings, where y
 - **Links** to other sites, phone numbers and email addresses open in Safari, Phone and Mail when you tap them. The
   app itself never leaves quail's address.
 - **When the server doesn't answer** the app says "Can't reach quail" and keeps your sign-in; press Try again.
+- **What the assistant may do** takes your passkey to change, which the app can't use: open quail in Safari for that.
+  Turning something off works in the app too.
 - **Left out for now:** notifications and an icon badge (they need Apple's paid program), the share sheet, widgets,
   saving files from the page, and iPad.
 
