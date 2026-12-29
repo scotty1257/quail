@@ -763,6 +763,15 @@ describe('session host', () => {
       expect(controllers('turn.started').at(-1)).toMatchObject({ input: 'what time is it' });
     });
 
+    it('caps the length of a spoken answer, since the owner has to sit through all of it', async () => {
+      fake.script = [{ content: 'Yes, it opens at nine.' }];
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await say(sessionId, 'when does it open', true);
+      const sent = lastUser(fake.requests[0] as Sent);
+      expect(sent).toContain('one or two short sentences, at most about 40 words');
+      expect(sent).toContain('Go longer only when they ask');
+    });
+
     it('gives a message without a <context> block one of its own (code mode)', async () => {
       fake.script = [{ content: 'Done.' }];
       const { sessionId } = await openSession(codeProject(), { mode: 'code' });
