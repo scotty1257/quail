@@ -103,6 +103,23 @@ function probe(port = 1): Record<string, string> {
   return { ts: `${process.execPath} ${file} ${closed} ${port}` };
 }
 
+/** An [lsp] setting for a server that writes down whether it has the network, and then runs until it is stopped. */
+function lasting(port: number): Record<string, string> {
+  const fake = join(import.meta.dirname, 'fixtures', 'fake-lsp-diags.mjs');
+  const code = [
+    "import { writeFileSync } from 'node:fs';",
+    "import { connect } from 'node:net';",
+    `const socket = connect(${port}, '127.0.0.1');`,
+    "const network = await new Promise((done) => socket.on('connect', () => done('none')).on('error', (e) => done(e.code)));",
+    "writeFileSync('probe.json', JSON.stringify({ network }));",
+    `await import('${fake}');`,
+  ];
+  const file = join(closed, 'lasting.mjs');
+  writeFileSync(file, code.join('\n'));
+  writeFileSync(join(project, 'diags.json'), '[]');
+  return { ts: `${process.execPath} ${file} ${join(project, 'diags.json')}` };
+}
+
 const probed = () => JSON.parse(readFileSync(join(project, 'probe.json'), 'utf8')) as Record<string, string>;
 
 /** The port of a server on this Mac that takes every connection. */
@@ -192,6 +209,37 @@ describe.runIf(canSandbox)('the sandbox of a language server', () => {
     const first = await lspFor(project, 'a.ts', lsp);
     expect(await lspFor(project, 'a.ts', lsp, { isOffline: true })).toBe(first);
   });
+
+  it('gives way to one with the network for a conversation that has read no secret', async () => {
+    const lsp = lasting(await listener());
+    const offline = await lspFor(project, 'a.ts', lsp, { isOffline: true });
+    expect(await lspFor(project, 'a.ts', lsp, { isOffline: true })).toBe(offline);
+    expect(probed()).toEqual({ network: 'EPERM' });
+    const online = await lspFor(project, 'a.ts', lsp);
+    expect(probed()).toEqual({ network: 'none' });
+    await vi.waitFor(() => expect(offline.dead).toMatch(/exited/));
+    // The two conversations don't take it from each other from then on.
+    expect(await lspFor(project, 'a.ts', lsp, { isOffline: true })).toBe(online);
+    expect(await lspFor(project, 'a.ts', lsp)).toBe(online);
+  }, 30_000);
+
+  it('gives way while it starts too, and the conversation that waits for it gets the other one', async () => {
+    const lsp = lasting(await listener());
+    const waiting = lspFor(project, 'a.ts', lsp, { isOffline: true });
+    const online = await lspFor(project, 'a.ts', lsp);
+    expect(probed()).toEqual({ network: 'none' });
+    expect(await waiting).toBe(online);
+    expect(await lspFor(project, 'a.ts', lsp)).toBe(online);
+    expect(online.dead).toBeUndefined();
+  }, 30_000);
+
+  it('is not why a conversation that has read no secret gets none, when the server needs the network to start', async () => {
+    const lsp = probe(await listener());
+    await expect(lspFor(project, 'a.ts', lsp, { isOffline: true })).rejects.toThrow(/code 3/);
+    expect(probed()).toMatchObject({ network: 'EPERM' });
+    await expect(lspFor(project, 'a.ts', lsp)).rejects.toThrow(/code 3/);
+    expect(probed()).toMatchObject({ network: 'none' });
+  });
 });
 
 describe('a language server of an owner who switched the sandbox off', () => {
@@ -234,7 +282,8 @@ describe('a language server of an owner who switched the sandbox off', () => {
     const file = join(import.meta.dirname, 'fixtures', 'fake-lsp-diags.mjs');
     writeFileSync(join(project, 'diags.json'), '[]');
     const lsp = { ts: `${process.execPath} ${file} ${join(project, 'diags.json')}` };
-    const open = await lspFor(project, 'a.ts', lsp, { isSandboxed: false });
+    // Nothing cuts this one off from the network, so it doesn't give way for that.
+    const open = await lspFor(project, 'a.ts', lsp, { isSandboxed: false, isOffline: true });
     expect(await lspFor(project, 'a.ts', lsp, { isSandboxed: false })).toBe(open);
     const held = await lspFor(project, 'a.ts', lsp);
     expect(held).not.toBe(open);

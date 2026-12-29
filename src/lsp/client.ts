@@ -71,6 +71,8 @@ export class LspClient {
   private diagWaiters = new Set<() => void>();
   capabilities: Record<string, unknown> = {};
   readonly started = Date.now();
+  /** Whether it was cut off from the network when it started, which it then is until it ends. */
+  readonly isOffline: boolean;
   dead: string | undefined;
   stderr = '';
 
@@ -81,6 +83,7 @@ export class LspClient {
     limits: ServerLimits = {},
   ) {
     const sandbox = serverSandbox(root, limits);
+    this.isOffline = !!limits.isOffline && sandbox.words.length > 0;
     const [program = '', ...args] = [...sandbox.words, ...server.command];
     this.proc = spawn(program, args, {
       cwd: root,
