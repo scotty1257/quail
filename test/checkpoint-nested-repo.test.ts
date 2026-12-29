@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Checkpoints, leftOutNotice, nestedRepoNotice } from '../src/git/checkpoints';
@@ -91,6 +91,20 @@ describe('checkpoints: a folder with a `.git` in it that git takes for no reposi
       expect(cps.canRestore([join(cwd, 'vendor', 'r')])).toBe(false);
       expect(cps.canRestore([join(cwd, 'vendor', 'a.txt')])).toBe(true);
     }
+  });
+
+  // `rm -rf` deletes a link and not what it leads to. And a link to a folder above it would lead round for ever.
+  it('answers true for a folder with a link in it to one that has a repository', async () => {
+    const cwd = tempDir('cp-nested-link');
+    nestedRepo(cwd, 'app');
+    mkdirSync(join(cwd, 'docs', 'more'), { recursive: true });
+    writeFileSync(join(cwd, 'docs', 'more', 'a.txt'), 'one');
+    symlinkSync('../../app', join(cwd, 'docs', 'more', 'app'));
+    symlinkSync('../..', join(cwd, 'docs', 'more', 'up'));
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'docs')])).toBe(true);
+    expect(cps.canRestore([join(cwd, 'docs', 'more', 'up')])).toBe(true);
   });
 
   it('answers false when it lost its HEAD between two turns', async () => {

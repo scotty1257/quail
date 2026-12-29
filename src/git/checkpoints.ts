@@ -1776,11 +1776,16 @@ export class Checkpoints {
     return parts.some((_, i) => existsSync(join(this.cwd, ...parts.slice(0, i + 1), '.git')));
   }
 
-  /** Whether a `.git` is in the folder at `rel`, at any depth. False for a file, and it throws for what can't be read. */
+  /**
+   * Whether a `.git` is in the folder at `rel`, at any depth. False for a file and for a link, and it throws for a folder
+   * that can't be read. It goes from folder to folder itself: with `recursive`, readdirSync follows links, and one that a
+   * command made can lead round for ever, or to the whole disk.
+   */
   private hasGitBelow(rel: string): boolean {
     if (!this.onDisk(rel)?.isDirectory()) return false;
-    const entries = readdirSync(join(this.cwd, rel), { recursive: true, withFileTypes: true });
-    return entries.some((entry) => entry.name.toLowerCase() === '.git');
+    const entries = readdirSync(join(this.cwd, rel), { withFileTypes: true });
+    if (entries.some((entry) => entry.name.toLowerCase() === '.git')) return true;
+    return entries.some((entry) => entry.isDirectory() && this.hasGitBelow(`${rel}/${entry.name}`));
   }
 
   /**
