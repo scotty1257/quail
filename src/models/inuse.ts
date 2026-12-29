@@ -276,7 +276,7 @@ let check: ModelCheck | undefined;
 
 /**
  * Has `asked` run before this process starts, stops or asks a model server, whoever wants it to: a turn, a search's
- * plan, a summary. For a scheduled run, which has no one conversation-wide place to look. Returns what ends it.
+ * plan, a summary. For a run nobody watches, which has no one conversation-wide place to look. Returns what ends it.
  */
 export function checkModelUse(asked: ModelCheck): () => void {
   check = asked;
@@ -285,5 +285,5 @@ export function checkModelUse(asked: ModelCheck): () => void {
   };
 }
 
-/** Called before a model server is started, stopped or asked. Nothing outside a scheduled run. */
+/** Called before a model server is started, stopped or asked. Nothing outside a run nobody watches. */
 export const beforeModelUse: ModelCheck = async (model, signal) => check?.(model, signal);

@@ -101,6 +101,10 @@ describe('a provider that sends keep-alive comments', () => {
       ends: true,
       text: 'For 900s the provider sent nothing but signals that it is still busy, so quail stopped waiting. /retry asks again. Raise watchdog.requestSec in config.toml to wait longer, or switch to another model with /model.',
     });
+    expect(s.serverGaveUp).toBe(true);
+    hosted.responder = undefined;
+    await run(s, 'and now?');
+    expect(s.serverGaveUp).toBe(false); // it is about the last turn
   });
 
   it('is given up at once, with no timer set in the past, when a sleep of the Mac used up the time', () => {

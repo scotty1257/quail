@@ -15,6 +15,7 @@ import { relatedDocs } from '../apidocs/lookup';
 import { docsLeftOut } from '../apidocs/sources';
 import { remindersTool } from '../apple';
 import { createActions } from '../autonomy/actions';
+import type { BackgroundHost } from '../autonomy/background';
 import { FILE_TEXT, REMEMBERED } from '../autonomy/label';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
@@ -63,6 +64,7 @@ import type { CompactedCount, Memory, SavedAt } from '../store/db';
 import type { Paid } from '../util/cost';
 import { firstLines } from '../util/count';
 import { headText, nameInOneLine } from '../util/text';
+import { backgroundConfig, backgroundContext, openableFor, sourceOf, specFor } from './background';
 import { groundTurn } from './grounding';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
@@ -846,7 +848,10 @@ export function createSession(o: {
   savedAt?: SavedAt;
   /** Where a conversation handed over with `conversation` is saved. */
   savedCopy?: SavedCopy;
+  /** Quail starts it itself, for this run (src/background/run.ts): then nothing else of `o` but the folder counts. */
+  background?: BackgroundHost;
 }): Session {
+  if (o.background) return createBackgroundSession(o.background, o);
   const prompt = PROMPTS[o.mode];
   // Code mode's prompt is built once per conversation and never changes afterwards, so model servers can cache its
   // tokens. Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt once, but within a
@@ -1067,6 +1072,33 @@ export function createSession(o: {
     session.gitBranch = git?.branch ?? '';
     session.gitChanges = git?.changes ?? 0;
   }
+  return session;
+}
+
+/**
+ * A session nobody watches, made for one run and never gone on with. It is a chat, so nothing has to learn a mode, and
+ * has none of what makes a chat the owner's: their skills, agents, MCP servers, screen and panes, what quail remembers,
+ * the bigger model, a search it didn't ask for. Its prompt and its tools are those of its purpose. Throws for one that
+ * isn't built (NOT_BUILT).
+ */
+function createBackgroundSession(
+  background: BackgroundHost,
+  { config, cwd, model }: { config: Config; cwd: string; model?: string },
+): Session {
+  const { run } = background;
+  const { system, tools, steps, lookups } = specFor(run.purpose);
+  const session: Session = new Session({
+    config: backgroundConfig(config, steps),
+    mode: 'chat',
+    cwd,
+    model: model ?? config.models.chat,
+    tools,
+    systemPrompt: () => system,
+    beforeTurn: backgroundContext,
+    background,
+    actions: createActions(sourceOf(run, () => session)),
+    openable: openableFor(run, lookups),
+  });
   return session;
 }
 

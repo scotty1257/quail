@@ -65,7 +65,6 @@ const SCHEMA = `
     cwd TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
     messages TEXT NOT NULL DEFAULT '[]'
   );
-  CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(mode, updated DESC);
   CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
   CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
   CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
@@ -95,6 +94,27 @@ const SCHEMA = `
 
 /** A conversation that something was said in, also when compaction left only its summary. */
 const SAID = "(messages <> '[]' OR summary IS NOT NULL)";
+
+/**
+ * A conversation of the owner's, and not one that quail had with itself in the background (docs/superpowers/specs/
+ * 2026-12-27-assistant/01-core.md, 9.2). In every query that finds conversations for them: lists, search, `quail -c`.
+ * What such a run read may be a stranger's mail, so it isn't shown among what they said.
+ */
+const OWNERS = 'purpose IS NULL';
+
+/**
+ * The owner's conversations by when they went on: of each mode, of all, and of a folder, for its card on the Projects
+ * page (sessionsIn) and the newest of them for `quail -c`. The mode is in the last so that lastUseIn reads the index
+ * alone. They hold no other conversation, so that a list, a count and lastUseIn need no look at the rows to leave those
+ * out.
+ */
+const OWNERS_INDEXES = `
+  CREATE INDEX IF NOT EXISTS sessions_mode_owners ON sessions(mode, updated DESC) WHERE ${OWNERS};
+  CREATE INDEX IF NOT EXISTS sessions_updated_owners ON sessions(updated DESC) WHERE ${OWNERS};
+  CREATE INDEX IF NOT EXISTS sessions_cwd_owners ON sessions(cwd, updated DESC, mode) WHERE ${OWNERS};
+  DROP INDEX IF EXISTS sessions_updated;
+  DROP INDEX IF EXISTS sessions_cwd;
+`;
 
 /** Gives a row that has none a `uid` and a `rev` (SavedAt). */
 const NAMED = 'uid = coalesce(uid, lower(hex(randomblob(16)))), rev = coalesce(rev, lower(hex(randomblob(16))))';
@@ -199,14 +219,12 @@ function initSchema(handle: DB): void {
     // Indexed as the pin is, and for the same reason.
     addColumn(handle, 'sessions', 'unseen_at', 'INTEGER');
     handle.exec('CREATE INDEX IF NOT EXISTS sessions_unseen ON sessions(unseen_at) WHERE unseen_at IS NOT NULL');
-    // A folder's conversations, for its card on the Projects page (sessionsIn), and the newest of them for `quail -c`.
-    // The mode is in it so that lastUseIn reads the index alone.
-    handle.exec('CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd, updated DESC, mode)');
     // Whose words the conversation holds and what private things it read (JSON, read by labelInChat in
     // src/autonomy/label.ts; NULL for rows from before). And what a background run made it for (Purpose); NULL for a
     // chat.
     addColumn(handle, 'sessions', 'label', 'TEXT');
     addColumn(handle, 'sessions', 'purpose', 'TEXT');
+    handle.exec(OWNERS_INDEXES);
     // Whose words a to-do holds (as above), and the row of `effects` that added it. NULL for rows from before: nobody
     // knows who wrote those.
     addColumn(handle, 'todos', 'label', 'TEXT');
@@ -389,6 +407,8 @@ export interface SavedAbout {
   textHeldBack?: number;
   /** What /web set in the conversation (Session.webChoice); undefined, when it follows the config, keeps the saved one. */
   grounding?: WebChoice;
+  /** What quail had the conversation with itself for (Purpose), '' in a chat of the owner's; undefined keeps the saved one. */
+  purpose?: string;
 }
 
 const ABOUT = [
@@ -402,6 +422,7 @@ const ABOUT = [
   'mockups',
   'text_held_back',
   'grounding',
+  'purpose',
 ] as const;
 
 /** SavedAbout as the row's text; null leaves a column as it is. */
@@ -421,8 +442,16 @@ export function aboutColumns(a: SavedAbout): AboutColumns {
     mockups: json(a.mockups),
     text_held_back: a.textHeldBack === undefined ? '' : String(a.textHeldBack),
     grounding: a.grounding ?? null,
+    purpose: a.purpose ?? null,
   };
 }
+
+/**
+ * How a column of ABOUT takes the value bound to it. The row of a chat has no purpose at all, which OWNERS finds it by,
+ * so there the '' that clears one is NULL.
+ */
+const written = (column: (typeof ABOUT)[number], value: string): string =>
+  column === 'purpose' ? `NULLIF(${value}, '')` : value;
 
 /** What was said, and what compaction carried forward of it (the pinned facts and the summary rendered from them). */
 export interface SavedWords extends Pick<SavedKept, 'pinned' | 'summary' | 'compacted' | 'promptTokens'> {
@@ -467,7 +496,7 @@ function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: 
     .prepare(
       `INSERT INTO sessions
        (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted, prompt_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ${ABOUT.map(() => '?').join(', ')}, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ${ABOUT.map((c) => written(c, '?')).join(', ')}, ?, ?, ?, ?, ?)`,
     )
     .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
   saveImages(getDb(), at.id, words.messages);
@@ -491,8 +520,9 @@ function updateWords(id: string, words: SavedWords): string {
 
 /** Updates what is saved about a conversation, and neither its revision nor its date. */
 function updateAbout(id: string, about: AboutColumns): void {
+  const kept = ABOUT.map((c) => `${c} = ${written(c, `COALESCE(?, ${c})`)}`);
   getDb()
-    .prepare(`UPDATE sessions SET ${ABOUT.map((c) => `${c} = COALESCE(?, ${c})`).join(', ')} WHERE id = ?`)
+    .prepare(`UPDATE sessions SET ${kept.join(', ')} WHERE id = ?`)
     .run(...ABOUT.map((c) => about[c]), id);
 }
 
@@ -805,23 +835,27 @@ export function listSessions(mode?: string, limit = 15, paths?: string[]): Sessi
 }
 
 /**
- * The WHERE that holds a list to the sessions of one mode and to those saved in one folder, each only when it is given,
- * after the tests in `also`; and what it binds. `paths` are the names the folder goes by (as it was opened, and its
- * real path), each matched whole: a conversation in a folder below it is not its own.
+ * The WHERE that holds a list to the owner's conversations (OWNERS), and to the sessions of one mode and to those saved
+ * in one folder, each only when it is given, after the tests in `also`; and what it binds. `paths` are the names the
+ * folder goes by (as it was opened, and its real path), each matched whole: a conversation in a folder below it is not
+ * its own.
  */
 function heldTo(mode?: string, paths?: string[], also: string[] = []): { where: string; values: string[] } {
-  const tests = [...also];
+  const tests = [OWNERS, ...also];
   if (mode) tests.push('mode = ?');
   if (paths) tests.push(`cwd IN (${paths.map(() => '?').join(', ')})`);
   return {
-    where: tests.length ? `WHERE ${tests.join(' AND ')}` : '',
+    where: `WHERE ${tests.join(' AND ')}`,
     values: [...(mode ? [mode] : []), ...(paths ?? [])],
   };
 }
 
-/** The row listSessions would give the session saved under exactly this id, however old, or undefined for none. */
+/**
+ * The row listSessions would give the session saved under exactly this id, however old. Undefined for none, and for one
+ * it never lists.
+ */
 export function sessionRow(id: string): SessionRow | undefined {
-  const sql = 'SELECT id, mode, model, title, cwd, created, updated FROM sessions WHERE id = ?';
+  const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions WHERE id = ? AND ${OWNERS}`;
   const row = getDb().prepare(sql).get(id) as unknown as SessionRow | undefined;
   // Compared again here, as hasSession does.
   return row?.id === id ? row : undefined;
@@ -857,9 +891,10 @@ export function lastUseIn(paths: string[]): { used?: number; mode?: 'code' | 'wo
 
 /**
  * Matches ids that start with the bound text, taken literally. LIKE would read `%` and `_` in what the user typed
- * as wildcards, so `quail sessions rm %%%%` would delete every session. Bind the prefix twice.
+ * as wildcards, so `quail sessions rm %%%%` would delete every session. A conversation that no list shows (OWNERS) is
+ * only meant by its whole id: whoever types the start of one has it from a list.
  */
-const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
+const ID_PREFIX = `substr(id, 1, length(?1)) = ?1 AND (${OWNERS} OR id = ?1)`;
 
 /** A row of the sessions table as it is stored: the messages are still text. */
 type StoredSession = SessionRow & {
@@ -1031,8 +1066,8 @@ function named(id: string): Pick<SavedAt, 'uid' | 'rev'> {
  */
 export function sessionIdFor(idPrefix: string): string | undefined {
   const row = getDb()
-    .prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id = ? DESC, updated DESC LIMIT 1`)
-    .get(idPrefix, idPrefix, idPrefix) as { id: string } | undefined;
+    .prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id = ?1 DESC, updated DESC LIMIT 1`)
+    .get(idPrefix) as { id: string } | undefined;
   return row?.id;
 }
 
@@ -1171,7 +1206,7 @@ export function pinSession(id: string, pinned: boolean): boolean {
 /**
  * The pinned sessions, in `mode` or in any, and of one folder when its `paths` are given (heldTo), most recently pinned
  * first. They are found through the partial index sessions_pinned, which holds only the pinned rows, or the folder's
- * index sessions_cwd; no conversation's messages are read.
+ * index sessions_cwd_owners; no conversation's messages are read.
  */
 export function pinnedSessions(mode?: string, paths?: string[]): PinnedSession[] {
   const { where, values } = heldTo(mode, paths, ['pinned_at IS NOT NULL']);
@@ -1287,7 +1322,7 @@ export function deleteSessions(prefixes: string[]): {
   const missing: string[] = [];
   for (const prefix of prefixes) {
     const long = prefix.length >= MIN_ID_PREFIX;
-    const ids = long ? (find.all(prefix, prefix) as { id: string }[]).map((r) => r.id) : [];
+    const ids = long ? (find.all(prefix) as { id: string }[]).map((r) => r.id) : [];
     if (ids.length > 1) ambiguous.push({ prefix, ids });
     else if (ids.length === 1) found.add(ids[0]);
     else missing.push(prefix);
@@ -1318,12 +1353,13 @@ export function deleteSessionsById(ids: string[]): number {
 }
 
 /**
- * Deletes the sessions not touched for `days` days, for `quail sessions prune`, but not a pinned one: a pin says keep
- * it, however old. Returns how many went, and how many as old the pin kept, so the command can say so.
+ * Deletes the owner's conversations not touched for `days` days, for `quail sessions prune`, but not a pinned one: a
+ * pin says keep it, however old. Returns how many went, and how many as old the pin kept, so the command can say so.
+ * Those quail had with itself go by a rule of their own (deleteOldRuns in src/keeper/daily.ts).
  */
 export function pruneSessions(days: number): { deleted: number; keptPinned: number } {
   const old = getDb()
-    .prepare('SELECT id, pinned_at IS NOT NULL AS pinned FROM sessions WHERE updated < ?')
+    .prepare(`SELECT id, pinned_at IS NOT NULL AS pinned FROM sessions WHERE updated < ? AND ${OWNERS}`)
     .all(Date.now() - days * 86_400_000) as { id: string; pinned: number }[];
   const kept = old.filter((row) => row.pinned);
   return {
@@ -1342,9 +1378,9 @@ export function savedQueues(): { id: string; uid: string | null; queued: string 
   return rows as { id: string; uid: string | null; queued: string }[];
 }
 
-/** How many sessions there are, and the database size in bytes. */
+/** How many conversations of the owner's there are. */
 export function sessionStats(): { count: number } {
-  return getDb().prepare(`SELECT COUNT(*) AS count FROM sessions`).get() as { count: number };
+  return getDb().prepare(`SELECT COUNT(*) AS count FROM sessions WHERE ${OWNERS}`).get() as { count: number };
 }
 
 /** A search's hit: the row, and for one found in its messages rather than its title, the text around the words. */
@@ -1673,19 +1709,17 @@ export function lineUnder(row: SearchHit & { description?: string }): string | u
 }
 
 /**
- * The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. One with nothing said, kept only
- * for the messages that wait in it, is none to carry on with: a terminal would show it blank. Throws DamagedSession
- * when that session's saved messages cannot be read: an older session is never returned in its place, since the caller
- * asked to carry on with the newest. The error's message then names the session first, since the caller did not.
+ * The newest conversation of the owner's saved in `cwd`, in `mode`, or in any mode when it is undefined. One with
+ * nothing said, kept only for the messages that wait in it, is none to carry on with: a terminal would show it blank.
+ * Throws DamagedSession when that session's saved messages cannot be read: an older session is never returned in its
+ * place, since the caller asked to carry on with the newest. The error's message then names the session first, since the
+ * caller did not.
  */
 export function latestSession(mode: string | undefined, cwd: string): LoadedSession | undefined {
-  const row = (
-    mode
-      ? getDb()
-          .prepare(`SELECT * FROM sessions WHERE mode = ? AND cwd = ? AND ${SAID} ORDER BY updated DESC LIMIT 1`)
-          .get(mode, cwd)
-      : getDb().prepare(`SELECT * FROM sessions WHERE cwd = ? AND ${SAID} ORDER BY updated DESC LIMIT 1`).get(cwd)
-  ) as StoredSession | undefined;
+  const { where, values } = heldTo(mode, [cwd], [SAID]);
+  const row = getDb()
+    .prepare(`SELECT * FROM sessions ${where} ORDER BY updated DESC LIMIT 1`)
+    .get(...values) as StoredSession | undefined;
   return loaded(row, (found) => newestLead(found, mode));
 }
 

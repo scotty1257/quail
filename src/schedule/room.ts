@@ -1,10 +1,13 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
+import { abortableDelay } from '../agent/turn';
 import type { Config } from '../config';
 import { loadedModelsWithin } from '../llm/client';
 import { isHosted, remoteModel } from '../llm/providers';
-import { checkModelUse, type HeldModel, modelsHeldElsewhere, usedElsewhere } from '../models/inuse';
+import { checkModelUse, type HeldModel, modelsHeldElsewhere, usedElsewhere, usesNow } from '../models/inuse';
 import { llamaHealth, managedLocal, readModelList } from '../models/llamastart';
 import { runningStartedServers, startableProvider } from '../models/providerstart';
+import { untilStopped } from '../util/within';
 
 /**
  * Room for a run's model. The Mac holds one large model at a time, and getting one ready stops the server or unloads
@@ -101,18 +104,27 @@ export interface Patience {
   lookMs: number;
 }
 
+/** How a run hears that it waits, and that it has waited long enough. */
+interface Hears {
+  log: (line: string) => void;
+  gaveUp: (held: HeldModel) => void;
+}
+
 /**
  * Has everything this process asks of a model server wait for room first, from now until the function it returns is
  * called: the owner can load another model while a run goes on. The waits of one run count together. When they are used
- * up, `gaveUp` is told which model it was, and whatever asked fails.
+ * up, or the run is stopped meanwhile, `gaveUp` is told which model it was, and whatever asked fails. `isOfRun`: whether
+ * what asks now belongs to the run, in a process that does other work beside it (inRoom).
  */
 export function waitForRoom(
   config: Config,
   { waitMs, lookMs }: Patience,
-  { log, gaveUp }: { log: (line: string) => void; gaveUp: (held: HeldModel) => void },
+  { log, gaveUp }: Hears,
+  isOfRun: () => boolean = () => true,
 ): () => void {
   let left = waitMs;
   return checkModelUse(async (model, signal) => {
+    if (!isOfRun()) return;
     let told = false;
     for (;;) {
       const held = await modelInTheWay(config, model);
@@ -125,9 +137,69 @@ export function waitForRoom(
       told = true;
       const pause = Math.min(lookMs, left);
       left -= pause;
-      await new Promise((resolve) => setTimeout(resolve, pause));
+      await abortableDelay(pause, signal ?? NEVER_STOPPED);
     }
   });
+}
+
+const NEVER_STOPPED = new AbortController().signal;
+
+/** Set in everything that a run of inRoom asks for, however deep. */
+const ofRun = new AsyncLocalStorage<true>();
+
+/** Ends when the runs that asked for room before have left it. */
+let lastToLeave: Promise<unknown> = Promise.resolve();
+
+/** Waits until every run that asked before has left. Returns what lets the next one in; rejects when stopped. */
+async function takeTurn(signal: AbortSignal): Promise<() => void> {
+  const before = lastToLeave;
+  let leave = () => {};
+  const left = new Promise<void>((resolve) => (leave = resolve));
+  lastToLeave = before.then(() => left);
+  await untilStopped(signal, before);
+  if (signal.aborted) leave();
+  signal.throwIfAborted();
+  return leave;
+}
+
+/** Whether a conversation is answered now by a model on this Mac, in this quail or in another. */
+const isAnswering = (): boolean =>
+  usesNow().some(({ by }) => typeof by === 'object') || modelsHeldElsewhere().some(({ used }) => used === 'now');
+
+/** Lets an answer that is being written come to its end first, as long as there is patience for it. */
+async function afterTheAnswer({ waitMs, lookMs }: Patience, signal: AbortSignal): Promise<void> {
+  for (let left = waitMs; left > 0 && isAnswering(); left -= lookMs) {
+    await abortableDelay(Math.min(lookMs, left), signal);
+    signal.throwIfAborted();
+  }
+}
+
+/**
+ * Does `work`, a run that quail starts itself, on a model on this Mac. One at a time: the server there has a single slot,
+ * and two of them would each push the other's conversation out of its cache. It begins when nobody's answer is being
+ * written, and everything it asks of a model waits for room as in waitForRoom.
+ *
+ * The owner's own chats are in the same process (electron/engine-core.ts), and wait for nothing here: what belongs to
+ * the run is known by where it was asked from, since a request says nothing of who wants it.
+ */
+export async function inRoom<T>(
+  config: Config,
+  patience: Patience,
+  { signal, ...hears }: Hears & { signal: AbortSignal },
+  work: () => Promise<T>,
+): Promise<T> {
+  const leave = await takeTurn(signal);
+  try {
+    await afterTheAnswer(patience, signal);
+    const stopWaiting = waitForRoom(config, patience, hears, () => ofRun.getStore() === true);
+    try {
+      return await ofRun.run(true, work);
+    } finally {
+      stopWaiting();
+    }
+  } finally {
+    leave();
+  }
 }
 
 /**

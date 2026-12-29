@@ -122,6 +122,7 @@ import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
 import { targetUrl, WEB_SEARCH } from '../tools/web';
 import type { RequestCost } from '../util/cost';
+import { countOf } from '../util/count';
 import { inOneLine, nameInOneLine, normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { untilStopped, within } from '../util/within';
@@ -344,6 +345,8 @@ interface TurnOptions {
   hooked?: PromptHook;
   /** Lets the owner send a waiting message in at a step of the turn, which then ends for it (Steering). */
   steering?: Steering;
+  /** Asked after each step whose calls were answered: whether the turn ends there, as a background run's does. */
+  isOver?: () => boolean;
 }
 
 /** A turn's options, with what goes with the message that starts it. */
@@ -365,6 +368,11 @@ type MessageOptions = TurnOptions & {
   steers?: boolean;
   /** Where the message waited until this turn, noted as being sent until the conversation is saved with it. */
   waited?: Waited;
+  /**
+   * Whose words are in a message that code put together, and which private data. Without it such a message counts as
+   * one nobody can account for (labelOfMessage), which says nothing of the mail in it.
+   */
+  brings?: Label;
 };
 
 /** Why the heavy model doesn't get the conversation (Session.sendsOutTo). */
@@ -445,6 +453,15 @@ const sentToProvider = (model: string, provider: string, own: string) =>
 
 /** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
 export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
+
+/**
+ * The end of what is said of a hook that ended what quail started itself. What the hook said stays out: it can be
+ * anything on this Mac, and the reason such a session failed goes where its label doesn't (BackgroundHost.draft).
+ */
+const SEE_HOOKS = 'Hooks are under [[hooks]] in config.toml.';
+
+/** How the message begins with which a Stop hook sends an answer back. */
+const STOP_HOOK = '[Stop hook]';
 
 const STOPPED_BEFORE_HOOK =
   'This message was not sent: you stopped it before the UserPromptSubmit hook had let it through.';
@@ -603,6 +620,8 @@ export class Session {
   heldBack = false;
   /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
   stoppedBy?: TurnGuard;
+  /** It was the server's doing and not the model's: it broke its reply off with an error, or sent nothing for too long. */
+  serverGaveUp = false;
   /**
    * The last turn ended for a message that the owner sent in, and that one's turn hasn't run. `handover`: it had been
    * handed to the heavy model by then. What it had still to check is with the messages (StoredMessage.owes).
@@ -737,8 +756,8 @@ export class Session {
   private prefixDate = '';
   /**
    * The prompt cache saved on disk for this prefix (src/llm/slotcache.ts): undefined until the conversation's first
-   * request decides, null when it doesn't apply (a hosted model, a subagent, a resumed conversation, `[local]
-   * slotCache` off).
+   * request decides, null when it doesn't apply (a hosted model, a subagent, a session that quail started itself, a
+   * resumed conversation, `[local] slotCache` off).
    */
   private slotCache?: SessionSlot | null;
 
@@ -1066,6 +1085,8 @@ export class Session {
         mockups: this.mockups?.saved,
         textHeldBack: this.textHeldBack,
         grounding: this.webChoice,
+        // A chat has none, also one that goes on with what quail had with itself: from then on it is the owner's.
+        purpose: this.background?.run.purpose ?? '',
       },
       cwd: this.cwd,
     };
@@ -2306,6 +2327,8 @@ export class Session {
     this.settingsNotice = undefined;
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
+    // First, since what the model may be sent depends on it.
+    if (opts.brings) this.labels.note(opts.brings);
     const held = await this.secretHeldBack(opts.signal);
     if (held) {
       this.heldBack = true;
@@ -2314,6 +2337,7 @@ export class Session {
     }
     this.turn = opts.spoken ? { spoken: true } : {};
     this.stoppedBy = undefined;
+    this.serverGaveUp = false;
     // Before anything else reads the message, as the model does that plans a web search for it: a hook may refuse it.
     const { outcome: h, stopped } = opts.hooked ?? (await this.promptHook(input, opts.signal));
     if (stopped) {
@@ -2323,11 +2347,14 @@ export class Session {
     this.unsent = false;
     for (const w of h?.warnings ?? []) yield { type: 'notice', text: w };
     if (h?.block) {
-      yield { type: 'notice', text: this.sayRefused(blockedByHook(h.block)) };
+      const why = this.background
+        ? `A UserPromptSubmit hook blocked this message. ${SEE_HOOKS}`
+        : blockedByHook(h.block);
+      yield { type: 'notice', text: this.sayRefused(why) };
       return;
     }
     this.arriving = ownersMessage(input, opts);
-    this.labels.note(labelOfMessage(input, opts));
+    if (!opts.brings) this.labels.note(labelOfMessage(input, opts));
     // What the owner wrote, not what came with it: a briefing holds invitations, which anyone can send.
     this.openable.add(addressesGiven(this.arriving));
     // Which model the turn runs on is settled first, with the message at hand: only that one's server is made ready.
@@ -2402,7 +2429,9 @@ export class Session {
 
     try {
       if (heavy) yield* this.stayOn(heavy, state, opts.signal);
-      for (let step = 0; step < this.config.maxSteps; step++) {
+      // A request that failed and is made again is no step of the model's: each kind of retry has its own limit.
+      let retries = 0;
+      for (let step = 0; step - retries < this.config.maxSteps; step++) {
         // Not while a plan is made, when nothing can be put right: at the step after it was approved.
         if (!this.planMode) this.takeOver(state);
         yield* this.makeRoom(state, opts.signal);
@@ -2413,7 +2442,10 @@ export class Session {
         this.writeReminder(state.planReminderDue(step));
         const answered = yield* this.requestStep(state, step, opts);
         if (answered === 'stop') return;
-        if (answered === 'retry') continue;
+        if (answered === 'retry') {
+          retries++;
+          continue;
+        }
         const assistant = answered.reply;
         const calls = assistant?.tool_calls ?? [];
         if (!calls.length) {
@@ -2423,7 +2455,9 @@ export class Session {
             if (hitLimit && (assistant?.content.trim() || state.leftOutCall))
               yield this.stopped('cut-off', this.cutOffAnswerNotice(answered.stop));
             if (stoppedBy && (assistant?.content.trim() || state.leftOutCall))
-              yield this.stopped('cut-off', stoppedAnswerNotice(this.model, stoppedBy));
+              yield this.stopped('cut-off', stoppedAnswerNotice(this.model, stoppedBy, !this.background), {
+                serverGaveUp: stoppedBy === 'error',
+              });
             return;
           }
           state.refused.reset(); // the model has been told something new: what the owner or a check said
@@ -2441,12 +2475,12 @@ export class Session {
         state.endStep();
         const unsaved = this.saveAndReport();
         if (unsaved) yield unsaved;
-        if (this.endsForMessage(state, opts)) return;
+        if (opts.isOver?.() || this.endsForMessage(state, opts)) return;
         // A handover that was put off for a message which then didn't go in (runToolCalls).
         yield* this.escalate(state, opts.signal);
         const refused = state.refused.endStep(calls.length);
         if (refused) {
-          yield this.stopped('refused-calls', refusedStepsNotice(refused, opts));
+          yield this.stopped('refused-calls', refusedStepsNotice(refused, { ...opts, unasked: !!this.background }));
           return;
         }
         // A subagent's requests have since displaced this conversation from the server's cache.
@@ -2700,7 +2734,7 @@ export class Session {
     // and a resumed conversation may still be warm there, its whole history and not just the prefix.
     if (this.slotCache === undefined) {
       const resumed = this.conversation.view.messages.some((m) => m.role === 'assistant');
-      this.slotCache = resumed ? null : (sessionSlot(this.config, this.model) ?? null);
+      this.slotCache = resumed || this.background ? null : (sessionSlot(this.config, this.model) ?? null);
       const ms = await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
       if (ms) state.earlierLoad = { model: this.model, ms, prevUse: this.lastUseOf(this.model) };
     }
@@ -2900,7 +2934,7 @@ export class Session {
             `for ${watch.waitedSec}s it sent nothing but signals that it is busy`,
             opts.signal,
           );
-        yield this.stopped('watchdog', waitedNotice(watch.waitedSec));
+        yield this.stopped('watchdog', waitedNotice(watch.waitedSec, !this.background), { serverGaveUp: true });
         return 'stop';
       }
       return yield* this.afterTrip(tripped, state, limits.requestSec, cap, opts.signal);
@@ -3008,9 +3042,10 @@ export class Session {
     this.think = thinkOf(clampLevel(levelOf(this.think), offeredLevels(this.config, this.model)));
   }
 
-  /** The notice that ends a turn the model didn't finish, and the record of which guard ended it. */
-  private stopped(by: TurnGuard, text: string): AgentEvent {
+  /** The notice that ends a turn the model didn't finish, and the record of which guard ended it, and for whose fault. */
+  private stopped(by: TurnGuard, text: string, { serverGaveUp = false } = {}): AgentEvent {
     this.stoppedBy = by;
+    this.serverGaveUp = serverGaveUp;
     return { type: 'notice', text: this.modelAdvice(text), ends: true };
   }
 
@@ -3050,10 +3085,12 @@ export class Session {
             : 'hit its output limit while thinking';
     if (state.watchdogRetried) {
       if (state.handedOverFrom !== undefined) return yield* this.handBack(state, `it ${what} again`, signal);
-      yield this.stopped(
-        'watchdog',
-        `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
-      );
+      const next = this.background
+        ? 'Raise the limits under [watchdog] in config.toml, or switch to another model with /model.'
+        : 'Try rephrasing, /heavy, or raise watchdog limits in the config.';
+      yield this.stopped('watchdog', `The model ${what} again — stopped. ${next}`, {
+        serverGaveUp: tripped === 'timeout',
+      });
       return 'stop';
     }
     state.watchdogRetried = true;
@@ -3253,7 +3290,7 @@ export class Session {
     if (!h.block) return 'done';
     state.stopBlocks++;
     yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
-    this.add({ role: 'user', kind: 'harness', content: `[Stop hook] Before finishing: ${h.block}` });
+    this.add({ role: 'user', kind: 'harness', content: `${STOP_HOOK} Before finishing: ${h.block}` });
     this.nextStep = 'user';
     return 'again';
   }
@@ -3343,29 +3380,41 @@ export class Session {
   /**
    * Why an answer stops mid-sentence: the context window filling up, the decode cap (`watchdog.maxTokens`) or a
    * limit the server set. /compact is named only when it has something to take out: an answer that is the whole
-   * conversation is summarized when the next message makes room for itself.
+   * conversation is summarized when the next message makes room for itself. Nobody says "continue" to a session that
+   * quail started itself.
    */
   private cutOffAnswerNotice(stop: LengthStop | undefined): string {
     if (stop?.by === 'window') {
       const raise = stop.tunes
         ? "raise the model's context window with /tune"
         : 'raise [context] for this model in config.toml';
+      const what = `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off.`;
+      if (this.background) return `${what} To get all of it, ${raise}.`;
       const next = this.compactionPlan()
         ? `Run /compact, then say "continue" to get the rest; or ${raise}.`
         : `Say "continue" to get the rest, written from a summary of this answer. To keep all of it, ${raise} first.`;
-      return `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off. ${next}`;
+      return `${what} ${next}`;
     }
     const cap = this.config.watchdog.maxTokens;
     const limit = cap > 0 ? `the ${cap}-token limit (watchdog.maxTokens in config.toml)` : "the server's token limit";
-    return `The answer stopped at ${limit} and may be cut off. Say "continue" to get the rest.`;
+    const what = `The answer stopped at ${limit} and may be cut off.`;
+    return this.background ? what : `${what} Say "continue" to get the rest.`;
   }
 
   /**
    * The notice for a turn that ran out of steps. "Say continue" only works in a chat, where a person can answer; a
-   * headless run has no one to say it, so it is told which setting lets the run take more steps.
+   * headless run has no one to say it, so it is told which setting lets the run take more steps. What quail starts itself
+   * has a limit of its own, which no setting changes (PurposeSpec.steps); one without tools has a single step, for its
+   * answer, so a Stop hook that sends that back ends it.
    */
   private stepLimitNotice(opts: TurnOptions): string {
     const limit = this.config.maxSteps;
+    const last = this.conversation.view.messages.at(-1);
+    if (this.background && last?.role === 'tool' && !this.tools.length)
+      return `${this.model} called a tool instead of writing its answer.`;
+    if (this.background && last?.kind === 'harness' && last.content.startsWith(STOP_HOOK))
+      return `A Stop hook sent the answer back, and quail takes no more than ${countOf(limit, 'step')} for this. ${SEE_HOOKS}`;
+    if (this.background) return `Stopped after ${countOf(limit, 'step')}, the most quail takes for this.`;
     if (opts.interactive) return `Reached the step limit (${limit}). Say "continue" to keep going.`;
     return `Reached the step limit (${limit}). Raise maxSteps in config.toml to let a run take more steps.`;
   }
@@ -3375,6 +3424,7 @@ export class Session {
    * command that would change that, because the turn would otherwise just stop.
    */
   private async emptyReplyNotice(signal: AbortSignal): Promise<string> {
+    if (this.background) return `${this.model} sent an empty reply.`; // there is no message to send again
     const heavy = this.config.models.heavy;
     const again = `${this.model} sent an empty reply. Send your message again, or try another model with /model.`;
     if (!heavy) return `${again} Set models.heavy to let quail retry on a bigger model.`;
