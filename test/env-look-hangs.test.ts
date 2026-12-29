@@ -8,6 +8,7 @@ import { envValues } from '../src/tools/envvalues';
 import { FakeOllama } from './fake-ollama';
 import { fullscreenApp, until } from './fullscreen-app';
 import { realTempDir, stubHome } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 /*
  * A folder in the project that never answers, such as a network drive that is gone: the look for environment files
@@ -165,7 +166,7 @@ it.each([
   expect(messages.filter((m) => m.role === 'tool')).toHaveLength(1);
 });
 
-it('runs a command of the model', async () => {
+it.skipIf(isRunInSandbox)('runs a command of the model', async () => {
   const s = await session();
   const command = 'f=API; grep -h "$f" .e""nv; echo ran > out.txt';
   fake.script = [{ tool_calls: [{ function: { name: 'run_command', arguments: { command } } }] }, { content: 'done' }];

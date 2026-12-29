@@ -19,7 +19,7 @@ import { findOllama } from '../src/models/ollamastart';
 import { ollamaServerProcess } from '../src/models/profile';
 import { checkpointsDir } from '../src/paths';
 import { listProjectFiles } from '../src/repo/project';
-import { canSandbox, spawnSandboxed, trustedProgram } from '../src/sandbox';
+import { spawnSandboxed, trustedProgram } from '../src/sandbox';
 import { sweepCheckpoints } from '../src/telemetry/housekeeping';
 import { grepTool } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
@@ -27,6 +27,7 @@ import { editInEditor, editorCommand } from '../src/ui/editor';
 import { findExecutable } from '../src/voice/dictate';
 import { closeSpeech, resolveSpeech, synthesize } from '../src/voice/tts';
 import { closedFolder, realTempDir, tempDir, toolCtx } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, ranIn, repository, stubGitConfig } from './planted-git';
 
 /*
@@ -289,7 +290,7 @@ describe('any other program that is planted first on PATH, in the project', () =
 });
 
 // The whole way: a command in the sandbox puts it there.
-it.runIf(canSandbox)(
+it.runIf(canStartSandbox)(
   'a git that a command in the sandbox leaves in .venv/bin is not run outside it',
   async () => {
     const dir = repository(closedFolder());
@@ -316,7 +317,7 @@ it.runIf(canSandbox)(
 );
 
 // uv keeps the interpreters that its environments lead to in ~/.local/share/uv, where a command may write.
-it.runIf(canSandbox)(
+it.runIf(canStartSandbox)(
   'a Python that is planted where the one of the voice lies can do no more than a command',
   async () => {
     onTestFinished(closeSpeech);

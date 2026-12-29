@@ -18,6 +18,7 @@ import { LspClient } from '../src/lsp/client';
 import { canSandbox } from '../src/sandbox';
 import { codeNavTool } from '../src/tools/code';
 import { closedFolder, realTempDir, toolCtx } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 /*
  * A command in the sandbox can write files that a language server takes orders from: the toolchain file of a project,
@@ -54,7 +55,7 @@ function expectHeld(): void {
   expect(existsSync(join(closed, 'ran'))).toBe(false);
 }
 
-describe.runIf(canSandbox)('a program that a language server is led to start', () => {
+describe.runIf(canStartSandbox)('a program that a language server is led to start', () => {
   it('can do no more than a command when a toolchain file of the project names it', async () => {
     // As rustup's rust-analyzer does: it runs the one of the toolchain that the project asks for.
     const proxy = 'exec "$(sed -n \'s/^path = "\\(.*\\)"$/\\1/p\' rust-toolchain.toml)/bin/rust-analyzer"';
@@ -145,7 +146,7 @@ const afterEdit = (cwd: string, config: Config, o: { offline?: boolean; skip?: s
     },
   );
 
-describe.runIf(canSandbox)('the sandbox of a language server', () => {
+describe.runIf(canStartSandbox)('the sandbox of a language server', () => {
   it('holds one that the owner named, in a project that was opened through a link too', async () => {
     const link = join(closed, 'link');
     symlinkSync(project, link);

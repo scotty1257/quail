@@ -18,8 +18,8 @@ import { dirname, join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
-import { canSandbox } from '../src/sandbox';
 import { gitThrough, realTempDir, tempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
 
 /*
@@ -220,7 +220,8 @@ describe('a worktree that is opened again by its name', () => {
     return dir;
   }
 
-  it.each(['sub', 'sub/deep', 'sub/new'])(
+  // Only the sandbox keeps quail from making the last one through the link.
+  it.each(['sub', 'sub/deep', ...(canStartSandbox ? ['sub/new'] : [])])(
     'starts in the worktree itself when a session left a link to elsewhere where %s was',
     (sub) => {
       const dir = withFolders();
@@ -316,7 +317,7 @@ describe('a project where quail may not add its line to .git/info/exclude', () =
     expect(finishWorktree(createWorktree(dir, 'added')).removed).toBe(true);
   }, 60_000);
 
-  it.runIf(canSandbox).each(['.git/info', '.git/info/exclude'])(
+  it.runIf(canStartSandbox).each(['.git/info', '.git/info/exclude'])(
     'is told what is wrong with a link in the place of %s, which may stay once the line is in the file',
     (name) => {
       const dir = clean();
@@ -457,7 +458,7 @@ describe('a worktree on exit', () => {
       writeFileSync(join(changed.path, 'big.bin'), 'another big file\n');
       expect(finishWorktree(changed).message).toContain('worktree kept (uncommitted changes)');
       expect(objects()).toEqual(before);
-      if (!canSandbox) return;
+      if (!canStartSandbox) return;
       renameSync(join(store, 'objects'), join(store, 'away'));
       expect(() => createWorktree(dir, 'missing')).toThrow(
         `git-lfs keeps its files in ${store}, and quail lets no filter write there. If some are missing, get them with: git lfs fetch`,
@@ -482,7 +483,7 @@ describe('a worktree on exit', () => {
   }, 60_000);
 });
 
-describe.runIf(canSandbox)('a program that was planted', () => {
+describe.runIf(canStartSandbox)('a program that was planted', () => {
   /** What it writes where any command may, and in a folder that is closed to the sandbox. */
   let open: string;
   let closed: string;

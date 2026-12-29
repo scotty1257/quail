@@ -16,8 +16,9 @@ import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gitSnapshot } from '../src/git/snapshot';
 import { type ChangesSource, readChanges } from '../src/interaction/changes';
-import { canSandbox, spawnSandboxed } from '../src/sandbox';
+import { spawnSandboxed } from '../src/sandbox';
 import { realTempDir, tempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, repository, stubGitConfig, touch } from './planted-git';
 
 /*
@@ -338,7 +339,7 @@ describe('a project whose index quail can not copy', () => {
     return quail;
   }
 
-  it.runIf(canSandbox)("is told the same by a quail that a command in quail's sandbox started", async () => {
+  it.runIf(canStartSandbox)("is told the same by a quail that a command in quail's sandbox started", async () => {
     vi.stubEnv('SHELL', '/bin/sh');
     const [dir, quail] = [changed(), await innerQuail()];
     const run = spawnSandboxed(`'${process.execPath}' '${quail}' '${dir}'`, { cwd: dir, sandbox: true });
@@ -351,7 +352,7 @@ describe('a project whose index quail can not copy', () => {
   });
 
   // macOS starts no sandbox within another one, and without it nothing keeps a filter that comes late from running.
-  it.runIf(canSandbox)("is said not to be looked at in another program's sandbox", async () => {
+  it.runIf(canStartSandbox)("is said not to be looked at in another program's sandbox", async () => {
     const [dir, quail] = [changed(), await innerQuail()];
     const profile = '(version 1)(allow default)(deny file-write* (subpath "/Library"))';
     const words = ['-p', profile, process.execPath, quail, dir];

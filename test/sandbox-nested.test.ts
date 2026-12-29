@@ -3,17 +3,18 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canSandbox, type Offline } from '../src/sandbox';
+import type { Offline } from '../src/sandbox';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir, stubHome, toolCtx } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 /*
  * A quail that a command started in quail's sandbox: `quail -p`, or quail's own tests in auto mode. macOS applies no
  * other profile in a sandbox, and the one for commands that only read is another one. Under the real sandbox-exec, with
  * a made-up home folder.
  */
-describe.runIf(canSandbox)('a quail in a sandbox', () => {
+describe.runIf(canStartSandbox)('a quail in a sandbox', () => {
   let home: string;
   let project: string;
   let quail: string;

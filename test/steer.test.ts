@@ -11,6 +11,7 @@ import { pinForTurn } from '../src/interaction/turnpins';
 import { createSession } from '../src/modes';
 import { FakeOllama, renderFake } from './fake-ollama';
 import { realTempDir } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 /*
  * Steering: the owner sends a message into the running turn. The turn ends between two steps, and the message starts a
@@ -129,7 +130,7 @@ describe('a message the owner sends into the running turn', { timeout: 20_000 },
     expect(roles(s)).toEqual(['user', 'assistant', 'tool', 'assistant', 'user', 'assistant', 'tool']);
   });
 
-  it('leaves a step that answers without tools to end the turn, with its checks', async () => {
+  it.skipIf(isRunInSandbox)('leaves a step that answers without tools to end the turn, with its checks', async () => {
     const s = conversation({ verify: 'test -f a.txt' });
     fake.script = [write('a.txt'), { content: 'Done.' }];
     const steering = message(() => fake.requests.length >= 2);
@@ -320,14 +321,17 @@ describe('files edited before a message was sent in', { timeout: 20_000 }, () =>
     expect(harness(s, '[finish check]')).toHaveLength(1);
   });
 
-  it('are not counted again when the message goes in after a check that has seen them', async () => {
-    const s = conversation(CHECKS);
-    fake.script = [write('a.txt'), { content: 'Done.' }, call('read_file', { path: 'a.txt' }), { content: 'Hello.' }];
-    await run(s, 'make a.txt', { steering: message(() => fake.requests.length >= 2) });
-    expect(harness(s, '[finish check]')).toHaveLength(1);
-    expect(checked(await run(s, 'hello', { steers: true }))).toBe(0);
-    expect(harness(s, '[finish check]')).toHaveLength(1);
-  });
+  it.skipIf(isRunInSandbox)(
+    'are not counted again when the message goes in after a check that has seen them',
+    async () => {
+      const s = conversation(CHECKS);
+      fake.script = [write('a.txt'), { content: 'Done.' }, call('read_file', { path: 'a.txt' }), { content: 'Hello.' }];
+      await run(s, 'make a.txt', { steering: message(() => fake.requests.length >= 2) });
+      expect(harness(s, '[finish check]')).toHaveLength(1);
+      expect(checked(await run(s, 'hello', { steers: true }))).toBe(0);
+      expect(harness(s, '[finish check]')).toHaveLength(1);
+    },
+  );
 
   it('and those of a UI get the nudge to try it in that turn', async () => {
     const s = conversation({ tryIt: true });
@@ -338,18 +342,21 @@ describe('files edited before a message was sent in', { timeout: 20_000 }, () =>
     expect(harness(s, '[try it]')).toHaveLength(1);
   });
 
-  it('are checked by the next turn when a hook blocks the message, and the owner hears that the work stopped', async () => {
-    const block = 'if grep -q secret; then echo "not that" >&2; exit 2; fi';
-    const s = conversation(CHECKS, { hooks: [{ event: 'UserPromptSubmit', command: block }] });
-    fake.script = [write('a.txt'), { content: 'Hello.' }];
-    await run(s, 'make a.txt', { steering: message() });
-    const told = notices(await run(s, 'the secret one', { steers: true }));
-    // In one notice, the reason first: a screen reader says one.
-    expect(told).toEqual([`A UserPromptSubmit hook blocked this message: not that. ${WORK_CUT_SHORT}`]);
-    expect(checked(await run(s, 'hello'))).toBe(1);
-    expect(harness(s, '[finish check]')).toHaveLength(1);
-    expect(JSON.stringify(s.conversation.view.messages)).not.toContain(STEER_CONTEXT);
-  });
+  it.skipIf(isRunInSandbox)(
+    'are checked by the next turn when a hook blocks the message, and the owner hears that the work stopped',
+    async () => {
+      const block = 'if grep -q secret; then echo "not that" >&2; exit 2; fi';
+      const s = conversation(CHECKS, { hooks: [{ event: 'UserPromptSubmit', command: block }] });
+      fake.script = [write('a.txt'), { content: 'Hello.' }];
+      await run(s, 'make a.txt', { steering: message() });
+      const told = notices(await run(s, 'the secret one', { steers: true }));
+      // In one notice, the reason first: a screen reader says one.
+      expect(told).toEqual([`A UserPromptSubmit hook blocked this message: not that. ${WORK_CUT_SHORT}`]);
+      expect(checked(await run(s, 'hello'))).toBe(1);
+      expect(harness(s, '[finish check]')).toHaveLength(1);
+      expect(JSON.stringify(s.conversation.view.messages)).not.toContain(STEER_CONTEXT);
+    },
+  );
 
   it('says so once when the front end refuses the message itself', async () => {
     const s = conversation();

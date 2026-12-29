@@ -4,8 +4,8 @@ import { type AddressInfo, createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { askGit, askGitSync } from '../src/git/ask';
-import { canSandbox } from '../src/sandbox';
 import { gitThrough, realTempDir, tempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
 
 beforeEach(() => void stubGitConfig());
@@ -83,7 +83,7 @@ describe.each(ASKS)('%s', (_, ask) => {
   });
 
   // What git is asked with was read before it reads the config itself, and a command can change it in between.
-  it.runIf(canSandbox)('keeps a filter that comes right after the look at the config in a sandbox', async () => {
+  it.runIf(canStartSandbox)('keeps a filter that comes right after the look at the config in a sandbox', async () => {
     const dir = repository();
     const open = join(tempDir('ask-open'), 'ran');
     const folder = realTempDir('ask-closed');
@@ -104,7 +104,7 @@ describe.each(ASKS)('%s', (_, ask) => {
   });
 
   // The conversation may have read a secret: its commands are offline then, and so is a program that one planted.
-  it.runIf(canSandbox)('keeps such a filter off the network, and from the servers on this Mac', async () => {
+  it.runIf(canStartSandbox)('keeps such a filter off the network, and from the servers on this Mac', async () => {
     const dir = repository();
     const ran = join(tempDir('ask-net'), 'ran');
     filterLater(dir, `nc -z -w 5 127.0.0.1 ${await openPort()} </dev/null >/dev/null 2>&1; echo $? >> '${ran}'; cat`);
@@ -202,7 +202,7 @@ describe('a status that may store the times of files in the index', () => {
     expect(ranIn(marker)).toEqual([]);
   });
 
-  it.runIf(canSandbox)('lets a filter that comes right after the look at the config write nothing else', () => {
+  it.runIf(canStartSandbox)('lets a filter that comes right after the look at the config write nothing else', () => {
     const dir = closedRepository();
     const ran = join(tempDir('ask-index'), 'ran');
     const own = join(dir, '.git');

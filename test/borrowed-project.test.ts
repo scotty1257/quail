@@ -17,10 +17,11 @@ import { DEFAULTS } from '../src/config';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { switchMode } from '../src/interaction/lifecycle';
 import { createSession } from '../src/modes';
-import { canSandbox, spawnSandboxed } from '../src/sandbox';
+import { spawnSandboxed } from '../src/sandbox';
 import { decide, loadSettings, saveRule, trustProject } from '../src/settings';
 import { diskImage, unmountAll } from './disk-image';
 import { gitThrough, realTempDir, tempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, repository, stubGitConfig } from './planted-git';
 
 /*
@@ -75,7 +76,7 @@ function known(name: string, at = place): string {
 /** Runs shell code as auto mode runs a command in the project at `cwd`. Throws when it fails. */
 async function command(cwd: string, code: string): Promise<void> {
   const errors = await new Promise<string>((resolve) => {
-    const run = spawnSandboxed(`set -e\n${code}`, { cwd, sandbox: canSandbox });
+    const run = spawnSandboxed(`set -e\n${code}`, { cwd, sandbox: canStartSandbox });
     let said = '';
     run.child.stderr.on('data', (text) => (said += text));
     run.child.stdout.resume();
@@ -238,7 +239,7 @@ exec ${real} "$@"`,
   }, 60_000);
 
   // The sandbox goes by paths: a disk image over a folder of the other repository would speak for that repository.
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'has no disk image say there that it is a worktree of it',
     async () => {
       const other = known('other');
@@ -285,8 +286,9 @@ exec ${real} "$@"`,
     60_000,
   );
 
-  // Between two questions of quail's, as a command that was left running can do it.
-  describe('from one moment to the next', () => {
+  // Between two questions of quail's, as a command that was left running can do it. Only the sandbox that quail's own git
+  // runs in keeps it from the other repository then.
+  describe.runIf(canStartSandbox)('from one moment to the next', () => {
     /** Leads the project at `dir` to `other` once `when` holds, right before git answers which repository or config it is. */
     const leadAway = (dir: string, other: string, when: string) =>
       gitThrough(
@@ -353,7 +355,7 @@ exec ${real} "$@"`,
     expect.soft(load(dir)).toMatchObject({ key: dir, trusted: false, rules: { allow: [] } });
   }, 60_000);
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     "can't have that repository say that it knows the project",
     async () => {
       const other = known('other');
@@ -449,7 +451,7 @@ describe('a project in a folder of another repository', () => {
       },
     ],
   ];
-  /** What a command does to its `.git`. Some of it the sandbox refuses. */
+  /** What a command does to its `.git`. Some of it the sandbox refuses, and nothing else would. */
   const TAKEN_AWAY = [
     'mv .git was',
     'mv .git "$TMPDIR/was-$$"',
@@ -463,7 +465,7 @@ describe('a project in a folder of another repository', () => {
     (i ? ['mv .git was', 'rm -rf .git'] : TAKEN_AWAY).map((code) => ({ kind, make, code })),
   );
 
-  it.each(cases)(
+  it.runIf(canStartSandbox).each(cases)(
     'that is $kind gets none of its rules after `$code`',
     async ({ make, code }) => {
       const outer = known('outer');

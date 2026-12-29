@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchesRerunPrefix, rerunPrefix, rerunQuestion } from '../src/agent/rerun';
 import { DEFAULTS } from '../src/config';
-import { canSandbox, pathRunsFromWritable, sandboxBlocksWrite } from '../src/sandbox';
+import { pathRunsFromWritable, sandboxBlocksWrite } from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
 import { leftOutNote, sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 /** Outputs of real commands run under sandbox-exec with quail's profile on macOS 27 (home renamed to /Users/me). */
 const REAL = {
@@ -307,7 +308,7 @@ describe('sandboxBlocksWrite', () => {
   });
 });
 
-describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
+describe.skipIf(!canStartSandbox)('run_command in the real sandbox', () => {
   let project: string;
   beforeEach(() => {
     project = join(realTempDir('denial-home'), 'proj');

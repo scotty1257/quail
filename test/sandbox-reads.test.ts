@@ -18,11 +18,11 @@ import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { canSandbox } from '../src/sandbox';
 import { classifyCommand, gitStartFolder } from '../src/tools/classify';
 import { listJobs, runningJobs } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
 
 /*
@@ -197,7 +197,7 @@ describe('the folder that git runs in, on a line that only reads', () => {
   });
 });
 
-describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git', () => {
+describe.runIf(canStartSandbox)('git in a repository whose filter keeps files in .git', () => {
   const hasGitLfs = spawnSync('git-lfs', ['version']).status === 0;
 
   beforeEach(() => vi.stubEnv('TMPDIR', temp));
@@ -373,7 +373,7 @@ describe.runIf(canSandbox)('git in a repository whose filter keeps files in .git
   }, 60_000);
 });
 
-describe.runIf(canSandbox)('a planted program that a command which only reads starts', () => {
+describe.runIf(canStartSandbox)('a planted program that a command which only reads starts', () => {
   /** Where a planted program leaves its name: in the temp folder it may, so there it shows that it ran. */
   const marks = () => ({
     outside: join(outside, 'ran'),
@@ -534,7 +534,7 @@ describe.runIf(canSandbox)('a planted program that a command which only reads st
   }, 60_000);
 });
 
-describe.runIf(canSandbox)('the network of a command that only reads', () => {
+describe.runIf(canStartSandbox)('the network of a command that only reads', () => {
   /** A program that tells the server what it was started for. */
   const plantCaller = (name = 'python3') => {
     const { port } = server.address() as AddressInfo;
@@ -590,7 +590,7 @@ describe.runIf(canSandbox)('the network of a command that only reads', () => {
   }, 60_000);
 });
 
-describe.runIf(canSandbox)('a command that only reads', () => {
+describe.runIf(canStartSandbox)('a command that only reads', () => {
   it('works as before where nothing may be written', async () => {
     repository(project);
     writeFileSync(join(project, 'package.json'), '{"name": "x", "version": "1.0.0"}');

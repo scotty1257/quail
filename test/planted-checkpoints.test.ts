@@ -17,11 +17,12 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Checkpoint, Checkpoints } from '../src/git/checkpoints';
 import { checkpointsDir, ownPrivatePaths } from '../src/paths';
-import { canSandbox, sandboxBlocksWrite, spawnSandboxed } from '../src/sandbox';
+import { sandboxBlocksWrite, spawnSandboxed } from '../src/sandbox';
 import { sweepCheckpoints } from '../src/telemetry/housekeeping';
 import { classifyCommand } from '../src/tools/classify';
 import { writeAskReason } from '../src/tools/fs';
 import { gitThrough, realTempDir, tempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch, WAYS } from './planted-git';
 
 /*
@@ -1332,7 +1333,7 @@ describe('a project that holds the folder with the checkpoints', () => {
     expect(writeAskReason(cwd, join(cwd, 'share', 'quail', 'notes.txt'))).toBeUndefined();
   });
 
-  it.runIf(canSandbox)('gets no program started from a store that a command wrote to', async () => {
+  it.runIf(canStartSandbox)('gets no program started from a store that a command wrote to', async () => {
     const cwd = holding();
     vi.stubEnv('SHELL', '/bin/sh');
     writeFileSync(join(cwd, 'top.txt'), 'one\n');
@@ -1361,7 +1362,7 @@ describe('a project that holds the folder with the checkpoints', () => {
 });
 
 // The whole way: the planting is a command's, in the sandbox that auto mode runs it in.
-describe.runIf(canSandbox)('a command in the sandbox that makes a repository', () => {
+describe.runIf(canStartSandbox)('a command in the sandbox that makes a repository', () => {
   it('gets no program started outside it', async () => {
     const cwd = realTempDir('planted-command');
     writeFileSync(join(cwd, 'top.txt'), 'one\n');
