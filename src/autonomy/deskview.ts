@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { dayNow } from '../background/budget';
 import { type Config, sharedKinds } from '../config';
 import type {
   AssistantView,
@@ -262,12 +263,10 @@ function sessionOf(run: string | undefined): string | undefined {
   return typeof row?.session === 'string' ? row.session : undefined;
 }
 
-const SPENT = `SELECT coalesce(sum(usd), 0) AS today, count(*) - count(usd) AS unknown FROM spending WHERE at >= ?`;
-
-/** What the assistant's work on hosted models cost since midnight on this Mac. */
-function spendingToday(now: number): { today: number; unknown: number } {
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
-  return getDb().prepare(SPENT).get(midnight) as { today: number; unknown: number };
+/** What the assistant's work on hosted models cost today, counted as its limit counts it (mayStart). */
+function spendingToday({ assistant }: Config, now: number): AssistantView['spending'] {
+  const { spent, unknown, most } = dayNow(assistant.spendPerDay, now);
+  return { today: spent, unknown, most };
 }
 
 const IS_AT_WORK = `SELECT 1 FROM effects WHERE state = 'sending'
@@ -358,7 +357,7 @@ export function viewNow(look: LookAtRows, keeper: KeeperState | undefined): Omit
     offers: offerViews(look),
     starters: startersNow(look).map((starter) => starterView(starter, look)),
     ...{ sources, outcomes: outcomeViews(look, sources), model },
-    spending: { ...spendingToday(now), most: config.assistant.spendPerDay },
+    spending: spendingToday(config, now),
     recording: recordingNow(),
     phone: config.assistant.phone ? phoneView() : undefined,
   };

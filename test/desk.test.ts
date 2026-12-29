@@ -2149,11 +2149,15 @@ describe('the page', () => {
   });
 
   it('shows what today cost, and how much of it nobody could say', () => {
-    const spent = (at: number, usd: number | null) => insert('spending', { at, what: 'run', model: HOSTED, usd });
+    const spent = (at: number, usd: number | null, what = 'run') =>
+      insert('spending', { at, what, model: HOSTED, usd });
     spent(NOW - DAY, 5);
     spent(NOW, 0.25);
     spent(NOW, 0.5);
     spent(NOW, null);
+    // A talk has a limit of its own, and takes nothing from the one shown here.
+    spent(NOW, 2, 'live');
+    spent(NOW, null, 'live');
     expect(desk.view().spending).toEqual({ today: 0.75, unknown: 1, most: 3 });
   });
 
