@@ -4,13 +4,14 @@
  * their own; run_command (src/tools/shell.ts) asks here before it runs anything. Like shell.ts it fails closed: a line
  * it can't analyse is not safe.
  */
-import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, realpathSync, type Stats, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, inTempFolder, oncePerLook, realRoot, realTarget, scratchRoots, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
 import { changesJobs, installFolders, positionals, schedulesText, valuesOf } from './installs';
-import { filesNamed, holdsFile, matchesName, type NamedFile, type SecretFiles } from './namedfiles';
+import { type MadeLink, pathsThrough } from './linkedpaths';
+import { filesNamed, holdsFile, matchesName, type NamedFile, type SecretFiles, WILDCARD } from './namedfiles';
 import {
   couldBeEnvFileName,
   dependencyByName,
@@ -2485,8 +2486,111 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = 
 }
 
 /**
+ * A word's path from `cwd` as a wildcard pattern: from a variable or a brace on, it can be anything. Undefined when it
+ * starts with one, since that can't say where it leads.
+ */
+function patternOf(form: string, cwd: string): string | undefined {
+  const unwritten = form.search(/[{$`]/);
+  if (!form || unwritten === 0) return;
+  const pattern = unwritten < 0 ? form : `${form.slice(0, unwritten)}*`;
+  return pattern.startsWith('/') ? pattern : `${resolve(cwd)}/${pattern}`;
+}
+
+/** What is at `path`, a link itself included; undefined when nothing is, or it is below something that is no folder. */
+function lookAt(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch {
+    return;
+  }
+}
+
+const isLn = ({ argv }: Command): boolean => /^g?ln$/.test(programName(argv[0] ?? ''));
+
+/** The links `ln` makes on a line, by every name each could get: the last operand's, or one inside that folder. */
+function linksMadeOn(line: ShellLine, cwd: string, filledIn: (word: string) => string[]): MadeLink[] {
+  const paths = (word: string) => filledIn(word).flatMap((filled) => pathForms(filled));
+  return line.commands.filter(isLn).flatMap(({ argv: [, ...args] }) => {
+    const isSymbolic = args.some((a) => /^-[^-]*s|^--s/.test(a));
+    const places = copies(args);
+    const targets = operandsOf(args).filter((operand) => !places.includes(operand));
+    const folders = (places.length ? places : ['.']).flatMap(paths);
+    return folders.flatMap((place) => {
+      const written = patternOf(place, cwd);
+      if (written === undefined) return [];
+      const at = physicalPath(cwd, written);
+      return targets.flatMap(paths).flatMap((target) => {
+        const inside = patternOf(basename(target), at) ?? `${at}/*`;
+        const made = (lookAt(at)?.isDirectory() ? [inside] : [at, inside]).map((link) => ({
+          at: link,
+          to: patternOf(target, isSymbolic ? dirname(link) : cwd),
+        }));
+        return made.filter((link) => link.to !== link.at); // one that leads to itself opens nothing
+      });
+    });
+  });
+}
+
+/** The links a pattern matches: a recursive reader goes through those that lead to a folder. */
+const linksNamed = (pattern: string, hidden: boolean): string[] =>
+  (filesNamed(pattern, '/', hidden) ?? []).filter((file) => file.isLink).map(({ path }) => path);
+
+/** Whether something in a folder, given by its real path, whose name starts with `start`, could be one of these. */
+const holdsOneOf = (folder: string, start: string, paths: string[]): boolean =>
+  couldBe(`${folder === '/' ? '' : folder}/${start}`, paths);
+
+/**
+ * Why a pattern may read a secret location by where its folders really lead: the written path of `link/*` names nothing
+ * of the folder behind the link. The folder before the first wildcard is resolved, and so is each one a wildcard
+ * matches. Folders that can't be resolved, or that are too many to look through, count as a reason. A file that is a
+ * link itself counts by what it leads to.
+ */
+function linkedSecretReason(pattern: string, { hidden, root }: { hidden: boolean; root: string }): string | undefined {
+  const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
+  const parts = pattern.split('/');
+  const wild = parts.findIndex((part) => WILDCARD.test(part));
+  const startOf = (name: string) => name.slice(0, Math.max(0, name.search(WILDCARD)));
+  // A folder that is no link is where its parent is, so of thousands side by side only the parent is looked up.
+  const parents = new Map<string, string | undefined>();
+  const realFolder = ({ path, isLink }: NamedFile): string | undefined => {
+    if (isLink !== false) return realTarget(path);
+    const parent = dirname(path);
+    if (!parents.has(parent)) parents.set(parent, realTarget(parent));
+    const real = parents.get(parent);
+    return real === undefined ? undefined : join(real, basename(path));
+  };
+  const reasonFor = (file: NamedFile, name: string): string | undefined => {
+    const folder = file.path;
+    const real = realFolder(file);
+    // A name no file can have is prose or code, and nothing is there to read.
+    if (real === undefined) return secretPathReason(folder, root);
+    if (!WILDCARD.test(name))
+      return lookAt(join(folder, name)) ? secretPathReason(join(folder, name), root) : undefined;
+    return holdsOneOf(real, startOf(name), secrets) ? 'may read a secret location' : undefined;
+  };
+  const first = reasonFor({ path: parts.slice(0, wild).join('/') || '/' }, parts[wild]);
+  if (first) return first;
+
+  const name = parts[parts.length - 1];
+  // `**` goes into no link, but a shell without that option reads it as `*`, which does.
+  const asStar = parts.map((part) => (part === '**' ? '*' : part));
+  const upToLast = (all: string[]) => all.slice(0, all[all.length - 2] === '**' ? -2 : -1).join('/');
+  for (const folders of new Set([upToLast(parts), upToLast(asStar)])) {
+    if (!WILDCARD.test(folders)) continue;
+    const found = filesNamed(folders, '/', hidden);
+    if (!found) return 'has a wildcard that matches in more folders than quail looks in';
+    const reason = firstReason(found, (folder) => reasonFor(folder, name));
+    if (reason) return reason;
+  }
+  const isCopy = (path: string) => basename(path).toLowerCase().includes('.corrupt-');
+  const files = filesNamed(asStar.join('/'), '/', hidden) ?? [];
+  return firstReason(files, ({ path, isLink }) => (isLink || isCopy(path) ? secretPathReason(path, root) : undefined));
+}
+
+/**
  * Why a command reads a secret location through the paths its words name: any word of any command or redirection
- * (`cat ~/.ssh/id_rsa`, `~/.s*`), or a folder a recursive reader walks that holds one (`grep -r . ~`).
+ * (`cat ~/.ssh/id_rsa`, `~/.s*`), or a folder a recursive reader walks that holds one (`grep -r . ~`). A word counts
+ * by its written path and by where the links in it lead, also those made on the line itself.
  */
 function commandSecretReason(line: ShellLine, cwd: string, root: string): string | undefined {
   const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
@@ -2505,12 +2609,41 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
       if (reason) return reason;
     }
 
+  const links = linksMadeOn(line, cwd, filledIn);
+  const hidden = HIDDEN_MATCH.test(line.texts[0]);
+  /** Where a word leads through links, or undefined when that can't be told. None for one whose written path says it. */
+  const ledTo = (word: string): string[] | undefined => {
+    const patterns = pathForms(word).flatMap((form) => patternOf(form, cwd) ?? []);
+    const led = patterns
+      .filter((pattern) => links.length || WILDCARD.test(pattern) || pattern.includes('/../'))
+      .map((pattern) => pathsThrough(pattern, links));
+    return led.includes(undefined) ? undefined : led.flatMap((paths) => paths ?? []);
+  };
+  // Making a link reads nothing, so what `ln` itself names counts only as it is written.
+  const read = line.commands.filter((command) => !isLn(command)).flatMap(({ argv }) => argv);
+  const followed = new Set([...read, ...line.redirects.map((r) => r.target)].flatMap(filledIn));
+  for (const word of followed) {
+    const led = ledTo(word);
+    if (!led) return `goes through a link made on the same line, so quail can't tell what it reads (${word})`;
+    const reason = firstReason(led, (path) => {
+      if (!WILDCARD.test(path)) return secretPathReason(path, root);
+      const linked = linkedSecretReason(path, { hidden, root });
+      if (linked) return `${linked} (${word})`;
+      return firstReason(wordPaths(path, cwd), (wordPath) => envGlobReason(path, wordPath, root));
+    });
+    if (reason) return reason;
+  }
+
   for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
-    const folders = command.argv.slice(1).flatMap((w) => filledIn(w).flatMap((filled) => wordPaths(filled, cwd)));
-    for (const { path, partial } of [...folders, { path: resolve(cwd), partial: false }]) {
-      const reason = partial ? undefined : searchSecretReason(path, root);
-      if (reason) return reason;
-    }
+    const filled = command.argv.slice(1).flatMap(filledIn);
+    const written = filled
+      .flatMap((word) => wordPaths(word, cwd))
+      .flatMap(({ path, partial }) => (partial ? [] : [path]));
+    const matched = filled
+      .flatMap((word) => ledTo(word) ?? [])
+      .flatMap((path) => (WILDCARD.test(path) ? linksNamed(path, hidden) : [path]));
+    const reason = firstReason([...written, ...matched, resolve(cwd)], (path) => searchSecretReason(path, root));
+    if (reason) return reason;
   }
 }
 

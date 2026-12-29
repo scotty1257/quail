@@ -14,7 +14,7 @@ type Step = ((char: string) => boolean) | 'any';
 const BRACKETS = /^\[[!^]?\]?(?:\[:\w+:\]|[^\]])*\]/;
 
 /** Characters that make a path segment a wildcard. */
-const WILDCARD = /[*?[]/;
+export const WILDCARD = /[*?[]/;
 
 /** A file or folder a word matches. `isLink` is unknown for a name that is written out after the wildcard (`*\/.env`). */
 export interface NamedFile {
