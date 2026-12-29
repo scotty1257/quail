@@ -257,3 +257,31 @@ describe.runIf(process.platform === 'darwin')('the find bar', () => {
     expect(got.inDock.moved).toBe(0);
   }, 60_000);
 });
+
+/** A long conversation whose rows the browser leaves undrawn off screen, each taking 300px until it is drawn. */
+const UNDRAWN = `<div role="main"><div class="scroller"><div class="lines">${Array.from(
+  { length: 60 },
+  (_, i) => `<section><p>${i === 30 ? 'needle' : 'line'} ${i}</p></section>`,
+).join('')}</div></div></div>`;
+const UNDRAWN_CSS = `
+  body { margin: 0; } .find-bar { position: fixed; top: 0; right: 0; height: 38px; }
+  .scroller { height: 600px; overflow-y: auto; } .scroller p { margin: 0; height: 900px; }
+  section { content-visibility: auto; contain-intrinsic-block-size: auto 300px; }`;
+
+describe.runIf(process.platform === 'darwin')('a match among rows not drawn yet', () => {
+  it('stays in the part that shows once the rows around it take their real heights', async () => {
+    const got = await page(
+      `
+      await menu('find');
+      await type('needle');
+      const [match] = CSS.highlights.get('quail-find-current');
+      const { top, bottom } = match.getBoundingClientRect();
+      return { count: count(), top, bottom };`,
+      UNDRAWN,
+      UNDRAWN_CSS,
+    );
+    expect(got.count).toBe('1 of 1');
+    expect(got.top).toBeGreaterThanOrEqual(48);
+    expect(got.bottom).toBeLessThanOrEqual(552);
+  }, 60_000);
+});

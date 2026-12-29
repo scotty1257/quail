@@ -203,6 +203,26 @@ export function revealMatch(match: Range, bar?: Element | null): void {
   }
 }
 
+/** How many frames after a jump the match is looked after: rows the jump draws first take their real heights in them. */
+const SETTLING_FRAMES = 3;
+
+let settling: number | undefined;
+
+/**
+ * revealMatch, and again over the next frames if the match left the part that shows: in the Quail app the rows around
+ * it may never have been drawn (resting.ts), and as they take their real heights they push it away. The next match
+ * revealed takes over.
+ */
+export function revealAndSettle(match: Range, bar?: Element | null): void {
+  if (settling !== undefined) cancelAnimationFrame(settling);
+  let left = SETTLING_FRAMES;
+  const reveal = () => {
+    revealMatch(match, bar);
+    settling = left-- > 0 ? requestAnimationFrame(reveal) : undefined;
+  };
+  reveal();
+}
+
 /** What floats over a conversation's end: the composer and the cards docked on it (views/Conversation.tsx). */
 const DOCK = '.dock';
 
