@@ -748,8 +748,8 @@ quail assistant pause 1h       # or pause 8:00; pause alone lasts until you type
 quail assistant off
 ```
 
-The assistant is still being built. So far it follows your calendar, your reminders and the weather, and starts nothing by
-itself. A card waits for you only after you had quail ask again for something that was not done, with
+The assistant is still being built. So far it follows your calendar, your reminders, your mail and the weather, and starts
+nothing by itself. A card waits for you only after you had quail ask again for something that was not done, with
 `quail assistant again 41`. It works while the Quail app is open, or while `quail keep` runs in a terminal. A Quail app
 that is open already hears that you turned it on when your Mac wakes, when you save a setting in it, or when it next
 starts.
@@ -768,14 +768,20 @@ first looks itself, some minutes after the longest it could take, and only while
 quail mail setup         # connect your account
 quail mail test          # sign in again and say how it went
 quail mail test --send   # and send yourself a mail, after asking
-quail mail remove        # forget the account and its password
+quail mail remove        # forget the account, its password and the mails quail kept
 ```
 
-This is for the assistant that is still being built: quail doesn't read or answer your mail yet. Setup knows the servers
-of Gmail, iCloud and Fastmail by your address, and asks for those of any other provider. These three want an app
-password, not the one you sign in with; setup says where to make one. It signs in to read and to send, looks at the
-senders of your newest mails to see whether your server says who a mail is really from, and saves nothing unless both
-work. It marks, moves and sends nothing.
+This is for the assistant that is still being built. Setup knows the servers of Gmail, iCloud and Fastmail by your
+address, and asks for those of any other provider. These three want an app password, not the one you sign in with; setup
+says where to make one. It signs in to read and to send, looks at the senders of your newest mails to see whether your
+server says who a mail is really from, and saves nothing unless both work. It marks, moves and sends nothing.
+
+With `sources.mail = true` and the assistant on, the Quail app or `quail keep` then follows your Inbox and what you send.
+It doesn't answer your mail or tell you about it yet. It begins with the last two weeks, at most 1,000 mails in each of
+the two, and then reads each mail as it comes. It marks, moves and deletes nothing at the server. The mails are kept in
+quail's database: their text goes after 30 days, and all of it when you type `quail mail remove` or set up another
+mailbox. When the server keeps refusing to let quail in, quail stops trying, so that your account isn't locked:
+`quail mail test` says what is wrong, and after `quail mail setup` it goes on.
 
 The account goes to `[mail]` in config.toml, and the password to `~/.config/quail/mail-password`, which only you can
 read. quail signs in over an encrypted connection or not at all, except to a server on this Mac. The password is only for
@@ -988,7 +994,7 @@ Other settings worth knowing:
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file, except when it holds something you don't share under `[share]` |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
-| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `quail assistant setup` asks what you want from it and sets what that needs (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)). `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` does nothing so far. `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
+| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `quail assistant setup` asks what you want from it and sets what that needs (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)). `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` needs [your mail account](#your-mail-account-quail-mail). `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them, and a browser can't change them. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
 
