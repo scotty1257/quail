@@ -106,7 +106,7 @@ and Health says the keys exported in `~/.zshrc` are missing.
 
 **Settings for the person at the Mac.** Settings can change the machine settings a browser can't: `local.*`,
 auto-approve, the sandbox and permissions, and those of the assistant that is being built (`assistant.*`, `sources.*`,
-`share.*`, `models.assistant` and `mail.*`), which do nothing you can see yet. So can `/tune`, whose loading values (the
+`share.*`, `models.assistant` and `mail.*`), which do little you can see yet. So can `/tune`, whose loading values (the
 context window, the prompt batch size) and Reload model a browser doesn't have. Settings shows where config.toml is,
 with **Open config.toml**, the app's version, and the engine's last output whenever the engine has stopped unexpectedly
 since Quail opened. Passkeys and devices aren't in the app; memory sync with quail.fly still works once
