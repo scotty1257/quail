@@ -877,13 +877,15 @@ function listenToPages(): void {
     writeJson(recentFile(), changed);
     updateMenu();
   });
-  answer(IPC.setFolderEgg, (_event, path, value) => {
+  answer(IPC.setFolderEgg, (_event, path, value): boolean => {
     const egg = asEggLook(value);
     // null is the automatic egg; anything else that is no egg changes nothing.
-    if (typeof path !== 'string' || (!egg && value !== null)) return;
+    if (typeof path !== 'string' || (!egg && value !== null)) return false;
     const list = recentFolders();
     const changed = withEgg(list, path, egg);
-    if (changed !== list) writeJson(recentFile(), changed);
+    if (changed === list) return false;
+    writeJson(recentFile(), changed);
+    return true;
   });
   answer(IPC.terminalOpen, (event, value): TerminalOpened => {
     const request = asTerminalOpenRequest(value);

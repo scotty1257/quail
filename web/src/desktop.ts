@@ -171,8 +171,8 @@ export interface DesktopBridge {
   forgetFolder(path: string): Promise<void>;
   /** Pins a folder of the recent list, or unpins it. One the list does not hold is left alone. */
   pinFolder?(path: string, pinned: boolean): Promise<void>;
-  /** Gives a folder of the recent list this egg, or with null the one of its path. One not in the list is left alone. */
-  setFolderEgg?(path: string, egg: EggLook | null): Promise<void>;
+  /** Gives a folder of the recent list this egg, or with null the one of its path. Whether the list holds it. */
+  setFolderEgg?(path: string, egg: EggLook | null): Promise<boolean>;
   /** Records that a conversation started in a folder, for the recent list. */
   opened(folder: OpenedFolder): void;
   state(s: WindowState): void;

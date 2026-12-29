@@ -918,12 +918,12 @@ describe('Pinning a folder', () => {
     const egg = { shell: 'sky', marks: 'navy', pattern: 'bands', seed: 7 };
     const eggs = () => (fromPage(home, IPC.recentFolders) as unknown as RecentFolder[]).map((f) => f.egg);
     fromPage(home, IPC.pinFolder, older, true);
-    fromPage(home, IPC.setFolderEgg, older, { ...egg, more: 'x' });
+    expect(fromPage(home, IPC.setFolderEgg, older, { ...egg, more: 'x' })).toBe(true);
     expect(eggs()).toEqual([undefined, egg]);
     const untouched = `${readFileSync(recentFile(), 'utf8')}\n\n`;
     writeFileSync(recentFile(), untouched);
     const asks = [[older], [older, 'sky'], [older, { ...egg, shell: 'opal' }], [tmpdir(), egg], [[older], egg], []];
-    for (const ask of asks) fromPage(home, IPC.setFolderEgg, ...ask);
+    for (const ask of asks) expect(fromPage(home, IPC.setFolderEgg, ...ask)).toBe(false);
     expect(readFileSync(recentFile(), 'utf8')).toBe(untouched);
     const elsewhere = { sender: home.webContents, senderFrame: { parent: null, url: 'https://example.com/' } };
     expect(() => fake.listeners.get(IPC.setFolderEgg)?.(elsewhere, older, null)).toThrow('only its own pages');

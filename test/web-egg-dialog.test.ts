@@ -33,6 +33,10 @@ const chosen = () =>
     .map((node) => node.textContent)
     .join(' ');
 
+/** Which of the three sets can't be chosen from. */
+const disabledSets = () =>
+  page.win.document.querySelectorAll('.egg-set').map((set) => set.getAttribute('disabled') !== null);
+
 /** Presses Save, which submits the form. */
 async function save() {
   page.controls('Save')[0].focus();
@@ -134,14 +138,39 @@ describe('Customize egg…', () => {
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
     expect(page.text()).toContain('No folders yet.');
     expect(chosen()).toBe('Rose Navy Bands');
+    await save();
+    expect(form()?.textContent).toContain('no longer in your projects');
+  });
+
+  it('lets nothing be chosen while a save is out, and its late answer closes no other project’s dialog', async () => {
+    let answer = (_refused?: Error) => {};
+    const setFolderEgg = () => new Promise<void>((resolve, reject) => (answer = (e) => (e ? reject(e) : resolve())));
+    const folders = [folderAt(SITE, 2, { egg: EGG }), folderAt('/Users/me/notes', 1)];
+    const o = projectsWorld({ folders, before: { setFolderEgg } });
+    await page.show(o.app(views));
+    const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    for (const refused of [undefined, refusal('No luck.')]) {
+      await page.press('Customize egg: site');
+      await page.press('Surprise me');
+      await save();
+      expect(disabledSets()).toEqual([true, true, true]);
+      await page.press('Cancel');
+      await page.press('Customize egg: notes');
+      answer(refused);
+      await settle();
+      expect(form()).not.toBeNull();
+      expect(form()?.textContent).not.toContain('No luck.');
+      await page.press('Cancel');
+    }
+    expect(page.text()).toContain('No luck.');
   });
 
   it('has no marking colours to choose for a plain egg', async () => {
     await opened(EGG);
     const sets = () =>
       page.win.document.querySelectorAll('.egg-set').map((set) => set.getAttribute('disabled') !== null);
-    expect(sets()).toEqual([false, false, false]);
+    expect(disabledSets()).toEqual([false, false, false]);
     await page.press('Plain');
-    expect(sets()).toEqual([false, true, false]);
+    expect(disabledSets()).toEqual([false, true, false]);
   });
 });

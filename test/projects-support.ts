@@ -116,7 +116,9 @@ export function projectsWorld(o: World = {}) {
     },
     setFolderEgg: async (path, egg) => {
       await heard('setFolderEgg', [path, egg]);
+      const isListed = world.folders.some((f) => f.path === path);
       world.folders = world.folders.map((f) => (f.path === path ? { ...f, egg: egg ?? undefined } : f));
+      return isListed;
     },
     chooseFolder: async () => {
       await heard('chooseFolder', undefined);

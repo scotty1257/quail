@@ -1,6 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { type CSSProperties, type ReactNode, useId, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { eggSeed } from '../../../src/art/egg';
 import { automaticLook, type EggLook, MARKS, PATTERNS, randomLook, SHELLS } from '../../../src/art/egglook';
 import { nameInOneLine } from '../../../src/util/text';
@@ -30,12 +30,15 @@ export function EggDialog({
   project,
   onSave,
   onClose,
+  onLateError,
 }: {
   project?: Project;
   onSave: SetEgg;
   onClose: () => void;
+  /** Hears why a save was refused once its dialog had been closed. */
+  onLateError: (message: string) => void;
 }): ReactNode {
-  // The dialog keeps its contents while it fades out, after `project` is cleared.
+  // The heading keeps the project's name while the dialog closes, after `project` is cleared.
   const last = useRef(project);
   if (project) last.current = project;
   const shown = last.current;
@@ -48,26 +51,42 @@ export function EggDialog({
         title={<span className="egg-dialog-title">{`Egg for ${nameInOneLine(shown?.name ?? '')}`}</span>}
         onOpenChange={onOpenChange}
       />
-      {project && <EggForm project={project} onSave={onSave} onClose={onClose} />}
+      {project && <EggForm project={project} onSave={onSave} onClose={onClose} onLateError={onLateError} />}
     </Dialog>
   );
 }
 
 /**
  * The choices and their preview. An automatic egg stays as it is until something is chosen; until then the nearest
- * choices are marked (automaticLook), and the first one made goes on from them.
+ * choices are marked (automaticLook), and the first one made goes on from them. While a save is out nothing can be
+ * chosen, since the dialog closes on its answer; Cancel still closes it, and then the answer closes no other.
  */
-function EggForm({ project, onSave, onClose }: { project: Project; onSave: SetEgg; onClose: () => void }): ReactNode {
+function EggForm({
+  project,
+  onSave,
+  onClose,
+  onLateError,
+}: Parameters<typeof EggDialog>[0] & { project: Project }): ReactNode {
   const [egg, setEgg] = useState(project.egg);
   const [error, setError] = useState<string>();
   const [saving, runSave] = usePending();
   const save = useRef<HTMLButtonElement>(null);
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
   const look = egg ?? automaticLook(eggSeed(project.key));
   const choose = (choice: Partial<EggLook>) => setEgg({ ...look, ...choice });
   const submit = () => {
     if (isSameEgg(egg, project.egg)) return onClose();
     setError(undefined);
-    void saveAndClose(runSave, () => onSave(project, egg), onClose).catch((e: Error) => setError(e.message));
+    const close = () => isOpen.current && onClose();
+    void saveAndClose(runSave, () => onSave(project, egg), close).catch((e: Error) =>
+      isOpen.current ? setError(e.message) : onLateError(e.message),
+    );
   };
   return (
     <form
@@ -81,7 +100,12 @@ function EggForm({ project, onSave, onClose }: { project: Project; onSave: SetEg
       <div className="egg-choices">
         <div className="egg-preview">
           <ProjectEgg of={project.key} look={egg} className="egg-preview-art" />
-          <Button variant="secondary" label="Surprise me" onClick={() => setEgg(randomLook(look))} />
+          <Button
+            variant="secondary"
+            label="Surprise me"
+            isDisabled={saving}
+            onClick={() => setEgg(randomLook(look))}
+          />
         </div>
         <div className="egg-sets">
           <Choices
@@ -89,6 +113,7 @@ function EggForm({ project, onSave, onClose }: { project: Project; onSave: SetEg
             options={SHELLS}
             value={look.shell}
             onChoose={(shell) => choose({ shell })}
+            isDisabled={saving}
             draw={({ shell }) => <Swatch colour={shell} />}
           />
           <Choices
@@ -97,7 +122,7 @@ function EggForm({ project, onSave, onClose }: { project: Project; onSave: SetEg
             value={look.marks}
             onChoose={(marks) => choose({ marks })}
             // A plain egg has nothing to colour.
-            isDisabled={look.pattern === 'plain'}
+            isDisabled={saving || look.pattern === 'plain'}
             draw={({ colour }) => <Swatch colour={colour} />}
           />
           <Choices
@@ -105,6 +130,7 @@ function EggForm({ project, onSave, onClose }: { project: Project; onSave: SetEg
             options={PATTERNS}
             value={look.pattern}
             onChoose={(pattern) => choose({ pattern })}
+            isDisabled={saving}
             draw={({ id }) => <ProjectEgg of={project.key} look={{ ...look, pattern: id }} className="egg-sample" />}
           />
         </div>
@@ -113,7 +139,7 @@ function EggForm({ project, onSave, onClose }: { project: Project; onSave: SetEg
         <Button
           variant="ghost"
           label="Use automatic egg"
-          isDisabled={egg === undefined}
+          isDisabled={saving || egg === undefined}
           onClick={() => setEgg(undefined)}
         />
         <div className="egg-answers">

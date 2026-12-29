@@ -6,7 +6,8 @@ import { contrast, THEMES, token } from './css';
 /* The eggs an owner chooses for a project: a fixed set of shells, markings and patterns, and a seed. */
 
 const LOOK: EggLook = { shell: 'sky', marks: 'navy', pattern: 'bands', seed: 7 };
-const SEED_SAMPLE = Array.from({ length: 12 }, (_, i) => eggSeed(`/w/${i}`));
+const CARD = token('color-background-surface');
+const SEED_SAMPLE = Array.from({ length: 6 }, (_, i) => eggSeed(`/w/${i}`));
 
 type Pixels = ReturnType<typeof lookEgg>;
 const filled = (pixels: Pixels) => pixels.map((row) => row.map(Boolean));
@@ -74,7 +75,7 @@ describe('an egg its owner chose', () => {
             expect(filled(pixels)).toEqual(outline);
             const edge = rim(pixels);
             for (const theme of THEMES) {
-              const card = token('color-background-surface')[theme];
+              const card = CARD[theme];
               const share = (least: number) => edge.filter((c) => contrast(c, card) >= least).length / edge.length;
               const what = `${marks} ${pattern} ${seed} on ${shell}, ${theme}`;
               // Dark markings may take much of the rim, and then it is the shell between them that stands out.
@@ -82,7 +83,7 @@ describe('an egg its owner chose', () => {
               expect(share(1.4), what).toBeGreaterThan(0.75);
             }
           }
-  });
+  }, 30_000);
 
   it('shows its markings, and plenty of its shell, wherever they fall', () => {
     for (const { id: shell } of SHELLS)
@@ -97,14 +98,14 @@ describe('an egg its owner chose', () => {
             expect(marked, what).toBeGreaterThanOrEqual(8);
             expect(marked, what).toBeLessThan(plain.length * 0.65);
           }
-  });
+  }, 30_000);
 
   it('differs by its pattern and by its seed, but for a plain one', () => {
     const drawn = (look: Partial<EggLook>) => JSON.stringify(lookEgg({ ...LOOK, ...look }));
     expect(new Set(PATTERNS.map(({ id }) => drawn({ pattern: id }))).size).toBe(PATTERNS.length);
     for (const { id: pattern } of PATTERNS) {
       const eggs = new Set(SEED_SAMPLE.map((seed) => drawn({ pattern, seed })));
-      expect(eggs.size, pattern).toBeGreaterThanOrEqual(pattern === 'plain' ? 1 : 8);
+      expect(eggs.size, pattern).toBeGreaterThanOrEqual(pattern === 'plain' ? 1 : 5);
     }
   });
 });

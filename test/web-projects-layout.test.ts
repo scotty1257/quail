@@ -37,7 +37,7 @@ const PAGE = {
           recentFolders: async () => folders,
           forgetFolder: async (path) => void (folders = folders.filter((f) => f.path !== path)),
           pinFolder: async (path, pinned) => void (folders = folders.map((f) => (f.path === path ? { ...f, pinnedAt: pinned ? 1 : undefined } : f))),
-          setFolderEgg: async (path, egg) => void (folders = folders.map((f) => (f.path === path ? { ...f, egg } : f))),
+          setFolderEgg: async (path, egg) => { folders = folders.map((f) => (f.path === path ? { ...f, egg } : f)); return true; },
           chooseFolder: async () => undefined,
           reveal: (path) => asked.push(path),
         };
@@ -219,7 +219,12 @@ describe.runIf(process.platform === 'darwin')('the Projects page, in a real page
       const later = () => new Promise((resolve) => setTimeout(resolve, 500));
       await choose('two', 'Customize egg…');
       const isInside = dialog().contains(document.activeElement);
-      inDialog('Cancel').click();
+      const art = () => dialog().querySelector('.egg-preview canvas').toDataURL();
+      const [preview, shown] = [art(), cards()[1].querySelector('canvas').toDataURL()];
+      dialog().querySelector('input[value="clay"]').click();
+      await settled();
+      const preview2 = art();
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
       await later();
       const cancelled = { focus: focused(), isOpen: !!dialog(), isSame: pixels() === before };
       const egg = cards()[1].querySelector('.project-egg-button');
@@ -231,9 +236,11 @@ describe.runIf(process.platform === 'darwin')('the Projects page, in a real page
       await settled();
       inDialog('Save').click();
       await later();
-      return { isInside, cancelled, saved: { focus: focused(), isOpen: !!dialog(), isSame: pixels() === before } };`);
+      return { isInside, previewIsAsShown: preview === shown, previewFollows: preview2 !== preview, cancelled, saved: { focus: focused(), isOpen: !!dialog(), isSame: pixels() === before } };`);
     expect(got).toEqual({
       isInside: true,
+      previewIsAsShown: true,
+      previewFollows: true,
       cancelled: { focus: 'More for two', isOpen: false, isSame: true },
       saved: { focus: 'Customize egg: two', isOpen: false, isSame: false },
     });
