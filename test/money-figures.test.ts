@@ -1,0 +1,508 @@
+import { describe, expect, it } from 'vitest';
+import { balanceOn, type MoneyData, type Overview, overviewOf } from '../src/money/figures';
+import type { Account, Portfolio, Transaction } from '../src/money/types';
+
+let nextId = 1;
+const tx = (on: string, cents: number, category?: string, more: Partial<Transaction> = {}): Transaction => ({
+  id: nextId++,
+  accountId: 1,
+  on,
+  cents,
+  description: 'Shop',
+  merchant: 'Shop',
+  suggested: false,
+  ...(category !== undefined && { category }),
+  ...more,
+});
+const account = (id: number, kind: Account['kind'] = 'checking'): Account => ({ id, name: `Account ${id}`, kind });
+const known = (accountId: number, on: string, cents: number) => ({ accountId, on, cents });
+const money = (data: Partial<MoneyData>): MoneyData => ({
+  currency: 'EUR',
+  accounts: [account(1)],
+  balances: [],
+  transactions: [],
+  budgets: [],
+  ...data,
+});
+const overview = (transactions: Transaction[], month: string, today: string, more: Partial<MoneyData> = {}) =>
+  overviewOf(money({ transactions, ...more }), month, today);
+
+/** A portfolio with one holding for each [account, value]; no value: no price. */
+const portfolio = (...holdings: [accountId: number, cents?: number][]): Portfolio => ({
+  cents: holdings.reduce((sum, [, cents]) => sum + (cents ?? 0), 0),
+  costCents: 0,
+  asOf: 0,
+  holdings: holdings.map(([accountId, cents], i) => ({
+    id: i + 1,
+    accountId,
+    symbol: `S${i}`,
+    name: `S${i}`,
+    units: '1',
+    costCents: 0,
+    ...(cents !== undefined && { cents, price: cents / 100 }),
+  })),
+});
+
+/** Every number in `value`, however deep. */
+const numbersIn = (value: unknown): number[] =>
+  typeof value === 'number'
+    ? [value]
+    : value && typeof value === 'object'
+      ? Object.values(value).flatMap(numbersIn)
+      : [];
+
+/** What has to hold in every overview whose month has begun. */
+function expectAgreement(o: Overview): void {
+  for (const n of numbersIn(o)) expect(Number.isFinite(n) && !Object.is(n, -0)).toBe(true);
+  expect(o.pace.now.at(-1)).toBe(o.out.now);
+  expect(o.months).toHaveLength(12);
+  expect(o.months.at(-1)).toEqual({ month: o.month, in: o.in.now, out: o.out.now });
+  expect(o.left.now).toBe(o.in.now - o.out.now);
+}
+
+describe('money in and out', () => {
+  it('counts a transfer in neither, nor as uncategorised', () => {
+    const o = overview(
+      [tx('2026-03-02', -50000, undefined, { transferId: 99 }), tx('2026-03-02', 50000, undefined, { transferId: 98 })],
+      '2026-03',
+      '2026-03-31',
+    );
+    expect([o.in.now, o.out.now, o.uncategorised]).toEqual([0, 0, 0]);
+    expect([o.categories, o.merchants]).toEqual([[], []]);
+    expectAgreement(o);
+  });
+
+  it('takes Income and uncategorised positive amounts for money in, less Income taken back', () => {
+    const o = overview(
+      [
+        tx('2026-03-01', 200000, 'Income'),
+        tx('2026-03-02', 5000),
+        tx('2026-03-03', -1000, 'Income'),
+        tx('2026-03-04', -30000, 'Housing'),
+        tx('2026-03-05', -700),
+      ],
+      '2026-03',
+      '2026-03-31',
+    );
+    expect(o.in.now).toBe(204000); // 200000 + 5000 - 1000
+    expect(o.out.now).toBe(30700); // 30000 + 700
+    expect(o.left.now).toBe(173300);
+    expect(o.rate?.now).toBeCloseTo(173300 / 204000, 10);
+    expect(o.uncategorised).toBe(2);
+    expect(o.categories).toEqual([
+      { category: 'Housing', cents: 30000 },
+      { category: 'Uncategorised', cents: 700 },
+    ]);
+    expectAgreement(o);
+  });
+
+  it('lets a refund lower its category, merchant, day and budget', () => {
+    const o = overview(
+      [tx('2026-03-02', -8000, 'Shopping'), tx('2026-03-02', 3000, 'Shopping')],
+      '2026-03',
+      '2026-03-31',
+      { budgets: [{ category: 'Shopping', cents: 10000 }] },
+    );
+    expect(o.in.now).toBe(0);
+    expect(o.out.now).toBe(5000);
+    expect(o.categories).toEqual([{ category: 'Shopping', cents: 5000 }]);
+    expect(o.merchants).toEqual([{ merchant: 'Shop', cents: 5000 }]);
+    expect(o.days[1]).toEqual({ on: '2026-03-02', cents: 5000 });
+    expect(o.budgets).toEqual([{ category: 'Shopping', limit: 10000, spent: 5000 }]);
+  });
+
+  it('leaves out a category refunded past zero, which still lowers what went out', () => {
+    const o = overview(
+      [
+        tx('2026-03-02', -2000, 'Groceries', { merchant: 'Lidl' }),
+        tx('2026-03-03', 9000, 'Travel', { merchant: 'Airline' }),
+      ],
+      '2026-03',
+      '2026-03-31',
+      { budgets: [{ category: 'Travel', cents: 10000 }] },
+    );
+    expect(o.out.now).toBe(-7000); // 2000 - 9000
+    expect(o.left.now).toBe(7000);
+    expect(o.categories).toEqual([{ category: 'Groceries', cents: 2000 }]);
+    expect(o.merchants).toEqual([{ merchant: 'Lidl', cents: 2000 }]);
+    expect(o.budgets[0]?.spent).toBe(0);
+    expect(o.days[2]).toEqual({ on: '2026-03-03', cents: 0 });
+    expect(o.pace.now.slice(0, 4)).toEqual([0, 2000, -7000, -7000]);
+    expectAgreement(o);
+  });
+
+  it('has no savings rate without income', () => {
+    expect(overview([tx('2026-03-02', -2000, 'Travel')], '2026-03', '2026-03-31')).not.toHaveProperty('rate');
+    expect(overview([tx('2026-03-02', -2000, 'Income')], '2026-03', '2026-03-31')).not.toHaveProperty('rate');
+    // Income this month but not the one before: the rate stands without a comparison.
+    const o = overview([tx('2026-02-02', -5, 'Travel'), tx('2026-03-02', 2000, 'Income')], '2026-03', '2026-03-31');
+    expect(o.rate).toEqual({ now: 1 });
+  });
+
+  it('shows ten merchants, the most paid first', () => {
+    const paid = Array.from({ length: 12 }, (_, i) => tx('2026-03-02', -100 * (i + 1), 'Other', { merchant: `M${i}` }));
+    const { merchants } = overview(paid, '2026-03', '2026-03-31');
+    expect(merchants).toHaveLength(10);
+    expect(merchants[0]).toEqual({ merchant: 'M11', cents: 1200 });
+    expect(merchants[9]).toEqual({ merchant: 'M2', cents: 300 });
+  });
+});
+
+describe('periods', () => {
+  it('gives zeros for an empty month', () => {
+    const o = overview([], '2026-02', '2026-03-10');
+    expect(o).toMatchObject({
+      in: { now: 0 },
+      out: { now: 0 },
+      left: { now: 0 },
+      categories: [],
+      merchants: [],
+      unusual: [],
+      upcoming: [],
+      netWorth: [],
+    });
+    for (const figure of [o.in, o.out, o.left]) expect(figure).not.toHaveProperty('before');
+    expect(o.days).toHaveLength(28);
+    expect(o.pace.now).toEqual(Array(28).fill(0));
+    expectAgreement(o);
+  });
+
+  it('compares the month so far with the same days of the one before', () => {
+    const rows = [
+      tx('2026-02-10', -100, 'Travel'),
+      tx('2026-02-10', 1000, 'Income'),
+      tx('2026-02-11', -900, 'Travel'),
+      tx('2026-03-10', -300, 'Travel'),
+      tx('2026-03-10', 2000, 'Income'),
+      tx('2026-03-11', -5000, 'Travel'), // Still to come: ignored.
+    ];
+    const o = overview(rows, '2026-03', '2026-03-10');
+    expect(o.out).toEqual({ now: 300, before: 100 });
+    expect(o.in).toEqual({ now: 2000, before: 1000 });
+    expect(o.left).toEqual({ now: 1700, before: 900 });
+    expect(o.rate).toEqual({ now: 0.85, before: 0.9 });
+    expect(o.pace.now).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 300]);
+    expect(o.pace.before).toHaveLength(28);
+    expect(o.pace.before[9]).toBe(100);
+    expect(o.pace.before[27]).toBe(1000);
+    expect(o.days).toHaveLength(10);
+    expectAgreement(o);
+  });
+
+  it("compares the 31st with a shorter month's last day", () => {
+    const rows = [tx('2026-04-30', -700, 'Travel'), tx('2026-05-31', -200, 'Travel')];
+    expect(overview(rows, '2026-05', '2026-05-31').out).toEqual({ now: 200, before: 700 });
+  });
+
+  it('compares the last day of a short month with the same day, not with the whole month before', () => {
+    const rows = [tx('2026-01-28', -50, 'Travel'), tx('2026-01-31', -700, 'Travel'), tx('2026-02-28', -9, 'Travel')];
+    expect(overview(rows, '2026-02', '2026-02-28').out).toEqual({ now: 9, before: 50 });
+    expect(overview(rows, '2026-02', '2026-03-01').out).toEqual({ now: 9, before: 750 });
+  });
+
+  it('compares a month that is over whole with whole', () => {
+    // On 5 April, March still counts to its 31st, and February to its 28th.
+    const rows = [tx('2026-02-28', -700, 'Travel'), tx('2026-03-31', -200, 'Travel')];
+    const o = overview(rows, '2026-03', '2026-04-05');
+    expect(o.out).toEqual({ now: 200, before: 700 });
+    expect(o.pace.now).toHaveLength(31);
+    // February over: 28 days against the whole of January.
+    expect(overview([tx('2026-01-31', -50, 'Travel')], '2026-02', '2026-04-05').out).toEqual({ now: 0, before: 50 });
+  });
+
+  it('has nothing to compare with before the first transaction', () => {
+    const rows = [tx('2026-02-20', -700, 'Travel'), tx('2026-03-01', -200, 'Travel')];
+    expect(overview(rows, '2026-03', '2026-03-19').out).toEqual({ now: 200 });
+    expect(overview(rows, '2026-03', '2026-03-20').out).toEqual({ now: 200, before: 700 });
+    // An empty month after the first transaction was a real zero.
+    expect(overview(rows, '2026-05', '2026-05-20').out).toEqual({ now: 0, before: 0 });
+  });
+
+  it('lists 12 months, oldest first, across a year', () => {
+    const rows = [tx('2025-03-31', -1, 'Travel'), tx('2025-04-01', -20, 'Travel'), tx('2026-01-05', 300, 'Income')];
+    const { months } = overview(rows, '2026-03', '2026-03-10');
+    expect(months).toHaveLength(12);
+    expect(months[0]).toEqual({ month: '2025-04', in: 0, out: 20 });
+    expect(months[9]).toEqual({ month: '2026-01', in: 300, out: 0 });
+    expect(months[11]).toEqual({ month: '2026-03', in: 0, out: 0 });
+  });
+
+  it('gives zeros and no comparison for a month still to come', () => {
+    const o = overview([tx('2026-03-01', -200, 'Travel'), tx('2026-04-02', -5, 'Travel')], '2026-04', '2026-03-10');
+    expect([o.in, o.out, o.left]).toEqual([{ now: 0 }, { now: 0 }, { now: 0 }]);
+    expect([o.pace.now, o.days, o.categories, o.unusual]).toEqual([[], [], [], []]);
+    expect(o.uncategorised).toBe(0);
+    // March is under way: the days to come have no running total.
+    expect(o.pace.before).toEqual(Array(10).fill(200));
+  });
+});
+
+describe('unusual', () => {
+  it('compares each category with its average over the same days of three months', () => {
+    const rows = [
+      tx('2025-12-01', -300, 'Travel'),
+      tx('2026-01-02', -300, 'Travel'),
+      tx('2026-01-25', -9999, 'Travel'), // After the 10th: not in the same days.
+      tx('2026-02-03', -100, 'Travel'),
+      tx('2026-02-03', -600, 'Gifts'),
+      tx('2026-03-04', -900, 'Travel'),
+      tx('2026-03-04', -70),
+    ];
+    expect(overview(rows, '2026-03', '2026-03-10').unusual).toEqual([
+      { category: 'Travel', cents: 900, usual: 233 }, // (300 + 300 + 100) / 3
+      { category: 'Gifts', cents: 0, usual: 200 }, // 600 / 3
+      { category: 'Uncategorised', cents: 70, usual: 0 },
+    ]);
+  });
+
+  it('counts a month refunded past zero as nothing', () => {
+    const rows = [
+      tx('2025-12-01', -300, 'Travel'),
+      tx('2026-01-02', 5000, 'Travel'),
+      tx('2026-02-03', -300, 'Travel'),
+      tx('2026-03-04', 100, 'Travel'),
+    ];
+    expect(overview(rows, '2026-03', '2026-03-10').unusual).toEqual([{ category: 'Travel', cents: 0, usual: 200 }]);
+  });
+
+  it('is empty without transactions in or before the first of the three months', () => {
+    const rows = [tx('2026-01-01', -300, 'Travel'), tx('2026-03-04', -900, 'Travel')];
+    expect(overview(rows, '2026-03', '2026-03-10').unusual).toEqual([]);
+    // Late in the first month is enough.
+    expect(overview([tx('2025-12-31', -1, 'Fees'), ...rows], '2026-03', '2026-03-10').unusual).toEqual([
+      { category: 'Travel', cents: 900, usual: 100 },
+    ]);
+  });
+
+  it('shows six, and none that is as usual', () => {
+    const same = ['2025-12-01', '2026-01-01', '2026-02-01', '2026-03-01'].map((on) => tx(on, -500, 'Housing'));
+    const odd = Array.from({ length: 7 }, (_, i) => tx('2026-03-02', -100 * (i + 1), `C${i}`));
+    const { unusual } = overview([...same, ...odd], '2026-03', '2026-03-10');
+    expect(unusual.map((u) => u.category)).toEqual(['C6', 'C5', 'C4', 'C3', 'C2', 'C1']);
+  });
+});
+
+describe('balanceOn', () => {
+  const data = money({
+    balances: [known(1, '2026-03-20', 5000), known(1, '2026-03-10', 1000)],
+    transactions: [
+      tx('2026-03-05', -100),
+      tx('2026-03-08', -200),
+      tx('2026-03-10', -400),
+      tx('2026-03-12', 50),
+      tx('2026-03-25', -1000),
+      tx('2026-03-12', 7777, undefined, { accountId: 2 }),
+    ],
+  });
+  it.each([
+    ['2026-03-04', undefined], // Before the first transaction.
+    ['2026-03-05', 1600], // 1000 + 400 + 200
+    ['2026-03-07', 1600],
+    ['2026-03-08', 1400], // 1000 + 400
+    ['2026-03-10', 1000], // Known at the end of the day, that day's transaction included.
+    ['2026-03-12', 1050],
+    ['2026-03-19', 1050],
+    ['2026-03-20', 5000], // The later known balance takes over.
+    ['2026-03-25', 4000],
+    ['2027-01-01', 4000],
+  ])('is worked out for %s', (on, cents) => {
+    expect(balanceOn(1, data, on)).toBe(cents);
+  });
+
+  it('starts at the balance when no transaction comes before it, and is unknown without one', () => {
+    const later = money({ balances: [known(1, '2026-03-10', 1000)], transactions: [tx('2026-03-12', 50)] });
+    expect(balanceOn(1, later, '2026-03-09')).toBeUndefined();
+    expect(balanceOn(1, later, '2026-03-10')).toBe(1000);
+    expect(balanceOn(2, later, '2026-03-10')).toBeUndefined();
+  });
+
+  it('counts transfers', () => {
+    const moved = money({
+      balances: [known(1, '2026-03-10', 1000)],
+      transactions: [tx('2026-03-12', -300, undefined, { transferId: 9 })],
+    });
+    expect(balanceOn(1, moved, '2026-03-12')).toBe(700);
+  });
+});
+
+describe('net worth', () => {
+  const sumOf = (o: Overview) => o.accounts.reduce((sum, a) => sum + (a.balance?.cents ?? Number.NaN), 0);
+
+  it('adds up every account by day, with loans and cards lowering it', () => {
+    const o = overviewOf(
+      money({
+        accounts: [account(1), account(2, 'loan'), account(3, 'card')],
+        balances: [known(1, '2026-03-02', 10000), known(2, '2026-03-03', -7000), known(3, '2026-03-04', -500)],
+        transactions: [
+          tx('2026-03-01', -100),
+          tx('2026-03-05', -1000, undefined, { transferId: 9 }),
+          tx('2026-03-05', 1000, undefined, { accountId: 2, transferId: 8 }),
+          tx('2026-03-06', -40, 'Travel', { accountId: 3 }),
+          tx('2026-03-08', -9999), // Still to come.
+        ],
+      }),
+      '2026-01', // Whatever month is shown.
+      '2026-03-07',
+    );
+    expect(o.netWorth).toEqual([
+      { on: '2026-03-04', cents: 2500 }, // The first day all three are known: 10000 - 7000 - 500
+      { on: '2026-03-05', cents: 2500 }, // Paying off a loan moves nothing.
+      { on: '2026-03-06', cents: 2460 },
+      { on: '2026-03-07', cents: 2460 },
+    ]);
+    expect(o.accounts.map((a) => a.balance)).toEqual([
+      { cents: 9000, on: '2026-03-02' },
+      { cents: -6000, on: '2026-03-03' },
+      { cents: -540, on: '2026-03-04' },
+    ]);
+    expect(sumOf(o)).toBe(2460);
+  });
+
+  it('is empty when an account has no balance, or none yet', () => {
+    const accounts = [account(1), account(2)];
+    const transactions = [tx('2026-03-01', -5, undefined, { accountId: 2 })];
+    const of = (...balances: MoneyData['balances']) =>
+      overviewOf(money({ accounts, balances, transactions }), '2026-03', '2026-03-07');
+    const o = of(known(1, '2026-03-02', 100));
+    expect(o.netWorth).toEqual([]);
+    expect(o.accounts[0]?.balance).toEqual({ cents: 100, on: '2026-03-02' });
+    expect(o.accounts[1]).not.toHaveProperty('balance');
+    // A balance dated tomorrow isn't known today, though the account carries it.
+    const early = overviewOf(
+      money({
+        accounts: [account(1), { ...account(2), balance: { cents: 1, on: '2026-03-08' } }],
+        balances: [known(1, '2026-03-02', 100), known(2, '2026-03-08', 1)],
+        transactions,
+      }),
+      '2026-03',
+      '2026-03-07',
+    );
+    expect(early.netWorth).toEqual([]);
+    expect(early.accounts[1]).not.toHaveProperty('balance');
+    expect(overviewOf(money({ accounts: [] }), '2026-03', '2026-03-07').netWorth).toEqual([]);
+  });
+
+  it('agrees with balanceOn on every day', () => {
+    const data = money({
+      accounts: [account(1), account(2)],
+      balances: [known(1, '2026-02-20', 900), known(1, '2026-03-03', 150), known(2, '2026-02-10', 40)],
+      transactions: [
+        tx('2026-02-05', 11),
+        tx('2026-02-05', 12),
+        tx('2026-02-05', 5, undefined, { accountId: 2 }),
+        tx('2026-02-20', 13),
+        tx('2026-02-28', -14),
+        tx('2026-03-03', 15),
+        tx('2026-03-04', -16),
+        tx('2026-03-04', -17, undefined, { accountId: 2 }),
+      ],
+    });
+    const { netWorth } = overviewOf(data, '2026-03', '2026-03-10');
+    expect(netWorth[0]?.on).toBe('2026-02-05');
+    expect(netWorth).toHaveLength(34); // 24 days of February and 10 of March
+    for (const { on, cents } of netWorth) {
+      expect(cents).toBe((balanceOn(1, data, on) as number) + (balanceOn(2, data, on) as number));
+    }
+  });
+
+  describe('with investments', () => {
+    const accounts = [account(1), account(2, 'investment'), account(3, 'investment')];
+    const balances = [known(1, '2026-03-01', 1000), known(2, '2026-03-01', 200), known(3, '2026-03-01', 30)];
+    const investmentValues = [
+      { on: '2026-03-04', cents: 500 },
+      { on: '2026-03-02', cents: 400 },
+    ];
+    const of = (more: Partial<MoneyData>, today = '2026-03-06') =>
+      overviewOf(money({ accounts, balances, ...more }), '2026-03', today);
+    const cents = (o: Overview) => o.netWorth.map((p) => p.cents);
+
+    it('uses the stored values, and the prices of today', () => {
+      const o = of({ investmentValues, investments: portfolio([2, 350], [2, 200], [3, 50]) });
+      // Typed balances on the 1st (1000 + 200 + 30), then 400, 400, 500, 500, and today's 600.
+      expect(cents(o)).toEqual([1230, 1400, 1400, 1500, 1500, 1600]);
+      expect(o.accounts.map((a) => a.balance)).toEqual([
+        { cents: 1000, on: '2026-03-01' },
+        { cents: 550, on: '2026-03-06' },
+        { cents: 50, on: '2026-03-06' },
+      ]);
+      expect(sumOf(o)).toBe(o.netWorth.at(-1)?.cents);
+      expect(o.investments?.cents).toBe(600);
+    });
+
+    it('keeps an investment account without holdings an ordinary one', () => {
+      const o = of({ investmentValues, investments: portfolio([2, 600]) });
+      expect(cents(o)).toEqual([1230, 1430, 1430, 1530, 1530, 1630]);
+      expect(sumOf(o)).toBe(1630);
+    });
+
+    it('starts at the first stored value when no balance was typed', () => {
+      const typed = balances.slice(0, 1);
+      const o = of({ balances: typed, investmentValues, investments: portfolio([2, 600], [3, 0]) });
+      expect(o.netWorth[0]).toEqual({ on: '2026-03-02', cents: 1400 });
+      // Nothing stored yet: today is the first day they are known.
+      expect(of({ balances: typed, investments: portfolio([2, 600], [3, 0]) }).netWorth).toEqual([
+        { on: '2026-03-06', cents: 1600 },
+      ]);
+    });
+
+    it('ends on the last stored day when a holding has no price', () => {
+      const investments = portfolio([2, 600], [2], [3, 50]);
+      const o = of({ investmentValues, investments });
+      expect(o.netWorth.at(-1)).toEqual({ on: '2026-03-04', cents: 1500 });
+      expect(o.accounts[1]).not.toHaveProperty('balance');
+      expect(o.accounts[2]?.balance).toEqual({ cents: 50, on: '2026-03-06' });
+      // Nothing stored: the typed balances hold until the day before.
+      expect(of({ investments }).netWorth.at(-1)).toEqual({ on: '2026-03-05', cents: 1230 });
+    });
+
+    it('ignores stored values without holdings, and those after today', () => {
+      expect(cents(of({ investmentValues }))).toEqual(Array(6).fill(1230));
+      expect(cents(of({ investmentValues, investments: portfolio([2, 1], [3, 2]) }, '2026-03-03'))).toEqual([
+        1230, 1400, 1003,
+      ]);
+    });
+  });
+});
+
+describe('upcoming', () => {
+  it('holds the bills due within 30 days, late ones too, soonest first', () => {
+    const paid = (merchant: string, ...days: string[]) => days.map((on) => tx(on, -1000, 'Other', { merchant }));
+    const rows = [
+      ...paid('Insurance', '2025-07-20', '2025-10-20', '2026-01-20'), // 20 April: 31 days off.
+      ...paid('Water', '2025-07-19', '2025-10-19', '2026-01-19'), // 19 April: 30 days off.
+      ...paid('Rent', '2025-12-28', '2026-01-28', '2026-02-28'),
+      ...paid('Gym', '2025-12-15', '2026-01-15', '2026-02-15'), // Five days late.
+    ];
+    expect(overview(rows, '2026-01', '2026-03-20').upcoming.map((b) => [b.merchant, b.on])).toEqual([
+      ['Gym', '2026-03-15'],
+      ['Rent', '2026-03-28'],
+      ['Water', '2026-04-19'],
+    ]);
+  });
+});
+
+describe('a large example', () => {
+  it('gives an overview of 20,000 transactions in 10 accounts quickly', () => {
+    const start = Date.UTC(2017, 0, 1);
+    const day = (n: number) => new Date(start + n * 86_400_000).toISOString().slice(0, 10);
+    const categories = ['Groceries', 'Travel', 'Income', undefined];
+    const transactions = Array.from({ length: 20_000 }, (_, i) =>
+      tx(day((i * 7) % 3640), ((i * 37) % 9001) - 6000, categories[i % 4], {
+        accountId: (i % 10) + 1,
+        merchant: `M${i % 400}`,
+      }),
+    );
+    const accounts = Array.from({ length: 10 }, (_, i) => account(i + 1));
+    const balances = accounts.flatMap((a) => [known(a.id, day(1000), 5000), known(a.id, day(3000), 7000)]);
+    const data = money({ accounts, balances, transactions });
+    overviewOf(data, '2026-12', '2026-12-20');
+    const began = performance.now();
+    const o = overviewOf(data, '2026-12', '2026-12-20');
+    const took = performance.now() - began;
+    expectAgreement(o);
+    expect(o.netWorth.length).toBeGreaterThan(3500);
+    expect(o.netWorth.at(-1)?.cents).toBe(o.accounts.reduce((sum, a) => sum + (a.balance?.cents ?? 0), 0));
+    // Far above the few milliseconds it takes, so that a busy machine passes and a sum afresh for each day doesn't.
+    expect(took).toBeLessThan(1000);
+  });
+});
