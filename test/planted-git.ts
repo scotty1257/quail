@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { vi } from 'vitest';
-import { realTempDir, tempDir } from './helpers';
+import { gitThrough, realTempDir, tempDir } from './helpers';
 
 /*
  * Repositories whose own files have git start a program wherever it starts one, as a command in the sandbox can leave
@@ -132,4 +132,21 @@ export function ranIn(marker: string): string[] {
   const lines = existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean) : [];
   rmSync(marker, { force: true });
   return [...new Set(lines)].sort();
+}
+
+/**
+ * Puts a git in the place of the real one that has no switch for all hooks of an event, but one for each hook by its
+ * name: Apple's 2.54 is such a git, and Homebrew's 2.56 has both. Undo the PATH with vi.unstubAllEnvs.
+ */
+export function withoutEventSwitch(): void {
+  const events = 'hook.reference-transaction.enabled | hook.post-index-change.enabled';
+  const lines = [
+    'n=0',
+    'while [ "$n" -lt "${GIT_CONFIG_COUNT:-0}" ]; do',
+    '  eval "key=\\$GIT_CONFIG_KEY_$n"',
+    `  case "$key" in ${events}) export "GIT_CONFIG_KEY_$n=quail.unknown" ;; esac`,
+    '  n=$((n + 1))',
+    'done',
+  ];
+  gitThrough((real) => `${lines.join('\n')}\nexec ${real} "$@"`);
 }

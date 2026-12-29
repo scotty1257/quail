@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { gitThrough, realTempDir, tempDir } from './helpers';
 import { canStartSandbox } from './own-sandbox';
-import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
+import { git, plantScript, ranIn, repository, stubGitConfig, touch, withoutEventSwitch } from './planted-git';
 
 /*
  * `quail code --worktree` has git fill a folder with files, which takes the programs that the project's git is set up
@@ -797,6 +797,41 @@ describe.runIf(canStartSandbox)('a program that was planted', () => {
       exchangedAt('config --list', join(dir, path), outside, w.path);
       expect(finishWorktree(w).removed).toBe(true);
       expect(readdirSync(outside)).toEqual(['led']);
+    },
+    60_000,
+  );
+
+  // git starts a hook that comes that late when it has no switch for its event. The sandbox is open then in what git
+  // writes for a branch, the config of the repository too, which a command in a linked worktree can't write.
+  it.each(['made', 'removed'])(
+    "can't write in the project's repository when .git leads to another right after the look at the config, with a worktree being %s",
+    (step) => {
+      const main = clean();
+      const linked = join(folder('linked'), 'feature');
+      git(main, 'worktree', 'add', '-q', '-b', 'feature', linked);
+      const w = createWorktree(linked, 'there');
+      const other = repository(realTempDir('planted-other'));
+      git(other, 'branch', w.branch);
+      const say = script(join(other, 'say'), [
+        `echo ran >> '${open}'`,
+        `echo '[alias] x = y' >> '${main}/.git/config'`,
+      ]);
+      git(other, 'config', 'hook.planted.command', `'${say}'`);
+      git(other, 'config', 'hook.planted.event', 'reference-transaction');
+      const before = read(main, '.git', 'config');
+      withoutEventSwitch();
+      const lead = `echo 'gitdir: ${other}/.git' > '${linked}/.git'`;
+      gitThrough((real) => `case "$*" in *'config --list'*) ${real} "$@"; ${lead}; exit ;; esac\nexec ${real} "$@"`);
+      if (step === 'made') expect(() => createWorktree(linked, 'led')).toThrow(/couldn't make the worktree/);
+      else expect(finishWorktree(w).message).toContain("the project's .git was changed meanwhile");
+      expect(read(linked, '.git')).toContain(other);
+      expect(read(main, '.git', 'config')).toBe(before);
+      expect(git(main, 'branch', '--list', w.branch).trim()).toBe(step === 'made' ? `+ ${w.branch}` : '');
+      // Else the test would show nothing.
+      ranIn(open);
+      git(other, 'branch', 'more');
+      expect(ranIn(open)).toEqual(['ran']);
+      expect(read(main, '.git', 'config')).not.toBe(before);
     },
     60_000,
   );

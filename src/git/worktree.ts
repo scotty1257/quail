@@ -46,10 +46,15 @@ const BRANCH_STORES = [
  * The same for git's words that make or delete a branch. The hook that git has for it (reference-transaction) is off.
  * `common` is the repository's own folder as it was found to be the project's: a command that was left running can lead
  * `.git` to another repository at any moment, and git may write in none but this one.
+ *
+ * git is told that folder too, and doesn't look for it again: one without a switch for that event (ALWAYS in
+ * src/git/ask.ts) starts a hook that comes after the look at the config, and what it may write here is the config of the
+ * project's repository. In there only who can write that anyway can name one.
  */
 function changeBranch(root: string, common: string, args: string[]): string {
   const changes = BRANCH_STORES.map((name) => join(common, name));
-  return askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changes }).trim();
+  const repository = { GIT_DIR: common };
+  return askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changes, repository }).trim();
 }
 
 /**
@@ -325,7 +330,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     // Both are git's to make, but in the sandbox it can't: they hold other worktrees too.
     const folders = [all, join(common, 'worktrees')];
     makeFolders([join(root, '.quail'), folders[1]!], folders);
-    makeBranch(checkout, branch);
+    makeBranch(checkout, branch, base);
     git(root, ['worktree', 'add', path, branch]);
   } catch (e) {
     // git takes back a worktree that it couldn't fill with files, but for the folder itself, which its sandbox keeps in
@@ -340,14 +345,14 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
 }
 
 /**
- * Makes the session's branch at HEAD, unless it is there: `worktree add -b` would have git write the project's config for
- * it (branch.autoSetupMerge), which is closed in the sandbox.
+ * Makes the session's branch at the commit `base`, unless it is there: `worktree add -b` would have git write the
+ * project's config for it (branch.autoSetupMerge), which is closed in the sandbox.
  */
-function makeBranch({ root, common }: Checkout, branch: string): void {
+function makeBranch({ root, common }: Checkout, branch: string, base: string): void {
   try {
-    ask(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+    ask(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { GIT_DIR: common });
   } catch {
-    changeBranch(root, common, ['--no-track', branch, 'HEAD']);
+    changeBranch(root, common, ['--no-track', branch, base]);
   }
 }
 

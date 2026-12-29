@@ -33,7 +33,9 @@ export interface Ask {
    * What git has to write in the repository to change it (`branch -D`), by its real path: the sandbox is open there as
    * well. macOS goes by where a write really ends, so git can't be led out of these by a link that takes the place of a
    * folder in the meantime: it writes logs and branches through one. The command must be one that only starts hooks,
-   * which are off whatever their names (ALWAYS). A filter that comes after the listing could write the config too.
+   * which are off whatever their names (ALWAYS). A filter that comes after the listing could write the config too. So
+   * could a hook with a git that has no switch for its event: `repository` has to say which one is asked, or a command
+   * could lead git to one of its own.
    */
   changes?: string[];
   /**
