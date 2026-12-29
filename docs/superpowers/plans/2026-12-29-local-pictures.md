@@ -15,7 +15,7 @@
 - The prompt is passed on byte for byte. No filter, rewriting, classifier or refusal text anywhere.
 - With `images.local` on, on a Mac, no failure ever falls back to OpenRouter. `/image` and the page never use OpenRouter at all.
 - Local drawing applies when `config.images.local && process.platform === 'darwin'`; otherwise `generate_image` works through OpenRouter exactly as today.
-- Quick: 8 steps, CFG 1, `negative_prompt: ""`, LoRA `turbo-8step.safetensors` at 1. Best: 35 steps, CFG 5, `negative_prompt: " "`, `lora: []`. Both: `er_sde`, `simple`, `flow_shift` 2.0, `embed_image_metadata: false`, `preview: "proj"`, `output_format: "png"`.
+- Quick: 8 steps, CFG 1, `negative_prompt: ""`, LoRA `turbo-8step.safetensors` at 1. Best: 35 steps, CFG 5, `negative_prompt: " "`, `lora: []`. Both: `er_sde`, `simple`, `flow_shift` 2.0, `embed_image_metadata: false`, `preview: "proj"`, `output_format: "png"`, `vae_tiling_params: { enabled: true, tile_size_w: 512, tile_size_h: 512, target_overlap: 0.25 }`.
 - Square 1024 × 1024, portrait 832 × 1248, landscape 1248 × 832. An edit: source's proportions, about 1024² points, sides divisible by 32.
 - Library: `join(dataDir(), 'pictures')`, folder 0700, files 0600, never synced.
 - `src/engine/**` named in CLAUDE.md is security-sensitive: anything but `client.operator === true` is refused.

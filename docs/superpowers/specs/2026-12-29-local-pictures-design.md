@@ -19,7 +19,7 @@ stable-diffusion.cpp `master-1352-400a530`, the v0.2 Q8_0 build, the 8-step Turb
 | 1024 × 1024, 8 steps, cold start included | 65 s |
 | 832 × 1248 with lettering, 8 steps | 52 s; the lettering was right |
 | Edit at 768 × 768 | 34 to 46 s (148 s at 1024 before the memory settings below) |
-| Best: 35 steps, CFG 5 | 9.3 s a step, so about 6 minutes (worked out from 4 steps) |
+| Best: 35 steps, CFG 5 | 353 s for the steps, about 6 minutes in all; 9 when the Mac was starved for memory, for the whole decode below |
 | Stop | 9 s to take effect |
 
 - **`flow_shift` must be 2.0** (the author of the model uses `ModelSamplingFlux` 0.6935, and e^0.6935 = 2.0).
@@ -28,7 +28,9 @@ stable-diffusion.cpp `master-1352-400a530`, the v0.2 Q8_0 build, the 8-step Turb
   read the prompt. The system's free memory fell from 68% to 45% while drawing, and to 23% for the last few seconds.
   With `--weight-residency-ttl` it was back at 67% within 14 s of the end. This replaces "unload the chat model first"
   from the conversation. The chat model was loaded but idle in the trial.
-- Without those settings the second request failed for memory.
+- **The picture is decoded in tiles** of 512 points with a quarter's overlap: 2.6 GB of working memory in place of 10.4 GB, and
+  7 to 8 s in place of 11. Decoding whole took 182 s once, with the Mac at 9% free memory.
+- Without the memory settings the second request failed for memory.
 - An add-on file must be a real file inside `--lora-model-dir`: a symlink that leads out of it is refused.
 
 ## What there is
@@ -77,7 +79,7 @@ them as chat models. `imageModel` keeps naming the OpenRouter model.
 | Quick | 8 | 1 | empty | turbo-8step at 1 |
 | Best | 35 | 5 | one space | none |
 
-Both: `er_sde`, `simple`, `flow_shift` 2.0. Square 1024 × 1024, portrait 832 × 1248, landscape 1248 × 832. An edit keeps
+Both: `er_sde`, `simple`, `flow_shift` 2.0, tiles of 512 with 0.25 overlap. Square 1024 × 1024, portrait 832 × 1248, landscape 1248 × 832. An edit keeps
 its picture's proportions at about one megapixel, sides divisible by 32.
 
 ## Approaches
