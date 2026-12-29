@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r33","method":"money.holding.save","params":{"id":3,"accountId":1,"symbol":"AAPL","units":"1.5","costCents":20000}}

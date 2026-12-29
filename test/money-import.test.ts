@@ -2,8 +2,10 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readCsv } from '../src/money/csv';
 import { closeMoneyDb, getMoneyDb } from '../src/money/db';
 import { applyImport, previewImport, undoImport } from '../src/money/import';
+import { readOfx } from '../src/money/ofx';
 import {
   listBalances,
   listTransactions,
@@ -430,5 +432,27 @@ describe('moves between your own accounts', () => {
     applyImport(current, csv(OUT));
     undoImport(applyImport(savings, csv(SPENT, SPENT, into('10'))).importId!);
     expect(all().map((t) => t.transferId)).toEqual([undefined]);
+  });
+});
+
+describe('an amount too large to keep', () => {
+  const why = 'Its amount is more than quail can keep.';
+
+  it('leaves its row of a CSV file out', () => {
+    const text =
+      'Date,Description,Amount\n2026-04-01,LIDL,-1.00\n2026-04-02,SLIP,-10000000000.01\n2026-04-03,RENT,-10000000000.00';
+    expect(readCsv(text)).toMatchObject({
+      kind: 'rows',
+      rows: [{ cents: -100 }, { cents: -1e12 }],
+      skipped: [{ line: 3, why }],
+    });
+  });
+
+  it('leaves its row and the balance of an OFX file out', () => {
+    const row = (amount: string) => `<STMTTRN>\n<DTPOSTED>20260401\n<TRNAMT>${amount}\n<NAME>LIDL\n</STMTTRN>\n`;
+    const balance = '<LEDGERBAL>\n<BALAMT>99999999999.00\n<DTASOF>20260401\n</LEDGERBAL>';
+    const read = readOfx(`<OFX>\n<CURDEF>GBP\n${row('-1.00')}${row('99999999999.00')}${balance}\n</OFX>`);
+    expect(read).toMatchObject({ rows: [{ cents: -100 }], skipped: [{ why }] });
+    expect(read).not.toHaveProperty('balance');
   });
 });

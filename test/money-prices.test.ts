@@ -247,6 +247,26 @@ describe('the portfolio', () => {
     expect(await portfolio(signal)).not.toHaveProperty('asOf');
   });
 
+  it('goes on with the prices it has when Yahoo takes too long, and has the new ones later', async () => {
+    await add('AAPL');
+    later(16 * MINUTE);
+    price('AAPL', 120);
+    let arrives = () => {};
+    const fetched = globalThis.fetch;
+    const held = new Promise<void>((resolve) => {
+      arrives = resolve;
+    });
+    vi.stubGlobal('fetch', async (input: string) => {
+      await held;
+      return fetched(input);
+    });
+    expect((await portfolio(signal, 5))?.holdings).toMatchObject([{ cents: 10000, stale: true }]);
+    arrives();
+    const next = await portfolio(signal);
+    expect(next?.holdings).toMatchObject([{ cents: 12000 }]);
+    expect(next?.holdings[0]).not.toHaveProperty('stale');
+  });
+
   it('ends only the wait of the caller that stopped', async () => {
     await add('AAPL');
     later(20 * MINUTE);

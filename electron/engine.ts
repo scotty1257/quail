@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { type Config, loadConfig } from '../src/config';
+import { closeMoneyDb } from '../src/money/db';
 import { closeDb, getDb } from '../src/store/db';
 import { messagePortFrames, type ParentChannel, runEngineProcess } from './engine-core';
 import { asMainToEngine } from './messages';
@@ -17,7 +18,7 @@ function main(): void {
     {
       config,
       roots: [homedir()],
-      closeDb,
+      closeDb: closeDatabases,
       parent: parentChannel(),
     },
     {
@@ -53,6 +54,15 @@ function openStore(): void {
     getDb();
   } catch (e) {
     process.stderr.write(`quail: ${e instanceof Error ? e.message : String(e)}\n`);
+  }
+}
+
+/** One that can't be closed doesn't keep the other open. */
+function closeDatabases(): void {
+  try {
+    closeMoneyDb();
+  } finally {
+    closeDb();
   }
 }
 

@@ -1,4 +1,5 @@
-import { BALANCE_ROW, calendarDay, isBalance, parseCents } from './cells';
+import { BALANCE_ROW, calendarDay, isBalance, isTooLarge, parseCents, TOO_LARGE } from './cells';
+import { MoneyRefusal } from './refusal';
 import type { Read, SkippedLine, StatementRow } from './types';
 
 /** Reads OFX and QFX statements: text in, rows out. QFX is OFX with Quicken's own fields added. */
@@ -46,6 +47,7 @@ function rowOf({ values }: Entry, currency: string | undefined): StatementRow | 
   if (!on) return "Its date can't be read.";
   const cents = centsOf(values.get('TRNAMT') ?? '');
   if (cents === undefined) return "Its amount can't be read.";
+  if (isTooLarge(cents)) return TOO_LARGE;
   const own = values.get('CURRENCY/CURSYM');
   if (own && own.toUpperCase() !== currency) return 'It is in another currency.';
   if (cents > 0 && values.get('TRNTYPE')?.toUpperCase() === 'DEBIT') return 'It is marked as a debit, but is positive.';
@@ -114,7 +116,7 @@ export function readOfx(text: string): Read {
     else if (group === 'LEDGERBAL') ledger.set(tag, value);
   }
   if (new Set(accounts.map(accountKey)).size > 1)
-    throw new Error(
+    throw new MoneyRefusal(
       'This file holds more than one account. Export a file for each account and import them one by one.',
     );
 
@@ -132,6 +134,6 @@ export function readOfx(text: string): Read {
     rows: withoutSharedIds(rows),
     skipped,
     ...(currency && { currency }),
-    ...(cents !== undefined && on && { balance: { cents, on } }),
+    ...(cents !== undefined && !isTooLarge(cents) && on && { balance: { cents, on } }),
   };
 }

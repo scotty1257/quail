@@ -18,6 +18,13 @@ export const dayNumber = (on: string): number =>
 /** The day that dayNumber gave `n` for. */
 export const dayOf = (n: number): string => new Date(n * DAY_MS).toISOString().slice(0, 10);
 
+/** Whether the text is a day the calendar has, from 1900 on. */
+export const isDay = (text: string): boolean =>
+  /^(?:19|[2-9]\d)\d\d-\d\d-\d\d$/.test(text) && dayOf(dayNumber(text)) === text;
+
+/** Whether the text is a month, from 1900 on. */
+export const isMonth = (text: string): boolean => /^(?:19|[2-9]\d)\d\d-(?:0[1-9]|1[0-2])$/.test(text);
+
 export const addDays = (on: string, days: number): string => dayOf(dayNumber(on) + days);
 
 export const monthOf = (on: string): string => on.slice(0, 7);

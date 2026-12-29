@@ -123,6 +123,10 @@ function runningOut(moves: Transaction[], { month, days }: Period): number[] {
   });
 }
 
+/** What a category took on average in the months whose outBy is `usual`. */
+const averageOn = (usual: Map<string, number>[], category: string): number =>
+  Math.round(sumOf(usual.map((out) => spentOn(out, category))) / usual.length);
+
 function unusualOf(now: Transaction[], usual: Transaction[][]): Overview['unusual'] {
   const outNow = outBy(now, categoryOf);
   const outUsual = usual.map((moves) => outBy(moves, categoryOf));
@@ -132,7 +136,7 @@ function unusualOf(now: Transaction[], usual: Transaction[][]): Overview['unusua
     .map((category) => ({
       category,
       cents: spentOn(outNow, category),
-      usual: Math.round(sumOf(outUsual.map((out) => spentOn(out, category))) / outUsual.length),
+      usual: averageOn(outUsual, category),
     }))
     .filter((u) => distance(u) > 0)
     .sort((a, b) => distance(b) - distance(a) || (a.category < b.category ? -1 : 1))
@@ -327,6 +331,69 @@ function worthOf(data: MoneyData, transactions: Transaction[], today: string): P
   return { netWorth, accounts: worked.map(({ account }) => account) };
 }
 
+// --- Beside the overview ---
+
+/** The months that the usual spending of `month` is taken from, oldest first. */
+const monthsBefore = (month: string): string[] =>
+  Array.from({ length: USUAL_MONTHS }, (_, i) => addMonths(month, i - USUAL_MONTHS));
+
+/**
+ * What each category took a month on average over the three whole months before `month`, largest first, net of refunds.
+ * Empty when one of them isn't over by `today`, or came before anything was known.
+ */
+export function usualSpending(
+  { transactions }: Pick<MoneyData, 'transactions'>,
+  month: string,
+  today: string,
+): { category: string; cents: number }[] {
+  const months = monthsBefore(month);
+  const isOver = months.every((earlier) => earlier < monthOf(today));
+  if (!isOver || !transactions.some((t) => t.on <= dayIn(months[0]!, 31))) return [];
+  const spent = months.map((earlier) =>
+    outBy(
+      transactions.filter((t) => t.transferId === undefined && monthOf(t.on) === earlier),
+      categoryOf,
+    ),
+  );
+  const categories = new Set(spent.flatMap((out) => [...out.keys()]));
+  return ranked(new Map([...categories].map((category) => [category, averageOn(spent, category)]))).map(
+    ([category, cents]) => ({ category, cents }),
+  );
+}
+
+/**
+ * What all holdings together were worth by day, oldest first. Only a day on which every account that held something has
+ * a value of its own is there: a sum without one of them would be wrong, so days between two points can be missing.
+ */
+export function investedByDay(
+  { investments, investmentValues }: Pick<MoneyData, 'investments' | 'investmentValues'>,
+  today: string,
+): { on: string; cents: number }[] {
+  const heldBy = holdingsByAccount(investments);
+  const storedOf = groupBy((investmentValues ?? []).filter((v) => v.on <= today).sort(byDay), (v) => v.accountId);
+  const accounts = [...new Set([...heldBy.keys(), ...storedOf.keys()])].map((id) => {
+    const held = heldBy.get(id);
+    const stored = storedOf.get(id) ?? [];
+    const valueBy = new Map(stored.map((v) => [v.on, v.cents ?? undefined]));
+    if (held) valueBy.set(today, held.cents);
+    const runs = runsOf(stored);
+    const isHolding = (on: string) =>
+      (held && on === today) ||
+      runs.some(({ first, last, end }, i) => {
+        // Without an end mark they are held still, or went at some time after the last stored value.
+        const until = end ?? (held && i === runs.length - 1 ? Number.POSITIVE_INFINITY : last + 1);
+        return dayNumber(on) >= first && dayNumber(on) < until;
+      });
+    return { valueBy, isHolding };
+  });
+
+  const days = [...new Set(accounts.flatMap(({ valueBy }) => [...valueBy.keys()]))].sort();
+  return days.flatMap((on) => {
+    const values = accounts.filter(({ isHolding }) => isHolding(on)).map(({ valueBy }) => valueBy.get(on));
+    return values.length && values.every((cents) => cents !== undefined) ? { on, cents: sumOf(values) } : [];
+  });
+}
+
 // --- The overview ---
 
 /** Every figure of the Overview tab for `month`. Nothing dated after `today` counts. */
@@ -355,9 +422,8 @@ export function overviewOf(data: MoneyData, month: string, today: string): Overv
   const rate = rateOf(now);
   const rateBefore = before && rateOf(before);
 
-  const firstUsual = addMonths(month, -USUAL_MONTHS);
-  const usualMonths = Array.from({ length: USUAL_MONTHS }, (_, i) => addMonths(firstUsual, i));
-  const hasUsual = period.days > 0 && isKnownBy(dayIn(firstUsual, 31));
+  const usualMonths = monthsBefore(month);
+  const hasUsual = period.days > 0 && isKnownBy(dayIn(usualMonths[0]!, 31));
 
   const outByCategory = outBy(now, categoryOf);
   const outByDay = outBy(now, (t) => t.on);

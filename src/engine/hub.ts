@@ -13,6 +13,7 @@ import {
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Session } from '../agent/session';
 import type { Config } from '../config';
+import { runsHere } from '../llm/providers';
 import type { McpHost } from '../mcp/host';
 import { cancelCapture, flushAllCaptures } from '../memory/capture';
 import { realTarget } from '../pathutil';
@@ -29,6 +30,7 @@ import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
 import { CAPABILITIES, type Capability, DELETED_KEPT_MS, ONCE_METHODS } from './protocol/version';
 import { MARKS_EVERY_MS, SEEN_WAIT_MS, UnseenReplies } from './unseen';
+import { StatementUploads } from './uploads';
 import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
 import { removedProject } from './workspace';
 
@@ -194,6 +196,8 @@ interface Client {
   detached: boolean;
   /** Ends the search the client asked for last. */
   search?: AbortController;
+  /** The bank statements it is sending, which go when it does. */
+  uploads: StatementUploads;
 }
 
 /**
@@ -293,6 +297,7 @@ export class SessionHub {
       signIn: o.signIn ?? '',
       following: new Set(),
       detached: false,
+      uploads: new StatementUploads(),
     };
     this.attached.add(client);
     // A client that may talk is likely to soon: load the speech model now, so the first sentence isn't slow.
@@ -539,7 +544,7 @@ export class SessionHub {
    */
   private async dataOnce(client: Client, frame: DataRequest): Promise<void> {
     const { requestId } = frame;
-    const place = madeUnder(client.signIn);
+    const place = madeUnder(client);
     if (this.asked.gaveBack(place, requestId)) return reply(client, requestId, 'cancelled', GAVE_BACK);
     const asked = this.asked.remember(place, requestId);
     const served = this.dataOutcome(client, frame).then((outcome) => {
@@ -567,7 +572,7 @@ export class SessionHub {
     const { sessionId, asked } = frame.params;
     if (sessionId !== undefined && !(this.conversations.has(sessionId) && client.following.has(sessionId)))
       return reply(client, frame.requestId, 'notFound', NOT_FOLLOWED);
-    const place = sessionId ?? madeUnder(client.signIn);
+    const place = sessionId ?? madeUnder(client);
     const waiting = (): RequestOutcome | undefined => {
       const result = sessionId === undefined ? undefined : this.conversations.get(sessionId)?.host.waitsFor(asked);
       return result && { ok: true, result };
@@ -662,9 +667,21 @@ export class SessionHub {
       operator: client.operator,
       mcp: this.mcp,
       mac: this.mac,
+      uploads: client.uploads,
+      modelInUse: () => this.modelInUse(client),
       applySetting: (key) => this.applySetting(key),
       applySwitches: async () => this.mcp?.applySwitches(() => this.toolsInUse()),
     };
+  }
+
+  /**
+   * The model on this machine that a conversation holds in memory: the one opened last by this client, else any. A
+   * hosted one takes no memory here, so it is passed over.
+   */
+  private modelInUse(client: Client): string | undefined {
+    const live = this.live();
+    const own = [...client.following].reverse().flatMap((id) => live.find((c) => c.sessionId === id) ?? []);
+    return [...own, ...live].map((c) => c.model).find((model) => runsHere(this.config.host, model));
   }
 
   /** The tools of every open conversation, and of those opening: the MCP servers behind them must go on running. */
@@ -937,6 +954,7 @@ export class SessionHub {
       signIn: '',
       following: new Set(),
       detached: false,
+      uploads: new StatementUploads(),
     };
     const host = this.newHost(nobody, copy?.session);
     this.opening.add(host);
@@ -1068,6 +1086,7 @@ export class SessionHub {
       if (conversation.clients.size === 0) this.scheduleIdleClose(sessionId, conversation);
     }
     client.following.clear();
+    client.uploads.clear();
   }
 
   /** A conversation nobody watches is saved and closed after a while; a running turn keeps it open until it ends. */

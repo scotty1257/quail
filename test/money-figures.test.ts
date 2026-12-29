@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { balanceOn, type MoneyData, type Overview, overviewOf } from '../src/money/figures';
+import {
+  balanceOn,
+  investedByDay,
+  type MoneyData,
+  type Overview,
+  overviewOf,
+  usualSpending,
+} from '../src/money/figures';
 import type { Account, Portfolio, Transaction } from '../src/money/types';
 
 let nextId = 1;
@@ -282,6 +289,81 @@ describe('unusual', () => {
     const odd = Array.from({ length: 7 }, (_, i) => tx('2026-03-02', -100 * (i + 1), `C${i}`));
     const { unusual } = overview([...same, ...odd], '2026-03', '2026-03-10');
     expect(unusual.map((u) => u.category)).toEqual(['C6', 'C5', 'C4', 'C3', 'C2', 'C1']);
+  });
+});
+
+describe('usualSpending', () => {
+  const usual = (transactions: Transaction[], month = '2026-04', today = '2026-04-10') =>
+    usualSpending({ transactions }, month, today);
+  const three = [
+    tx('2026-01-31', -3000, 'Groceries'),
+    tx('2026-02-28', -6000, 'Groceries'),
+    tx('2026-03-31', -10000, 'Travel'),
+  ];
+
+  it('is the average of each category over three whole months, largest first', () => {
+    expect(usual(three)).toEqual([
+      { category: 'Travel', cents: 3333 },
+      { category: 'Groceries', cents: 3000 },
+    ]);
+  });
+
+  it('leaves out the month itself, transfers and money in, and takes refunds off', () => {
+    const more = [
+      tx('2026-04-01', -99900, 'Groceries'),
+      tx('2026-03-01', -99900, 'Groceries', { transferId: 1 }),
+      tx('2026-03-01', 99900, 'Income'),
+      tx('2026-03-01', 3000, 'Travel'),
+    ];
+    expect(usual([...three, ...more])[0]).toEqual({ category: 'Groceries', cents: 3000 });
+    expect(usual([...three, ...more])[1]).toEqual({ category: 'Travel', cents: 2333 });
+  });
+
+  it('is empty without data for all three, or before they are over', () => {
+    expect(usual(three.slice(1))).toEqual([]);
+    expect(usual([])).toEqual([]);
+    expect(usual(three, '2026-04', '2026-03-31')).toEqual([]);
+    expect(usual(three, '2026-04', '2026-04-01')).toHaveLength(2);
+  });
+});
+
+describe('investedByDay', () => {
+  const value = (accountId: number, on: string, cents: number | null) => ({ accountId, on, cents });
+  const invested = (investmentValues: ReturnType<typeof value>[], investments?: Portfolio) =>
+    investedByDay({ investmentValues, ...(investments && { investments }) }, '2026-03-10');
+
+  it('adds up the accounts, and takes the prices of today', () => {
+    const stored = [value(1, '2026-03-01', 100), value(2, '2026-03-01', 50), value(1, '2026-03-10', 1)];
+    expect(invested(stored, portfolio([1, 120], [2, 60]))).toEqual([
+      { on: '2026-03-01', cents: 150 },
+      { on: '2026-03-10', cents: 180 },
+    ]);
+  });
+
+  it('has no point for a day on which an account that held something has no value', () => {
+    const stored = [value(1, '2026-03-01', 100), value(2, '2026-03-01', 50), value(1, '2026-03-05', 110)];
+    expect(invested(stored, portfolio([1, 120], [2]))).toEqual([{ on: '2026-03-01', cents: 150 }]);
+  });
+
+  it('counts an account from its first value on, and no longer once its holdings went', () => {
+    const stored = [
+      value(1, '2026-03-01', 100),
+      value(1, '2026-03-04', 110),
+      value(2, '2026-03-04', 50),
+      value(1, '2026-03-06', null),
+      value(2, '2026-03-06', 55),
+    ];
+    expect(invested(stored, portfolio([2, 60]))).toEqual([
+      { on: '2026-03-01', cents: 100 },
+      { on: '2026-03-04', cents: 160 },
+      { on: '2026-03-06', cents: 55 },
+      { on: '2026-03-10', cents: 60 },
+    ]);
+  });
+
+  it('is empty without holdings, and ignores what comes after today', () => {
+    expect(invested([])).toEqual([]);
+    expect(invested([value(1, '2026-03-11', 5)])).toEqual([]);
   });
 });
 

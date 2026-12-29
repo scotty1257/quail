@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r33","method":"money.edit","params":{"ids":[1,2],"category":"Groceries","note":null,"always":true}}

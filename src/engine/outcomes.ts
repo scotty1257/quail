@@ -49,9 +49,11 @@ export function whenLost(did: { effect: string; surface?: string }): string {
 
 /**
  * Where the requests for no conversation are kept, by the sign-in that made them: a delete, whose conversations are
- * gone, and an undo in the memories. Another browser may not learn what waited in the one, or what the other undid.
+ * gone, an undo in the memories, and what the desktop app alone may do. Another browser may not learn what waited in
+ * the one, or what the other undid, and none may ask about the app's.
  */
-export const madeUnder = (signIn: string) => `made under ${signIn}`;
+export const madeUnder = ({ operator, signIn }: { operator: boolean; signIn: string }) =>
+  operator ? 'made in the app' : `made under ${signIn}`;
 
 /** The place of an id in a conversation: a client may only speak of requests in one it follows. */
 const placeOf = (sessionId: string, requestId: string) => `${sessionId}\n${requestId}`;

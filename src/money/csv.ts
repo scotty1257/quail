@@ -10,13 +10,16 @@ import {
   isDate,
   isNumber,
   isText,
+  isTooLarge,
   parseCents,
   parseDate,
   signFits,
   signIn,
+  TOO_LARGE,
   withoutCurrency,
   yearDigits,
 } from './cells';
+import { MoneyRefusal } from './refusal';
 import type { AccountKind, CsvMapping, Read, SkippedLine, StatementRow } from './types';
 
 /** Reads a bank's CSV export: text in, rows out. */
@@ -204,7 +207,7 @@ function widest(header: string[], lines: TableLine[], transactions: TableLine[])
     transactions.length === 1 &&
     !lines.some((line) => line.isBalance && line.cells.length === width && !overflows(line, header))
   )
-    throw new Error(
+    throw new MoneyRefusal(
       "The only transaction in this file has more columns than the header, so quail can't tell which is the amount. " +
         'Export a longer period, or choose OFX or QFX.',
     );
@@ -418,7 +421,7 @@ function refuseUnsigned(lines: Line[], amountColumn: number): void {
     const cells = column(lines, i);
     if (!cells.every((cell) => DEBIT_CELL.test(cell) || CREDIT_CELL.test(cell))) continue;
     if (cells.some((cell) => DEBIT_CELL.test(cell)) && cells.some((cell) => CREDIT_CELL.test(cell)))
-      throw new Error(
+      throw new MoneyRefusal(
         "This file's amounts have no plus or minus, only a column that says debit or credit, which quail can't read. " +
           "Export it from your bank's site as OFX or QFX instead.",
       );
@@ -501,6 +504,7 @@ function readRows(
     if (!amountColumns.some((i) => cells[i])) return 'It has no amount.';
     const value = centsOf(cells);
     if (value === undefined) return "Its amount can't be read.";
+    if (isTooLarge(value)) return TOO_LARGE;
     if (feeColumns.some((i) => isFee(cells[i] ?? '')))
       return "It has a fee in a column of its own, which quail can't add to the amount.";
     const foreign = whyForeign(cells);

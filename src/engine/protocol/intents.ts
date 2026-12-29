@@ -13,7 +13,9 @@ import {
   MAX_TAG,
 } from '../../mockup/limits';
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
-import { SCHEDULE_LIMITS, VOICE_LIMITS } from './version';
+import { isDay, isMonth } from '../../money/dates';
+import { CATEGORIES, DEFAULT_LAYOUT, MAX_CENTS } from '../../money/types';
+import { MONEY_LIMITS, SCHEDULE_LIMITS, UPLOAD_LIMITS, VOICE_LIMITS } from './version';
 
 /** The options of a `picks` answer. The message stands alone: zod gives it in place of the union's own. */
 const tickedList = z
@@ -307,6 +309,7 @@ function dataMethodSchemas() {
     }),
     'schedules.run': z.strictObject({ id: scheduleId }),
     'schedules.remove': z.strictObject({ id: scheduleId }),
+    ...moneyMethodSchemas(),
     'doctor.run': z.strictObject({}),
     'stats.get': z.strictObject({ days: z.number().int().min(1).max(365).optional() }),
     'models.list': z.strictObject({}),
@@ -327,6 +330,121 @@ function dataMethodSchemas() {
     /** 1.32: pin a clone, by its name, or unpin it. projects.list then sends it with `pinnedAt`, in its usual place. */
     'projects.pin': z.strictObject({ name: z.string().min(1).max(64), pinned: z.boolean() }),
     ...extensionMethodSchemas(),
+  };
+}
+
+/**
+ * The Money page's methods (1.33), for the operator alone (the desktop app): src/engine/data.ts refuses them all for
+ * anyone else. Amounts are whole cents of the one currency, signed as they are stored: a balance is what the account
+ * adds to your net worth, so what you owe on a card or a loan is negative. The page turns round the amount typed as
+ * owed. A transaction's is negative for money out. Days are `YYYY-MM-DD`.
+ */
+function moneyMethodSchemas() {
+  const id = z.number().int().positive();
+  const TOO_MUCH = 'An amount can be at most 10 billion.';
+  const cents = z.number().int().min(-MAX_CENTS, TOO_MUCH).max(MAX_CENTS, TOO_MUCH);
+  const notNegative = cents.min(0, "That amount can't be below zero.");
+  const day = z.string().refine(isDay, 'A date has to be a day of the calendar, written like 2026-03-14.');
+  const category = z.string().refine((name) => CATEGORIES.includes(name), 'must be one of the categories');
+  const upload = z.string().min(1).max(64);
+  /** A column of a CSV file, from 0. */
+  const column = z.number().int().min(0).max(999);
+  const mapping = z.strictObject({
+    date: column,
+    description: z.array(column).min(1).max(20),
+    dateOrder: z.enum(['ymd', 'dmy', 'mdy']),
+    decimal: z.enum(['.', ',']),
+    amount: z.union([z.strictObject({ column, flip: z.boolean() }), z.strictObject({ debit: column, credit: column })]),
+  });
+  const statement = z.strictObject({ upload, accountId: id, mapping: mapping.optional() });
+  return {
+    /** The month to show, `YYYY-MM`; this one by default. */
+    'money.overview': z.strictObject({ month: z.string().refine(isMonth, 'must be a month like 2026-03').optional() }),
+    /** `category: null` finds those without one. `before` is the `next` of the page before. */
+    'money.transactions': z.strictObject({
+      q: typed('A search', MONEY_LIMITS.searchChars).optional(),
+      accountId: id.optional(),
+      category: category.nullable().optional(),
+      from: day.optional(),
+      to: day.optional(),
+      before: z.strictObject({ on: day, id }).optional(),
+    }),
+    /**
+     * Null clears the category or the note. A category set here is yours, so it is no longer a suggestion. `always`
+     * makes it a rule too, for the one merchant that the rows have to be of.
+     */
+    'money.edit': z
+      .strictObject({
+        ids: z.array(id).min(1).max(MONEY_LIMITS.ids),
+        category: category.nullable().optional(),
+        note: typed('A note', MONEY_LIMITS.noteChars).nullable().optional(),
+        always: z.boolean().optional(),
+      })
+      .refine((p) => p.category !== undefined || p.note !== undefined, 'must change the category or the note')
+      .refine((p) => !p.always || typeof p.category === 'string', 'Choose a category to always use.'),
+    /** Splits the transfer that the transaction is one side of. */
+    'money.unpair': z.strictObject({ id }),
+    /** Adds an account, or changes the one with `id`. The first one needs the `currency`, which then stays. */
+    'money.account.save': z.strictObject({
+      id: id.optional(),
+      name: z
+        .string()
+        .trim()
+        .min(1, 'Give the account a name.')
+        .max(MONEY_LIMITS.nameChars, tooLong('An account name', MONEY_LIMITS.nameChars)),
+      kind: z.enum(['checking', 'savings', 'card', 'cash', 'loan', 'property', 'investment']),
+      currency: z
+        .string()
+        .regex(/^[A-Z]{3}$/, 'A currency is three capital letters, like USD.')
+        .optional(),
+    }),
+    'money.account.remove': z.strictObject({ id }),
+    'money.balance': z.strictObject({ accountId: id, cents, on: day }),
+    /** The limit for a month; null removes it. */
+    'money.budget': z.strictObject({ category, cents: notNegative.nullable() }),
+    /** Adds a holding, or changes the one with `id`. `symbol` can be a name. `units` is a decimal number as text. */
+    'money.holding.save': z.strictObject({
+      id: id.optional(),
+      accountId: id,
+      symbol: typed('A symbol', MONEY_LIMITS.nameChars),
+      units: typed('An amount', MONEY_LIMITS.unitsChars),
+      costCents: notNegative,
+    }),
+    'money.holding.remove': z.strictObject({ id }),
+    'money.rules': z.strictObject({}),
+    'money.rule.remove': z.strictObject({ id }),
+    /**
+     * A part of a statement's text, numbered from 1, under a name that the page makes up for the file. The parts come
+     * in any order.
+     */
+    'money.upload': z
+      .strictObject({
+        upload,
+        part: z.number().int().min(1),
+        parts: z.number().int().min(1).max(UPLOAD_LIMITS.parts),
+        text: z
+          .string()
+          .refine(
+            (text) => new TextEncoder().encode(text).byteLength <= UPLOAD_LIMITS.partBytes,
+            `A part of a statement can be at most ${UPLOAD_LIMITS.partBytes / 1024} KiB.`,
+          ),
+      })
+      .refine((p) => p.part <= p.parts, 'part must be one of the parts'),
+    'money.preview': statement,
+    'money.import': statement,
+    'money.undo': z.strictObject({ importId: id }),
+    'money.suggest': z.strictObject({}),
+    /** The widgets in their order; one that is left out is not shown. */
+    'money.layout': z.strictObject({
+      layout: z
+        .array(
+          z.strictObject({
+            id: z.enum(DEFAULT_LAYOUT.map((widget) => widget.id)),
+            columns: z.literal([1, 2, 4]),
+          }),
+        )
+        .max(DEFAULT_LAYOUT.length),
+    }),
   };
 }
 

@@ -1,11 +1,14 @@
 import { localDay } from './dates';
 import { getMoneyDb, inMoneyTransaction } from './db';
+import type { MoneyData } from './figures';
+import { MoneyRefusal } from './refusal';
 import {
   type Account,
   type AccountKind,
   type Budget,
   DEFAULT_LAYOUT,
   type Holding,
+  type Portfolio,
   type Rule,
   type Transaction,
   type WidgetPlace,
@@ -56,7 +59,7 @@ export function saveAccount(account: { id?: number; name: string; kind: AccountK
       kind,
     };
   if (!changed('UPDATE accounts SET name = ?, kind = ? WHERE id = ?', name, kind, id))
-    throw new Error('That account is no longer there.');
+    throw new MoneyRefusal('That account is no longer there.');
   return { id, name, kind };
 }
 
@@ -87,10 +90,12 @@ export interface TransactionFilter {
   /** Words to find in the description, merchant or note, ignoring case. */
   q?: string;
   accountId?: number;
-  category?: string;
+  /** Null for those without one, transfers aside, as the Overview counts them. */
+  category?: string | null;
   /** The first and last day to include. */
   from?: string;
   to?: string;
+  /** Below zero for no limit. */
   limit: number;
   /** The last row of the page before: only rows that come after it are returned. */
   before?: { on: string; id: number };
@@ -122,27 +127,42 @@ const toTransaction = (row: TransactionRow): Transaction => ({
   ...(row.transfer_id !== null && { transferId: row.transfer_id }),
 });
 
-/** Newest first; rows of one day are newest-added first, so the order is the same on every page. */
-export function listTransactions(filter: TransactionFilter): Transaction[] {
+/** What a filter asks of a row, as SQL and the values it binds. */
+function conditionsOf(filter: Omit<TransactionFilter, 'limit'>): { sql: string; values: Value[] } {
   const wheres: string[] = [];
   const values: Value[] = [];
   const where = (sql: string, ...bound: Value[]) => {
     wheres.push(sql);
     values.push(...bound);
   };
-  const { q, accountId, category, from, to, before, limit } = filter;
+  const { q, accountId, category, from, to, before } = filter;
   if (q) {
     const sought = q.toLowerCase();
     where('(instr(fold(description), ?) OR instr(fold(merchant), ?) OR instr(fold(note), ?))', sought, sought, sought);
   }
   if (accountId !== undefined) where('account_id = ?', accountId);
-  if (category !== undefined) where('category = ?', category);
+  if (category === null) where('category IS NULL AND transfer_id IS NULL');
+  else if (category !== undefined) where('category = ?', category);
   if (from !== undefined) where('day >= ?', from);
   if (to !== undefined) where('day <= ?', to);
   if (before) where('(day, id) < (?, ?)', before.on, before.id);
-  const sql = `SELECT * FROM transactions ${wheres.length ? `WHERE ${wheres.join(' AND ')}` : ''}
-    ORDER BY day DESC, id DESC LIMIT ?`;
-  return all<TransactionRow>(sql, ...values, limit).map(toTransaction);
+  return { sql: wheres.length ? `WHERE ${wheres.join(' AND ')}` : '', values };
+}
+
+/** Newest first; rows of one day are newest-added first, so the order is the same on every page. */
+export function listTransactions({ limit, ...filter }: TransactionFilter): Transaction[] {
+  const { sql, values } = conditionsOf(filter);
+  return all<TransactionRow>(
+    `SELECT * FROM transactions ${sql} ORDER BY day DESC, id DESC LIMIT ?`,
+    ...values,
+    limit,
+  ).map(toTransaction);
+}
+
+/** How many transactions the filter finds, on every page together. */
+export function countTransactions(filter: Omit<TransactionFilter, 'limit' | 'before'>): number {
+  const { sql, values } = conditionsOf(filter);
+  return get<{ count: number }>(`SELECT count(*) AS count FROM transactions ${sql}`, ...values)!.count;
 }
 
 /**
@@ -163,6 +183,28 @@ export function editTransactions(ids: number[], change: { category?: string | nu
   if (!sets.length) return 0;
   const sql = `UPDATE transactions SET ${sets.join(', ')} WHERE id IN (SELECT value FROM json_each(?))`;
   return Number(run(sql, ...values, JSON.stringify(ids)).changes);
+}
+
+/**
+ * Gives the rows `ids` the category, as editTransactions does, and makes it their merchant's from now on, as saveRule
+ * does. They have to be of one merchant. Returns how many of the rows themselves changed.
+ */
+export function alwaysCategorise(ids: number[], change: { category: string; note?: string | null }): number {
+  return inMoneyTransaction(() => {
+    const merchants = all<{ merchant: string }>(
+      'SELECT DISTINCT merchant FROM transactions WHERE id IN (SELECT value FROM json_each(?)) LIMIT 2',
+      JSON.stringify(ids),
+    );
+    const [first, another] = merchants;
+    if (!first) throw new MoneyRefusal('Those transactions are no longer there.');
+    if (another)
+      throw new MoneyRefusal(
+        'Those transactions are from more than one merchant. Pick those of one, then choose its category for good.',
+      );
+    const count = editTransactions(ids, change);
+    saveRule({ merchant: first.merchant, category: change.category });
+    return count;
+  });
 }
 
 /** Splits the transfer that `id` is one side of, on both sides, and notes it so that no import pairs them again. */
@@ -292,7 +334,7 @@ export function saveHolding(holding: Omit<Holding, 'id'> & { id?: number }): Hol
       return { id: Number(added.lastInsertRowid), accountId, symbol, units, costCents };
     }
     const before = get<{ accountId: number }>('SELECT account_id AS accountId FROM holdings WHERE id = ?', id);
-    if (!before) throw new Error('That holding is no longer there.');
+    if (!before) throw new MoneyRefusal('That holding is no longer there.');
     run('UPDATE holdings SET account_id = ?, symbol = ?, units = ?, cost_cents = ? WHERE id = ?', ...values, id);
     endValues(before.accountId);
     return { id, accountId, symbol, units, costCents };
@@ -425,9 +467,27 @@ export function setCurrency(currency: string): void {
   inMoneyTransaction(() => {
     if (currency === getCurrency()) return;
     if (get('SELECT 1 FROM accounts LIMIT 1'))
-      throw new Error(
+      throw new MoneyRefusal(
         "The currency can't change once you have an account. To choose another, remove your accounts first.",
       );
     saveSetting('currency', currency);
   });
+}
+
+/** All that the figures are worked out from; undefined without an account. */
+export function moneyData(investments?: Portfolio): MoneyData | undefined {
+  const accounts = listAccounts();
+  if (!accounts.length) return undefined;
+  const currency = getCurrency();
+  // The engine adds no account without one.
+  if (!currency) throw new Error('There are accounts without a currency.');
+  return {
+    currency,
+    accounts,
+    balances: listBalances(),
+    transactions: listTransactions({ limit: -1 }),
+    budgets: listBudgets(),
+    ...(investments && { investments }),
+    investmentValues: listInvestmentValues(),
+  };
 }

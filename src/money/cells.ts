@@ -1,8 +1,11 @@
-import type { CsvMapping } from './types';
+import { type CsvMapping, MAX_CENTS } from './types';
 
 /** Reading one amount or one date of a statement. Whatever can't be read for certain is undefined, never a guess. */
 
 const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+
+/** Whether it is the three-letter code of a currency, in capitals. */
+export const isCurrency = (code: string): boolean => CURRENCIES.has(code);
 
 /** The currency sign in `text`. */
 export const signIn = (text: string): string | undefined => text.match(/\p{Sc}/u)?.[0];
@@ -45,6 +48,12 @@ export function parseCents(text: string, decimal: '.' | ','): number | undefined
   if (!Number.isSafeInteger(cents)) return undefined;
   return negative && cents !== 0 ? -cents : cents;
 }
+
+/** Whether quail can't keep the amount: added up, amounts past this would no longer be exact. */
+export const isTooLarge = (cents: number): boolean => Math.abs(cents) > MAX_CENTS;
+
+/** Why a row with such an amount is left out. */
+export const TOO_LARGE = 'Its amount is more than quail can keep.';
 
 export const isAmount = (cell: string): boolean =>
   parseCents(cell, '.') !== undefined || parseCents(cell, ',') !== undefined;

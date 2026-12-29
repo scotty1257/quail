@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r33","method":"money.layout","params":{"layout":[{"id":"networth","columns":4},{"id":"accounts","columns":1}]}}

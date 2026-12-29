@@ -1,7 +1,8 @@
 import { withSymbol } from '../tools/finance/symbols';
 import { majorCurrency } from '../tools/finance/text';
 import { fetchChart } from '../tools/finance/yahoo';
-import { rejectOnStop } from '../util/within';
+import { rejectOnStop, within } from '../util/within';
+import { isTooLarge } from './cells';
 import { localDay } from './dates';
 import { inMoneyTransaction } from './db';
 import { sumOf } from './figures';
@@ -16,7 +17,8 @@ import {
   saveInvestmentValue,
   savePrice,
 } from './records';
-import { type Holding, MAX_CENTS, type Portfolio } from './types';
+import { MoneyRefusal } from './refusal';
+import type { Holding, Portfolio } from './types';
 
 /** What holdings are worth, at Yahoo Finance's prices. Yahoo is sent symbols, and nothing else of the records. */
 
@@ -49,7 +51,8 @@ interface Decimal {
 /** Reads what a holding's units or String(number) can hold. */
 function decimalOf(text: string): Decimal {
   const [, sign, whole, fraction = '', exponent = '0'] = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(text) ?? [];
-  if (whole === undefined) throw new Error("A holding has an amount quail can't read. Remove it and add it again.");
+  if (whole === undefined)
+    throw new MoneyRefusal("A holding has an amount quail can't read. Remove it and add it again.");
   return { digits: BigInt(`${sign}${whole}${fraction}`), places: fraction.length - Number(exponent) };
 }
 
@@ -63,8 +66,6 @@ function valueInCents(units: string, price: number): number {
   const half = digits < 0n ? -one / 2n : one / 2n;
   return Number((digits + half) / one);
 }
-
-const isTooLarge = (cents: number): boolean => Math.abs(cents) > MAX_CENTS;
 
 /** A hundredth of a price, moved by its decimal point: 72.46 / 100 is 0.7245999999999999 in floating point. */
 function hundredthOf(price: number): number {
@@ -107,31 +108,31 @@ async function refreshPrice(symbol: string, signal: AbortSignal): Promise<void> 
 
 function checkUnits(units: string): void {
   if (!/^\d+(\.\d{1,8})?$/.test(units) || !/[1-9]/.test(units))
-    throw new Error('The amount has to be a number above zero with at most 8 decimals, like 1.5.');
+    throw new MoneyRefusal('The amount has to be a number above zero with at most 8 decimals, like 1.5.');
 }
 
 function checkAccount(id: number): void {
   const account = listAccounts().find((a) => a.id === id);
-  if (!account) throw new Error('That account is no longer there.');
+  if (!account) throw new MoneyRefusal('That account is no longer there.');
   if (account.kind !== 'investment')
-    throw new Error(`${account.name} is not an investment account. Choose one that is, or add one.`);
+    throw new MoneyRefusal(`${account.name} is not an investment account. Choose one that is, or add one.`);
 }
 
 function checkCost(cents: number): void {
-  if (isTooLarge(cents)) throw new Error('The cost can be at most 10 billion. Check it.');
+  if (isTooLarge(cents)) throw new MoneyRefusal('The cost can be at most 10 billion. Check it.');
 }
 
 /** Refuses a price in another currency, and units that are worth too much at this one. */
 function checkPrice(symbol: string, units: string): void {
   const own = getCurrency();
   const { currency, price } = getPrice(symbol)!;
-  if (!own) throw new Error('Choose the currency of your money first.');
+  if (!own) throw new MoneyRefusal('Choose the currency of your money first.');
   if (currency !== own)
-    throw new Error(
+    throw new MoneyRefusal(
       `${symbol} is priced in ${currency}, and your money is in ${own}. Choose a listing priced in ${own}.`,
     );
   if (isTooLarge(valueInCents(units, price)))
-    throw new Error(
+    throw new MoneyRefusal(
       `That is worth more than quail can keep, which is 10 billion ${own} for one holding. Check the amount.`,
     );
 }
@@ -151,6 +152,15 @@ async function refreshKnown(symbol: string, signal: AbortSignal): Promise<string
   return symbol;
 }
 
+/** The errors that the search for a symbol and its price throws in sentences, by name. */
+const WRITTEN = ['Error', 'SymbolNotFound', 'YahooRefused'];
+
+/** Passes such an error on as a sentence for the owner. One of the database has a code, and is none; nor is a bug. */
+function asRefusal(error: unknown): never {
+  const isWritten = error instanceof Error && WRITTEN.includes(error.name) && !('code' in error);
+  throw isWritten ? new MoneyRefusal(error.message, { cause: error }) : error;
+}
+
 /**
  * Adds a holding, or changes the one with `id`. `symbol` can be a ticker or a name, and the holding returned has the
  * symbol it was taken for. Throws a sentence when it can't be saved, also when Yahoo can't be reached: its currency
@@ -165,7 +175,7 @@ export async function addHolding(
   checkAccount(holding.accountId);
   // Its own symbol isn't looked up again: CORN, found by a fund's name, would now be taken for the future.
   const isUnchanged = listHoldings().some((h) => h.id === holding.id && h.symbol === holding.symbol);
-  const symbol = await (isUnchanged ? refreshKnown : pricedSymbol)(holding.symbol, signal);
+  const symbol = await (isUnchanged ? refreshKnown : pricedSymbol)(holding.symbol, signal).catch(asRefusal);
   signal.throwIfAborted();
   checkPrice(symbol, holding.units);
   return inMoneyTransaction(() => {
@@ -209,11 +219,13 @@ function storeValues(holdings: Valued[], prices: Map<string, Price | undefined>)
 /**
  * Every holding with its value, and their sums; undefined when there are none. When Yahoo fails, the last price known is
  * used and marked `stale`. A holding without any has no `cents` and is in neither sum. Also stores today's values.
+ * After `patience` ms it goes on with the prices it has, as when Yahoo fails; the requests go on, for the next call.
  */
-export async function portfolio(signal: AbortSignal): Promise<Portfolio | undefined> {
+export async function portfolio(signal: AbortSignal, patience?: number): Promise<Portfolio | undefined> {
   const now = Date.now();
   const symbols = new Set(listHoldings().map((h) => h.symbol));
-  await Promise.allSettled([...symbols].map((symbol) => refreshPrice(symbol, signal)));
+  const refreshed = Promise.allSettled([...symbols].map((symbol) => refreshPrice(symbol, signal)));
+  await (patience === undefined ? refreshed : within(patience, refreshed));
   signal.throwIfAborted();
 
   // Read again: a holding that went while Yahoo was asked has no value any more.

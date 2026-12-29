@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 32 } as const;
+export const PROTOCOL = { major: 1, minor: 33 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -37,8 +37,8 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter(
 /**
  * The requests that change a conversation and would change it again if they were made twice (1.25), or do harm if they
  * came late: a Stop that arrives after its turn stops the next one, a delete made again deletes a conversation that
- * was continued on another device meanwhile, an undo made again takes back the change before, and a scheduled question
- * added or run again (1.30) asks everything twice. The hub remembers its reply to each, so a client whose connection
+ * was continued on another device meanwhile, an undo made again takes back the change before, a scheduled question
+ * added or run again (1.30) asks everything twice, and an account or a holding added again (1.33) counts twice. The hub remembers its reply to each, so a client whose connection
  * dropped before that reply asks for it (request.outcome) and never has to guess whether to ask again. Shared by the
  * hub and the browser client.
  */
@@ -54,6 +54,9 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'memory.undo',
   'schedules.add',
   'schedules.run',
+  'money.import',
+  'money.account.save',
+  'money.holding.save',
 ]);
 
 /**
@@ -81,3 +84,19 @@ export const VOICE_LIMITS = {
  * which says so beside the field.
  */
 export const SCHEDULE_LIMITS = { whenChars: 100, questionChars: 4000 } as const;
+
+/**
+ * What a bank statement may be on its way to the engine (1.33), shared by the engine and the page, which cuts the text
+ * into parts that fit. Sizes are bytes of UTF-8. A part leaves room in its frame for what JSON escapes. An upload is
+ * kept in memory only, for `keptMs` after it was last used, and at most `kept` of them for one client.
+ */
+export const UPLOAD_LIMITS = {
+  partBytes: 256 * 1024,
+  bytes: 16 * 1024 * 1024,
+  parts: 1024,
+  kept: 4,
+  keptMs: 10 * 60_000,
+} as const;
+
+/** What the Money page may send at most (1.33): characters of the texts typed there, and transactions of one edit. */
+export const MONEY_LIMITS = { nameChars: 100, noteChars: 1000, searchChars: 200, unitsChars: 40, ids: 1000 } as const;

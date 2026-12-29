@@ -890,3 +890,55 @@ hub may send both methods; the stdio helper serves neither.
   `include` of another folder adds no row.
 
 No frame tells the other clients of a pin. They have it when they read the list again.
+
+## Protocol 1.33
+
+1.33 changes no earlier shape. It adds the requests of the Money page, for the desktop app on the owner's Mac alone. The
+hub answers any other client with `untrusted`, whatever it sends, also a browser on a `quail web` that runs on the Mac.
+An engine that is not on a Mac, and `quail web` itself, answers the app with `unavailable` and makes no `money.db`. The
+stdio helper serves none of them. No event or frame says anything of money to another client.
+
+Amounts are whole cents of one currency, at most 10 billion either side of zero, signed as they are stored: a balance is
+what the account adds to your net worth, so what you owe is negative, and a transaction is negative for money out. Days
+are `YYYY-MM-DD`. The shapes of the records are in `src/money/types.ts`, and that of the overview in
+`src/money/figures.ts`.
+
+- `money.overview`: takes an optional `month` (`YYYY-MM`) and replies with `{ overview, layout, usual, invested }`.
+  `overview` is null without an account. `usual` is `{ category, cents }` for what each category took a month on average
+  over the three whole months before, and `invested` is `{ on, cents }` for what all holdings were worth by day, without
+  the days on which one of them has no value. The engine waits three seconds for new prices. Holdings with an older one
+  are then `stale`, and the next request has the new ones.
+- `money.transactions`: takes `q`, `accountId`, `category` (null for those without one), `from`, `to` and `before`, all
+  optional. It replies with `{ rows, total, next? }`: at most 100 rows, the newest first, how many the whole filter
+  finds, and the `before` of the next page when there is one.
+- `money.edit`: takes `ids` (at most 1,000), and a `category`, a `note` or both, where null clears it. `always: true`
+  makes the category the rule for the merchant of those rows, who has to be one. It replies with `{ changed }`, which
+  doesn't count other rows that a rule changed. `money.unpair` splits the transfer that `id` is one side of, and
+  replies with `{ done }`.
+- `money.account.save` adds an account or changes the one with `id`, and replies with `{ account }`. The first one needs
+  a `currency`, which stays from then on. `money.balance` sets what an account held on a day and replies the same way.
+  `money.account.remove` replies with `{ removed }`.
+- `money.budget` takes a `category` and the `cents` of a month, null for no limit, and replies with both.
+- `money.holding.save` takes `accountId`, `symbol` (a name will do), `units` as decimal text and `costCents`. It replies
+  with the holding as it was saved and the `name` found for it. `money.holding.remove` replies with the one it removed.
+- `money.rules` and `money.rule.remove` reply with `{ rules }`, the second with those that are left.
+- `money.layout` takes and gives back `layout`, the widgets in their order.
+- `money.suggest` has a model on the Mac suggest categories, and replies with `{ suggested }`, how many, or with
+  `{ refused }`, a sentence that says why it asked none. It can take minutes. Two requests at once share one run.
+
+A statement is sent as text with `money.upload`, in up to 1,024 parts of at most 256 KiB each and 16 MiB together,
+counted in UTF-8. `upload` is a name that the client makes up for the file. The parts are numbered from 1, come in any
+order, and one sent again takes the place of the first. The reply, `{ received }`, is how many are there. The engine
+keeps an upload in memory only, for ten minutes after its last use, and at most four for a client. It goes with the
+import and with the client.
+
+- `money.preview`: takes `upload`, `accountId` and, when the owner has said how the columns are to be read, `mapping`. It
+  replies with what an import would do, or with the question to ask first (`read.kind` is `ask`). When the rows are too
+  many for one frame, `leftOut` says how many of them and of the skipped lines are not there.
+- `money.import`: takes the same and replies with `{ importId?, added }`. There is no `importId` when nothing was new.
+- `money.undo`: takes an `importId` and replies with `{ removed }`.
+
+What the owner can put right is refused as `invalid`, with the sentence to show, which never quotes the statement. A
+damaged file is `unavailable`, with a sentence that names the folder of the copies, and is left as it is.
+`money.import`, `money.account.save` and `money.holding.save` are among the requests that must not be made twice: after a
+dropped connection, a client asks `request.outcome` what became of one. Only a client that is the desktop app too is told.

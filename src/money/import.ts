@@ -1,6 +1,8 @@
+import { isCurrency } from './cells';
 import { csvHeader, type RememberedMapping, toRemember } from './csv';
 import { backUpMoney, getMoneyDb, inMoneyTransaction } from './db';
 import { getCurrency, listAccounts, listRules, setBalance } from './records';
+import { MoneyRefusal } from './refusal';
 import { merchantOf, readStatement } from './statement';
 import type { CsvMapping, Preview, Read, StatementRow } from './types';
 
@@ -23,24 +25,25 @@ function headerKey(text: string): string | undefined {
 /** The statement, once it is sure that it can go into the account. */
 function readable(accountId: number, text: string, mapping?: CsvMapping): Read {
   const account = listAccounts().find(({ id }) => id === accountId);
-  if (!account) throw new Error('That account is no longer there. Choose another one.');
+  if (!account) throw new MoneyRefusal('That account is no longer there. Choose another one.');
   const currency = getCurrency();
-  if (!currency) throw new Error('Choose the currency of your accounts first, then import the statement.');
+  if (!currency) throw new MoneyRefusal('Choose the currency of your accounts first, then import the statement.');
   const header = mapping ? undefined : headerKey(text);
   const remembered = header === undefined ? undefined : rememberedMapping(accountId, header);
   const read = readStatement(text, mapping, { kind: account.kind, currency, remembered });
   if (read.kind === 'ask') return read;
   if (!read.rows.length) {
     const [first] = read.skipped;
-    throw new Error(
+    throw new MoneyRefusal(
       first
         ? `No transaction in this file could be read. The first problem is on line ${first.line}: ${first.why}`
         : 'There is no transaction in this file. Export a statement from your bank as CSV, OFX or QFX.',
     );
   }
   if (read.currency && read.currency !== currency)
-    throw new Error(
-      `This statement is in ${read.currency}, and your accounts are in ${currency}. Import one in ${currency}.`,
+    throw new MoneyRefusal(
+      // Only a code: a damaged file can have any text there.
+      `This statement is in ${isCurrency(read.currency) ? read.currency : 'another currency'}, and your accounts are in ${currency}. Import one in ${currency}.`,
     );
   return read;
 }
@@ -218,7 +221,7 @@ export function applyImport(
 ): { importId?: number; added: number } {
   const read = readable(accountId, text, mapping);
   if (read.kind === 'ask')
-    throw new Error(
+    throw new MoneyRefusal(
       read.about === 'dateOrder'
         ? "This file's dates don't tell in which order the day, the month and the year come. Choose one, then import it."
         : "quail can't tell for certain how to read this file's columns. Check them, then import it.",

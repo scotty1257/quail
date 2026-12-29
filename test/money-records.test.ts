@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backUpMoney, closeMoneyDb, getMoneyDb, hasMoney } from '../src/money/db';
 import {
+  alwaysCategorise,
+  countTransactions,
   editTransactions,
   getCurrency,
   getLayout,
@@ -13,6 +15,7 @@ import {
   listHoldings,
   listRules,
   listTransactions,
+  moneyData,
   removeAccount,
   removeHolding,
   removeRule,
@@ -241,6 +244,33 @@ describe('transactions', () => {
     expect(editTransactions([a], {})).toBe(0);
   });
 
+  it('are counted over every page, and found by having no category', () => {
+    const { id } = account();
+    const plain = addRow(id, '2026-03-01', {});
+    const other = addRow(id, '2026-03-02', { category: 'Travel' });
+    const pair = [addRow(id, '2026-03-03', {}), addRow(id, '2026-03-03', {})];
+    getMoneyDb().prepare('UPDATE transactions SET transfer_id = ? WHERE id = ?').run(pair[1]!, pair[0]!);
+    expect(countTransactions({})).toBe(4);
+    expect(countTransactions({ category: 'Travel' })).toBe(1);
+    expect(ids(listTransactions({ category: null, limit: 10 }))).toEqual([pair[1], plain]);
+    expect(countTransactions({ category: null })).toBe(2);
+    expect(ids(listTransactions({ limit: -1 }))).toContain(other);
+  });
+
+  it('take a category for good when they are of one merchant, or change nothing', () => {
+    const { id } = account();
+    const [first, second] = [addRow(id, '2026-03-01', {}), addRow(id, '2026-03-02', {})];
+    const other = addRow(id, '2026-03-03', { merchant: 'Aldi' });
+    expect(() => alwaysCategorise([first, other], { category: 'Groceries' })).toThrow(/more than one merchant/);
+    expect(() => alwaysCategorise([999], { category: 'Groceries' })).toThrow(/no longer there/);
+    expect([listRules(), countTransactions({ category: null })]).toEqual([[], 3]);
+    expect(alwaysCategorise([first], { category: 'Groceries', note: 'weekly' })).toBe(1);
+    expect(listRules()).toMatchObject([{ merchant: 'Lidl', category: 'Groceries' }]);
+    expect(byId(first)).toMatchObject({ category: 'Groceries', note: 'weekly', suggested: false });
+    expect(byId(second).category).toBe('Groceries');
+    expect(byId(other).category).toBeUndefined();
+  });
+
   it('can be unpaired from either side', () => {
     const { id } = account();
     for (const side of [0, 1]) {
@@ -314,6 +344,20 @@ describe('budgets, holdings and the currency', () => {
     expect(() => setCurrency('USD')).toThrow(/currency/i);
     expect(() => setCurrency('EUR')).not.toThrow();
     expect(getCurrency()).toBe('EUR');
+  });
+});
+
+describe('what the figures are worked out from', () => {
+  it('is nothing without an account, and an error without a currency', () => {
+    expect(moneyData()).toBeUndefined();
+    account();
+    expect(() => moneyData()).toThrow('without a currency');
+  });
+
+  it('is all of it once there is an account', () => {
+    setCurrency('EUR');
+    account();
+    expect(moneyData()).toMatchObject({ currency: 'EUR', accounts: [{ name: 'Current' }], transactions: [] });
   });
 });
 

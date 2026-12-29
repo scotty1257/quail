@@ -5,6 +5,8 @@ import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import type { ModelChoice } from '../../interaction/models';
 import type { MockupSummary, WidthName } from '../../mockup/limits';
 import type { Scene } from '../../model3d/scene';
+import type { Overview } from '../../money/figures';
+import type { Account, Holding, Preview, Rule, Transaction, WidgetPlace } from '../../money/types';
 import type { ErrorCode } from './errors';
 import type { Method, modeSchema } from './intents';
 
@@ -404,6 +406,9 @@ export type ExtensionDetail =
   | { kind: 'skill'; name: string; description: string; body: string; file: string; editable: boolean }
   | { kind: 'server'; name: string; server: McpServerDefinition };
 
+/** A holding of the Money page, with the name of what is held. */
+type HoldingRow = Pick<Holding, keyof Holding> & { name: string };
+
 /** Methods whose reply says nothing beyond ok. */
 type Empty = Record<string, never>;
 
@@ -521,6 +526,51 @@ export type MethodResults = {
    */
   'schedules.run': { note: string; started?: number };
   'schedules.remove': { note: string };
+  /**
+   * The Money page (1.33). Amounts are cents, signed as in the params. `overview` is null while there is no account.
+   * `usual` is what each category took a month on average over the three whole months before the one shown, largest
+   * first, and empty when there are no three. `invested` is what all holdings were worth by day; it has no point for a
+   * day on which one of them has no value.
+   */
+  'money.overview': {
+    overview: Overview | null;
+    layout: WidgetPlace[];
+    usual: { category: string; cents: number }[];
+    invested: { on: string; cents: number }[];
+  };
+  /** Newest first, at most 100. `total` is how many the filter finds, `next` the `before` of the next page, if any. */
+  'money.transactions': { rows: Transaction[]; total: number; next?: { on: string; id: number } };
+  /** How many of the rows named changed. A rule can have changed others too, so read the list again. */
+  'money.edit': { changed: number };
+  /** False when it was no transfer (any more). */
+  'money.unpair': { done: boolean };
+  'money.account.save': { account: Account };
+  /** False when it was gone already. */
+  'money.account.remove': { removed: boolean };
+  /** The account with its latest balance, which is another one when an earlier day's was set. */
+  'money.balance': { account: Account };
+  'money.budget': { category: string; cents: number | null };
+  /** As it was saved, with the symbol that was found for what was typed, and its name. */
+  'money.holding.save': HoldingRow;
+  /** The holding that was removed. */
+  'money.holding.remove': HoldingRow;
+  'money.rules': { rules: Rule[] };
+  /** The rules that are left. */
+  'money.rule.remove': { rules: Rule[] };
+  /** How many different parts are there. */
+  'money.upload': { received: number };
+  /**
+   * Every row counts in `fresh` or `known`. A statement too long for one frame has only its first rows in `read.rows`
+   * and its first skipped lines in both lists; `leftOut` then says how many more there are.
+   */
+  'money.preview': Pick<Preview, keyof Preview> & { leftOut?: { rows: number; skipped: number } };
+  /** No `importId`, so nothing to undo, when the statement held nothing new. */
+  'money.import': { importId?: number; added: number };
+  /** How many transactions went; those that another import gave too stay. */
+  'money.undo': { removed: number };
+  /** How many transactions got a category to accept or change, or why no model was asked, in a sentence. */
+  'money.suggest': { suggested: number } | { refused: string };
+  'money.layout': { layout: WidgetPlace[] };
   'doctor.run': { checks: DoctorCheck[]; markdown: string };
   'stats.get': { days: number; models: ModelStatsRow[] };
   /** `incomplete` when a hosted catalogue could not be read, so the list may be missing models. */

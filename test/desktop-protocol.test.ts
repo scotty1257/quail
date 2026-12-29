@@ -120,6 +120,25 @@ describe('valid and invalid frame fixtures', () => {
       'request-mockup-picture.json',
       'request-mockup-point.json',
       'request-models-unload.json',
+      'request-money-account-remove.json',
+      'request-money-account-save.json',
+      'request-money-balance.json',
+      'request-money-budget.json',
+      'request-money-edit.json',
+      'request-money-holding-remove.json',
+      'request-money-holding-save.json',
+      'request-money-import-two-columns.json',
+      'request-money-import.json',
+      'request-money-layout.json',
+      'request-money-overview.json',
+      'request-money-preview.json',
+      'request-money-rule-remove.json',
+      'request-money-rules.json',
+      'request-money-suggest.json',
+      'request-money-transactions.json',
+      'request-money-undo.json',
+      'request-money-unpair.json',
+      'request-money-upload.json',
       'request-projects-clone.json',
       'request-projects-glance.json',
       'request-projects-pin.json',
@@ -244,7 +263,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(82);
+    expect(Object.keys(methodSchemas)).toHaveLength(100);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -267,6 +286,24 @@ describe('request params are checked against their method', () => {
         'schedules.add',
         'schedules.run',
         'schedules.remove',
+        'money.overview',
+        'money.transactions',
+        'money.edit',
+        'money.unpair',
+        'money.account.save',
+        'money.account.remove',
+        'money.balance',
+        'money.budget',
+        'money.holding.save',
+        'money.holding.remove',
+        'money.rules',
+        'money.rule.remove',
+        'money.upload',
+        'money.preview',
+        'money.import',
+        'money.undo',
+        'money.suggest',
+        'money.layout',
         'config.set',
         'files.complete',
         'image.read',
@@ -455,8 +492,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.32 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 32 });
+  it('is 1.33 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 33 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
