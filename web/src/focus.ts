@@ -99,10 +99,13 @@ export function neighbours<T>(row: T, rows: readonly T[]): T[] {
   return at < 0 ? [...rows] : [...rows.slice(at + 1), ...rows.slice(0, at).reverse()];
 }
 
-/** The controls in `place` that can be seen: a closed dialog or panel keeps its own in the page, hidden. */
+/**
+ * The controls in `place` that can be seen, since a closed dialog or panel keeps its own in the page, hidden. Those
+ * marked `data-aside` (a card's egg) are left out: the focus goes past them to what a card is for.
+ */
 const controlsIn = (place: ParentNode) =>
-  [...place.querySelectorAll<HTMLElement>('a[href], button, input, textarea, summary')].filter((control) =>
-    control.checkVisibility({ visibilityProperty: true }),
+  [...place.querySelectorAll<HTMLElement>('a[href], button:not([data-aside]), input, textarea, summary')].filter(
+    (control) => control.checkVisibility({ visibilityProperty: true }),
   );
 
 /**
