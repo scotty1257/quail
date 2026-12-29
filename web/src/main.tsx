@@ -35,7 +35,7 @@ import { rememberHomeStart } from './homestart';
 import { appBridge, tellAppSignedOut } from './iosapp';
 import { lastList } from './lastlist';
 import { type Activities, liveActivity } from './live';
-import { morphPage, pageTurn, settled } from './morph';
+import { morphPage, type PageContent, pageTurn } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
 import { nothingFocused } from './questionfocus';
@@ -158,9 +158,10 @@ function askToNotify(): void {
 
 /**
  * What a page turn waits for before the new page fades in: a conversation's transcript, and the first message when
- * home handed it one, so neither pops in halfway through the move. Any other page comes in as it is drawn.
+ * home handed it one, so neither pops in halfway through the move. A conversation in memory has it already, so going to
+ * it from another one takes no time (morphPage). Any other page comes in as it is drawn.
  */
-function contentOf(route: Route): (() => Promise<void>) | undefined {
+function contentOf(route: Route): PageContent | undefined {
   if (route.page !== 'conversation') return undefined;
   const { id } = route;
   // Asked now: the composer takes the message as soon as the conversation is drawn.
@@ -169,7 +170,7 @@ function contentOf(route: Route): (() => Promise<void>) | undefined {
     const state = conversations.get(id);
     return state?.caughtUp === true && (!awaitsMessage || state.transcript.blocks.length > 0);
   };
-  return () => settled(here, (fn) => conversations.subscribe(fn));
+  return { here, subscribe: (fn) => conversations.subscribe(fn) };
 }
 
 const STATE_TEXT: Record<ConnectionState, string> = {

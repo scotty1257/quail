@@ -11939,10 +11939,10 @@ button.talk-speaking:focus-visible {
 /*
  * One page becoming the next (web/src/morph.ts sets data-morph for the length of the view transition). The composer
  * is one element across home and a conversation (data-morph="composer"), so it glides between home's column and the
- * dock, whichever way the owner goes; between two conversations it stays where it is. To or from a page without one
- * (data-morph="page") it fades as part of its page. The main area is a layer of its own, and the old page
- * fades out by as much as the new one fades in. The sidebar, outside it, stays still. Nothing here applies under
- * Reduce Motion: morph.ts does not start the transition then.
+ * dock, whichever way the owner goes. To or from a page without one (data-morph="page") it fades as part of its page,
+ * and so it does, quickly, between two conversations (data-morph="conversation"), where it has the same place in both.
+ * The main area is a layer of its own, and the old page fades out by as much as the new one fades in. The sidebar,
+ * outside it, stays still. Nothing here applies under Reduce Motion: morph.ts does not start the transition then.
  */
 /*
  * The browser pictures the whole window unless told not to. The rest of it (the sidebar, where a new conversation joins
@@ -11951,6 +11951,11 @@ button.talk-speaking:focus-visible {
  */
 :root[data-morph] {
   view-transition-name: none;
+}
+
+/* The pictures below inherit it from the root. A conversation in memory opens with no transition at all. */
+:root[data-morph="conversation"] {
+  --quail-morph-fade: var(--quail-morph-quick);
 }
 
 :root[data-morph] [role="main"] {

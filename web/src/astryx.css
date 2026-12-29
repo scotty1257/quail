@@ -282,12 +282,13 @@
    * One page becoming the next (web/src/morph.ts): a composer both pages have glides from its place on one to its
    * place on the other over --quail-morph, easing in as well as out, since it crosses half the window in plain sight.
    * The pages cross-fade over the shorter --quail-morph-fade, on a curve that is quick through the middle, where the
-   * words of both would be read at once.
+   * words of both would be read at once. One conversation becoming another cross-fades over --quail-morph-quick.
    */
   --quail-morph: 460ms;
   --quail-morph-ease: cubic-bezier(0.4, 0, 0.1, 1);
   --quail-morph-fade: 280ms;
   --quail-morph-fade-ease: cubic-bezier(0.6, 0, 0.4, 1);
+  --quail-morph-quick: 100ms;
   --quail-rise-notice: 6px;
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
   --quail-tick-path: 11;

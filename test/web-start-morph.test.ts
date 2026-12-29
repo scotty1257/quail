@@ -1,8 +1,8 @@
 import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sendWaitingFor, setDraft, takeDraft } from '../web/src/draft';
-import { type MorphDocument, morphPage, pageTurn, settled } from '../web/src/morph';
-import { CSS, declared, decls, rulesOf } from './css';
+import { HOLD_MS, type MorphDocument, morphPage, pageTurn, settled } from '../web/src/morph';
+import { ASTRYX, CSS, declared, decls, rulesOf } from './css';
 import { installFakeWindow } from './fake-dom';
 
 /*
@@ -52,7 +52,7 @@ afterAll(() => vi.unstubAllGlobals());
 /** A document whose view transitions run their update at once and finish when the test says, each on its own. */
 function morphDoc(o: { transitions?: boolean; reduce?: boolean } = {}) {
   const dataset: Record<string, string | undefined> = {};
-  const runs: { during?: string; updated: unknown; finish: () => void }[] = [];
+  const runs: { during?: string; updated: unknown; finish: () => void; skipped: boolean }[] = [];
   const doc: MorphDocument = {
     documentElement: { dataset },
     defaultView: { matchMedia: () => ({ matches: o.reduce ?? false }) },
@@ -63,8 +63,13 @@ function morphDoc(o: { transitions?: boolean; reduce?: boolean } = {}) {
             const during = dataset.morph;
             let finish = () => {};
             const finished = new Promise<void>((resolve) => (finish = resolve));
-            runs.push({ during, updated: update(), finish });
-            return { ready: Promise.resolve(), finished };
+            const run = { during, updated: update(), finish, skipped: false };
+            runs.push(run);
+            const skipTransition = () => {
+              run.skipped = true;
+              finish();
+            };
+            return { ready: Promise.resolve(), finished, skipTransition };
           },
         }),
   };
@@ -73,6 +78,24 @@ function morphDoc(o: { transitions?: boolean; reduce?: boolean } = {}) {
 
 /** Lets promises that are already resolved run what waits on them. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** A page's content that comes when the test says, telling whoever waits for it. */
+function pageContent(there = false) {
+  const listeners = new Set<() => void>();
+  let has = there;
+  return {
+    listeners,
+    here: () => has,
+    subscribe: (fn: () => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    comes: () => {
+      has = true;
+      for (const fn of [...listeners]) fn();
+    },
+  };
+}
 
 describe('morphPage', () => {
   it('changes the page inside a view transition marked on the root, and clears the mark when it ends', async () => {
@@ -100,24 +123,15 @@ describe('morphPage', () => {
 
   it('holds the old page until the new one has its content', async () => {
     const m = morphDoc();
-    let ready = () => {};
-    const drawn: string[] = [];
-    void morphPage(
-      'page',
-      () => drawn.push('page'),
-      () => {
-        drawn.push('asked');
-        return new Promise<void>((resolve) => (ready = resolve));
-      },
-      m.doc,
-    );
-    // Asked only once the page is drawn: drawing it is what attaches a conversation.
-    expect(drawn).toEqual(['page', 'asked']);
+    const content = pageContent();
+    // Looked for only once the page is drawn: drawing it is what attaches a conversation.
+    void morphPage('page', () => expect(content.listeners.size).toBe(0), content, m.doc);
+    expect(content.listeners.size).toBe(1);
     let held = true;
     void Promise.resolve(m.runs[0].updated).then(() => (held = false));
     await tick();
     expect(held).toBe(true);
-    ready();
+    content.comes();
     await tick();
     expect(held).toBe(false);
   });
@@ -127,15 +141,10 @@ describe('morphPage', () => {
     let change: () => unknown = () => {};
     m.doc.startViewTransition = (update) => {
       change = update;
-      return { ready: Promise.resolve(), finished: new Promise(() => {}) };
+      return { ready: Promise.resolve(), finished: new Promise(() => {}), skipTransition: () => {} };
     };
     let changed = false;
-    void morphPage(
-      'page',
-      () => {},
-      () => new Promise(() => {}),
-      m.doc,
-    ).then(() => (changed = true));
+    void morphPage('page', () => {}, pageContent(), m.doc).then(() => (changed = true));
     await tick();
     expect(changed).toBe(false);
     change();
@@ -149,7 +158,7 @@ describe('morphPage', () => {
     const caught = vi.spyOn(skipped, 'catch');
     m.doc.startViewTransition = (update) => {
       update();
-      return { ready: skipped, finished: Promise.resolve() };
+      return { ready: skipped, finished: Promise.resolve(), skipTransition: () => {} };
     };
     void morphPage('page', () => {}, undefined, m.doc);
     expect(caught).toHaveBeenCalledOnce();
@@ -170,13 +179,89 @@ describe('morphPage', () => {
   });
 });
 
+describe('morphPage from one conversation to another', () => {
+  it('changes the page at once, with no transition, when the conversation is in memory', () => {
+    const m = morphDoc();
+    const update = vi.fn();
+    void morphPage('conversation', update, pageContent(true), m.doc);
+    expect(update).toHaveBeenCalledOnce();
+    expect(m.runs).toEqual([]);
+    expect(m.dataset.morph).toBeUndefined();
+  });
+
+  it('still glides from home into a conversation in memory', () => {
+    const m = morphDoc();
+    void morphPage('composer', () => {}, pageContent(true), m.doc);
+    expect(m.runs[0].during).toBe('composer');
+  });
+
+  it('holds the old page for one on its way, for less long than the other pages do', async () => {
+    vi.useFakeTimers();
+    try {
+      const m = morphDoc();
+      const content = pageContent();
+      void morphPage('conversation', () => {}, content, m.doc);
+      expect(m.runs[0].during).toBe('conversation');
+      const released = vi.fn();
+      void Promise.resolve(m.runs[0].updated).then(released);
+      await vi.advanceTimersByTimeAsync(HOLD_MS.conversation - 1);
+      expect(released).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(released).toHaveBeenCalledOnce();
+      expect(HOLD_MS.conversation).toBe(150);
+      expect(HOLD_MS.composer).toBe(250);
+      expect(HOLD_MS.page).toBe(250);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the transition a move without one overtakes, and clears its mark at once', async () => {
+    const m = morphDoc();
+    const shown: string[] = [];
+    void morphPage('conversation', () => shown.push('b'), pageContent(), m.doc);
+    void morphPage('conversation', () => shown.push('c'), pageContent(true), m.doc);
+    expect(m.runs[0].skipped).toBe(true);
+    expect(m.dataset.morph).toBeUndefined();
+    await tick();
+    expect(shown).toEqual(['b', 'c']);
+    expect(m.dataset.morph).toBeUndefined();
+  });
+
+  it.each([
+    ['in memory', true],
+    ['on its way', false],
+  ])('ends on the last one pressed, %s, when the browser gets to an earlier change late', async (_where, there) => {
+    const m = morphDoc();
+    const late: (() => unknown)[] = [];
+    m.doc.startViewTransition = (update) => {
+      late.push(update);
+      return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: () => {} };
+    };
+    const shown: string[] = [];
+    const moves = [
+      morphPage('conversation', () => shown.push('b'), pageContent(), m.doc),
+      morphPage('conversation', () => shown.push('c'), pageContent(), m.doc),
+      morphPage('conversation', () => shown.push('d'), pageContent(there), m.doc),
+    ];
+    for (const update of late) void update();
+    // The overtaken pages are still drawn, before the last one: drawing one sends the message home may have handed it.
+    await Promise.all(moves);
+    expect(shown).toEqual(['b', 'c', 'd']);
+    expect(m.dataset.morph).toBeUndefined();
+  });
+});
+
 describe('pageTurn', () => {
   const chat = { page: 'conversation', id: 'a' } as const;
 
-  it('carries the composer between home and a conversation, either way, and between two conversations', () => {
+  it('carries the composer between home and a conversation, either way', () => {
     expect(pageTurn({ page: 'home' }, chat)).toBe('composer');
     expect(pageTurn(chat, { page: 'home' })).toBe('composer');
-    expect(pageTurn(chat, { page: 'conversation', id: 'b' })).toBe('composer');
+  });
+
+  it('has a move of its own from one conversation to another', () => {
+    expect(pageTurn(chat, { page: 'conversation', id: 'b' })).toBe('conversation');
   });
 
   it('fades the whole page where only one of the two has a composer, or neither', () => {
@@ -254,6 +339,14 @@ describe('the page morph in the stylesheet', () => {
     expect(out.animation).toContain('quail-morph-out');
     expect(out['mix-blend-mode']).toBe('plus-lighter');
     expect(into['mix-blend-mode']).toBe('plus-lighter');
+  });
+
+  it('fades one conversation into another in about 100 ms, the composer in its place within the page', () => {
+    const root = ':root[data-morph="conversation"]';
+    expect(declared(root, '--quail-morph-fade')).toBe('var(--quail-morph-quick)');
+    expect(declared('[data-astryx-theme]', '--quail-morph-quick', ASTRYX)).toBe('100ms');
+    expect(declared('[data-astryx-theme]', '--quail-morph-fade', ASTRYX)).toBe('280ms');
+    expect(declared(`${root} .dock .composer`, 'view-transition-name')).toBeUndefined();
   });
 
   it('leaves the rest of the window out, so the sidebar takes clicks and the app paints its glass once', () => {
