@@ -119,8 +119,8 @@ const soon = (check: () => void) => vi.waitFor(check, { timeout: 20_000 });
 const finished = (lines: string[]) => lines.some((l) => l.includes('tok/s ·'));
 
 /** Everything in the terminal once `answer` has streamed in full. */
-async function answered(answer: string, columns: number, rows: number): Promise<string[]> {
-  const quail = open('chat', columns, rows, () => ({ content: answer, delayMs: 3 }));
+async function answered(answer: string, columns: number, rows: number, delayMs = 3): Promise<string[]> {
+  const quail = open('chat', columns, rows, () => ({ content: answer, delayMs }));
   try {
     // The turn's numbers are the last thing it prints.
     await soon(() => expect(finished(quail.lines())).toBe(true));
@@ -140,6 +140,14 @@ function typeRows(stdin: NodeJS.ReadStream, rows: string[]) {
 }
 
 describe('a streamed answer with --inline', { timeout: 30_000 }, () => {
+  // First in the file: Mermaid is loaded once in a process, and this is about the chart that comes before it is.
+  it('draws a flowchart that arrives faster than Mermaid loads', async () => {
+    const chart = '```mermaid\nflowchart TD\n  A[Ask] --> B[Answer]\n```';
+    const printed = (await answered(`Here:\n\n${chart}\n\nThat is all.\n`, 80, 30, 0)).join('\n');
+    expect(printed).toContain('▼');
+    expect(printed).not.toContain('-->');
+  });
+
   it('keeps the indent of code that ends it', async () => {
     const printed = await answered('Run this:\n\n    quail doctor\n', 80, 24);
     const at = printed.findIndex((l) => l.includes('quail doctor'));

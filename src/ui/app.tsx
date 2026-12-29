@@ -43,6 +43,7 @@ import type { ConflictChoice, ConflictPrompt } from './conflict';
 import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
 import { ContextPanel } from './contextpanel';
+import { flowchartsLoaded } from './flowchart';
 import { drainNext, type Followup, FollowupQueue, type Readying } from './followups';
 import { pulse } from './gradient';
 import { Header } from './header';
@@ -733,7 +734,8 @@ export function App({
     items,
     rows: layout.transcript,
     columns,
-    keyOf: (it) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`,
+    keyOf: (it) =>
+      `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}:${flowchartsLoaded() ? 1 : 0}`,
     render: renderItem,
     isLive: isLiveItem,
   });

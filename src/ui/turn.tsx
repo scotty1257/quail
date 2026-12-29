@@ -23,6 +23,7 @@ import { displayText, lastLine, shownOutput } from '../util/text';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
+import { flowchartsReady, loadFlowchartsFor } from './flowchart';
 import { truncateEnd } from './graphemes';
 import { useKeyState } from './keyinput';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
@@ -308,7 +309,7 @@ export function useTurn({
     };
     const live = drawSoon(
       () => {
-        if (lineEnded) commitText(false);
+        if (lineEnded && flowchartsReady(text$)) commitText(false);
         else setLiveText(text$);
         setLiveThinking(thoughtCommitted ? '' : thinking$);
         const tokens = Math.round(outChars / 4);
@@ -316,8 +317,12 @@ export function useTurn({
       },
       () => redrawPause(text$.length),
     );
-    /** Close off what was streamed: the next text or thinking starts a block of its own. */
-    const endBlock = () => {
+    /**
+     * Close off what was streamed: the next text or thinking starts a block of its own. A chart in it waits for Mermaid
+     * (a moment, once), since what is committed is printed for good.
+     */
+    const endBlock = async () => {
+      await loadFlowchartsFor([text$]);
       commitThought();
       commitText(true);
       live.now();
@@ -364,7 +369,7 @@ export function useTurn({
             break;
           case 'assistant':
             if (ev.message.content.trim()) spoken = ev.message.content;
-            endBlock();
+            await endBlock();
             turnStats = addRequest(turnStats, ev.stats);
             tps = ev.stats.tokensPerSec;
             model = s.model;
@@ -433,7 +438,7 @@ export function useTurn({
               setVerbNote(undefined);
             }
             // The step is redone, and the retry starts its own block.
-            if (ev.discard) endBlock();
+            if (ev.discard) await endBlock();
             // A chip is news quail handled on its own: its short label is enough here.
             notice(ev.chip ?? ev.text, noticeTone(ev));
             break;
@@ -446,6 +451,7 @@ export function useTurn({
         push({ kind: 'stats', model, stats: turnStats, wallMs: wall * 1000 });
       if (!cutShort) finished((Date.now() - workBegan) / 1000, spoken, isAsked ? undefined : refused);
     } catch (e) {
+      await loadFlowchartsFor([text$]);
       commitThought();
       if (text$.trim()) commitText(true);
       const err = e as Error;

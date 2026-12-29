@@ -93,6 +93,23 @@ describe('a flowchart in the terminal', () => {
     expect(plain(md.renderMarkdown(fenced(CHART), 60, { live }))).toContain('▼');
   });
 
+  it('stays source, at once, with more arrows than it would be quick to draw', async () => {
+    await charts.loadFlowcharts();
+    const side = (name: string) => Array.from({ length: 40 }, (_, i) => `${name}${i}`).join(' & ');
+    for (const above of ['', '%%{init: {"maxEdges": 9999}}%%\n']) {
+      const began = performance.now();
+      expect(charts.drawFlowchart(`${above}flowchart TD\n  ${side('A')} --> ${side('B')}`)).toBeUndefined();
+      expect(performance.now() - began).toBeLessThan(1000);
+    }
+  });
+
+  it('stays source with a line break written as an entity, which would leave its box crooked', async () => {
+    await charts.loadFlowcharts();
+    for (const entity of ['&#10;', '#10;', '&#x0a;', '&#13;', '&NewLine;'])
+      expect(charts.drawFlowchart(`flowchart TD\n  A["one${entity}two"] --> B`), entity).toBeUndefined();
+    expect(charts.drawFlowchart('flowchart TD\n  A["one<br>two &#100;"] --> B')).toBeDefined();
+  });
+
   it('lets no escape in a label reach the terminal, raw or as an entity', async () => {
     await charts.loadFlowcharts();
     const links = ['\x1b]8;;https://x.test\x07go\x1b]8;;\x07', '\x1b[2Jgone', '\x1b[31mred'];
@@ -108,6 +125,14 @@ describe('a flowchart in the terminal', () => {
 
 // The first import of all the slash commands takes seconds while the full suite loads every core.
 describe('a conversation opened again', () => {
+  it('is not held back by a load that is over, or by an answer with no chart', async () => {
+    expect(charts.flowchartsReady('words')).toBe(true);
+    expect(charts.flowchartsLoading()).toBe(false);
+    expect(charts.flowchartsReady(fenced(CHART))).toBe(false);
+    await charts.loadFlowcharts();
+    expect(charts.flowchartsReady(fenced(CHART))).toBe(true);
+  });
+
   it('loads Mermaid only for one with a chart in it', async () => {
     await charts.loadFlowchartsFor(['words', '```ts\nconst mermaid = 1\n```']);
     expect(charts.flowchartsLoading()).toBe(false);
