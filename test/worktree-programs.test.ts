@@ -52,9 +52,9 @@ function script(file: string, lines: string[]): string {
 /** A folder of its own for a test. */
 const folder = (name: string) => mkdtempSync(join(place, `${name}-`));
 
-/** repository() with all its files committed. */
-function clean(): string {
-  const dir = repository(folder('repo'));
+/** repository() with all its files committed, in a folder with this in its name. */
+function clean(name = 'repo'): string {
+  const dir = repository(folder(name));
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'second');
   return dir;
@@ -368,6 +368,45 @@ describe('a worktree on exit', () => {
     },
     60_000,
   );
+
+  it.each([
+    ['a change', (path: string) => writeFileSync(join(path, 'new.txt'), 'x\n')],
+    ['a file that git ignores', (path: string) => writeFileSync(join(path, 'a.log'), 'x\n')],
+    [
+      'no repository that git can read',
+      (path: string) => writeFileSync(join(path, '..', '..', '..', '.git', 'HEAD'), 'x'),
+    ],
+  ])(
+    'can be discarded by the command that quail gives when the path has a space and a quote in it, with %s',
+    (_what, leave) => {
+      const dir = clean("it's my app");
+      appendFileSync(join(dir, '.git', 'info', 'exclude'), '*.log\n');
+      const head = read(dir, '.git', 'HEAD');
+      const w = createWorktree(dir, 'spaced');
+      leave(w.path);
+      const { removed, message } = finishWorktree(w);
+      writeFileSync(join(dir, '.git', 'HEAD'), head);
+      expect(removed).toBe(false);
+      execFileSync('/bin/sh', ['-c', message.slice(message.indexOf('git worktree '))], { cwd: dir, stdio: 'pipe' });
+      expect(existsSync(w.path)).toBe(false);
+      expect(git(dir, 'branch', '--list', w.branch)).toBe('');
+    },
+    60_000,
+  );
+
+  it('can have its work kept by the commands that quail gives, with such a path too', () => {
+    const dir = clean("it's my app");
+    const w = createWorktree(dir, 'spaced');
+    const run = (command = '') => execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe' });
+    git(w.path, 'switch', '-q', '--detach');
+    git(w.path, 'commit', '-q', '--allow-empty', '-m', 'work');
+    writeFileSync(join(w.path, 'a.txt'), 'changed\n');
+    const { message } = finishWorktree(w);
+    run(/keep what it holds with: (.*)/.exec(message)?.[1]?.replace('<name>', 'held'));
+    expect(git(dir, 'log', '-1', '--format=%s', 'held')).toBe('work\n');
+    run(/commit there \((.*) …\)/.exec(message)?.[1]?.concat(' more'));
+    expect(git(w.path, 'log', '-1', '--format=%s')).toBe('more\n');
+  }, 60_000);
 
   it('does not name a branch as left over that the session deleted itself', () => {
     const dir = clean();

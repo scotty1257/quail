@@ -457,7 +457,7 @@ function headNote(w: Worktree, { ask }: InWorktree): string {
   if (onBranch === w.branch) return '';
   if (onBranch) return `\n  HEAD is on ${onBranch}, not ${w.branch}; what ${w.branch} holds is kept`;
   const sha = ask(['rev-parse', '--short=8', 'HEAD']);
-  return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${w.path} branch <name> ${sha}`;
+  return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${singleQuoted(w.path)} branch <name> ${sha}`;
 }
 
 /** Why a filter may have failed that keeps its files in a folder that the config names: that one is closed to it. */
@@ -500,14 +500,15 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     .filter(Boolean)
     .join(' and ');
   return kept(
-    `worktree kept (${what}): ${w.path}${safely(() => headNote(w, inside))}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: ${discard}`,
+    `worktree kept (${what}): ${w.path}${safely(() => headNote(w, inside))}\n  ${dirty ? `commit there (git -C ${singleQuoted(w.path)} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: ${discard}`,
   );
 }
 
 /** What the owner types to throw a worktree away. One `--force` isn't enough for git to remove a locked one. */
 function discardCommand(w: Worktree, inside: InWorktree | undefined): string {
-  const unlock = inside?.isLocked ? `git worktree unlock ${w.path} && ` : '';
-  return `${unlock}git worktree remove --force ${w.path} && git branch -D ${w.branch}`;
+  const path = singleQuoted(w.path);
+  const unlock = inside?.isLocked ? `git worktree unlock ${path} && ` : '';
+  return `${unlock}git worktree remove --force ${path} && git branch -D ${w.branch}`;
 }
 
 /** Removes a worktree in which nothing was done. Git looks once more, and refuses one that is locked or has submodules. */
