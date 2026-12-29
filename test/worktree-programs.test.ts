@@ -205,7 +205,9 @@ describe('a worktree that is opened again by its name', () => {
     const other = clean();
     mkdirSync(join(dir, '.quail', 'worktrees'), { recursive: true });
     symlinkSync(other, join(dir, '.quail', 'worktrees', 'led'));
-    expect(() => createWorktree(dir, 'led')).toThrow(/led is a link, or lies in a folder that is a link/);
+    expect(() => createWorktree(dir, 'led')).toThrow(
+      /^--worktree can't be used in \S+: \S+\/led is a link\. quail writes nothing/,
+    );
   }, 60_000);
 
   /** A repository with a committed folder sub/deep. */
@@ -313,6 +315,25 @@ describe('a project where quail may not add its line to .git/info/exclude', () =
     chmodSync(exclude, 0o444);
     expect(finishWorktree(createWorktree(dir, 'added')).removed).toBe(true);
   }, 60_000);
+
+  it.runIf(canSandbox).each(['.git/info', '.git/info/exclude'])(
+    'is told what is wrong with a link in the place of %s, which may stay once the line is in the file',
+    (name) => {
+      const dir = clean();
+      const shared = folder('shared');
+      writeFileSync(join(shared, 'exclude'), '*.log\n');
+      const link = join(dir, name);
+      rmSync(link, { recursive: true });
+      symlinkSync(name.endsWith('exclude') ? join(shared, 'exclude') : shared, link);
+      expect(refusal(dir)).toBe(
+        `--worktree can't be used in ${dir}: quail adds a line to ${dir}/.git/info/exclude, and ${link} is a link. quail writes nothing through one, as a command may have put it there: put a real file or folder in its place. You can add it yourself: ${line}`,
+      );
+      appendFileSync(join(shared, 'exclude'), `${line}\n`);
+      expect(finishWorktree(createWorktree(dir, 'added')).removed).toBe(true);
+      expect(read(shared, 'exclude')).toBe(`*.log\n${line}\n`);
+    },
+    60_000,
+  );
 });
 
 describe('a worktree on exit', () => {
@@ -604,10 +625,12 @@ describe.runIf(canSandbox)('a program that was planted', () => {
       mkdirSync(join(dir, '.quail'));
       rmSync(join(dir, link), { recursive: true, force: true });
       symlinkSync(outside, join(dir, link));
-      expect(
-        said(() => createWorktree(dir, 'led')),
-        link,
-      ).toMatch(/(?:led|worktrees|lfs) is a link, or lies in a folder/);
+      const why = said(() => createWorktree(dir, 'led'));
+      expect(why, link).toContain(`${join(dir, link)} is a link. quail writes nothing through one`);
+      // One in .quail is found before git is asked to do anything.
+      expect(why, link).toMatch(
+        link.startsWith('.quail') ? /^--worktree can't be used in / : /^git couldn't make the /,
+      );
       expect(readdirSync(outside), link).toEqual([]);
     }
     const dir = clean();

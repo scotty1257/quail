@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { realRoot, realTarget, within } from '../pathutil';
+import { linkProblem, realRoot, realTarget, within } from '../pathutil';
 import { confinement, isOpenToAll } from '../sandbox';
 import { singleQuoted } from '../tools/registry';
 import { childEnv } from '../util/childenv';
@@ -227,14 +227,6 @@ function gitReason(e: unknown): string {
 }
 
 /**
- * Throws when a link is in the place of a worktree or of a folder on the way there. A session may write all of the
- * folder it runs in, so a link that a command left there would open the folder that it leads to.
- */
-function refuseLink(path: string): void {
-  if (realTarget(path) !== path) throw new Error(`${path} is a link, or lies in a folder that is a link`);
-}
-
-/**
  * The name of the worktree that `name` opens in `folder`, as the disk has it. The Mac's finds `Fix` under `fix` too, and
  * git's own records of it have the first one's letters.
  */
@@ -287,7 +279,10 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   const branch = `quail/${safe}`;
   checkBranchName(root, name, safe);
   const path = join(all, safe);
-  refuseLink(path);
+  // A session may write all of the folder it runs in, so a link that a command left there would open the folder that it
+  // leads to.
+  const problem = linkProblem(path);
+  if (problem) throw new Error(`--worktree can't be used in ${root}: ${problem}`);
   const sub = relative(root, cwd);
 
   const checkout = checkoutAt(root);
@@ -394,7 +389,8 @@ interface InWorktree {
  * goes with the worktree: the project's may be anywhere, and is closed to what a session may have planted.
  */
 function gitIn(w: Worktree): InWorktree {
-  refuseLink(w.path);
+  const problem = linkProblem(w.path);
+  if (problem) throw new Error(problem);
   const common = gitFolder(w.root, '--git-common-dir');
   const gitDir = gitDirOf(common, w.path);
   if (!gitDir) throw new Error("git doesn't list it as a worktree of the project");

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { readingStart } from './git/readingstart';
 import { checkpointsDir, configPath, ownPrivatePaths, type PrivatePath } from './paths';
-import { inOneLook, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
+import { inOneLook, linkProblem, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
 import { PRIVATE_LIBRARY } from './privatepaths';
 import { childEnv } from './util/childenv';
 import { mayRun, startProblem } from './util/program';
@@ -876,8 +876,10 @@ export function confinement(
   if (!canSandbox || isInQuailsSandbox()) return { words: [], env: {} };
   // In one look: a link that came after a first one would be followed by the second, which finds what to open.
   const profile = inOneLook(() => {
-    const led = [cwd, ...also].find((path) => realTarget(path) !== path);
-    if (led) throw new Error(`${led} is a link, or lies in a folder that is a link`);
+    for (const path of [cwd, ...also]) {
+      const problem = linkProblem(path);
+      if (problem) throw new Error(problem);
+    }
     const areas = findWriteAreas(cwd, { also, keepsProject });
     return writingProfile(areas, isOffline ? offlineRules(false) : '');
   });
