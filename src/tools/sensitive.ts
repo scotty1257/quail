@@ -227,6 +227,13 @@ export function secretsIn(root: string, cwd: string): (real: string) => boolean 
   };
 }
 
+/** Whether a secret location is somewhere below this real folder, or the folder is in one: elsewhere no path is one. */
+export const isNearSecret = (folder: string): boolean => {
+  const key = secretKey(folder);
+  const inside = key === '/' ? key : key + sep;
+  return secretLocations().some((l) => l.real.startsWith(inside) || isIn(l, key));
+};
+
 /**
  * Whether the last path segment of a shell word (`.env*`, `.e[n]v`, `.en?`, or a plain `.env`) could name an
  * environment file once the shell has expanded it. `*` and `?` never match a leading dot, so `*` and `?*.ts` can't;

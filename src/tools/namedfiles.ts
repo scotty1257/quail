@@ -40,8 +40,13 @@ function steps(pattern: string): Step[] {
 }
 
 /** Whether a file name matches one pattern of `find -name` or `grep --include`; braces count as any text. */
-export const matchesName = (pattern: string, name: string): boolean =>
-  matches(steps(pattern.replace(/\{.*\}/, '*')), name);
+export const matchesName = (pattern: string, name: string): boolean => nameMatcher(pattern)(name);
+
+/** The same for many names, with the pattern read once. */
+export function nameMatcher(pattern: string): (name: string) => boolean {
+  const read = steps(pattern.replace(/\{.*\}/, '*'));
+  return (name) => matches(read, name);
+}
 
 /** Whether `name` matches, in any case. It goes back only to the last `*`, so a pattern of many stays fast. */
 function matches(pattern: Step[], name: string): boolean {
