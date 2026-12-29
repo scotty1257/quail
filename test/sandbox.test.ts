@@ -41,7 +41,7 @@ import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
 import { closeSpeech, synthesize } from '../src/voice/tts';
-import { attachDevice, diskImage, fatImageFile, mountOn, mountsIn, unmountAll } from './disk-image';
+import { attachDevice, attachVolume, diskImage, fatImageFile, mountOn, mountsIn, unmountAll } from './disk-image';
 import { realTempDir } from './helpers';
 import { git, stubGitConfig } from './planted-git';
 
@@ -848,6 +848,23 @@ describe.runIf(canSandbox)('a mount', () => {
     const device = attachDevice(fatImageFile('OVER'));
     await run(`/sbin/mount -F -t msdos -r -o nobrowse '${device}' '${closed}'`);
     expect(mountsIn(place)).toEqual([]);
+  }, 120_000);
+
+  // storagekitd mounts for diskutil. The rules about diskarbitrationd stop diskutil sooner, so this one is asked alone.
+  it('is not made by StorageKit over a folder, also where nothing else is closed', () => {
+    const names = sandboxProfile(project).match(/\(global-name "com\.apple\.storagekitd[^"]*"\)/g) ?? [];
+    // By the second one diskutil adds a volume to a disk, which is then mounted in /Volumes.
+    expect(names).toEqual(['com.apple.storagekitd', 'com.apple.storagekitd.dm'].map((n) => `(global-name "${n}")`));
+    const volume = attachVolume(diskImage('over'));
+    const mount = (rules: string) => {
+      const command = ['/usr/sbin/diskutil', 'mount', 'nobrowse', '-mountPoint', closed, volume];
+      const o = { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL' } as const;
+      return spawnSync('/usr/bin/sandbox-exec', ['-p', `(version 1)(allow default)${rules}`, ...command], o).stderr;
+    };
+    expect(mount(`(deny mach-lookup ${names.join(' ')})`)).toContain('Failed to find disk');
+    expect(mountsIn(place)).toEqual([]);
+    mount('');
+    expect(mountsIn(place)).toEqual([closed]);
   }, 120_000);
 
   // macOS does this for a program that asks, by no rule about mounts: an image could take the name of the owner's disk.

@@ -109,7 +109,7 @@ function offlineRules(withLocalhost: boolean): string {
 /**
  * A command changes nothing about what is mounted. All other rules go by paths, and a disk image that is put over a
  * folder makes another one of its path: of a PATH folder, or of the place where another project's repository says which
- * checkouts it has (src/git/checkout.ts). A filesystem reaches a folder three ways, and each is denied on its own.
+ * checkouts it has (src/git/checkout.ts). A filesystem reaches a folder four ways, and each is denied on its own.
  *
  * - A program that mounts by itself, or has one mounted on a folder it names, with the mount(2) syscall in its own
  *   process: file-mount. mount_nfs, mount_devfs, mount_apfs, mount_webdav, mount_ftp and the like end with "Operation
@@ -120,10 +120,15 @@ function offlineRules(withLocalhost: boolean): string {
  *   (src/tools/classify.ts), and knows those reasons when a script gets them (src/tools/sandboxdenial.ts).
  * - An FSKit filesystem (msdos, exfat, …), whose mount(2) is made by fskitd, a separate entitled daemon, so file-mount
  *   on the command's own process doesn't reach it: a read-only `mount -F` of an attached device went over a closed
- *   folder under a profile with the first two rules alone. So the FSKit and StorageKit mount services are denied too,
- *   which refuses it ("Unable to invoke task"). A command can't attach a device of its own anyway (diskarbitrationd),
- *   and the FSKit module for a URL (ftp) wouldn't load here even unsandboxed; automountd and MobileStorageMounter mount
- *   only from root-owned maps or a connected device, out of a command's reach. Each rule still has to hold alone.
+ *   folder under a profile with the first two rules alone. So the FSKit services are denied too, which refuses it
+ *   ("Unable to invoke task"). The FSKit module for a URL (ftp) wouldn't load here even unsandboxed.
+ * - storagekitd, a daemon as well, which mounts an attached disk on a folder for `diskutil mount`. Its second service
+ *   has diskutil add a volume to an APFS disk, which it then mounts in /Volumes: with only the first one denied it still
+ *   did. diskutil gives up without diskarbitrationd, and macOS refuses StorageKit to a program without Apple's
+ *   entitlements, so today these two names only matter if one of those changes.
+ *
+ * A command can't attach a device of its own anyway (diskarbitrationd). automountd and MobileStorageMounter mount only
+ * from root-owned maps or a connected device, out of a command's reach. Each rule still has to hold alone.
  */
 const MOUNT_RULES = `
 (deny file-mount file-unmount)

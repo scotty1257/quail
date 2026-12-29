@@ -53,6 +53,14 @@ export function attachDevice(image: string): string {
   return dev;
 }
 
+/** Attaches a diskImage without mounting it, and gives the device of the volume in it. */
+export function attachVolume(image: string): string {
+  const out = hdiutil('attach', '-nomount', image);
+  const volume = /^(\/dev\/disk\d+s\d+)\s+Apple_HFS/m.exec(out)?.[1];
+  if (!volume) throw new Error(`no volume from hdiutil attach: ${out}`);
+  return volume;
+}
+
 /** Mounts the image on a folder, as its owner can. */
 export const mountOn = (folder: string, image: string) =>
   void hdiutil('attach', '-nobrowse', '-quiet', '-mountpoint', folder, image);
