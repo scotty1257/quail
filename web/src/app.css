@@ -11967,6 +11967,11 @@ button.talk-speaking:focus-visible {
   view-transition-name: quail-composer;
 }
 
+/* Its group lasts the browser's own 250 ms unless told, and the page takes no clicks until the last picture is gone. */
+:root[data-morph="conversation"]::view-transition-group(quail-page) {
+  animation-duration: var(--quail-morph-quick);
+}
+
 /* The pictures' layer covers the window while it plays; a click on the sidebar goes through it. */
 :root[data-morph]::view-transition {
   pointer-events: none;
@@ -12025,6 +12030,7 @@ button.talk-speaking:focus-visible {
 
 /* morph.ts starts no transition under Reduce Motion; should one run anyway, nothing in it moves. */
 @media (prefers-reduced-motion: reduce) {
+  :root[data-morph="conversation"]::view-transition-group(quail-page),
   :root[data-morph]::view-transition-group(quail-composer),
   :root[data-morph]::view-transition-old(quail-composer),
   :root[data-morph]::view-transition-new(quail-composer),

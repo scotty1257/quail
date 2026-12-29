@@ -344,6 +344,10 @@ describe('the page morph in the stylesheet', () => {
   it('fades one conversation into another in about 100 ms, the composer in its place within the page', () => {
     const root = ':root[data-morph="conversation"]';
     expect(declared(root, '--quail-morph-fade')).toBe('var(--quail-morph-quick)');
+    // The page's group too: left at the browser's 250 ms it keeps the pictures, which take the page's clicks, that long.
+    expect(declared(`${root}::view-transition-group(quail-page)`, 'animation-duration')).toBe(
+      'var(--quail-morph-quick)',
+    );
     expect(declared('[data-astryx-theme]', '--quail-morph-quick', ASTRYX)).toBe('100ms');
     expect(declared('[data-astryx-theme]', '--quail-morph-fade', ASTRYX)).toBe('280ms');
     expect(declared(`${root} .dock .composer`, 'view-transition-name')).toBeUndefined();
