@@ -85,12 +85,12 @@ export interface Offline {
 }
 
 /**
- * The rules for a sandbox with the network off, checked with sandbox-exec on macOS 27:
+ * The rules for a sandbox with the network off, which the egress guard asks for once a conversation has read a secret.
+ * Checked with sandbox-exec on macOS 27. (Handing data to another app to send out is closed in every profile, online
+ * too, by LAUNCH_RULES.)
  * - every outgoing connection is denied, unix sockets included: mDNSResponder answers DNS through one, and a DNS
  *   name can carry data out. curl, node's DNS lookups and a connection to 192.0.2.1 fail; node, python, tsc and
  *   vitest run as usual.
- * - Launch Services and Apple Events are denied, so `open "https://…?d=…"` and `osascript` telling a browser or Mail
- *   to open a URL fail (error -13056 and -600) instead of sending the data through another app.
  * - localhost stays reachable (`withLocalhost`) for test suites' own servers, but only when no known local service
  *   listens there.
  *   Seatbelt can't deny one localhost port beside an allow of the rest: with `(remote ip "localhost:*")` anywhere in
@@ -101,10 +101,24 @@ export interface Offline {
 function offlineRules(withLocalhost: boolean): string {
   const localhost = withLocalhost ? '\n(allow network-outbound (remote ip "localhost:*"))' : '';
   return `
-(deny network-outbound)${localhost}
-(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.coreservices.quarantine-resolver"))
-(deny appleevent-send)`;
+(deny network-outbound)${localhost}`;
 }
+
+/**
+ * No command asks macOS to make ANOTHER app do its work: that app runs outside the sandbox, with the owner's full
+ * rights. Denied in every profile (sandboxProfile, readingProfile, confinement), network on or off. Two routes:
+ * - Launch Services: `/usr/bin/open` and the LSOpenURLs… APIs ask it to open a file, URL or app. The `lsopen`
+ *   operation gates all of them, so denied, `open ./x.app`, `open index.html` and `open https://…` fail with LS error
+ *   -54 and start nothing (measured, macOS 27). This denies the operation, not the launchservicesd mach-lookup: with
+ *   the daemon unreachable `open` falls back to a local launch (error -13056) that starts the target suspended, outside
+ *   the sandbox, where a later `kill -CONT` from the same command wakes it to run — so denying the mach-lookup is worse
+ *   than useless. The daemon stays reachable and refuses the open itself.
+ * - Apple Events: `osascript -e 'tell application "Foo" to …'` drives another app over one. `appleevent-send` denied,
+ *   it fails with error -600.
+ */
+const LAUNCH_RULES = `
+(deny lsopen)
+(deny appleevent-send)`;
 
 /**
  * A command changes nothing about what is mounted. All other rules go by paths, and a disk image that is put over a
@@ -403,11 +417,11 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
 /**
  * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
  * package-manager caches, writes to PATH folders and to quail's settings and records inside those, a link in the place
- * of one of these areas (writeAreas), any mount (MOUNT_RULES), a copy of a whole folder that holds what is private
- * (wholeCopyRule), and reads of what is private (privateRules). Network stays on (installs need it) unless `offline`
- * (offlineRules), which the egress guard asks for once a conversation has read a secret. Seatbelt applies the last rule
- * that matches, so what is denied in the writable folders comes after the allow list, and what is private comes last of
- * all.
+ * of one of these areas (writeAreas), any mount (MOUNT_RULES), making another app do the work (LAUNCH_RULES), a copy of
+ * a whole folder that holds what is private (wholeCopyRule), and reads of what is private (privateRules). Network stays
+ * on (installs need it) unless `offline` (offlineRules), which the egress guard asks for once a conversation has read a
+ * secret. Seatbelt applies the last rule that matches, so what is denied in the writable folders comes after the allow
+ * list, and what is private comes last of all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
   return inOneLook(() => writingProfile(writeAreas(cwd), networkRules(offline)));
@@ -442,7 +456,7 @@ function writingProfile(
 (allow file-write*
   ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${SEARCH_RULE}${wholeCopyRule()}${privately}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${LAUNCH_RULES}${network}${SEARCH_RULE}${wholeCopyRule()}${privately}`;
 }
 
 /**

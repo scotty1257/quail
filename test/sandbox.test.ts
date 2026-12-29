@@ -1008,6 +1008,78 @@ describe.runIf(canSandbox)('a mount', () => {
   );
 });
 
+// A command can ask macOS to make another app do its work, which would run outside the sandbox with the owner's full
+// rights: Launch Services (`open`) and Apple Events (`osascript`). Both are denied in every profile (#189).
+describe.runIf(canSandbox)('making another app do the work', () => {
+  let dir: string;
+  /** A background app whose only executable writes a marker file; nothing starts it unless the sandbox lets it. */
+  const probeApp = (): { app: string; marker: string; name: string } => {
+    const name = `QuailProbe${process.pid}-${Math.floor(Math.random() * 1e6)}`;
+    const app = join(dir, `${name}.app`);
+    const marker = join(dir, `${name}-marker`);
+    mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(
+      join(app, 'Contents', 'Info.plist'),
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<plist version="1.0"><dict>',
+        '<key>CFBundleExecutable</key><string>probe</string>',
+        `<key>CFBundleIdentifier</key><string>com.quail.${name}</string>`,
+        '<key>CFBundlePackageType</key><string>APPL</string>',
+        '<key>LSUIElement</key><true/><key>LSBackgroundOnly</key><true/>',
+        '</dict></plist>',
+      ].join('\n'),
+    );
+    writeFileSync(join(app, 'Contents', 'MacOS', 'probe'), `#!/bin/bash\necho ran > ${JSON.stringify(marker)}\n`, {
+      mode: 0o755,
+    });
+    return { app, marker, name };
+  };
+  /** Every profile quail has, with the network on and off. */
+  const profiles = (cwd: string): [string, string][] => [
+    ['a command', sandboxProfile(cwd)],
+    ['a command, offline', sandboxProfile(cwd, { localPorts: [] })],
+    ['a command that only reads', readingProfile(cwd)],
+    ['a command that only reads, offline', readingProfile(cwd, { localPorts: [] })],
+    ['a program of quail itself', confinement(cwd, []).words.at(-1) ?? ''],
+    ['a program of quail itself, offline', confinement(cwd, [], { isOffline: true }).words.at(-1) ?? ''],
+  ];
+  const underProfile = (profile: string, ...argv: string[]) =>
+    spawnSync('/usr/bin/sandbox-exec', ['-p', profile, ...argv], { encoding: 'utf8' });
+
+  beforeEach(() => {
+    dir = realTempDir('open');
+    mkdirSync(join(dir, 'proj'), { recursive: true });
+  });
+
+  it('starts no app through Launch Services, and leaves none suspended that a later signal could wake', () => {
+    for (const [label, profile] of profiles(join(dir, 'proj'))) {
+      const { app, marker, name } = probeApp();
+      try {
+        // `open`, then wake anything it might have left suspended: with the start itself denied there is nothing to run.
+        underProfile(
+          profile,
+          '/bin/bash',
+          '-c',
+          `/usr/bin/open -g -n '${app}'; sleep 0.4; /usr/bin/pkill -CONT -f '${name}'`,
+        );
+        spawnSync('/bin/sleep', ['0.4']);
+        expect(existsSync(marker), label).toBe(false);
+      } finally {
+        spawnSync('/usr/bin/pkill', ['-9', '-f', name]);
+      }
+    }
+  }, 60_000);
+
+  it('refuses an Apple Event that would drive another app', () => {
+    for (const [label, profile] of profiles(join(dir, 'proj'))) {
+      const r = underProfile(profile, '/usr/bin/osascript', '-e', 'tell application "Finder" to count windows');
+      // -600: the Apple Event was blocked before it reached Finder.
+      expect(`${r.stdout}${r.stderr}`, label).toMatch(/\(-600\)/);
+    }
+  }, 60_000);
+});
+
 describe('the home folder as the project', () => {
   it('is refused for sandboxed auto mode, like / and other top-level folders', () => {
     expect(sandboxRootProblem(home)).toMatch(/home folder.*project folder/i);
