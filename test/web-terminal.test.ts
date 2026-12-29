@@ -361,6 +361,15 @@ describe('the conversation page and the terminal', () => {
     expect(page()).not.toContain('terminal');
   });
 
+  it('has the light and dark button right after the terminal one, and without a terminal too', () => {
+    vi.stubGlobal('quailDesktop', bridge({ terminal }));
+    const labels = [...page().matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map((m) => m[1]);
+    // A static render draws dark, so the button offers light.
+    expect(labels[labels.indexOf('Show the terminal') + 1]).toBe('Use light mode');
+    vi.unstubAllGlobals();
+    expect(page()).toContain('aria-label="Use light mode"');
+  });
+
   it('offers a button to show it in the app, and shows the pane beside the transcript once open', () => {
     vi.stubGlobal('quailDesktop', bridge({ terminal }));
     const closed = page();

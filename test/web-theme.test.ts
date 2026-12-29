@@ -10,6 +10,7 @@ import {
   getTheme,
   getThemeChoice,
   type MatchMedia,
+  otherTheme,
   readTheme,
   resolveTheme,
   setTheme,
@@ -22,6 +23,7 @@ import {
   watchSystemTheme,
 } from '../web/src/theme';
 import { chooseTheme, SettingsPage, THEME_OPTIONS, ThemeSelector, themeSetting } from '../web/src/views/Settings';
+import { ThemeButton, toggleTheme } from '../web/src/views/ThemeButton';
 
 const storing = (value: string | null) => ({ getItem: () => value });
 const throwing = () => {
@@ -349,5 +351,24 @@ describe('the settings page', () => {
     expect(getThemeChoice()).toBe('light');
     chooseTheme('system');
     expect(getThemeChoice()).toBe('system');
+  });
+});
+
+describe('the light and dark button', () => {
+  it('swaps the scheme on screen, starting from the device under System, and stores the choice', () => {
+    setTheme('system');
+    const drawn = getTheme();
+    toggleTheme();
+    expect(getThemeChoice()).toBe(otherTheme(drawn));
+    toggleTheme();
+    expect(getThemeChoice()).toBe(drawn);
+    setTheme('system');
+  });
+
+  it('names and draws the scheme a press gives', () => {
+    // Static rendering reads useTheme's server value, which is dark.
+    const html = renderToStaticMarkup(createElement(ThemeButton));
+    expect(html).toContain('aria-label="Use light mode"');
+    expect(html).toContain('iconoir-sun-light');
   });
 });

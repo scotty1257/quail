@@ -81,6 +81,7 @@ import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
 import { StatusBar } from './StatusBar';
 import { TerminalPane } from './Terminal';
+import { ThemeButton } from './ThemeButton';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
 import { TuneDialog, type Tuned } from './Tune';
 import { useViewerSource, Viewer } from './Viewer';
@@ -530,6 +531,7 @@ function ConversationView({
             onClick={() => void toggleTerminal(sessionId)}
           />
         )}
+        <ThemeButton />
         {!gone && blocks.some((b) => b.kind !== 'output') && (
           <ShareMenu
             what="conversation"
