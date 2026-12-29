@@ -983,7 +983,7 @@ describe('the cards’ stylesheet', () => {
   it('never cuts a search’s short count in its row to make room for the search', () => {
     // Not for a failed search, whose detail is up to 80 characters of its error, nor without the sidebar, where the
     // count has a line of its own: there each would push the row past its edge.
-    const shell = '.astryx-app-shell:has(.astryx-app-shell-sidenav)';
+    const shell = '[role="main"]:is(.astryx-app-shell-sidenav ~ * *)';
     const search = '.tool[data-tool-kind="search"]';
     expect(declared(`${shell} ${search}:not(.tool-error) .tool-detail`, 'flex-shrink')).toBe('0');
     expect(declared(`${search}:not(.tool-error) .tool-detail`, 'flex-shrink')).toBeUndefined();

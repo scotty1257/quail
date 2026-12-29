@@ -87,7 +87,7 @@ export const hasModelHere = (config: Config): boolean => !placed(config, config.
 
 type OwnSource = keyof Config['sources'];
 
-const SOURCES: Record<OwnSource, { label: string; holds: readonly (keyof Config['share'])[] }> = {
+const SOURCES: Record<OwnSource, { label: string; holds: readonly ('calendar' | 'mail')[] }> = {
   calendar: { label: 'Calendar', holds: ['calendar'] },
   reminders: { label: 'Reminders', holds: ['calendar'] },
   mail: { label: 'Mail', holds: ['mail'] },

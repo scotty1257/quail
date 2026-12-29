@@ -222,7 +222,7 @@ export interface PathElement {
 }
 
 /** A complex selector's compounds, each with the combinator that joins it to the one before (' ', '>', '~' or '+'). */
-function compoundsOf(selector: string): { compound: string; combinator: string }[] {
+export function compoundsOf(selector: string): { compound: string; combinator: string }[] {
   const out = [{ compound: '', combinator: '' }];
   let depth = 0;
   let joining: string | undefined;
@@ -241,7 +241,7 @@ function compoundsOf(selector: string): { compound: string; combinator: string }
 }
 
 /** A compound's simple selectors: `.a[b="c"]:not(.d)` → ['.a', '[b="c"]', ':not(.d)']. */
-function simplesOf(compound: string): string[] {
+export function simplesOf(compound: string): string[] {
   const out: string[] = [];
   for (let i = 0; i < compound.length; ) {
     let end = compound[i] === '[' ? closingBracket(compound, i) + 1 : nameEnd(compound, i + 1);

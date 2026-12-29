@@ -5,6 +5,7 @@ import type { TurnPins } from '../interaction/turnpins';
 import type { Think } from '../llm/backend';
 import type { Waited } from '../store/db';
 import { isInside } from '../tools/fs';
+import type { Reads } from '../tools/sensitive';
 import { sha256 } from '../util/hash';
 
 /**
@@ -45,8 +46,11 @@ export interface Input {
   label?: string;
   /** The model and thinking a custom command names for this turn alone. */
   pins?: TurnPins;
-  /** What a custom command's shell part read that is secret (Expansion.read): it counts once `text` is said. */
-  read?: string;
+  /**
+   * What a custom command's shell part (Expansion.read) or an MCP prompt read that the egress guard counts, once
+   * `text` is said.
+   */
+  read?: string | Reads;
   /**
    * In the queue: its name, for the clients (queue.updated) and for another engine on the same conversation
    * (sharedQueue), so that what is asked of it or done with it never falls to another message with the same words.
@@ -107,6 +111,13 @@ export const queueLabel = (input: Input) => input.line ?? input.text;
 
 const thinkSchema: z.ZodType<Think> = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
 
+/** What a command read, as it is saved: a plain phrase is a secret. Anything else can't be read. */
+const readSchema = z.union([
+  z.string(),
+  z.strictObject({ secret: z.string() }),
+  z.strictObject({ outside: z.string() }),
+]);
+
 /**
  * A queued message as it is saved. A field that can't be read is left out and the words are kept, with three exceptions
  * that would let a message attach more than it may, or pass for the owner's: unreadable mention limits allow no folder,
@@ -132,7 +143,7 @@ const savedInputSchema = z
     label: z.string().optional().catch(undefined),
     pins: z.object({ model: z.string().optional(), think: thinkSchema.optional() }).optional().catch(undefined),
     // One that can't be read says that there was something.
-    read: z.string().optional().catch('ran a command that read a secret'),
+    read: readSchema.optional().catch('ran a command that read a secret'),
   })
   .transform(
     ({ unread, ownWords, ...input }): Input => ({

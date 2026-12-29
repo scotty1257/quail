@@ -1,3 +1,4 @@
+import type { FilePlace } from '../util/plainfile';
 import { type Mesh, ModelError } from './mesh';
 import { buildPart, type Part } from './part';
 import { newScene, reconcile, type Scene, sceneSchema, select } from './scene';
@@ -20,14 +21,14 @@ export interface ViewerLink {
 }
 
 /**
- * Reads a part file for the viewer: the mesh as the file has it, and the file's size and modified time (the
- * fingerprint a resumed session compares). Injected, because reading files needs Node and this module is also
+ * Reads a part file for the viewer: the mesh as the file has it, the file's size and modified time (the fingerprint a
+ * resumed session compares), and where the file that was read really is, if that is known. Injected, because reading files needs Node and this module is also
  * loaded by the browser client.
  */
 export type ReadPartFile = (
   path: string,
   signal?: AbortSignal,
-) => Promise<{ mesh: Mesh; size: number; mtimeMs: number }>;
+) => Promise<{ mesh: Mesh; size: number; mtimeMs: number; place?: FilePlace }>;
 
 /** The last part of a path, for messages. */
 const fileName = (path: string) => path.split('/').pop() || path;
@@ -39,7 +40,7 @@ const fileName = (path: string) => path.split('/').pop() || path;
  */
 export class Viewer3d {
   link?: ViewerLink;
-  private current?: { part: Part; scene: Scene };
+  private current?: { part: Part; scene: Scene; place?: FilePlace };
   private ownerPicked?: string[];
   private notices: string[] = [];
   private restoring: Promise<string[]> = Promise.resolve([]);
@@ -60,6 +61,14 @@ export class Viewer3d {
 
   get scene(): Scene | undefined {
     return this.current?.scene;
+  }
+
+  /**
+   * Where the open part's file was when the part was read from it, for judging whether pictures of it may leave the
+   * Mac: `path` can lead to another file by now. Undefined with no part, and when quail couldn't tell.
+   */
+  get place(): FilePlace | undefined {
+    return this.current?.place;
   }
 
   /**
@@ -92,13 +101,13 @@ export class Viewer3d {
    * whatever was open, or being opened again, stays as it was: only a successful open replaces it.
    */
   async open(path: string, signal?: AbortSignal): Promise<Part> {
-    const { mesh, size, mtimeMs } = await this.read(path, signal);
+    const { mesh, size, mtimeMs, place } = await this.read(path, signal);
     const part = buildPart(mesh);
     this.generation++;
     this.pending = undefined;
     this.dropped = false;
     this.droppedPath = undefined;
-    this.set({ part, scene: newScene({ path, size, mtimeMs, openedAt: Date.now() }, part) });
+    this.set({ part, scene: newScene({ path, size, mtimeMs, openedAt: Date.now() }, part), place });
     this.ownerPicked = undefined;
     return part;
   }
@@ -164,7 +173,7 @@ export class Viewer3d {
     if (generation !== this.generation) return [];
     const changed = read.size !== saved.file.size || read.mtimeMs !== saved.file.mtimeMs;
     const { scene, dropped } = reconcile({ ...saved, file: { ...saved.file, ...sizeAndTime(read) } }, part);
-    this.set({ part, scene });
+    this.set({ part, scene, place: read.place });
     if (!changed && dropped.length === 0) return [];
     const what = changed
       ? `${name} changed since this conversation last had it open. The view is kept`
@@ -198,7 +207,7 @@ export class Viewer3d {
   /** Sets the scene (the part stays) and tells the link. Ignored with no part open: a scene needs its part. */
   update(next: Scene): void {
     if (!this.current) return;
-    this.set({ part: this.current.part, scene: next });
+    this.set({ ...this.current, scene: next });
   }
 
   /** The owner's selection since the last call, once (for <context>). */
@@ -215,7 +224,7 @@ export class Viewer3d {
     this.ownerPicked = [...this.current.scene.selection];
   }
 
-  private set(next: { part: Part; scene: Scene } | undefined): void {
+  private set(next: Viewer3d['current']): void {
     this.current = next;
     this.link?.sceneChanged(next?.scene, next?.part);
   }

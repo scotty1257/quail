@@ -31,8 +31,13 @@ enum ViewerShapes {
     ])
 
     static let scene: Rule = .strict([
-        // Absolute: the engine resolves a path before it opens it.
-        req("file", .strict([req("path", .absolutePath), req("size", .count), req("mtimeMs", .number)])),
+        // Absolute: the engine resolves a path before it opens it. `openedAt`: when the part was opened.
+        req(
+            "file",
+            .strict([
+                req("path", .absolutePath), req("size", .count), req("mtimeMs", .number), opt("openedAt", .count),
+            ])
+        ),
         req("camera", camera),
         opt("clip", clip),
         req("partColor", .hexColor),

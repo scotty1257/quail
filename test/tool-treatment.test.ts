@@ -7,15 +7,18 @@ import { calledWriteTool, touchedPlan } from '../src/agent/revise';
 import { Session } from '../src/agent/session';
 import { approvedPathFor } from '../src/agent/toolcall';
 import { remindersTool } from '../src/apple';
+import { Browser } from '../src/browser';
 import { DEFAULTS } from '../src/config';
 import { BUILTIN_AGENTS, taskTool } from '../src/custom/agents';
 import { resourceTools } from '../src/mcp/resources';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { decide, type Rules } from '../src/settings';
 import { assistantRemindersTool } from '../src/tools/assistant/reminders';
+import { browserTool } from '../src/tools/browser';
 import { calculateTool } from '../src/tools/calc';
 import { apiDocsTool, codeNavTool } from '../src/tools/code';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
+import { askExpertTool } from '../src/tools/expert';
 import { financeTools } from '../src/tools/finance';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
 import { imageGenTool } from '../src/tools/imagegen';
@@ -99,7 +102,9 @@ function builtinTools(): ToolDef[] {
     view3dTool,
     mockupTool,
     imageGenTool(DEFAULTS),
+    askExpertTool,
     screenTool({ session: 'fixed' }),
+    browserTool(new Browser()),
     skillTool([skill as never]),
     taskTool(BUILTIN_AGENTS),
     ...meta,
@@ -162,7 +167,7 @@ function approvals(t: ToolDef, reasons: string[]): string {
     for (const args of Object.values(argSets))
       for (const r of Object.values(ruleSets))
         for (const auto of [false, true])
-          for (const egress of [undefined, 'read a secret'])
+          for (const egress of [undefined, { read: 'read a secret' }])
             for (const egressOffline of [true, false])
               for (const recovered of [false, true]) {
                 try {

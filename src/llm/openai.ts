@@ -20,6 +20,7 @@ import {
   type ProviderStop,
   providerStop,
   reasoningShare,
+  refusesRequest,
   timeoutError,
   timeoutPhase,
   truncatedError,
@@ -27,7 +28,14 @@ import {
 import { explainRouterError } from './llamalog';
 import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
 import { type ReportedCost, requestCost } from './openrouter';
-import { missingKey, type RemoteModel } from './providers';
+import { isElsewhere, missingKey, type RemoteModel } from './providers';
+import {
+  joinDetails,
+  type ReasoningDetail,
+  readDetails,
+  refusesReasoning,
+  type SentReasoning,
+} from './reasoningdetails';
 import { blockGoesOn, endsReasoning, TextBefore, THINK_CLOSE, THINK_OPEN } from './thinktag';
 import { estimatePrompt, estimateReply } from './tokens';
 
@@ -101,21 +109,39 @@ function withImages(text: string, images: (string | Uint8Array)[]): unknown[] {
 }
 
 /**
+ * Whether a model gets the pictures in tool results in a message after them, as OpenAI's API has it: a hosted one that
+ * isn't Claude. Claude takes them in the result itself, and so does llama-server.
+ */
+export const picturesFollowResults = (r: RemoteModel): boolean => isElsewhere(r) && !/^~?anthropic\//.test(r.id);
+
+interface OpenAIForm {
+  reasoning?: boolean;
+  own?: SentReasoning;
+  /** Pictures in tool results go after them (picturesFollowResults); else each message stays one. */
+  picturesFollow?: boolean;
+}
+
+/**
  * Ollama messages → OpenAI messages. Ollama has no tool-call ids, so we assign them and pair tool results in order.
  * Arguments are serialized in the order the model produced them: templates render them in that order, so
- * reordering would change bytes the server already has cached.
+ * reordering would change bytes the server already has cached. `own` is reasoning that goes back as its model gave it,
+ * in place of the text quail read from it.
  */
-export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean } = {}): unknown[] {
+export function toOpenAIMessages(msgs: Message[], o: OpenAIForm = {}): unknown[] {
   const out: unknown[] = [];
   let pending: string[] = [];
   let n = 0;
-  for (const m of msgs) {
+  /** The pictures of the step's results so far: nothing may stand between two results of one reply. */
+  let following: unknown[] = [];
+  for (const [at, m] of msgs.entries()) {
     if (m.role === 'assistant') {
       const msg: Record<string, unknown> = {
         role: 'assistant',
         content: m.content || (m.tool_calls?.length ? null : ''),
       };
-      if (o.reasoning && m.thinking) msg.reasoning_content = m.thinking;
+      const own = o.own?.get(at);
+      if (own) msg.reasoning_details = own;
+      else if (o.reasoning && m.thinking) msg.reasoning_content = m.thinking;
       pending = [];
       if (m.tool_calls?.length)
         msg.tool_calls = m.tool_calls.map((tc) => {
@@ -135,14 +161,23 @@ export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean } = {
     } else if (m.role === 'tool') {
       // A screenshot result carries its image as content parts: llama-server accepts image_url parts in a tool
       // message (checked live), so the image stays next to the call that took it.
-      const content = m.images?.length ? withImages(m.content, m.images) : m.content;
+      const inside = m.images?.length && !o.picturesFollow;
+      const content = inside ? withImages(m.content, m.images ?? []) : m.content;
       out.push({ role: 'tool', tool_call_id: pending.shift() ?? `call_${n++}`, content });
+      if (m.images?.length && !inside) following.push(...withImages(followingNote(m), m.images));
+      if (following.length && msgs[at + 1]?.role !== 'tool') {
+        out.push({ role: 'user', content: following });
+        following = [];
+      }
     } else if (m.images?.length) {
       out.push({ role: m.role, content: withImages(m.content, m.images) });
     } else out.push({ role: m.role, content: m.content });
   }
   return out;
 }
+
+/** Says whose pictures follow, in the message that has them. */
+const followingNote = (m: Message) => `[from the result of ${m.tool_name ?? 'a tool'} above]`;
 
 /**
  * Inline reasoning delimiters, as [open, close]. `<think>` is Hermes, Qwen and most open models; `<|channel>thought`
@@ -328,6 +363,68 @@ const NO_TOOLS =
  */
 const NOT_A_FEATURE = /context|too long|maximum.*length|token limit|rate.?limit|quota/i;
 
+const THINKING = '(?:think|reasoning)';
+/**
+ * How servers say that a model doesn't take the thinking field as it was sent: "does not support thinking", "Unsupported
+ * parameter: 'reasoning.effort'", "Reasoning is mandatory for this endpoint and cannot be disabled". Only the word is
+ * no such sign: "`max_tokens` must be greater than `thinking.budget_tokens`".
+ */
+const NO_THINK = new RegExp(
+  [
+    `(?:not|n't) (?:support|accept|allow)\\b.{0,60}${THINKING}`,
+    `${THINKING}.{0,60}(?:not (?:supported|permitted|allowed|available)|unsupported|mandatory|required)`,
+    `(?:unsupported|not supported|unknown|unrecognized|unexpected|extra)\\b.{0,60}${THINKING}`,
+    `${THINKING}.{0,60}(?:cannot|can't|can not) be (?:disabled|turned off)`,
+  ].join('|'),
+  'i',
+);
+
+/** A trouble with something else that thinking doesn't go with: "`temperature` is not supported when thinking is on". */
+const WHILE_THINKING =
+  /\b(?:when|while|with|if)\s+(?:\w+\s+)?`?(?:thinking|reasoning)`?\s+(?:is\s+)?(?:enabled|active|on)\b/gi;
+
+/** Whether `text` says that the model with this id doesn't take the thinking field as it was sent. */
+const refusesThinking = (text: string, id: string): boolean =>
+  NO_THINK.test(withoutModelId(text, id).replace(WHILE_THINKING, ' '));
+
+/**
+ * Whether a refusal `error` (the server's whole answer) has to do with thinking at all, in whatever words: "thinking is
+ * enabled but reasoning_content is missing", "This model only works in thinking mode". It says nothing about the next
+ * request. One about size or rate goes away without a change to thinking.
+ */
+const namesThinking = (error: string, id: string): boolean =>
+  /think|thought|reasoning/i.test(withoutModelId(error, id)) && !NOT_A_FEATURE.test(error);
+
+/**
+ * How servers say that they think and got an earlier reply without its reasoning: Moonshot "reasoning_content is missing
+ * in assistant tool call message", DeepSeek "The `reasoning_content` in the thinking mode must be passed back", Claude
+ * "Expected `thinking` or `redacted_thinking`, but found `tool_use`". Only these: the newest Claude models refuse to have
+ * thinking turned off, which is what helps here, so any other words are taken for a trouble with the field.
+ */
+const LACKS_REASONING =
+  /reasoning_content\W{0,3} (?:is missing|.{0,40}must be passed back)|missing \W{0,3}reasoning_content|expected \W{0,3}(?:redacted_)?thinking\W{1,3} or |must start with a thinking block/i;
+
+/** What the words of a refusal say about thinking (ErrorDetail): of OpenRouter's, as no other gets a field for it. */
+function aboutThinking(
+  r: RemoteModel,
+  error: string,
+  id: string,
+): Pick<ErrorDetail, 'namesThinking' | 'lacksReasoning'> {
+  if (r.provider !== 'openrouter' || !namesThinking(error, id)) return {};
+  return { namesThinking: true, lacksReasoning: LACKS_REASONING.test(error.slice(0, SEARCHED_CHARS)) };
+}
+
+/** How much of an error is searched for the model's id, which takes time with the square of a text like "a/a/a/…". */
+const SEARCHED_CHARS = 2000;
+
+/** `text` without the model's id, which can hold any word ("kimi-k2-thinking"), however much of it the server names. */
+function withoutModelId(text: string, id: string): string {
+  const name = (id.split('/').at(-1) ?? id).split(':')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text
+    .slice(0, SEARCHED_CHARS)
+    .replace(new RegExp(`(?<![\\w-])(?:[\\w.-]+/)*${name}(?:[-:@.][\\w.-]+)*(?!\\w)`, 'gi'), ' ');
+}
+
 /** The sizes llama-server puts beside the message of a refused request; builds that word it without them have these. */
 function overflowFields(error: unknown): ContextOverflow {
   const { n_prompt_tokens: tokens, n_ctx: window } = (error ?? {}) as Record<string, unknown>;
@@ -351,6 +448,21 @@ function errorWords(j: { error?: unknown; message?: unknown; detail?: unknown })
   return (
     str(j.error) ?? str((j.error as { message?: unknown } | undefined)?.message) ?? str(j.message) ?? str(j.detail)
   );
+}
+
+/**
+ * `said` with what the provider itself answered, which OpenRouter puts beside its own "Provider returned error". It is
+ * for the owner to read: what kind of error it is goes by OpenRouter's words (BackendError.said), but for a picture that
+ * the provider names (pictureFault).
+ */
+function withProvidersWords(said: string, error: unknown): string {
+  const raw = (error as { metadata?: { raw?: unknown } } | undefined)?.metadata?.raw;
+  if (typeof raw !== 'string' || !raw.trim() || HTML_PAGE.test(raw)) return said;
+  let words = raw;
+  try {
+    words = errorWords(JSON.parse(raw)) ?? raw;
+  } catch {}
+  return said.includes(words) ? said : `${said}: ${words.slice(0, 400)}`;
 }
 
 /** The longest wait quail believes: a monthly limit. A header that says more ("Infinity", the year 9999) says nothing. */
@@ -379,7 +491,8 @@ function waitWords(ms: number): string {
   return minutes % 60 ? `${hours} ${count(minutes % 60, 'minute')}` : hours;
 }
 
-async function fail(res: Response, r: RemoteModel): Promise<never> {
+/** Throws what a refused request to `model` (its id) means. */
+async function fail(res: Response, r: RemoteModel, model: string): Promise<never> {
   const body = withoutOwnKey(await res.text().catch(() => ''), r.baseUrl);
   const s = res.status;
   const retryAfterMs = retryAfter(res);
@@ -391,13 +504,15 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
       { retryAfterMs },
     );
   let msg = body;
+  let shown = body;
   let sizes: ContextOverflow = {};
   try {
     const j = JSON.parse(body) as { error?: unknown };
     msg = errorWords(j) ?? body;
+    shown = refusesRequest(s) ? withProvidersWords(msg, j.error) : msg;
     sizes = overflowFields(j.error);
   } catch {}
-  if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — ${refusedKeyAdvice(r)}`;
+  if (s === 401 || s === 403) shown = msg = `${msg || 'unauthorized'} — ${refusedKeyAdvice(r)}`;
   if (s === 429)
     throw new RemoteError(
       `${r.provider} is rate-limiting requests (429)${msg ? `: ${msg.slice(0, 400)}` : ''}. ${wait || 'Wait a moment'}, or check your plan's limits.`,
@@ -405,16 +520,21 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
       { retryAfterMs },
     );
   // llama-server's router answers a model whose server exited while loading with a bare "failed to load".
-  let text = explainRouterError(`${r.provider} ${s}: ${msg.slice(0, 400)}`);
+  let text = explainRouterError(`${r.provider} ${s}: ${shown.slice(0, 400)}`);
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
-  if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
+  if (feature && refusesRequest(s) && refusesThinking(msg, model)) throw new BackendError(text, 'no_think', s);
   const overflow = s >= 400 && s < 500 ? contextOverflow(msg) : undefined;
   if (overflow)
     text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
   if (isBadToolCall(msg, s)) throw new BackendError(text, 'bad_tool_call', s);
   if (wait) text = `${text.replace(/\.$/, '')}. ${wait}.`;
-  throw new RemoteError(text, s, { retryAfterMs, overflow: overflow && { ...overflow, ...sizes } });
+  throw new RemoteError(text, s, {
+    retryAfterMs,
+    overflow: overflow && { ...overflow, ...sizes },
+    ...(refusesRequest(s) ? aboutThinking(r, body, model) : {}),
+    ...(shown !== msg && { said: msg }),
+  });
 }
 
 /** llama-server's per-request counters (final chunk). */
@@ -485,6 +605,7 @@ interface MessagePart {
   content?: string | null;
   reasoning?: string | null;
   reasoning_content?: string | null;
+  reasoning_details?: unknown;
   tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
 }
 
@@ -539,18 +660,43 @@ function wholeReply(body: string): Chunk | undefined {
   return j?.choices || j?.error ? j : undefined;
 }
 
+/** How an error without a status says that the request is at fault, in its `code`, `type` or `status`. */
+const INVALID_REQUEST = /invalid[ _](?:request|argument|prompt)|bad[ _]request/i;
 /**
- * The error a server sent inside its stream, in its own words. `code` is the status it would have answered with
- * before the stream began, so a 400 isn't asked again; without one the server failed (500), which may pass.
+ * A trouble that passes, whatever else its words name ("The reasoning model is overloaded"), by its `code` or `type`
+ * (server_error, rate_limit_exceeded, overloaded_error) or by its message.
  */
-function streamError(provider: string, error: unknown): BackendError {
+const PASSES =
+  /(?:server|api)_error|internal (?:server )?error|rate[ _]limit|overload|unavailable|time[ds]?[ -]?out|deadline[ _]exceeded|at capacity|\bconnection\b|busy|try again/i;
+
+/**
+ * The status that the error a server sent inside its stream stands for: `code` is the one it would have answered with
+ * before the stream began. Without one, the server failed (500), which may pass, unless it is known to refuse the
+ * reasoning (400). A hosted one is also taken to refuse the request when its words say that this is at fault, or are
+ * about thinking (a refusal of the reasoning, mostly), and don't sound like a trouble that passes.
+ */
+function streamStatus(r: RemoteModel, error: unknown, model: string): number {
+  const code = Number((error as { code?: unknown }).code);
+  if (code >= 400 && code < 600) return code;
+  const said = JSON.stringify(error);
+  if (refusesReasoning(said)) return 400;
+  if (r.kind === 'llama-server' || PASSES.test(said)) return 500;
+  return INVALID_REQUEST.test(said) || namesThinking(said, model) ? 400 : 500;
+}
+
+/** The error a server sent inside its stream, in its own words. A 400 isn't asked again (streamStatus). */
+function streamError(r: RemoteModel, error: unknown, model: string): BackendError {
   const msg = errorWords({ error }) ?? JSON.stringify(error).slice(0, 400);
-  const text = `${provider}: ${msg}`;
+  const status = streamStatus(r, error, model);
+  const shown = refusesRequest(status) ? withProvidersWords(msg, error) : msg;
+  const text = `${r.provider}: ${shown}`;
   const overflow = contextOverflow(msg);
   if (overflow) return new RemoteError(text, 400, { overflow });
   if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
-  const code = Number((error as { code?: unknown }).code);
-  return new RemoteError(text, code >= 400 && code < 600 ? code : 500);
+  return new RemoteError(text, status, {
+    ...(refusesRequest(status) ? aboutThinking(r, JSON.stringify(error), model) : {}),
+    said: msg,
+  });
 }
 
 /**
@@ -595,7 +741,11 @@ export class OpenAIBackend implements Backend {
     const body: Record<string, unknown> = {
       ...r.body,
       model: req.model,
-      messages: toOpenAIMessages(req.messages, { reasoning: req.replayThinking }),
+      messages: toOpenAIMessages(req.messages, {
+        reasoning: req.replayThinking,
+        own: r.provider === 'openrouter' ? req.ownReasoning : undefined,
+        picturesFollow: picturesFollowResults(r),
+      }),
       stream: true,
       stream_options: { include_usage: true },
     };
@@ -662,10 +812,11 @@ export class OpenAIBackend implements Backend {
       if (mayHaveArrived(e)) failed.cost = requestCost(r, {});
       throw failed;
     }
-    if (!res.ok || !res.body) await fail(res, r);
+    if (!res.ok || !res.body) await fail(res, r, req.model);
 
     const split = new ThinkSplitter();
     const calls: StreamedCall[] = [];
+    let details: ReasoningDetail[] | undefined;
     let content = '';
     let thinking = '';
     const retract = (start: string, dropped = 0) => {
@@ -688,7 +839,7 @@ export class OpenAIBackend implements Backend {
     let body = '';
     let streamed = false;
 
-    const hasReply = () => !!(content || thinking || calls.length);
+    const hasReply = () => !!(content || thinking || calls.length || details?.length);
 
     const handle = function* (j: Chunk): Generator<BackendEvent> {
       if (r.kind === 'llama-server' && j.prompt_progress !== undefined && !hasReply()) {
@@ -705,7 +856,7 @@ export class OpenAIBackend implements Backend {
       if (d) yield* add(d, !!choice?.delta);
       const error = j.error ?? choice?.error;
       if (!error) return;
-      const e = streamError(r.provider, error);
+      const e = streamError(r, error, req.model);
       // Before any of the reply, it is the answer to the request, as its status would have been.
       if (!hasReply()) throw e;
       if (e.overflow || e.kind === 'bad_tool_call' || r.kind === 'llama-server') throw e;
@@ -723,6 +874,13 @@ export class OpenAIBackend implements Backend {
         nativeReasoning = true;
         thinking += reasoning;
         yield { type: 'thinking', text: reasoning };
+      }
+      if (r.provider === 'openrouter' && Array.isArray(d.reasoning_details)) {
+        details ??= [];
+        if (delta) joinDetails(details, d.reasoning_details);
+        else details.push(...d.reasoning_details); // a whole message has whole entries
+        // Reasoning that is only for the provider to read is part of the reply too, which nothing else shows yet.
+        if (!reasoning && d.reasoning_details.length) yield { type: 'progress' };
       }
       if (d.content && nativeReasoning) {
         content += d.content;
@@ -834,7 +992,12 @@ export class OpenAIBackend implements Backend {
     const last = finish === 'length' ? named.length - 1 : -1;
     const cutOff = named[last] ? { cutOffArguments: named[last].args } : {};
     const unread = named.map((c, i) => (read[i] || i === last ? undefined : c.args));
-    const raw = { ...cutOff, ...(unread.some((args) => args !== undefined) ? { unreadArguments: unread } : {}) };
+    const own = readDetails(details);
+    const raw = {
+      ...cutOff,
+      ...(unread.some((args) => args !== undefined) ? { unreadArguments: unread } : {}),
+      ...(own ? { reasoningDetails: own } : {}),
+    };
 
     const wallMs = Date.now() - started;
     const ttftMs = ttft || wallMs;

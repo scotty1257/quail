@@ -180,6 +180,7 @@ describe('packagerOptions', () => {
       '/dist/desktop-engine.mjs',
       '/dist/desktop-glass.node',
       '/dist/cad-worker.js',
+      '/dist/office-worker.js',
       '/dist/screen-helper.swift',
       '/dist/quail_tts.py',
       '/dist/quail-disclaim',

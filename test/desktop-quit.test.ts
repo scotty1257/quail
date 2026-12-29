@@ -61,6 +61,16 @@ const fake = await vi.hoisted(async () => {
     done: [] as unknown[][],
     /* Every menu the Dock icon was given, the last one last. */
     dockMenus: [] as any[][],
+    /* Whether this is the only copy of the app running, and what holds back Electron's `ready`. */
+    onlyCopy: true,
+    ready: undefined as Promise<void> | undefined,
+    /* How often the login shell was read, and what a read gives. */
+    shellReads: 0,
+    shellEnv: async (): Promise<any> => ({ env: {}, source: 'shell' }),
+    /* The environment each engine was started with. */
+    engineEnvs: [] as any[],
+    errorBoxes: [] as string[],
+    schemes: [] as any[],
   };
   const nativeTheme = { themeSource: 'system', shouldUseDarkColors: false };
   const powerMonitor = new EventEmitter();
@@ -144,10 +154,11 @@ const fake = await vi.hoisted(async () => {
     setPath() {},
     setAppLogsPath() {},
     getPath: () => process.env.HOME as string,
-    requestSingleInstanceLock: () => true,
+    requestSingleInstanceLock: () => state.onlyCopy,
     /* Electron puts its own handler for these signals in place while it comes up, over any the script has by then. */
     whenReady: async () => {
       state.signalsLost = ['SIGINT', 'SIGTERM'].map((signal) => process.listenerCount(signal));
+      await state.ready;
     },
     addRecentDocument() {},
     setBadgeCount() {},
@@ -171,7 +182,8 @@ const fake = await vi.hoisted(async () => {
       app.emit('will-quit');
     },
   });
-  const forkChild = () => {
+  const forkChild = (_script: string, _args: string[], o: any) => {
+    state.engineEnvs.push(o.env);
     const child = new EventEmitter() as any;
     child.stderr = undefined;
     child.kill = () => {};
@@ -200,7 +212,7 @@ const fake = await vi.hoisted(async () => {
         state.questions.push(args.at(-1).message);
         return { response: state.quit };
       },
-      showErrorBox() {},
+      showErrorBox: (title: string) => state.errorBoxes.push(title),
     },
     ipcMain: {
       on: (c: string, fn: any) => listeners.set(c, fn),
@@ -266,7 +278,7 @@ const fake = await vi.hoisted(async () => {
       }
       destroy() {}
     },
-    protocol: { registerSchemesAsPrivileged() {}, handle() {} },
+    protocol: { registerSchemesAsPrivileged: (schemes: any[]) => (state.schemes = schemes), handle() {} },
     screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1512, height: 944 } }] },
     session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
     shell: { openExternal: async (url: string) => state.done.push(['openExternal', url]) },
@@ -278,7 +290,10 @@ const fake = await vi.hoisted(async () => {
 
 vi.mock('electron', () => fake.electron);
 vi.mock('../electron/shellenv', () => ({
-  loginShellEnv: async () => ({ env: {}, source: 'shell' }),
+  loginShellEnv: () => {
+    fake.state.shellReads++;
+    return fake.state.shellEnv();
+  },
   fallbackEnv: () => ({}),
 }));
 vi.mock('node:fs', async (original) => {
@@ -337,6 +352,13 @@ beforeEach(() => {
     poppedAt: [],
     done: [],
     dockMenus: [],
+    onlyCopy: true,
+    ready: undefined,
+    shellReads: 0,
+    shellEnv: async () => ({ env: {}, source: 'shell' }),
+    engineEnvs: [],
+    errorBoxes: [],
+    schemes: [],
   });
   Object.assign(fake.nativeTheme, { themeSource: 'system', shouldUseDarkColors: false });
   for (const file of ['windows.json', 'theme.json', 'engine.log', 'recent.json'])
@@ -913,6 +935,24 @@ describe('Pinning a folder', () => {
     expect(readFileSync(recentFile(), 'utf8')).toBe(untouched);
   });
 
+  it('and its egg are saved side by side, and only an egg or none is taken', async () => {
+    const { home, older } = await withFolders();
+    const egg = { shell: 'sky', marks: 'navy', pattern: 'bands', seed: 7 };
+    const eggs = () => (fromPage(home, IPC.recentFolders) as unknown as RecentFolder[]).map((f) => f.egg);
+    fromPage(home, IPC.pinFolder, older, true);
+    expect(fromPage(home, IPC.setFolderEgg, older, { ...egg, more: 'x' })).toBe(true);
+    expect(eggs()).toEqual([undefined, egg]);
+    const untouched = `${readFileSync(recentFile(), 'utf8')}\n\n`;
+    writeFileSync(recentFile(), untouched);
+    const asks = [[older], [older, 'sky'], [older, { ...egg, shell: 'opal' }], [tmpdir(), egg], [[older], egg], []];
+    for (const ask of asks) expect(fromPage(home, IPC.setFolderEgg, ...ask)).toBe(false);
+    expect(readFileSync(recentFile(), 'utf8')).toBe(untouched);
+    const elsewhere = { sender: home.webContents, senderFrame: { parent: null, url: 'https://example.com/' } };
+    expect(() => fake.listeners.get(IPC.setFolderEgg)?.(elsewhere, older, null)).toThrow('only its own pages');
+    fromPage(home, IPC.setFolderEgg, older, null);
+    expect(eggs()).toEqual([undefined, undefined]);
+  });
+
   it('is asked only by a page of the app', async () => {
     const { home, older, pins } = await withFolders();
     const elsewhere = { sender: home.webContents, senderFrame: { parent: null, url: 'https://example.com/' } };
@@ -1250,5 +1290,71 @@ describe('The theme', () => {
     fake.nativeTheme.shouldUseDarkColors = false;
     editedDocument('light.md');
     expect(fake.windows.at(-1).options.backgroundColor).toBe(THEME_COLOR.light);
+  });
+});
+
+describe('Starting up', () => {
+  it("reads the login shell's environment while Electron comes up, and starts the engine with it", async () => {
+    let ready = () => {};
+    let answer = (_: unknown) => {};
+    fake.state.ready = new Promise((resolve) => {
+      ready = resolve;
+    });
+    fake.state.shellEnv = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    await import('../electron/main');
+    await settle();
+    expect(fake.state.shellReads).toBe(1);
+    expect(fake.windows).toHaveLength(0);
+
+    ready();
+    await settle();
+    expect(fake.windows).toHaveLength(1);
+    expect(fake.state.engineEnvs).toEqual([]);
+
+    answer({ env: { FROM_SHELL: '1' }, source: 'shell' });
+    await settle();
+    expect(fake.state.engineEnvs).toEqual([expect.objectContaining({ FROM_SHELL: '1' })]);
+    expect(fake.state.shellReads).toBe(1);
+  });
+
+  it('reads no environment in a second copy, which only brings the first one forward', async () => {
+    fake.state.onlyCopy = false;
+    await import('../electron/main');
+    await settle();
+    expect(fake.state.exited).toBe(true);
+    expect(fake.state.shellReads).toBe(0);
+  });
+
+  it('says it could not start when the read throws before Electron is ready', async () => {
+    let ready = () => {};
+    fake.state.ready = new Promise((resolve) => {
+      ready = resolve;
+    });
+    fake.state.shellEnv = async () => Promise.reject(new Error('no shell'));
+    // Vitest fails the run on a rejection nobody handles, which this would be while Electron is still coming up.
+    await import('../electron/main');
+    await settle();
+    ready();
+    await settle();
+    expect(fake.state.errorBoxes).toEqual(['Quail could not start']);
+    expect(fake.state.engineEnvs).toEqual([]);
+  });
+
+  it("notes in engine.log that the shell's environment could not be read, and starts the engine", async () => {
+    fake.state.shellEnv = async () => ({ env: {}, source: 'fallback' });
+    await launchApp();
+    expect(fake.state.engineEnvs).toHaveLength(1);
+    const log = readFileSync(join(process.env.HOME as string, 'engine.log'), 'utf8');
+    expect(log).toContain("The login shell's environment could not be read");
+  });
+
+  it("keeps the page's compiled script between launches", async () => {
+    await launchApp();
+    expect(fake.state.schemes).toEqual([
+      { scheme: 'quail', privileges: { standard: true, secure: true, codeCache: true } },
+    ]);
   });
 });

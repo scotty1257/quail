@@ -13,6 +13,16 @@ async function ran(part: string, args: string) {
   return expandCommand(command, args, cwd);
 }
 
+describe('a shell part that takes a picture of the screen', () => {
+  // The shell never gets as far as the capture: a test must not take a picture of the Mac's screen.
+  it('is noted for that, beside what it read', async () => {
+    expect((await ran('true || screencapture -x "$1"', 'b.png')).read).toEqual({ screen: true });
+    const { read } = await ran('cat .env; true || screencapture -x b.png', '');
+    expect(read).toEqual({ secret: 'ran a command that reads .env (an environment file)', screen: true });
+    expect((await ran('echo "run screencapture"', '')).read).toBeUndefined();
+  });
+});
+
 describe('what a custom command’s shell part read (#546)', () => {
   beforeEach(() => {
     vi.stubEnv('SHELL', '/bin/bash');
@@ -47,7 +57,7 @@ describe('what a custom command’s shell part read (#546)', () => {
   ])('counts for `%s` with %j', async (part, args) => {
     const { text, read } = await ran(part, args);
     expect(text).toContain('KEY=abc');
-    expect(read).toBeDefined();
+    expect(read).toEqual(expect.any(String)); // a secret (Expansion.read)
   });
 
   it.each([
@@ -78,7 +88,20 @@ describe('what a custom command’s shell part read (#546)', () => {
       body: '!`echo KEY=abc > .env; cat .env`',
       source: 'user',
     } as unknown as CustomCommand;
-    expect((await expandCommand(command, '', cwd)).read).toBeDefined();
+    expect((await expandCommand(command, '', cwd)).read).toEqual(expect.any(String));
+  });
+
+  it('an ordinary file outside the project is noted as one, and a secret beside it as the secret', async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'quail-shell-read-home-')));
+    vi.stubEnv('HOME', home);
+    const cwd = join(home, 'proj');
+    mkdirSync(cwd);
+    writeFileSync(join(home, 'notes.txt'), 'plain\n');
+    writeFileSync(join(cwd, '.env'), 'KEY=abc\n');
+    const command = { name: '/x', body: '!`cat "$@"`', source: 'user' } as unknown as CustomCommand;
+    const read = async (args: string) => (await expandCommand(command, args, cwd)).read;
+    expect(await read('../notes.txt')).toEqual({ outside: expect.stringMatching(/\(a file outside the project\)$/) });
+    expect(await read('../notes.txt .env')).toBe('ran a command that reads .env (an environment file)');
   });
 
   /** What counts when a part whose words say nothing prints a file that `.env` is a copy of. */

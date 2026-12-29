@@ -5,6 +5,7 @@
  * saves only the Markdown documents the main process opened in the asking window (electron/documents.ts).
  */
 
+import type { EggLook } from '../../src/art/egglook';
 import type { MenuAsk } from './composerask';
 import type { Connection } from './connection';
 import { stopWorks } from './phase';
@@ -20,9 +21,11 @@ export interface RecentFolder {
   openedAt: number;
   /** When it was pinned, for one that is. The list keeps its order, and never drops the folder. */
   pinnedAt?: number;
+  /** The egg its owner chose for it; without one its card draws the egg of its path. */
+  egg?: EggLook;
 }
 
-/** What a page says of a folder it opened; the app adds when, and keeps the pin. */
+/** What a page says of a folder it opened; the app adds when, and keeps the pin and the egg. */
 export type OpenedFolder = Pick<RecentFolder, 'path' | 'mode'>;
 
 /** What the app's menus ask the focused window to do. */
@@ -168,6 +171,8 @@ export interface DesktopBridge {
   forgetFolder(path: string): Promise<void>;
   /** Pins a folder of the recent list, or unpins it. One the list does not hold is left alone. */
   pinFolder?(path: string, pinned: boolean): Promise<void>;
+  /** Gives a folder of the recent list this egg, or with null the one of its path. Whether the list holds it. */
+  setFolderEgg?(path: string, egg: EggLook | null): Promise<boolean>;
   /** Records that a conversation started in a folder, for the recent list. */
   opened(folder: OpenedFolder): void;
   state(s: WindowState): void;

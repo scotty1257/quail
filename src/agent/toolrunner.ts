@@ -12,7 +12,7 @@ import { NOT_ALLOWED_IN_BACKGROUND, NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from
 import { keptFrom } from '../llm/client';
 import { serverOf } from '../llm/providers';
 import { keptBack, leftOutFor } from '../llm/share';
-import { inOneLook } from '../pathutil';
+import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { ASK_USER } from '../tools/ask';
@@ -29,9 +29,11 @@ import {
   traitsOf,
 } from '../tools/registry';
 import { changeAttempt, guardedAttempt, guardedUses, unclearAttempt } from '../tools/sandboxdenial';
+import type { Reads } from '../tools/sensitive';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { WEB_SEARCH } from '../tools/web';
+import type { FilePlace } from '../util/plainfile';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
 import {
@@ -44,7 +46,7 @@ import {
   notOfferedInBackground,
   proposalOf,
 } from './background';
-import { callTaint, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint } from './egress';
+import { type Egress, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint, sendsOut } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
@@ -55,6 +57,7 @@ import { firstIssue } from './refused';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { type LengthStop, type Salvaged, salvageNote, salvageNotice, stoppedAt, stopRemedy } from './salvage';
+import { isShareable, pictureSharing, sharesToolPictures, sharesWith } from './sharedpicture';
 import { projectPath, stuckNote } from './stuck';
 import {
   admitCall,
@@ -95,6 +98,13 @@ export interface CallOptions {
   interactive?: boolean;
 }
 
+/** What a call's approval lets it read (readBlocked): its own path, or each file of a call that takes several. */
+export interface ApprovedReads {
+  path?: string;
+  /** By their real paths as the question opened (ToolContext.approvedFiles). */
+  files?: readonly string[];
+}
+
 /** What the runner reads from and does through its Session. Values are read live: settings and modes change. */
 export interface ToolRunnerHost {
   readonly id: string;
@@ -110,6 +120,8 @@ export interface ToolRunnerHost {
   readonly allowedTools?: Set<string>;
   /** The owner turned web search off, though the model may still have the tool (Session.offersSearch). */
   readonly searchOff: boolean;
+  /** A subagent's session: the owner doesn't see its notices. */
+  readonly ephemeral: boolean;
   /** Nobody is there to answer (a scheduled run): only a call that looks something up runs (src/agent/unattended.ts). */
   readonly unattended: boolean;
   /** Set when quail started the session itself, as `unattended` then is: what a call would leave behind is proposed. */
@@ -129,13 +141,13 @@ export interface ToolRunnerHost {
   /** The tools the model may call right now (plan mode hides some). */
   visibleTools(): ToolDef[];
   /** The approval decision for a call (approvalFor with the session's rules, auto mode and taint). */
-  approval(tool: ToolDef, args: Record<string, unknown>, risk: Risk, taint?: string, recovered?: boolean): Approval;
+  approval(tool: ToolDef, args: Record<string, unknown>, risk: Risk, egress?: Egress, recovered?: boolean): Approval;
   /** The model wrote this call as text and the parser recovered it. */
   recovered(call: ToolCall): boolean;
   /** The call's raw argument text, when it could not be read as JSON. */
   unread(call: ToolCall): string | undefined;
-  /** The context tools run with; `approved` is a path the user just approved this call to read. */
-  ctx(signal: AbortSignal, approved?: string): ToolContext;
+  /** The context tools run with; `approved` is what the user just approved this call to read. */
+  ctx(signal: AbortSignal, approved?: ApprovedReads): ToolContext;
   /** Run the project's hooks for one event; undefined when it has none. */
   runHook(
     event: HookEvent,
@@ -175,8 +187,10 @@ export interface ToolRunnerHost {
 /** A call as quail's own rules see it (ToolRunner.judge). */
 interface Judged {
   risk: Risk;
-  /** What tainted the conversation, when the call could send it out. */
-  taint: string | undefined;
+  /** What the call is judged under (EgressPolicy.callEgress): what it could send out, when it sends anything. */
+  egress: Egress | undefined;
+  /** What the call reads (EgressPolicy.readsOfCall), for the guard to note once it runs. */
+  reads: Reads;
   need: Approval;
 }
 
@@ -243,6 +257,8 @@ export class ToolRunner {
       if (images?.length) {
         message.images = images;
         message.takenFor = serverOf(this.host.config.host, this.host.model);
+        message.takenBy = admitted.name;
+        if (shown?.shareable) message.shareable = true;
       }
       // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
       if (shown?.map) message.map = shown.map;
@@ -305,7 +321,7 @@ export class ToolRunner {
 
     const recovered = isText || state.sentBack !== undefined;
     const judged = this.judge(tool, args, recovered, opts.signal, !!proposal && !!this.host.background);
-    let { risk, taint } = judged;
+    let { risk, egress, reads } = judged;
     answer.risk = risk;
     const label = answer.label;
     if (this.planModeStops(name, risk)) {
@@ -317,8 +333,9 @@ export class ToolRunner {
     }
     let need = judged.need;
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
-    // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
-    if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
+    // An unsandboxed command has the network: after a secret it asks, as any exec call does where nothing cuts it off.
+    const isSent = egress && (!egress.thisCall || sendsOut(tool, args, risk));
+    if (outside && egress && isSent && !need.ask && !need.deny) need = { ask: true, reason: egressReason(egress) };
     if (need.deny) {
       yield block(
         `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
@@ -372,6 +389,9 @@ export class ToolRunner {
     }
     let editNote = '';
     let askedAbout: AskedAbout | undefined;
+    let approvedFiles: readonly string[] | undefined;
+    let shownSend: ToolContext['shownSend'];
+    let { covers } = need;
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -390,7 +410,7 @@ export class ToolRunner {
         yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
         return 'stop';
       }
-      askedAbout = asked.askedAbout;
+      ({ askedAbout, approvedFiles, shownSend } = asked);
       if (asked.edit) {
         const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
         // Esc while the hooks judged it.
@@ -410,9 +430,10 @@ export class ToolRunner {
           return;
         }
         args = edited.args;
-        // Unset when the change changed nothing.
+        // Unset when the change changed nothing. Otherwise the yes is to the site they wrote, and to no other.
         if (edited.judged) {
-          ({ risk, taint } = edited.judged);
+          ({ risk, egress, reads } = edited.judged);
+          ({ covers } = edited.judged.need);
           if (proposed && goesThroughRow(proposed)) this.host.actions.turnedDown(proposed, 'edited', answer.id);
           proposed = edited.proposed;
         }
@@ -428,16 +449,27 @@ export class ToolRunner {
     // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
     const traits = traitsOf(tool);
     const path = traits.writesPath && typeof args.path === 'string' ? targetPath(this.host.cwd, args.path) : undefined;
-    const endCall = await this.host.history.begin({ name, risk, path, always: traits.measured === 'always' });
+    const endCall = await this.host.history.begin({
+      name,
+      risk,
+      path,
+      always: traits.measured === 'always',
+      never: traits.measured === 'never',
+    });
     let started = 0;
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
     let isKept = false;
+    /** Whether tools' pictures were shared as the call started. */
+    let sharedBefore = false;
+    let pictureOf: FilePlace | undefined;
+    /** Whether it read a web page where the owner may be signed in, whose picture never goes to a hosted model. */
+    let readSignedIn = false;
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
-        refused || this.host.egress.taint
+        refused || this.host.egress.secret
           ? undefined
           : await lookBefore(name, args, this.host.policy.taintContext(tool));
       yield answer.start();
@@ -447,16 +479,27 @@ export class ToolRunner {
         return 'stop';
       }
       started = Date.now();
+      sharedBefore = sharesToolPictures(this.host.config);
+      const common = this.host.ctx(opts.signal, {
+        path: approvedPathFor(name, args, this.host.cwd, need.ask, tool),
+        files: approvedFiles,
+      });
       const ctx: ToolContext = {
-        ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),
+        ...common,
+        canSeeImages: async (of) => !!(await common.canSeeImages?.()) || this.mayShowHosted(tool, args, of),
         // Commands that ran without a human looking at them are sandboxed. So are those that only read, in every mode:
         // the program they start can be one that an earlier command planted.
         sandbox: !need.ask && this.host.config.sandbox && !outside && (risk === 'exec' || (risk === 'safe' && 'reads')),
-        // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
-        offline: this.host.policy.offline(taint),
+        // After a secret or the owner's private data, the sandbox also cuts the network off, and for a call that reads
+        // outside the project itself.
+        offline: this.host.policy.offline(egress),
         envAtStart: before?.values[0],
         askedAbout,
+        shownSend,
+        approvedFor: need.ask && covers !== undefined ? { what: covers, once: !!need.once } : undefined,
+        signedInRead: this.host.policy.signedInRead(),
       };
+      if (!refused) this.host.policy.noteBeforeRun(tool, args, reads);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
       const throughRow = !refused && proposed && goesThroughRow(proposed) ? proposed : undefined;
       result =
@@ -480,11 +523,12 @@ export class ToolRunner {
           opts.signal,
         ));
       if (result.sandboxBlocked && ctx.sandbox === true && !opts.signal.aborted) {
-        const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
+        const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, egress, answerId: answer.id, opts });
         result = r.result;
         stopAfter = r.stop;
       }
-      this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
+      // What the call made can be a way to a secret too: a link, a copy of a folder.
+      this.host.egress.note(this.host.policy.readsOfCall(tool, args));
       // For a failed call too, whose error can hold what it had read by then.
       const brought = result.brings ?? tool.brings?.(args as never);
       // By the rule for chats in a background session too: it is they who may read what is written down.
@@ -492,17 +536,20 @@ export class ToolRunner {
       const leftOut = await this.leftOutOf(brought, opts.signal);
       if (leftOut !== undefined) result = throughRow ? actLeftOut(leftOut, result) : resultLeftOut(leftOut, result);
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
+      for (const site of result.signedInSites ?? []) this.host.egress.readPage(site);
+      readSignedIn = !!result.signedInSites?.length;
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
       if (!result.isError) this.host.egress.note(outputTaint(name, output, this.host.cwd, tool));
       // A command that failed has printed too (`cat "$f"; false`).
-      if (!this.host.egress.taint) this.host.egress.note(await printedTaint(name, output, this.host.cwd, tool, before));
+      if (!this.host.egress.secret)
+        this.host.egress.note(await printedTaint(name, output, this.host.cwd, tool, before));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
       if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(
         name,
         counted,
-        !result.isError && (risk === 'write' || risk === 'exec' || !!result.edited),
+        !result.isError && ((traits.measured !== 'never' && (risk === 'write' || risk === 'exec')) || !!result.edited),
         tool.rereads?.(args) ?? false,
         !result.isError && !!result.progressed,
         !!result.idle,
@@ -517,9 +564,13 @@ export class ToolRunner {
         passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
       });
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
+      pictureOf = result.pictureOf;
       // For the guards only.
-      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined, brings: undefined };
+      const forGuards = { shows: undefined, showsPart: undefined, wrote: undefined, brings: undefined };
+      result = { ...result, ...forGuards, pictureOf: undefined, signedInSites: undefined };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
+      const stay = this.picturesStayNotice();
+      if (stay) yield { type: 'notice', text: stay };
       result = { ...result, ownerNotice: undefined };
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
@@ -623,6 +674,12 @@ export class ToolRunner {
       finance: result.finance,
       card: result.card,
       failed: !!traits.writesPath && !!result.isError,
+      // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
+      shareable:
+        sharedBefore &&
+        sharesToolPictures(this.host.config) &&
+        !readSignedIn &&
+        this.isShareable(tool, args, pictureOf),
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
@@ -631,7 +688,42 @@ export class ToolRunner {
     // Edits that keep failing the same tests are a loop the nudge alone may not break: the heavy model takes over now.
     if (stuck) this.host.strike(state, 'kept failing the same tests after edits', true);
     else if (result.isError)
-      this.host.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+      this.strike(state, name, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /** Whether a picture this call takes may ever go to a hosted model. `file`: the one it is of (ToolResult.pictureOf). */
+  private isShareable(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    file: FilePlace | undefined,
+    tookScreen = this.host.policy.tookScreen(),
+  ): boolean {
+    return isShareable(tool.name, args, this.host.policy.taintContext(tool), { file, tookScreen });
+  }
+
+  /**
+   * Whether the session's model is a hosted one that may have the picture this call is about to take. One that it would
+   * have had but for the picture of the screen is noted, for picturesStayNotice.
+   */
+  private mayShowHosted(tool: ToolDef, args: Record<string, unknown>, file: FilePlace | undefined): boolean {
+    if (!sharesWith(pictureSharing(this.host.config, this.host.model))) return false;
+    if (this.isShareable(tool, args, file)) return true;
+    if (this.isShareable(tool, args, file, false)) this.host.egress.picturesStay ??= 'untold';
+    return false;
+  }
+
+  /** What the owner is told, once a conversation, when a picture of the screen first keeps another picture here. */
+  private picturesStayNotice(): string | undefined {
+    const { egress, ephemeral } = this.host;
+    if (ephemeral || egress.picturesStay !== 'untold') return undefined;
+    egress.picturesStay = 'told';
+    return 'A command in this conversation took a picture of the screen, so picture files and 3D views stay on this Mac for the rest of it. To show a hosted model one, attach the picture to a message, or start over with /clear.';
+  }
+
+  /** Counts a failed or refused call of the tool towards the heavy model, unless it asks that model itself. */
+  private strike(state: TurnState, name: string, reason: string, now?: boolean) {
+    if (traitsOf(state.byName.get(name)).asksHeavy) state.stepFailed = true;
+    else this.host.strike(state, reason, now);
   }
 
   /** Answers a call quail stops before it can run, and shows it as the refusal says. `sent` is what the model wrote. */
@@ -654,7 +746,7 @@ export class ToolRunner {
         ? { why: `${why}: ${firstIssue(refusal.history)}`, sent: JSON.stringify(sent) }
         : { why }),
     });
-    if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
+    if (refusal.strike) this.strike(state, answer.name, refusal.strike, refusal.escalate);
     else state.stepFailed = true;
   }
 
@@ -672,8 +764,9 @@ export class ToolRunner {
   ): Judged {
     return inOneLook(() => {
       const risk = this.riskOf(tool, args, signal);
-      const taint = this.host.policy.callEgress(tool, args, isProposed);
-      return { risk, taint, need: this.host.approval(tool, args, risk, taint, recovered) };
+      const reads = this.host.policy.readsOfCall(tool, args);
+      const egress = this.host.policy.callEgress(tool, args, reads, isProposed);
+      return { risk, egress, reads, need: this.host.approval(tool, args, risk, egress, recovered) };
     });
   }
 
@@ -862,11 +955,11 @@ export class ToolRunner {
     args: Record<string, unknown>,
     risk: Risk,
     first: ToolResult,
-    o: { ctx: ToolContext; taint?: string; answerId: string; opts: CallOptions },
+    o: { ctx: ToolContext; egress?: Egress; answerId: string; opts: CallOptions },
   ): AsyncGenerator<AgentEvent, { result: ToolResult; stop: boolean }> {
     if (!o.opts.interactive) return { result: first, stop: false };
     const command = String(args.command ?? '');
-    const network = o.taint ? egressReason(o.taint) : undefined;
+    const network = o.egress ? egressReason(o.egress) : undefined;
     const block = first.sandboxBlocked ?? {};
     const guarded = guardedAttempt(block);
     const changed = changeAttempt(block);
@@ -905,7 +998,7 @@ export class ToolRunner {
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge, and `askedAbout` the file their yes is about.
+   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownSend` what their yes is about.
    */
   private async askToRun(
     tool: ToolDef,
@@ -914,19 +1007,28 @@ export class ToolRunner {
     need: Approval,
     label: string,
     opts: CallOptions,
-  ): Promise<{ declined: ApprovalAnswer } | { edit?: Record<string, unknown>; askedAbout?: AskedAbout }> {
+  ): Promise<
+    | { declined: ApprovalAnswer }
+    | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownSend'>)
+  > {
+    const approvedFiles = traitsOf(tool)
+      .readsFiles?.(args)
+      .flatMap((file) => realTarget(resolvePath(this.host.cwd, file)) ?? []);
     const isDiff = tool.preview && traitsOf(tool).writesPath && typeof args.path === 'string';
     const askedAbout = isDiff ? await fileAskedAbout(this.host.cwd, String(args.path)) : undefined;
-    const ctx = { ...this.host.ctx(opts.signal), askedAbout };
+    const looking = this.host.ctx(opts.signal);
+    const shownSend = await tool.sendShown?.(args as never, looking).catch(() => undefined);
+    const ctx = { ...looking, askedAbout, shownSend };
     const preview = await tool.preview?.(args as never, ctx).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.
-    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, askedAbout };
+    const about = { askedAbout, approvedFiles, shownSend };
+    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit ?? {}, ...about };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
-    return { askedAbout };
+    return about;
   }
 
   /** exit_plan: show the plan for approval, and tell the model what the user decided. */

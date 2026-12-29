@@ -88,7 +88,16 @@ describe('an unattended turn', () => {
     expect(offered).toEqual(
       expect.arrayContaining(['now', 'memory', 'notes', 'todos', 'weather', 'read_file', 'grep']),
     );
-    for (const name of ['run_command', 'screen', 'view3d', 'mockup', 'generate_image', 'ask_user'])
+    for (const name of [
+      'run_command',
+      'screen',
+      'browser',
+      'view3d',
+      'mockup',
+      'generate_image',
+      'ask_user',
+      'ask_expert',
+    ])
       expect(offered).not.toContain(name);
     expect(request.messages.at(-1)?.content).toContain('This message comes from a schedule the user set up.');
     expect(request.messages[0].content).not.toMatch(/run_command|ask_user/);
@@ -220,6 +229,13 @@ describe('an unattended turn', () => {
       session({ autoApproveNetwork: false }),
       call('fetch_url', { url: 'https://quail.invalid' }),
     );
+    expect(result).toMatchObject(REFUSED);
+  });
+
+  it('asks nothing of the network after a file outside the project, which with the owner there would not stop it', async () => {
+    const s = session();
+    s.egress.note({ outside: 'had /opt/list.txt (a file outside the project) attached' });
+    const [result] = await turn(s, call('fetch_url', { url: 'https://quail.invalid' }));
     expect(result).toMatchObject(REFUSED);
   });
 

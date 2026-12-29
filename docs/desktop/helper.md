@@ -893,9 +893,25 @@ No frame tells the other clients of a pin. They have it when they read the list 
 
 ## Protocol 1.33
 
-1.33 changes no earlier shape. It adds the assistant that works by itself, which is still being built and is off: the
-capability `assistant`, one frame, twenty methods, two optional fields and the error code `needsPasskey`. The hub serves
-it all, on `quail web` too; the stdio helper offers none of it and answers these methods with `unavailable`.
+1.33 changes no earlier shape. It adds two things: the eggs of the Projects page, and the assistant that works by
+itself.
+
+### The eggs of the Projects page
+
+One method and one optional field. Any client of the hub may send it; the stdio helper does not serve it.
+
+- `projects.egg`: takes `{ name, egg }`, a clone's name from `projects.list` and the egg its owner chose, and replies
+  with `{ egg }`. An egg is `{ shell, marks, pattern, seed }`: a name from each of the sets in `src/art/egglook.ts`, and a
+  whole number from 0 up to 4294967295 that arranges the markings. `null` is the egg drawn from the clone's name. A
+  clone that is not in the list is `notFound`.
+- `projects.list` then sends the clone with `egg`, left out when none was chosen, or when the one saved has a name this
+  engine does not know. Removing a clone drops its egg.
+
+### The assistant
+
+The assistant is still being built and is off: the capability `assistant`, one frame, twenty methods, two optional
+fields and the error code `needsPasskey`. The hub serves it all, on `quail web` too; the stdio helper offers none of it
+and answers these methods with `unavailable`.
 
 The `assistant` frame is `{ kind: "assistant", rev, state, waiting, held, recording }`. The hub sends it to every client
 at most twice a second when something changed. It has no word of the owner's in it: a client that shows more reads
@@ -944,7 +960,7 @@ press again. A refusal is an error with its sentence.
 - The password of `assistant.mailSetup` is in no reply and no log.
 
 `needsPasskey` answers a client that is signed in and has not shown lately that its owner is there: for `config.set` of
-`assistant.*`, `sources.*`, `share.*` and `models.assistant` with anything but off, and of `models.chat` while the
+`assistant.*`, `sources.*`, `share.calendar`, `share.mail` and `models.assistant` with anything but off, and of `models.chat` while the
 assistant is on. `command.invoke` gets it then too, for `/model save` in a chat, and the command has done nothing. The
 client has the owner confirm with their passkey and makes the request again with a new request id, since the hub keeps
 the first one's answer. A check counts for five minutes (docs/web-seam.md). The app's windows never get it.

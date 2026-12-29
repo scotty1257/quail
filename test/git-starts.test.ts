@@ -269,6 +269,10 @@ function openStartsIn(file: string, text: string): number {
 /** The files that start what they are given, and where that comes from. Look at another place before you add it here. */
 const MAY_START_WHAT_IT_GETS: Record<string, Allowed> = {
   src: {
+    'browser/chrome.ts': [
+      1,
+      "Chrome as chromeBin finds it (QUAIL_CHROME_BIN or an Applications folder), on a profile of quail's own",
+    ],
     'eval/task.ts': [1, 'a test run: a program that trustedProgram found, or what clang++ just built in the folder'],
     'git/ask.ts': [2, 'the sandbox, or the git of gitProgram'],
     'git/checkpoints.ts': [4, 'the git of gitProgram, by storeCommand in git/store.ts'],

@@ -18,6 +18,7 @@ import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
 import type { RequestCost } from '../util/cost';
+import type { FilePlace } from '../util/plainfile';
 import { headText, tailText } from '../util/text';
 import type { EnvValues } from './envvalues';
 import type { Openable } from './openable';
@@ -89,6 +90,33 @@ export interface ToolContext {
     progress: (text: string) => void,
   ) => Promise<ToolResult>;
   /**
+   * Put a question and some files' text to the heavy model (ask_expert). The session makes the request and counts what
+   * it cost; it throws when the request fails. Unset where there is no session to ask through.
+   */
+  askExpert?: (model: string, question: string, files: readonly ExpertFile[]) => Promise<ExpertAnswer>;
+  /** What askExpert would send `model` of each of these files with this question, for the owner to be told of it first. */
+  expertSends?: (model: string, question: string, files: readonly ExpertFile[]) => SentText[];
+  /** How many more questions this turn may put to it. */
+  expertQuestionsLeft?: number;
+  /**
+   * The real paths of the files the owner was asked about, for a call that takes several (ToolTraits.readsFiles), as
+   * they were when the question opened: a name can lead to another file by the time of the yes. Unset when nobody was
+   * asked.
+   */
+  approvedFiles?: readonly string[];
+  /** What the question showed of what the call sends (ToolDef.sendShown), for its preview and for the call once allowed. */
+  shownSend?: ShownSend;
+  /**
+   * What the owner has just said yes to, for a call whose question said what a yes covers (AlwaysAsk.covers). `once`:
+   * their yes was to this one call, which the model wrote as text, and covers nothing after it.
+   */
+  approvedFor?: { what: string; once: boolean };
+  /**
+   * The sites whose pages the conversation read where the owner may be signed in: the browser's pages go to no further
+   * one in this call without a yes (EgressPolicy.signedInRead).
+   */
+  signedInRead?: readonly string[];
+  /**
    * The addresses the owner typed and those a search gave, which the web tools add to. A turn nobody watches opens no
    * other, and a chat that has read the owner's calendar asks before another (EgressPolicy).
    */
@@ -121,8 +149,12 @@ export interface ToolContext {
   fits?: (text: string, place: 'answer' | 'context') => boolean;
   /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
   readBlocked?: (tool: string, abs: string) => boolean;
-  /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */
-  canSeeImages?: () => Promise<boolean>;
+  /**
+   * Whether the session's current model can see images and may have those of this call (the screen tool's screenshot
+   * answers in words when not). A hosted model gets some tools' alone, once the owner says so (isShareable): a tool
+   * that takes its picture of a file says which file that was, as it was opened.
+   */
+  canSeeImages?: (of?: FilePlace) => Promise<boolean>;
   /** The conversation's 3D viewer (the part and scene view3d works on); kept across /code and /chat. */
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
@@ -132,6 +164,52 @@ export interface ToolContext {
 /** The kinds of the owner's data in something with this label that the session's model may not have. */
 export const keptOf = (label: Label, ctx: Pick<ToolContext, 'mayRead'>): DataKind[] =>
   kindsIn(label).filter((kind) => !ctx.mayRead(kind));
+
+/** What a call would send out, as the question to the owner showed it (ToolDef.sendShown). */
+export interface ShownSend {
+  /** The model it would go to; undefined when there was none. */
+  model?: string;
+  files: readonly ShownFile[];
+}
+
+/** A file of a call as the question to the owner showed it. */
+export interface ShownFile {
+  /** The name the call has for it. */
+  file: string;
+  /** Its real path; undefined when that can't be told. */
+  real?: string;
+  /** What the question says of it after its name: its size and how much of it goes, or why it can't be sent. */
+  says: string;
+  /** Tells its content and size from any other; undefined when nothing of it could be sent. */
+  mark?: string;
+}
+
+/** A file for the heavy model to read with a question: its name, and as many of its lines as were read. */
+export interface ExpertFile {
+  name: string;
+  /** The document whose text the lines are (`a PDF with 3 pages`); undefined for a text file, whose own they are. */
+  textOf?: string;
+  lines: string[];
+  /** How many lines the file has; undefined when reading stopped before its end. */
+  total?: number;
+}
+
+/** What the heavy model gets of an ExpertFile: how much text, and where it ends when that isn't all of it. */
+export interface SentText {
+  bytes: number;
+  /** The last line that goes, when more follow it; 0 when only a part of the first line does. */
+  cutAfter?: number;
+}
+
+/** What came back from the heavy model. */
+export interface ExpertAnswer {
+  /** Its answer, '' when it wrote none; undefined when the reply broke off or stalled. */
+  text?: string;
+  /** The answer stopped before its end, at its token limit or because the provider stopped it. */
+  cut: boolean;
+  /** What was left out of the question or the files to fit them in the request, a sentence each. */
+  leftOut: string[];
+}
 
 /** What was at the real path `abs` when a question about changing it opened: the diff the owner saw was made from it. */
 export interface AskedAbout {
@@ -204,6 +282,8 @@ export interface ToolResult {
    * runner sets it, and the model never sees it.
    */
   effect?: number;
+  /** The file that the picture in `images` shows, as it was opened. It stays with the rule for hosted models (isShareable). */
+  pictureOf?: FilePlace;
   /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */
   ownerNotice?: string;
   /** Don't show this result in the transcript. */
@@ -225,7 +305,13 @@ export interface ToolResult {
    * to the scratch file the result then names, and drops it; the model sees only `output`.
    */
   fullOutput?: string;
-  /** Base64 PNGs the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
+  /**
+   * browser: the sites of the pages it showed where the owner may be signed in, which the egress guard counts as
+   * private reads (EgressGuard.readPage), and whose picture never goes to a hosted model. For those two only: it never
+   * reaches the model or a client.
+   */
+  signedInSites?: string[];
+  /** Base64 pictures the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
   /**
    * The places or route the result is about, for the clients to show (the terminal's Maps link, the page's map),
@@ -271,6 +357,22 @@ export function builtinTool(name: string): ToolDef | undefined {
   return registeredTool(name) as ToolDef | undefined;
 }
 
+/** Why a call is confirmed even in auto mode, and what the yes then covers beyond the call: a site, by its name. */
+export interface AlwaysAsk {
+  reason: string;
+  covers: string;
+}
+
+/** The one site a call sends something to (ToolDef.sendsTo), as the egress guard judges it. */
+export interface Destination {
+  /** Its name, which a yes is kept under. */
+  site: string;
+  /** The owner said yes to it in this conversation. */
+  allowed: boolean;
+  /** Whether another site is the same one to its owner, as the two share their cookies. */
+  isSame(other: string): boolean;
+}
+
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   name: string;
   description: string;
@@ -288,8 +390,9 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   preview?: (args: z.infer<S>, ctx: ToolContext) => Promise<string | undefined>;
   /**
    * What this call reads that must not leave the machine, for the egress guard (a phrase after "this conversation",
-   * as callTaint returns). For a tool that reads files by its own rules rather than by a `path` (skill). The arguments
-   * are raw: the egress guard also scans calls in a saved conversation that never passed validation.
+   * as callTaint returns): it counts as a secret (Reads). For a tool that reads files by its own rules rather than by a
+   * `path` (skill). The arguments are raw: the egress guard also scans calls in a saved conversation that never passed
+   * validation.
    */
   readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
   /**
@@ -298,6 +401,12 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * in its result, brings UNLABELLED.
    */
   brings?: (args: z.infer<S>) => Label;
+  /**
+   * The site a call sends something to, for the egress guard: `true` when that can't be told, undefined for a call that
+   * sends nothing. For a tool that sends to one site at a time (browser): going on in a site whose page the
+   * conversation read tells no other one, and one yes to a further site is enough (EgressGuard.taintBeside).
+   */
+  sendsTo?: (args: Record<string, unknown>) => Destination | true | undefined;
   /**
    * The call reads state that other calls change (screen look): the repeated-call guard restarts its per-turn count
    * whenever a call that changes something succeeds, so checking after every action isn't taken for a loop.
@@ -333,8 +442,20 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * is about may change while the owner decides.
    */
   refusal?: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | undefined>;
+  /**
+   * What a call would send and to which model, looked at as the owner is about to be asked. The preview shows it so, and
+   * run() sends nothing once any of it differs: a yes covers what they saw, and a file, how much of it fits and the
+   * model can all change while they decide.
+   */
+  sendShown?: (args: z.infer<S>, ctx: ToolContext) => Promise<ShownSend>;
   /** Returns a reason when the call must be confirmed even in auto mode. */
-  alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
+  alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | AlwaysAsk | undefined;
+  /**
+   * Whether an earlier yes covers this call for as long as the conversation lasts (a site of the browser tool), so it
+   * runs without asking even where network calls ask. An ask rule, the egress guard and a call written as text still
+   * ask.
+   */
+  covered?: (args: z.infer<S>, ctx: ToolContext) => boolean;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;
   /** Token cap for this tool's output (default: tools.maxOutputTokens). */
   maxOutputTokens?: number;

@@ -19,7 +19,7 @@ import { stubHome, tempDir, toolCtx } from './helpers';
 
 // Temp dirs live under /var/folders on macOS, itself a symlink to /private/var: every test here also checks that
 // the project root and the target are compared by their real paths on both sides.
-const ask = (tool: { alwaysAsk?: (a: never, c: never) => string | undefined }, args: object, cwd: string) =>
+const ask = (tool: { alwaysAsk?: (a: never, c: never) => unknown }, args: object, cwd: string) =>
   tool.alwaysAsk?.(args as never, toolCtx(cwd) as never);
 type Result = { output: string; isError?: boolean };
 const run = async (tool: { run: (a: never, c: never) => Promise<unknown> }, args: object, cwd: string) =>

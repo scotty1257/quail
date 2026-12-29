@@ -6,6 +6,7 @@ import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
 import { type CompactedCount, queuedCounts, type SavedAt, sessionImages } from '../store/db';
+import { ASK_EXPERT } from '../tools/expert';
 
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
@@ -97,9 +98,10 @@ export const savedAs = ({ id, savedId }: Pick<Session, 'id' | 'savedId'>): strin
  * rules, auto mode and plan mode (code mode only) were picked for this run, not for the session on disk, so
  * resuming another conversation mustn't reset them. The thinking level belongs to the model (keepThink). /web belongs
  * to each conversation, but a run that turned search off doesn't get it back by going to another one. `savedIn` is
- * the folder its calls ran in, when that isn't this run's (SessionInit.savedIn).
+ * the folder its calls ran in, when that isn't this run's (SessionInit.savedIn). `expert` says whether it has
+ * ask_expert, for a fork; any other conversation has it when there is an expert to ask now.
  */
-export function resumeSession(current: Session, saved: SavedSession, savedIn?: string): Session {
+export function resumeSession(current: Session, saved: SavedSession, savedIn?: string, expert?: boolean): Session {
   const mode: Mode = isMode(saved.mode) ? saved.mode : 'chat';
   const next = createSession({
     config: current.config,
@@ -110,6 +112,7 @@ export function resumeSession(current: Session, saved: SavedSession, savedIn?: s
     ...savedConversation(saved),
     rules: current.cliRules,
     drawsCards: current.drawsCards,
+    expert,
   });
   next.auto = current.auto;
   if (current.grounding === 'off') next.grounding = 'off';
@@ -123,15 +126,20 @@ export function resumeSession(current: Session, saved: SavedSession, savedIn?: s
  * The session /fork goes on in: a copy of `current`'s conversation, or of its first `count` messages, saved as one of
  * its own. It is opened as /resume opens any other, so it keeps this run's choices, and gets with that what no row
  * says: the plan (unless a turn that was left out wrote it, as after a cut), and the prompt and tools as the original
- * sent them, so the model's cache is reused. What the owner allowed for the session is not copied: they answered for
- * the other conversation. A deny rule the original keeps from a settings file that is broken or gone holds in the copy
- * too (keepLooking). `current` goes on as it was. Throws when the copy can't be saved.
+ * sent them, so the model's cache is reused. That is why it has ask_expert when the original does, even with no expert
+ * to ask any more: a call then says so, while a tool that is declared and missing would be an error. What the owner
+ * allowed for the session is not copied: they answered for the other conversation. A deny rule the original keeps from
+ * a settings file that is broken or gone holds in the copy too (keepLooking). `current` goes on as it was. Throws when
+ * the copy can't be saved.
  */
 export function forkSession(current: Session, count: number): Session {
   const leftOut = current.conversation.view.messages.slice(count);
-  const next = resumeSession(current, current.saveFork(forkTitle(current.title), count), current.savedIn);
+  const saved = current.saveFork(forkTitle(current.title), count);
+  const hasExpert = current.tools.some((tool) => tool.name === ASK_EXPERT);
+  const next = resumeSession(current, saved, current.savedIn, hasExpert);
   next.egress.fromElsewhere = current.egress.fromElsewhere;
   next.toldGone = current.toldGone;
+  next.toldThinking = new Set(current.toldThinking);
   next.keepLooking(current);
   if (!touchedPlan(leftOut)) next.plan = structuredClone(current.plan);
   next.sharePrefix(current);
@@ -173,14 +181,16 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     title: current.title,
     rules: current.cliRules,
     drawsCards: current.drawsCards,
-    // The same conversation, so the same open part and scene, and the same mockups.
+    // The same conversation, so the same open part and scene, the same mockups, and the same pages and allowed sites.
     viewer3d: current.viewer3d,
     mockups: current.mockups,
+    browser: current.browser,
   });
   next.auto = current.auto;
   next.grounding = current.grounding;
   next.webChoice = current.webChoice;
   next.toldGone = current.toldGone;
+  next.toldThinking = new Set(current.toldThinking);
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;

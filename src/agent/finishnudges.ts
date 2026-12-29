@@ -108,11 +108,16 @@ export function browserTools(names: Iterable<string>): string[] {
  * The try-it message (checks.tryIt), sent once a turn when a code-mode turn that edited UI files is about to
  * finish, after verify (and the finish gate) let it finish.
  * Small models stop once the build and tests pass and never open what they built, so the steps name the tools this
- * turn actually has: browser tools from MCP, the screen tool for Mac apps, else the command line.
+ * turn actually has: quail's browser tool or those from MCP, the screen tool for Mac apps, else the command line.
  */
 export function tryItMessage(tools: { screen: boolean; browser: string[] }): string {
-  const browser = [...tools.browser].sort();
+  // quail's own browser tool says how it goes; an MCP server's beside it would be a second way to do the same.
+  const own = tools.browser.includes('browser');
+  const browser = own ? [] : [...tools.browser].sort();
   const open = [
+    own
+      ? 'Open its address with browser, do the main thing the task asked for, look at the result, and read console for errors.'
+      : '',
     browser.length
       ? `Open it with ${browser.join(', ')}: take a snapshot, do the main thing the task asked for, then look at the result.`
       : '',

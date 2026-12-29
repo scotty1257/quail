@@ -553,6 +553,10 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   Design and plan: docs/superpowers/specs/2026-12-27-projects-page-design.md,
   docs/superpowers/plans/2026-12-27-projects-page.md.
 
+- [x] **Eggs you choose for your projects** (2026-12-29, owner request, outside the 1.0 list below). Ten shells, six marking
+  colours, five patterns and Surprise me, in a dialog on the Projects page (protocol 1.33). Design and plan:
+  docs/superpowers/specs/2026-12-29-project-eggs-design.md, docs/superpowers/plans/2026-12-29-project-eggs.md.
+
 - [x] **Small improvements** (2026-12-27, owner request, outside the 1.0 list below). Thirteen small things for quail web,
   Quail.app and the terminal, picked from a proposal: menus, keys, a reading bar, a dot for new replies, Quote, Unload
   (protocol 1.30). Design and plan: docs/superpowers/specs/2026-12-27-small-improvements-design.md,

@@ -1830,7 +1830,7 @@ describe('the surfaces and the one column', () => {
   });
 
   it('starts the conversation title as far off the sidebar as a page title', () => {
-    const besideSidebar = '.astryx-app-shell:has(.astryx-app-shell-sidenav)';
+    const besideSidebar = '[role="main"]:is(.astryx-app-shell-sidenav ~ * *)';
     const page = declared(`${besideSidebar} .page-frame`, 'margin-inline-start') ?? '';
     const corner = declared(`${besideSidebar} .chat-corner`, 'padding-inline-start') ?? '';
     expect(lengthPx(corner)).toBe(16);
@@ -2374,7 +2374,7 @@ describe('the surfaces and the one column', () => {
 
     it('stands in the middle of an empty conversation under its one line, and floats at the foot once it starts', () => {
       // The layout is a column of the messages and the dock; the messages stop growing, and the two centre together.
-      const empty = '.conversation:has(.empty-conversation) > .astryx-chat-layout';
+      const empty = '.conversation[data-empty] > .astryx-chat-layout';
       expect(declared(empty, 'justify-content')).toBe('center');
       // Only while the welcome shows: the first block takes it away, and the dock is at the foot again.
       expect(declared(`${empty} > :where(div):first-child`, 'flex-grow')).toBe('0');
@@ -2938,7 +2938,7 @@ describe("quail's turns and its answers", () => {
   it("pads a turn's tint less on a phone, so its rows keep their width", () => {
     // On a phone the shell draws no sidebar (Astryx's AppShell below its breakpoint); beside one the tint has room.
     expect(declaredAtTop('.turn-band', 'padding')).toBe('var(--spacing-3)');
-    expect(declaredAtTop('.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band', 'padding')).toBe(
+    expect(declaredAtTop('[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .turn-band', 'padding')).toBe(
       'var(--spacing-4)',
     );
   });
@@ -2960,7 +2960,7 @@ describe("quail's turns and its answers", () => {
       const padding = lengthPx(declaredAtTop(band, 'padding-block') ?? '');
       expect(lengthPx(declaredAtTop(line, 'min-block-size') ?? '') + 2 * padding, band).toBeCloseTo(bubble, 5);
       // It wins over the padding of a turn beside the sidebar, wherever that rule sits.
-      const beside = '.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band';
+      const beside = '[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .turn-band';
       expect(compareSpecificity(specificity(band), specificity(beside)), band).toBeGreaterThan(0);
     }
   });
@@ -3103,13 +3103,13 @@ describe("a turn's timeline", () => {
   });
 
   describe("a step on a phone, where the result outranks the time (the shell's narrow layout)", () => {
-    const PHONE = '.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))';
+    const PHONE = '[role="main"]:not(.astryx-app-shell-sidenav ~ * *)';
     const ROW = `${PHONE} .tool[data-kind="tool"] .tool-row`;
     const at = (selector: string, property: string) => declaredAtTop(selector, property) ?? '';
 
     // A step's mark slot on a phone, in each shape of row: plain, one that opens, and one in a fold, a middle step.
-    const phone = { classes: ['astryx-app-shell'], holds: [':not(:has(.astryx-app-shell-sidenav))'] };
-    const wide = { classes: ['astryx-app-shell'], holds: [':has(.astryx-app-shell-sidenav)'] };
+    const phone = { classes: [], attrs: { role: 'main' }, holds: [':not(.astryx-app-shell-sidenav ~ * *)'] };
+    const wide = { classes: [], attrs: { role: 'main' }, holds: [':is(.astryx-app-shell-sidenav ~ * *)'] };
     const step = {
       classes: ['tool', 'tool-done'],
       attrs: { 'data-kind': 'tool' },

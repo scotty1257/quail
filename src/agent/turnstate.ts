@@ -7,6 +7,7 @@ import type { LeftOut } from './compaction';
 import type { View } from './conversation';
 import type { ToolOutcome } from './failures';
 import { RefusedStreak } from './refused';
+import type { PicturesLeftOut } from './refusedpicture';
 import { RepeatedCalls } from './repeats';
 import type { Owed } from './steer';
 import { StuckWatch } from './stuck';
@@ -17,10 +18,24 @@ import { StuckWatch } from './stuck';
  */
 export const PLAN_REMINDER_GAP = 4;
 
+/**
+ * A size of the conversation as it was last counted: `tokens` for its first `messages` messages, as `model` got them.
+ * `reasoning` is how much of the tokens is the model's own reasoning (CarriedReasoning), in detailChars: it stops going
+ * back when anything before it changes, and the rest of the count still holds. `saved` is set for a count from a save of
+ * a conversation with reasoning, which was estimated and taken off it.
+ */
+export interface CountedSize {
+  tokens: number;
+  messages: number;
+  model: string;
+  reasoning: number;
+  saved?: boolean;
+}
+
 /** A conversation before room was made in it, and what the session knew of its size. */
 export interface BeforeRoom {
   view: View;
-  counted: { tokens: number; messages: number; model: string };
+  counted: CountedSize;
   sinceCompaction: number;
 }
 
@@ -130,6 +145,12 @@ export class TurnState {
    * the conversation as it was then, with how big it was: what a turn that gets no answer after all goes back to.
    */
   refusal?: { before: BeforeRoom; answered: boolean };
+  /**
+   * The mark on the tools' pictures that this step was asked again without, after a refusal that gave no reason
+   * (goOnWithout). Unset by the first word of an answer, which shows that it was the pictures; a turn that ends without
+   * one gives them back (giveBack).
+   */
+  triedWithout?: PicturesLeftOut;
   /** Why the turn should move to the heavy model, once the current step's tool calls all have results. */
   pendingEscalation?: string;
   /**
@@ -141,6 +162,8 @@ export class TurnState {
   private readonly leftOut = new Set<string>();
   /** Already said this turn that the context is full with no tool output left to drop. */
   fullContextNoticed = false;
+  /** The model's own reasoning was left out this turn to make room, and the owner told so. */
+  reasoningLeftOut = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
   /** Set until a request of this turn has counted it. */

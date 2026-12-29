@@ -83,6 +83,21 @@ describe('RequestRecorder', () => {
     expect(records[2].prefixBreak).toBe(1);
   });
 
+  it('compares and counts the reasoning that went along with a reply as well', () => {
+    vi.spyOn(backendFor(HOST, 'small').backend, 'templateHash').mockResolvedValue(undefined);
+    const { rec } = recorder();
+    const own = new Map([[2, [{ type: 'reasoning.text', text: 'hm', signature: 's'.repeat(8000) }]]]);
+    const send = (msgs: Message[], carried?: typeof own) =>
+      rec.record(msgs, [], stats(100), reply, tools, 0, undefined, undefined, undefined, undefined, carried);
+    const first = [sys, user('a'), reply, user('b')];
+    send(first, own);
+    expect(send([...first, reply, user('c')], own)).toBeDefined();
+    expect(send([...first, reply, user('c')])).toBeUndefined();
+    expect(records.map((r) => r.prefixBreak)).toEqual([undefined, undefined, 2]);
+    expect(records[1].requestHash).not.toBe(records[2].requestHash);
+    expect(records[1].ownPromptTokens! - records[2].ownPromptTokens!).toBeGreaterThan(1000);
+  });
+
   it('does not call a rewritten history (a new lineage) a prefix break', () => {
     vi.spyOn(backendFor(HOST, 'small').backend, 'templateHash').mockResolvedValue(undefined);
     const { ctx, rec } = recorder();

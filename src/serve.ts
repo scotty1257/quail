@@ -296,6 +296,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
           // No screen tool: a client of this server is a program holding the token, not the person at the Mac. With
           // --auto it approves its own exec calls, so it could click and type in any app on the user's desktop.
           screen: false,
+          browser: false, // for the same reason: it could use every site the owner is signed in to there
         });
         s.auto = b.auto === true;
         sessions.set(s.id, s);
@@ -308,7 +309,12 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
       if (parts[0] === 'sessions' && parts[1] && !s)
         return json(res, 404, { error: `No session ${parts[1]}: create one with POST /sessions.` });
       if (s && req.method === 'GET' && parts.length === 2)
-        return json(res, 200, { id: s.id, mode: s.mode, model: s.model, messages: s.conversation.view.messages });
+        return json(res, 200, {
+          id: s.id,
+          mode: s.mode,
+          model: s.model,
+          messages: s.conversation.forReaders(),
+        });
       if (s && req.method === 'DELETE' && parts.length === 2) {
         forget(s.id);
         return json(res, 200, { ok: true });

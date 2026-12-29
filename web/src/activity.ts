@@ -311,6 +311,8 @@ const TOOL_VERBS: Record<string, Readonly<Record<CallPhase, string>>> = {
   web_search: { running: 'Searching the web for', done: 'Searched the web for', unrun: 'Search the web for' },
   fetch_url: { running: 'Reading', done: 'Read', unrun: 'Read' },
   generate_image: { running: 'Making a picture of', done: 'Made a picture of', unrun: 'Make a picture of' },
+  browser: { running: 'In the browser:', done: 'In the browser:', unrun: 'In the browser:' },
+  ask_expert: { running: 'Asking the expert', done: 'Asked the expert', unrun: 'Ask the expert' },
   code_nav: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   api_docs: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   calculate: { running: 'Calculating', done: 'Calculated', unrun: 'Calculate' },
@@ -352,7 +354,9 @@ export const editedPath = (label: string) => label.replace(/ \(\d+ edits?\)$/, '
 const DEEDS: readonly [name: string, said: (calls: ToolStep[]) => string][] = [
   ['web_search', (calls) => `searched the web${times(calls.length)}`],
   ['generate_image', (calls) => `made ${countOf(calls.length, 'picture', 'pictures')}`],
+  ['ask_expert', (calls) => `asked the expert ${often(calls.length)}`],
   ['fetch_url', (calls) => `read ${countOf(calls.length, 'page', 'pages')}`],
+  ['browser', (calls) => `used the browser${times(calls.length)}`],
   ['quote', (calls) => `looked up ${countOf(calls.length, 'quote', 'quotes')}`],
   ['company', (calls) => `looked up ${countOf(calls.length, 'company', 'companies')}`],
   ['grep', (calls) => `searched ${often(calls.length)}`],

@@ -252,6 +252,8 @@ public actor HelperConnection {
             messageSink.yield(.event(EventFrame(sessionId: sessionId, seq: seq, turnId: turnId, body: body)))
         case .log(let level, let text):
             messageSink.yield(.log(level: level, text: text))
+        case .live, .saved:
+            break  // The hub's news for a list of conversations, which this app doesn't have.
         case .hello, .request, .assistant:
             // The app sends the first two itself, and the last is the hub's: a helper sends none of them.
             warn(about: .invalid)

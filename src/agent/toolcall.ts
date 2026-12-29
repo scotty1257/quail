@@ -18,15 +18,16 @@ import {
 } from '../tools/registry';
 import { inOneLine } from '../util/text';
 import type { Approval } from './approval';
+import { unwrapCall } from './callargs';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { firstIssue } from './refused';
 import { RepeatedCalls } from './repeats';
-import { unwrapCall } from './request';
 
-/** What a stored tool result keeps for the transcript only (see StoredMessage): never sent to the model. */
+/** What a stored tool result keeps beside its text and pictures (see StoredMessage): never sent to the model. */
 export type ShownBeside = Pick<ToolResult, 'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card'> & {
   failed?: boolean;
+  shareable?: boolean;
 };
 
 /**

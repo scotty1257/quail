@@ -25,6 +25,7 @@ import {
   type CostChoice,
   EMPTY_FILTER,
   EMPTY_TEXT,
+  filterHint,
   forgetModels,
   INCOMPLETE_TEXT,
   labOptions,
@@ -232,19 +233,19 @@ function ModelRows({
   const list = useMemo(() => (unloaded?.list === read ? withoutLoaded(read) : read), [unloaded, read]);
   const unloadsAt = onUnload && unloadPlace(list);
   const [filter, setFilter] = useState(EMPTY_FILTER);
-  // Until a key or a filter moves it, the highlight is on the current model.
-  const [moved, setMoved] = useState<number>();
+  // Until a key, a filter or the pointer moves it, the highlight is on the current model.
+  const [moved, setMoved] = useState<{ to: number; byPointer?: boolean }>();
   // How many rows are drawn: a page, and a page more each time the list nears its end.
   const [limit, setLimit] = useState(PAGE);
   const { rows, hidden } = pickerRows(list.models, filter, current, limit);
   const total = rows.length + hidden;
   // Nothing to filter: the line about clearing a filter would send the owner looking for one.
   const none = list.models.length === 0;
-  const cursor = Math.max(0, Math.min(moved ?? startCursor(rows), rows.length - 1));
+  const cursor = Math.max(0, Math.min(moved?.to ?? startCursor(rows), rows.length - 1));
   // A changed filter is a new list, so the highlight goes back to its first row and the list to its first page.
   const change = (next: PickerFilter) => {
     setFilter(next);
-    setMoved(0);
+    setMoved({ to: 0 });
     setLimit(PAGE);
   };
 
@@ -265,11 +266,13 @@ function ModelRows({
   }, [hidden, total]);
 
   // The highlight, or a new filter, brings its row into view. A page drawn as the owner scrolls does not: it would pull
-  // the list back up to the highlight.
+  // the list back up to the highlight. Nor does the pointer: the row it is on is in sight, and showing the rest of one
+  // the list's edge cuts would move the rows from under it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the highlight is the trigger; the effect reads the DOM.
   useEffect(() => {
+    if (moved?.byPointer) return;
     listRef.current?.querySelector('.model-cursor')?.scrollIntoView?.({ block: 'nearest' });
-  }, [cursor, filter]);
+  }, [cursor, moved, filter]);
 
   const latest = useRef(read);
   latest.current = read;
@@ -316,7 +319,7 @@ function ModelRows({
     // The arrows reach past the last drawn row too: the next page is drawn under it.
     const atEnd = e.key === 'ArrowDown' && cursor === rows.length - 1 && hidden > 0;
     if (atEnd) setLimit(moreRows(limit, total));
-    setMoved(atEnd ? cursor + 1 : moveCursor(cursor, e.key, rows.length));
+    setMoved({ to: atEnd ? cursor + 1 : moveCursor(cursor, e.key, rows.length) });
   };
   const filterBox = () => panelRef.current?.querySelector('input') ?? null;
   // On Unload, Left Arrow goes back to the filter box, and the other two arrows go on moving the highlight.
@@ -339,7 +342,7 @@ function ModelRows({
         type="search"
         label="Filter models"
         isLabelHidden
-        placeholder={`${list.models.length} models: type to filter`}
+        placeholder={filterHint(list.models.length)}
         value={filter.text}
         // The picker opened because the owner asked to choose, so typing is next; on a touch screen, reading is.
         hasAutoFocus={!coarsePointer()}
@@ -403,12 +406,14 @@ function ModelRows({
               endContent={
                 unloading &&
                 unloadsAt === 'row' &&
-                row.loaded && <UnloadButton {...unloading} name={row.name} onFocus={() => setMoved(i)} />
+                row.loaded && (
+                  <UnloadButton {...unloading} name={row.name} onFocus={() => i !== cursor && setMoved({ to: i })} />
+                )
               }
               className={i === cursor ? 'model-cursor' : undefined}
               aria-current={i === cursor ? 'true' : undefined}
               // The pointer and the arrows move one highlight, so two rows never look chosen.
-              onMouseMove={() => i !== cursor && setMoved(i)}
+              onMouseMove={() => i !== cursor && setMoved({ to: i, byPointer: true })}
               onClick={() => onPick(row.id)}
             />
           ))}

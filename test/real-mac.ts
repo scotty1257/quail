@@ -2,9 +2,10 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 
 /**
- * No test changes the developer's launchd or posts a notification on their screen. Both programs are named by an
- * environment variable, which test/setup.ts points at a script that only writes down that it was run. A test of a
- * schedule hands in its own (`Launchd`, `ScheduleParts`), so whatever reaches the script came from one that forgot.
+ * No test changes the developer's launchd, posts a notification or opens a browser on their screen. Each program is
+ * named by an environment variable, which test/setup.ts points at a script that only writes down that it was run. A
+ * test of a schedule hands in its own (`Launchd`, `ScheduleParts`) and one of the browser a stand-in (fakeChrome), so
+ * whatever reaches the script came from one that forgot.
  */
 
 let calls = '';
@@ -15,6 +16,7 @@ export function refuseRealMac(folder: string): void {
   for (const [variable, name] of [
     ['QUAIL_LAUNCHCTL_BIN', 'launchctl'],
     ['QUAIL_OSASCRIPT_BIN', 'osascript'],
+    ['QUAIL_CHROME_BIN', 'chrome'],
   ]) {
     const script = join(folder, `refused-${name}`);
     writeFileSync(script, `#!/bin/sh\necho "${name} $*" >> '${calls}'\necho 'refused: this is a test' >&2\nexit 1\n`);
@@ -28,5 +30,7 @@ export function takeMacCalls(): string[] {
   if (!existsSync(calls)) return [];
   const lines = readFileSync(calls, 'utf8').trim().split('\n');
   rmSync(calls, { force: true });
-  return lines.map((line) => `A test ran the real \`${line}\`. Hand in a fake one (test/fake-launchd.ts).`);
+  return lines.map(
+    (line) => `A test ran the real \`${line}\`. Hand in a fake one (test/fake-launchd.ts, test/fake-chrome.ts).`,
+  );
 }

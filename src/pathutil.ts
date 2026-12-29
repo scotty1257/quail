@@ -1,5 +1,5 @@
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
@@ -163,3 +163,28 @@ export function linkProblem(path: string): string | undefined {
 
 /** The project root's real path (temp dirs on macOS are under /var, a symlink to /private/var). */
 export const realRoot = (cwd: string) => realTarget(resolve(cwd)) ?? resolve(cwd);
+
+/** The per-user temp folder macOS gives each user (`/private/var/folders/xx/<hash>/T`), and none of its neighbours. */
+const MAC_USER_TEMP = /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/;
+
+/**
+ * The real paths of the temp folders an rm may clear scratch files from unasked: /tmp, and os.tmpdir() when it is
+ * a temp folder too (inside /tmp, or the per-user MAC_USER_TEMP), so a TMPDIR set to home, a project, or another
+ * folder under /private/var/folders doesn't count. The sandbox lets commands write in both (sandbox.ts). Read when
+ * called, since TMPDIR can change.
+ */
+export function scratchRoots(): string[] {
+  const tmp = realTarget('/tmp') ?? '/tmp';
+  const temp = realTarget(resolve(tmpdir()));
+  const isTemp = temp !== undefined && (within(tmp, temp) || MAC_USER_TEMP.test(temp));
+  return isTemp ? [tmp, temp] : [tmp];
+}
+
+/**
+ * Whether a real path is in a system temp folder (scratchRoots, /var/tmp), where programs leave what they are done
+ * with: nothing there is the owner's own. A home folder kept in one still is.
+ */
+export function inTempFolder(real: string): boolean {
+  if (within(realRoot(homedir()), real)) return false;
+  return [...scratchRoots(), realTarget('/var/tmp') ?? '/var/tmp'].some((root) => within(root, real));
+}

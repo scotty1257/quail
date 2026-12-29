@@ -1104,6 +1104,20 @@
     }
   },
   {
+    "id": "config:share.toolPictures",
+    "kind": "config",
+    "label": "share.toolPictures",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:sources.calendar",
     "kind": "config",
     "label": "sources.calendar",
@@ -3211,6 +3225,18 @@
     }
   },
   {
+    "id": "tool:chat:browser",
+    "kind": "tool",
+    "label": "browser",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:chat:calculate",
     "kind": "tool",
     "label": "calculate",
@@ -3480,6 +3506,18 @@
     "id": "tool:code:ask_user",
     "kind": "tool",
     "label": "ask_user",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:code:browser",
+    "kind": "tool",
+    "label": "browser",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { askGitSync } from '../git/ask';
 import { folderEntries } from '../repo/tree';
 import { folded } from '../store/match';
+import { canBeMentioned, typedInFolder } from './mentiontext';
 
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
 export function listMentionPaths(cwd: string): string[] {
@@ -11,7 +12,7 @@ export function listMentionPaths(cwd: string): string[] {
       maxBuffer: 50_000_000,
     });
     // -z: git otherwise quotes a name with non-ASCII letters as "caf\303\251-notes.md", quotes included.
-    const files = out.split('\0').filter(Boolean);
+    const files = out.split('\0').filter((path) => path && canBeMentioned(path));
     if (files.length) return withDirs(files.slice(0, 20000));
   } catch {}
   const out: string[] = [];
@@ -23,7 +24,7 @@ export function listMentionPaths(cwd: string): string[] {
       return;
     }
     for (const e of entries) {
-      if (out.length > 3000 || e.name.startsWith('.') || e.name === 'node_modules') continue;
+      if (out.length > 3000 || e.name.startsWith('.') || e.name === 'node_modules' || !canBeMentioned(e.name)) continue;
       const rel = prefix + e.name;
       out.push(e.isDirectory() ? rel + '/' : rel);
       if (e.isDirectory() && depth > 1) walk(join(dir, e.name), rel + '/', depth - 1);
@@ -68,7 +69,7 @@ export function mentionRank(typed: string, path: string): 0 | 1 | 2 | 3 | 4 | un
  */
 export function completePaths(paths: string[], prefix: string, limit = 50): string[] {
   if (prefix.startsWith('/') || prefix.startsWith('~') || prefix.split('/').includes('..')) return [];
-  const want = folded(prefix);
+  const want = folded(typedInFolder(prefix));
   const ranked: string[][] = [[], [], [], [], []];
   for (const path of paths) {
     const rank = mentionRank(want, folded(path));

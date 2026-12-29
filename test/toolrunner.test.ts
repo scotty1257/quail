@@ -53,6 +53,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     model: 'm',
     settings,
     searchOff: false,
+    ephemeral: false,
     unattended: false,
     actions: NO_ACTIONS,
     auto: o.auto ?? false,

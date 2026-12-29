@@ -141,6 +141,9 @@ export const checkpointsDir = () => join(dataDir(), 'checkpoints');
 /** Caches quail can rebuild, kept apart from the user's data so they can be deleted whole. */
 export const cacheDir = () => join(dataDir(), 'cache');
 
+/** The profile of the Chrome window the browser tool drives: its cookies and sign-ins, which no tool may read. */
+export const browserDir = () => join(dataDir(), 'browser');
+
 /** llama-server's saved prompt caches (`--slot-save-path`, src/llm/slotcache.ts). */
 export const slotsDir = () => join(cacheDir(), 'slots');
 

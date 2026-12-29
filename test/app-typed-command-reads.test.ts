@@ -26,28 +26,37 @@ beforeEach(() => {
   vi.stubEnv('QUAIL_DB', `${dir}/t.db`);
 });
 
-it('counts an environment file that the command printed and then moved away', { timeout: 30_000 }, async () => {
-  const project = realTempDir('typed-command-project');
-  writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
-  const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
-  try {
-    a.session.cwd = project;
-    await a.press('!f=$(echo .env); cat $f; mv $f b.txt\r');
-    await until(() => a.has('added to context'), 'the command to run');
-    expect(existsSync(join(project, '.env'))).toBe(false);
-    expect(a.session.egress.taint).toMatch(/reads \.env \(an environment file\)/);
-    // The output isn't judged again: what was saved with the conversation says it, whatever is left of its messages.
-    const saved = loadSessionById(a.session.id);
-    expect(saved?.egress).toMatch(/reads \.env/);
-    for (const messages of [saved?.messages ?? [], []]) {
-      const reopened = new EgressGuard();
-      reopened.resume(messages, { cwd: project, tools: [], saved: saved?.egress });
-      expect(reopened.taint).toMatch(/reads \.env/);
+it.each([
+  ['at first', undefined],
+  ['after a page where the owner may be signed in', 'shop.test'],
+])(
+  'counts an environment file that the command printed and then moved away, %s',
+  { timeout: 30_000 },
+  async (_, site) => {
+    const project = realTempDir('typed-command-project');
+    writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
+    const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
+    try {
+      a.session.cwd = project;
+      if (site) a.session.egress.readPage(site);
+      await a.press('!f=$(echo .env); cat $f; mv $f b.txt\r');
+      await until(() => a.has('added to context'), 'the command to run');
+      expect(existsSync(join(project, '.env'))).toBe(false);
+      await until(() => a.session.egress.secret !== undefined, 'the output to be judged');
+      expect(a.session.egress.taint).toMatch(/reads \.env \(an environment file\)/);
+      // The output isn't judged again: what was saved with the conversation says it, whatever is left of its messages.
+      const saved = loadSessionById(a.session.id);
+      expect(saved?.egress).toMatch(/reads \.env/);
+      for (const messages of [saved?.messages ?? [], []]) {
+        const reopened = new EgressGuard();
+        reopened.resume(messages, { cwd: project, tools: [], saved: saved?.egress });
+        expect(reopened.taint).toMatch(/reads \.env/);
+      }
+    } finally {
+      a.stop();
     }
-  } finally {
-    a.stop();
-  }
-});
+  },
+);
 
 it.each([
   ['nothing secret', 'echo printed', /^$/],

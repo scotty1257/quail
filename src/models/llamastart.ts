@@ -166,6 +166,20 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
   }
 }
 
+/**
+ * Whether nothing on `port` can have a model in memory: nothing listens there, or it is no llama-server. One that is too
+ * slow to answer is there: it may be busy with the unload it was asked for.
+ */
+export async function isGone(port: number, timeoutMs = 2000): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    await res.body?.cancel();
+    return !res.ok && res.status !== 503;
+  } catch (e) {
+    return (e as Error).name !== 'TimeoutError';
+  }
+}
+
 /** llamaHealth after a pause of `ms`: one look of a wait that asks until the server is ready. */
 export async function llamaHealthIn(ms: number, port: number): Promise<LlamaHealth> {
   await new Promise((r) => setTimeout(r, ms));

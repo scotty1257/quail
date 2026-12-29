@@ -78,7 +78,7 @@ describe('an opaque line that can hide a path or a command asks', () => {
     'ls ~+ > out.txt',
     'ls ~- > out.txt',
     'eval "$X"',
-    'cd /tmp && ls > out.txt',
+    'cd /usr/local && ls > out.txt',
     'pushd /tmp > /dev/null',
     'popd > /dev/null',
     'git -C ../other log > out.txt',

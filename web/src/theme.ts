@@ -40,6 +40,9 @@ export function systemTheme(matchMedia: MatchMedia | undefined = browserMatchMed
 /** The scheme a choice draws in: itself, or the device's under 'system'. */
 export const resolveTheme = (choice: ThemeChoice, system: Theme): Theme => (choice === 'system' ? system : choice);
 
+/** The scheme that isn't `theme`. */
+export const otherTheme = (theme: Theme): Theme => (theme === 'dark' ? 'light' : 'dark');
+
 /**
  * Puts the theme on the document. A chosen scheme goes in the data attribute the stylesheet keys on; 'system' removes
  * it, so the stylesheet's `color-scheme: light dark` follows the device. The theme-color meta takes the scheme drawn.

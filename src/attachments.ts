@@ -2,42 +2,23 @@ import { readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import type { StoredMessage } from './agent/request';
+import { MAX_DOCUMENT_BYTES, whyNotAttached } from './documents';
+import { MAX_PICTURE_BYTES, pictureForModel } from './documents/picture';
+import { withoutPunctuation, writtenPath } from './interaction/mentiontext';
 import { hasInputBlock, inputBlock, pipedAlone, splitInput, typedWords, untypedBlock } from './interaction/pipedtext';
 import { shareDocument } from './interaction/share';
 import { LEADING_SUMMARY, stripContext } from './interaction/strip';
 import { realTarget, resolvePath, within } from './pathutil';
 import { folderEntries } from './repo/tree';
 import { decide, type Rules, readBlocked } from './settings';
-import { imageMime } from './tools/toolimages';
-import { convertPicture, uprightPhoto } from './util/convertpicture';
 import { decodeText } from './util/filetext';
 import { withoutQuotes } from './util/mdtext';
 import { mentionsIn, PATH_SPACE, pathsIn } from './util/pathwords';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
-/** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
-const PUNCTUATION = ',.;:!?)';
 /** Why a mention or a typed image path a deny rule covers is left out. */
 const DENIED = 'a deny rule in your permissions covers it';
-/** The largest image quail attaches from disk. */
-const MAX_IMAGE_BYTES = 20_000_000;
 
-/**
- * A path as written, without the sentence punctuation after it. An escaped character is part of the name, and so is a
- * `)` that closes a `(` in it: `@Notes\ (old).` names `Notes (old)`, `(see @notes.md)` names notes.md.
- */
-function withoutPunctuation(raw: string): string {
-  let unopened = raw.split(')').length - raw.split('(').length;
-  let end = raw.length;
-  while (end > 0 && PUNCTUATION.includes(raw[end - 1]) && raw[end - 2] !== '\\') {
-    if (raw[end - 1] === ')' && unopened-- <= 0) break;
-    end--;
-  }
-  return raw.slice(0, end);
-}
-
-/** The path that text written like this names: its backslash escapes undone, without the punctuation after it. */
-const writtenPath = (raw: string) => withoutPunctuation(raw).replace(/\\(.)/g, '$1');
 /** A candidate as the path it names, with or without an `@`. */
 const pathToken = (raw: string) => writtenPath(raw.replace(/^@/, ''));
 /** No mention or path to leave unread. */
@@ -102,15 +83,10 @@ function readStill<T>(p: string, refuses: Refuses | undefined, read: () => T): T
   return refused ? { why: refused } : found;
 }
 
-/**
- * An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name
- * says: a type models don't read (a HEIC photo, a BMP) is converted where quail can, and a photo that lies on its side
- * is turned upright.
- */
+/** An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name says. */
 function readImage(p: string): { data: string } | { why: string } {
-  if (statSync(p).size > MAX_IMAGE_BYTES) return { why: 'it is over 20 MB' };
-  const bytes = readFileSync(p);
-  const readable = imageMime(bytes) ? uprightPhoto(bytes) : convertPicture(bytes);
+  if (statSync(p).size > MAX_PICTURE_BYTES) return { why: 'it is over 20 MB' };
+  const readable = pictureForModel(readFileSync(p));
   if (!readable) return { why: "models read PNG, JPEG, GIF and WebP images, and quail couldn't convert this one" };
   return { data: readable.toString('base64') };
 }
@@ -215,7 +191,7 @@ export function namedPaths(text: string): Set<string> {
  * something to work on with the tools, not to look at. An attached one becomes `[image: <path as written>]`, so the
  * model can still name it to its tools, and userTaint can tell what was read. Read rules apply as for @file mentions
  * (expandMentions): a deny rule or `refuses` skips the image with a note in `skipped`; a secret or a file outside the
- * project is attached, since the owner named it, and taints the conversation for the egress guard. One that isn't
+ * project is attached, since the owner named it, and the egress guard notes which it was. One that isn't
  * there has its note from expandMentions, as every such mention does.
  */
 export function readImageMentions(
@@ -298,7 +274,8 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
  * Read rules apply as they do to read_file, with one difference: the user typed the mention, so an ask rule counts as
  * approved. A deny rule still wins, and a directory listing leaves out what a deny rule covers. Secret paths
  * (secretPathReason) are attached without asking, because the user named them explicitly. What a Markdown quote in the
- * message names, the user didn't: nothing on a quote line is attached or noted (withoutQuotes).
+ * message names, the user didn't: nothing on a quote line is attached or noted (withoutQuotes). `opensDocuments` says
+ * whether the model has read_file, which a note on a document then points to.
  */
 export function expandMentions(
   text: string,
@@ -306,6 +283,7 @@ export function expandMentions(
   rules: Rules,
   refuses?: Refuses,
   unread: ReadonlySet<string> = NONE,
+  opensDocuments = true,
 ): { text: string; files: string[]; blocks: string[]; skipped: NotAttached[] } {
   const files: string[] = [];
   const blocks: string[] = [];
@@ -345,8 +323,8 @@ export function expandMentions(
       continue;
     }
     const cap = Math.min(30_000, budget);
-    if (info.isFile() && info.size > 2_000_000) {
-      skip(p, rel, 'it is over 2 MB');
+    if (info.isFile() && info.size > MAX_MENTION_BYTES) {
+      skip(p, rel, readStill(p, refuses, () => tooBig(p, info.size, opensDocuments)).why);
       continue;
     }
     if (info.isFile() && cap <= 0) {
@@ -354,7 +332,9 @@ export function expandMentions(
       continue;
     }
     const block = readStill(p, refuses, () =>
-      info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap),
+      info.isDirectory()
+        ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 }
+        : fileBlock(p, rel, cap, opensDocuments),
     );
     if ('why' in block) {
       skip(p, rel, block.why);
@@ -394,6 +374,14 @@ export function namedInPiped(
 
 /** The characters of file text one message may attach in all; a file past it is skipped with a note. */
 const MENTION_BUDGET = 60_000;
+
+/** The largest file that is attached: a bigger one is for the tools. */
+const MAX_MENTION_BYTES = 2_000_000;
+
+/** Why a file over MAX_MENTION_BYTES isn't attached. A document wouldn't be at any size, so its size isn't the reason. */
+const tooBig = (p: string, size: number, opensDocuments: boolean): { why: string } => ({
+  why: (size <= MAX_DOCUMENT_BYTES && whyNotAttached(readFileSync(p), opensDocuments)) || 'it is over 2 MB',
+});
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
 export const skippedNote = ({ path, why }: NotAttached) => `<skipped path="${path}">${why}</skipped>`;
@@ -465,9 +453,17 @@ function directoryBlock(p: string, rel: string, rules: Rules, cwd: string): stri
   return `<directory path="${rel}">\n${shown.join('\n')}\n</directory>`;
 }
 
-/** A text file cut to `cap` characters and the characters it used, or why not for a binary file (a NUL byte). */
-function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | { why: string } {
-  let body = decodeText(readFileSync(p));
+/** A text file cut to `cap` characters and the characters it used, or why not for a document or a binary file (a NUL byte). */
+function fileBlock(
+  p: string,
+  rel: string,
+  cap: number,
+  opensDocuments: boolean,
+): { text: string; chars: number } | { why: string } {
+  const bytes = readFileSync(p);
+  const why = whyNotAttached(bytes, opensDocuments);
+  if (why) return { why };
+  let body = decodeText(bytes);
   if (body.includes('\u0000')) return { why: 'it is a binary file, not text' };
   if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
   return { text: `<file path="${rel}">\n${body}\n</file>`, chars: body.length };

@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { classifyCommand, gitStartFolder } from '../src/tools/classify';
+import { classifyCommand, gitStartFolder, startFolder } from '../src/tools/classify';
 import { listJobs, runningJobs } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
@@ -194,6 +194,21 @@ describe('the folder that git runs in, on a line that only reads', () => {
     mkdirSync(join(project, 'sub'));
     expect(classifyCommand(line, project).safe).toBe(true);
     expect(gitStartFolder(line, project)).toBe(folder && join(project, folder));
+  });
+});
+
+describe('the folder a line starts in', () => {
+  // The leading cd's folder is in another group of its pattern for each way it can be written.
+  it.each([
+    ['cd .. && git status', '..'],
+    ['cd ../other && du -sh .', '../other'],
+    ['cd "my folder" && git log', 'my folder'],
+    ["cd 'my folder'; ls", 'my folder'],
+    ['cd my\\ folder && ls', 'my folder'],
+    ["sh -c 'cd .. && git diff'", '..'],
+    ['git status', '.'],
+  ])('%s', (line, folder) => {
+    expect(startFolder(line, project)).toBe(join(project, folder));
   });
 });
 

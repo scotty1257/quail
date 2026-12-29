@@ -30,8 +30,8 @@ export interface Holder {
 interface Use {
   owner?: Holder;
   model: string;
-  /** It gets the model into memory, and asks it nothing. */
-  isLoad?: boolean;
+  /** What it does, when it asks the model nothing. */
+  what?: UseFor;
   running: boolean;
   /** When it last ended. */
   ended: number;
@@ -40,7 +40,7 @@ interface Use {
 /** What a process writes. `began` is when it started, since its number is given to another process once it ends. */
 interface Note {
   began?: string;
-  models: ({ model: string; running: true } | { model: string; ended: number })[];
+  models: ({ model: string; running: true; makesRoom?: true } | { model: string; ended: number })[];
 }
 
 const folder = () => join(dataDir(), 'models-in-use');
@@ -80,17 +80,21 @@ export function letGoOfModel(owner: Holder): void {
   writeNote();
 }
 
-/** What a use is for, where that isn't a request: `loading` gets the model into memory. */
-export type UseFor = 'loading';
+/**
+ * What a use is for, where that isn't a request: `loading` gets the model into memory, and `making room` has the one
+ * before it leave (src/models/providerstart.ts). In between nothing is in memory, and only this says that it is taken.
+ */
+export type UseFor = 'loading' | 'making room';
 
 /** Something outside a turn begins to use `model`, or a request in one. Returns what ends that. */
 export function beginUse(model: string, what?: UseFor): () => void {
   if (isHosted(model)) return () => {};
-  const use: Use = { model, isLoad: what === 'loading', running: true, ended: 0 };
+  const use: Use = { model, what, running: true, ended: 0 };
   uses.push(use);
   writeNote();
   return () => {
     uses = uses.filter((other) => other !== use);
+    if (what === 'making room') return writeNote(); // the turn or the load that it is for is noted beside it
     // With a conversation on that model it counts as a use by it, and is forgotten when that is closed.
     const same = uses.filter((other) => other.model === model);
     for (const other of same) if (!other.running) other.ended = Date.now();
@@ -134,7 +138,7 @@ export function usesNow(): UseNow[] {
   const others = now.filter((use) => !use.owner);
   return [
     ...turns,
-    ...others.map((use) => ({ model: use.model, by: use.isLoad ? ('load' as const) : ('request' as const) })),
+    ...others.map((use) => ({ model: use.model, by: use.what ? ('load' as const) : ('request' as const) })),
   ];
 }
 
@@ -155,12 +159,13 @@ function writeNote(): void {
   } catch {}
 }
 
-/** Each model once: running when any use of it is, and else when the last one ended. */
+/** Each model once: running when any use of it is, and whether one makes room for it, or else when the last one ended. */
 function notedUses(): Note['models'] {
   return [...new Set(uses.map((use) => use.model))].map((model) => {
     const of = uses.filter((use) => use.model === model);
-    return of.some((use) => use.running)
-      ? { model, running: true }
+    const running = of.filter((use) => use.running);
+    return running.length
+      ? { model, running: true, ...(running.some((use) => use.what === 'making room') ? { makesRoom: true } : {}) }
       : { model, ended: Math.max(...of.map((use) => use.ended)) };
   });
 }
@@ -183,6 +188,8 @@ process.once('exit', removeNote);
 export interface HeldModel {
   model: string;
   used: 'now' | 'lately' | 'unknown';
+  /** That quail waits for another model to leave the memory, which this one takes then. */
+  makesRoom?: true;
 }
 
 /** What another quail does with a model, as the start of a sentence: that it is in use is said only when it is. */
@@ -206,7 +213,8 @@ function heldBy(pid: number): HeldModel[] {
   if (start && start !== began) return []; // another process has that number now
   return models.flatMap((noted): HeldModel[] => {
     const used = typeof noted?.model === 'string' ? usedWhen(noted, pid, start !== undefined) : undefined;
-    return used ? [{ model: noted.model, used }] : [];
+    const makesRoom = used === 'now' && 'makesRoom' in noted && noted.makesRoom === true;
+    return used ? [{ model: noted.model, used, ...(makesRoom ? { makesRoom } : {}) }] : [];
   });
 }
 

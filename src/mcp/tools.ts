@@ -25,8 +25,8 @@ export function mcpToolName(server: string, tool: string): string {
 
 /**
  * Whether an MCP tool looks like it reads files (a filesystem server, a `read_file` tool): judged by name, since MCP
- * has no way to say so. The egress guard counts such a call as a taint, as it does quail's own read_file outside the
- * project, because quail can't see which files it read.
+ * has no way to say so. The egress guard counts such a call as reading a secret, because quail can't see which files
+ * it read.
  */
 export function readsFiles(server: string, tool: string): boolean {
   return /file|fs|disk|drive|folder|director/i.test(server) || /file|director|folder|path/i.test(tool);

@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 // The desktop app, run from the checkout with `npm run desktop`. scripts/build.mjs comes first: it builds the web
-// client (dist/web) the quail:// scheme serves, the CAD reader's worker (dist/cad-worker.js) and what starts an MCP
-// server without quail's permissions (dist/quail-disclaim), and copies dist/screen-helper.swift; the engine finds the
-// last three beside its bundle exactly as dist/app.js does.
+// client (dist/web) the quail:// scheme serves, the engine's worker threads (scripts/workers.mjs) and what starts an
+// MCP server without quail's permissions (dist/quail-disclaim), and copies dist/screen-helper.swift; the engine finds
+// the last three beside its bundle exactly as dist/app.js does.
 await import('./build.mjs');
 
 const common = { bundle: true, sourcemap: 'linked', logLevel: 'warning' };

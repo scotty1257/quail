@@ -1,12 +1,12 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Worker as NodeWorker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelError } from '../src/model3d/mesh';
 import { buildPart } from '../src/model3d/part';
 import { readModel } from '../src/model3d/read';
-import { CAD_READ_TIMEOUT_MS, readCad } from '../src/model3d/read/cad';
+import { CAD_READ_TIMEOUT_MS, type CadFormat, readCad } from '../src/model3d/read/cad';
 
 /** Every worker thread started in this file, with whether it has exited, so a test can see none is left running. */
 const workers = vi.hoisted(() => [] as { worker: NodeWorker; exited: boolean }[]);
@@ -66,6 +66,10 @@ async function allExited(): Promise<boolean> {
   return true;
 }
 
+/** What readCad makes of the file at `path`. */
+const cadIn = (path: string, format: CadFormat, signal?: AbortSignal) =>
+  readCad(readFileSync(path), basename(path), format, signal);
+
 /** The size of a part's box along x, y and z. */
 function extent(path: string) {
   return readModel(path).then((mesh) => {
@@ -84,7 +88,7 @@ describe('readCad', { timeout: 30_000 }, () => {
   });
 
   it.each(['block.step', 'block.iges'])('%s keeps its millimetres and says so', async (f) => {
-    const mesh = await readCad(fixture(f), f.endsWith('step') ? 'step' : 'iges');
+    const mesh = await cadIn(fixture(f), f.endsWith('step') ? 'step' : 'iges');
     expect(mesh.units).toBe('mm');
     expect(mesh.cadFace).toHaveLength(mesh.triangles.length / 3);
     expect(await extent(fixture(f))).toEqual([10, 20, 30]);
@@ -93,12 +97,12 @@ describe('readCad', { timeout: 30_000 }, () => {
   it('keeps the lengths of a part in metres or inches as the file has them, and names the unit', async () => {
     const step = readFileSync(fixture('block.step'), 'utf8').replace('SI_UNIT(.MILLI.,.METRE.)', 'SI_UNIT($,.METRE.)');
     const metres = temp('metres.step', step);
-    expect((await readCad(metres, 'step')).units).toBe('m');
+    expect((await cadIn(metres, 'step')).units).toBe('m');
     expect(await extent(metres)).toEqual([10, 20, 30]);
 
     const iges = readFileSync(fixture('block.iges'), 'utf8').replace('1.0,2,2HMM,', '1.0,1,4HINCH,');
     const inches = temp('inches.iges', iges);
-    expect((await readCad(inches, 'iges')).units).toBe('in');
+    expect((await cadIn(inches, 'iges')).units).toBe('in');
     expect(await extent(inches)).toEqual([10, 20, 30]);
   });
 
@@ -132,7 +136,8 @@ describe('readCad', { timeout: 30_000 }, () => {
     }));
     try {
       const { readCad: readCadWithLimit } = await import('../src/model3d/read/cad');
-      await expect(readCadWithLimit(fixture('block.step'), 'step')).rejects.toThrow('block.step has 12 triangles');
+      const block = readFileSync(fixture('block.step'));
+      await expect(readCadWithLimit(block, 'block.step', 'step')).rejects.toThrow('block.step has 12 triangles');
       expect(counted).toEqual([12]);
     } finally {
       vi.doUnmock('../src/model3d/mesh');
@@ -180,7 +185,7 @@ describe('readCad', { timeout: 30_000 }, () => {
     onStart.current = () => started();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const reading = readCad(fixture('block.step'), 'step').catch((e: unknown) => e);
+      const reading = cadIn(fixture('block.step'), 'step').catch((e: unknown) => e);
       await workerStarted;
       vi.advanceTimersByTime(CAD_READ_TIMEOUT_MS);
       const error = await reading;
@@ -194,7 +199,7 @@ describe('readCad', { timeout: 30_000 }, () => {
   });
 
   it('starts one worker per read and none is left once it is done', async () => {
-    await readCad(fixture('block.step'), 'step');
+    await cadIn(fixture('block.step'), 'step');
     expect(workers).toHaveLength(1);
     expect(await allExited()).toBe(true);
   });
@@ -202,14 +207,14 @@ describe('readCad', { timeout: 30_000 }, () => {
   it('stops when aborted', async () => {
     const controller = new AbortController();
     onStart.current = (worker) => worker.once('online', () => controller.abort());
-    const reading = readCad(fixture('block.step'), 'step', controller.signal);
+    const reading = cadIn(fixture('block.step'), 'step', controller.signal);
     await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
     expect(workers).toHaveLength(1);
     expect(await allExited()).toBe(true);
   });
 
   it('does not start a worker when the signal is already aborted', async () => {
-    await expect(readCad(fixture('block.step'), 'step', AbortSignal.abort())).rejects.toMatchObject({
+    await expect(cadIn(fixture('block.step'), 'step', AbortSignal.abort())).rejects.toMatchObject({
       name: 'AbortError',
     });
     expect(workers).toHaveLength(0);
@@ -220,7 +225,7 @@ describe('readCad', { timeout: 30_000 }, () => {
     const timer = setInterval(() => ticks++, 1);
     let ticksWhenDone = -1;
     try {
-      await readCad(fixture('block.step'), 'step').then(() => {
+      await cadIn(fixture('block.step'), 'step').then(() => {
         ticksWhenDone = ticks;
       });
     } finally {

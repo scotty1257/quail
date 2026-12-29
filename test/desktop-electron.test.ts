@@ -42,7 +42,15 @@ import {
   type EngineToMain,
   type MainToEngine,
 } from '../electron/messages';
-import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder, withPinned } from '../electron/recent';
+import {
+  asOpenedFolder,
+  MAX_RECENT,
+  recentFrom,
+  withEgg,
+  withOpened,
+  withoutFolder,
+  withPinned,
+} from '../electron/recent';
 import { APP_ORIGIN, APP_SECURITY_HEADERS, schemeTarget, schemeTile } from '../electron/scheme';
 import {
   asWindowState,
@@ -478,6 +486,31 @@ describe('recent folders', () => {
         expect(withPinned(list, path, true, 5)).toBe(list);
         expect(withPinned(list, path, false, 5)).toBe(list);
       }
+    });
+
+    const egg = { shell: 'sky', marks: 'navy', pattern: 'bands', seed: 7 } as const;
+
+    it('keep the egg chosen for them over a restart, a pin and when opened again, until it is taken off', () => {
+      let list = withEgg([a, b], '/b', egg);
+      expect(saved(list)).toEqual([a, { ...b, egg }]);
+      list = withPinned(withPinned(list, '/b', true, 5), '/b', false, 6);
+      list = withOpened(list, { path: '/b', mode: 'ask' }, 7);
+      expect(list).toEqual([{ path: '/b', mode: 'ask', openedAt: 7, egg }, a]);
+      const other = { ...egg, seed: 8 };
+      expect(withEgg(list, '/b', other)[0].egg).toEqual(other);
+      expect(withEgg(list, '/b', undefined)[0]).not.toHaveProperty('egg');
+      expect(withOpened(withoutFolder(list, '/b'), { path: '/b', mode: 'ask' }, 8)[0]).not.toHaveProperty('egg');
+    });
+
+    it('take no egg for a path the list does not hold', () => {
+      const list = [a, b];
+      expect(withEgg(list, '/c', egg)).toBe(list);
+      expect(withEgg(list, '/a/', undefined)).toBe(list);
+    });
+
+    it('lose an egg the file has wrong, or that only a newer quail knows, and stay in the list with their pin', () => {
+      for (const wrong of [null, 'sky', {}, { ...egg, shell: 'opal' }, { ...egg, seed: -1 }])
+        expect(recentFrom([{ ...a, pinnedAt: 5, egg: wrong }])).toStrictEqual([{ ...a, pinnedAt: 5 }]);
     });
 
     it('stay however many were opened since, beside as many others as the list keeps', () => {

@@ -646,9 +646,10 @@ describe('the assistant that acts', () => {
     expect(() => loadsIn('src/a.ts', "import { from './b';")).toThrow("src/a.ts can't be parsed");
   });
 
-  it('can tell from a file what it loads: only the terminal emulator has a path that is worked out', () => {
+  it('can tell from a file what it loads: only the flowchart drawer and the terminal emulator have a path that is worked out', () => {
     const workedOut = (loads: readonly Load[]) => loads.filter((l) => l.loads === NOT_WRITTEN_OUT).map((l) => l.file);
-    expect(workedOut(LOADS)).toEqual(['web/src/views/Terminal']);
+    // The drawer retries at an address of its own after a failed load (web/src/flowchart/load.ts).
+    expect(workedOut(LOADS)).toEqual(['web/src/flowchart/load', 'web/src/views/Terminal']);
     expect(workedOut(loadsIn('src/a.ts', "await import('./autonomy/' + name);"))).toEqual(['src/a']);
     expect(workedOut(loadsIn('src/a.ts', 'await import(`./autonomy/${name}`);'))).toEqual(['src/a']);
   });

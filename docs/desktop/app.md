@@ -78,8 +78,9 @@ conversation with, across a relaunch (today's briefing doesn't count); a folder 
 forget, goes back to No project. Projects shows a card for each folder you opened: its
 own quail egg, the mode it opens in, its git branch and how many files changed, its latest three conversations and New
 conversation. The card's ⋯ menu, or a right-click, has the other mode, all its conversations, Reveal in Finder, Pin to
-top and Forget. The app keeps your 20 latest folders and every pinned one, so a folder you unpin after opening 20 others
-leaves the page. Conversations run inside your home folder
+top, Customize egg… and Forget. Customize egg…, or a press on the egg, chooses how it looks; the app keeps the choice with
+the folder in its list. The app keeps your 20 latest folders and every pinned one, so a folder you unpin after opening
+20 others leaves the page, and its egg with it. Conversations run inside your home folder
 only: a folder on another volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder
 quail may use.
 
@@ -88,8 +89,7 @@ caret is, or after your words when the caret is elsewhere: `@docs/notes.md` in t
 `@~/Documents/letter.txt` in your home folder, the whole path anywhere else. ⌘Z takes them out. Pictures are attached as
 before, and while you drag, the box says which it will be. A mention is only text until you send the message; quail then
 reads the file as if you had typed its path. One drop mentions 20 files at most. A file whose path has a character that
-can't be seen or that breaks the line is left out, and so is one that would be read as another path after an `@` (a
-backslash in it, or a mark such as `?` at its end); the page says which, and holds an Enter pressed in that moment once.
+can't be seen or that breaks the line is left out; the page says which, and holds an Enter pressed in that moment once.
 The terminal pane takes no files.
 
 **The terminal pane.** Its shell keeps running while you look at another page. Closing the pane or the window ends it;

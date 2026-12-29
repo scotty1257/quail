@@ -1167,6 +1167,51 @@ describe('projects.pin', () => {
   });
 });
 
+describe('projects.egg', () => {
+  const EGG = { shell: 'sky', marks: 'navy', pattern: 'bands', seed: 7 };
+  let projects = '';
+  const row = async (name: string) =>
+    ((await result('projects.list')).projects as ProjectRow[]).find((p) => p.name === name);
+
+  beforeEach(() => {
+    projects = join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    for (const name of ['app', 'site']) mkdirSync(join(projects, name), { recursive: true });
+  });
+
+  it('gives a project an egg, then another, and with null the one of its name again', async () => {
+    expect(await row('site')).not.toHaveProperty('egg');
+    expect(await result('projects.egg', { name: 'site', egg: EGG })).toEqual({ egg: EGG });
+    expect((await row('site'))?.egg).toEqual(EGG);
+    expect(await row('app')).not.toHaveProperty('egg');
+    await result('projects.egg', { name: 'site', egg: { ...EGG, shell: 'rose' } });
+    expect((await row('site'))?.egg).toEqual({ ...EGG, shell: 'rose' });
+    expect(await result('projects.egg', { name: 'site', egg: null })).toEqual({ egg: null });
+    expect(await row('site')).not.toHaveProperty('egg');
+  });
+
+  it('finds no project under a name that is none of the listed ones, and saves nothing', async () => {
+    for (const name of ['gone', '..', 'Site'])
+      expect(await call('projects.egg', { name, egg: EGG }), name).toEqual({
+        ok: false,
+        error: { code: 'notFound', message: `There is no project called ${name}.` },
+      });
+    expect(store.projectEggs().size).toBe(0);
+  });
+
+  it('goes with the project, and one that was saved damaged is as none', async () => {
+    await result('projects.egg', { name: 'site', egg: EGG });
+    await result('projects.remove', { name: 'site' });
+    mkdirSync(join(projects, 'site'));
+    expect(await row('site')).not.toHaveProperty('egg');
+    const save = store.getDb().prepare('INSERT OR REPLACE INTO project_eggs (name, look) VALUES (?, ?)');
+    for (const look of ['{', 'null', JSON.stringify({ ...EGG, shell: 'opal' })]) {
+      save.run('app', look);
+      expect(await row('app'), look).not.toHaveProperty('egg');
+    }
+  });
+});
+
 describe('projects.glance', () => {
   const glances = async (...paths: string[]) =>
     (await result('projects.glance', { paths })).projects as ProjectGlance[];

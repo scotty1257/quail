@@ -1,5 +1,6 @@
 import type { Message, Tool, ToolCall } from 'ollama';
 import type { RequestCost } from '../util/cost';
+import type { ReasoningDetail, SentReasoning } from './reasoningdetails';
 
 /**
  * The seam between quail and a model server. Everything above this file talks to a `Backend` and checks its
@@ -74,6 +75,8 @@ export interface ChatRequest {
   templateKwargs?: Record<string, unknown>;
   /** Replay `thinking` on assistant messages to the server (the template decides what to render). */
   replayThinking?: boolean;
+  /** Reasoning that goes back to the hosted model that wrote it. Only OpenRouter gets it, whatever a caller sets. */
+  ownReasoning?: SentReasoning;
   /** Ask for an error when the prompt is longer than the window, on a server that would cut it silently (Ollama). */
   refuseTooLong?: boolean;
   /**
@@ -178,6 +181,8 @@ export type BackendEvent =
        * `toolCalls`, where it has `{}`: a server refuses a conversation with invalid JSON in a call.
        */
       unreadArguments?: (string | undefined)[];
+      /** The reply's reasoning as its model takes it back (OpenRouter). It is for the conversation's save alone. */
+      reasoningDetails?: ReasoningDetail[];
     };
 
 export type BackendErrorKind =
@@ -208,11 +213,23 @@ export interface ErrorDetail {
   overflow?: ContextOverflow;
   /** How long the server asked to wait before the next request (its Retry-After header). */
   retryAfterMs?: number;
+  /** Set when OpenRouter refused the request in words about thinking, which may only be a mention of it. */
+  namesThinking?: boolean;
+  /** Set beside namesThinking when what the server wants is the reasoning of an earlier reply, which it didn't get. */
+  lacksReasoning?: boolean;
+  /** The server's own words, where the message has more than those: the provider's behind OpenRouter, or only its name. */
+  said?: string;
+  /** The errors this one tells together: a request that was refused, and refused again with something left out. */
+  refusals?: BackendError[];
 }
 
 export class BackendError extends Error {
   readonly overflow?: ContextOverflow;
   readonly retryAfterMs?: number;
+  readonly namesThinking?: boolean;
+  readonly lacksReasoning?: boolean;
+  readonly said?: string;
+  readonly refusals?: BackendError[];
   /** What the request cost all the same; absent, or with nothing in it, when there was nothing to pay for. */
   cost?: RequestCost;
 
@@ -228,8 +245,15 @@ export class BackendError extends Error {
     this.name = 'BackendError';
     this.overflow = detail.overflow;
     this.retryAfterMs = detail.retryAfterMs;
+    this.namesThinking = detail.namesThinking;
+    this.lacksReasoning = detail.lacksReasoning;
+    this.said = detail.said;
+    this.refusals = detail.refusals;
   }
 }
+
+/** Whether a server answers with `status` when it doesn't take what is in the request. */
+export const refusesRequest = (status?: number): boolean => status === 400 || status === 422;
 
 /** The refusal of a request longer than the context window that `e` is, or undefined when it is anything else. */
 export function overflowOf(e: unknown): ContextOverflow | undefined {
@@ -237,7 +261,7 @@ export function overflowOf(e: unknown): ContextOverflow | undefined {
 }
 
 const NAMES_CONTEXT =
-  /context (?:length|window|size|limit)|maximum (?:context|prompt length)|(?:prompt|input) is too long|input token count|reduce the length of the messages/i;
+  /context (?:length|window|size|limit)|maximum (?:context|(?:prompt|model) length)|(?:prompt|input) is too long|input token count|reduce the length of the messages/i;
 const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce/i;
 
 /**
@@ -246,9 +270,10 @@ const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce
  * size (131072 tokens)"; OpenAI, vLLM and OpenRouter "maximum context length is 32768 tokens. However, you requested
  * about 40000 tokens" or "your messages resulted in 40000 tokens"; Anthropic "prompt is too long: 210000 tokens >
  * 200000 maximum"; Gemini "input token count (1200000) exceeds the maximum number of tokens allowed (1048576)"; xAI
- * "maximum prompt length is 131072 but the request contains 537812 tokens"; Groq "reduce the length of the messages";
- * Ollama "the input length (40000 tokens) exceeds the context length (32768)", or without the sizes;
- * Amazon Bedrock "Input is too long for requested model". A limit on the reply ("max_tokens is too large") is none.
+ * "maximum prompt length is 131072 but the request contains 537812 tokens"; a newer vLLM "longer than the maximum model
+ * length of 32768"; Groq "reduce the length of the messages"; Ollama "the input length (40000 tokens) exceeds the context
+ * length (32768)", or without the sizes; Amazon Bedrock "Input is too long for requested model". A limit on the reply
+ * ("max_tokens is too large") is none.
  */
 export function contextOverflow(message: string): ContextOverflow | undefined {
   if (!NAMES_CONTEXT.test(message) || !SAYS_EXCEEDED.test(message)) return undefined;
@@ -261,7 +286,7 @@ export function contextOverflow(message: string): ContextOverflow | undefined {
       /(?:request \(|input length \(|resulted in |requested (?:about )?|too long: |token count \(|request contains )(\d[\d,]*)/i,
     ),
     window: count(
-      /(?:(?:context|prompt) (?:length|window|size) (?:is |of |\()|tokens > |tokens allowed \()(\d[\d,]*)/i,
+      /(?:(?:context|prompt|model) (?:length|window|size) (?:is |of |\()|tokens > |tokens allowed \()(\d[\d,]*)/i,
     ),
   };
 }

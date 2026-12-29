@@ -5,7 +5,7 @@ import { PRESETS } from '../model3d/camera';
 import { ModelError } from '../model3d/mesh';
 import { describePart, describePiece, type Part, type PieceKind, parseTargets } from '../model3d/part';
 import { pickAt, SNAPSHOT } from '../model3d/pick';
-import { readModel } from '../model3d/read';
+import { readPlacedModel } from '../model3d/read';
 import {
   addFlag,
   COLOR_NAMES,
@@ -89,13 +89,14 @@ const MAX_VISIBLE_NAMED = 40;
 const MAX_DESCRIBED = 10;
 
 /**
- * The view3d tool's file reader: the mesh, and the file's size and modified time for the scene's fingerprint. Taken
- * before the read, so a file written while it is read looks changed at the next resume rather than unchanged.
+ * The view3d tool's file reader: the mesh, where its file really is, and the file's size and modified time for the
+ * scene's fingerprint. Those two are taken before the read, so a file written while it is read looks changed at the
+ * next resume rather than unchanged.
  */
 export const readPartFile: ReadPartFile = async (path, signal) => {
   const info = await stat(path).catch(() => undefined);
-  const mesh = await readModel(path, signal);
-  return { mesh, size: info?.size ?? 0, mtimeMs: info?.mtimeMs ?? 0 };
+  const { mesh, place } = await readPlacedModel(path, signal);
+  return { mesh, place, size: info?.size ?? 0, mtimeMs: info?.mtimeMs ?? 0 };
 };
 
 const PIECE_WORD = /\b(face|faces|edge|edges|vertex|vertices)\s+(\d+)\b/gi;
@@ -353,6 +354,7 @@ async function snapshot(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ctx
   if (next !== scene) viewer.update(next);
   const link = viewer.link;
   if (!link) return { output: `${NO_VIEWER}\n${describeView(next, part)}`, isError: true, summary: 'no viewer' };
+  const place = viewer.part === part ? viewer.place : undefined;
   let answer: Awaited<ReturnType<typeof link.snapshot>>;
   try {
     answer = await link.snapshot(next.numbers, ctx.signal);
@@ -366,8 +368,10 @@ async function snapshot(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ctx
   const lines = [describeView(next, part), `Visible: ${shown.join(', ') || 'nothing'}${more}.`];
   if (answer.hiddenFlags.length) lines.push(`Hidden flags: ${answer.hiddenFlags.join(', ')}.`);
   lines.push(`The snapshot is ${SNAPSHOT.width}x${SNAPSHOT.height} pixels; select near takes a point in it.`);
-  const sees = await (ctx.canSeeImages ?? (async () => false))();
-  return { output: lines.join('\n'), summary: 'snapshot', ...(sees ? { images: [answer.png] } : {}) };
+  // Another part opened while this one was drawn may be the one in the picture, so then it is of no known file.
+  const pictureOf = viewer.part === part ? place : undefined;
+  const sees = await (ctx.canSeeImages ?? (async () => false))(pictureOf);
+  return { output: lines.join('\n'), summary: 'snapshot', ...(sees ? { images: [answer.png], pictureOf } : {}) };
 }
 
 /** Runs one call: open reads a file; every other action needs a part. A ModelError is the answer, as an error. */
@@ -399,18 +403,23 @@ async function runView3d(a: Args, ctx: ToolContext): Promise<ToolResult> {
  * What a view3d call shows the model that must not leave the machine, for the egress guard. open reads its path, as
  * read_file does. Every other action answers about the part the viewer has open (its facts, a picture of it), so it
  * counts as reading that file. Without the viewer (a saved conversation scanned on resume) quail can't tell which
- * file that was, so it taints (fails closed).
+ * file that was, so it taints (fails closed). `secretsOnly` leaves out an ordinary file outside the project (readsOf).
  */
-export function view3dReadTaint(args: Record<string, unknown>, cwd: string, viewer?: Viewer3d): string | undefined {
+export function view3dReadTaint(
+  args: Record<string, unknown>,
+  cwd: string,
+  viewer?: Viewer3d,
+  secretsOnly?: boolean,
+): string | undefined {
   if (args.action === 'open') {
     if (typeof args.path !== 'string' || !args.path) return undefined;
-    const read = readTaintReason(resolvePath(cwd, args.path), cwd);
+    const read = readTaintReason(resolvePath(cwd, args.path), cwd, { secretsOnly });
     return read && `opened ${read} in view3d`;
   }
   if (!viewer) return "used view3d on a 3D part quail can't check now";
   const path = viewer.path;
   if (!path) return undefined;
-  const read = readTaintReason(path, cwd);
+  const read = readTaintReason(path, cwd, { secretsOnly });
   return read && `looked at ${read} in view3d`;
 }
 
@@ -455,7 +464,7 @@ export const view3dTool = defineTool({
     numbers: z.enum(['faces', 'edges', 'vertices', 'none']).optional().describe('snapshot: piece numbers to draw'),
   }),
   risk: 'safe',
-  traits: traitsFor({ underReadRules: true }),
+  traits: traitsFor({ underReadRules: true, sharesPictures: true }),
   fixArgs: (a) => fixView3dArgs(a as Args),
   label: (a) => {
     const args = a as Args;

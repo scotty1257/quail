@@ -232,6 +232,8 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
           id: row.id,
           messages: row.messages,
           skills: false,
+          expert: false,
+          browser: false,
         });
         const made = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
         const f = row.label ? { ...made, label: row.label } : made;

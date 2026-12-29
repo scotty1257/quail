@@ -151,6 +151,8 @@ describe('valid and invalid frame fixtures', () => {
       'request-mockup-point.json',
       'request-models-unload.json',
       'request-projects-clone.json',
+      'request-projects-egg-automatic.json',
+      'request-projects-egg.json',
       'request-projects-glance.json',
       'request-projects-pin.json',
       'request-prompt-answer.json',
@@ -274,7 +276,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(102);
+    expect(Object.keys(methodSchemas)).toHaveLength(103);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -293,6 +295,7 @@ describe('request params are checked against their method', () => {
         'models.unload',
         'projects.glance',
         'projects.pin',
+        'projects.egg',
         'schedules.list',
         'schedules.add',
         'schedules.run',

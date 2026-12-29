@@ -167,6 +167,24 @@ describe('the conversation page', () => {
     expect(out).not.toContain('empty-conversation');
   });
 
+  it('marks the conversation empty exactly while it greets, which is what the stylesheet centres it by', () => {
+    const marked = (out: string) => /<div class="conversation"[^>]* data-empty=""/.test(out);
+    const greets = (out: string) => out.includes('empty-conversation');
+    const pages = {
+      empty: page(emptyConversation()),
+      busy: page(emptyConversation({ busy: true })),
+      replaying: page(emptyConversation(), false),
+      printed: page(printed('The help text')),
+    };
+    const states = Object.fromEntries(Object.entries(pages).map(([name, out]) => [name, [greets(out), marked(out)]]));
+    expect(states).toEqual({
+      empty: [true, true],
+      busy: [true, true],
+      replaying: [false, false],
+      printed: [false, false],
+    });
+  });
+
   it('keeps the busy line, beside the welcome, before the first block arrives', () => {
     const out = page(emptyConversation({ busy: true }));
     expect(out).toContain('class="busy-line" role="status"');
@@ -180,9 +198,9 @@ describe('the conversation page', () => {
   });
 
   describe('the top row', () => {
-    /** The top row (Back and Forward, then the title) and what comes after it in the chat area. */
+    /** The top row (Back and Forward, the title, then its buttons) and what comes after it in the chat area. */
     const corner =
-      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner">(?:(?!<\/div>).)*<div class="chat-heading">(?:(?!<\/div>).)*<\/div><\/div><div class="conversation"[^>]*>/;
+      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner">(?:(?!<\/div>).)*<div class="chat-heading">(?:(?!<\/div>).)*<\/div>(?:(?!<\/?div).)*<\/div><div class="conversation"[^>]*>/;
 
     it('holds the title in a row of its own above the conversation, with no egg in the corner', () => {
       const out = page(emptyConversation({ mode: 'ask' }));

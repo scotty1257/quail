@@ -3,6 +3,7 @@ import { build } from 'esbuild';
 import { launcher } from './launcher.mjs';
 import { buildLauncher } from './sense-build.mjs';
 import { buildMockupFrame, copyWebStatic, webBuildOptions } from './web-build.mjs';
+import { WORKERS } from './workers.mjs';
 
 // The app bundle. Dependencies stay external (node_modules).
 await build({
@@ -31,20 +32,19 @@ await build({
   logLevel: 'warning',
 });
 
-// The worker thread that reads STEP, IGES and BREP parts through OpenCascade (src/model3d/read/cad.ts starts it). It is
-// its own file because a worker runs a module by path; every engine bundle in dist/ finds it beside itself, and its
-// package (occt-import-js, with its .wasm) stays external like the app's.
-await build({
-  entryPoints: ['src/model3d/read/cad-worker.ts'],
-  outfile: 'dist/cad-worker.js',
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  packages: 'external',
-  sourcemap: 'linked',
-  logLevel: 'warning',
-});
+// The engine's worker threads (see scripts/workers.mjs).
+for (const { entry, file } of WORKERS)
+  await build({
+    entryPoints: [entry],
+    outfile: `dist/${file}`,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    packages: 'external',
+    sourcemap: 'linked',
+    logLevel: 'warning',
+  });
 
 // The browser client quail web serves (src/web/server.ts reads dist/web).
 await build(webBuildOptions('dist/web'));

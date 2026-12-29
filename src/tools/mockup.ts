@@ -230,7 +230,7 @@ export const mockupTool = defineTool({
     width: z.string().optional().describe('phone, tablet or desktop'),
   }),
   risk: 'safe',
-  traits: traitsFor({}),
+  traits: traitsFor({ sharesPictures: true }),
   fixArgs: (a) => fixMockupArgs(a as MockupArgs),
   label: (a) => {
     const args = a as MockupArgs;

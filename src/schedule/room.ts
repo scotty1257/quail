@@ -37,7 +37,10 @@ const heldByOthers = (model: string) => modelsHeldElsewhere().filter((held) => h
 
 async function oneInTheWay(config: Config, model: string, others: HeldModel[]): Promise<HeldModel | undefined> {
   if (!others.length || isHosted(model) || (await takesNothing(config, model))) return undefined;
-  const held = serverInUse(others, startable(config, model)?.name) ?? (await routedInUse(config, others, model));
+  const held =
+    others.find((other) => other.makesRoom) ??
+    serverInUse(others, startable(config, model)?.name) ??
+    (await routedInUse(config, others, model));
   if (held || (managedLocal(config, model) && (await inRouter(config))?.includes(model))) return held;
   return ollamaInUse(config, others);
 }

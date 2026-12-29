@@ -88,6 +88,15 @@ export function cachedOpenRouterModel(id: string): OpenRouterModel | undefined {
 }
 
 /**
+ * Whether OpenRouter's list, as far as quail has read it, says that this model takes pictures. False for a model that is
+ * asked anywhere else, whatever its provider is called: the list says nothing of it.
+ */
+export function listedAsSeeing(r: RemoteModel | undefined): boolean {
+  if (!r || !URL.canParse(r.baseUrl) || new URL(r.baseUrl).origin !== new URL(OPENROUTER_API).origin) return false;
+  return cachedOpenRouterModel(r.id)?.vision === true;
+}
+
+/**
  * Every OpenRouter model, from the cache when it's younger than `maxAgeMs` (a day unless given); `refresh` always
  * fetches. A stale cache beats nothing offline, so a failed fetch falls back to it.
  */

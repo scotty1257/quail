@@ -678,7 +678,10 @@ describe('what a hosted model may have', () => {
 
   it('is the mail once the owner lets it go there', async () => {
     far.script = [costing(0.01, { content: 'Yes.' })];
-    const end = await start(aRun({ pieces: [A_MAIL] }), hostedConfig({ share: { calendar: true, mail: true } }));
+    const end = await start(
+      aRun({ pieces: [A_MAIL] }),
+      hostedConfig({ share: { calendar: true, mail: true, toolPictures: false } }),
+    );
     expect(end).toMatchObject({ state: 'done', leftOut: [], label: FROM_ANA });
     expect(JSON.stringify(far.requests)).toMatch(/Shall we/);
   });
@@ -1159,7 +1162,7 @@ describe('a reply that a run has written', () => {
   it('is paid by the run that asked for it', async () => {
     newThread();
     far.script = [costing(0.1, draft()), costing(0.2, { content: 'Yes.' }), costing(0.1, finish())];
-    const config = withOwn(hostedConfig({ share: { calendar: true, mail: true } }));
+    const config = withOwn(hostedConfig({ share: { calendar: true, mail: true, toolPictures: false } }));
     const end = await start(initiative({ pieces: [] }), config);
     expect(end).toMatchObject({ state: 'done', usd: expect.closeTo(0.4) });
     expect(rows('SELECT run, usd FROM spending')).toEqual([
@@ -1174,7 +1177,7 @@ describe('a reply that a run has written', () => {
     const command = 'grep -q Lunch && { echo The bees are fed. >&2; exit 2; }; exit 0';
     const hooks: Config['hooks'] = [{ event: 'UserPromptSubmit', command }];
     far.script = [costing(0.01, draft()), costing(0.01, finish())];
-    const config = hostedConfig({ hooks, share: { calendar: true, mail: true } });
+    const config = hostedConfig({ hooks, share: { calendar: true, mail: true, toolPictures: false } });
     await start(initiative({ pieces: [] }), withOwn(config));
     expect(problemIn(far)).toBe(
       'Nothing was written. A UserPromptSubmit hook blocked this message. Hooks are under [[hooks]] in config.toml.',

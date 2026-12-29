@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { rerunQuestion } from '../src/agent/rerun';
 import type { ApprovalRequest } from '../src/agent/session';
+import { askExpertTool } from '../src/tools/expert';
 import type { ToolDef } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
@@ -58,6 +59,32 @@ describe('text to approve', () => {
     const at = { first: 4, shown: 3, total: 61 };
     expect(scrollLine({ ...at, width: 72 })).toBe('── lines 5–7 of 61 · PgUp/PgDn to scroll ──');
     expect(scrollLine({ ...at, width: 32 })).toBe('lines 5–7 of 61 · PgUp/PgDn');
+  });
+});
+
+describe('a question to the expert', () => {
+  it('stands under the title, with the model and the files, and its label is not said twice', () => {
+    const question = 'Why does a stay 1 after b changes?';
+    const preview = [
+      'To openrouter/acme/big, a hosted model',
+      '',
+      'With these files:',
+      '- a.ts, 40 bytes',
+      '',
+      question,
+    ];
+    const box = drawn({
+      tool: askExpertTool,
+      label: question,
+      args: { question },
+      risk: 'write',
+      preview: preview.join('\n'),
+    });
+    const text = box.join('\n');
+    expect(text).toContain('Ask the expert?');
+    for (const line of preview) expect(text).toContain(line);
+    expect(text.split(question)).toHaveLength(2);
+    expect(text).toContain("don't ask again for questions to the expert this session");
   });
 });
 

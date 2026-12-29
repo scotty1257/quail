@@ -127,6 +127,17 @@ describe('the bridge a page has', () => {
     expect(invoke.mock.calls.slice(1)).toEqual(Array(3).fill([IPC.droppedPaths, [], '/etc']));
   });
 
+  it('asks the app to give a folder an egg, and to take it off', async () => {
+    const { setFolderEgg } = await bridge();
+    const egg = { shell: 'sky', marks: 'navy', pattern: 'bands', seed: 7 } as const;
+    await setFolderEgg?.('/Users/me/work', egg);
+    await setFolderEgg?.('/Users/me/work', null);
+    expect(invoke.mock.calls).toEqual([
+      [IPC.setFolderEgg, '/Users/me/work', egg],
+      [IPC.setFolderEgg, '/Users/me/work', null],
+    ]);
+  });
+
   it('asks the app to pin a folder, and to unpin it', async () => {
     const { pinFolder } = await bridge();
     await pinFolder?.('/Users/me/work', true);

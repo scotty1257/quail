@@ -5,6 +5,7 @@ import { hasInputBlock, typedWords } from '../attachments';
 import type { Actions } from '../autonomy/actions';
 import type { BackgroundHost } from '../autonomy/background';
 import { type DataKind, type Label, UNLABELLED } from '../autonomy/label';
+import type { Browser } from '../browser';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -51,6 +52,7 @@ import {
   makeRoomFor,
   modelSeesImages,
   type Stats,
+  toolsSentTo,
   visionAtOnce,
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelServer, modelsUsed, modelsUsedSince } from '../llm/modeluse';
@@ -66,8 +68,10 @@ import {
   runsHere,
   serverOf,
   surelyHere,
+  takesReasoningBack,
   whereToAsk,
 } from '../llm/providers';
+import { detailChars, type SentReasoning, sendableDetails } from '../llm/reasoningdetails';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { type Carried, KeptBack, keptBack, mayGet, whyKept } from '../llm/share';
 import { countLoad, prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
@@ -76,11 +80,12 @@ import {
   LLAMA_THINK_BUDGET,
   levelOf,
   offeredLevels,
+  savedLevel,
   startingLevel,
   type ThinkLevel,
   thinkOf,
 } from '../llm/thinklevels';
-import { estimateTokens } from '../llm/tokens';
+import { estimateDetails, estimateTokens, reasoningTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
@@ -88,6 +93,7 @@ import { holdModel, letGoOfModel, restModel } from '../models/inuse';
 import { noteServerSeen } from '../models/seen';
 import { reloadCount, requestSampling, tunesWindow } from '../models/tune';
 import { unloadedAt } from '../models/unloading';
+import { realTarget } from '../pathutil';
 import { canSandbox } from '../sandbox';
 import {
   fileGone,
@@ -104,11 +110,14 @@ import {
 } from '../settings';
 import { type CompactedCount, type LoadedSession, sessionImages, type Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
+import { EXPERT_QUESTIONS } from '../tools/expert';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
 import { namedIn, Openable } from '../tools/openable';
 import { exitPlanTool, numberedSteps, planTool, renderPlan, stepsFromText } from '../tools/plan';
 import {
+  type ExpertAnswer,
+  type ExpertFile,
   type PlanStep,
   type Risk,
   type ToolContext,
@@ -156,12 +165,13 @@ import {
 } from './compaction';
 import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
 import { withPipedNote } from './contextnote';
-import { continuation, standalone, standaloneText } from './continuation';
+import { continuation, standalone, standaloneAnswer, standaloneText } from './continuation';
 import { Conversation, danglingResults, type Memo, type View } from './conversation';
 import { DraftedCalls } from './draftcall';
-import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
+import { type Egress, EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
+import { EXPERT_ANSWER_TOKENS, EXPERT_TOKENS, type ExpertRequest, expertRequest } from './expert';
 import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import {
@@ -174,17 +184,22 @@ import {
 } from './finishnudges';
 import { ANYWHERE, LabelGuard, labelOfMessage, type Outgoing } from './labels';
 import { applySetting, takeSettings } from './livesettings';
+import { type CarriedReasoning, carriedReasoning, keptReasoning, withReasoningRefused } from './ownreasoning';
 import { shownReading } from './reading';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
   answeredBy,
   asSentence,
+  giveBack,
+  goOnWithout,
   leaveOutAfterRefusal,
   leaveOutUnseen,
+  type PictureReader,
   pictureFault,
   leftOutNotice as pictureNotice,
   refusedOutright,
+  type WithoutPictures,
   withPictureNews,
 } from './refusedpicture';
 import {
@@ -203,6 +218,7 @@ import {
   canonicalMessage,
   type FrozenPrefix,
   freezeTools,
+  type OwnReasoning,
   type ReasoningReplay,
   type StoredMessage,
   sameFor,
@@ -214,14 +230,15 @@ import { titleFrom, titleFromText, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { type ReadRow, SavedCopy, type Snapshot } from './savedcopy';
 import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
+import { pictureSharing } from './sharedpicture';
 import { TurnSpending } from './spending';
 import { withSpokenContext } from './spoken';
 import { NOTHING_OWED, owedBy, owedIn, type Steering, withSteerContext, withWorkCutShort } from './steer';
 import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
-import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
+import { observeThinkToggle, routeThinking, storedToggleUnsafe, thinkingRefusedNotice } from './think';
 import { toolAsked } from './toolcall';
-import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
+import { type ApprovedReads, callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
 import {
   abortableDelay,
   brokenOffNotice,
@@ -233,7 +250,7 @@ import {
   stoppedAnswerNotice,
   waitedNotice,
 } from './turn';
-import { type TurnGuard, TurnState } from './turnstate';
+import { type CountedSize, type TurnGuard, TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
 
 export { type Approval, approvalFor } from './approval';
@@ -327,6 +344,8 @@ export interface SessionInit {
   viewer3d?: Viewer3d;
   /** The conversation's mockups, shared the same way as viewer3d. */
   mockups?: Mockups;
+  /** The conversation's browser: its pages and the sites the owner allowed in it, shared the same way. */
+  browser?: Browser;
 }
 
 /** What a running turn needs from its caller: a way to cancel it, and a human to approve calls. */
@@ -443,6 +462,9 @@ export interface PromptHook {
 /** The notice when older tool output was compacted (digested, or removed where no digest came back) to make room. */
 export const TRIMMED_NOTICE = 'Context nearly full — compacted older tool output';
 
+/** The notice when a hosted model stops getting its own reasoning back (forgetReasoning) to make room. */
+const REASONING_LEFT_OUT = 'Context nearly full — left out what the model reasoned so far';
+
 /** What to do about a model whose window the conversation, or quail's instructions alone, can't be made to fit. */
 const LARGER_WINDOW_ADVICE =
   'Switch to a model with a larger window with /model, or start its server with a larger one and set that under [context] in config.toml.';
@@ -518,12 +540,17 @@ export class Session {
    * many messages that count covers: what was added since is estimated on top (promptTokens). `model` is whose it is:
    * another may get more or less of a long message (countedTokens).
    */
-  private counted = { tokens: 0, messages: 0, model: '' };
+  private counted: CountedSize = { tokens: 0, messages: 0, model: '', reasoning: 0 };
   /**
    * The last count of each model's server, and the messages it covers: for when the model gets the conversation back.
    * `estimated` when the server's reply had no count, so the number is quail's.
    */
-  private countedBy = new Map<string, { tokens: number; messages: readonly StoredMessage[]; estimated: boolean }>();
+  private countedBy = new Map<
+    string,
+    { tokens: number; messages: readonly StoredMessage[]; reasoning: number; estimated: boolean }
+  >();
+  /** What carriedTo last found, and what it was asked about: it reads the whole conversation, pictures included. */
+  private lastCarried?: { about: unknown[]; carried: CarriedReasoning | undefined };
   /**
    * The context window a model's server named when it refused a request as too long, for one smaller than `[context]`
    * says: without it, compaction would aim at a size the server still refuses. Good until /tune has a server load a model
@@ -542,6 +569,8 @@ export class Session {
   private underestimate = 1;
   /** The owner was told that images of this conversation are gone. */
   toldGone = false;
+  /** The models the owner was told of that they refuse thinking as it is set (thinkingRefusedNotice). */
+  toldThinking = new Set<string>();
   /** Where the conversation is saved, and what of it is. */
   savedCopy: SavedCopy;
   /**
@@ -565,7 +594,7 @@ export class Session {
    * a matching auto-run command runs unsandboxed from the start (see matchesRerunPrefix).
    */
   unsandboxed: string[][] = [];
-  /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
+  /** The secret this conversation has read, and apart from it an outside file (shared with its subagents). */
   egress = new EgressGuard();
   /** Whose words this conversation has read, and which of the owner's private data. A subagent's starts as its parent's. */
   labels = new LabelGuard();
@@ -575,6 +604,8 @@ export class Session {
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the mockup tool); saved with the session. */
   mockups?: Mockups;
+  /** The conversation's browser (the browser tool). Nothing of it is saved. */
+  readonly browser?: Browser;
   /** The egress guard's rules for this session's calls, commands and checks (see egresspolicy.ts). */
   private policy = new EgressPolicy(this);
   /** Runs each tool call of a step (src/agent/toolrunner.ts). */
@@ -609,6 +640,8 @@ export class Session {
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
+  /** The questions this turn has put to the heavy model (ask_expert), answered or not. */
+  private expertQuestions = 0;
   /** The message of the turn that has begun, from when it may be sent until it is in the conversation (saveAtExit). */
   arriving?: StoredMessage;
   /**
@@ -731,6 +764,7 @@ export class Session {
     this.viewer3d = o.viewer3d;
     this.mockups = o.mockups;
     this.background = o.background;
+    this.browser = o.browser;
     this.unattended = o.unattended === true || !!o.background;
     this.actions = o.actions ?? NO_ACTIONS;
     this.openable = o.openable ?? new Openable();
@@ -903,7 +937,8 @@ export class Session {
   }
 
   set lastPromptTokens(tokens: number) {
-    this.counted = { tokens, messages: this.conversation.view.messages.length, model: this.model };
+    const { length } = this.conversation.view.messages;
+    this.counted = { tokens, messages: length, model: this.model, reasoning: tokens ? this.carriedChars() : 0 };
   }
 
   /**
@@ -911,10 +946,47 @@ export class Session {
    * the middle of a turn is partly quail's estimate (snapshot), which must not pass for a count (summaryRoom).
    */
   private takeCount(tokens = 0) {
-    this.lastPromptTokens = tokens;
     const { messages } = this.conversation.view;
+    const saved = messages.some((m) => m.ownReasoning);
+    this.counted = { tokens, messages: messages.length, model: this.model, reasoning: 0, saved };
     if (tokens && messages.at(-1)?.role === 'assistant' && answeredBy(messages) === this.model)
-      this.countedBy.set(this.model, { tokens, messages, estimated: false });
+      this.countedBy.set(this.model, { tokens, messages, reasoning: 0, estimated: false });
+  }
+
+  /**
+   * The reasoning that a request to `model` with the whole conversation takes along now (carriedReasoning). Before the
+   * first request the instructions aren't settled, and one made for them as they were is good enough for a size.
+   */
+  private carriedTo(model = this.model): CarriedReasoning | undefined {
+    if (!takesReasoningBack(model)) return undefined;
+    const { messages, generation } = this.conversation.view;
+    const about = [generation, model, this.prefix, toolsSentTo(model, this.prefix?.tools)];
+    if (!this.lastCarried?.about.every((x, i) => x === about[i])) {
+      const prefix = this.prefix ?? this.buildPrefix().prefix;
+      const req = buildRequest({ prefix, history: messages, reasoning: 'drop', model });
+      this.lastCarried = { about, carried: carriedReasoning(req, messages, model) };
+    }
+    return this.lastCarried.carried;
+  }
+
+  /** The replies whose reasoning a request to `model` takes along now, with it; undefined when no reply has any. */
+  private reasoningTo(model = this.model): CarriedReasoning['replies'] | undefined {
+    const kept = this.conversation.view.messages.some((m) => m.ownReasoning && m.ownReasoning !== 'gone');
+    return kept ? this.carriedTo(model)?.replies : undefined;
+  }
+
+  /** How much reasoning goes along now with the first `count` messages (default: all), in detailChars. */
+  private carriedChars(count?: number): number {
+    const replies = this.reasoningTo();
+    if (!replies) return 0;
+    const { messages } = this.conversation.view;
+    return messages.slice(0, count).reduce((n, m) => n + detailChars(replies.get(m) ?? []), 0);
+  }
+
+  /** The tokens of `chars` of reasoning (carriedChars); below zero for less of it. */
+  private tokensOfReasoning(chars: number): number {
+    const tokens = reasoningTokens(this.model, Math.abs(chars), { headroom: 0 }) * this.underestimate;
+    return Math.sign(chars) * Math.round(tokens);
   }
 
   /** Share of the usable context the last request filled (0–1). */
@@ -1072,8 +1144,12 @@ export class Session {
     const { saved, generation } = this.conversation.view;
     return {
       generation,
-      // What was added since the count is estimated: the count is saved as one of the whole conversation.
-      words: { ...saved, promptTokens: this.lastPromptTokens && Math.round(this.promptTokens()) },
+      // What was added since the count is estimated: the count is saved as one of the whole conversation, without the
+      // reasoning that goes along, since that may not go any more where the conversation is opened (another day's date).
+      words: {
+        ...saved,
+        promptTokens: this.lastPromptTokens && Math.max(1, Math.round(this.promptTokens() - this.reasoningSize)),
+      },
       about: {
         mode: this.mode,
         model: this.ownModel,
@@ -1140,7 +1216,7 @@ export class Session {
   catchUp(o: { reopened?: boolean } = {}): string | undefined {
     if (this.ephemeral) return;
     const before = this.snapshot();
-    const hadRead = this.policy.egressTaint() !== undefined;
+    const hadRead = this.policy.anyRead() !== undefined;
     const saved = this.savedCopy.newer(before, o.reopened ? this.id : undefined);
     if (!saved) return;
     const newer = { ...saved, messages: sessionImages(saved.id, saved.messages) };
@@ -1157,7 +1233,7 @@ export class Session {
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
     this.noteRead(newer);
-    if (!hadRead && this.egress.taint) this.egress.fromElsewhere = true;
+    if (!hadRead && this.egress.anyRead) this.egress.fromElsewhere = true;
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.takeCount(newer.promptTokens);
     this.savedCopy.read(newer, this.snapshot(), before);
@@ -1215,6 +1291,7 @@ export class Session {
     stopLspIn(this.cwd);
     killJobsIn(this.cwd);
     letGoOfModel(this);
+    void this.browser?.forget();
   }
 
   /**
@@ -1238,6 +1315,8 @@ export class Session {
     }
     this.labels.reset();
     this.openable = new Openable(this.openable.most);
+    // A yes to a site was for the conversation that ends here.
+    void this.browser?.forget();
     this.cutShort = undefined;
     this.textHeldBack = undefined;
     // A new conversation: a new lineage, so the next request is not compared with the last one.
@@ -1304,10 +1383,27 @@ export class Session {
     return Math.ceil(estimateTokens(text, { model, headroom }) * this.underestimate);
   }
 
-  /** The estimated size of a message on this session's model; `headroom` as in estimateTokens. */
-  private messageSizer(headroom?: number, model = this.model): (m: Message) => number {
-    const size = messageTokens(model, reasoningReplay(this.config, model), headroom);
+  /**
+   * The estimated size of a message on this session's model, by its words: what a compaction leaves of it. `headroom` as
+   * in estimateTokens.
+   */
+  private messageSizer(
+    headroom?: number,
+    model = this.model,
+    carried?: CarriedReasoning['replies'],
+  ): (m: Message) => number {
+    const size = messageTokens(model, reasoningReplay(this.config, model), headroom, carried);
     return (m) => Math.ceil(size(m) * this.underestimate);
+  }
+
+  /** messageSizer for a request as the conversation is now: with the reasoning that goes back with a reply. */
+  private requestSizer(headroom?: number, model = this.model): (m: Message) => number {
+    return this.messageSizer(headroom, model, this.reasoningTo(model));
+  }
+
+  /** The tokens of the reasoning that goes along now. */
+  private get reasoningSize(): number {
+    return this.tokensOfReasoning(this.carriedChars());
   }
 
   /** Estimated tokens of the system prompt and tool schemas. Looking doesn't freeze them. */
@@ -1319,18 +1415,43 @@ export class Session {
   /**
    * `counted`, for this session's model. Once something was left out of a message, another model's count says little:
    * it is then what this one's server last counted, while the messages that covers go to it as they did, or else the
-   * other's count with the difference in the long messages, which is rougher.
+   * other's count with the difference in the long messages, which is rougher. Reasoning that the count covers and that
+   * goes back no more is taken off it (recounted).
    */
   private get countedTokens(): number {
     const { tokens, messages, model } = this.counted;
-    if (!tokens || model === this.model || !this.shortenedBefore) return tokens;
-    const sizeOf = this.messageSizer(0);
+    if (!tokens) return 0;
+    if (model === this.model || !this.shortenedBefore) return this.recounted(this.counted, messages);
     const now = this.conversation.view.messages.slice(0, messages);
     const own = this.countedBy.get(this.model);
-    if (own?.messages.every((m, i) => now[i] && sameFor(this.model, m, now[i])))
-      return own.tokens + now.slice(own.messages.length).reduce((a, m) => a + sizeOf(m), 0);
+    if (own?.messages.every((m, i) => now[i] && sameFor(this.model, m, now[i]))) {
+      const sizeOf = this.requestSizer(0);
+      const known = this.recounted(own, own.messages.length);
+      return known + now.slice(own.messages.length).reduce((a, m) => a + sizeOf(m), 0);
+    }
+    const sizeOf = this.messageSizer(0);
     const more = (m: StoredMessage) => (m.sentTo ? sizeOf(m) - sizeOf(asSent(m, model)) : 0);
-    return Math.max(1, tokens + now.reduce((a, m) => a + more(m), 0));
+    return this.recounted({ ...this.counted, tokens: tokens + now.reduce((a, m) => a + more(m), 0) }, messages);
+  }
+
+  /**
+   * The tokens of `counted`, which covers the first `count` messages, with the reasoning that goes along with them now.
+   * Servers count less of the reasoning than its size suggests, down to none of it, so what no longer goes along takes
+   * the count down to what the words take, and no further. A count from a save was taken down before (snapshot), by no
+   * more than all the reasoning that is kept, which limits how far the words can take it up again.
+   */
+  private recounted(counted: Pick<CountedSize, 'tokens' | 'reasoning' | 'saved'>, count: number): number {
+    const { tokens, reasoning, saved } = counted;
+    const now = tokens + this.tokensOfReasoning(this.carriedChars(count) - reasoning);
+    if (now >= tokens && !saved) return Math.max(1, now);
+    const sizeOf = this.messageSizer(0);
+    const covered = this.conversation.view.messages.slice(0, count);
+    const words = covered.reduce((a, m) => a + sizeOf(m), this.prefixTokens(0));
+    // In the size of its writer's tokens, by which the save took it off.
+    const sizeKept = (m: StoredMessage) =>
+      estimateDetails(m.by ?? this.model, keptReasoning(m)?.details ?? [], { headroom: 0 });
+    const kept = saved ? covered.reduce((n, m) => n + sizeKept(m), 0) : 0;
+    return Math.max(1, now, Math.min(tokens + kept, words));
   }
 
   /**
@@ -1340,7 +1461,7 @@ export class Session {
    */
   private promptTokens(count = this.conversation.view.messages.length): number {
     const { messages } = this.conversation.view;
-    const sizeOf = this.messageSizer(0);
+    const sizeOf = this.requestSizer(0);
     const size = (from: number, to: number) => messages.slice(from, to).reduce((a, m) => a + sizeOf(m), 0);
     const { counted, countedTokens } = this;
     if (!countedTokens) return this.prefixTokens(0) + size(0, count);
@@ -1443,8 +1564,21 @@ export class Session {
     if (leftOut) yield { type: 'notice', text: leftOut };
   }
 
-  /** Digest old tool output, or drop whole old turns when there is none or that was not enough. */
+  /**
+   * Leave out the reasoning that goes back to the model, digest old tool output, or drop whole old turns, each when the
+   * one before was not there or not enough. The reasoning goes first since it goes anyway with a change before it. The
+   * model works on without it, so that is done once a turn and for a real share of the window, or else the turn would
+   * go on without any: more often only for a request that is over the window, which is no request otherwise.
+   */
   private async *dropOldest(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    const reasoning = this.reasoningTo();
+    const least = this.overWindow ? SUMMARY_SIZE : reasoningWorthRoom(this.contextBudget);
+    if (reasoning && this.reasoningSize > least && (this.overWindow || !state.reasoningLeftOut)) {
+      this.forgetReasoning(reasoning);
+      if (!state.reasoningLeftOut) yield { type: 'notice', text: REASONING_LEFT_OUT };
+      state.reasoningLeftOut = true;
+      if (!this.overWindow) return;
+    }
     if (await this.trimToolOutput(1, signal)) {
       yield { type: 'notice', text: TRIMMED_NOTICE };
       if (!this.overWindow) return;
@@ -1481,7 +1615,7 @@ export class Session {
     const prefix = this.prefixTokens(undefined, model);
     const { messages: some, room } = long ?? { messages, room: this.roomForMessages(model) };
     if (room <= 0) return undefined;
-    const sizeOf = this.messageSizer(undefined, model);
+    const sizeOf = this.requestSizer(undefined, model);
     const cut = shortenMessages(some, room, sizeOf, (t) => this.textTokens(t, undefined, model), model);
     if (!cut.left.length) return undefined;
     const shortened = new Map(some.map((m, i) => [m, cut.messages[i]]));
@@ -1489,7 +1623,11 @@ export class Session {
     const changed = next.some((m, i) => !sameFor(model, m, messages[i]));
     if (changed && !this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => next }).ok)
       return undefined;
-    if (model === this.model) this.lastPromptTokens = prefix + next.reduce((a, m) => a + sizeOf(m), 0);
+    // Sized anew: a message that was cut takes the reasoning after it out of the request.
+    if (model === this.model) {
+      const sizeNow = this.requestSizer();
+      this.lastPromptTokens = prefix + this.conversation.view.messages.reduce((a, m) => a + sizeNow(m), 0);
+    }
     return changed && state.leavesOut(cut.left) ? leftOutNotice(cut.left, model, window) : undefined;
   }
 
@@ -1510,7 +1648,7 @@ export class Session {
     const { messages } = this.conversation.view;
     const long = this.tooLongFor(model, messages);
     const all = this.roomForMessages(model);
-    const sizeOf = this.messageSizer(undefined, model);
+    const sizeOf = this.requestSizer(undefined, model);
     const room = all - messages.reduce((a, m) => a + (long.includes(m) ? 0 : sizeOf(m)), 0);
     return long.length && room >= all / 2 ? { messages: long, room } : undefined;
   }
@@ -1569,13 +1707,13 @@ export class Session {
   private noteOverflow(refused: ContextOverflow, sent: number): string | undefined {
     const known = this.numCtx;
     this.underestimate = 1;
-    const sizeOf = this.messageSizer();
+    const sizeOf = this.requestSizer();
     const estimate =
       this.prefixTokens() + this.conversation.view.messages.slice(0, sent).reduce((a, m) => a + sizeOf(m), 0);
     const window = Math.min(known, refused.window ?? estimate);
     const tokens = Math.max(refused.tokens ?? estimate, window + 1);
     this.underestimate = Math.max(1, tokens / estimate);
-    this.counted = { tokens, messages: sent, model: this.model };
+    this.counted = { tokens, messages: sent, model: this.model, reasoning: this.carriedChars(sent) };
     if (window >= known) return undefined;
     if (refused.window === undefined) {
       this.guessedWindow = { model: this.model, tokens: window };
@@ -1608,7 +1746,7 @@ export class Session {
 
   /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
   private promptEstimate(model: string): number {
-    const tokensOf = messageTokens(model, reasoningReplay(this.config, model));
+    const tokensOf = messageTokens(model, reasoningReplay(this.config, model), undefined, this.reasoningTo(model));
     return this.prefixTokens(undefined, model) + this.conversation.view.messages.reduce((a, m) => a + tokensOf(m), 0);
   }
 
@@ -1651,7 +1789,7 @@ export class Session {
       512,
       Math.floor(this.contextBudget * this.config.compaction.target) -
         estimateTokens(this.frozenPrefix.system, { model: this.model }) -
-        1500,
+        SUMMARY_SIZE,
     );
     const cut = keepFrom(messages, allowance, tokensOf);
     if (cut <= 0) return none;
@@ -1705,6 +1843,7 @@ export class Session {
   async trimToolOutput(keep = 1, signal?: AbortSignal): Promise<number> {
     const asked = this.conversation.view;
     const before = this.promptTokens();
+    const reasoning = this.carriedChars();
     const at = this.trimmable(asked.messages, keep);
     if (!at.length) return 0;
     const digests = await this.digestOutputs(asked.messages, at, signal);
@@ -1713,7 +1852,9 @@ export class Session {
     const { messages, freed } = withDigests(asked.messages, at, digests, 'to free context', size, this.model);
     const applied = this.conversation.apply({ kind: 'rewrite', basis: asked.generation, map: () => messages });
     if (!applied.ok) return 0;
-    this.lastPromptTokens = Math.max(0, before - freed);
+    const { length } = applied.view.messages;
+    // The reasoning after a removed output goes with it (countedTokens): `before` still has it.
+    this.counted = { tokens: Math.max(0, before - freed), messages: length, model: this.model, reasoning };
     return freed;
   }
 
@@ -1859,7 +2000,7 @@ export class Session {
   }
 
   /**
-   * messageSizer with the pictures a message carries, for what a compaction takes out: left out of the size, a
+   * messageSizer with the pictures a message carries, for what a compaction keeps and takes out: left out of the size, a
    * conversation full of them had nothing to take out and was sent past the window. Only the server knows what one
    * takes, so it is what the server counted above the words, shared among them; 0 when it has counted nothing.
    */
@@ -1869,7 +2010,8 @@ export class Session {
     const counted = this.conversation.view.messages.slice(0, this.counted.messages);
     const pictures = counted.reduce((n, m) => n + sent(m), 0);
     if (!pictures || !this.lastPromptTokens) return sizeOf;
-    const words = this.prefixTokens(0) + counted.reduce((n, m) => n + this.messageSizer(0)(m), 0);
+    const inWords = this.requestSizer(0);
+    const words = this.prefixTokens(0) + counted.reduce((n, m) => n + inWords(m), 0);
     const each = Math.max(0, this.lastPromptTokens - words) / pictures;
     return (m) => sizeOf(m) + Math.ceil(sent(m) * each);
   }
@@ -1889,20 +2031,25 @@ export class Session {
     if (!messages.some((m) => m.role === 'user')) return undefined;
     const { system } = this.prefix ?? this.buildPrefix().prefix;
     const tokensOf = this.pictureSizer();
+    const room = budget ?? this.contextBudget;
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
       512,
-      Math.floor((budget ?? this.contextBudget) * this.config.compaction.target) -
-        estimateTokens(system, { model: this.model }) -
-        1500,
+      Math.floor(room * this.config.compaction.target) - estimateTokens(system, { model: this.model }) - SUMMARY_SIZE,
     );
     const cut = keepFrom(messages, allowance, tokensOf);
     const older = oldToolOutput(messages, { from: cut, keep: 3, big: (m) => tokensOf(m) > 300 });
     const plan = { cut, older, allowance };
     if (cut > 0 || older.length || this.overWindow) return plan;
-    // Over the target with nothing else to take, compact() still replaces all but the newest tool output.
-    const over = messages.reduce((a, m) => a + tokensOf(m), 0) > allowance;
-    return over && this.trimmable(messages, 1).length ? plan : undefined;
+    // Over the target with nothing else to take, compact() still replaces all but the newest tool output, and the
+    // summary takes the place of the reasoning that goes along. The server reads all of it anew after that, so it has to
+    // last: a real share of the window goes, and what stays is that much below where the next compaction starts.
+    const size = messages.reduce((a, m) => a + tokensOf(m), 0);
+    const reasoning = this.reasoningSize;
+    const least = reasoningWorthRoom(room);
+    const lasts = this.prefixTokens() + size + SUMMARY_SIZE + least <= room * this.config.compaction.trigger;
+    if (reasoning > least && lasts && size + reasoning > allowance) return plan;
+    return size > allowance && this.trimmable(messages, 1).length ? plan : undefined;
   }
 
   /**
@@ -2010,9 +2157,9 @@ export class Session {
     t: ToolDef,
     args: Record<string, unknown>,
     risk: Risk,
-    // Given whole or not at all: a call that was judged and has no taint must not be judged again (ToolRunner.judge).
-    { taint, recovered = false }: { taint: string | undefined; recovered?: boolean } = {
-      taint: this.policy.callEgress(t, args),
+    // Given whole or not at all: a call that was judged and has no egress must not be judged again (ToolRunner.judge).
+    { egress, recovered = false }: { egress: Egress | undefined; recovered?: boolean } = {
+      egress: this.policy.callEgress(t, args),
     },
   ): Approval {
     return approvalFor(t, args, risk, {
@@ -2023,8 +2170,8 @@ export class Session {
       auto: this.auto,
       allowed: this.allowed,
       autoApproveNetwork: this.config.autoApproveNetwork,
-      egress: taint,
-      egressOffline: taint ? this.policy.canRunOffline() : undefined,
+      egress,
+      egressOffline: egress ? this.policy.canRunOffline() : undefined,
       privateTaint: this.privateTaint(),
     });
   }
@@ -2065,8 +2212,11 @@ export class Session {
     return mayGet(here, { background: !!this.background, shared: sharedKinds(this.config) }, kind);
   }
 
-  /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
-  private ctx(signal: AbortSignal, approved?: string): ToolContext {
+  /** The context tools run with. `approved` is what the user just approved this call to read (see readBlocked). */
+  private ctx(signal: AbortSignal, approved: ApprovedReads = {}): ToolContext {
+    const { path, files } = approved;
+    // A file of a list was approved as the file it was then, by its real path, and not whatever its name leads to now.
+    const approvedAs = (abs: string) => (files?.includes(realTarget(abs) ?? '') ? abs : path);
     return {
       cwd: this.cwd,
       config: this.config,
@@ -2076,7 +2226,11 @@ export class Session {
       planMode: this.planMode,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
-      readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
+      readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approvedAs(abs)),
+      approvedFiles: files,
+      askExpert: (model, question, named) => this.askExpert(model, question, named, signal),
+      expertSends: (model, question, named) => this.requestToExpert(model, question, named).sent,
+      expertQuestionsLeft: Math.max(0, EXPERT_QUESTIONS - this.expertQuestions),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
       mockups: this.mockups,
@@ -2109,8 +2263,9 @@ export class Session {
   }
 
   /**
-   * Short reminders appended to the latest message (not stored): plan mode, the plan, finished jobs. The plan is left
-   * out while `showPlan` is false (just after a plan call, whose result shows it); the other parts always go.
+   * Short reminders appended to the latest message, where they stay (writeReminder): plan mode, the plan, finished
+   * jobs. The plan is left out while `showPlan` is false (just after a plan call, whose result shows it); the other
+   * parts always go.
    */
   private reminder(showPlan: boolean): string {
     const parts: string[] = [];
@@ -2134,6 +2289,46 @@ export class Session {
   /** Counts what a request to `model` cost that the running turn made beside its replies (RequestRecorder.paidFor). */
   paidFor(on: SpentOn, cost: RequestCost, model: string) {
     this.recorder.paidFor(on, cost, model);
+  }
+
+  /** The request that puts a question with these files to the heavy model `model`, cut to the room it has there. */
+  private requestToExpert(model: string, question: string, files: readonly ExpertFile[]): ExpertRequest {
+    const budget = Math.min(EXPERT_TOKENS, Math.floor(this.budgetFor(model) / 2));
+    return expertRequest(question, files, budget, (t) => estimateTokens(t, { model }));
+  }
+
+  /**
+   * Put the model's own question to the heavy model (ask_expert). A request that stands apart from the conversation, as
+   * a consult is, and counted as one: what it cost goes to the turn as advice, also when it fails or is stopped. The
+   * tool says which `model`, the one the owner was shown, since [models] heavy may be another by now.
+   */
+  private async askExpert(
+    model: string,
+    question: string,
+    files: readonly ExpertFile[],
+    signal: AbortSignal,
+  ): Promise<ExpertAnswer> {
+    this.expertQuestions++;
+    const { messages, leftOut } = this.requestToExpert(model, question, files);
+    const level = savedLevel(this.config, model);
+    const prevStep = this.nextStep;
+    this.nextStep = 'consult';
+    try {
+      const reply = await standaloneAnswer(
+        {
+          config: this.config,
+          model,
+          recorder: this.recorder,
+          stallSec: this.config.watchdog.requestSec,
+          carries: this.carries(),
+        },
+        messages,
+        { maxTokens: EXPERT_ANSWER_TOKENS, signal, think: level && thinkOf(level) },
+      );
+      return { text: reply?.text, cut: reply?.cut ?? false, leftOut };
+    } finally {
+      this.nextStep = prevStep;
+    }
   }
 
   /** Run a subagent (the task tool) to completion and return its report. */
@@ -2195,7 +2390,7 @@ export class Session {
       config: this.config,
       model: this.model,
       prefix: this.frozenPrefix,
-      history: o.history ?? this.conversation.view.messages,
+      history: this.withoutKeptPictures(o.history ?? this.conversation.view.messages),
       cacheKey: this.id,
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
@@ -2236,13 +2431,17 @@ export class Session {
   }
 
   /** A request's estimated size, and how much of it the server has to read before the first token. */
-  private requestEvent(req: { messages: Message[]; tools?: Tool[] }): AgentEvent {
+  private requestEvent(req: { messages: Message[]; tools?: Tool[] }, own?: SentReasoning): AgentEvent {
     const { fresh, first } = this.recorder.unseen(req.messages);
     const est = (ms: unknown[]) => estimateTokens(JSON.stringify(ms), { model: this.model, headroom: 0 });
+    const ownFrom = (start: number) => {
+      const details = [...(own ?? [])].flatMap(([at, d]) => (at >= start ? d : []));
+      return estimateDetails(this.model, details, { headroom: 0 });
+    };
     return {
       type: 'request',
-      promptTokens: est(req.messages) + est(req.tools ?? []),
-      newTokens: est(fresh) + (first ? est(req.tools ?? []) : 0),
+      promptTokens: est(req.messages) + ownFrom(0) + est(req.tools ?? []),
+      newTokens: est(fresh) + ownFrom(req.messages.length - fresh.length) + (first ? est(req.tools ?? []) : 0),
     };
   }
 
@@ -2337,6 +2536,7 @@ export class Session {
       return;
     }
     this.turn = opts.spoken ? { spoken: true } : {};
+    this.expertQuestions = 0;
     this.stoppedBy = undefined;
     this.serverGaveUp = false;
     // Before anything else reads the message, as the model does that plans a web search for it: a hook may refuse it.
@@ -2491,9 +2691,12 @@ export class Session {
       yield this.stopped('step-limit', this.stepLimitNotice(opts));
     } catch (e) {
       this.undoUnansweredRoom(state); // first: what afterRefusal leaves out has to stay left out
-      throw this.namesCommandFile(this.afterRefusal(e));
+      const refusal = this.afterRefusal(e); // before the tools' pictures are back, since they weren't in this request
+      const back = this.giveBackPictures(state);
+      throw this.namesCommandFile(back && refusal instanceof BackendError ? withPictureNews(refusal, back) : refusal);
     } finally {
       this.undoUnansweredRoom(state);
+      this.giveBackPictures(state);
       this.guessedWindow = undefined;
       this.noteHeldBack();
       this.running = undefined;
@@ -2643,6 +2846,16 @@ export class Session {
     return withPictureNews(e as BackendError, after.says);
   }
 
+  /** Gives back the tools' pictures that the turn went on without and got no answer, and returns what to say of it. */
+  private giveBackPictures(state: TurnState): string | undefined {
+    const mark = state.triedWithout;
+    if (!mark) return undefined;
+    state.triedWithout = undefined;
+    const { messages, says } = giveBack(this.conversation.view.messages, mark);
+    this.conversation.apply({ kind: 'rewrite', map: () => messages });
+    return says;
+  }
+
   /**
    * Leaves the conversation's pictures out for a model that can't see them, and gives them back to one that can: a
    * request with one fails, and each carries them all. Asks the model's server, but only when there are any, and takes
@@ -2655,20 +2868,46 @@ export class Session {
   private async *leaveOutUnseenPictures(
     signal: AbortSignal = new AbortController().signal,
   ): AsyncGenerator<AgentEvent> {
-    const { messages, generation } = this.conversation.view;
-    if (!messages.some((m) => m.images?.length)) return;
+    if (!this.conversation.view.messages.some((m) => m.images?.length)) return;
     const { model } = this;
-    const { host } = this.config;
     // Asked first: the answer also tells where an Ollama model runs.
-    const sees = await unlessStopped(signal, () => visionAtOnce(host, model));
+    const sees = await unlessStopped(signal, () => visionAtOnce(this.config.host, model));
     if (signal.aborted) return;
-    const to = { model, sees, here: runsHere(host, model), server: serverOf(host, model) };
+    const notice = this.leaveOutFor(this.pictureReader(model, sees));
+    if (notice) yield notice;
+  }
+
+  private pictureReader(model: string, sees?: boolean): PictureReader {
+    const { host } = this.config;
+    const sharing = pictureSharing(this.config, model);
+    return { model, sees, here: runsHere(host, model), server: serverOf(host, model), sharing };
+  }
+
+  /** Marks the pictures that must not go to that model, and gives the notice when some went before. */
+  private leaveOutFor(to: PictureReader): AgentEvent | undefined {
+    const { messages } = this.conversation.view;
     const seen = leaveOutUnseen(messages, to);
-    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
-    const text = applied.ok && pictureNotice(messages, seen, to);
-    if (!text) return;
-    this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(model));
-    yield { type: 'notice', text };
+    this.conversation.apply({ kind: 'rewrite', map: () => seen });
+    const text = pictureNotice(messages, seen, to);
+    if (!text) return undefined;
+    this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(to.model));
+    return { type: 'notice', text };
+  }
+
+  /**
+   * The rule on tools' pictures once more, right before a request that leaves this machine is built: a tool may have
+   * taken one in this turn, or the owner turned `[share] toolPictures` off since it began.
+   */
+  private keepToolPictures(): AgentEvent | undefined {
+    if (!this.conversation.view.messages.some((m) => m.role === 'tool' && m.images?.length)) return undefined;
+    const to = this.pictureReader(this.model);
+    return to.here ? undefined : this.leaveOutFor(to);
+  }
+
+  /** `history` as a side request may carry it, by the same rule. */
+  private withoutKeptPictures(history: readonly StoredMessage[]): readonly StoredMessage[] {
+    const to = this.pictureReader(this.model);
+    return to.here ? history : leaveOutUnseen(history, to);
   }
 
   /** The notice that images are gone from this conversation (StoredMessage.imagesGone), the first time it goes on. */
@@ -2681,6 +2920,11 @@ export class Session {
         ? 'An image in this conversation could not be read back from its save, so the model no longer sees it. Attach it again to ask about it.'
         : `${gone} images in this conversation could not be read back from its save, so the model no longer sees them. Attach them again to ask about them.`;
     return { type: 'notice', text: what };
+  }
+
+  /** The reasoning of these replies was refused, or takes too much room: it is never sent again, so requests agree. */
+  private forgetReasoning(replies: CarriedReasoning['replies']) {
+    this.conversation.apply({ kind: 'rewrite', map: (messages) => withReasoningRefused(messages, replies) });
   }
 
   /** Add messages to the end of the conversation (see Conversation's append). */
@@ -2711,12 +2955,13 @@ export class Session {
     | 'stop'
   > {
     const reasoning = reasoningReplay(this.config, this.model);
-    const req = buildRequest({
-      prefix: this.frozenPrefix,
-      history: this.conversation.view.messages,
-      reasoning,
-      model: this.model,
-    });
+    const kept = this.keepToolPictures();
+    const { messages: history } = this.conversation.view;
+    const req = buildRequest({ prefix: this.frozenPrefix, history, reasoning, model: this.model });
+    const carried = this.carriedTo();
+    if (kept) yield kept;
+    let own = carried?.details;
+    let thinkingRefused: string | undefined;
     // The owner's level as this request read it: they may change it while the reply streams.
     const chosenThink = this.think;
     const stepThink = state.noThinkOnce
@@ -2739,7 +2984,7 @@ export class Session {
       const ms = await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
       if (ms) state.earlierLoad = { model: this.model, ms, prevUse: this.lastUseOf(this.model) };
     }
-    yield this.requestEvent(req);
+    yield this.requestEvent(req, own);
     holdModel(this, this.model); // the heavy one may have the turn by now
     let prevUse = this.lastUseOf(this.model);
     const sentAt = Date.now();
@@ -2756,6 +3001,7 @@ export class Session {
     let stoppedBy: ProviderStop | undefined;
     let failed: StepFailure | undefined;
     let failure: unknown;
+    let without: WithoutPictures | undefined;
     let heard = false;
     const sent = !opts.signal.aborted;
     try {
@@ -2775,6 +3021,23 @@ export class Session {
         seed: state.badToolCallRetried || state.cutOffRetried ? undefined : this.seed,
         maxTokens: cap > 0 ? cap : undefined,
         replayThinking: reasoning === 'preserve',
+        ownReasoning: own,
+        onReasoningRefused: () => {
+          own = undefined;
+          if (carried) this.forgetReasoning(carried.replies);
+        },
+        onReasoningLeftOut: () => {
+          own = undefined;
+        },
+        onThinkingRefused: ({ message: reason }, off) => {
+          const { policy } = this.config.thinking;
+          const why = { reason, sent: stepThink, chosen: chosenThink, off, policy };
+          if (!this.toldThinking.has(this.model)) thinkingRefused = thinkingRefusedNotice(this.model, why);
+        },
+        // A picture that the server names is tried without first. When none is named, the reasoning is, then the thinking
+        // field, and then all of it without the picture: a server may refuse each of them and answer only without any. A
+        // conversation that stopped before that was refused in the same way with every later message.
+        blamesPicture: (e) => goOnWithout(e, this.conversation.view.messages, this.model)?.mark.tried,
         refuseTooLong: true,
         cacheKey: this.id,
         extraTools: this.surface?.extras.map(toOllamaTool),
@@ -2792,7 +3055,10 @@ export class Session {
           const server = restartableServer(this.config, this.model);
           if (server) noteServerSeen(server.address);
         }
-        if (state.refusal && ev.type !== 'waiting') state.refusal.answered = true; // the room made was enough
+        if (ev.type !== 'waiting') {
+          if (state.refusal) state.refusal.answered = true; // the room made was enough
+          state.triedWithout = undefined;
+        }
         if (ev.type === 'done') {
           const { earlierLoad } = state;
           state.earlierLoad = undefined;
@@ -2813,6 +3079,10 @@ export class Session {
             if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
           const reload = await this.reloadCause(ev.stats.metrics, { step, prevUse, sentAt, serverStarted });
           if (reload?.notice) yield { type: 'notice', text: reload.notice };
+          if (thinkingRefused) {
+            this.toldThinking.add(this.model);
+            yield { type: 'notice', topic: 'thinking', tone: 'info', text: thinkingRefused };
+          }
           // Out of tokens while still thinking: nothing usable came back.
           const { doneReason } = ev.stats.metrics;
           if (doneReason === 'length' && !m.tool_calls?.length && !m.content.trim() && !state.leftOutCall) {
@@ -2828,6 +3098,7 @@ export class Session {
               watch.tripped,
               undefined,
               reload?.cause,
+              own,
             );
             break;
           }
@@ -2848,8 +3119,12 @@ export class Session {
               byName: state.byName,
               stop: cutOffAt,
             });
+          const kept =
+            carried && ev.reasoningDetails ? { details: ev.reasoningDetails, answered: carried.answered } : undefined;
           yield* this.acceptReply(m, ev.stats, req, {
             state,
+            sentReasoning: own,
+            ownReasoning: kept,
             step,
             stepThink,
             chosenThink,
@@ -2875,11 +3150,26 @@ export class Session {
       const cost = costOfFailed(e, this.model, sent && opts.signal.aborted && !watch.tripped);
       this.recorder.brokenOff(step, stepThink, cost, Date.now() - started);
       const { messages } = this.conversation.view;
-      if (refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
-      if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
+      if (!opts.signal.aborted && !runsHere(this.config.host, this.model))
+        without = goOnWithout(e, messages, this.model);
+      if (!without && refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
+      if (!without && (!watch.tripped || opts.signal.aborted))
+        failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
       this.followRefusedOff();
+    }
+    if (without) {
+      const { messages, says, mark } = without;
+      this.conversation.apply({ kind: 'rewrite', map: () => messages });
+      if (mark.tried === 'unexplained') state.triedWithout = mark;
+      state.partial = '';
+      this.nextStep = 'retry';
+      // Refused before it answers, a request costs nothing. In the middle of a reply, some of that was written.
+      const hadBegun = failure instanceof BackendError && failure.cost !== undefined;
+      const charge = hadBegun ? '. The provider may charge for the part it had already written.' : '';
+      yield { type: 'notice', text: `${says} — trying again${charge}`, discard: true };
+      return 'retry';
     }
     if (failed === 'cut_off') {
       state.cutOffRetried = true;
@@ -3114,6 +3404,9 @@ export class Session {
       chosenThink: Think | undefined;
       reasoning: ReasoningReplay;
       reloadCause?: ReloadCause;
+      /** The reasoning that went with the request, and the reply's own, to be kept with it. */
+      sentReasoning?: SentReasoning;
+      ownReasoning?: OwnReasoning;
     },
   ): Generator<AgentEvent> {
     const { state } = o;
@@ -3129,6 +3422,7 @@ export class Session {
       undefined,
       state.outcomes.splice(0),
       o.reloadCause,
+      o.sentReasoning,
     );
     // Some templates render the conversation differently per think flag, so switching it per step re-reads
     // everything. Only a request that extended the previous one on the same model, whose cache the server
@@ -3151,20 +3445,29 @@ export class Session {
     }
     state.lastThink = o.stepThink;
     state.lastChosenThink = o.chosenThink;
-    // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
+    // evalTokens includes thinking; it stays in the context only when reasoning is replayed, or goes back as it came.
     const { thinking } = m;
-    const thinkTokens =
-      thinking && o.reasoning === 'drop' ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
+    const { ownReasoning } = o;
+    const goesBack = ownReasoning ? sendableDetails(ownReasoning.details).length > 0 : o.reasoning === 'preserve';
+    const thinkTokens = thinking && !goesBack ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
     // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
     // complete, for the transcript a client draws; it is never sent back.
-    const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now(), by: this.model };
+    const stored: StoredMessage = {
+      ...canonicalMessage(m, 'preserve'),
+      at: Date.now(),
+      by: this.model,
+      ...(ownReasoning ? { ownReasoning } : {}),
+    };
     this.add(stored);
     this.answeredBy = this.model;
     // After the reply is stored: the count covers it.
     this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
+    // Reasoning that stayed out of this request alone goes with the next one, on top of this count.
+    if (!o.sentReasoning) this.counted.reasoning -= this.carriedChars(this.conversation.view.messages.length - 1);
     this.countedBy.set(this.model, {
       tokens: this.counted.tokens,
       messages: this.conversation.view.messages,
+      reasoning: this.counted.reasoning,
       estimated: !!stats.metrics.promptEstimated,
     });
     this.underestimate = 1;
@@ -3482,6 +3785,7 @@ export class Session {
     const from = state.handedOverFrom ?? heavy;
     state.handedOverFrom = undefined;
     this.undoUnansweredRoom(state); // made for the heavy model's window
+    this.giveBackPictures(state);
     state.partial = '';
     state.cutOffRetried = false; // the other model gets its own tries at this step
     state.badToolCallRetried = false;
@@ -3547,19 +3851,19 @@ export class Session {
     if (runsHere(host, to)) return;
     const server = serverOf(host, to);
     if (server !== undefined && server === serverOf(host, own)) return;
-    const taint = this.policy.egressTaint();
+    const taint = this.policy.anyRead();
     // Said in a notice, and it may name a file.
     return taint ? { taint: nameInOneLine(taint), place: placeOf(host, to) } : undefined;
   }
 
   /**
-   * Asks where models run, once the conversation has read a secret or something the owner keeps on this Mac: until the
-   * server has said so, sendsOutTo takes them to run elsewhere. Without a `model`, as when a command or a subagent may
-   * yet name any, all the servers on this Mac are asked; with one, only the server that can say it. A stop, or a server
-   * that takes too long, ends the wait, and what it hasn't said stays unknown.
+   * Asks where models run, once the conversation has read a secret, a file outside the project or something the owner
+   * keeps on this Mac: until the server has said so, sendsOutTo takes them to run elsewhere. Without a `model`, as when
+   * a command or a subagent may yet name any, all the servers on this Mac are asked; with one, only the server that can
+   * say it. A stop, or a server that takes too long, ends the wait, and what it hasn't said stays unknown.
    */
   async learnWhereModelsRun(signal?: AbortSignal, model?: string): Promise<void> {
-    if (!this.policy.egressTaint() && !keptBack(false, this.carries()).length) return;
+    if (!this.policy.anyRead() && !keptBack(false, this.carries()).length) return;
     const { host } = this.config;
     const places =
       model === undefined ? placesToAsk(host) : [whereToAsk(host, routeModel(this.config, model)) ?? []].flat();
@@ -3580,7 +3884,7 @@ export class Session {
   /**
    * Why nothing goes to this session's model until the owner chooses one with /model or /heavy. It runs elsewhere, and
    * the conversation holds something they keep on this Mac, as one does that was on a local model before. Or another
-   * window read a secret with a model of its own, and nobody chose to send that here.
+   * window read a secret or a file outside the project with a model of its own, and nobody chose to send that here.
    */
   async secretHeldBack(signal?: AbortSignal): Promise<string | undefined> {
     const { host } = this.config;
@@ -3590,7 +3894,7 @@ export class Session {
     if (kinds.length && !signal?.aborted) return new KeptBack(kinds, model).message;
     if (!this.egress.fromElsewhere) return;
     await this.learnWhereModelsRun(signal);
-    const taint = this.policy.egressTaint();
+    const taint = this.policy.anyRead();
     if (!taint || runsHere(host, model)) return;
     const server = serverOf(host, model);
     const last = answeredBy(this.conversation.view.messages);
@@ -3799,6 +4103,9 @@ export class Session {
       get searchOff() {
         return s.searchOff;
       },
+      get ephemeral() {
+        return s.ephemeral;
+      },
       get unattended() {
         return s.unattended;
       },
@@ -3830,7 +4137,7 @@ export class Session {
         return s.history;
       },
       visibleTools: () => s.visibleTools(),
-      approval: (tool, args, risk, taint, recovered) => s.needsApproval(tool, args, risk, { taint, recovered }),
+      approval: (tool, args, risk, egress, recovered) => s.needsApproval(tool, args, risk, { egress, recovered }),
       recovered: (call) => s.textCalls.has(call),
       unread: (call) => s.unreadArguments.get(call),
       ctx: (signal, approved) => s.ctx(signal, approved),
@@ -3908,6 +4215,16 @@ const REPLY_ROOM = 8192;
  * room, which the server had to read anew.
  */
 const SUMMARY_ROOM = 4096;
+
+/** About the most tokens a summary takes in the conversation, for how much of it a compaction keeps beside it. */
+const SUMMARY_SIZE = 1500;
+
+/**
+ * The least reasoning, in tokens, that is worth leaving out of a context of `budget` for the room. After a long paste,
+ * with 2000 tokens of reasoning a step, taking any that was longer than a summary made up to 7 summaries in 27 steps,
+ * and 14 steps of 15 went without the reasoning of the one before.
+ */
+const reasoningWorthRoom = (budget: number): number => Math.max(SUMMARY_SIZE, budget * 0.15);
 
 /**
  * The share of the usual room that messages get when they are cut again for the same model, so the next cut is further

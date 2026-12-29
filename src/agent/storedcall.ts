@@ -4,7 +4,7 @@ import { resolveToolName } from '../llm/toolnames';
 import { effectTool } from '../tools/assistant/effecttools';
 import { CALL_TOOL } from '../tools/meta';
 import { registeredTools } from '../tools/traits';
-import { asSent, canonicalArguments, unwrapCall } from './request';
+import { asSent, canonicalArguments, unwrapCall } from './callargs';
 import { asAnswered, wasInterrupted, withoutEditedNote } from './toolcall';
 
 /**

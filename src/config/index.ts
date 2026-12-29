@@ -186,8 +186,8 @@ export interface Config {
     deny: string[];
     ask: string[];
     /**
-     * Once a conversation has read a secret or a file outside the project, network calls ask first, even in auto
-     * mode and under allow rules (src/agent/egress.ts). Only the user's config can turn it off, not a project file.
+     * Once a conversation has read a secret, network calls ask first, even in auto mode and under allow rules
+     * (src/agent/egress.ts). Only the user's config can turn it off, not a project file.
      */
     askNetworkAfterSecrets: boolean;
   };
@@ -254,8 +254,12 @@ export interface Config {
   };
   /** What the assistant may look at by itself. */
   sources: { calendar: boolean; reminders: boolean; mail: boolean };
-  /** What may go to a model that isn't on this Mac, and the calendar also into the words of a web search (sharedKinds). */
-  share: { calendar: boolean; mail: boolean };
+  /**
+   * What may go to a model that isn't on this Mac, and the calendar also into the words of a web search (sharedKinds).
+   * toolPictures: the pictures quail's tools take of pages, mockups, 3D views and picture files
+   * (src/agent/sharedpicture.ts).
+   */
+  share: { calendar: boolean; mail: boolean; toolPictures: boolean };
   /** The owner's mail account, written by `quail mail setup`. The password is never here. */
   mail: {
     address: string;
@@ -468,7 +472,7 @@ export const DEFAULTS: Config = {
     travelFrom: '',
   },
   sources: { calendar: false, reminders: false, mail: false },
-  share: { calendar: true, mail: false },
+  share: { calendar: true, mail: false, toolPictures: false },
   mail: { address: '', user: '', imap: '', smtp: '', trust: '' },
   providers: DEFAULT_PROVIDERS,
 };
@@ -899,6 +903,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [share]                        # what may go to a model that isn't on this Mac
 # calendar = true              # also into the words of a web search
 # mail = false
+# toolPictures = false        # pictures of web pages, mockups, 3D views and picture files (the screen tool's never go)
 
 [mail]                         # your mail account, written by quail mail setup; the password is not here
 # address = ""
@@ -953,7 +958,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # allow = ["run_command(npm test*)", "edit_file(src/**)"]
 # deny  = ["run_command(git push*)", "read_file(.env*)"]
 # ask   = ["write_file"]
-# askNetworkAfterSecrets = true  # after a secret or outside-the-project read, network calls ask even in auto mode
+# askNetworkAfterSecrets = true  # after a secret is read, network calls ask first, even in auto mode
 
 [checks]                       # code mode; also per project in .quail/settings.toml
 # afterEdit = "npx tsc --noEmit"   # after every edit; failures are shown to the model

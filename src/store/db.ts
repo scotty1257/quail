@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import { asEggLook, type EggLook } from '../art/egglook';
 import { rankActions } from '../interaction/actionsearch';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import { searchableText, searchableToolText } from '../interaction/strip';
@@ -231,6 +232,8 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'todos', 'effect', 'INTEGER');
     // The clones pinned to the top of quail web's Projects page, and when (ms since the epoch).
     handle.exec('CREATE TABLE IF NOT EXISTS pinned_projects (name TEXT PRIMARY KEY, pinned_at INTEGER NOT NULL)');
+    // The eggs their owner chose for clones on that page, each an EggLook as JSON.
+    handle.exec('CREATE TABLE IF NOT EXISTS project_eggs (name TEXT PRIMARY KEY, look TEXT NOT NULL)');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
@@ -1231,6 +1234,32 @@ export function pinProject(name: string, pinned: boolean): void {
 export function pinnedProjects(): Map<string, number> {
   const rows = getDb().prepare('SELECT name, pinned_at AS pinnedAt FROM pinned_projects').all();
   return new Map((rows as { name: string; pinnedAt: number }[]).map((row) => [row.name, row.pinnedAt]));
+}
+
+/** Gives the clone called `name` this egg, or without one the egg of its name. As with pinProject, any name is taken. */
+export function setProjectEgg(name: string, egg: EggLook | undefined): void {
+  if (egg)
+    getDb().prepare('INSERT OR REPLACE INTO project_eggs (name, look) VALUES (?, ?)').run(name, JSON.stringify(egg));
+  else getDb().prepare('DELETE FROM project_eggs WHERE name = ?').run(name);
+}
+
+/** The eggs chosen for clones, by the clone's name. One that can't be read is left out, so its clone has its own. */
+export function projectEggs(): Map<string, EggLook> {
+  const rows = getDb().prepare('SELECT name, look FROM project_eggs').all() as { name: string; look: string }[];
+  return new Map(
+    rows.flatMap(({ name, look }) => {
+      const egg = savedLook(look);
+      return egg ? [[name, egg] as const] : [];
+    }),
+  );
+}
+
+function savedLook(json: string): EggLook | undefined {
+  try {
+    return asEggLook(JSON.parse(json));
+  } catch {
+    return undefined;
+  }
 }
 
 /** A saved conversation with a reply its owner has not seen, as much of it as a list or a menu names it by. */

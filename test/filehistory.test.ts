@@ -153,6 +153,21 @@ describe('FileHistory', () => {
   });
 });
 
+describe('a call that asks as a write does but writes nothing (ask_expert)', () => {
+  it('is not measured: what the owner saves while it runs is theirs, so a rewind asks about it', async () => {
+    const { cwd, history } = project('fh-never');
+    await history.startTurn('ask', 0);
+    await inBracket(history, { name: 'run_command', risk: 'exec' }, () => writeFileSync(join(cwd, 'made.txt'), 'm\n'));
+    await inBracket(history, { name: 'ask_expert', risk: 'write', never: true }, () =>
+      writeFileSync(join(cwd, 'a.txt'), 'mine\n'),
+    );
+    await inBracket(history, { name: 'run_command', risk: 'exec' }, () => {});
+    await history.endTurn();
+    const [cp] = await history.checkpoints();
+    expect((await history.planRestore(cp)).conflicts).toEqual(['a.txt']);
+  });
+});
+
 describe('a subagent’s forwarded history', () => {
   it('takes no checkpoints of its own, and undoes into its parent’s conversation', async () => {
     const { history } = project('fh-child');

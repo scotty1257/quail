@@ -89,6 +89,8 @@ export type Readied = PreparedMessage | { refused: string };
 export interface Reader {
   cwd: string;
   rules: Rules;
+  /** False when the model has no read_file (ask mode): a note on a document then doesn't tell it to use it. */
+  readsFiles?: boolean;
 }
 
 /** What readyMessage reads of a Session. */
@@ -97,6 +99,7 @@ export interface ReadySession {
   model: string;
   config: Config;
   settings: { rules: Rules };
+  tools: { name: string }[];
   /** Session.retrySettings: the project's rules can be back since the last message, and they cover this one too. */
   retrySettings(): void;
   /** Why the message goes to `model` and not to the one its command names (readyOn), said with a refusal of `model`'s. */
@@ -120,7 +123,7 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
   const carried = draft.images ?? [];
   const input = draft.input === undefined ? '' : (draft.text ? inputBlock : untypedBlock)(draft.input);
   if (!draft.own) return { text: draft.text + input, ...(carried.length ? { images: carried } : {}) };
-  const { cwd, rules } = reader;
+  const { cwd, rules, readsFiles } = reader;
   const { typed } = draft;
   // A retried or edited message keeps its input block after the owner's words: only the words before it are read.
   const { owned: value, input: kept } = splitInput(draft.text);
@@ -128,7 +131,7 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
   // The input's paths are also kept as unread: a second guard for a retry, which splits the stored words again.
   const notOwned = [...unread, ...(draft.input === undefined ? [] : namedPaths(draft.input))];
   const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots, cwd) : undefined;
-  const mentions = expandMentions(value, cwd, rules, refuses, unread);
+  const mentions = expandMentions(value, cwd, rules, refuses, unread, readsFiles);
   const att = sender.barePaths
     ? extractImages(value, cwd, rules, unread, refuses)
     : readImageMentions(value, cwd, rules, refuses, unread);
@@ -169,7 +172,8 @@ export async function readyMessage(
   if (draft.images?.some((image) => !isBase64(image))) return { refused: UNREADABLE_IMAGE };
   if (draft.images?.some((image) => !imageMimeOf(image))) return { refused: OTHER_IMAGE_TYPE };
   s.retrySettings();
-  const prepared = prepareMessage(draft, { cwd: s.cwd, rules: s.settings.rules }, sender);
+  const readsFiles = s.tools.some((tool) => tool.name === 'read_file');
+  const prepared = prepareMessage(draft, { cwd: s.cwd, rules: s.settings.rules, readsFiles }, sender);
   if (!prepared.images) return prepared;
   const blind = await vision(routeModel(s.config, s.model), s.config);
   return blind ? { refused: [s.kept, blind].filter(Boolean).join(' ') } : prepared;

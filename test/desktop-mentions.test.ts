@@ -1,4 +1,5 @@
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -164,8 +165,11 @@ describe('@mentions from a client of the hub', () => {
   });
 
   it('attaches it for the desktop app as the terminal does, and counts it as read outside the project', async () => {
+    // In the home folder: what is in a system temp folder is not outside the project (inTempFolder).
+    const file = join(homedir(), 'key.txt');
+    writeFileSync(file, 'the outside words\n');
     const c = await conversation({ operator: true });
-    await c.say(`read @${join(outside, 'key.txt')}`);
+    await c.say(`read @${file}`);
     expect(sent()).toContain('the outside words');
     expect(userTaint(sent(), cwd)).toContain('outside the project');
   });

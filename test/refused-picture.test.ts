@@ -103,10 +103,40 @@ describe('a picture the model server refused', TURNS, () => {
   it('is left out too when the server gives no reason, and both are told just that', async () => {
     const s = await session();
     hosted.script = [{ error: { status: 400, message: 'Provider returned error' } }, { content: 'Four.' }];
-    await expect(say(s, 'what is this?', [PNG])).rejects.toThrow(/didn't say why.*may be the picture.*\/retry/);
+    await expect(say(s, 'what is this?', [PNG])).rejects.toThrow(/It may be the picture, so.*\/retry/);
     await say(s, 'never mind, 2+2?');
     expect(lastRequest()).not.toContain('base64,');
     expect(lastRequest()).toContain('the model server refused the message and gave no reason');
+  });
+
+  it.each([
+    'messages.5.content: Input should be a valid string',
+    "Invalid 'messages[5]'. Image URLs are only allowed for messages with role 'user', but this one has role 'tool'.",
+    'prompt is too long: 210000 tokens > 200000 maximum',
+  ])('is left out too when only the provider behind OpenRouter gives a reason that names none: %s', async (words) => {
+    const s = await session();
+    const raw = JSON.stringify({ error: { message: words } });
+    hosted.script = [
+      { error: { status: 400, message: 'Provider returned error', metadata: { raw } } },
+      { content: 'Four.' },
+    ];
+    const failed = await say(s, 'what is this?', [PNG]).catch((e: Error) => e.message);
+    expect(failed).toContain(words);
+    expect(failed).toMatch(/may be the picture.*\/retry/);
+    await say(s, 'never mind, 2+2?');
+    expect(lastRequest()).not.toContain('base64,');
+  });
+
+  it.each([
+    ['no reason', undefined],
+    ['a reason of the provider’s that names none', 'messages.5.content: Input should be a valid string'],
+  ])('is left out too when the refusal comes in the stream with %s', async (_, raw) => {
+    const s = await session();
+    const error = { code: 400, message: 'Provider returned error', ...(raw && { metadata: { raw } }) };
+    hosted.script = [{ streamErrorValue: error }, { content: 'Four.' }];
+    await expect(say(s, 'what is this?', [PNG])).rejects.toThrow(/It may be the picture, so/);
+    await say(s, 'never mind, 2+2?');
+    expect(lastRequest()).not.toContain('base64,');
   });
 
   it('keeps going when the refusal is about something else, and nothing is said of it', async () => {
@@ -204,7 +234,7 @@ describe('a conversation with pictures on a model that can’t see them', TURNS,
     hosted.script = [{ content: 'A pixel.' }, vague, { content: 'Four.' }, { content: 'Six.' }, { content: 'Red.' }];
     await say(s, 'what is this?', [PNG]);
     s.model = 'fake/other';
-    await expect(say(s, '2+2?')).rejects.toThrow(/didn't say why.*may be the pictures sent earlier.*\/retry/);
+    await expect(say(s, '2+2?')).rejects.toThrow(/It may be the pictures sent earlier.*\/retry/);
     await say(s, '2+2?');
     expect(lastRequest()).not.toContain('base64,');
     const first = lastRequest();
@@ -298,6 +328,19 @@ describe('what a refusal says about the pictures', () => {
     ['Internal Server Error', 500, undefined],
   ])('%s (%i)', (message, status, fault) => {
     expect(pictureFault(error(message, status))).toBe(fault);
+  });
+
+  it('is none that a provider names only to say how long the conversation is', () => {
+    const vllm =
+      'The decoder prompt (length 210000) is longer than the maximum model length of 200000. Make sure that ' +
+      '`max_model_len` is no smaller than the number of text tokens plus multimodal tokens. For image inputs, the ' +
+      'number of image tokens depends on the number of images.';
+    expect(contextOverflow(vllm)).toEqual({ tokens: undefined, window: 200_000 });
+    expect(pictureFault(error(vllm, 400))).toBeUndefined();
+    // Told by the provider alone, it may still be the picture: only the size of it was too much for the window.
+    const said = 'x 400: Provider returned error';
+    const behind = new BackendError(`${said}: ${vllm}`, 'bad_request', 400, undefined, { said });
+    expect(pictureFault(behind)).toBe('unexplained');
   });
 
   it.each([

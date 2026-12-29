@@ -20,12 +20,10 @@ import { FakeOpenAI } from './fake-openai';
 /**
  * A picture a tool took (a screenshot) goes to a local model that can see it, and to nobody else: README says so. The
  * tool itself is refused one on a hosted model, but the picture stayed in the conversation, and went out with it when
- * the conversation moved to a hosted model (#351).
+ * the conversation moved to a hosted model (#351). What the owner can let out is in test/shared-tool-pictures.test.ts.
  */
 const HOSTED = 'https://api.hosted.test';
-const RIVAL = 'https://api.rival.test';
 const hosted = new FakeOpenAI('openai');
-const rival = new FakeOpenAI('openai');
 const local = new FakeOpenAI('llama');
 const TURNS = { timeout: 30_000 };
 const SHOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -33,32 +31,30 @@ const MINE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDw
 const KEPT =
   'hosted/m1 is a hosted model, so the pictures that tools took in this conversation, such as screenshots, are not sent to it. To show it one, attach the picture to a message.';
 const NOTE = '[the picture with this message is left out: this model is not sent the pictures that tools take]';
+/** The same for a hosted model, which may have been sent other tools' pictures. */
+const HOSTED_NOTE = '[the picture with this message is left out: this model may not be sent it]';
 let cwd = '';
 
 beforeAll(async () => {
   await hosted.start();
-  await rival.start();
   await local.start();
 });
 afterAll(async () => {
   await hosted.close();
-  await rival.close();
   await local.close();
 });
 beforeEach(() => {
   hosted.reset();
-  rival.reset();
   local.reset();
   local.vision = true;
   store.closeDb();
   store.getDb(join(mkdtempSync(join(tmpdir(), 'quail-privacy-db-')), 'quail.db'));
   cwd = mkdtempSync(join(tmpdir(), 'quail-privacy-'));
-  // The hosted providers' addresses go to the fake servers on this machine; nothing leaves it.
+  // The hosted provider's address goes to the fake server on this machine; nothing leaves it.
   const real = globalThis.fetch;
   vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.startsWith(HOSTED)) return real(hosted.base + url.slice(HOSTED.length), init);
-    if (url.startsWith(RIVAL)) return real(rival.base + url.slice(RIVAL.length), init);
     return real(input, init);
   });
 });
@@ -80,7 +76,7 @@ const camera = defineTool({
       : { output: "This model can't see images.", summary: 'no vision', isError: true },
 });
 
-/** A tool that gives its picture to whichever model called it. */
+/** A tool quail doesn't know, which gives its picture to whichever model called it. */
 const postcard = defineTool({
   name: 'postcard',
   description: 'Shows a postcard.',
@@ -105,7 +101,6 @@ function session(over: Partial<Config> = {}, saved: Partial<Parameters<typeof cr
   config.providers = {
     ...config.providers,
     hosted: { baseUrl: `${HOSTED}/v1`, apiKey: 'test-key' },
-    rival: { baseUrl: `${RIVAL}/v1`, apiKey: 'test-key' },
     near: { kind: 'llama-server', baseUrl: `${local.base}/v1` },
     // The same server under a second name, which quail has not asked yet whether it sees.
     restarted: { kind: 'llama-server', baseUrl: `${local.base}/v1` },
@@ -151,7 +146,7 @@ describe('a picture a tool took under a local model', TURNS, () => {
     hosted.script = [{ content: 'Four.' }, { content: 'Six.' }];
     expect(await say(s, '2+2?')).toEqual([KEPT]);
     expect(sent(hosted)[0]).not.toContain(SHOT);
-    expect(sent(hosted)[0]).toContain(NOTE);
+    expect(sent(hosted)[0]).toContain(HOSTED_NOTE);
     // The owner's own picture is theirs to send, and they sent it.
     expect(sent(hosted)[0]).toContain(MINE);
     expect(await say(s, '3+3?')).toEqual([]);
@@ -258,46 +253,18 @@ describe('a picture a tool took under a local model', TURNS, () => {
 });
 
 describe('a picture a tool gave to the model that is answering', TURNS, () => {
-  /** A conversation on a hosted model that a tool has given a picture. */
-  async function posted(): Promise<Session> {
+  it('stays here when the model is hosted and quail doesn’t know the tool, in that turn and later ones', async () => {
     const s = session({}, { model: 'hosted/m1' });
-    hosted.script = [call('postcard'), { content: 'A beach.' }];
-    expect(await say(s, 'Show me a postcard.')).toEqual([]);
-    // In the turn that made it, the model reads it.
-    expect(sent(hosted).at(-1)).toContain(SHOT);
-    return s;
-  }
-
-  it('still goes to it in later turns, and to another model at the same provider', async () => {
-    const s = await posted();
-    hosted.script = [{ content: 'Blue.' }, { content: 'Two.' }];
+    hosted.script = [call('postcard'), { content: 'A beach.' }, { content: 'Blue.' }];
+    expect(await say(s, 'Show me a postcard.')).toEqual([KEPT]);
+    expect(sent(hosted)[1]).toContain(HOSTED_NOTE);
     expect(await say(s, 'What colour is the sea?')).toEqual([]);
-    expect(sent(hosted).at(-1)).toContain(SHOT);
+    const again = session({}, { ...savedConversation(store.loadSession(s.id)), model: 'hosted/m1' });
+    hosted.script = [{ content: 'Four.' }];
+    expect(await say(again, '2+2?')).toEqual([]);
+    expect(sent(hosted)).toHaveLength(4);
+    for (const request of sent(hosted)) expect(request).not.toContain(SHOT);
     expect(sent(hosted)[2].startsWith(sent(hosted)[1].slice(0, -1))).toBe(true);
-    s.model = 'hosted/m2';
-    expect(await say(s, 'How many boats?')).toEqual([]);
-    expect(sent(hosted).at(-1)).toContain(SHOT);
-  });
-
-  it('still goes to it when the conversation is opened again', async () => {
-    const { id } = await posted();
-    const s = session({}, { ...savedConversation(store.loadSession(id)), model: 'hosted/m1' });
-    hosted.script = [{ content: 'Blue.' }];
-    expect(await say(s, 'What colour is the sea?')).toEqual([]);
-    expect(sent(hosted).at(-1)).toContain(SHOT);
-  });
-
-  it('is kept from another provider, and goes again once the conversation is back', async () => {
-    const s = await posted();
-    s.model = 'rival/m1';
-    rival.script = [{ content: 'Four.' }];
-    expect(await say(s, '2+2?')).toEqual([KEPT.replace('hosted/m1', 'rival/m1')]);
-    expect(sent(rival)[0]).not.toContain(SHOT);
-    expect(sent(rival)[0]).toContain(NOTE);
-    s.model = 'hosted/m1';
-    hosted.script = [{ content: 'Blue.' }];
-    expect(await say(s, 'What colour is the sea?')).toEqual([]);
-    expect(sent(hosted).at(-1)).toContain(SHOT);
   });
 
   it('still goes to a llama-server that can’t say for a moment whether it sees', async () => {
@@ -336,6 +303,14 @@ describe('which of a tool’s pictures are left out', () => {
     expect(leaveOutUnseen([second], to('a', true, 'http://127.0.0.1:2'))).toEqual([shot]);
     expect(leaveOutUnseen([second], to('a', undefined, HOME))).toEqual([shot]);
     expect(leaveOutUnseen([shot], to('a', undefined, HOME))[0]).toBe(shot);
+  });
+
+  it('and says so in the words for the model that reads it, whichever it was kept from first', () => {
+    const [kept] = leaveOutUnseen([shot], to('a', undefined));
+    expect(leftOutNote(kept, 'openrouter/x/y')).toBe(HOSTED_NOTE);
+    const [keptFromHosted] = leaveOutUnseen([shot], to('openrouter/x/y', undefined));
+    expect(leftOutNote(keptFromHosted)).toBe(HOSTED_NOTE);
+    expect(leftOutNote(keptFromHosted, 'a')).toBe(NOTE);
   });
 
   it('one that was saved before quail noted where it went, or for a server without an address', () => {

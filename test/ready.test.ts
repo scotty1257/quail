@@ -1,4 +1,5 @@
 import { mkdirSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { userTaint } from '../src/agent/egress';
@@ -7,6 +8,7 @@ import { stripContext } from '../src/attachments';
 import type { Config } from '../src/config';
 import type { Rules } from '../src/settings';
 import { tempDir } from './helpers';
+import { docx, para } from './office-files';
 
 const noRules: Rules = { allow: [], deny: [], ask: [] };
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -33,7 +35,8 @@ const reader = (cwd: string, rules = noRules) => ({ cwd, rules });
 /** A session as readyMessage reads it, for a model that sees images unless `blind`. */
 function session(cwd: string, o: { model?: string; aliases?: Record<string, string> } = {}) {
   const config = { host: 'http://127.0.0.1:1', aliases: o.aliases } as unknown as Config;
-  return { cwd, model: o.model ?? 'small', config, settings: { rules: noRules }, retrySettings: () => {} };
+  const tools = [{ name: 'read_file' }];
+  return { cwd, model: o.model ?? 'small', config, settings: { rules: noRules }, tools, retrySettings: () => {} };
 }
 const sees = () => Promise.resolve(undefined);
 const blind = (model: string) => Promise.resolve(`${model} can't see images: switch with /model`);
@@ -193,7 +196,7 @@ describe('prepareMessage', () => {
 
   it('says where an image from outside the project came from, so the egress guard sees it', () => {
     const cwd = project();
-    const passport = join(tempDir('private'), 'passport.png');
+    const passport = join(homedir(), 'passport.png'); // a temp folder would not count (inTempFolder)
     writeFileSync(passport, PNG);
     const got = prepareMessage(own(`what is ${passport}`), reader(cwd), TERMINAL);
     expect(got.images).toHaveLength(1);
@@ -225,6 +228,16 @@ describe('readyMessage', () => {
     const got = await readyMessage(s, own('look at @a.txt'), AT_ONLY, sees);
     expect(got).toMatchObject({ ownWords: 'look at @a.txt' });
     expect(JSON.stringify(got)).not.toContain('alpha');
+  });
+
+  it('names read_file for a document only when the model has it, which it does not in ask mode', async () => {
+    const s = session(project());
+    writeFileSync(join(s.cwd, 'letter.docx'), docx(para('hello')));
+    const words = async () => JSON.stringify(await readyMessage(s, own('read @letter.docx'), AT_ONLY, sees));
+    expect(await words()).toContain('it is a Word document, which read_file opens');
+    s.tools = [];
+    expect(await words()).toContain('it is a Word document, not text');
+    expect(await words()).not.toContain('read_file');
   });
 
   it('sends the images when the model can see', async () => {

@@ -1380,12 +1380,13 @@ describe('the message box on the page', () => {
           await new Promise((r) => setTimeout(r, 5));
         });
       const sends = (p: { methods: string[] }) => p.methods.filter((m) => m === 'turn.submit').length;
-      const REFUSED = '“what now?” was not mentioned, because after an @';
+      const NAME = 'evil\u202etxt.sh';
+      const REFUSED = '“evil\\u202etxt.sh” was not mentioned, because its name';
 
       it('holds an Enter pressed right after once, with the reason still on the page, as a refused picture does', async () => {
         const p = await inApp();
-        await p.drag('drop', [text('what now?')]);
-        await p.paths(['what now?']);
+        await p.drag('drop', [text(NAME)]);
+        await p.paths([NAME]);
         expect(p.errors).toEqual([expect.stringContaining(REFUSED)]);
         await enter(p);
         expect(sends(p)).toBe(0);
@@ -1397,9 +1398,9 @@ describe('the message box on the page', () => {
 
       it('holds an Enter that waits for its path, and the next one goes', async () => {
         const p = await inApp();
-        await p.drag('drop', [text('what now?')]);
+        await p.drag('drop', [text(NAME)]);
         await enter(p);
-        await p.paths(['what now?']);
+        await p.paths([NAME]);
         expect(sends(p)).toBe(0);
         expect(p.errors).toEqual([expect.stringContaining(REFUSED)]);
         await enter(p);
@@ -1408,18 +1409,19 @@ describe('the message box on the page', () => {
 
       it('says why to an owner who has gone to another conversation, and again when they are back', async () => {
         const p = await inApp();
-        await p.drag('drop', [text('what now?')]);
+        await p.drag('drop', [text(NAME)]);
         for (const { root } of mounted) await act(async () => root.render(null));
         const there: string[] = [];
         const b = composer('s2', { onError: (m) => there.push(m) });
-        await p.paths(['what now?']);
+        await p.paths([NAME]);
         expect(there).toEqual([
           expect.stringContaining(`A file for another conversation was not mentioned. ${REFUSED}`),
         ]);
         b.leave();
         const back: string[] = [];
         composer('s1', { onError: (m) => back.push(m) });
-        expect(back).toEqual([expect.stringMatching(/^“what now\?” was not mentioned/)]);
+        expect(back).toEqual([expect.stringContaining(REFUSED)]);
+        expect(back[0]).toMatch(/^“evil/);
         forgetUnsent();
       });
     });

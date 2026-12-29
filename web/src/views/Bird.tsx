@@ -28,9 +28,9 @@ export function BirdAndEgg(): ReactNode {
 }
 
 /**
- * The top row of a conversation's chat area: its title and its actions (the terminal button, the Share menu), in a
- * slim row of their own above the transcript, so no text scrolls under them at any width and they stay below the
- * phone's top bar. It holds no egg: the busy line's egg is the conversation's only one.
+ * The top row of a conversation's chat area: its title and its actions (the terminal and theme buttons, the Share
+ * menu), in a slim row of their own above the transcript, so no text scrolls under them at any width and they stay
+ * below the phone's top bar. It holds no egg: the busy line's egg is the conversation's only one.
  */
 export function ChatCorner({ children }: { children?: ReactNode }): ReactNode {
   return <div className="chat-corner">{children}</div>;

@@ -169,7 +169,16 @@ function harness(tools: ToolDef[], o: Setting = {}) {
   const policy = new EgressPolicy({ ...session, conversation: { view: { messages } } });
   const host: ToolRunnerHost = {
     ...session,
-    ...{ policy, background, mode: 'chat', searchOff: false, planMode: false, plan: [], unsandboxed: [] },
+    ...{
+      policy,
+      background,
+      mode: 'chat',
+      searchOff: false,
+      planMode: false,
+      plan: [],
+      unsandboxed: [],
+      ephemeral: false,
+    },
     model: o.model ?? 'local/m',
     unattended: !!background || !!o.scheduled,
     auto: o.auto ?? false,
@@ -901,6 +910,9 @@ describe('every tool in the background', () => {
       'not in the background': here([
         ...['memory delete', 'notes delete', 'todos delete', 'fetch_url'],
         ...['apps', 'look', 'screenshot', 'click', 'type', 'key', 'scroll', 'focus'].map((a) => `screen ${a}`),
+        ...['open', 'look', 'click', 'type', 'key', 'scroll', 'back', 'console', 'screenshot', 'close'].map(
+          (a) => `browser ${a}`,
+        ),
         ...['open', 'info', 'view', 'zoom', 'pan', 'clip', 'color', 'select', 'flag'].map((a) => `view3d ${a}`),
         ...['view3d snapshot', 'view3d reset', 'mockup show', 'mockup look', 'mockup list', 'mockup remove'],
         ...['generate_image', 'ask_user', 'edit_file', 'write_file', 'jobs list', 'jobs output', 'jobs kill'],
@@ -1038,7 +1050,7 @@ describe('a session', () => {
     const { approval } = (s as unknown as { runnerHost(): ToolRunnerHost }).runnerHost();
     const { tool } = mail({ traits: traitsFor({ sendsOut: true }) });
     expect(approval(tool, {}, 'write', undefined)).toEqual({ ask: false });
-    expect(approval(tool, {}, 'write', 'read your mail').reason).toContain('read your mail');
+    expect(approval(tool, {}, 'write', { read: 'read your mail' }).reason).toContain('read your mail');
   });
 
   it('acts for its own conversation, also after /clear and through a subagent', async () => {

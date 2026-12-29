@@ -5,6 +5,7 @@ import {
   ASTRYX,
   args,
   CSS,
+  compoundsOf,
   contrast,
   declared,
   declaredAtTop,
@@ -17,6 +18,7 @@ import {
   type Rule,
   resolveVars,
   rulesOf,
+  simplesOf,
   THEMES,
   type Theme,
   themeValue,
@@ -978,6 +980,24 @@ function unkeyedAfterHas(css: string): string[] {
     });
 }
 
+/** The boxes that hold the whole transcript, from the shell in. */
+const AROUND_TRANSCRIPT =
+  /^(?::root|html|body|#root|\.astryx-app-shell|\.astryx-layout-content|\[role="main"\]|\.chat-area|\.conversation|\.conversation-row|\.astryx-chat-layout|\.chat-messages|\.transcript)(?![\w-])/;
+
+/** The selectors that ask `:has()` of a box around the transcript to style something else in it. */
+function reachesPastHas(css: string): string[] {
+  // What the box follows, inside :is(… ~ *), is asked of its sibling.
+  const asks = (compound: string) =>
+    AROUND_TRANSCRIPT.test(compound) && simplesOf(compound).some((s) => /^:(?:has|not\(:has)\(/.test(s));
+  return rulesOf(css)
+    .flatMap((r) => r.selectors)
+    .filter((selector) =>
+      compoundsOf(selector)
+        .slice(0, -1)
+        .some(({ compound }) => asks(compound)),
+    );
+}
+
 describe('the phone drawer', () => {
   it('lets neither its rows nor the divider above Recent shrink away when the list is long', () => {
     const drawer = rulesOf(CSS).flatMap((r) => r.selectors.filter((x) => x.includes('nav:has(.shell-foot)) >')));
@@ -999,6 +1019,20 @@ describe('what a rule after :has() is for', () => {
       unkeyedAfterHas('.a > :has(.b) {} .a:has(.b) > .c:hover {} .a:has(.b) > :where(div):first-child {}'),
     ).toEqual([]);
     expect(unkeyedAfterHas(CSS)).toEqual([]);
+  });
+
+  /*
+   * An element Chromium has tested a `:has()` on is asked again at every change under it, and everything in it that the
+   * list above names is restyled. The boxes around the transcript hold the whole conversation and the message box, so
+   * a letter typed into one of 300 exchanges took 80 ms of styles; with no such rule on them it takes 2.
+   */
+  it('is never the boxes around the transcript, so a letter typed does not restyle the conversation', () => {
+    expect(
+      reachesPastHas(
+        '.conversation:has(.a) > .b {} .astryx-app-shell:not(:has(.a)) .b {} [role="main"]:has(.a) {} .dock:has(.a) .b {}',
+      ),
+    ).toEqual(['.conversation:has(.a) > .b', '.astryx-app-shell:not(:has(.a)) .b']);
+    expect(reachesPastHas(CSS)).toEqual([]);
   });
 });
 

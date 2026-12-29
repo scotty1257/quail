@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WORK_CUT_SHORT, withWorkCutShort } from '../src/agent/steer';
+import { expertAsk } from '../src/interaction/expertask';
 import { Announcer } from '../web/src/announcer';
 import type { Connection, EventFrame, Follower } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
@@ -337,6 +338,27 @@ describe('an approval', () => {
       'Quail needs your approval. Allow create_issue? Argument 1 of 2, close: true. ' +
         'Argument 2 of 2, title: Crash, new line, close: false',
     ]);
+  });
+
+  it('says who a question to the expert goes to, with which files, and what it asks', async () => {
+    const p = await opened();
+    p.start('t1');
+    const ask = (id: string, files: string[], question: string) =>
+      p.asks(id, {
+        tool: 'ask_expert',
+        label: 'x',
+        preview: expertAsk({ model: 'openrouter/acme/big', files, question }),
+      });
+    ask('d1', ['a.ts, 40 bytes', 'b.ts, 1.2 KB'], 'Why does it fail?\nIt says ENOENT.');
+    ask('d2', [], 'Which of the two designs? '.repeat(30));
+    expect(p.said[0]).toBe(
+      'Quail needs your approval. Ask the expert? To openrouter/acme/big, a hosted model. ' +
+        'With these files: a.ts, 40 bytes. b.ts, 1.2 KB. The question: Why does it fail?, new line, It says ENOENT.',
+    );
+    expect(p.said[1]).toContain(
+      'To openrouter/acme/big, a hosted model. With no files. The question: Which of the two',
+    );
+    expect(p.said[1]).toMatch(/… There is more: the rest is on the card\.$/);
   });
 
   it('reads out a question from quail as a question', async () => {

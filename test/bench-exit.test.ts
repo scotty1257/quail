@@ -125,7 +125,7 @@ describe('a fixture with what the owner keeps on this Mac', () => {
       sent.push(String(init?.body ?? ''));
       return new Response('{"error":{"message":"no"}}', { status: 400 });
     });
-    const shared = { ...config(), share: { calendar: true, mail: true } };
+    const shared = { ...config(), share: { calendar: true, mail: true, toolPictures: false } };
     const how = { out: join(tmp, 'out.json'), fixtures: withMail(), model: HOSTED };
     await benchCommand(shared, ['forced'], how);
     vi.unstubAllGlobals();

@@ -39,6 +39,7 @@ beforeEach(() => {
   ollama.reset();
   router.script = [];
   router.requests = [];
+  router.loads = [];
   router.responder = undefined;
   router.routerModels = [
     { id: 'ornith', status: 'unloaded' },
@@ -98,7 +99,7 @@ function startedServer(): ChildProcess {
 }
 
 /** What a quail has noted of a model: a turn on it `running`, or when the last one `ended`. */
-type Noted = { running?: unknown; ended?: unknown };
+type Noted = { running?: unknown; ended?: unknown; makesRoom?: unknown };
 const minutesAgo = (minutes: number): Noted => ({ ended: Date.now() - minutes * 60_000 });
 
 /** Another quail that uses or used `model`: by default the process this test was started by, which is running. */
@@ -301,6 +302,18 @@ describe.runIf(process.platform === 'darwin')('a run that needs the memory anoth
     const none = schedule();
     await fireSchedule(config(), none, parts);
     expect(scheduleById(none)?.failure).toBeNull();
+  });
+
+  it('waits for a model that another quail makes room for, though nothing is in memory yet', async () => {
+    for (const [other, own] of [
+      ['local/magpie', 'quokka/quokka'],
+      ['quokka/quokka', 'local/ornith'],
+    ]) {
+      const done = another(other, { running: true, makesRoom: true });
+      expect(await modelInTheWay(config(), own)).toEqual({ model: other, used: 'now', makesRoom: true });
+      done();
+      expect(await modelInTheWay(config(), own)).toBeUndefined();
+    }
   });
 
   it('stops where it is when the owner loads another model while it runs', async () => {

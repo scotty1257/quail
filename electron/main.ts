@@ -47,6 +47,7 @@ import {
   utilityProcess,
   type WebContents,
 } from 'electron';
+import { asEggLook } from '../src/art/egglook';
 import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { nameInOneLine } from '../src/util/text';
@@ -92,7 +93,7 @@ import {
   trayState,
   wakeLockStep,
 } from './presence';
-import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder, withPinned } from './recent';
+import { asOpenedFolder, folderCommand, recentFrom, withEgg, withOpened, withoutFolder, withPinned } from './recent';
 import {
   APP_ORIGIN,
   APP_SECURITY_HEADERS,
@@ -164,7 +165,14 @@ app.setAppLogsPath(SMOKE ? join(homedir(), 'Library', 'Logs', 'Quail') : undefin
 
 // Standard, so the client's history routes (/c/<id>) and same-origin module scripts work; secure, so the page is a
 // secure context (clipboard). Must happen before `ready`.
-protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true } }]);
+//
+// codeCache keeps V8's compiled form of the page's 3.4 MB script between launches (in userData, `Code Cache`), as
+// Chromium does for a site. It writes one the second time it runs a script, if that is within 72 hours of the first,
+// and uses it from then on. app.js keeps its name across builds, and that is safe: for a scheme like this one Chromium
+// matches the cache against a hash of the script's text, so a rebuilt one, even of the same length, is compiled afresh.
+protocol.registerSchemesAsPrivileged([
+  { scheme: SCHEME, privileges: { standard: true, secure: true, codeCache: true } },
+]);
 
 const windowsFile = () => join(app.getPath('userData'), 'windows.json');
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
@@ -347,10 +355,14 @@ if (SMOKE) {
     if (launched) openHandedFolder(path);
     else handedFolders.push(path);
   });
+  // The login shell takes half a second or more, and the engine waits for it, so it is read while Electron comes up.
+  const reading = readShellEnv();
+  // launch awaits it, and the catch below says why it failed. Until then it must not count as one nobody handles.
+  reading.catch(() => {});
   // Not a top-level await: Electron fires `ready` only after an ES-module main script finishes evaluating.
   app
     .whenReady()
-    .then(launch)
+    .then(() => launch(reading))
     .catch((e: unknown) => {
       dialog.showErrorBox('Quail could not start', e instanceof Error ? e.message : String(e));
       app.exit(1);
@@ -376,7 +388,18 @@ function quitOnSignal(): void {
   lastSignalAt = Date.now();
 }
 
-async function launch(): Promise<void> {
+/** The login shell's environment, for the engine and the terminals. It needs only Node, so not Electron's `ready`. */
+function readShellEnv(): ReturnType<typeof loginShellEnv> {
+  return loginShellEnv({
+    shell: process.env.SHELL,
+    execPath: process.execPath,
+    home: homedir(),
+    base: process.env,
+  });
+}
+
+/** Opens the app once Electron is ready. The engine starts when `reading`, begun before that, has the environment. */
+async function launch(reading: ReturnType<typeof readShellEnv>): Promise<void> {
   // Not before `ready`: while Electron comes up it puts its own handler for these in place of any set earlier. That
   // one quits as ⌘Q does, question and all, and lets the next signal kill the app.
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, quitOnSignal);
@@ -421,12 +444,7 @@ async function launch(): Promise<void> {
   watchPower();
   registerGlobalShortcuts();
 
-  const shellEnv = await loginShellEnv({
-    shell: process.env.SHELL,
-    execPath: process.execPath,
-    home: homedir(),
-    base: process.env,
-  });
+  const shellEnv = await reading;
   if (shellEnv.source === 'fallback') {
     appendEngineLog(
       `--- ${new Date().toISOString()} The login shell's environment could not be read, so the engine has the ` +
@@ -875,6 +893,16 @@ function listenToPages(): void {
     if (changed === list) return;
     writeJson(recentFile(), changed);
     updateMenu();
+  });
+  answer(IPC.setFolderEgg, (_event, path, value): boolean => {
+    const egg = asEggLook(value);
+    // null is the automatic egg; anything else that is no egg changes nothing.
+    if (typeof path !== 'string' || (!egg && value !== null)) return false;
+    const list = recentFolders();
+    const changed = withEgg(list, path, egg);
+    if (changed === list) return false;
+    writeJson(recentFile(), changed);
+    return true;
   });
   answer(IPC.terminalOpen, (event, value): TerminalOpened => {
     const request = asTerminalOpenRequest(value);
@@ -1454,12 +1482,7 @@ function startSmokeRun(): void {
  * engine is shut down as Quit does before the terminal step.
  */
 async function runSmoke(): Promise<SmokeResult> {
-  const shellEnv = await loginShellEnv({
-    shell: process.env.SHELL,
-    execPath: process.execPath,
-    home: homedir(),
-    base: process.env,
-  });
+  const shellEnv = await readShellEnv();
   if (shellEnv.source === 'fallback') return { ok: false, reason: "the login shell's environment could not be read" };
   let stopped: (stop: EngineStopped) => void = () => {};
   const engineStops = new Promise<SmokeResult>((resolve) => {

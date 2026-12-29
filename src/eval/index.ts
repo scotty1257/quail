@@ -381,7 +381,7 @@ async function runTask(
   const mode = suiteMode[task.suite];
   const { maxSteps, timeoutMs } = taskLimits(task);
   const cfg: Config = { ...config, maxSteps, escalateAfter: 0, grounding: 'auto', checkpoints: false };
-  const s = createSession({ config: cfg, mode, cwd: dir, model, skills: false });
+  const s = createSession({ config: cfg, mode, cwd: dir, model, skills: false, expert: false, browser: false });
   s.auto = true;
   s.seed = run;
   s.think = mode === 'code' ? config.think.code : false;
@@ -429,7 +429,7 @@ async function runTask(
       ended: endReason({ aborted: ac.signal.aborted, stoppedBy: s.stoppedBy, error }),
       prompt: task.prompt,
       systemPrompt: 'omitted',
-      messages: s.conversation.view.messages,
+      messages: s.conversation.forReaders(),
       toolCalls: toolCallsOf(s.conversation.view.messages),
       diff,
       ...(check && { check }),

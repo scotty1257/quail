@@ -95,7 +95,7 @@ describe('today briefing', () => {
 });
 
 describe('a calendar that the owner keeps on this Mac', () => {
-  const kept = { share: { calendar: false, mail: false } };
+  const kept = { share: { calendar: false, mail: false, toolPictures: false } };
   const NOT_CHECKED = 'Calendar and Apple Reminders: not checked. They are kept on this Mac, as set under Sharing.';
   const asking = (model: string) => ({ model, labels: { note: vi.fn<(label: Label) => void>() } });
   beforeEach(() => pretendPlatform('darwin'));

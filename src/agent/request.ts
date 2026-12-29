@@ -6,11 +6,16 @@ import { readShownImages } from '../interaction/images';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
 import type { TurnPins } from '../interaction/turnpins';
 import { readWeatherDisplay, type WeatherDisplay } from '../interaction/weather';
-import { CALL_TOOL } from '../tools/meta';
+import { takesReasoningBack } from '../llm/providers';
+import type { ReasoningDetail } from '../llm/reasoningdetails';
 import type { ShownImage } from '../tools/registry';
+import { asSent, canonicalArguments } from './callargs';
 import type { MessageKind } from './kind';
 import { leftOutNote, type PicturesLeftOut } from './refusedpicture';
 import type { Owed } from './steer';
+
+// Pure helpers in a module of their own, so that egress.ts and storedcall.ts don't import this file (see callargs.ts).
+export { asSent, canonicalArguments, unwrapCall } from './callargs';
 
 /**
  * The only code that turns session state into a request body.
@@ -49,33 +54,6 @@ export function buildRequest(state: RequestState): BuiltRequest {
   const messages: Message[] = [{ role: 'system', content: state.prefix.system }];
   for (const m of state.history) messages.push(canonicalMessage(m, state.reasoning, state.model));
   return state.prefix.tools.length ? { messages, tools: state.prefix.tools } : { messages };
-}
-
-/**
- * Tool-call arguments as an object, in the order the model wrote them: chat templates iterate the mapping, so
- * sorting (or re-serializing as a string) would render text that differs from what the model generated — and
- * from what the server has cached.
- */
-export function canonicalArguments(args: unknown): Record<string, unknown> {
-  if (typeof args === 'string') {
-    try {
-      const parsed = JSON.parse(args) as unknown;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
-  }
-  return args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
-}
-
-/**
- * Unwrap call_tool(name, arguments) into the call it stands for. A call_tool without a usable name unwraps to '',
- * which no tool has, so it takes the unknown-tool path.
- */
-export function unwrapCall(name: string, args: unknown): { name: string; args: unknown } {
-  if (name !== CALL_TOOL) return { name, args };
-  const a = canonicalArguments(args);
-  return { name: String(a.name ?? ''), args: a.arguments ?? {} };
 }
 
 export function canonicalToolCall(tc: ToolCall): ToolCall {
@@ -129,10 +107,17 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * message, so one with a larger window reads all of it, whatever was left out for another. It is stored so that every
  * later request to that model repeats the same bytes; the message itself keeps every word, for the transcript, a retry
  * and a summary. asSent reads it.
- * `takenFor` is the server (serverOf) of the model a tool result's pictures were made for: they may go there again.
+ * `takenFor` is the server (serverOf) of the model a tool result's pictures were made for: they may go there again, when
+ * it is on this machine. `takenBy` is the tool that made them, by the name of the one that ran, and `shareable` says that
+ * they may go to a hosted model while the owner's setting allows it (src/agent/sharedpicture.ts). quail sets both as the
+ * call ends; a result without them never goes to one.
  *
  * `imagesGone` is how many of the message's images its save could not give back (src/store/images.ts). The model is told
  * where they were, so it does not answer about a picture it never got.
+ *
+ * `ownReasoning` is what a reply's model reasoned, as OpenRouter gave it, for that model alone (src/agent/ownreasoning.ts).
+ * It is 'gone' once it can't go back any more: `thinking`, which quail read from it, doesn't go in its place either.
+ * Whatever hands messages on as they are, other than a save, takes it out first (Conversation.forReaders).
  *
  * `steers` marks a message that the turn before it ended for (src/agent/steer.ts): sent again, it still carries that work
  * on. `owes` says which checks of edited files were still to be made after the message, and it holds until a later one
@@ -161,19 +146,40 @@ export type StoredMessage = Message & {
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
   takenFor?: string;
+  takenBy?: string;
+  shareable?: true;
+  ownReasoning?: OwnReasoning | 'gone';
   steers?: true;
   owes?: Owed;
 };
 
+/** The reasoning of a reply that its model gets back while the conversation before it is what it was. */
+export interface OwnReasoning {
+  details: readonly ReasoningDetail[];
+  /** The request it answered, as a hash (carriedReasoning). */
+  answered: string;
+}
+
+/** `m` without the reasoning kept for its model. */
+export function withoutReasoning<M extends Message>(m: M): M {
+  if (!('ownReasoning' in m)) return m;
+  const { ownReasoning: _, ...rest } = m as M & StoredMessage;
+  return rest as unknown as M;
+}
+
+/** `m` with the reasoning kept for its model marked as gone, if it has any: no request sends it again. */
+export const withReasoningGone = (m: StoredMessage): StoredMessage =>
+  m.ownReasoning ? { ...m, ownReasoning: 'gone' } : m;
+
+/**
+ * The text of a reply's reasoning, where requests to `model` may carry it. Not through OpenRouter for a reply that came
+ * with `reasoning_details`: those go back, or nothing does.
+ */
+export const replayedThinking = (m: Message, model: string | undefined): string | undefined =>
+  (m as StoredMessage).ownReasoning && model !== undefined && takesReasoningBack(model) ? undefined : m.thinking;
+
 /** What requests carry in place of a message's own text and calls. */
 export type SentTexts = Pick<Message, 'content' | 'tool_calls'>;
-
-/** `m` with the text and calls that requests to `model` carry for it: its own, unless they were shortened for it. */
-export function asSent<M extends Message>(m: M, model: string | undefined): M {
-  const { sentTo, ...whole } = m as M & StoredMessage;
-  if (!sentTo) return m;
-  return { ...whole, ...(model === undefined ? {} : sentTo[model]) } as unknown as M;
-}
 
 /** Whether requests to `model` carry the same text and calls for two versions of a message. */
 export function sameFor(model: string, a: Message, b: Message): boolean {
@@ -279,8 +285,9 @@ const imagesLost = (count: number) =>
 export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve', model?: string): Message {
   const { content, tool_calls } = asSent(m, model);
   const out: Message = { role: m.role, content: content ?? '' };
-  if (m.role === 'assistant' && reasoning === 'preserve' && m.thinking) out.thinking = m.thinking;
-  const leftOut = leftOutNote(m);
+  const thinking = m.role === 'assistant' && reasoning === 'preserve' && replayedThinking(m, model);
+  if (thinking) out.thinking = thinking;
+  const leftOut = leftOutNote(m, model);
   if (leftOut) out.content += `\n${leftOut}`;
   else if (m.images?.length) out.images = m.images;
   const { imagesGone } = m as StoredMessage;

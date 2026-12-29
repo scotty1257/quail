@@ -27,6 +27,7 @@ import { unlessStopped } from '../util/unlessstopped';
 import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
 import { renderDiff } from './diffview';
+import { loadFlowchartsFor } from './flowchart';
 import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
@@ -54,6 +55,7 @@ export const newEditBox = (box: Omit<EditPrompt, 'id'>): EditPrompt => ({ id: ++
 
 /** Draws the transcript again from the conversation as it is now. */
 export async function redrawTranscript(h: Pick<SlashHost, 'clearScreen' | 'reset' | 'replay'>, s: Session) {
+  await loadFlowchartsFor(s.conversation.view.messages.map((m) => m.content));
   h.clearScreen();
   h.reset();
   // Ink needs a frame between the reset and the replay, or the old transcript is drawn again.

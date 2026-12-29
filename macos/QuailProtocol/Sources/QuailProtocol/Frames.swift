@@ -10,6 +10,10 @@ public enum Frame: Equatable, Sendable {
     case event(sessionId: String, seq: Int, turnId: String?, body: EventBody)
     /// How the assistant that works by itself stands (1.33). The hub sends it to its clients; the helper never does.
     case assistant(rev: Int, state: String, waiting: Int, held: Int, recording: [String])
+    /// Hub only (1.19): whether a conversation runs, waits for its owner, or has a reply no page has shown (1.30).
+    case live(sessionId: String, running: Bool, waiting: Bool, unseen: Bool)
+    /// Hub only (1.25): the saved conversations changed; `deleted` holds the ids of those that are gone.
+    case saved(deleted: [String])
     case log(level: String, text: String)
 }
 

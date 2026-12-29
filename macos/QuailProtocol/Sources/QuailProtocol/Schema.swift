@@ -1,3 +1,5 @@
+import Foundation
+
 /// A small schema language, one for one with the zod schemas in src/engine/protocol. Each object is a list of fields,
 /// and a field is a name, the rule its value must meet, and whether it may be absent. Keeping the rules this close to
 /// zod is what lets the app refuse exactly what the helper refuses; a change to one side should be made to both.
@@ -20,7 +22,7 @@ func opt(_ name: String, _ rule: Rule) -> Field {
 indirect enum Rule: Sendable {
     case string
     case nonEmptyString
-    /// A request id: one to 64 UTF-16 code units, the same length zod measures.
+    /// A request id: one to 64 code points, the length zod measures.
     case requestId
     case bool
     /// The literal `true`, as zod's `z.literal(true)`.
@@ -56,7 +58,7 @@ indirect enum Rule: Sendable {
     case plainText(max: Int, min: Int = 0)
     /// The map a place or route result carries (isMapDisplay).
     case mapDisplay
-    /// A string of `min` to `max` UTF-16 code units, the length zod's `.min()` and `.max()` measure on a string.
+    /// A string of `min` to `max` code points, the length zod's `.min()` and `.max()` measure on a string.
     case text(min: Int, max: Int)
     /// A number above zero, as zod's `.refine((d) => d > 0)`.
     case positive
@@ -66,6 +68,15 @@ indirect enum Rule: Sendable {
     case pieceName
     /// An object used as a map: every key meets the first rule as a string, every value the second (zod's record).
     case recordOf(key: Rule, value: Rule)
+    /// A string the whole of which meets the pattern (zod's `.regex()` with `^` and `$`, which the pattern leaves out).
+    case matches(String)
+    /// The rule, and then a check that no rule says (zod's `.refine()`). The check is asked only once the rule is met.
+    case refined(Rule, @Sendable (JSONValue) -> Bool)
+}
+
+/// A whole number within a closed range, as zod's `z.number().int().min(a).max(b)`.
+func whole(_ range: ClosedRange<Double>) -> Rule {
+    .refined(.numberIn(range)) { wholeNumber($0) != nil }
 }
 
 /// Whether `value` meets `rule`. Only the rules the protocol uses are handled; the engine-shaped payloads are checked
@@ -77,7 +88,7 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
     case .nonEmptyString:
         return !(value.stringValue ?? "").isEmpty
     case .requestId:
-        let length = value.stringValue?.utf16.count ?? 0
+        let length = value.stringValue?.unicodeScalars.count ?? 0
         return (1...64).contains(length)
     case .bool:
         return value.boolValue != nil
@@ -129,7 +140,7 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
     case .mapDisplay:
         return value.objectValue.map(isMapDisplay) ?? false
     case .text(let min, let max):
-        guard let length = value.stringValue?.utf16.count else { return false }
+        guard let length = value.stringValue?.unicodeScalars.count else { return false }
         return (min...max).contains(length)
     case .positive:
         return (value.numberValue ?? 0) > 0
@@ -144,6 +155,10 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
     case .recordOf(let keyRule, let valueRule):
         guard let object = value.objectValue else { return false }
         return object.allSatisfy { satisfies(.string($0.key), keyRule) && satisfies($0.value, valueRule) }
+    case .matches(let pattern):
+        return value.stringValue?.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil
+    case .refined(let rule, let check):
+        return satisfies(value, rule) && check(value)
     }
 }
 

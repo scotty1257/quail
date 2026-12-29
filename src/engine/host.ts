@@ -1507,6 +1507,7 @@ export class SessionHost {
         : {}),
       replaceSession: (next) => {
         const told = settingsProblems(live.session);
+        if (next.browser !== live.session.browser) void live.session.browser?.forget();
         live.session = next;
         // /resume and the like bring a new Viewer3d, whose restore may already have reported its scene to nobody.
         this.viewer?.follow(next.viewer3d);
@@ -2262,6 +2263,7 @@ export class SessionHost {
     this.viewer?.close();
     this.mockups?.close();
     letGoOfModel(live.session);
+    void live.session.browser?.forget();
     this.live = undefined;
   }
 

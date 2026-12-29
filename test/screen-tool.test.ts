@@ -501,7 +501,7 @@ describe('screen risk, labels and taint', () => {
       ctx: { ...ctx(), config: { ...DEFAULTS, sandbox: true } } as ToolContext,
       auto: o.auto,
       allowed: new Set(o.allow ? ['screen'] : []),
-      egress: 'looked at the screen (screen look)',
+      egress: { read: 'looked at the screen (screen look)' },
       egressOffline: o.offline,
     });
   }

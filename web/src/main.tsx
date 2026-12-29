@@ -33,8 +33,9 @@ import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
 import { appBridge, tellAppSignedOut } from './iosapp';
+import { lastList } from './lastlist';
 import { type Activities, liveActivity } from './live';
-import { morphPage, pageTurn, settled } from './morph';
+import { endMorph, morphPage, type PageContent, pageTurn } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
 import { nothingFocused } from './questionfocus';
@@ -99,6 +100,10 @@ const request = connection.request.bind(connection) as Connection['request'];
 /** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
 const saved = savedStore(request);
 connection.onSaved(() => saved.changedElsewhere());
+/** The sidebar's list as it last was, drawn while the app's engine starts; a browser keeps none (lastlist.ts). */
+const lastRows = bridge
+  ? lastList({ storage: browserStorage(), saved, onSaved: (fn) => connection.onSaved(fn) })
+  : () => [];
 /** Which conversations run, wait for an answer or have a new reply, for the marks in the lists. */
 const live = liveActivity(connection);
 /** Says which conversation its owner sees, so that its reply is marked as new nowhere. */
@@ -153,9 +158,10 @@ function askToNotify(): void {
 
 /**
  * What a page turn waits for before the new page fades in: a conversation's transcript, and the first message when
- * home handed it one, so neither pops in halfway through the move. Any other page comes in as it is drawn.
+ * home handed it one, so neither pops in halfway through the move. A conversation in memory has it already, so going to
+ * it from another one takes no time (morphPage). Any other page comes in as it is drawn.
  */
-function contentOf(route: Route): (() => Promise<void>) | undefined {
+function contentOf(route: Route): PageContent | undefined {
   if (route.page !== 'conversation') return undefined;
   const { id } = route;
   // Asked now: the composer takes the message as soon as the conversation is drawn.
@@ -164,7 +170,7 @@ function contentOf(route: Route): (() => Promise<void>) | undefined {
     const state = conversations.get(id);
     return state?.caughtUp === true && (!awaitsMessage || state.transcript.blocks.length > 0);
   };
-  return () => settled(here, (fn) => conversations.subscribe(fn));
+  return { here, subscribe: (fn) => conversations.subscribe(fn) };
 }
 
 const STATE_TEXT: Record<ConnectionState, string> = {
@@ -190,7 +196,7 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
-  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
+  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? lastRows();
   // Until the engine has said what an opened address holds, the tab must not call it untitled.
   const conversation = openId ? openTitle(savedRows, { id: openId, title: liveTitle }) : undefined;
   const title = openId ? (conversation ?? 'Untitled conversation') : undefined;
@@ -254,8 +260,10 @@ function App() {
   const show = useCallback(async (next: Route, move?: PopStateEvent) => {
     const morph = pageTurn(shown.current, next, move);
     shown.current = next;
-    if (morph) await morphPage(morph, () => flushSync(() => setRoute(next)), contentOf(next));
-    else setRoute(next);
+    if (morph) return morphPage(morph, () => flushSync(() => setRoute(next)), contentOf(next));
+    // Safari's swipe back shows the page already. A search typed into its page leaves that page's fade alone.
+    if (move?.hasUAVisualTransition) endMorph();
+    setRoute(next);
   }, []);
 
   const go = useCallback(

@@ -107,7 +107,11 @@ export class MeshAssembly {
   private vertexCount = 0;
   private triangleCount = 0;
 
-  constructor(private readonly name: string) {}
+  private readonly name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
 
   /** Adds `points` (xyz) placed by `map`, and `corners` (three local vertex numbers a triangle). */
   add(points: ArrayLike<number>, corners: ArrayLike<number>, map: Affine): void {

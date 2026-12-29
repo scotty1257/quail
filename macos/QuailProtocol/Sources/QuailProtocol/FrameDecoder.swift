@@ -21,6 +21,8 @@ public enum FrameDecoder {
         case "reject": return reject(object)
         case "reply": return reply(object)
         case "event": return event(object)
+        case "live": return live(object)
+        case "saved": return saved(object)
         case "assistant": return assistant(object)
         case "log": return log(object)
         default: return refuse(.invalid, "Unknown frame kind \"\(kind)\".")
@@ -45,7 +47,8 @@ public enum FrameDecoder {
     private static let readyFields: [Field] = [
         kindIs("ready"),
         req("protocol", .strict([req("major", .count), req("minor", .count)])),
-        req("engine", .strict([req("version", .string)])),
+        // 1.25, hub: `instance` is this start of the engine's own id.
+        req("engine", .strict([req("version", .string), opt("instance", .nonEmptyString)])),
         req("capabilities", .array(.string)),
         req("limits", .strict([req("maxFrameBytes", .count)])),
         extensions,
@@ -81,6 +84,23 @@ public enum FrameDecoder {
         req("waiting", .count),
         req("held", .count),
         req("recording", .array(.oneOf(["screen", "demonstration", "call", "live"]))),
+        extensions,
+    ]
+
+    // 1.19, hub: a conversation runs, or waits for its owner. 1.30: `unseen` when it has a reply no page has shown.
+    private static let liveFields: [Field] = [
+        kindIs("live"),
+        req("sessionId", .nonEmptyString),
+        req("running", .bool),
+        req("waiting", .bool),
+        opt("unseen", .trueValue),
+        extensions,
+    ]
+
+    // 1.25, hub: the saved conversations changed; `deleted` are those that are gone for good.
+    private static let savedFields: [Field] = [
+        kindIs("saved"),
+        req("deleted", .array(.nonEmptyString)),
         extensions,
     ]
 
@@ -138,6 +158,8 @@ public enum FrameDecoder {
         guard let paramFields = Methods.paramFields[method], matchesObject(params, paramFields, strict: true) else {
             return mismatch
         }
+        // An image is named by its path or by the id it was sent under, never both: zod's union of the two.
+        if method == "image.read", (params["path"] != nil) == (params["sent"] != nil) { return mismatch }
         return .success(.request(requestId: object.text("requestId"), method: method, params: params))
     }
 
@@ -213,6 +235,23 @@ public enum FrameDecoder {
                 recording: object.texts("recording")
             )
         )
+    }
+
+    private static func live(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {
+        guard matchesObject(object, liveFields, strict: true) else { return mismatch }
+        return .success(
+            .live(
+                sessionId: object.text("sessionId"),
+                running: object.flag("running"),
+                waiting: object.flag("waiting"),
+                unseen: object.flag("unseen")
+            )
+        )
+    }
+
+    private static func saved(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {
+        guard matchesObject(object, savedFields, strict: true) else { return mismatch }
+        return .success(.saved(deleted: object.texts("deleted")))
     }
 
     private static func log(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {

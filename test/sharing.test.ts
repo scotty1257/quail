@@ -204,7 +204,7 @@ function config(model: string, models: Partial<Config['models']> = {}, over: Par
     local: { ...DEFAULTS.local, start: false, port: 9 },
     memory: { capture: 'auto', remote: '' },
     autoApprove: true,
-    share: { calendar: false, mail: false },
+    share: { calendar: false, mail: false, toolPictures: false },
     web: {
       ...DEFAULTS.web,
       provider: 'searxng',
@@ -518,7 +518,7 @@ describe('a chat with a hosted model', () => {
   });
 
   it('gets what the owner shares, and the files as ever', async () => {
-    const s = session(config(CLAUDE, {}, { share: { calendar: true, mail: true } }));
+    const s = session(config(CLAUDE, {}, { share: { calendar: true, mail: true, toolPictures: false } }));
     hosted.script = [look('calendar'), look('mail'), look('files'), look('other'), { content: 'ok' }];
     await turn(s, 'Have a look.');
     expect(kindsFoundIn(hostedBodies)).toEqual(['calendar', 'mail', 'files', 'other']);
@@ -680,7 +680,9 @@ describe('/clear', () => {
     ['nothing of the kind', 'files'],
     ['only what the owner shares', 'calendar'],
   ])('leaves them where they are after a chat that holds %s', async (_what, kind) => {
-    const heard = await lookedAt(await shown(kind, config('small', {}, { share: { calendar: true, mail: false } })));
+    const heard = await lookedAt(
+      await shown(kind, config('small', {}, { share: { calendar: true, mail: false, toolPictures: false } })),
+    );
     expect(heard).toContain(`Current mockup: ${NAME} A`);
     expect(heard).toContain('Flags: 1 on f1');
   });
@@ -738,7 +740,11 @@ describe('a reminder and an event that a chat with mail made', () => {
   const leftOut = (one: string) =>
     `Left out: 1 ${one} holds your mail, and you don't let mail go to anthropic/claude-sonnet-5.`;
   const sharing = (on = false) =>
-    config('small', {}, { share: { calendar: true, mail: false }, assistant: { ...DEFAULTS.assistant, on } });
+    config(
+      'small',
+      {},
+      { share: { calendar: true, mail: false, toolPictures: false }, assistant: { ...DEFAULTS.assistant, on } },
+    );
   /** A new chat with a hosted model. */
   const hostedChat = (on = false) => {
     const s = session(sharing(on), 'chat');
@@ -1093,7 +1099,7 @@ describe('what quail does beside a chat, with a hosted fast model', () => {
 
   it.each(GATED_IN_CHATS)('neither its summary nor its facts take %s there', async (kind) => {
     // The rest is shared, so that only this kind can be what keeps it here.
-    const s = await talked(kind, { share: { calendar: kind !== 'calendar', mail: false } });
+    const s = await talked(kind, { share: { calendar: kind !== 'calendar', mail: false, toolPictures: false } });
     await captureFromSession(s.config, liveSource(s)).catch(() => undefined);
     expect(hostedBodies).toEqual([]);
   });
@@ -1120,7 +1126,10 @@ describe('what quail does beside a chat, with a hosted fast model', () => {
 
 describe('memory', () => {
   const mind = (over: Partial<Config> = {}) => config(CLAUDE, { embed: 'hosted/embed' }, over);
-  const on = { assistant: { ...DEFAULTS.assistant, on: true }, share: { calendar: true, mail: false } };
+  const on = {
+    assistant: { ...DEFAULTS.assistant, on: true },
+    share: { calendar: true, mail: false, toolPictures: false },
+  };
   const save = (c: Config, how: Parameters<typeof saveMemory>[2]) => saveMemory(c, marker('mail'), how);
 
   it('saves what the model wrote in a chat that holds mail, and asks no hosted model about it', async () => {
@@ -1231,7 +1240,11 @@ describe('what a chat that holds mail writes down for later chats', () => {
   it.each(WRITES)(
     'is %s without that question while the owner shares their mail, or none was read',
     async (_w, reply) => {
-      const shared = await readHere('mail', config('small', {}, { share: { calendar: true, mail: true } }), 'chat');
+      const shared = await readHere(
+        'mail',
+        config('small', {}, { share: { calendar: true, mail: true, toolPictures: false } }),
+        'chat',
+      );
       const said = [
         ...(await writes(shared, reply, 'no')),
         ...(await writes(session(config('small'), 'chat'), reply, 'no')),
@@ -1295,7 +1308,7 @@ describe('what a chat that holds mail writes down for later chats', () => {
   });
 
   it('is a file as ever of a long answer with only what the owner shares', async () => {
-    const small = config('small', {}, { share: { calendar: true, mail: false } });
+    const small = config('small', {}, { share: { calendar: true, mail: false, toolPictures: false } });
     small.tools.maxOutputTokens = 200;
     ollama.script = [look('calendar'), { content: 'Noted.' }];
     const [{ output }] = ends(await turn(session(small), 'Have a look.'));

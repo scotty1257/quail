@@ -52,7 +52,7 @@ describe("the assistant's settings", () => {
   ];
 
   it('can each be changed in Settings, and have a sentence that says what they do', () => {
-    expect(keys).toHaveLength(21);
+    expect(keys).toHaveLength(22);
     for (const key of keys) expect(field(key).help, key).toMatch(/^[A-Z].*\.$/);
   });
 

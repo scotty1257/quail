@@ -187,11 +187,11 @@ describe('expandMentions says why it left a mention out', () => {
 
   it('notes a binary file, and still attaches the text files around it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
-    writeFileSync(join(dir, 'report.pdf'), Buffer.from('%PDF-1.4\u0000\u0001binary'));
+    writeFileSync(join(dir, 'data.bin'), Buffer.from('data\u0000\u0001binary'));
     writeFileSync(join(dir, 'a.txt'), 'hello');
-    const { text, files } = expandMentions('summarise @report.pdf and @a.txt', dir, noRules);
+    const { text, files } = expandMentions('summarise @data.bin and @a.txt', dir, noRules);
     expect(files).toEqual(['a.txt']);
-    expect(text).toContain('<skipped path="report.pdf">it is a binary file');
+    expect(text).toContain('<skipped path="data.bin">it is a binary file');
     expect(text).toContain('<file path="a.txt">');
   });
 });

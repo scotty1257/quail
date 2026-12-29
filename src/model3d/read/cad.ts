@@ -1,9 +1,6 @@
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { checkTriangleCount, EXPORT_AGAIN, MAX_TRIANGLES, type Mesh, ModelError, unreadable } from '../mesh';
+import { workerFile } from '../../util/workerfile';
+import { checkTriangleCount, EXPORT_AGAIN, MAX_TRIANGLES, type Mesh, ModelError } from '../mesh';
 import type { CadReply } from './cad-worker';
 
 /** The CAD formats OpenCascade reads for quail. */
@@ -20,19 +17,14 @@ const FORMAT_NAME: Record<CadFormat, string> = { step: 'a STEP file', iges: 'an 
 export const CAD_READ_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
- * Reads a STEP, IGES or BREP file into a mesh whose `cadFace` gives each triangle's CAD face, and whose `units` names
+ * Reads the bytes of a STEP, IGES or BREP file called `name` into a mesh whose `cadFace` gives each triangle's CAD face, and whose `units` names
  * the file's length unit (STEP and IGES state one; BREP has none). OpenCascade runs in a worker thread, one per read,
  * ended when the read is done or `signal` aborts it, so the engine keeps answering while a large part is tessellated.
  * Throws a ModelError naming the file when it can't be read or OpenCascade finds no part in it; an aborted `signal`
  * rejects with its AbortError.
  */
-export async function readCad(path: string, format: CadFormat, signal?: AbortSignal): Promise<Mesh> {
-  const name = basename(path);
+export async function readCad(file: Uint8Array, name: string, format: CadFormat, signal?: AbortSignal): Promise<Mesh> {
   signal?.throwIfAborted();
-  const file = await readFile(path, { signal }).catch((error: unknown) => {
-    if (signal?.aborted) throw error;
-    throw unreadable(error, name);
-  });
   const bytes = withoutBom(file);
   if (!startsAs(format, bytes)) throw notThisFormat(name, format);
   if (isCutShort(format, bytes)) {
@@ -100,15 +92,15 @@ function latin1(bytes: Uint8Array, start: number, end: number): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1', start, end);
 }
 
-/** The bytes in an ArrayBuffer of their own, so the worker can be handed it without a copy. */
+/** The bytes in an ArrayBuffer of their own, so the worker can be handed it. Not by slice(): a Buffer's is no copy. */
 function ownBytes(bytes: Uint8Array): Uint8Array {
-  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes);
 }
 
 /** Runs the worker on the file's bytes and resolves with its reply; it is terminated on every way out. */
 function inWorker(format: CadFormat, bytes: Uint8Array, name: string, signal?: AbortSignal): Promise<CadReply> {
   signal?.throwIfAborted();
-  const worker = new Worker(workerFile(), {
+  const worker = new Worker(workerFile('cad-worker', import.meta.url), {
     workerData: { format, bytes, maxTriangles: MAX_TRIANGLES },
     transferList: [bytes.buffer as ArrayBuffer],
   });
@@ -137,13 +129,4 @@ function inWorker(format: CadFormat, bytes: Uint8Array, name: string, signal?: A
   function stopped(why: string): ModelError {
     return new ModelError(`OpenCascade stopped while reading ${name} (${why}). ${EXPORT_AGAIN}`);
   }
-}
-
-/**
- * The worker's file: dist/cad-worker.js beside the bundle this module is built into (dist/app.js,
- * dist/desktop-engine.mjs), or cad-worker.ts beside this file when it runs from source under vitest.
- */
-function workerFile(): URL {
-  const built = new URL('./cad-worker.js', import.meta.url);
-  return existsSync(fileURLToPath(built)) ? built : new URL('./cad-worker.ts', import.meta.url);
 }

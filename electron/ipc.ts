@@ -10,6 +10,7 @@ export const IPC = {
   recentFolders: 'quail:recent-folders',
   forgetFolder: 'quail:forget-folder',
   pinFolder: 'quail:pin-folder',
+  setFolderEgg: 'quail:folder-egg',
   opened: 'quail:opened',
   state: 'quail:state',
   reveal: 'quail:reveal',

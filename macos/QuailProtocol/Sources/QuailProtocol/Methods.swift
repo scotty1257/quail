@@ -1,15 +1,26 @@
 /// The params of each client → helper method, mirroring src/engine/protocol/intents.ts. Every object is strict, so a
 /// client can't put a shell command or a path into a method that has no such field.
 enum Methods {
-    /// The four verbs, or a note the model should read instead, or the command with the user's edits.
+    /// The four verbs, or a note the model should read instead, or the command with the user's edits. A question's is
+    /// the number of the option chosen (1.13), or of those ticked, each once, with the user's own words (1.31).
     static let answer: Rule = .anyOf([
         .oneOf(["yes", "always", "project", "no"]),
         .strict([req("feedback", .string)]),
         .strict([req("edit", .record)]),
+        .strict([req("pick", .sequence)]),
+        .strict([
+            req("picks", .strict([req("options", .refined(.array(.sequence), isTickedList)), opt("words", .string)])),
+        ]),
     ])
+
+    /// The name of an image sent with a message: the hash of its data, so it can't name a file.
+    static let sentImageId: Rule = .matches("[0-9a-f]{64}")
 
     private static let sessionId = req("sessionId", .nonEmptyString)
     private static let uid = req("uid", .nonEmptyString)
+    /// An absolute path no longer than the engine takes from a page.
+    private static let shortPath: Rule = .refined(.text(min: 1, max: 4096)) { satisfies($0, .absolutePath) }
+    private static let clipId = req("clipId", .text(min: 1, max: 64))
     /// The model whose values a tune method is about, and the mode whose temperature applies while none is set.
     private static let tuned = [
         req("model", .text(min: 1, max: 500)), req("mode", .oneOf(["code", "work", "chat", "ask"])),
@@ -27,11 +38,21 @@ enum Methods {
         "callAudio",
     ]
 
+    /// An egg chosen for a project (src/art/egglook.ts): names from its sets, and a seed that arranges the markings.
+    private static let egg: Rule = .strict([
+        req(
+            "shell",
+            .oneOf(["cream", "olive", "sage", "grey", "tan", "butter", "rose", "clay", "sky", "lilac"])),
+        req("marks", .oneOf(["umber", "charcoal", "rust", "moss", "navy", "plum"])),
+        req("pattern", .oneOf(["speckles", "blotches", "bands", "zigzag", "plain"])),
+        req("seed", .refined(.count) { ($0.numberValue ?? .infinity) < 4_294_967_296 }),
+    ])
+
     /// The params fields of each method. The keys are the method names a request may carry.
     static let paramFields: [String: [Field]] = [
         "session.open": [
             req("cwd", .absolutePath),
-            opt("mode", .oneOf(["code", "chat", "ask"])),
+            opt("mode", .oneOf(["code", "work", "chat", "ask"])),
             opt("resume", .nonEmptyString),
             opt("continue", .bool),
             opt("model", .nonEmptyString),
@@ -39,6 +60,9 @@ enum Methods {
         ],
         "session.snapshot": [sessionId],
         "session.close": [sessionId],
+        // 1.7: what the conversation changed in its folder. 1.15: where its context goes. Read-only, mid-turn too.
+        "session.diff": [sessionId, req("scope", .oneOf(["session", "turn"]))],
+        "session.context": [sessionId],
         // 1.3: retry the last message, send one again with new text, or delete one, named by the `turn` number its
         // turn.ended carried. Each takes everything after the message with it.
         "session.revise": [
@@ -49,22 +73,44 @@ enum Methods {
         ],
         // 1.2: the whole conversation as the file /export writes, for a client's Share menu. Read-only.
         "session.share": [sessionId, req("format", .oneOf(["html", "markdown"]))],
-        "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string)), opt("queue", .bool)],
-        "turn.interrupt": [sessionId],
+        // 1.5: `spoken` when the owner said it aloud and will hear the answer.
+        "turn.submit": [
+            sessionId, req("text", .string), opt("images", .array(.string)), opt("queue", .bool), opt("spoken", .bool),
+        ],
+        // 1.25: the turn to stop (null for a command such as /compact) and the engine that numbered it.
+        "turn.interrupt": [
+            sessionId, opt("turnId", .anyOf([.nonEmptyString, .null])), opt("generation", .nonEmptyString),
+        ],
         "session.setAuto": [sessionId, req("auto", .bool)],
         // The newest queued message, or the one at `index` (oldest first) whose words the client saw as `text`.
-        // Send both or neither: the zod schema refuses half a name, which this flat field list can't say.
-        "queue.recall": [sessionId, opt("index", .count), opt("text", .string)],
+        // Send both or neither: the zod schema refuses half a name, which this flat field list can't say. 1.25: its
+        // `id` beside them.
+        "queue.recall": [sessionId, opt("index", .count), opt("text", .string), opt("id", .string)],
+        // 1.20: run that queued message now.
+        "queue.send": [sessionId, req("index", .count), req("text", .string), opt("id", .string)],
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
-        "command.list": [],
-        "command.invoke": [sessionId, req("line", .string)],
+        // 1.16: with a conversation, its project's own commands and skills too.
+        "command.list": [opt("sessionId", .nonEmptyString)],
+        // 1.25: the images of the message it starts.
+        "command.invoke": [sessionId, req("line", .string), opt("images", .array(.string))],
+        // 1.25: the clipboard took the text of a copy effect.
+        "copy.done": [sessionId, req("copyId", .text(min: 1, max: 64))],
         // Hub (1.1): a client that comes back follows a running conversation from where it left off.
         "session.attach": [sessionId, req("afterSeq", .count), opt("generation", .nonEmptyString)],
+        // 1.25: what the engine replied to an earlier request, `asked`, whose reply was lost.
+        "request.outcome": [opt("sessionId", .nonEmptyString), req("asked", .text(min: 1, max: 64))],
         "session.live": [],
         "prompt.answer": [sessionId, req("promptId", .nonEmptyString), req("value", .anyOf([.string, .null]))],
+        // 1.11: a picture a tool saved, by its path. 1.25: or an image sent with a message, by its id. One of the two,
+        // which FrameDecoder checks.
+        "image.read": [sessionId, opt("path", shortPath), opt("sent", sentImageId)],
         // Data methods (1.1, hub only): the web pages' sessions, memory, settings and diagnostics. The engine also
         // checks the numeric ranges and list lengths; the app only needs the shapes.
-        "sessions.list": [opt("mode", .nonEmptyString), opt("query", .string), opt("limit", .count)],
+        "sessions.list": [
+            opt("mode", .nonEmptyString), opt("query", .string), opt("limit", whole(1...500)),
+            // 1.25: a conversation to list too, however old. 1.30: match titles alone. 1.32: only this folder's.
+            opt("include", .nonEmptyString), opt("titles", .bool), opt("folder", shortPath),
+        ],
         // 1.3: one saved conversation at a glance, for a list's Quick inspect. Read-only.
         "sessions.inspect": [sessionId],
         "sessions.rename": [sessionId, req("title", .nonEmptyString)],
@@ -74,9 +120,13 @@ enum Methods {
         // the last turn whose end it shows: a mark from a newer one stays.
         "sessions.seen": [sessionId, opt("turnId", .nonEmptyString)],
         "sessions.delete": [req("sessionIds", .array(.nonEmptyString))],
-        "memory.list": [opt("kind", .nonEmptyString), opt("query", .string), opt("entity", .count)],
+        // 1.24: `after` is the last memory a cut list gave.
+        "memory.list": [
+            opt("kind", .nonEmptyString), opt("query", .string), opt("entity", .count), opt("after", .nonEmptyString),
+        ],
         "memory.add": [req("text", .nonEmptyString)],
-        "memory.edit": [uid, req("text", .nonEmptyString)],
+        // 1.25: `was` is the text the edit was opened with.
+        "memory.edit": [uid, req("text", .nonEmptyString), opt("was", .string)],
         "memory.forget": [uid],
         "memory.restore": [uid],
         "memory.undo": [],
@@ -106,8 +156,10 @@ enum Methods {
         "projects.clone": [req("url", .nonEmptyString), opt("name", .nonEmptyString)],
         "projects.remove": [req("name", .nonEmptyString)],
         // 1.32: the Projects page: what a card says of each folder (git, the saved conversations), and a clone's pin.
-        "projects.glance": [req("paths", .arrayOf(.absolutePath, min: 1, max: 100))],
+        "projects.glance": [req("paths", .arrayOf(shortPath, min: 1, max: 100))],
         "projects.pin": [req("name", .text(min: 1, max: 64)), req("pinned", .bool)],
+        // 1.33: the egg its owner chose for a clone, or null for the one of its name.
+        "projects.egg": [req("name", .text(min: 1, max: 64)), req("egg", .anyOf([egg, .null]))],
         // 1.12, hub only: the Extensions page. All but list and a skill's get are for the operator (the desktop app);
         // the engine checks names and origins against what is on disk. extensions.get of a skill sends origin (and
         // optionally sessionId); of a server, only name: the zod schema refuses the other mix, which this list can't say.
@@ -152,6 +204,16 @@ enum Methods {
             sessionId, opt("id", .sequence), opt("target", ViewerShapes.piece),
             opt("text", .text(min: 0, max: ViewerShapes.maxFlagText)), opt("remove", .bool),
         ],
+        // 1.5, hub only: speech in and out. A clip goes as base64 pieces under one id.
+        "voice.transcribe.start": [],
+        "voice.transcribe.append": [
+            clipId,
+            req("data", .refined(.text(min: 1, max: 524_288)) { satisfies($0, .matches("[A-Za-z0-9+/]+={0,2}")) }),
+        ],
+        "voice.transcribe.finish": [clipId],
+        "voice.transcribe.cancel": [clipId],
+        // The zod schema trims the text before it measures it, which this flat field list can't say.
+        "voice.synthesize": [req("text", .text(min: 1, max: 200))],
         // 1.9, hub only: the Mockups pane. The engine checks every set and letter against the store before anything
         // changes, so these bound only the sizes.
         "mockup.html": [sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter)],
@@ -210,4 +272,10 @@ enum Methods {
         ],
         "assistant.phone": [opt("believe", .text(min: 1, max: 400)), opt("forget", .text(min: 1, max: 400))],
     ]
+}
+
+/// Whether ticked options are at least one and each is there once.
+private func isTickedList(_ options: JSONValue) -> Bool {
+    let numbers = (options.arrayValue ?? []).compactMap(\.numberValue)
+    return !numbers.isEmpty && Set(numbers).count == numbers.count
 }

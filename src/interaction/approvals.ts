@@ -19,6 +19,7 @@ export const toolVerb: Record<string, string> = {
   run_command: 'Run',
   web_search: 'Web search',
   fetch_url: 'Fetch',
+  browser: 'Browser',
   memory: 'Memory',
   notes: 'Notes',
   todos: 'Todos',
@@ -37,6 +38,7 @@ export const toolVerb: Record<string, string> = {
   company: 'Company',
   generate_image: 'Image',
   ask_user: 'Ask',
+  ask_expert: 'Expert',
 };
 
 /** Whether what the user is asked to allow is a command that goes on after its call, until they stop it (/jobs). */
@@ -124,6 +126,7 @@ const SESSION_GRANT: Record<string, string> = {
   web_search: 'web searches',
   fetch_url: 'URL fetches',
   screen: 'actions in apps',
+  browser: 'opening web pages',
   location: 'location lookups',
   places: 'place searches',
   route: 'route lookups',
@@ -132,6 +135,7 @@ const SESSION_GRANT: Record<string, string> = {
   quote: 'quote lookups',
   company: 'company lookups',
   generate_image: 'image generation',
+  ask_expert: 'questions to the expert',
 };
 
 /**

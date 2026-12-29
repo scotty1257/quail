@@ -54,8 +54,11 @@ function write(file: string) {
   writeFileSync(join(home, file), 'made up\n');
 }
 
-type Asking = { alwaysAsk?: (args: never, ctx: never) => string | undefined };
-const ask = (tool: Asking, args: object, cwd = project) => tool.alwaysAsk?.(args as never, toolCtx(cwd) as never);
+type Asking = { alwaysAsk?: (args: never, ctx: never) => string | { reason: string } | undefined };
+const ask = (tool: Asking, args: object, cwd = project) => {
+  const asked = tool.alwaysAsk?.(args as never, toolCtx(cwd) as never);
+  return typeof asked === 'object' ? asked.reason : asked;
+};
 const danger = (command: string, cwd = project) => classifyCommand(command, cwd, { sandboxed: true }).danger;
 
 /** Whether a command that names the path asks in every mode and marks the conversation. */

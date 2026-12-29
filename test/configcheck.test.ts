@@ -560,7 +560,7 @@ describe("the assistant's settings", () => {
     }
     const { issues, cleaned } = check({ share: false });
     expect(issues).toEqual([{ path: 'share', message: 'should be a table, [share]; nothing is shared' }]);
-    expect(cleaned).toEqual({ share: { calendar: false, mail: false } });
+    expect(cleaned).toEqual({ share: { calendar: false, mail: false, toolPictures: false } });
   });
 
   /** What a hosted model may be sent when this is config.toml, and what quail says of the file. */
@@ -587,7 +587,7 @@ describe("the assistant's settings", () => {
       const { kinds, said } = sharedBy(`${text}\n`);
       expect(kinds).toEqual(['memory']);
       expect(said).toEqual([
-        `${/\w+/.exec(text)} unknown setting — did you mean \`share\`? Off until that is fixed: share.calendar, share.mail`,
+        `${/\w+/.exec(text)} unknown setting — did you mean \`share\`? Off until that is fixed: share.calendar, share.mail, share.toolPictures`,
       ]);
     },
   );
@@ -598,7 +598,9 @@ describe("the assistant's settings", () => {
     for (const text of ['[share]\nmail = true\n[Share]\ncalendar = false\n', '[Share]\n[share]\nmail = true\n']) {
       const { kinds, said } = sharedBy(text);
       expect(kinds, text).toEqual(['mail', 'memory']);
-      expect(said).toEqual(['Share unknown setting — did you mean `share`? Off until that is fixed: share.calendar']);
+      expect(said).toEqual([
+        'Share unknown setting — did you mean `share`? Off until that is fixed: share.calendar, share.toolPictures',
+      ]);
     }
     // Whichever comes first, a `share` that can't be read shares nothing.
     for (const text of ['share = "off"\n[Share]\ncalendar = true\n', 'Share = true\nshare = "off"\n'])

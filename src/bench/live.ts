@@ -56,7 +56,15 @@ export async function runLive(
       checks: { ...config.checks, auto: 'build', lspDiagnostics: false },
     };
     if (o.configure) cfg = o.configure(cfg);
-    const s = createSession({ config: cfg, mode: 'code', cwd: dir, model: o.model, skills: false });
+    const s = createSession({
+      config: cfg,
+      mode: 'code',
+      cwd: dir,
+      model: o.model,
+      skills: false,
+      expert: false,
+      browser: false,
+    });
     s.auto = true;
     const records: TelemetryRecord[] = [];
     const off = onTelemetry((r) => r.session === s.id && records.push(r));
