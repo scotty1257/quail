@@ -266,6 +266,12 @@ const quoted = (path: string) => JSON.stringify(path);
 const filterFor = ({ path, isStart }: Area) => `(${isStart ? 'prefix' : 'subpath'} ${quoted(path)})`;
 
 /**
+ * What gives the content of a file. All of one that macOS stores compressed is in an attribute of it, which getxattr(2)
+ * gives without opening the file.
+ */
+const CONTENT = 'file-read-data file-read-xattr';
+
+/**
  * The rules that close the owner's messages, mail and browsing, and quail's records, to a command. A command that
  * names one of them asks before it runs (src/tools/sensitive.ts); this is for the script that names none. Of quail's
  * own only the content is closed: the test guard (test/home-guard.ts) has to see their size and time. ~/.ssh and the
@@ -275,7 +281,7 @@ function privateRules(): string {
   const [library, own] = [privateLibrary(), ownPrivatePaths()].map((areas) =>
     reallyAt(areas).map(filterFor).join('\n  '),
   );
-  return `\n(deny file-read*\n  ${library})\n(deny file-read-data\n  ${own})`;
+  return `\n(deny file-read*\n  ${library})\n(deny ${CONTENT}\n  ${own})`;
 }
 
 /**
@@ -284,7 +290,7 @@ function privateRules(): string {
  */
 function privateContentRule(): string {
   const areas = reallyAt([...privateLibrary(), ...ownPrivatePaths()]);
-  return `\n(deny file-read-data\n  ${areas.map(filterFor).join('\n  ')})`;
+  return `\n(deny ${CONTENT}\n  ${areas.map(filterFor).join('\n  ')})`;
 }
 
 /**

@@ -70,6 +70,12 @@ async function asVoice(folder: string, code: string): Promise<void> {
   const plan = { model: folder, python, voice: '', tone: '', bestOf: 1 };
   await expect(synthesize(plan as never, 'Hello.')).rejects.toThrow(/helper stopped \(1\)/);
 }
+/** Each kind of sandbox that quail has, with what makes its profile. */
+const PROFILES: [string, (cwd: string) => string][] = [
+  ['a command', sandboxProfile],
+  ['a command that only reads', readingProfile],
+  ['a program of quail itself', (cwd) => confinement(cwd, []).words.at(-1) ?? ''],
+];
 /** The rules that come after the allow list: the profile's denials of PATH folders. */
 const denials = (profile: string) => profile.slice(profile.lastIndexOf('(allow file-write*'));
 
@@ -228,7 +234,7 @@ describe('what is private', () => {
       const paths = (rule: string) => [...rule.matchAll(/\((?:subpath|prefix) "([^"]*)"\)/g)].map((m) => m[1]);
       expect(rules.at(-2)).toMatch(/^deny file-read\*\n/);
       expect(paths(rules.at(-2) ?? '')).toEqual(PRIVATE_LIBRARY.map(({ path }) => join(home, 'Library', path)));
-      expect(rules.at(-1)).toMatch(/^deny file-read-data\n/);
+      expect(rules.at(-1)).toMatch(/^deny file-read-data file-read-xattr\n/);
       expect(paths(rules.at(-1) ?? '')).toEqual(ownPrivatePaths().map(({ path }) => path));
     }
   });
@@ -475,6 +481,19 @@ describe('what is private', () => {
     expect(existsSync(join(keptDir(), 'a'))).toBe(true);
   });
 
+  // macOS keeps all of a file that it stores compressed in an attribute of it, which getxattr(2) gives without opening
+  // the file. That call itself (234), by the perl of every Mac: `xattr` opens the file first.
+  it.runIf(canSandbox).each(PROFILES)("can't be read by %s from the attributes of a file", (_, profileFor) => {
+    const open = join(home, 'open.txt');
+    write(open);
+    const files = [...PRIVATE_LIBRARY.map(({ path }) => join(home, 'Library', path, 'x.db')), ...own(), open];
+    for (const file of files) spawnSync('/usr/bin/xattr', ['-w', 'user.quail', 'PRIVATE', file]);
+    const code = '$n = shift; for (@ARGV) { $b = " " x 9; print "$_\\n" if syscall(234, $_, $n, $b, 9, 0, 0) > 0 }';
+    const words = ['-p', profileFor(project), '/usr/bin/perl', '-e', code, 'user.quail', ...files];
+    const { stdout } = spawnSync('/usr/bin/sandbox-exec', words, { encoding: 'utf8' });
+    expect(stdout.trim().split('\n')).toEqual([open]);
+  });
+
   it.runIf(canSandbox)('is not read under another name for the folder above it', async () => {
     const support = join(home, 'Library', 'Application Support');
     const command = 'mv Google g2; cat g2/Chrome/x.db Google/Chrome/x.db';
@@ -524,11 +543,6 @@ describe.runIf(canSandbox)('a copy of a folder above what is private', () => {
       vi.stubEnv(name, undefined);
   });
 
-  const PROFILES: [string, (cwd: string) => string][] = [
-    ['a command', sandboxProfile],
-    ['a command that only reads', readingProfile],
-    ['a program of quail itself', (cwd) => confinement(cwd, []).words.at(-1) ?? ''],
-  ];
   const ABOVE = [
     ...['..', '.', 'Library', 'Library/Containers', 'Library/Group Containers', 'Library/Application Support'],
     ...['Library/Application Support/Google', '.local', '.local/share', '.local/share/quail', '.config'],
