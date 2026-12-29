@@ -284,6 +284,28 @@ describe('followEnd on the page', () => {
     expect(p.behind).toEqual([true, false]);
   });
 
+  it('stays where the focus went when Tab moves it up out of view, and follows on when it moved nothing', () => {
+    const p = page();
+    p.resize();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+    /** Tab in the message box: the browser scrolls to what gets the focus once the key's listeners are done. */
+    const tab = (by: number) => {
+      p.docListeners.get('keydown')?.({ key: 'Tab', shiftKey: true, target: { tagName: 'TEXTAREA' } });
+      p.view.scrollTop -= by;
+      p.listeners.get('scroll')?.({});
+      for (const frame of frames.splice(0)) frame(0);
+    };
+    tab(0);
+    p.view.setHeight(2500);
+    p.resize();
+    expect(p.view.behindBy).toBe(0);
+    tab(300);
+    p.view.setHeight(3000);
+    p.resize();
+    expect(p.view.behindBy).toBe(800);
+  });
+
   it('stays at a row a map pin opened, though the list grew, and follows on when the end is still in view', () => {
     const p = page();
     p.resize();

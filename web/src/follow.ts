@@ -244,7 +244,15 @@ export function followEnd(
     if (e.deltaY < 0) follower.readerUp();
     else if (e.deltaY > 0) follower.readerDown();
   };
+  // Tab scrolls to what it moves the focus to, right after the key's listeners. Up from here, that is the reader's move.
+  const onTab = () => {
+    const from = scroller.scrollTop;
+    requestAnimationFrame(() => {
+      if (scroller.scrollTop < from) follower.jumped();
+    });
+  };
   const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') return onTab();
     const up = UP_KEYS.has(e.key) || (e.key === ' ' && e.shiftKey);
     const onPage = e.target === doc.body || scroller.contains(e.target as Node);
     const down = DOWN_KEYS.has(e.key) || (e.key === ' ' && !e.shiftKey);
