@@ -44,16 +44,16 @@ const callsOf = (piece: ToolPiece) =>
   piece.kind === 'call' ? [piece.call] : piece.steps.flatMap((s) => (s.kind === 'call' ? [s.call] : []));
 
 /**
- * The root's mark in the Quail app: `skipped` while items at rest may be left undrawn, `drawn` while an assistive tool
- * needs them all. The stylesheet's rules and drawOnce both go by it. It is on the root in either state so that the
- * browser notes every item's height while all are drawn, and nothing moves when they no longer need be.
+ * The root's mark in the Quail app: `skipped` while items at rest may be left undrawn, `drawn` while a screen
+ * reader needs them all. The stylesheet's rules and drawOnce both go by it. It is on the root in either state so that
+ * the browser notes every item's height while all are drawn, and nothing moves when they no longer need be.
  */
 export const OFFSCREEN = 'data-offscreen-rows';
 const SKIPPED = 'skipped';
 const DRAWN = 'drawn';
 
 /**
- * Marks the root `skipped` while the app says that no assistive tool is on, and only then: Chromium tells such a tool
+ * Marks the root `skipped` while the app says that no screen reader is on, and only then: Chromium tells one
  * nothing of an item it never drew. A browser or an older app gives no answer and gets no mark, so every item is
  * drawn; so it is for an answer that is no plain `false`. Returns the way to stop listening.
  */
@@ -66,18 +66,25 @@ export function followAssistive(
   return stop ?? (() => {});
 }
 
-/** Whether items at rest are left undrawn now, and word of every change. The tests pass their own. */
+/** Whether items at rest are left undrawn now, and word of any change to that or to the items. The tests pass their own. */
 export interface SkipGate {
   isOpen(): boolean;
-  follow(fn: () => void): () => void;
+  follow(list: Element, fn: () => void): () => void;
 }
 
 const pageGate: SkipGate = {
   isOpen: () => document.documentElement.getAttribute(OFFSCREEN) === SKIPPED,
-  follow: (fn) => {
-    const changes = new MutationObserver(fn);
-    changes.observe(document.documentElement, { attributeFilter: [OFFSCREEN] });
-    return () => changes.disconnect();
+  follow: (list, fn) => {
+    const marks = new MutationObserver(fn);
+    marks.observe(document.documentElement, { attributeFilter: [OFFSCREEN] });
+    // An item comes to rest where it stands. Asking for new items under the list too would hear every word streamed.
+    marks.observe(list, { subtree: true, attributeFilter: ['data-rests'] });
+    const items = new MutationObserver(fn);
+    items.observe(list, { childList: true });
+    return () => {
+      marks.disconnect();
+      items.disconnect();
+    };
   },
 };
 
@@ -100,48 +107,86 @@ const BATCH = 12;
 const LATEST_MS = 500;
 
 /**
- * How long, in ms, after the reader's last wheel, key or press the next batch waits. Heights that change under a
- * scroll cut it short, and a key typed should find the page free.
+ * How long, in ms, the page must have been still before the next batch: heights that change under a scroll cut it
+ * short, and a key typed should find the page free.
  */
 const QUIET_MS = 200;
 
-const READER_ACTS = ['wheel', 'keydown', 'pointerdown', 'touchmove'];
+const READER_ACTS = ['wheel', 'keydown', 'touchmove'];
+const LETS_GO = ['pointerup', 'pointercancel', 'blur'];
 
-/** When the drawing is done: the browser's idle time and its frames. The tests pass their own. */
+/** When the drawing is done, and how the reader's place is kept through it. The tests pass their own. */
 export interface DrawClock {
   idle(fn: () => void): void;
   frame(fn: () => void): void;
+  /** Notes the reader's place; what it returns puts them back there. */
+  hold(): () => void;
   stop?(): void;
 }
 
-/** The page's own idle time, once the reader has been quiet for QUIET_MS. */
-function browserClock(): DrawClock {
+/**
+ * The page's own idle time, once the page has been still for QUIET_MS: no wheel or key, no button held (a dragged
+ * scrollbar), and no scroll of `list` but the one that put the reader back. A key scrolls on for a while after it, and
+ * Find, Jump to latest and the follower scroll too.
+ */
+function browserClock(list: Element): DrawClock {
+  const listening = new AbortController();
   let actedAt = Number.NEGATIVE_INFINITY;
+  let isHeld = false;
+  /** Where the reader was put back last, whose scroll event is not theirs. */
+  let putAt: number | undefined;
   const acted = () => {
     actedAt = performance.now();
   };
-  for (const type of READER_ACTS) window.addEventListener(type, acted, { capture: true, passive: true });
-  const idle = (fn: () => void) => {
-    const quietIn = actedAt + QUIET_MS - performance.now();
-    if (quietIn > 0) setTimeout(() => idle(fn), quietIn);
-    else requestIdleCallback(() => (performance.now() - actedAt < QUIET_MS ? idle(fn) : fn()), { timeout: LATEST_MS });
+  const letGo = () => {
+    if (isHeld) acted();
+    isHeld = false;
+  };
+  const listen = (type: string, fn: (e: Event) => void) =>
+    window.addEventListener(type, fn, { capture: true, passive: true, signal: listening.signal });
+  for (const type of READER_ACTS) listen(type, acted);
+  for (const type of LETS_GO)
+    listen(type, (e) => {
+      // An element's blur passes here on its way down; only the window's own says the app lost the focus.
+      if (type !== 'blur' || e.target === window) letGo();
+    });
+  listen('pointerdown', () => {
+    isHeld = true;
+  });
+  // A scrollbar let go of sends no pointerup in Chromium: the next move with no button down says so.
+  listen('pointermove', (e) => {
+    if ((e as PointerEvent).buttons === 0) letGo();
+  });
+  listen('scroll', ({ target }) => {
+    if (!(target instanceof Element) || !target.contains(list)) return;
+    if (putAt === undefined || Math.abs(target.scrollTop - putAt) > 1) acted();
+    putAt = undefined;
+  });
+  const stillFor = () => (isHeld ? 0 : performance.now() - actedAt);
+  const idle = (fn: () => void): void => {
+    const wait = QUIET_MS - stillFor();
+    if (wait > 0) setTimeout(() => idle(fn), wait);
+    else requestIdleCallback(() => (stillFor() < QUIET_MS ? idle(fn) : fn()), { timeout: LATEST_MS });
   };
   return {
     idle,
     frame: (fn) => requestAnimationFrame(fn),
-    stop: () => {
-      for (const type of READER_ACTS) window.removeEventListener(type, acted, { capture: true });
-    },
+    hold: () =>
+      holdPlace(list, (top) => {
+        putAt = top;
+      }),
+    stop: () => listening.abort(),
   };
 }
 
 /**
- * Notes where the reader is before items above change height, and returns the way to put them back there at once. The
- * browser keeps the place itself (overflow-anchor), but not at the conversation's end, where Astryx turns that off,
- * nor in the first moments after the reader leaves it: one who started up from the end as items were drawn was thrown
- * 566px, measured, and a page left at its end showed one frame as far off.
+ * Notes where the reader is before items above change height, and returns the way to put them back there at once, which
+ * tells `onPut` the new scroll position. The browser keeps the place itself (overflow-anchor), but not at the
+ * conversation's end, where Astryx turns that off, nor in the first moments after the reader leaves it: one who
+ * started up from the end as items were drawn was thrown 566px, measured, and a page left at its end showed one frame
+ * as far off.
  */
-export function holdPlace(list: Element): () => void {
+function holdPlace(list: Element, onPut: (top: number) => void): () => void {
   const scroller = scrollerOf(list);
   if (!scroller) return () => {};
   const { top } = scroller.getBoundingClientRect();
@@ -150,7 +195,9 @@ export function holdPlace(list: Element): () => void {
   const was = inView.getBoundingClientRect().top;
   return () => {
     const moved = inView.getBoundingClientRect().top - was;
-    if (moved !== 0) scroller.scrollTop += moved;
+    if (moved === 0) return;
+    scroller.scrollTop += moved;
+    onPut(scroller.scrollTop);
   };
 }
 
@@ -162,7 +209,8 @@ function scrollerOf(el: Element): Element | undefined {
 }
 
 /**
- * Draws each item at rest once, a few at a time while the page is idle, the newest first; `wake` looks for new ones.
+ * Draws each item at rest once, a few at a time while the page is idle, the newest first, and any that come later;
+ * `wake` starts it.
  * An item never drawn has only a guessed height, so the scrollbar and a jump to it would be off; once drawn it keeps
  * its own, on screen or off. (It gains a screen reader nothing: that is what the gate is for.) Nothing is done while
  * the gate is shut, and what is left is drawn once it opens.
@@ -170,8 +218,7 @@ function scrollerOf(el: Element): Element | undefined {
 export function drawOnce(
   list: Element,
   gate: SkipGate = pageGate,
-  clock: DrawClock = browserClock(),
-  hold: (list: Element) => () => void = holdPlace,
+  clock: DrawClock = browserClock(list),
 ): { wake(): void; stop(): void } {
   const drawn = new WeakSet<Element>();
   let isDrawing = false;
@@ -181,7 +228,7 @@ export function drawOnce(
     const batch = stopped || !gate.isOpen() ? [] : undrawn().slice(-BATCH);
     isDrawing = batch.length > 0;
     if (!isDrawing) return;
-    const putBack = hold(list);
+    const putBack = clock.hold();
     for (const item of batch) {
       drawn.add(item);
       item.setAttribute(DRAWING, '');
@@ -200,7 +247,7 @@ export function drawOnce(
     isDrawing = true;
     clock.idle(next);
   };
-  const unfollow = gate.follow(wake);
+  const unfollow = gate.follow(list, wake);
   return {
     wake,
     stop() {

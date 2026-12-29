@@ -33,7 +33,7 @@ describe('itemsAtRest', () => {
       { kind: 'tools', pieces: [call('running')] },
       { kind: 'tools', pieces: [call('done', 'approval')] },
       { kind: 'tools', pieces: [{ kind: 'steps', steps: [call('running')] }] },
-      { kind: 'activity', phase: 'working', steps: [] },
+      { kind: 'activity', phase: 'running', steps: [] },
       { kind: 'activity', phase: 'done', steps: [{ kind: 'thinking', streaming: true }] },
     ];
     for (const row of busy)
@@ -115,11 +115,15 @@ function fakeDrawing(count: number, isOpen = true) {
   };
   const items = Array.from({ length: count }, (_, n) => item(n));
   const waiting: (() => void)[] = [];
-  const clock: DrawClock = { idle: (fn) => void waiting.push(fn), frame: (fn) => void waiting.push(fn) };
+  const clock: DrawClock = {
+    idle: (fn) => void waiting.push(fn),
+    frame: (fn) => void waiting.push(fn),
+    hold: () => () => {},
+  };
   let changed = () => {};
   const gate: SkipGate = {
     isOpen: () => isOpen,
-    follow: (fn) => {
+    follow: (_list, fn) => {
       changed = fn;
       return () => {
         changed = () => {};
@@ -127,7 +131,7 @@ function fakeDrawing(count: number, isOpen = true) {
     },
   };
   return {
-    drawer: drawOnce({ querySelectorAll: () => items } as unknown as Element, gate, clock, () => () => {}),
+    drawer: drawOnce({ querySelectorAll: () => items } as unknown as Element, gate, clock),
     waiting,
     tick: () => waiting.shift()?.(),
     drawing: () => items.filter((i) => i.isDrawing()).map((i) => i.n),
@@ -314,8 +318,9 @@ describe.runIf(process.platform === 'darwin')('items at rest in a real page', ()
     expect(got).toEqual({ height: 54000, tops: [0] });
   }, 60_000);
 
-  it('are not drawn while the reader scrolls, types or presses, but once they have been still a moment', async () => {
-    const got = await inPage({
+  /** Draws the items while `act` runs, and says how many marks `drawOnce` made meanwhile and in a while after. */
+  const drawnWhile = (act: string) =>
+    inPage({
       entry: { stdin: { contents: `export * from './web/src/resting';`, resolveDir: process.cwd(), loader: 'ts' } },
       body: LIST,
       css: SHEET,
@@ -323,20 +328,59 @@ describe.runIf(process.platform === 'darwin')('items at rest in a real page', ()
         document.documentElement.setAttribute(T.OFFSCREEN, 'skipped');
         await wait();
         const list = document.querySelector('ol');
+        const box = document.querySelector('.scroller');
+        const still = (ms) => new Promise((r) => setTimeout(r, ms));
+        const send = (type, init) => list.dispatchEvent(new PointerEvent(type, { bubbles: true, ...init }));
         let marks = 0;
         new MutationObserver((all) => { marks += all.length; }).observe(list, { subtree: true, attributeFilter: [T.DRAWING] });
         T.drawOnce(list).wake();
-        const during = [];
-        for (const type of ['wheel', 'keydown', 'pointerdown']) {
-          for (let i = 0; i < 6; i++) {
-            list.dispatchEvent(new Event(type, { bubbles: true }));
-            await new Promise((r) => setTimeout(r, 50));
-          }
-          during.push(marks);
-        }
-        for (let i = 0; i < 20 && marks === 0; i++) await wait();
-        return { during, after: marks > 0 };`,
+        ${act}
+        const during = marks;
+        for (let i = 0; i < 20 && marks === during; i++) await wait();
+        return { during, goesOn: marks > during };`,
     });
-    expect(got).toEqual({ during: [0, 0, 0], after: true });
+
+  it.each([
+    ['turns the wheel', `for (let i = 0; i < 8; i++) { send('wheel'); await still(60); }`],
+    ['types', `for (let i = 0; i < 8; i++) { send('keydown'); await still(60); }`],
+    [
+      'is carried by a scroll they did not make by hand',
+      `for (let i = 0; i < 8; i++) { box.scrollTop += 5; await still(60); }`,
+    ],
+    [
+      'holds the scrollbar still, let go with no more than a move',
+      `send('pointerdown', { buttons: 1 }); await still(900); send('pointermove', { buttons: 0 });`,
+    ],
+    ['presses until the button comes up', `send('pointerdown', { buttons: 1 }); await still(600); send('pointerup');`],
+    [
+      'presses until the press is taken away',
+      `send('pointerdown', { buttons: 1 }); await still(600); send('pointercancel');`,
+    ],
+    [
+      'presses until the app loses the focus',
+      `send('pointerdown', { buttons: 1 }); await still(600); window.dispatchEvent(new Event('blur'));`,
+    ],
+  ])(
+    'wait while the reader %s, and go on after',
+    async (_what, act) => {
+      expect(await drawnWhile(act)).toEqual({ during: 0, goesOn: true });
+    },
+    60_000,
+  );
+
+  it('go on in a held press though a field loses the focus, and draw an item that takes the place of another', async () => {
+    expect(
+      await drawnWhile(`
+        send('pointerdown', { buttons: 1 });
+        const field = document.body.appendChild(document.createElement('input'));
+        field.focus();
+        field.blur();
+        field.dispatchEvent(new FocusEvent('blur'));
+        await still(500);
+        if (marks > 0) throw new Error('drawn under a held press');
+        send('pointerup');
+        for (let last = -1; last !== marks || marks === 0; ) { last = marks; await still(600); }
+        list.children[3].replaceWith(list.children[3].cloneNode(true));`),
+    ).toEqual({ during: 120, goesOn: true });
   }, 60_000);
 });

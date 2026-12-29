@@ -237,7 +237,7 @@ export function Transcript({
   const rows = withoutDocked(all, docked);
   const parts = useKept(transcriptParts(rows, { tail: Boolean(tail) }));
   const atRest = itemsAtRest(parts);
-  useDrawnOnce(list, atRest.size);
+  useDrawnOnce(list);
   const drawing: Drawing = {
     onAnswer,
     folder,
@@ -260,17 +260,14 @@ export function Transcript({
   );
 }
 
-/** Has each item at rest drawn once while the page is idle (drawOnce), as more of them come: `count` says there are. */
-function useDrawnOnce(list: RefObject<HTMLElement | null>, count: number): void {
-  const drawer = useRef<ReturnType<typeof drawOnce>>(undefined);
+/** Has each item at rest drawn once while the page is idle (drawOnce). */
+function useDrawnOnce(list: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     if (!list.current || !maySkip()) return;
-    drawer.current = drawOnce(list.current);
-    return () => drawer.current?.stop();
+    const drawer = drawOnce(list.current);
+    drawer.wake();
+    return () => drawer.stop();
   }, [list]);
-  useEffect(() => {
-    if (count > 0) drawer.current?.wake();
-  }, [count]);
 }
 
 /**
