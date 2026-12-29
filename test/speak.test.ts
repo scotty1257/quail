@@ -6,12 +6,13 @@ import { DEFAULTS } from '../src/config';
 import { Shutdown } from '../src/shutdown';
 import { playArgs, type SpeakDeps, sayArgs, speak, speechSettled, stopSpeaking } from '../src/voice';
 import type { Speech, SpeechPlan } from '../src/voice/tts';
+import { closedFolder } from './helpers';
 
 const voice = (over: Partial<typeof DEFAULTS.voice> = {}) => ({ ...DEFAULTS.voice, ...over });
 
-/** A temp folder of fake executables, put first on PATH (with /bin and /usr/bin for sh, cat and sleep). */
+/** A folder of fake executables, put first on PATH (with /bin and /usr/bin for sh, cat and sleep). */
 function fakeBin(scripts: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'quail-fake-bin-'));
+  const dir = closedFolder();
   for (const [name, body] of Object.entries(scripts)) {
     const path = join(dir, name);
     writeFileSync(path, `#!/bin/sh\n${body}\n`);

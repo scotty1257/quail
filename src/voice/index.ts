@@ -9,7 +9,6 @@ import { findExecutable } from './dictate';
 import { speakable } from './speakable';
 import {
   CARAMEL_VOICES,
-  closeSpeech,
   resolveSpeech,
   type Speech,
   type SpeechPlan,

@@ -5,13 +5,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
-import { canSandbox } from '../src/sandbox';
 import { capSummarised } from '../src/tools/output';
 import type { ToolResult } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
 import { commandPassed, reportsFailure, summarizeTestOutput } from '../src/tools/testoutput';
 import { FakeOpenAI } from './fake-openai';
 import { realTempDir, toolCtx } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 const FIXTURES = join(__dirname, 'fixtures', 'testoutput');
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
@@ -275,7 +275,7 @@ describe('run_command with a failing test run', () => {
     vi.unstubAllEnvs();
   });
 
-  it.skipIf(!canSandbox)('still adds the offline note to a failed run with the network off', async () => {
+  it.skipIf(!canStartSandbox)('still adds the offline note to a failed run with the network off', async () => {
     vi.stubEnv('SHELL', '/bin/sh');
     const dir = realTempDir('testout');
     writeFileSync(join(dir, 'out.txt'), fixture('cargo.txt'));

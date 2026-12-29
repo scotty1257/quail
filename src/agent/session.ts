@@ -2073,6 +2073,7 @@ export class Session {
       signal,
       model: this.model,
       conversation: this.history.conversation,
+      planMode: this.planMode,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),

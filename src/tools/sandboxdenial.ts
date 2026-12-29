@@ -37,6 +37,10 @@ export interface SandboxBlock {
   offline?: boolean;
   /** The program the sandbox refused to start (setuid programs such as `ps` and `top`), not a write. */
   launch?: string;
+  /** The sandbox refused to let `open` (Launch Services) run another app; it opened nothing and wrote nothing. */
+  opened?: boolean;
+  /** A program of macOS's for disks and disk images found their service closed (MOUNT_RULES in src/sandbox.ts). */
+  disks?: boolean;
 }
 
 /** Lines that mean the kernel refused an operation the way the sandbox does (EPERM). */
@@ -70,8 +74,22 @@ const DENIED_WITHOUT_PATH = [
   /rejected by your operating system/i,
   /sandbox_apply/i,
 ];
+/**
+ * What hdiutil and diskutil say when they can't reach the disk service. It reads like a missing file or process, or a
+ * Mac that was started without its disks, and hdiutil says the same when its source isn't there. But in the sandbox it
+ * can't do this at all, so a run outside is the way to find out.
+ */
+const NO_DISK_SERVICE =
+  /\bhdiutil: (?:create|unmount) failed - No such (?:file or directory|process)\b|\bunable to use the DiskManagement framework\b/;
 /** npm names the path on a line of its own (`npm error path /opt/…`, or `path: '/opt/…'` in an error object). */
 const NPM_PATH = /^npm (?:error|ERR!)\s+(?:path:?\s)/;
+
+/**
+ * What `open` prints when the sandbox denies it making Launch Services run another app (LAUNCH_RULES: `(deny lsopen)`):
+ * `_LSOpenURLsWithCompletionHandler() failed with error -54`. It opened nothing and names no write, so it counts as a
+ * path-less block, whose only point is to offer the rerun. Only in a sandboxed run does `open` fail this way.
+ */
+const LAUNCH_DENIED = /_LSOpen\w*\(\) failed with error/;
 
 /** The longest path quail shows: it comes from the command's output, which the model can shape. */
 const MAX_PATH = 200;
@@ -193,7 +211,7 @@ const NETWORK = new RegExp(
 );
 /** The words about a refusal of any kind, to find them in a long line. */
 const ABOUT_REFUSAL = new RegExp(
-  [...DENIED, ...DENIED_IF_PATH, NOT_OPENED, NO_MATCH].map((re) => re.source).join('|'),
+  [...DENIED, ...DENIED_IF_PATH, NOT_OPENED, NO_MATCH, NO_DISK_SERVICE].map((re) => re.source).join('|'),
   'gi',
 );
 
@@ -585,13 +603,22 @@ const isOfChange = (line: string): boolean => timesRefused(line) === 1 && CHANGE
 const touchesNothing = (line: string, o: RunFacts): boolean =>
   timesRefused(line) === 1 && (TOUCHES_NOTHING.test(line) || (!!o.offline && NETWORK.test(line)));
 
-/** The block that these lines show: of a write, of the network, or of a program that the sandbox won't start. */
+/**
+ * The block that these lines show: of a write, of the network, of a program that won't start, the disk-image service
+ * (disks), or (last, since it names nothing) of `open` making Launch Services run another app, which offers the rerun
+ * (openDenied).
+ */
 function blockIn(all: string[], blocks: (path: string) => boolean, o: RunFacts): SandboxBlock | undefined {
   const launches = all.map((l) => refusedProgram(l, o.programs ?? []));
   const lines = all.filter((_, i) => !launches[i]);
   const launch = launches.find(Boolean);
-  return writeBlock(lines, blocks, o) ?? (launch ? { launch } : undefined);
+  const block = writeBlock(lines, blocks, o) ?? (launch ? { launch } : undefined) ?? openDenied(lines);
+  return block ?? (lines.some((l) => NO_DISK_SERVICE.test(l)) ? { disks: true } : undefined);
 }
+
+/** A block when the Launch Services refusal shows the sandbox stopped an `open`; otherwise nothing. */
+const openDenied = (lines: string[]): SandboxBlock | undefined =>
+  lines.some((l) => LAUNCH_DENIED.test(l)) ? { opened: true } : undefined;
 
 /**
  * The program a shell line says the kernel refused to start. `ps` and `top` are setuid, which sandbox-exec won't run:
@@ -632,6 +659,10 @@ export function sandboxHint(block: SandboxBlock): string {
     return "\n[sandbox: quail's sandbox cut this command off from the network. Don't retry it with other flags; ask the user to run it.]";
   if (block.launch)
     return `\n[sandbox: quail's sandbox can't start ${block.launch}, a setuid program. Don't retry it with other flags; ask the user to run it, or to turn off auto mode.]`;
+  if (block.opened)
+    return "\n[sandbox: quail's sandbox stopped this command from making another app open a file or URL, which would run outside the sandbox. Don't retry it another way; ask the user to run it, or to turn off auto mode.]";
+  if (block.disks)
+    return "\n[sandbox: quail's sandbox closes the part of macOS that makes and mounts disk images, so the reason above may be a wrong one. Don't retry it with other flags; ask the user to run it, or to turn off auto mode.]";
   const doing = { open: 'opening', change: 'changing', write: 'writing' };
   const guarded = guardedUses(block).map(({ act, what }) => `${doing[act]} ${what}`);
   if (guarded.length)

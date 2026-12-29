@@ -782,11 +782,14 @@ describe('trust and git checkouts', () => {
     expect(s.trustNeeds?.again).toBe(false);
   });
 
-  it("a registered worktree shares the repository's trust", () => {
+  // One of a repository elsewhere does: test/borrowed-project.test.ts.
+  it('a worktree of a repository in a temp folder needs a trust of its own, as any command can register one there', () => {
     const a = repo();
     trustProject(a);
     const wt = join(mkdtempSync(join(tmpdir(), 'quail-trust-wt-')), 'wt');
     g(a, 'worktree', 'add', '-q', wt);
+    expect(loadSettings(structuredClone(DEFAULTS), wt).trusted).toBe(false);
+    trustProject(wt);
     expect(loadSettings(structuredClone(DEFAULTS), wt).trusted).toBe(true);
   });
 });

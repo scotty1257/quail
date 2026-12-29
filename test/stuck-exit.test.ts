@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, expect, it } from 'vitest';
 import { tempDir } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 const started: ChildProcess[] = [];
 afterEach(() => {
@@ -36,12 +37,16 @@ function runStuck(env?: NodeJS.ProcessEnv) {
 const endOf = (child: ChildProcess) =>
   Promise.race([once(child, 'exit').then(([, signal]) => signal), sleep(10_000, 'still running', { ref: false })]);
 
-it('a process with a read that never ends still ends when it exits', { timeout: 20_000 }, async () => {
-  expect(await endOf(runStuck())).toBe('SIGKILL');
-});
+it.skipIf(isRunInSandbox)(
+  'a process with a read that never ends still ends when it exits',
+  { timeout: 20_000 },
+  async () => {
+    expect(await endOf(runStuck())).toBe('SIGKILL');
+  },
+);
 
 // The folders in PATH can be on the drive that is gone, as can the current one.
-it('ends it also when the programs in its PATH never answer', { timeout: 20_000 }, async () => {
+it.skipIf(isRunInSandbox)('ends it also when the programs in its PATH never answer', { timeout: 20_000 }, async () => {
   const bin = tempDir('stuck-exit-bin');
   for (const name of ['sleep', 'ps', 'sed']) {
     writeFileSync(join(bin, name), '#!/bin/sh\nexec /bin/sleep 15\n');

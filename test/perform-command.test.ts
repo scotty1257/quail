@@ -144,7 +144,7 @@ const ENDS_EARLY = 'echo tidy up: \\ \ntouch made';
 const IN_THE_SANDBOX = [
   'It can read most files and use the network.',
   'It can write only in this folder, temporary folders and package caches.',
-  "That doesn't hold for an app that it opens or controls, or for a program that it has macOS start: they run outside the sandbox.",
+  "It can't make macOS open or control another app for it: quail's sandbox blocks that too.",
 ].join(' ');
 
 describe('what a command would do', () => {
@@ -169,10 +169,11 @@ describe('what a command would do', () => {
     });
   });
 
-  it.runIf(canSandbox)('says what the sandbox doesn’t hold, for as long as its profile leaves that open', () => {
-    expect(cardOf({ command: 'sh run.sh' }).shown.rows[2].value).toMatch(/they run outside the sandbox\.$/);
-    // `open` and `osascript` need these. Once the profile denies them, the card can promise more.
-    expect(sandboxProfile(folder)).not.toMatch(/launchservicesd|appleevent-send/);
+  it.runIf(canSandbox)('says the sandbox holds even an app the command would open or control', () => {
+    expect(cardOf({ command: 'sh run.sh' }).shown.rows[2].value).toMatch(/quail's sandbox blocks that too\.$/);
+    // `open` and `osascript` need these; the profile denies them, so the card promises the sandbox holds.
+    expect(sandboxProfile(folder)).toMatch(/lsopen/);
+    expect(sandboxProfile(folder)).toMatch(/appleevent-send/);
   });
 
   it.runIf(canSandbox)('has a command in its title only when all of it fits there', () => {

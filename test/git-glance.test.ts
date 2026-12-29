@@ -14,7 +14,8 @@ import {
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type GitGlance, gitGlance, gitGlances } from '../src/git/glance';
-import { realTempDir, tempDir } from './helpers';
+import { gitThrough, realTempDir, tempDir } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 /** Room for a loaded machine: only the tests of the time limit itself are about the two seconds. */
 const PATIENT_MS = 30_000;
@@ -209,15 +210,6 @@ function program(then = 'exec cat'): { file: string; ran: () => boolean } {
       return did;
     },
   };
-}
-
-/** Puts a script in the place of git, made from the real one's path. */
-function gitThrough(script: (real: string) => string): void {
-  const bin = tempDir('glance-bin');
-  const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script(`'${real}'`)}\n`);
-  chmodSync(join(bin, 'git'), 0o755);
-  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
 }
 
 /** Runs the owner's own `git status`, to show that the program would have run; what git makes of it is no matter. */
@@ -498,13 +490,13 @@ describe('a repository git is slow in', () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
   });
 
-  it('is stopped, not left behind', async () => {
+  it.skipIf(isRunInSandbox)('is stopped, not left behind', async () => {
     const dir = stuck();
     expect(await gitGlance(dir, 300)).toBeUndefined();
     await vi.waitFor(() => expect(gitsIn(dir)).toEqual([]), 5000);
   });
 
-  it('is stopped in a way that no git can put off', async () => {
+  it.skipIf(isRunInSandbox)('is stopped in a way that no git can put off', async () => {
     const dir = repo();
     gitThrough(() => `trap '' TERM\nwhile :; do sleep 0.05; done # "$@"`);
     expect(await gitGlance(dir, 300)).toBeUndefined();
@@ -562,25 +554,28 @@ describe('a repository git is slow in', () => {
     expect(await glance(dir)).toEqual({ branch: 'main', changed: 1 });
   });
 
-  it('holds a whole answer up for so long only, and what still waits then is never looked at', async () => {
-    const stuckOnes = namesFor(stuck(), 12);
-    const fine = repo();
-    const log = join(tempDir('glance-log'), 'log');
-    // `exec`, so that what stops it stops git.
-    gitThrough((real) => `echo "$*" >> '${log}'\nexec ${real} "$@"`);
-    const asked = Date.now();
-    const answer = gitGlances([fine, undefined, ...stuckOnes], 1000);
-    // Behind all of them: one that asks for a folder of its own, as projects.list does.
-    const behind = glance(repo({ 'b.txt': 'two\n' }));
-    expect(await answer).toEqual([{ branch: 'main', changed: 0 }, undefined, ...stuckOnes.map(() => undefined)]);
-    // Two seconds for each four of the twelve, were they all waited for.
-    expect(Date.now() - asked).toBeLessThan(1900);
-    expect(await behind).toEqual({ branch: 'main', changed: 0 });
-    const started = readFileSync(log, 'utf8');
-    expect(stuckOnes.filter((name) => started.includes(`${name} `))).toHaveLength(4);
-    // Nobody waits for those four either.
-    await vi.waitFor(() => expect(stuckOnes.flatMap(gitsIn)).toEqual([]), 1500);
-  });
+  it.skipIf(isRunInSandbox)(
+    'holds a whole answer up for so long only, and what still waits then is never looked at',
+    async () => {
+      const stuckOnes = namesFor(stuck(), 12);
+      const fine = repo();
+      const log = join(tempDir('glance-log'), 'log');
+      // `exec`, so that what stops it stops git.
+      gitThrough((real) => `echo "$*" >> '${log}'\nexec ${real} "$@"`);
+      const asked = Date.now();
+      const answer = gitGlances([fine, undefined, ...stuckOnes], 1000);
+      // Behind all of them: one that asks for a folder of its own, as projects.list does.
+      const behind = glance(repo({ 'b.txt': 'two\n' }));
+      expect(await answer).toEqual([{ branch: 'main', changed: 0 }, undefined, ...stuckOnes.map(() => undefined)]);
+      // Two seconds for each four of the twelve, were they all waited for.
+      expect(Date.now() - asked).toBeLessThan(1900);
+      expect(await behind).toEqual({ branch: 'main', changed: 0 });
+      const started = readFileSync(log, 'utf8');
+      expect(stuckOnes.filter((name) => started.includes(`${name} `))).toHaveLength(4);
+      // Nobody waits for those four either.
+      await vi.waitFor(() => expect(stuckOnes.flatMap(gitsIn)).toEqual([]), 1500);
+    },
+  );
 
   it('is still looked at for another who asked, when an answer that has it too is given up', async () => {
     const dir = repo();

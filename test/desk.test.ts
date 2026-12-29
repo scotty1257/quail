@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -25,6 +25,7 @@ import type { GrantDraft } from '../src/autonomy/offer';
 import { readState } from '../src/autonomy/state';
 import { daySaid } from '../src/autonomy/words';
 import { type Config, DEFAULTS, readConfig } from '../src/config';
+import * as checkoutMod from '../src/git/checkout';
 import type { EffectView, OutcomeView } from '../src/interaction/assistant';
 import { HeldRows } from '../src/keeper/held';
 import { keeperLockPath } from '../src/keeper/lockpath';
@@ -2081,23 +2082,27 @@ describe('the page', () => {
     expect(third.rev).toBeGreaterThan(second.rev);
   });
 
-  it('reads the rules once for all it shows, since that starts git, and never when there is nothing to ask about', () => {
+  it('reads the rules once for all it shows, by the checkout it looks up, and never when there is nothing to ask about', () => {
     standIn('mail.send');
-    const gitStarts = (look: () => unknown) => {
-      vi.mocked(execFileSync).mockClear();
+    // Reading a project's saved rules looks its checkout up (projectKey → knownCheckout); it no longer spawns git.
+    const checkoutLookups = (look: () => unknown) => {
+      const spy = vi.spyOn(checkoutMod, 'knownCheckout');
+      spy.mockClear();
       look();
-      return vi.mocked(execFileSync).mock.calls.filter(([file]) => file === 'git').length;
+      const n = spy.mock.calls.length;
+      spy.mockRestore();
+      return n;
     };
-    expect(gitStarts(() => desk.view())).toBe(0);
+    expect(checkoutLookups(() => desk.view())).toBe(0);
     propose(todo());
     desk.view(); // the first one also asks which folder is the project's, which quail keeps
-    const once = gitStarts(() => desk.view());
+    const once = checkoutLookups(() => desk.view());
     expect(once).toBeGreaterThan(0);
     for (const n of [1, 2, 3]) propose(todo(`More ${n}`));
     for (const ago of [2, 1, 1]) saidYes(mail(`Yes ${count}.`), NOW - ago * DAY);
     expect(desk.view().offers).toHaveLength(1);
-    expect(gitStarts(() => desk.view())).toBe(once);
-    expect(gitStarts(() => desk.receipts({}))).toBe(once);
+    expect(checkoutLookups(() => desk.view())).toBe(once);
+    expect(checkoutLookups(() => desk.receipts({}))).toBe(once);
   });
 
   it('is there though a tool breaks on a card, which can still be turned down or stopped', async () => {

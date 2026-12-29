@@ -7,10 +7,7 @@ import { validateConfig } from '../src/config/check';
 import { voiceOutputCheck } from '../src/doctor/voice';
 import { VOICE_LIMITS } from '../src/engine/protocol';
 import {
-  CARAMEL_TONES,
   CARAMEL_URL,
-  CARAMEL_VOICES,
-  DEFAULT_CARAMEL_VOICE,
   defaultTtsModel,
   MAX_CHUNK,
   pcm16,
@@ -160,7 +157,7 @@ describe('resolveSpeech', () => {
       ok: true,
       plan: {
         model,
-        python: 'python3',
+        python: expect.stringMatching(/^\/.*\/python3$/),
         voice: 'caramel-2-female',
         tone: 'normal',
         bestOf: 1,

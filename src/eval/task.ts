@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import { basename, isAbsolute } from 'node:path';
+import { trustedProgram } from '../sandbox';
 import { condenseTestOutput } from '../tools/testoutput';
 import type { TaskQuality } from './quality';
 
@@ -41,7 +43,10 @@ interface TestRun {
 /** The test runs of the check in progress, while `runCheck` is collecting them; checks are synchronous. */
 let collecting: TestRun[] | undefined;
 
-/** Run a test command in `dir`, note it for `runCheck`, and say whether it exited 0 within 30 s. */
+/**
+ * Run a test command in `dir`, note it for `runCheck` (an installed program by its name alone), and say whether it
+ * exited 0 within 30 s.
+ */
 function runTests(dir: string, cmd: string, args: string[]): boolean {
   // A generous buffer: running out of it would kill the tests and fail a run that passed.
   const r = spawnSync(cmd, args, {
@@ -52,7 +57,11 @@ function runTests(dir: string, cmd: string, args: string[]): boolean {
     maxBuffer: 64 * 1024 * 1024,
   });
   const output = [r.stdout, r.stderr, r.error?.message].filter(Boolean).join('\n');
-  collecting?.push({ command: [cmd, ...args.filter((a) => a !== '-B')].join(' '), exitCode: r.status, output });
+  collecting?.push({
+    command: [isAbsolute(cmd) ? basename(cmd) : cmd, ...args.filter((a) => a !== '-B')].join(' '),
+    exitCode: r.status,
+    output,
+  });
   return !r.error && r.status === 0;
 }
 
@@ -61,13 +70,13 @@ function runTests(dir: string, cmd: string, args: string[]): boolean {
  * reporter is named because Node 22 writes TAP when stdout isn't a terminal, and condenseTestOutput reads spec's
  * `✖ failing tests:` section.
  */
-export const nodeTest = (dir: string) => runTests(dir, 'node', ['--test', '--test-reporter=spec']);
+export const nodeTest = (dir: string) => runTests(dir, trustedProgram('node', dir), ['--test', '--test-reporter=spec']);
 
 /**
  * Whether `python3 -m unittest` passes in `dir`. `-B` keeps __pycache__ out of the folder. Since Python 3.12 a run
  * that finds no tests fails too, so deleting the tests doesn't pass.
  */
-export const pythonTest = (dir: string) => runTests(dir, 'python3', ['-B', '-m', 'unittest']);
+export const pythonTest = (dir: string) => runTests(dir, trustedProgram('python3', dir), ['-B', '-m', 'unittest']);
 
 /**
  * Whether the C++ test file `test` builds and passes in `dir`. It is compiled with every `.cpp` file there that isn't
@@ -77,7 +86,10 @@ export function cppTest(dir: string, test: string): boolean {
   const sources = readdirSync(dir).filter((f) => f.endsWith('.cpp') && !f.startsWith('test_'));
   const bin = test.replace(/\.cpp$/, '');
   const flags = ['-std=c++17', '-Wall', '-Wextra', '-Werror'];
-  return runTests(dir, 'clang++', [...flags, '-o', bin, test, ...sources.sort()]) && runTests(dir, `./${bin}`, []);
+  return (
+    runTests(dir, trustedProgram('clang++', dir), [...flags, '-o', bin, test, ...sources.sort()]) &&
+    runTests(dir, `./${bin}`, [])
+  );
 }
 
 /**

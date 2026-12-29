@@ -127,7 +127,7 @@ const COMMAND: Case = {
       [
         'It can read most files and use the network.',
         'It can write only in this folder, temporary folders and package caches.',
-        "That doesn't hold for an app that it opens or controls, or for a program that it has macOS start: they run outside the sandbox.",
+        "It can't make macOS open or control another app for it: quail's sandbox blocks that too.",
       ].join(' '),
     ],
   ],

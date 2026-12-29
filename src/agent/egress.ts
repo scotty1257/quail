@@ -43,14 +43,17 @@ import { wasInterrupted, wasUnknownTool } from './toolcall';
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
  *
  * What it doesn't cover:
- * - Background jobs started before the taint keep the network they started with.
+ * - Background jobs and language servers started before the taint keep the network they started with. Where commands
+ *   have no sandbox, a language server has the network after it too.
  * - A script that reads a secret itself (`node x.js` opening ~/.ssh) is never seen as a read; only what quail's tools,
  *   the command line and attachments show the model counts.
  * - With localhost allowed (no known local service, see sandbox.ts), other services listening there stay reachable,
  *   and one of them could forward data out.
  * - Environment variables count by name (KEY, TOKEN, SECRET, PASS, CRED, AUTH), so a secret under another name doesn't.
  * - Without the offline sandbox (sandbox off, not macOS, a project folder that is too broad), every command that runs
- *   code asks instead, and configured checks are skipped rather than run online.
+ *   code asks instead, and configured checks are skipped rather than run online. With the sandbox off or not on macOS, a
+ *   command that only reads still runs unasked and online, and so does a program that an earlier command had git start
+ *   for it (core.fsmonitor). In a folder that is too broad it is offline, as it has a sandbox there (readingProfile).
  */
 
 /** How many files EgressGuard remembers writing; the oldest go first. */

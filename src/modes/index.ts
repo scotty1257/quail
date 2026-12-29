@@ -22,13 +22,14 @@ import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
+import { gitSnapshot } from '../git/snapshot';
 import { keptOn } from '../interaction/turnpins';
 import { isHosted } from '../llm/providers';
 import { thinkAsAsked } from '../llm/thinklevels';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
-import { isGone, listProjectFiles, projectFiles, sh } from '../repo/project';
+import { insideGitWorkTree, isGone, listProjectFiles, projectFiles } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import type { Listing } from '../repo/tree';
 import { decide, type Instructions, type Rules, trustedInstructions } from '../settings';
@@ -431,21 +432,6 @@ function chatContext(s: Session, panes: string[] = []): string {
     .join('\n');
 }
 
-/** Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable). */
-function gitSnapshot(cwd: string): { branch: string; text: string; changes: number } | undefined {
-  const inside = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']);
-  if (inside !== 'true') return;
-  const branch =
-    sh(cwd, 'git', ['branch', '--show-current']) || `(detached at ${sh(cwd, 'git', ['rev-parse', '--short', 'HEAD'])})`;
-  const lines = sh(cwd, 'git', ['status', '--short']).split('\n').filter(Boolean);
-  const shown = lines.slice(0, 20).join('\n') + (lines.length > 20 ? `\n… ${lines.length - 20} more` : '');
-  return {
-    branch,
-    changes: lines.length,
-    text: `branch: ${branch}\n${lines.length ? `uncommitted changes:\n${shown}` : 'working tree clean'}`,
-  };
-}
-
 /**
  * Whether a deny rule keeps a file out of the prompts: code mode's file list and repo map, and either project mode's
  * instructions. Ask rules don't count: nobody can be asked while a prompt is built, and read_file asks when the model
@@ -649,7 +635,7 @@ function leftOutNotices(s: Session): string[] {
  */
 export function projectFilesBlock(s: Session): { text: string; listing: Listing | undefined } {
   const cwd = s.cwd;
-  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const isGit = insideGitWorkTree(cwd);
   const denied = deniedInPrompt(s.settings.rules, cwd);
   const listed = listProjectFiles(cwd);
   const listing = listed && { ...listed, paths: visibleFiles(s, listed.paths) };
@@ -743,7 +729,7 @@ function howToWorkOnDocuments(c: Config): string {
  */
 export function workPrompt(s: Session): string {
   const cwd = s.cwd;
-  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const isGit = insideGitWorkTree(cwd);
 
   return [
     `You are ${s.config.assistantName}, a careful writing and research assistant working in the user's folder through tools. You can read, search and edit files, run commands and read the web.`,

@@ -135,6 +135,9 @@ export function ownPrivatePaths(): PrivatePath[] {
   ];
 }
 
+/** The stores of checkpoints, one git repository for each project (src/git/checkpoints.ts). */
+export const checkpointsDir = () => join(dataDir(), 'checkpoints');
+
 /** Caches quail can rebuild, kept apart from the user's data so they can be deleted whole. */
 export const cacheDir = () => join(dataDir(), 'cache');
 

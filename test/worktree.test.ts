@@ -9,7 +9,7 @@ const setup = () => {
   const repo = realTempDir('repo');
   const git = (cwd: string, ...a: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
-  git(repo, 'init', '-q');
+  git(repo, 'init', '-q', '-b', 'master');
   writeFileSync(join(repo, 'a.txt'), 'a\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'init');
@@ -84,5 +84,59 @@ describe('--worktree on exit', () => {
     const w = createWorktree(link, 'sl');
     expect(w.cwd).toBe(w.path);
     expect(readdirSync(repo).sort()).toEqual(['.git', '.quail', 'a.txt']);
+  });
+});
+
+describe('--worktree with a name whose folder is there already', () => {
+  const leftFolder = (repo: string) => {
+    const path = join(repo, '.quail', 'worktrees', 'w');
+    mkdirSync(path, { recursive: true });
+    return path;
+  };
+
+  it('makes the worktree in an empty folder that git does not know, as a quail that was killed leaves one', () => {
+    const { repo, git } = setup();
+    const path = leftFolder(repo);
+    const w = createWorktree(repo, 'w');
+    expect(w.path).toBe(path);
+    expect(existsSync(join(path, 'a.txt'))).toBe(true);
+    expect(git(path, 'rev-parse', '--show-toplevel').trim()).toBe(path);
+    expect(finishWorktree(w).removed).toBe(true);
+  });
+
+  // The session would have run without the project's files, and its git commands in the owner's own checkout.
+  it('refuses a folder with files in it that git does not know, and leaves them alone', () => {
+    const { repo, git } = setup();
+    const path = leftFolder(repo);
+    writeFileSync(join(path, 'draft.txt'), 'mine\n');
+    expect(() => createWorktree(repo, 'w')).toThrow(
+      `${path} is there already, but git doesn't list it as a worktree of this project`,
+    );
+    expect(readdirSync(path)).toEqual(['draft.txt']);
+    expect(git(repo, 'branch', '--list', 'quail/w')).toBe('');
+  });
+
+  it('refuses a repository of its own in the same words, not with a failed git command', () => {
+    const { repo, git } = setup();
+    const path = leftFolder(repo);
+    git(path, 'init', '-q');
+    writeFileSync(join(path, 'b.txt'), 'b\n');
+    git(path, 'add', '-A');
+    git(path, 'commit', '-qm', 'other');
+    expect(() => createWorktree(repo, 'w')).toThrow("git doesn't list it as a worktree of this project");
+  });
+
+  it('goes back into a worktree whose branch has no commit in common with the project', () => {
+    const { repo, git } = setup();
+    const first = createWorktree(repo, 'w');
+    git(first.path, 'switch', '-q', '--orphan', 'fresh');
+    const unborn = createWorktree(repo, 'w');
+    expect(unborn.path).toBe(first.path);
+    writeFileSync(join(first.path, 'work.txt'), 'x\n');
+    git(first.path, 'add', '-A');
+    git(first.path, 'commit', '-qm', 'work');
+    // The commit is on a branch of its own, so nothing is lost with the worktree.
+    expect(finishWorktree(createWorktree(repo, 'w')).removed).toBe(true);
+    expect(git(repo, 'log', '--format=%s', 'fresh').trim()).toBe('work');
   });
 });

@@ -20,12 +20,13 @@ import {
   transcribe,
   whisperArgs,
 } from '../src/voice/dictate';
+import { closedFolder } from './helpers';
 
 const voice = (over: Partial<typeof DEFAULTS.voice> = {}) => ({ ...DEFAULTS.voice, ...over });
 
-/** A temp folder of fake executables, put first on PATH (with /bin and /usr/bin for sh and sleep). */
+/** A folder of fake executables, put first on PATH (with /bin and /usr/bin for sh and sleep). */
 function fakeBin(scripts: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'quail-fake-bin-'));
+  const dir = closedFolder();
   for (const [name, body] of Object.entries(scripts)) {
     const path = join(dir, name);
     writeFileSync(path, `#!/bin/sh\n${body}\n`);

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
-import { configPath, ownPrivatePaths } from '../paths';
+import { checkpointsDir, configPath, ownPrivatePaths } from '../paths';
 import { oncePerLook, onTheWay, placeOf, realRoot, realTarget, within } from '../pathutil';
 import { PRIVATE_LIBRARY } from '../privatepaths';
 import { TOOL_IMAGE_DIR } from './toolimages';
@@ -517,10 +517,17 @@ export function settingsNamedIn(line: string): string | undefined {
   return readings(line).flatMap((text) => endsIn(text, ends, true))[0];
 }
 
-/** Why a write to `real` needs a human when that is quail's settings: they say what quail may do without its owner. */
-export function settingsWriteReason(real: string, cwd: string): string | undefined {
-  if (isSettings(real))
-    return `changes quail's settings (${displayPath(cwd, real)}), which say what it may do without you`;
+/**
+ * Why a write to `real` needs a human when it changes what quail does by itself: its settings, which say what it may do
+ * without its owner, and the stores of checkpoints, on which it runs git by the config in them (src/git/store.ts). The
+ * project can hold those, as ~/.local or a dotfiles folder does.
+ */
+export function quailWriteReason(real: string, cwd: string): string | undefined {
+  const shown = displayPath(cwd, real);
+  if (isSettings(real)) return `changes quail's settings (${shown}), which say what it may do without you`;
+  const stores = realTarget(checkpointsDir()) ?? checkpointsDir();
+  if (within(secretKey(stores), secretKey(real)))
+    return `changes quail's checkpoints (${shown}), which it rewinds from and which say what git runs then`;
 }
 
 /** The names a tool picture has (toolimages.ts saves png, jpg, webp and gif). */

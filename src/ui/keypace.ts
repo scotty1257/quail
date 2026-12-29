@@ -19,7 +19,7 @@ const UNSET: KeyPace = { first: 500, every: 84 };
 
 /** All of the user's global settings, in one read: a setting that isn't there can then be told from a failed read. */
 async function globalSettings(): Promise<string> {
-  const { stdout } = await run('defaults', ['read', '-g'], { timeout: 5000 });
+  const { stdout } = await run('/usr/bin/defaults', ['read', '-g'], { timeout: 5000 });
   return stdout;
 }
 

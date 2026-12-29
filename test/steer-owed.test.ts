@@ -11,6 +11,7 @@ import { createSession } from '../src/modes';
 import { closeDb, loadSessionById } from '../src/store/db';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 /*
  * A turn that ends for a message leaves the checks of its edits to the next one that runs. They are owed until a turn
@@ -180,17 +181,20 @@ describe('the checks that a turn which ended for a message left to do', { timeou
     expect(checks(s, await run(s, 'hello'))).toEqual(['verify', 'verify', 'finish']);
   });
 
-  it('are left but for those that were made, when the turn is stopped between two of them', async () => {
-    const s = conversation();
-    await cut(s);
-    const stop = new AbortController();
-    const script = [says('Noted.'), { ...says('Looked.'), until: new Promise<void>(() => {}) }];
-    const turn = steered(s, script, { signal: stop.signal });
-    await vi.waitFor(() => expect(fake.requests).toHaveLength(3));
-    stop.abort();
-    await turn.catch(() => {});
-    expect(await nextChecks(s)).toEqual(['finish']);
-  });
+  it.skipIf(isRunInSandbox)(
+    'are left but for those that were made, when the turn is stopped between two of them',
+    async () => {
+      const s = conversation();
+      await cut(s);
+      const stop = new AbortController();
+      const script = [says('Noted.'), { ...says('Looked.'), until: new Promise<void>(() => {}) }];
+      const turn = steered(s, script, { signal: stop.signal });
+      await vi.waitFor(() => expect(fake.requests).toHaveLength(3));
+      stop.abort();
+      await turn.catch(() => {});
+      expect(await nextChecks(s)).toEqual(['finish']);
+    },
+  );
 
   it('are left whole when the turn is stopped in the middle of the command', async () => {
     const s = conversation({ verify: 'test -f ready || sleep 20; test -f a.txt' });
@@ -203,16 +207,19 @@ describe('the checks that a turn which ended for a message left to do', { timeou
     expect(await nextChecks(s)).toEqual(BOTH);
   });
 
-  it('go on to the turn of a second message that is sent in, but for those that are done', async () => {
-    const s = conversation();
-    await cut(s);
-    let taken = 0;
-    const steering = { waits: () => fake.requests.length === 3 && !taken, take: () => !!++taken };
-    await steered(s, [says('Noted.'), write('b.txt'), says('Unread.')], { steering });
-    expect(taken).toBe(1);
-    // The finish check was made before b.txt was written; the command has not seen that file.
-    expect(checks(s, await steered(s))).toEqual(['verify']);
-  });
+  it.skipIf(isRunInSandbox)(
+    'go on to the turn of a second message that is sent in, but for those that are done',
+    async () => {
+      const s = conversation();
+      await cut(s);
+      let taken = 0;
+      const steering = { waits: () => fake.requests.length === 3 && !taken, take: () => !!++taken };
+      await steered(s, [says('Noted.'), write('b.txt'), says('Unread.')], { steering });
+      expect(taken).toBe(1);
+      // The finish check was made before b.txt was written; the command has not seen that file.
+      expect(checks(s, await steered(s))).toEqual(['verify']);
+    },
+  );
 
   it('wait while the plan is made, when nothing can be changed yet', async () => {
     const s = conversation();

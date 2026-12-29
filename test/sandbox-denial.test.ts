@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchesRerunPrefix, rerunPrefix, rerunQuestion } from '../src/agent/rerun';
 import { DEFAULTS } from '../src/config';
-import { canSandbox, pathRunsFromWritable, sandboxBlocksWrite } from '../src/sandbox';
+import { pathRunsFromWritable, sandboxBlocksWrite } from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
 import { leftOutNote, sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { runCommandTool } from '../src/tools/shell';
 import { HOLDS_NOTHING, realTempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 /** Outputs of real commands run under sandbox-exec with quail's profile on macOS 27 (home renamed to /Users/me). */
 const REAL = {
@@ -143,6 +144,23 @@ describe('sandboxDenial', () => {
     );
   });
 
+  // Each names a reason that sends everybody looking for a file, a process or the way the Mac was started.
+  it.each([
+    'hdiutil: create failed - No such file or directory',
+    'Error: Command failed: hdiutil create -srcfolder app x.dmg hdiutil: create failed - No such file or directory',
+    'hdiutil: unmount failed - No such process',
+    'Unable to run because unable to use the DiskManagement framework.\nCommon reasons include, but are not limited to, the DiskArbitration\nframework being unavailable due to being booted in single-user mode.',
+  ])('says that a disk program was without the disk service: %s', (output) => {
+    const block = sandboxDenial(`Building\n${output}`, blocks);
+    expect(block).toEqual({ disks: true });
+    expect(sandboxDenial(`${output}\n${REAL.touch}`, blocks)).toEqual({ path: '/opt/homebrew/x' });
+    expect(sandboxHint(block ?? {})).toContain('disk images');
+    expect(sandboxHint(block ?? {})).not.toContain('write');
+    expect(rerunQuestion(block ?? {})).toBe(
+      'This command was blocked by the sandbox: it needed the part of macOS that makes and mounts disk images, which the sandbox closes. Run it again without the sandbox?',
+    );
+  });
+
   it('keeps reporting a real write block, and a name the command does not run as a program', () => {
     expect(sandboxDenial(REAL.zshRedirect, blocks, { programs: ['echo'] })).toEqual({ path: '/opt/homebrew/x' });
     // The line itself writes to it: `echo hi > out.txt`.
@@ -180,6 +198,24 @@ describe('sandboxDenial', () => {
 
   it('ignores output with no denial', () => {
     expect(sandboxDenial('added 3 packages in 2s', blocks)).toBeUndefined();
+  });
+
+  // `open` asks Launch Services to run another app, which would be outside the sandbox; the sandbox denies the lsopen
+  // operation, so `open` fails with this before anything starts. It names no write, so it is a path-less block whose
+  // only point is to offer the rerun.
+  it('treats a Launch Services refusal of open as a sandbox block (#189)', () => {
+    const app = '_LSOpenURLsWithCompletionHandler() failed with error -54.';
+    const file = '_LSOpenURLsWithCompletionHandler() failed with error -54 for the file /proj/index.html.';
+    expect(sandboxDenial(app, blocks)).toEqual({ opened: true });
+    expect(sandboxDenial(file, blocks)).toEqual({ opened: true });
+    // The person is offered the rerun, and told it was an open, not a write.
+    expect(rerunQuestion({ opened: true })).toBe(
+      'This command was blocked by the sandbox: it tried to make another app open a file or URL. Run it again without the sandbox?',
+    );
+    expect(sandboxHint({ opened: true })).toContain('from making another app open a file or URL');
+    // osascript opens nothing (its Apple Event is refused with -600); that is not a block, so no rerun is offered.
+    const osa = "execution error: Finder got an error: Application isn't running. (-600)";
+    expect(sandboxDenial(osa, blocks)).toBeUndefined();
   });
 });
 
@@ -865,7 +901,7 @@ describe('sandboxBlocksWrite', () => {
   });
 });
 
-describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
+describe.skipIf(!canStartSandbox)('run_command in the real sandbox', () => {
   let project: string;
   beforeEach(() => {
     project = join(realTempDir('denial-home'), 'proj');
@@ -905,6 +941,27 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
     expect(r.output).not.toContain('from writing');
   });
 
+  it('says so when a script could make no disk image, and leaves one that did alone', async () => {
+    const run = async (command: string) =>
+      (await runCommandTool.run(
+        { command },
+        {
+          cwd: project,
+          config: structuredClone(DEFAULTS),
+          signal: new AbortController().signal,
+          sandbox: true,
+          ...HOLDS_NOTHING,
+        },
+      )) as ToolResult;
+    mkdirSync(join(project, 'app'));
+    writeFileSync(join(project, 'build.sh'), 'hdiutil create -srcfolder app -volname App app.dmg\n');
+    const made = await run('sh build.sh');
+    expect(made.sandboxBlocked).toEqual({ disks: true });
+    expect(made.output).toContain("[sandbox: quail's sandbox");
+    writeFileSync(join(project, 'build.sh'), 'hdiutil makehybrid -quiet -hfs -o app.dmg app\n');
+    expect(await run('sh build.sh')).toMatchObject({ isError: false, sandboxBlocked: undefined });
+  }, 60_000);
+
   it('still reports a block when the output names the path relative to the project', async () => {
     const ctx = {
       cwd: project,
@@ -915,6 +972,23 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
     };
     const r = (await runCommandTool.run({ command: 'touch bin/x' }, ctx)) as ToolResult;
     expect(r.sandboxBlocked).toEqual({});
+  });
+
+  // "Block, and offer to run": `open index.html` is blocked by the sandbox (Launch Services), reported as a block, and
+  // so one yes to the rerun lets it through (#189).
+  it('reports an `open` the sandbox blocked, so the rerun is offered', async () => {
+    writeFileSync(join(project, 'index.html'), '<html></html>');
+    const ctx = {
+      cwd: project,
+      config: structuredClone(DEFAULTS),
+      signal: new AbortController().signal,
+      sandbox: true,
+      ...HOLDS_NOTHING,
+    };
+    const r = (await runCommandTool.run({ command: 'open index.html' }, ctx)) as ToolResult;
+    expect(r.output).toMatch(/error -54/);
+    expect(r.sandboxBlocked).toEqual({ opened: true });
+    expect(rerunQuestion(r.sandboxBlocked ?? { path: 'x' })).toContain('open a file or URL. Run it again');
   });
 });
 
@@ -1020,6 +1094,8 @@ describe('rerun prefixes', () => {
       'mkdir -p /opt/x',
       'touch foo',
       'cp a /opt/x',
+      'open index.html',
+      'open -g -n /Applications/Foo.app',
       'npm install -g ./dir',
       'npm install -g ../x',
       'npm install -g --prefix / x',
@@ -1036,6 +1112,29 @@ describe('rerun prefixes', () => {
     expect(matchesRerunPrefix('npm install -g typescript', ['npm', 'install', '-g'])).toBe(true);
     expect(matchesRerunPrefix('npm install -g x 2>&1 | tail -8', ['npm', 'install', '-g'])).toBe(true);
     expect(matchesRerunPrefix('npm install x', ['npm', 'install', '-g'])).toBe(false);
+  });
+
+  it('never match a line with a reader that starts what the project names', () => {
+    const prefix = ['brew', 'install'];
+    for (const reader of ['git status', 'npm ls', 'npm --version', 'node -v', 'python3 --version', 'uv --version'])
+      for (const line of [
+        `brew install jq && ${reader}`,
+        `${reader}; brew install jq`,
+        `brew install jq | ${reader}`,
+      ]) {
+        expect(matchesRerunPrefix(line, prefix), line).toBe(false);
+        expect(rerunPrefix(line), line).toBeUndefined();
+      }
+    for (const reader of [
+      'tail -8',
+      'grep -v warning',
+      'which jq',
+      'ls',
+      'cat a.txt | head -3',
+      'rg jq',
+      'ollama list',
+    ])
+      expect(rerunPrefix(`brew install jq && ${reader}`), reader).toEqual(prefix);
   });
 
   it('fail closed on anything else the line could run or write', () => {

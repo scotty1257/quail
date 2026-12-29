@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { type Ask, askGitSync } from '../git/ask';
 import { realRoot } from '../pathutil';
 import { secretsIn } from '../tools/sensitive';
 import { type Listing, listTree, nearestFiles } from './tree';
@@ -9,30 +9,16 @@ import { type Listing, listTree, nearestFiles } from './tree';
  * Room for git's output. execFileSync's default is 1 MiB: a repository whose file names pass that made the call throw,
  * the error was swallowed, and the file list fell back to a walk that ignores .gitignore (#299).
  */
-const SH_MAX_BUFFER = 256 * 1024 * 1024;
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 
-export function sh(cwd: string, cmd: string, args: string[], trim = true): string {
-  return run(cwd, cmd, args, trim) ?? '';
-}
-
-/** A command's output, or undefined when it failed, timed out (3 s) or could not start. */
-function run(
+/** What git says of `cwd` (src/git/ask.ts), or undefined when it failed, timed out (3 s) or could not start. */
+export function gitSays(
   cwd: string,
-  cmd: string,
   args: string[],
-  trim: boolean,
-  env?: Record<string, string>,
+  o: Pick<Ask, 'index' | 'input' | 'repository'> = {},
 ): string | undefined {
   try {
-    const out = execFileSync(cmd, args, {
-      cwd,
-      env: env && { ...process.env, ...env },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 3000,
-      maxBuffer: SH_MAX_BUFFER,
-    });
-    return trim ? out.trim() : out;
+    return askGitSync(cwd, args, { ...o, timeoutMs: 3000, maxBuffer: GIT_MAX_BUFFER });
   } catch {
     return undefined;
   }
@@ -40,7 +26,7 @@ function run(
 
 /** Whether `cwd` is inside a git work tree (false when git is missing or the folder isn't a repo). */
 export function insideGitWorkTree(cwd: string): boolean {
-  return sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  return gitSays(cwd, ['rev-parse', '--is-inside-work-tree'])?.trim() === 'true';
 }
 
 /**
@@ -76,10 +62,10 @@ const NOT_PROJECT_FILES = new Set(['node_modules', '.git', 'dist', 'build', '.ve
  * what is ignored there is the project's own choice.
  */
 function ignoredFromAbove(cwd: string): boolean {
-  if (!sh(cwd, 'git', ['rev-parse', '--show-prefix'])) return false;
+  if (!gitSays(cwd, ['rev-parse', '--show-prefix'])?.trim()) return false;
   // Asked first: below a folder that is ignored by name, `ls-files --directory` ends with an internal error (git 2.56).
-  if (sh(cwd, 'git', ['check-ignore', '.'])) return true;
-  return sh(cwd, 'git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']) !== '';
+  if (gitSays(cwd, ['check-ignore', '.'])) return true;
+  return !!gitSays(cwd, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']);
 }
 
 /**
@@ -94,7 +80,7 @@ function ignoredFromAbove(cwd: string): boolean {
  */
 export function listProjectFiles(cwd: string): Listing | undefined {
   const isSecret = secretsIn(cwd, cwd);
-  const listed = run(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false);
+  const listed = gitSays(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (listed !== undefined) {
     const paths = listed.split('\0').filter(Boolean);
     if (paths.length || !ignoredFromAbove(cwd))
@@ -123,12 +109,11 @@ function withoutSecrets(cwd: string, paths: string[], isSecret: (real: string) =
  * that gives none, because an exclude file of the repository or of the user covers everything as well.
  */
 function listByOwnRules(cwd: string, isSecret: (real: string) => boolean): Listing | undefined {
-  const gitDir = sh(cwd, 'git', ['rev-parse', '--absolute-git-dir']);
+  const gitDir = gitSays(cwd, ['rev-parse', '--absolute-git-dir'])?.trim();
   if (!gitDir) return undefined;
-  const asTop = ['-c', 'core.fsmonitor=false', `--git-dir=${gitDir}`, '--work-tree=.'];
-  const skipped = [...NOT_PROJECT_FILES].flatMap((name) => ['-x', name]);
-  const args = [...asTop, 'ls-files', '-z', '--others', '--exclude-standard', ...skipped];
-  const listed = run(cwd, 'git', args, false, { GIT_INDEX_FILE: join(gitDir, 'quail-no-index') });
+  const repository = { GIT_DIR: gitDir, GIT_WORK_TREE: '.', GIT_INDEX_FILE: join(gitDir, 'quail-no-index') };
+  const skipped = [...NOT_PROJECT_FILES].map((name) => `--exclude=${name}`);
+  const listed = gitSays(cwd, ['ls-files', '-z', '--others', '--exclude-standard', ...skipped], { repository });
   const files = withoutSecrets(cwd, listed?.split('\0').filter(Boolean) ?? [], isSecret);
   return files.length ? nearestFiles(files, MAX_WALKED_PATHS, NOT_PROJECT_FILES) : undefined;
 }

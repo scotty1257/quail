@@ -1,13 +1,14 @@
 import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { advice } from '../advice';
 import { type Config, followTune, type LocalServer } from '../config';
 import { isRouterList, llamaLogPath } from '../llm/llamalog';
 import { localBaseUrl } from '../llm/providers';
 import { configPath, dataDir, slotsDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { installedProgram, whyPassedBy } from '../sandbox';
 import { untilStopped } from '../util/within';
 import {
   mtpModelIds,
@@ -137,17 +138,12 @@ export { llamaLogPath } from '../llm/llamalog';
 const BREW_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'];
 
 /**
- * The `llama-server` binary on PATH (or in Homebrew's folders), or undefined. Relative PATH entries (`.`,
- * `node_modules/.bin`) are skipped: they resolve against the project folder, and a repo must not be able to plant the
- * server quail starts.
+ * The `llama-server` binary on PATH (or in Homebrew's folders), or undefined. Relative PATH entries and the folders
+ * that a command in the sandbox may write (`node_modules/.bin`, `.venv/bin`) are skipped (installedProgram): neither a
+ * repo nor a command may plant the server quail starts.
  */
-export function findLlamaServer(extraDirs: string[] = BREW_DIRS): string | undefined {
-  for (const dir of [...(process.env.PATH ?? '').split(delimiter), ...extraDirs]) {
-    const p = join(dir, 'llama-server');
-    if (dir && isAbsolute(dir) && existsSync(p)) return p;
-  }
-  return undefined;
-}
+export const findLlamaServer = (extraDirs: string[] = BREW_DIRS): string | undefined =>
+  installedProgram('llama-server', { also: extraDirs });
 
 /**
  * What `GET /health` says: ready, still loading the model (503), or nothing answering as llama-server would. A
@@ -401,7 +397,10 @@ const running = new Map<number, Run>();
 /** Spawn llama-server detached, its output appended to the log. Throws when it can't be started at all. */
 function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const bin = (o.findBin ?? findLlamaServer)();
-  if (!bin) throw new LlamaStartError(`llama-server isn't installed (not on PATH). ${advice('llamaServer')}`);
+  if (!bin) {
+    const why = whyPassedBy('llama-server') ?? "llama-server isn't installed (not on PATH)";
+    throw new LlamaStartError(`${why}. ${advice('llamaServer')}`);
+  }
   const folder = modelsFolderPath(local);
   if (!existsSync(folder))
     throw new LlamaStartError(

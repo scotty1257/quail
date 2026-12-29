@@ -16,6 +16,7 @@ import {
   isEnvFile,
   isToolPicturePath,
   privateTextReason,
+  quailWriteReason,
   RUNS_LATER_NAMES,
   readTaintReason,
   runsLaterReason,
@@ -25,7 +26,6 @@ import {
   secretPathReason,
   secretReadReason,
   secretTextReason,
-  settingsWriteReason,
 } from './sensitive';
 import {
   type Command,
@@ -117,11 +117,10 @@ const GIT_READ_ONLY = new Map<string, ArgCheck>([
 ]);
 
 /**
- * Programs that only read, so they run without asking, each with a check for the options that would run
- * code or write files, or make it go through the links in a folder: one that the project brings can lead to what is
- * private. `env` and `printenv` are left out on purpose: they print API keys into the model's context.
+ * The programs of READ_ONLY that start none that the project names, whatever files it holds. These may also run outside
+ * the sandbox, on a line with an install that the owner let out of it (isPlainReader).
  */
-const READ_ONLY = new Map<string, ArgCheck>([
+const PLAIN_READERS = new Map<string, ArgCheck>([
   ...['cat', 'df', 'echo', 'head', 'pwd', 'stat', 'tail', 'uname', 'wc', 'which', 'whoami'].map(
     (program): [string, ArgCheck] => [program, anyArgs],
   ),
@@ -141,6 +140,21 @@ const READ_ONLY = new Map<string, ArgCheck>([
       ...['-L', '-follow'], // follow links
     ),
   ],
+  ['ollama', ([sub]) => sub === 'list' || sub === 'ps' || sub === 'show'],
+]);
+
+/**
+ * Programs that only read, so they run without asking, each with a check for the options that would run
+ * code or write files, or make it go through the links in a folder: one that the project brings can lead to what is
+ * private. `env` and `printenv` are left out on purpose: they print API keys into the model's context.
+ *
+ * Those that are not PLAIN_READERS can start a program that the project names, and a command in the sandbox may have
+ * written that there: git by its config, npm by .npmrc, and the others where they are the launcher of a version manager
+ * (pyenv's .python-version, asdf's .tool-versions). They run unasked in a sandbox of their own (readingProfile in
+ * src/sandbox.ts).
+ */
+const READ_ONLY = new Map<string, ArgCheck>([
+  ...PLAIN_READERS,
   ['git', ([subcommand, ...args]) => GIT_READ_ONLY.get(subcommand)?.(args) ?? false],
   ['node', oneOf('-v', '--version')],
   [
@@ -153,13 +167,15 @@ const READ_ONLY = new Map<string, ArgCheck>([
   ['python', oneOf('--version')],
   ['python3', oneOf('--version')],
   ['uv', oneOf('--version')],
-  ['ollama', ([sub]) => sub === 'list' || sub === 'ps' || sub === 'show'],
 ]);
 
 const isReadOnly = ([program, ...args]: string[]) => READ_ONLY.get(program)?.(args) ?? false;
 
-/** Whether one command's words only read (`tail -8`, `grep x`): what the session's rerun prefixes let through. */
-export const isReadOnlyCommand = (argv: string[]) => isReadOnly(argv);
+/**
+ * Whether one command's words only read and start nothing that the project names (`tail -8`, `grep x`): what may stand
+ * beside an install that runs outside the sandbox (matchesRerunPrefix in src/agent/rerun.ts).
+ */
+export const isPlainReader = ([program, ...args]: string[]) => PLAIN_READERS.get(program)?.(args) ?? false;
 
 /**
  * `rm` (or `grm`, GNU's by Homebrew's name) with a recursive or forced option. Options may come after the files
@@ -219,6 +235,9 @@ const DANGEROUS: [RegExp, string][] = [
   ],
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, 'pipes a download into a shell'],
   [/\b(mkfs|dd\s+if=|shutdown|reboot|diskutil)\b/, 'system-level command'],
+  // The sandbox lets nothing be mounted (MOUNT_RULES), nor an image be made that is mounted to fill it. hdiutil then ends
+  // as if it had done it, or gives a wrong reason: only a yes gets it done.
+  [/\bhdiutil\s+(?:attach|mount|unmount|create)\b/, 'system-level command'],
   [LAUNCHCTL_CHANGES, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],
@@ -451,8 +470,8 @@ function argvDanger(line: ShellLine, cwd: string | undefined): string | undefine
 
 /** The programs DANGEROUS is about: with a variable among their words, quail can't rule a pattern out. */
 const DANGER_PROGRAMS = new Set([
-  ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl', 'diskutil'],
-  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
+  ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl'],
+  ...['diskutil', 'hdiutil', 'chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
 ]);
 
 /**
@@ -2376,8 +2395,8 @@ function writesGitConfig([program, ...args]: string[]): boolean {
 }
 
 /**
- * Why writing `abs` runs later or changes quail's settings, judged on its real path relative to the project, or as it
- * is when outside.
+ * Why writing `abs` runs later or changes quail's settings or checkpoints, judged on its real path relative to the
+ * project, or as it is when outside.
  */
 function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
   const root = realRoot(cwd);
@@ -2385,7 +2404,7 @@ function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
   return (
     firstReason([...new Set([abs, real])], (form) =>
       runsLaterReason(within(root, form) ? relative(root, form) : form),
-    ) ?? settingsWriteReason(real, cwd)
+    ) ?? quailWriteReason(real, cwd)
   );
 }
 
@@ -2523,8 +2542,21 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
   );
 }
 
-/** The folder that the paths a command prints start from: where a plain `cd` at its start leads, else `cwd`. */
-export const startFolder = (cmd: string, cwd: string): string => resolve(cwd, LEADING_CD.exec(cmd)?.[1] ?? '.');
+/**
+ * The folder that a command runs in, which the paths it prints start from: where a plain `cd` at its start leads, also
+ * in a plain `sh -c '…'`, else `cwd`.
+ */
+export const startFolder = (cmd: string, cwd: string): string =>
+  resolve(cwd, LEADING_CD.exec(shellWrapped(cmd) ?? cmd)?.[1] ?? '.');
+
+/**
+ * The folder that git runs in (startFolder) on a line that classifyCommand calls safe, or undefined where the line
+ * starts none: `grep -r x .git` only names it. All that such a line starts is on it, and git goes by its plain name.
+ */
+export function gitStartFolder(cmd: string, cwd: string): string | undefined {
+  const startsGit = parseShellLine(cmd).commands.some(({ argv }) => argv[0] === 'git');
+  return startsGit ? startFolder(cmd, cwd) : undefined;
+}
 
 /**
  * The folders whose sizes a line adds up with `du`, by the words that name them, or the one it runs in. `du` runs
@@ -2922,14 +2954,15 @@ function ownsScript(real: string, path: string, cwd: string): boolean {
 
 /**
  * Programs that reach the network whatever their arguments: transfer tools, remote shells, DNS lookups (a name can
- * carry data out), URL openers, cloud and sync CLIs, and `npx`-style runners that download what they run.
+ * carry data out), URL openers, cloud and sync CLIs, and `npx`-style runners that download what they run. `ollama` asks
+ * its server for everything, and that one sends a question to a cloud model on, so an offline command can't reach it.
  */
 const NETWORK_PROGRAMS = new Set([
   ...['curl', 'wget', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'ftp', 'tftp', 'lftp', 'aria2c', 'http', 'https'],
   ...['xh', 'ssh', 'scp', 'sftp', 'mosh', 'dig', 'nslookup', 'host', 'ping', 'ping6', 'traceroute', 'whois'],
   ...['gh', 'aws', 'gcloud', 'gsutil', 'az', 'kubectl', 'heroku', 'vercel', 'netlify', 'fly', 'flyctl', 'firebase'],
   ...['npx', 'bunx', 'pnpx', 'mail', 'sendmail', 'mutt', 'osascript', 'open', 'xdg-open', 'lynx', 'w3m', 'links'],
-  ...['elinks', 'rclone', 's3cmd', 'terraform', 'pulumi', 'tailscale'],
+  ...['elinks', 'rclone', 's3cmd', 'terraform', 'pulumi', 'tailscale', 'ollama'],
 ]);
 
 /** Subcommands per program, from rows of (programs, subcommands) that may name a program more than once. */

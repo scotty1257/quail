@@ -1,7 +1,8 @@
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import { type Config, DEFAULTS } from '../src/config';
 import type { ToolContext } from '../src/tools/registry';
@@ -25,6 +26,33 @@ export const HOLDS_NOTHING: Pick<ToolContext, 'carries' | 'mayRead'> = {
   carries: () => ({ holds: [], background: false, shared: [] }),
   mayRead: () => true,
 };
+
+/**
+ * A folder that is no temp one, gone after the test, for programs that quail is to start itself: it takes none from a
+ * folder that a command in the sandbox can write in (trustedProgram in src/sandbox.ts). Nor from the one that it runs
+ * in, so for the rest of the test that is a temp one, as this folder has to be in the checkout.
+ */
+export function closedFolder(): string {
+  const dir = mkdtempSync(join(__dirname, '.closed-'));
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(realTempDir('cwd'));
+  onTestFinished(() => {
+    cwd.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+/**
+ * For the rest of a test, puts a shell script in the place of git, made from the real one's path as a word for the
+ * shell. Undo the PATH with vi.unstubAllEnvs.
+ */
+export function gitThrough(script: (real: string) => string): void {
+  const bin = closedFolder();
+  const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script(`'${real}'`)}\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+}
 
 /** The context a tool's run() gets: a project folder, a copy of the default config and a signal nobody aborts. */
 export const toolCtx = (cwd: string, config: Config = structuredClone(DEFAULTS)) => ({

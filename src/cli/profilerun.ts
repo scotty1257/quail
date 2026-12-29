@@ -24,6 +24,7 @@ import {
 } from '../models/profile';
 import { configPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
+import { trustedProgram } from '../sandbox';
 import { theme } from '../style';
 import { shownAddress } from '../util/http';
 import { wholeNumber } from '../util/number';
@@ -378,7 +379,7 @@ export async function profileCommand(config: Config, positionals: string[], a: P
         ...(p.templateFile && !p.args.includes('--chat-template-file') ? ['--chat-template-file', p.templateFile] : []),
       ];
       say(dim(`  llama-server ${args.join(' ')}`));
-      const child = spawn('llama-server', args, { stdio: 'inherit' });
+      const child = spawn(trustedProgram('llama-server', process.cwd()), args, { stdio: 'inherit' });
       await new Promise((r) => child.on('exit', r));
       return;
     }

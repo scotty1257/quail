@@ -1,20 +1,12 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import {
-  accessSync,
-  closeSync,
-  constants,
-  existsSync,
-  mkdtempSync,
-  openSync,
-  readSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Config } from '../config';
 import { voiceDir } from '../paths';
+import { installedProgram, whyPassedBy } from '../sandbox';
 import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
+import { mayRun } from '../util/program';
 
 /**
  * Voice input: record from the microphone with sox (`rec`) or ffmpeg, then transcribe on this machine with
@@ -130,21 +122,13 @@ export function cleanTranscript(out: string): string {
     .trim();
 }
 
-/** An executable file on PATH (or at the path given), or undefined. */
+/**
+ * An executable file on PATH, or undefined: quail runs it outside the sandbox, so none that a command can have left
+ * there (installedProgram). A path is the owner's own word (`[voice] whisper`) and is taken as it is.
+ */
 export function findExecutable(name: string): string | undefined {
-  const runnable = (p: string) => {
-    try {
-      accessSync(p, constants.X_OK);
-      return statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  };
-  if (name.includes('/')) return runnable(name) ? name : undefined;
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (dir && runnable(join(dir, name))) return join(dir, name);
-  }
-  return undefined;
+  if (name.includes('/')) return mayRun(name) ? name : undefined;
+  return installedProgram(name);
 }
 
 const expandHome = (p: string) => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p);
@@ -158,15 +142,33 @@ const RECORDERS: Record<VoiceConfig['recorder'], { recorder: VoicePlan['recorder
   sox: [{ recorder: 'sox', bin: 'rec' }],
   ffmpeg: [{ recorder: 'ffmpeg', bin: 'ffmpeg' }],
 };
+const recordersFor = (v: VoiceConfig) => RECORDERS[v.recorder] ?? RECORDERS.auto;
+
+/** The names whisper.cpp goes by, or what the owner has set for it. */
+const whisperNames = (v: VoiceConfig): string[] =>
+  v.whisper ? [expandHome(v.whisper)] : ['whisper-cli', 'whisper-cpp'];
+
+/** What there is to say of the programs that quail looked for under these names: those it found and passed by. */
+const passedBy = (names: string[]): string[] => names.flatMap((name) => whyPassedBy(name) ?? []);
+
+/** The same for whisper.cpp, or that there is none by the name that the owner has set. */
+function aboutWhisper(v: VoiceConfig): string[] {
+  const passed = passedBy(whisperNames(v));
+  return passed.length || !v.whisper ? passed : [`[voice] whisper = "${v.whisper}" was not found`];
+}
 
 /** The program to install for what is missing, as one sentence. */
 function installHint(needRecorder: boolean, needWhisper: boolean, v: VoiceConfig, platform: NodeJS.Platform): string {
   const recorderPkg = v.recorder === 'ffmpeg' ? 'ffmpeg' : 'sox';
   const pkgs = [needRecorder ? recorderPkg : '', needWhisper ? 'whisper-cpp' : ''].filter(Boolean);
   const names = [needRecorder ? recorderPkg : '', needWhisper ? 'whisper.cpp' : ''].filter(Boolean).join(' and ');
-  const custom = needWhisper && v.whisper ? ` ([voice] whisper = "${v.whisper}" was not found)` : '';
+  const notes = [
+    ...(needRecorder ? passedBy(recordersFor(v).map(({ bin }) => bin)) : []),
+    ...(needWhisper ? aboutWhisper(v) : []),
+  ];
+  const aside = notes.length ? ` (${notes.join('; ')})` : '';
   const how = platform === 'darwin' ? `brew install ${pkgs.join(' ')}` : `install ${names} with your package manager`;
-  return `Voice input needs ${names}${custom}: ${how}`;
+  return `Voice input needs ${names}${aside}: ${how}`;
 }
 
 /**
@@ -179,10 +181,10 @@ export function resolveVoice(
 ): { ok: true; plan: VoicePlan } | { ok: false; message: string } {
   if (!v.input) return { ok: false, message: 'Voice input is off ([voice] input = false in config.toml).' };
   if (platform === 'win32') return { ok: false, message: 'Voice input works on macOS and Linux only.' };
-  const rec = RECORDERS[v.recorder] ?? RECORDERS.auto;
-  const found = rec.map((r) => ({ ...r, path: findExecutable(r.bin) })).find((r) => r.path);
-  const whisperNames = v.whisper ? [expandHome(v.whisper)] : ['whisper-cli', 'whisper-cpp'];
-  const whisper = whisperNames.map(findExecutable).find(Boolean);
+  const found = recordersFor(v)
+    .map((r) => ({ ...r, path: findExecutable(r.bin) }))
+    .find((r) => r.path);
+  const whisper = whisperNames(v).map(findExecutable).find(Boolean);
   const model = v.model ? expandHome(v.model) : defaultVoiceModel();
   const hasModel = existsSync(model);
 
@@ -227,8 +229,7 @@ export function resolveTranscription(
 ): { ok: true; plan: TranscriptionPlan } | { ok: false; message: string } {
   if (!v.input) return { ok: false, message: 'Voice input is off ([voice] input = false in config.toml).' };
   if (platform === 'win32') return { ok: false, message: 'Voice input works on macOS and Linux only.' };
-  const whisperNames = v.whisper ? [expandHome(v.whisper)] : ['whisper-cli', 'whisper-cpp'];
-  const whisper = whisperNames.map(findExecutable).find(Boolean);
+  const whisper = whisperNames(v).map(findExecutable).find(Boolean);
   const model = v.model ? expandHome(v.model) : defaultVoiceModel();
   if (!whisper) return { ok: false, message: `${installHint(false, true, v, platform)}.` };
   if (!existsSync(model)) {

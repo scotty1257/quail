@@ -101,7 +101,7 @@ export interface Config {
    * Only the user's config sets this: project settings never read it, so a repo can't choose what quail runs.
    */
   local: LocalServer;
-  /** Run auto-approved shell commands in a macOS sandbox that only allows writes inside the project. */
+  /** Run auto-approved shell commands and language servers in a macOS sandbox that only allows writes inside the project. */
   sandbox: boolean;
   /** Load the model in the background at startup. */
   warmup: boolean;

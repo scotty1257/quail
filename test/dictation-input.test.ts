@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { TextInput } from '../src/ui/input';
+import { closedFolder } from './helpers';
 
 /** A terminal Ink can read keys from and draw to. */
 function terminal() {
@@ -28,7 +29,7 @@ function terminal() {
 }
 
 function fakeBin(scripts: Record<string, string>) {
-  const dir = mkdtempSync(join(tmpdir(), 'quail-fake-bin-'));
+  const dir = closedFolder();
   for (const [name, body] of Object.entries(scripts)) {
     writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
     chmodSync(join(dir, name), 0o755);

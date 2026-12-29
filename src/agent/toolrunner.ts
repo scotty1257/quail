@@ -449,7 +449,8 @@ export class ToolRunner {
       started = Date.now();
       const ctx: ToolContext = {
         ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),
-        // Commands that ran without a human looking at them are sandboxed, those that only read for what is private.
+        // Commands that ran without a human looking at them are sandboxed. So are those that only read, in every mode:
+        // the program they start can be one that an earlier command planted.
         sandbox: !need.ask && this.host.config.sandbox && !outside && (risk === 'exec' || (risk === 'safe' && 'reads')),
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
         offline: this.host.policy.offline(taint),

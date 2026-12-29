@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type StdioOptions } from 'node:child_process';
 import { accessSync, constants, existsSync, statfsSync } from 'node:fs';
 import { advice, inTerminalPane, SERVER_CONFIG_FILE } from '../advice';
 import type { Config } from '../config';
+import { gitProgram } from '../git/program';
 import { dataDir } from '../paths';
 import { searchProvider } from '../tools/web';
 import { type Surface, surface } from '../util/surface';
@@ -10,10 +11,11 @@ import type { Check } from './check';
 
 /* Checks on the machine around quail: git, the macOS sandbox, web search and the terminal. */
 
-/** The first line of `cmd --version`, or undefined when it isn't installed. */
-function has(cmd: string, args: string[] = ['--version']): string | undefined {
+/** The first line of `git --version` from the git that quail starts, or undefined when it finds none. */
+function gitVersion(project: string): string | undefined {
   try {
-    return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 })
+    const stdio: StdioOptions = ['ignore', 'pipe', 'ignore'];
+    return execFileSync(gitProgram(project), ['--version'], { encoding: 'utf8', stdio, timeout: 5000 })
       .trim()
       .split('\n')[0];
   } catch {
@@ -22,8 +24,8 @@ function has(cmd: string, args: string[] = ['--version']): string | undefined {
 }
 
 /** git, which checkpoints, /rewind, /diff and worktrees need. */
-export function gitCheck(at = surface()): Check {
-  const git = has('git');
+export function gitCheck(at = surface(), project = process.cwd()): Check {
+  const git = gitVersion(project);
   return git
     ? { name: 'git', status: 'ok', detail: git }
     : {

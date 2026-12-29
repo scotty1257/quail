@@ -20,12 +20,12 @@ import {
 } from '../sandbox';
 import { countOf } from '../util/count';
 import { isBlank, lastLine, shownOutput, tailText, unseenIn, writtenOut } from '../util/text';
-import { AMPERSAND_HINT, classifyCommand, foldersAddedUp, startFolder } from './classify';
+import { AMPERSAND_HINT, classifyCommand, foldersAddedUp, gitStartFolder, startFolder } from './classify';
 import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, keptOf, type ToolContext, traitsFor, truncate } from './registry';
 import { leftOutNote, type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
-import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
+import { cdHint, hasBackgroundAmpersand, partialCloneHint, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
 import { summarizeTestOutput } from './testoutput';
 
@@ -104,7 +104,7 @@ export interface Job {
   sandboxed: boolean;
   /** In either sandbox, also the one for commands that only read. */
   isConfined: boolean;
-  /** Ran with the network off after a taint: the note a failed job's output gets. */
+  /** Ran with the network off after a taint, and does more than read: the note a failed job's output gets. */
   offline?: string;
   /** What shows that it printed an environment file it found as it started; dropped once its last output is read. */
   envAtStart?: EnvValues;
@@ -131,8 +131,8 @@ const isRunning = (j: Job): boolean => j.exitCode === undefined || !!j.group?.al
 export const runningJobs = (cwd?: string) => listJobs(cwd).filter(isRunning);
 
 /**
- * Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off, and `envAtStart` is
- * what the project's environment files hold now.
+ * Start a background job; `offline` (set after a taint) runs one in either sandbox with the network off, and
+ * `envAtStart` is what the project's environment files hold now.
  */
 export function startJob(
   command: string,
@@ -142,8 +142,13 @@ export function startJob(
   envAtStart?: EnvValues,
 ): Job {
   const sandboxed = sandbox === true;
-  const cutOff = sandboxed ? offline : undefined;
-  const run = spawnSandboxed(command, { cwd, sandbox, offline: cutOff, env: COMMAND_ENV });
+  const run = spawnSandboxed(command, {
+    cwd,
+    sandbox,
+    offline,
+    gitFolder: gitStartFolder(command, cwd),
+    env: COMMAND_ENV,
+  });
   const { child, group } = run;
   const job: Job = {
     id: nextJobId++,
@@ -157,7 +162,7 @@ export function startJob(
     reported: false,
     sandboxed,
     isConfined: !!sandbox,
-    offline: cutOff?.note,
+    offline: sandboxed ? offline?.note : undefined,
     envAtStart,
   };
   const onData = (d: string) => {
@@ -408,13 +413,14 @@ const limitSaid = (seconds: number): string =>
   `${waitSaid(seconds * 1000)}. A service or an app that it starts can go on after that.`;
 
 /**
- * What sandboxProfile lets it do. On the card since in a chat the owner's yes takes a command out of the sandbox. What it
- * has macOS start (`open`, `osascript`, launchd) isn't in there, and nobody sees that a script does so.
+ * What sandboxProfile lets it do. On the card since in a chat the owner's yes takes a command out of the sandbox. The
+ * sandbox now also blocks a command from having macOS open or control another app (`open`, `osascript`), which used to
+ * run outside it; a service it leaves running is still sandboxed, and only outlives the time limit (see limitSaid).
  */
 const SANDBOX_SAID = [
   'It can read most files and use the network.',
   'It can write only in this folder, temporary folders and package caches.',
-  "That doesn't hold for an app that it opens or controls, or for a program that it has macOS start: they run outside the sandbox.",
+  "It can't make macOS open or control another app for it: quail's sandbox blocks that too.",
 ].join(' ');
 
 const scopeOf = (folder: string): string => `folder:${folder}`;
@@ -532,8 +538,8 @@ export const runCommandTool = defineTool({
   effect: (a, ctx) => (ctx.background ? proposedCommand(a, ctx.cwd) : undefined),
   async run({ command, timeout_sec, background }, ctx) {
     const sandbox = canSandbox && (ctx.sandbox ?? false);
-    // Not for `'reads'`: such a command has no write to be stopped from, and what it prints of a refusal can be the text
-    // of a file.
+    // Not for `'reads'`: what such a command prints of a refusal can be the text of a file, and it has no write of its
+    // own to be stopped from. A program that another command planted may have one, which nobody is to be asked to allow.
     const sandboxed = sandbox === true;
     // Fails closed: approvalFor already asks in such a folder, so this only catches a caller that skipped it.
     const rootProblem = sandboxed ? sandboxRootProblem(ctx.cwd) : undefined;
@@ -578,10 +584,19 @@ export const runCommandTool = defineTool({
       lastProgress = now;
       progress(line.slice(0, 200));
     };
-    const offline = sandboxed ? ctx.offline : undefined;
+    // Passed for every sandboxed command, reads mode included; spawnSandboxed applies it only where there is a sandbox.
+    const offline = ctx.offline;
+    const gitRunsIn = gitStartFolder(command, ctx.cwd);
     const ended = await runToEnd(
       command,
-      { cwd: ctx.cwd, sandbox, offline, signal: ctx.signal, timeoutMs: limit * 1000 },
+      {
+        cwd: ctx.cwd,
+        sandbox,
+        offline,
+        gitFolder: gitRunsIn,
+        signal: ctx.signal,
+        timeoutMs: limit * 1000,
+      },
       showProgress,
     );
     if ('problem' in ended) return { output: `Failed to start: ${ended.problem}`, isError: true };
@@ -599,11 +614,15 @@ export const runCommandTool = defineTool({
     if (timeout_sec !== undefined && timeout_sec > limit)
       notes += `\n[note: timeout_sec ${timeout_sec} is too long; the limit was ${limit} seconds]`;
     // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
-    const offlineNote = offline?.note;
+    const offlineNote = sandboxed ? offline?.note : undefined;
     const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote, command, isCut) : undefined;
     if (blocked) notes += blockNote(blocked, offlineNote, code !== 0);
     if (sandbox) notes += leftOutOf(command, out, ctx.cwd, blocked);
     notes += hintsFor(out);
+    // A partial clone that can't reach its promisor remote in reads mode: say how to get what it lacks.
+    const isGitReading = sandbox === 'reads' && gitRunsIn !== undefined;
+    const clone = isGitReading ? partialCloneHint(out, { planMode: !!ctx.planMode }) : undefined;
+    if (clone) notes += `\n[hint: ${clone}]`;
     const server = stoppedFor === 'timeout' ? serverHint(out) : undefined;
     if (server) notes += `\n[hint: ${server}]`;
     // The command's own `&` kept the output pipe open, so the wait was for the timeout, not for the command.

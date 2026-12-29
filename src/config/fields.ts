@@ -157,7 +157,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'sandbox',
     section: 'Approvals',
     label: 'Sandbox auto-run commands',
-    help: 'Auto-approved commands run in a sandbox that only writes inside the project.',
+    help: 'Auto-approved commands and language servers run in a sandbox that only writes inside the project.',
     kind: 'bool',
     applies: 'now',
   },

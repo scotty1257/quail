@@ -19,8 +19,9 @@ export interface ApprovalRequest {
   /**
    * The sandbox blocked this auto-run command and quail asks to run it again outside it. `path` is where it tried to
    * write or what private place it tried to open, `also` more of those, `changed` the line about a change that quail
-   * can't place, `unclear` why there may be some private place that it can't name, `prefix` what "don't ask again" would
-   * remember (none after a taint), `network` the egress guard's reason.
+   * can't place, `unclear` why there may be some private place that it can't name, `opened` that it tried to make
+   * another app open a file or URL, `prefix` what "don't ask again" would remember (none after a taint), `network` the
+   * egress guard's reason.
    */
   sandboxBlocked?: {
     path?: string;
@@ -28,7 +29,9 @@ export interface ApprovalRequest {
     changed?: string;
     unclear?: string;
     launch?: string;
+    disks?: boolean;
     offline?: boolean;
+    opened?: boolean;
     prefix?: string;
     network?: string;
   };

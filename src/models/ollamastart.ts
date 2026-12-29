@@ -1,22 +1,21 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
 import { listModels } from '../llm/client';
+import { installedProgram } from '../sandbox';
 import { isLocalHost } from '../util/http';
 import { untilStopped } from '../util/within';
 import { noteServerSeen } from './seen';
 
 /**
  * The `ollama` binary: QUAIL_OLLAMA_BIN when set (the test setup points it at a missing file, so no test can leave a
- * real `ollama serve` running), else on PATH, else inside the macOS app.
+ * real `ollama serve` running), else on PATH where no command can have left it (installedProgram), else inside the macOS
+ * app.
  */
-function findOllama(): string | undefined {
+export function findOllama(): string | undefined {
   const override = process.env.QUAIL_OLLAMA_BIN;
   if (override) return existsSync(override) ? override : undefined;
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    const p = join(dir, 'ollama');
-    if (dir && existsSync(p)) return p;
-  }
+  const onPath = installedProgram('ollama');
+  if (onPath) return onPath;
   const app = '/Applications/Ollama.app/Contents/Resources/ollama';
   return existsSync(app) ? app : undefined;
 }

@@ -54,14 +54,16 @@ export interface ToolContext {
   conversation?: string;
   /**
    * Run shell commands inside the OS sandbox: set for those that run without a question. `'reads'` is for one that only
-   * reads: it can do all it could without the sandbox but open what is private (sandbox.ts readingProfile).
+   * reads, in every mode and in any folder: the project is closed to its writes as well (sandbox.ts readingProfile).
    */
   sandbox?: boolean | 'reads';
   /**
-   * Set once the conversation is tainted (src/agent/egress.ts): a sandboxed command runs with the network off, and a
-   * failed one gets the note saying why and how to let it out.
+   * Set once the conversation is tainted (src/agent/egress.ts): a command in either sandbox runs with the network off,
+   * and a failed one that does more than read gets the note saying why and how to let it out.
    */
   offline?: Offline;
+  /** The session is in plan mode, which refuses every command that may write: what a tool advises must not be one. */
+  planMode?: boolean;
   /** The file as it was when the owner was asked about this call (fileAskedAbout). Unset when nobody was asked. */
   askedAbout?: AskedAbout;
   /** What the project's environment files hold as this call starts, for a background command's output (see Job). */
@@ -210,7 +212,14 @@ export interface ToolResult {
    * run_command: quail's sandbox stopped a write or the opening of something private (SandboxBlock). The session offers
    * to run the command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
-  sandboxBlocked?: { path?: string; also?: string[]; changed?: string; unclear?: string; launch?: string };
+  sandboxBlocked?: {
+    path?: string;
+    also?: string[];
+    changed?: string;
+    unclear?: string;
+    launch?: string;
+    disks?: boolean;
+  };
   /**
    * run_command: the whole result when `output` holds a summary of it (a long failing test run). The session saves it
    * to the scratch file the result then names, and drops it; the model sees only `output`.

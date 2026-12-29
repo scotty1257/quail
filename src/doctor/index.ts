@@ -51,7 +51,7 @@ export async function runDoctor(
     await nvidiaCheck(at),
     ...mcp,
     skillsCheck(o.cwd ?? process.cwd(), at),
-    gitCheck(at),
+    gitCheck(at, o.cwd ?? process.cwd()),
     ...sandboxChecks(config, at),
     webSearchCheck(config, at),
     voiceCheck(config, at),
