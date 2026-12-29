@@ -206,21 +206,44 @@ export function revealMatch(match: Range, bar?: Element | null): void {
 /** How many frames after a jump the match is looked after: rows the jump draws first take their real heights in them. */
 const SETTLING_FRAMES = 3;
 
-let settling: number | undefined;
+/** What says the reader is moving the page themselves. */
+const READER_MOVES = ['wheel', 'keydown', 'pointerdown', 'touchmove'];
+
+let settling: AbortController | undefined;
 
 /**
  * revealMatch, and again over the next frames if the match left the part that shows: in the Quail app the rows around
- * it may never have been drawn (resting.ts), and as they take their real heights they push it away. The next match
- * revealed takes over.
+ * it may never have been drawn (resting.ts), and as they take their real heights they push it away. It ends when the
+ * page is scrolled otherwise, when the match's text is replaced (a reply streaming in), which leaves its range empty
+ * or out of the page and at the place of nothing, and when another match is revealed.
  */
 export function revealAndSettle(match: Range, bar?: Element | null): void {
-  if (settling !== undefined) cancelAnimationFrame(settling);
+  settling?.abort();
+  const watch = new AbortController();
+  settling = watch;
+  for (const type of READER_MOVES)
+    window.addEventListener(type, () => watch.abort(), { capture: true, passive: true, signal: watch.signal });
   let left = SETTLING_FRAMES;
+  let scrolled = () => false;
   const reveal = () => {
+    if (watch.signal.aborted) return;
+    if (left-- < 0 || match.collapsed || !match.startContainer.isConnected || scrolled()) return watch.abort();
     revealMatch(match, bar);
-    settling = left-- > 0 ? requestAnimationFrame(reveal) : undefined;
+    scrolled = scrolledSince(match);
+    requestAnimationFrame(reveal);
   };
   reveal();
+}
+
+/**
+ * Whether a box around the match has been scrolled since: it stands elsewhere at the same height. The browser moves it
+ * too, to keep the reader's place, but only as what is in it changes height.
+ */
+function scrolledSince(match: Range): () => boolean {
+  const boxes: { el: Element; top: number; height: number }[] = [];
+  for (let el = match.startContainer.parentElement; el; el = el.parentElement)
+    if (el.scrollTop !== 0) boxes.push({ el, top: el.scrollTop, height: el.scrollHeight });
+  return () => boxes.some(({ el, top, height }) => el.scrollHeight === height && Math.abs(el.scrollTop - top) > 1);
 }
 
 /** What floats over a conversation's end: the composer and the cards docked on it (views/Conversation.tsx). */

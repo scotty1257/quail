@@ -285,3 +285,43 @@ describe.runIf(process.platform === 'darwin')('a match among rows not drawn yet'
     expect(got.bottom).toBeLessThanOrEqual(552);
   }, 60_000);
 });
+
+describe.runIf(process.platform === 'darwin')('looking after a match once it is revealed', () => {
+  const LINES = `<div class="s">${Array.from({ length: 60 }, (_, i) => `<p id="p${i}">line ${i} needle</p>`).join('')}</div>`;
+  /** How far the page moves by itself after `then` happens to a page with the match in line 30 just revealed. */
+  const movedAfter = (then: string) =>
+    inPage({
+      entry: { stdin: { contents: `export * from './web/src/find';`, resolveDir: process.cwd(), loader: 'ts' } },
+      body: LINES,
+      css: 'body { margin: 0; } .s { height: 600px; overflow-y: auto; } p { margin: 0; height: 100px; }',
+      script: `
+        const s = document.querySelector('.s'), p = document.getElementById('p30');
+        const match = document.createRange();
+        match.setStart(p.firstChild, 8); match.setEnd(p.firstChild, 14);
+        T.revealAndSettle(match);
+        ${then}
+        const at = s.scrollTop;
+        await wait();
+        return s.scrollTop - at;`,
+    });
+
+  it.each([
+    ['its line is written anew', `p.replaceChildren('line 30 needle and more');`],
+    ['its text grows', `p.firstChild.nodeValue = 'line 30 needle and more';`],
+    [
+      'its line is replaced',
+      `p.replaceWith(Object.assign(document.createElement('p'), { textContent: 'line 30 needle' }));`,
+    ],
+    ['the page is scrolled on', `s.scrollTop -= 400;`],
+    [
+      'the reader turns the wheel as rows grow',
+      `s.dispatchEvent(new Event('wheel', { bubbles: true })); p.previousSibling.style.height = '1200px'; s.scrollTop -= 400;`,
+    ],
+  ])(
+    'leaves the page alone when %s',
+    async (_when, then) => {
+      expect(await movedAfter(then)).toBe(0);
+    },
+    60_000,
+  );
+});
