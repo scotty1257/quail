@@ -288,6 +288,19 @@ function privateContentRule(): string {
 }
 
 /**
+ * The rule that no folder above what is private is copied whole. macOS asks about nothing in a folder that a program
+ * clones (`clonefile`), so what is closed in there was open in the copy, under its new name. Only these folders are
+ * closed to it: package managers clone those in their caches. A program that copies one of these file by file
+ * (`cp -c`, copyfile(3), Foundation) gets all but what is private, as before. One that isn't there yet is named too:
+ * quail may make it while the command runs. That none is moved or exchanged is up to the rules for writing.
+ */
+function wholeCopyRule(): string {
+  const places = reallyAt([...privateLibrary(), ...ownPrivatePaths()]).map(({ path }) => path);
+  const above = writableAncestors(places, ['/']).map((path) => `(literal ${quoted(path)})`);
+  return `\n(deny file-clone\n  ${above.join('\n  ')})`;
+}
+
+/**
  * The profile for a command of the project at `cwd` that only reads and so runs without a question, in every mode. The
  * program behind its name may do more: git starts what the project's config names, and `python3` or `cat` can be a file
  * in the project's `.venv/bin`, which a command in the sandbox may write. So it can do no more than such a command: it
@@ -378,10 +391,11 @@ export function sandboxBlocksWrite(cwd: string, path: string): boolean {
 /**
  * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
  * package-manager caches, writes to PATH folders and to quail's settings and records inside those, a link in the place
- * of one of these areas (writeAreas), any mount (MOUNT_RULES), and reads of what is private (privateRules). Network
- * stays on (installs need it) unless `offline` (offlineRules), which the egress guard asks for once a conversation has
- * read a secret. Seatbelt applies the last rule that matches, so what is denied in the writable folders comes after the
- * allow list, and what is private comes last of all.
+ * of one of these areas (writeAreas), any mount (MOUNT_RULES), a copy of a whole folder that holds what is private
+ * (wholeCopyRule), and reads of what is private (privateRules). Network stays on (installs need it) unless `offline`
+ * (offlineRules), which the egress guard asks for once a conversation has read a secret. Seatbelt applies the last rule
+ * that matches, so what is denied in the writable folders comes after the allow list, and what is private comes last of
+ * all.
  */
 export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
   return inOneLook(() => writingProfile(writeAreas(cwd), networkRules(offline)));
@@ -416,7 +430,7 @@ function writingProfile(
 (allow file-write*
   ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${privately}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${wholeCopyRule()}${privately}`;
 }
 
 /**

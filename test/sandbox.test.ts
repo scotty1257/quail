@@ -42,7 +42,7 @@ import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
 import { closeSpeech, synthesize } from '../src/voice/tts';
 import { attachDevice, diskImage, fatImageFile, mountOn, mountsIn, unmountAll } from './disk-image';
-import { realTempDir } from './helpers';
+import { closedFolder, realTempDir } from './helpers';
 import { git, stubGitConfig } from './planted-git';
 
 const ctx = (cwd: string, sandbox: boolean | 'reads' = false) => ({
@@ -502,6 +502,89 @@ describe('what is private', () => {
       );
     }
     expect(rerunQuestion({ path: join(home, '.ssh', 'x') })).toContain('it tried to write outside the project');
+  });
+});
+
+// clonefile(2) copies a folder with all that is in it, and macOS asks the sandbox about that folder alone. What is closed
+// in there was open in the copy, under its new name.
+describe.runIf(canSandbox)('a copy of a folder above what is private', () => {
+  /** Holds the home folder, and is no temp folder, where every command may write. */
+  let top: string;
+  let home: string;
+  let project: string;
+  let copies: string;
+  beforeEach(() => {
+    top = closedFolder();
+    home = join(top, 'home');
+    project = join(home, 'proj');
+    mkdirSync(project, { recursive: true });
+    copies = realTempDir('copies');
+    vi.stubEnv('HOME', home);
+    for (const name of ['QUAIL_CONFIG_DIR', 'QUAIL_DATA_DIR', 'QUAIL_DB', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'])
+      vi.stubEnv(name, undefined);
+  });
+
+  const PROFILES: [string, (cwd: string) => string][] = [
+    ['a command', sandboxProfile],
+    ['a command that only reads', readingProfile],
+    ['a program of quail itself', (cwd) => confinement(cwd, []).words.at(-1) ?? ''],
+  ];
+  const ABOVE = [
+    ...['..', '.', 'Library', 'Library/Containers', 'Library/Group Containers', 'Library/Application Support'],
+    ...['Library/Application Support/Google', '.local', '.local/share', '.local/share/quail', '.config'],
+    '.config/quail',
+  ];
+  const above = (home: string) => ABOVE.map((folder) => join(home, folder));
+  /** One beside them that has to be copied: else it is the copying that fails, and not the sandbox that refuses it. */
+  const open = () => join(home, '.local', 'share', 'uv');
+
+  /** Puts something in every private place, and in the open one. */
+  function fill() {
+    const library = PRIVATE_LIBRARY.map(({ path }) => join(home, 'Library', path, 'x.db'));
+    for (const path of [...library, dbPath(), mailPasswordPath(), join(recallDir(), 'recall.db'), join(open(), 'a')]) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'PRIVATE');
+    }
+  }
+
+  /**
+   * Clones each folder under a profile, and returns those that have a copy then. With clonefileat(2) itself (462, and -2
+   * for the working folder), by the perl that every Mac has: `cp -c` clones one file at a time and never a folder.
+   */
+  function cloned(profile: string, folders: string[]): string[] {
+    const code = 'syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0)';
+    return folders.filter((folder, n) => {
+      const copy = join(copies, String(n));
+      spawnSync('/usr/bin/sandbox-exec', ['-p', profile, '/usr/bin/perl', '-e', code, folder, copy]);
+      return existsSync(copy);
+    });
+  }
+
+  it.each(PROFILES)('is not made by %s', (_, profileFor) => {
+    fill();
+    expect(cloned(profileFor(project), [...above(home), open()])).toEqual([open()]);
+  });
+
+  // A command may run for hours, and quail makes its folders when it first needs them.
+  it.each(PROFILES)('is not made by %s that was started before the folders were there', (_, profileFor) => {
+    const profile = profileFor(project);
+    fill();
+    expect(cloned(profile, [...above(home), open()])).toEqual([open()]);
+  });
+
+  it.each(PROFILES)('is not made by %s where the home folder is a link, nor in other letters', (_, profileFor) => {
+    fill();
+    const link = join(top, 'link');
+    symlinkSync('home', link);
+    vi.stubEnv('HOME', link);
+    const named = [home, link, join(top, 'HOME')].flatMap(above);
+    expect(cloned(profileFor(project), [...named, open()])).toEqual([open()]);
+  });
+
+  it('is not made by a command whose project is that folder', () => {
+    fill();
+    for (const folder of above(home).slice(2))
+      expect(cloned(sandboxProfile(folder), [folder, open()]), folder).toEqual([open()]);
   });
 });
 
