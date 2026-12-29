@@ -944,7 +944,7 @@ function listenToPages(): void {
     GLASS.setGlass(win.getNativeWindowHandle(), panel);
   });
   listen(IPC.theme, (_event, choice) => setTheme(choice));
-  listen(IPC.assistive, (event) => event.sender.send(IPC.assistive, assistive.isOn()));
+  listen(IPC.assistive, (event) => event.sender.send(IPC.assistive, assistive.answer()));
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
   answer(IPC.keys, () => storedKeys.statuses(engineEnv));
   answer(IPC.setKey, (_event, name, value) => changeKey(storedKeys.set(name, value)));
@@ -1192,7 +1192,7 @@ function summon(command: ShortcutCommand): void {
   inbox.send((front ?? createWindow('/')).webContents.id, { kind: command });
 }
 
-/** Whether an assistive tool is on, told to every window as it changes; a page asks for it as it starts. */
+/** Whether a screen reader is on, told to every window as it changes; a page asks for it as it starts. */
 const assistive = new AssistiveWatch(
   () => app.getAccessibilitySupportFeatures(),
   (isOn) => {
@@ -1200,7 +1200,7 @@ const assistive = new AssistiveWatch(
   },
 );
 
-/** Looks for an assistive tool on Electron's event and, since some come without one, every second. */
+/** Looks for a screen reader on Electron's event and, since VoiceOver comes without one, every second. */
 function watchAssistive(): void {
   app.on('accessibility-support-changed', () => assistive.look());
   setInterval(() => assistive.look(), LOOK_MS);

@@ -222,9 +222,9 @@ export interface DesktopBridge {
    */
   theme?(choice: ThemeChoice): void;
   /**
-   * Hears whether macOS uses an assistive tool on the app (electron/assistive.ts): now, and at every change. The page
+   * Hears whether a screen reader uses the app (electron/assistive.ts): now, and at every change. The page
    * asks as it starts: a window's arguments, where the facts above come from, stay as they were when it opened, so
-   * after a reload they could say that a tool turned on since is off. Anything but `false` is read as on
+   * after a reload they could say that one turned on since is off. Anything but `false` is read as on
    * (followAssistive in resting.ts).
    */
   onAssistive?(fn: (isOn: unknown) => void): () => void;

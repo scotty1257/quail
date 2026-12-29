@@ -3853,8 +3853,8 @@ button.row-title:disabled {
 
 /*
  * An item at rest (web/src/resting.ts) is neither styled, laid out nor painted while it is well off screen. Only in
- * the Quail app, and only while it has said that no assistive tool is on (data-offscreen-rows="skipped" on the root):
- * Chromium keeps the words of an item never drawn from a screen reader, though Find and a selection reach them. The
+ * the Quail app, and only while it has said that no screen reader is on (data-offscreen-rows="skipped" on the root):
+ * Chromium keeps the words of an item never drawn from one, though Find and a selection reach them. The
  * item holds a height near most of its kind until it is first drawn, a moment after the conversation opens, and its
  * own last height after. It also needs a browser that keeps the reader's place as an item above them takes its real
  * height (overflow-anchor). On paper every item is drawn.
