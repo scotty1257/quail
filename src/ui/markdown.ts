@@ -6,6 +6,7 @@ import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import { citationPieces, findCitations, type Source } from '../interaction/citations';
 import { linksEnabled, quietWebLink } from '../links';
+import { flowchartSource } from '../util/flowchart';
 import { latexToUnicode } from '../util/latex';
 import { isMathToken, MATH_SYNTAX } from '../util/mathsyntax';
 import {
@@ -20,6 +21,7 @@ import {
   showWholePlan,
 } from '../util/mdtext';
 import { displaySafe, plainBreaks, withoutReversal } from '../util/text';
+import { drawFlowchart, flowchartsLoaded, loadFlowcharts } from './flowchart';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
 import { theme } from './theme';
@@ -307,7 +309,31 @@ const safeEndsAtRoot = (code: string, language: string) => {
   }
 };
 
-function codeBlock(code: string, lang: string | undefined, width: number, o: RenderOptions = {}): string {
+/** The columns inside a code block's panel, and a row of it: padded to the full width, so the background is a block. */
+const panelInner = (width: number) => Math.max(20, width - 2);
+const panelRow = (inner: number) => (l: string) =>
+  chalk.bgHex(theme.panel2)(' ' + l + ' '.repeat(Math.max(0, inner - stringWidth(l))) + ' ');
+
+/** The lines and arrowheads of a drawing, dimmer than its words. */
+const FLOWCHART_LINES = /[\u2500-\u257f\u25b2-\u25c7]+/g;
+
+/** A fenced block: a flowchart as its drawing when it can be drawn and fits, anything else as code. */
+function fence(t: Tokens.Code, width: number, o: RenderOptions): string {
+  const code = (note?: string) => codeBlock(detab(t.text), t.lang && detab(t.lang), width, o, note);
+  if (!/^\s*mermaid\b/i.test(t.lang ?? '')) return code();
+  // From the fence's first line on, so that Mermaid is there by the time a streaming chart is whole.
+  void loadFlowcharts();
+  const source = flowchartSource(t);
+  const drawing = source === undefined ? undefined : drawFlowchart(source);
+  if (!drawing) return code();
+  const inner = panelInner(width);
+  if (drawing.columns > inner) return code(`too wide to draw here (${drawing.columns} columns)`);
+  const words = (l: string) => hex(theme.cream)(l.replace(FLOWCHART_LINES, (line) => hex(theme.muted)(line)));
+  return [hex(theme.muted)('flowchart'), ...drawing.rows.map(words)].map(panelRow(inner)).join('\n');
+}
+
+/** A block of code in its panel. `note` is added to the line over it. */
+function codeBlock(code: string, lang: string | undefined, width: number, o: RenderOptions, note?: string): string {
   const language = lang?.split(/\s/)[0]?.toLowerCase();
   let src = code.replace(/\n$/, '');
   const total = src.split('\n').length;
@@ -326,10 +352,9 @@ function codeBlock(code: string, lang: string | undefined, width: number, o: Ren
       return hex(theme.cream)(s);
     }
   };
-  // A filled panel instead of a ruled box: every row padded to the full width so the background reads as a block.
-  const inner = Math.max(20, width - 2);
-  const bg = chalk.bgHex(theme.panel2);
-  const row = (l: string) => bg(' ' + l + ' '.repeat(Math.max(0, inner - stringWidth(l))) + ' ');
+  // A filled panel instead of a ruled box.
+  const inner = panelInner(width);
+  const row = panelRow(inner);
   const render = (s: string) =>
     colour(s)
       .split('\n')
@@ -342,7 +367,9 @@ function codeBlock(code: string, lang: string | undefined, width: number, o: Ren
         ` · ${o.tail ? `${hidden} lines above` : `${hidden} more lines`} · ${o.tail ? 'writing…' : 'ctrl+o to expand'}`,
       )
     : hex(theme.faint)(total > 1 ? ` · ${total} lines` : '');
-  return [row(label + more), ...rows].join('\n');
+  if (!note) return [row(label + more), ...rows].join('\n');
+  const head = wrapAnsi(label + more + hex(theme.faint)(` · ${note}`), inner, { hard: true }).split('\n');
+  return [...head.map(row), ...rows].join('\n');
 }
 
 /** The narrowest a column is squeezed to; one that is narrower to begin with keeps its own width. */
@@ -468,7 +495,7 @@ function block(t: Token, width: number, depth: number, o: RenderOptions): string
         width,
       );
     case 'code':
-      return codeBlock(detab(t.text), t.lang && detab(t.lang), width, o);
+      return fence(t as Tokens.Code, width, o);
     case 'list':
       return list(t as Tokens.List, width, depth, o);
     case 'blockquote':
@@ -507,7 +534,7 @@ export function renderMarkdown(src: string, width = process.stdout.columns || 80
     else keepUnusedDefinitions(tokens, LEXER, o.links);
     if (!o.live) return blocks(tokens, w, 0, o);
     // What a block's drawing depends on besides its own text.
-    const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links)];
+    const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links), flowchartsLoaded()];
     return stack(o.live.unchanged(tokens, context, (t) => block(t, w, 0, o)));
   } catch {
     return src;

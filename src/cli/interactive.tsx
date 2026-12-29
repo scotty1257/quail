@@ -12,6 +12,7 @@ import { loadSettings, type TrustNeeds, trustedSummary, trustProject } from '../
 import { shutdown } from '../shutdown';
 import type { FrontEnd } from '../startup';
 import { App } from '../ui/app';
+import { loadFlowchartsFor } from '../ui/flowchart';
 import { inkOptions } from '../ui/inkoptions';
 import { setKeyPace } from '../ui/keyinput';
 import { readKeyPace } from '../ui/keypace';
@@ -119,6 +120,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   shutdown.setTerminalMode('kitty', keyReports);
   shutdown.setTerminalMode('altScreen', fullscreen);
   shutdown.setTerminalMode('cursor', true);
+  await loadFlowchartsFor(session.conversation.view.messages.map((m) => m.content));
   const ink = render(
     <App
       session={session}
