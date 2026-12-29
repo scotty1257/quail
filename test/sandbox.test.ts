@@ -494,6 +494,23 @@ describe('what is private', () => {
     expect(stdout.trim().split('\n')).toEqual([open]);
   });
 
+  // searchfs(2) finds files of the whole disk by their names, also in a folder that can't be listed. This is the call
+  // itself (225), for a name that no file has: macOS either refuses it or begins to look, for a second at most.
+  it.runIf(canSandbox).each(PROFILES)("isn't found by its name by %s", (_, profileFor) => {
+    const code = [
+      '($path, $name) = @ARGV; ($out, $count, $state) = ("\\0" x 4096, "\\0" x 8, "\\0" x 1024);',
+      // The disk and the number of each file, by its name.
+      '($give, $by) = map { pack "SSL5", 5, 0, $_, 0, 0, 0, 0 } 0x24, 1;',
+      '$first = pack "LlLZ*", 9 + length $name, 8, 1 + length $name, $name; $last = pack "LlL", 8, 8, 0;',
+      '$what = pack "PPQLx4qlx4PQPQa24", $give, $out, 4096, 1, 1, 0, $first, length $first, $last, length $last, $by;',
+      // From the start, files alone.
+      'print syscall(225, $path, $what, $count, 0x08000103, 9, $state) ? $! : "looked";',
+    ].join('\n');
+    const words = ['-p', profileFor(project), '/usr/bin/perl', '-e', code, home, `quail-no-such-file-${process.pid}`];
+    const { stdout } = spawnSync('/usr/bin/sandbox-exec', words, { encoding: 'utf8' });
+    expect(stdout).toBe('Operation not permitted');
+  });
+
   it.runIf(canSandbox)('is not read under another name for the folder above it', async () => {
     const support = join(home, 'Library', 'Application Support');
     const command = 'mv Google g2; cat g2/Chrome/x.db Google/Chrome/x.db';

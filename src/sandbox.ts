@@ -272,6 +272,12 @@ const filterFor = ({ path, isStart }: Area) => `(${isStart ? 'prefix' : 'subpath
 const CONTENT = 'file-read-data file-read-xattr';
 
 /**
+ * No search of the whole disk for files by their names (searchfs(2)), which finds those in a folder that can't be listed
+ * too. It is closed whole, since macOS asks about the disk alone. `find` and Spotlight go other ways.
+ */
+const SEARCH_RULE = '\n(deny file-search)';
+
+/**
  * The rules that close the owner's messages, mail and browsing, and quail's records, to a command. A command that
  * names one of them asks before it runs (src/tools/sensitive.ts); this is for the script that names none. Of quail's
  * own only the content is closed: the test guard (test/home-guard.ts) has to see their size and time. ~/.ssh and the
@@ -436,7 +442,7 @@ function writingProfile(
 (allow file-write*
   ${writable.map((path) => filterFor({ path })).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${wholeCopyRule()}${privately}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${closed}${MOUNT_RULES}${network}${SEARCH_RULE}${wholeCopyRule()}${privately}`;
 }
 
 /**
