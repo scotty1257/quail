@@ -18,6 +18,8 @@ export interface PickItem {
    * description). The hub's prompt.requested frame does not carry it: its clients list conversations on a page.
    */
   detail?: string;
+  /** What the row stands under in the terminal's list: rows of one heading are together. Not in the frame either. */
+  heading?: string;
 }
 
 /** A local model the /model list offers, for a front end that has a richer model browser than a plain pick. */
@@ -76,8 +78,9 @@ export interface CommandHost {
   /** Ask the owner to choose from a list; undefined when they cancel. */
   pick(p: { title: string; items: PickItem[] }): Promise<string | undefined>;
   /**
-   * Ask the owner to decide before something is overwritten. `patch` is a git-style diff of what would be lost (the
-   * front end colours it); `body` is plain text. Resolves to a choice's value; 'cancel' or undefined both mean no.
+   * Ask the owner to decide before something is overwritten or allowed. `patch` is a git-style diff of what would be lost
+   * (the front end colours it); `body` is plain text. The first choice is the one that Enter and Esc take, so it changes
+   * nothing. Resolves to a choice's value; 'cancel' or undefined both mean no.
    */
   confirm(p: {
     title: string;
@@ -99,6 +102,11 @@ export interface CommandHost {
   showContext?(): void;
   /** Open the front end's own panel of the model's values (/tune); without it /tune prints them as Markdown. */
   showTune?(): void | Promise<void>;
+  /**
+   * Open the front end's own page about what quail does by itself (/assistant). Without it /assistant lists it, and
+   * asks before it allows anything, but only in a terminal (`tty`).
+   */
+  showAssistant?(): void;
   /** Open the front end's own view of what changed (/diff); without it, or given a scope, /diff prints the patch. */
   showChanges?(): void;
   /** The models this engine offers, for checking a typed `/model <name>`. Defaults to the real list; the engine's tests replace it. */

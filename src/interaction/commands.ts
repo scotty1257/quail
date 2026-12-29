@@ -355,6 +355,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'text',
     destination: 'Personal inspector',
   }),
+  command('/assistant', {
+    title: 'Show what quail does by itself',
+    help: 'what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume)',
+    category: 'personal',
+    args: 'words',
+    destination: 'Assistant page',
+  }),
   command('/config', {
     title: 'Show where the config files are',
     help: 'show config file locations',

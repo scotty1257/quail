@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editInEditor, editorCommand } from '../src/ui/editor';
+import { editInEditor, editorCommand } from '../src/util/editor';
 
 describe('editor', () => {
   it('prefers VISUAL, then EDITOR, then vi', () => {

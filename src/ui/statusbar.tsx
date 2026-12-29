@@ -1,6 +1,8 @@
 import { Box, Text } from 'ink';
-import { type RefObject, useCallback, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useState } from 'react';
 import type { Session } from '../agent/session';
+import { type Glance, glancing } from '../autonomy/glance';
+import { clockSaid } from '../autonomy/said';
 import { isProjectMode } from '../config';
 import type { Think } from '../llm/backend';
 import { projectProblem, runShell } from '../settings';
@@ -112,12 +114,46 @@ export interface BarState {
   netAsks: boolean;
   /** The branch, when no header shows it (inline mode, a short terminal). */
   branch?: { name: string; worktree: boolean };
+  /** What the assistant has for the owner: how much waits, and when the next one goes out by itself (/assistant). */
+  assistant?: Glance;
+}
+
+/** How often the bar looks whether anything waits. A look reads the rows only when some quail has written since. */
+const GLANCE_MS = 2_000;
+
+/** What the assistant has for the owner now; nothing while it is off, which is not looked for either. */
+function useGlance(isOn: boolean): Glance | undefined {
+  const [glance, setGlance] = useState<Glance>();
+  useEffect(() => {
+    if (!isOn) return;
+    const look = glancing();
+    const tell = () => setGlance(look());
+    tell();
+    const timer = setInterval(tell, GLANCE_MS);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }, [isOn]);
+  return isOn ? glance : undefined;
+}
+
+/** "2 waiting", "1 goes out 14:32", or both. */
+function glanceSaid({ waiting, next }: Glance): string {
+  const goesOut = next === undefined ? '' : `1 goes out ${clockSaid(next, Date.now())}`;
+  return [waiting ? `${waiting} waiting` : '', goesOut].filter(Boolean).join(' · ');
 }
 
 /** The status bar's state from the session (read at render: nothing here starts a timer or a process). */
 export function barState(
   s: Session,
-  ui: { ctxPct: number; tps?: number; lastTurn?: number; modelReady: boolean; frame: number; header: boolean },
+  ui: {
+    ctxPct: number;
+    tps?: number;
+    lastTurn?: number;
+    modelReady: boolean;
+    frame: number;
+    header: boolean;
+    assistant?: Glance;
+  },
 ): BarState {
   const plan = s.plan.length ? planProgress(s.plan) : undefined;
   const branch = s.worktree?.branch ?? s.gitBranch;
@@ -138,6 +174,7 @@ export function barState(
     settingsProblem: !!projectProblem(s.settings),
     netAsks: (s.config.permissions.askNetworkAfterSecrets !== false && !!s.egress.taint) || !!s.privateTaint(),
     branch: !ui.header && branch ? { name: displayText(branch), worktree: !!s.worktree } : undefined,
+    assistant: ui.assistant,
   };
 }
 
@@ -174,9 +211,9 @@ function thinkBadge(think: Think): string {
 /**
  * The status bar's two rows of groups, empty ones left out. Row one is about the model: mode and approval, model,
  * thinking, web grounding, context and speed. Row two is about the session: cache reuse, the last turn's time,
- * tokens, plan progress, jobs and warnings. Priorities say what stays when the terminal narrows: warnings, the mode
- * and approval badge and the context reading stay longest (the model name is cut to fit them, see `fitRow`), speed
- * and token totals go first.
+ * tokens, plan progress, what the assistant has for the owner, jobs and warnings. Priorities say what stays when the
+ * terminal narrows: warnings, the mode and approval badge and the context reading stay longest (the model name is cut
+ * to fit them, see `fitRow`), speed and token totals go first.
  */
 export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
   const badge = badgeSeg(b.badge);
@@ -220,6 +257,8 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group('turn', 2, b.lastTurn !== undefined && { text: `last turn ${duration(b.lastTurn)}`, color: theme.faint }),
     ...group('tokens', 1, b.tokens > 0 && { text: `${compactTokens(b.tokens)} tokens`, color: theme.faint }),
     ...group('plan', 7, !!b.plan && { text: `▤ ${b.plan.done}/${b.plan.total}`, color: theme.accent }),
+    // Like a warning, it stays on a screen with one row for the bar: what goes out by itself can still be stopped.
+    ...group('assistant', 9, !!b.assistant && { text: glanceSaid(b.assistant), color: theme.accent }),
     ...group('jobs', 8, b.jobs > 0 && { text: `⚙ ${b.jobs} job${b.jobs === 1 ? '' : 's'}`, color: riskColor.exec }),
     ...group('trust', 9, b.untrusted && { text: '▲ /trust', color: theme.warn }),
     ...group('settings', 9, !!b.settingsProblem && { text: '▲ fix settings.toml', color: theme.warn }),
@@ -326,6 +365,7 @@ export function StatusBar({
   /** A header shows the folder and branch, so the bar leaves them out. */
   header?: boolean;
 }) {
+  const assistant = useGlance(session.config.assistant?.on === true);
   // A blank line between the input and the bar keeps the two filled backgrounds apart.
   if (exitArmed)
     return (
@@ -333,7 +373,9 @@ export function StatusBar({
         <Text color={theme.warn}>Press ctrl+c again to quit</Text>
       </Box>
     );
-  const [first, second] = statusGroups(barState(session, { ctxPct, tps, lastTurn, modelReady, frame, header }));
+  const [first, second] = statusGroups(
+    barState(session, { ctxPct, tps, lastTurn, modelReady, frame, header, assistant }),
+  );
   const width = Math.max(10, columns - 4);
   const right = custom || (header ? '' : tildify(session.cwd));
   return (

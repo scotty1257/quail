@@ -65,6 +65,13 @@ export function leftSaid(ms: number): string {
 }
 
 /**
+ * What comes of an act that has no end yet, also when it was stopped halfway: only the keeper looks after it
+ * (settleUnfinished in run.ts), so it stays as it is while the assistant is off or paused, or Quail is closed.
+ */
+export const LOOKS_LATER =
+  "While the assistant works, it checks by itself how this ended, some minutes after the longest this can take, and asks you if it can't tell.";
+
+/**
  * Whether a name has something in it that nobody sees, or that turns or breaks its line: it can't be shown as it is. What
  * joins an emoji or a word, and the narrow space macOS puts in a screenshot's name, are no such things.
  */

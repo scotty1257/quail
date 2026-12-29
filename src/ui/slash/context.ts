@@ -100,7 +100,10 @@ export interface SlashContext {
   openContext: (b: ContextBreakdown) => void;
   /** Open the /tune panel. */
   openTune: (t: TuneOpening) => void;
-  /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */
+  /**
+   * Ask before overwriting changes made outside quail (/undo, /rewind), or before quail may do something (/assistant):
+   * nothing is done until a choice.
+   */
   setConflict: (c: ConflictPrompt | null) => void;
   setConnect: (c: { provider: string }) => void;
   /** Open the settings page (/settings). */

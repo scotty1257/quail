@@ -12,8 +12,8 @@ import { realTempDir } from './helpers';
 
 describe('commandFor', () => {
   it('finds each subcommand that runs without a session', () => {
-    for (const name of ['models', 'memory', 'memories', 'sessions', 'doctor', 'shell-init', 'bench', 'profile', 'keep'])
-      expect(commandFor(name)).toBe(COMMANDS[name]);
+    const names = ['models', 'memory', 'memories', 'sessions', 'doctor', 'shell-init', 'bench', 'profile', 'keep'];
+    for (const name of [...names, 'assistant']) expect(commandFor(name)).toBe(COMMANDS[name]);
   });
 
   it('leaves session subcommands and prompt words to the chat start-up', () => {
@@ -134,7 +134,8 @@ describe('quail memory rm', () => {
 describe('quail keep', () => {
   const NOW = new Date(2026, 11, 28, 12).getTime();
   /** Each has to be true whatever led to the state it is said in. */
-  const PAUSED = "Quail does nothing by itself now: the assistant is paused, or config.toml can't be read.";
+  const PAUSED =
+    "Quail does nothing by itself now: the assistant is paused, or config.toml can't be read. When it is paused, quail assistant resume in another terminal goes on.";
   const ELSEWHERE =
     "This quail doesn't do the work yet: the Quail app or quail keep in another terminal does it already, or quail can't tell whether one does. It tries again every 30 seconds.";
   let printed: string[] = [];
@@ -248,10 +249,10 @@ describe('quail keep', () => {
     expect(parts.theLock.isTaken).toBe(false);
   });
 
-  it('does nothing while the assistant is off, and names the setting', async () => {
+  it('does nothing while the assistant is off, and names the command that turns it on', async () => {
     settings(false);
     await keepCommand(readConfig(configPath()), { sub: 'keep', rest: [], values: {} } as never, 'darwin');
-    expect(complained.join('')).toMatch(/quail config set assistant\.on true/);
+    expect(complained.join('')).toMatch(/Turn it on with quail assistant on/);
     expect(process.exitCode).toBe(1);
     expect(printed).toEqual([]);
   });

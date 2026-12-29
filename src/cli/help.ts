@@ -35,6 +35,12 @@ ${chalk.bold('Usage')}
   quail remote status|logout     sync memory now and say how it went, or forget this Mac's token
   quail mail setup               connect your mail account: asks for an app password, checks it and keeps it on this Mac
   quail mail test|remove         sign in again and say how it went (--send mails you), or forget the account and password
+  quail assistant                what waits for your answer, what goes out, and what quail did by itself today
+  quail assistant setup|on|off   say what you want from it and turn it on, or switch it off; pause [1h | 8:00] | resume
+  quail assistant yes|no|edit <n>  answer a card (--from-now-on: and stop asking); reply <n> "…" answers a question
+  quail assistant back|now|settle|again|wrong <n>  undo or stop it, send it now, say whether it happened, ask again
+  quail assistant may            what it may do by itself: allow <what>, end|keep|again|go-on <n>, not-now <n> [--for-good]
+  quail assistant did|record     what it did, with who said yes, and what each standing yes did in the last 30 days
   quail keep                     do the assistant's work here while the Quail app is closed (ctrl+c ends it)
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling

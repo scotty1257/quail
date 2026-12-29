@@ -857,7 +857,8 @@ export function App({
           />
         ) : null}
 
-        {conflict ? (
+        {/* /assistant asks in it while a turn runs, which may ask too: one key must not answer both. */}
+        {conflict && !approval ? (
           <ConflictDialog
             prompt={conflict}
             width={boxWidth}

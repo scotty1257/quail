@@ -13,6 +13,9 @@ const BENCH_RESULT: readonly Flag[] = ['label', 'model', 'out'];
  * than its subcommand has its own row, `web enroll`.
  */
 const FLAGS: Readonly<Record<string, readonly Flag[]>> = {
+  assistant: [],
+  'assistant may': ['for-good'],
+  'assistant yes': ['from-now-on'],
   bench: [],
   'bench context': [...BENCH_RESULT, 'depths'],
   'bench forced': [...BENCH_RESULT, 'fixtures', 'reasoning'],

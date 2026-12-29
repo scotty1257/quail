@@ -16,7 +16,8 @@ const WHAT_IT_DOES = [
  */
 const SAID: Partial<Record<KeeperState, string>> = {
   working: 'It works now.',
-  paused: "Quail does nothing by itself now: the assistant is paused, or config.toml can't be read.",
+  paused:
+    "Quail does nothing by itself now: the assistant is paused, or config.toml can't be read. When it is paused, quail assistant resume in another terminal goes on.",
   elsewhere:
     "This quail doesn't do the work yet: the Quail app or quail keep in another terminal does it already, or quail can't tell whether one does. It tries again every 30 seconds.",
 };
@@ -28,7 +29,8 @@ function whyNot({ assistant }: Config, { rest }: CliArgs, platform: NodeJS.Platf
   if (rest.length)
     return `quail keep takes nothing after it. To send that as a message, run quail chat keep ${rest.join(' ')}`;
   if (platform !== 'darwin') return 'quail keep runs on a Mac: the calendar, mail and messages it looks at are there.';
-  if (!assistant.on) return 'The assistant is off. Switch it on with quail config set assistant.on true';
+  if (!assistant.on)
+    return 'The assistant is off. Turn it on with quail assistant on, or run quail assistant setup first.';
   return undefined;
 }
 

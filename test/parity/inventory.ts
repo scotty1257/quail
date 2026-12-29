@@ -166,6 +166,8 @@ const SCRIPTING = 'For scripts and pipes: stdout and exit codes reach a shell, n
 const SCHEDULES = 'launchd starts them on the Mac; the cloud engine runs in a container that has none.';
 const MAIL_ACCOUNT = 'The account and its password stay on the Mac whose assistant reads the mail, never on a server.';
 const KEEPER = 'It looks after the calendar, mail and messages of the Mac it runs on; a server has none of them.';
+const ASSISTANT =
+  'What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you.';
 const PROVIDER_KEY = 'Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page.';
 
 /**
@@ -214,6 +216,7 @@ const WEB: Record<string, WebMapping> = {
   ),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
   'slash:/schedule': notInBrowser(SCHEDULES),
+  'slash:/assistant': notInBrowser(ASSISTANT),
   'slash:/unload': notInBrowser(LOCAL_SERVER),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
@@ -233,6 +236,7 @@ const WEB: Record<string, WebMapping> = {
   'cli:schedule': notInBrowser(SCHEDULES),
   'cli:mail': notInBrowser(MAIL_ACCOUNT),
   'cli:keep': notInBrowser(KEEPER),
+  'cli:assistant': notInBrowser(ASSISTANT),
   'cli:serve': notInBrowser("A local HTTP API for scripts on the Mac; quail web is the browser's server."),
   'cli:web': native('It is the server the browser talks to', T.server),
   'cli:remote': native('The Mac side of a device link; the browser approves it at /approve', T.pages),
@@ -293,6 +297,8 @@ const WEB: Record<string, WebMapping> = {
   ),
   'flag:--remove': notInBrowser(PROVIDER_KEY),
   'flag:--send': notInBrowser(MAIL_ACCOUNT),
+  'flag:--from-now-on': notInBrowser(ASSISTANT),
+  'flag:--for-good': notInBrowser(ASSISTANT),
   'flag:--url': notInBrowser(LOCAL_SERVER),
   'flag:--id': notInBrowser(LOCAL_SERVER),
   'flag:--ctx': notInBrowser(LOCAL_SERVER),

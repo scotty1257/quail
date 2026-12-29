@@ -946,6 +946,19 @@ describe('the session hub', () => {
     await expect(b.result('session.context', { sessionId })).rejects.toThrow();
   });
 
+  it('/assistant opens the page, and gives no yes from a line of text', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    for (const line of ['/assistant', '/assistant yes 1', '/assistant may']) {
+      const before = a.events().length;
+      expect(await a.result('command.invoke', { sessionId, line }), line).toEqual({ ran: true });
+      const told = a.events().slice(before);
+      expect(controllerOf(told, 'client.effect'), line).toMatchObject({ effect: 'open', surface: 'assistant' });
+      for (const kind of ['prompt.requested', 'command.output'] as const)
+        expect(controllerOf(told, kind), line).toBeUndefined();
+    }
+  });
+
   it('/export html asks the client to save a page, with the name and type to save it as', async () => {
     fake.script = [slowReply()];
     const a = client();

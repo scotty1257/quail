@@ -1,5 +1,6 @@
 import { parseSlash } from '../../custom/commands';
 import { COMMAND_DESCRIPTORS, type CommandDescriptor } from '../commands';
+import { cmdAssistant } from './assistant';
 import {
   cmdAgents,
   cmdAuto,
@@ -74,6 +75,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/memory': cmdMemory,
   '/todos': cmdTodos,
   '/schedule': cmdSchedule,
+  '/assistant': cmdAssistant,
   '/config': cmdConfig,
   '/settings': (c) => c.host.open('settings'),
   '/doctor': cmdDoctor,

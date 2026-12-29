@@ -1481,6 +1481,9 @@ export class SessionHost {
       ...(this.hubServed ? { showContext: () => effect({ effect: 'open', surface: 'context' }) } : {}),
       // The dialog of the model's values, which reads tune.get as it opens; the stdio helper serves no such method.
       ...(this.hubServed ? { showTune: () => effect({ effect: 'open', surface: 'tune' }) } : {}),
+      // The Assistant page, where a yes is given. A page that has none says to use the terminal (web/src/surface.ts). The
+      // stdio helper's app is never asked to open it, so there /assistant itself says where to go.
+      ...(this.hubServed ? { showAssistant: () => effect({ effect: 'open', surface: 'assistant' }) } : {}),
       // The Changes pane, which the pages have for a conversation in a project (Code and Work); a chat has none.
       ...(this.hubServed && (live.session.mode === 'code' || live.session.mode === 'work')
         ? { showChanges: () => effect({ effect: 'open', surface: 'changes' }) }

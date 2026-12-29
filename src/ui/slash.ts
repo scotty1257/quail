@@ -22,10 +22,10 @@ import { resolvePath } from '../pathutil';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { tildify } from '../util/format';
 import { saveFailure } from '../util/savefailure';
+import { writtenOut } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
-import type { ConflictChoice, ConflictOption } from './conflict';
 import { renderDiff } from './diffview';
 import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
@@ -113,9 +113,11 @@ export function commandHostFor(
         settle();
         h.setConflict({
           title: p.title,
-          preview: p.patch !== undefined ? renderDiff(p.patch, 100_000, session.cwd) : (p.body ?? ''),
-          options: p.choices as ConflictOption[],
-          onChoose: (c: ConflictChoice) => {
+          ...(p.patch === undefined
+            ? { preview: writtenOut(p.body ?? '', { prose: true }) }
+            : { preview: renderDiff(p.patch, 100_000, session.cwd), isDiff: true }),
+          options: p.choices,
+          onChoose: (c) => {
             resolve(c);
             return afterChoice();
           },

@@ -168,6 +168,19 @@
     }
   },
   {
+    "id": "cli:assistant",
+    "kind": "cli",
+    "label": "assistant",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
     "id": "cli:bench",
     "kind": "cli",
     "label": "bench",
@@ -1858,6 +1871,32 @@
     }
   },
   {
+    "id": "flag:--for-good",
+    "kind": "flag",
+    "label": "--for-good",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
+    "id": "flag:--from-now-on",
+    "kind": "flag",
+    "label": "--from-now-on",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
     "id": "flag:--help",
     "kind": "flag",
     "label": "--help",
@@ -2411,6 +2450,19 @@
       "status": "native",
       "destination": "Type it in the composer; the hub runs it and shows its output",
       "test": "test/web-contract.test.ts"
+    }
+  },
+  {
+    "id": "slash:/assistant",
+    "kind": "slash",
+    "label": "what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
     }
   },
   {

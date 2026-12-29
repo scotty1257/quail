@@ -1,8 +1,14 @@
 import { stripVTControlCharacters } from 'node:util';
+import { renderToString } from 'ink';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Conflict } from '../src/git/fileside';
 import { conflictEffects } from '../src/interaction/conflictpatch';
-import { conflictKey, conflictOptions, conflictPatch, renderConflicts } from '../src/ui/conflict';
+import type { CommandHost } from '../src/interaction/slash';
+import { type ConflictPrompt, conflictKey, conflictOptions, conflictPatch, renderConflicts } from '../src/ui/conflict';
+import { ConflictDialog } from '../src/ui/conflictdialog';
+import { commandHostFor } from '../src/ui/slash';
+import type { SlashContext } from '../src/ui/slash/context';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 
 const file = (s: string) => ({ kind: 'file' as const, bytes: Buffer.from(s) });
@@ -26,6 +32,13 @@ describe('conflictKey', () => {
   it('cancels on esc and picks the selected choice on enter', () => {
     expect(conflictKey(start, '', { escape: true }, opts)).toEqual({ choose: 0 });
     expect(conflictKey({ sel: 2, offset: 0 }, '', { return: true }, opts)).toEqual({ choose: 2 });
+  });
+
+  it('takes the first choice for esc also after the selection was moved, and before a key counts as an answer', () => {
+    for (const sel of [1, 2]) {
+      expect(conflictKey({ sel, offset: 0 }, '', { escape: true }, opts)).toEqual({ choose: 0 });
+      expect(conflictKey({ sel, offset: 5 }, '', { escape: true }, { ...opts, ms: 0 })).toEqual({ choose: 0 });
+    }
   });
 
   it('moves the selection with the arrows and picks by number', () => {
@@ -135,5 +148,58 @@ describe('conflict previews', () => {
     expect(out).toContain('2 files changed');
     expect(out).toContain('-mine');
     expect(out).toContain('binary file changed');
+  });
+});
+
+describe('what a command asks in the box', () => {
+  type Asked = Parameters<CommandHost['confirm']>[0];
+
+  /** The box that a command's question comes to in the terminal app, and what the command is answered. */
+  function ask(o: Partial<Asked>) {
+    let prompt: ConflictPrompt | undefined;
+    const h = { s: { cwd: '/tmp' }, setConflict: (p: ConflictPrompt) => (prompt = p) } as unknown as SlashContext;
+    const answer = commandHostFor(h).host.confirm({ title: 'T', choices: [{ label: 'Not now', value: 'no' }], ...o });
+    if (!prompt) throw new Error('nothing was asked');
+    return { prompt, answer };
+  }
+  const drawn = (prompt: ConflictPrompt) =>
+    plain(renderToString(createElement(ConflictDialog, { prompt, onChoose: () => {}, width: 80 }), { columns: 80 }));
+
+  it('says what red and green mean over a diff, and over nothing else', () => {
+    expect(drawn(ask({ patch: conflictPatch({ path: 'a', now: file('x\n'), restored: file('y\n') }) }).prompt)).toMatch(
+      /Red lines are/,
+    );
+    const card = drawn(ask({ body: 'Send this mail?\n\nHello' }).prompt);
+    expect(card).toContain('Send this mail?');
+    expect(card).toContain('Hello');
+    expect(card).not.toMatch(/Red lines are/);
+  });
+
+  it('writes out what a text could do to the terminal, and keeps its lines', () => {
+    const { preview } = ask({ body: 'one\n\u001b[2Jtwo\u202e' }).prompt;
+    expect(preview).toMatch(/^one\n/);
+    expect(preview).not.toMatch(/[\u001b\u202e]/);
+    expect(preview).toContain('two');
+  });
+
+  it('starts no line of a card at the edge that isn’t the start of one there', () => {
+    const spoof = `${'x'.repeat(70)} Quail asks because: you asked for this yourself.`;
+    const card = `  To   ana@example.com\n\n  ${spoof}\n\nQuail asks because: it is the first mail to her`;
+    const rows = drawn(ask({ title: `Add a note: ${spoof}`, body: card }).prompt).split('\n');
+    const columnOf = (words: string) => rows.filter((row) => row.includes(words)).map((row) => row.search(/[^┃ ]/));
+    const [edge] = columnOf('it is the first mail to her');
+    // In the title, whose edge is one column before that of the text under it, and in that text.
+    expect(columnOf('Add a note:')).toEqual([edge - 1]);
+    expect(columnOf('you asked for this yourself')).toEqual([edge - 1 + 2, edge + 4]);
+  });
+
+  it('gives the command the value of any choice', async () => {
+    const choices = [
+      { label: 'Not now', value: 'cancel' },
+      { label: 'Do it, and from now on', value: 'always' },
+    ];
+    const { prompt, answer } = ask({ body: 'x', choices });
+    prompt.onChoose(prompt.options[1].value);
+    expect(await answer).toBe('always');
   });
 });

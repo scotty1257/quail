@@ -101,6 +101,7 @@ describe('the commands the menu offers', () => {
       '/memory',
       '/todos',
       '/schedule',
+      '/assistant',
       '/config',
       '/settings',
       '/view3d',

@@ -75,6 +75,7 @@ Classifications:
 | alias:/hooks | alias | alias of /permissions |  |
 | alias:/memories | alias | alias of /memory |  |
 | alias:/quit | alias | alias of /exit |  |
+| cli:assistant | cli | assistant |  |
 | cli:bench | cli | bench |  |
 | cli:cmd | cli | cmd |  |
 | cli:config | cli | config |  |
@@ -180,6 +181,8 @@ Classifications:
 | flag:--deny | flag | --deny |  |
 | flag:--depths | flag | --depths |  |
 | flag:--fixtures | flag | --fixtures |  |
+| flag:--for-good | flag | --for-good |  |
+| flag:--from-now-on | flag | --from-now-on |  |
 | flag:--help | flag | --help |  |
 | flag:--host | flag | --host |  |
 | flag:--id | flag | --id |  |
@@ -218,6 +221,7 @@ Classifications:
 | session-command:today | session-command | today |  |
 | session-command:work | session-command | work |  |
 | slash:/agents | slash | list subagents (add your own in .quail/agents/) |  |
+| slash:/assistant | slash | what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume) |  |
 | slash:/chat | slash | switch this conversation to chat mode (the personal assistant) |  |
 | slash:/clear | slash | start a fresh conversation |  |
 | slash:/code | slash | switch this conversation to code mode (edit files, run commands) |  |
@@ -561,6 +565,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 
 | ID | Kind | Where, or why not |
 | --- | --- | --- |
+| cli:assistant | cli | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | cli:bench | cli | Measures local models from the command line; nothing to measure from a browser. |
 | cli:cmd | cli | Suggests a command for your shell prompt; the ?? widget from shell-init calls it. |
 | cli:eval | cli | Measures local models from the command line; nothing to measure from a browser. |
@@ -591,6 +596,8 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--ctx | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--depths | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--fixtures | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--for-good | flag | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
+| flag:--from-now-on | flag | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | flag:--id | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--inline | flag | Prints into the terminal's scrollback; the page draws its own transcript. |
 | flag:--keep-alive | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
@@ -615,6 +622,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--url | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
+| slash:/assistant | slash | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | slash:/schedule | slash | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
 | slash:/unload | slash | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |

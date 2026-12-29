@@ -61,7 +61,7 @@ import {
 } from './allowable';
 import { askedNow, goOnRow, hasModelHere, isSentAway, outcomeRow, viewNow } from './deskview';
 import { digestOf, type Json, keyAfter } from './digest';
-import type { EffectDraft, EffectRow, Receipt } from './effect';
+import type { EffectDraft, EffectRow, EffectState, Receipt } from './effect';
 import { fieldsOf, type LookAtRows, receiptRows, viewsOf } from './effectview';
 import { checkEpoch, checkEpochOnce, startEpoch } from './epoch';
 import type { Need } from './grant';
@@ -72,8 +72,8 @@ import type { GrantDraft } from './offer';
 import { OUTCOMES, type Outcome } from './outcomes';
 import { performerOf } from './perform';
 import { endsGrant } from './record';
-import { asSentence, inOrdinaryLine, runEffect, settleUnfinished } from './run';
-import { clockSaid, waitSaid } from './said';
+import { actTakes, asSentence, inOrdinaryLine, runEffect, settleUnfinished } from './run';
+import { clockSaid, LOOKS_LATER, waitSaid } from './said';
 import { askTool, rulesNow, rulesOn, type SavedCall } from './savedcall';
 import { readState } from './state';
 import { daySaid, doesSaid } from './words';
@@ -124,12 +124,21 @@ export interface Desk {
   /** Held: stops it. Done: undoes it. */
   takeBack(id: number, on: Surface): Promise<Told>;
   sendNow(id: number, on: Surface): Promise<Told>;
+  /**
+   * How long doing this one may take, or undoing it, in ms: up to 30 minutes for a command. answer(), takeBack() and
+   * sendNow() wait for its end, and a quail that quits meanwhile stops it halfway, so the owner has to hear that it goes on.
+   */
+  takes(id: number): number;
   /** For `unknown`: whether it happened, by the owner's own look. */
   settle(id: number, happened: boolean, on: Surface): Told;
   /** A new card for one that failed, expired or was stopped. */
   again(id: number, on: Surface): Told;
   wrong(id: number, on: Surface): Told;
-  pause(o: { until?: number }): Told;
+  /**
+   * `onlyLonger`: for whoever may not resume, such as a script. Quail goes on by itself at the end of a pause, so one that
+   * ends sooner than the pause there is would be a Resume.
+   */
+  pause(o: { until?: number; onlyLonger?: boolean }): Told;
   resume(on: Surface): Told;
   /**
    * One answer of setup: sets the source, the switch, the model and the starters together, or nothing (16.4). `said`: what
@@ -175,7 +184,16 @@ const FROM_NOW_ON_ON_THE_MAC = `${ALLOW_ON_THE_MAC} Press Do it for this one.`;
 const ASKS_FROM_NOW_ON = 'Quail asks each time from now on.';
 const BY_ITSELF = 'Quail now does this by itself.';
 const ASKS_ALWAYS = 'Quail always asks before this.';
+const PAUSED_FOR_LONGER =
+  'Quail is paused for longer than that already. Only you can have it go on sooner: type this in a terminal yourself.';
 const MAY_COME_YET = "It may still be done later: press Stop if you don't want that.";
+
+/** Why the owner can't say yet whether something happened. */
+const NO_END_YET: Partial<Record<EffectState, string>> = {
+  waiting: 'It needs your answer first.',
+  held: 'Quail has not done this yet.',
+  sending: `Quail can't note that yet. ${LOOKS_LATER}`,
+};
 
 const DAY = 24 * 3_600_000;
 /** How long Not now lasts. */
@@ -358,6 +376,10 @@ function give({ draft, replaces }: Given, on: Surface, now: number): void {
   const id = addGrant(draft, { said: sentenceOf(draft), on, now });
   if (replaces && allowsAll(draft, replaces)) getDb().prepare(HELD_TO_NEW).run({ old: replaces.id, new: id });
 }
+
+/** Whether a pause until then ends before the one there is, if there is one. A pause without a time has no end. */
+const endsSooner = (until = Number.POSITIVE_INFINITY, paused?: AssistantView['paused']): boolean =>
+  paused !== undefined && until < (paused.until ?? Number.POSITIVE_INFINITY);
 
 type Setting = readonly [table: 'sources' | 'share' | 'assistant', key: string, value: TomlScalar];
 
@@ -652,6 +674,11 @@ class OwnersDesk implements Desk {
     });
   }
 
+  takes(id: number): number {
+    const row = readEffect(id);
+    return row ? actTakes(row) : 0;
+  }
+
   async takeBack(id: number, _on: Surface): Promise<Told> {
     return this.during(async () => {
       if (stopHeld(id)) return ok(this.stoppedSaid(id));
@@ -708,7 +735,7 @@ class OwnersDesk implements Desk {
       inTransaction(() => {
         const now = Date.now();
         const row = rowOf(id);
-        if (row.state !== 'unknown') return no('Quail knows by now what came of this.');
+        if (row.state !== 'unknown') return no(NO_END_YET[row.state] ?? 'Quail knows by now what came of this.');
         const found = performerFor(row.kind).settled?.(row, happened);
         const receipt: Receipt | undefined =
           found ?? (happened ? { text: `${row.shown.title}: done, you said.` } : undefined);
@@ -747,17 +774,20 @@ class OwnersDesk implements Desk {
 
   // Whether it runs
 
-  pause({ until }: { until?: number }): Told {
+  pause({ until, onlyLonger = false }: { until?: number; onlyLonger?: boolean }): Told {
     const now = Date.now();
     if (until !== undefined && until <= now) return no('Choose a time that is still to come.');
-    return this.act(() => {
-      if (!stopRunning(now, until)) return no('Quail was not started, so there is nothing to pause.');
-      return ok(
-        until === undefined
-          ? 'Paused. Nothing is watched, recorded or sent.'
-          : `Paused until ${clockSaid(until, now)}.`,
-      );
-    });
+    return this.act(() =>
+      inTransaction(() => {
+        if (onlyLonger && endsSooner(until, readState().paused)) return no(PAUSED_FOR_LONGER);
+        if (!stopRunning(now, until)) return no('Quail was not started, so there is nothing to pause.');
+        return ok(
+          until === undefined
+            ? 'Paused. Nothing is watched, recorded or sent.'
+            : `Paused until ${clockSaid(until, now)}.`,
+        );
+      }),
+    );
   }
 
   /** It gives nothing that wasn't given before, so whoever is signed in may. The phone can't show what it would start. */

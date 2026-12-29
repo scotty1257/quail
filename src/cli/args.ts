@@ -21,6 +21,8 @@ export const OPTIONS = {
   runs: { type: 'string' },
   remove: { type: 'boolean' },
   send: { type: 'boolean' },
+  'from-now-on': { type: 'boolean' },
+  'for-good': { type: 'boolean' },
   vision: { type: 'boolean' },
   refresh: { type: 'boolean' },
   raw: { type: 'boolean' },

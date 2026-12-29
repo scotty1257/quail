@@ -42,3 +42,13 @@ export async function rejectOnStop<T>(signal: AbortSignal | undefined, work: Pro
   signal?.throwIfAborted();
   return result as T;
 }
+
+/** `work`'s result, however long it takes. `tell` is called once when that is longer than `ms`. */
+export async function tellIfLong<T>(ms: number, work: Promise<T>, tell: () => void): Promise<T> {
+  const timer = setTimeout(tell, ms);
+  try {
+    return await work;
+  } finally {
+    clearTimeout(timer);
+  }
+}

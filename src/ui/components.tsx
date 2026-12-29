@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import { Box, Text } from 'ink';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
+import { takeBackHint } from '../autonomy/glance';
 import { callLabel } from '../interaction/calllabel';
 import { type CardDisplay, cardPlacement } from '../interaction/card';
 import { readFinanceDisplay } from '../interaction/finance';
@@ -332,6 +333,15 @@ const outcomeMark: Record<ToolOutcome, string> = { done: '●', warning: '▲', 
 const outcomeColor = (outcome: ToolOutcome): string | undefined =>
   outcome === 'error' ? theme.err : outcome === 'warning' ? theme.warn : undefined;
 
+/**
+ * What to type to take back what the call did in the owner's name, or to stop it. Read once for each row: a hint that is
+ * out of date by then is answered with what became of it.
+ */
+function TakeBackHint({ effect }: { effect?: number }) {
+  const hint = useMemo(() => takeBackHint(effect), [effect]);
+  return hint ? <Text color={theme.faint}> · {hint}</Text> : null;
+}
+
 export function ToolLine({
   name,
   label,
@@ -420,6 +430,7 @@ export function ToolLine({
             <Text color={theme.faint}>
               · <Text color={theme.muted}>{compactSummary(result)}</Text>
               {ms && ms > 500 ? ` · ${(ms / 1000).toFixed(1)}s` : ''}
+              <TakeBackHint effect={result.effect} />
             </Text>
           </Box>
         ) : null}
@@ -439,6 +450,7 @@ export function ToolLine({
               {detab(result.summary ?? (result.isError ? firstLine(result.output) : 'done'))}
             </Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
+            <TakeBackHint effect={result.effect} />
           </Text>
           <MapsLink result={result} />
           <ImagesLink result={result} />

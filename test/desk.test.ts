@@ -460,6 +460,15 @@ describe('a yes', () => {
     expect(last().state).toBe('unknown');
   });
 
+  it('can take as long as its performer says, for whoever waits for it', () => {
+    const act = standIn('mail.send');
+    const { id } = propose(mail());
+    expect(desk.takes(id)).toBe(MINUTE); // for one that says nothing about it
+    act.takes = () => ({ ms: 30 * MINUTE });
+    expect(desk.takes(id)).toBe(30 * MINUTE);
+    expect(desk.takes(id + 1)).toBe(0); // there is none
+  });
+
   it('is taken back when it could not be begun, so that nothing happens after they are gone', async () => {
     standIn('mail.send');
     const card = propose(mail());
@@ -1464,11 +1473,28 @@ describe('what nobody could tell', () => {
     expect(row(id)).toMatchObject({ state: 'done', receipt: { text: 'Sent to Ana, and not to Bob.' } });
   });
 
-  it('is not settled while it goes out', () => {
+  it('is not settled before quail has looked itself, also when it was stopped halfway, and says when that is', () => {
     const { id } = propose(mail(), { ...BY_OWNER } as Partial<store.NewEffect>);
-    exec(`UPDATE effects SET state = 'sending' WHERE id = ${id}`);
-    expect(desk.settle(id, false, 'desktop')).toMatchObject({ ok: false });
+    exec(`UPDATE effects SET state = 'sending', changed = ${NOW - DAY} WHERE id = ${id}`);
+    for (const happened of [true, false])
+      expect(desk.settle(id, happened, 'terminal')).toEqual({
+        ok: false,
+        text: "Quail can't note that yet. While the assistant works, it checks by itself how this ended, some minutes after the longest this can take, and asks you if it can't tell.",
+      });
     expect(stateOf(id)).toBe('sending');
+  });
+
+  it('is not said of what was not begun, nor again of what has an end', async () => {
+    const [card, waits, done] = [propose(mail()), held(mail('Two.'), mayDo()), propose(mail('Three.'))];
+    standIn('mail.send');
+    await yes(done);
+    const told = [card, waits, done].map(({ id }) => desk.settle(id, true, 'terminal').text);
+    expect(told).toEqual([
+      'It needs your answer first.',
+      'Quail has not done this yet.',
+      'Quail knows by now what came of this.',
+    ]);
+    expect([card, waits, done].map(({ id }) => stateOf(id))).toEqual(['waiting', 'held', 'done']);
   });
 });
 
@@ -1613,6 +1639,21 @@ describe('Pause and Resume', () => {
     desk.resume('desktop');
     expect(desk.pause({ until: NOW })).toMatchObject({ ok: false });
     expect(readState().running).toBe(true);
+  });
+
+  it('ends no pause sooner for somebody who may only pause for longer', () => {
+    const pause = (minutes?: number) =>
+      desk.pause({ until: minutes === undefined ? undefined : NOW + minutes * 60_000, onlyLonger: true });
+    const longer = { ok: false, text: expect.stringMatching(/^Quail is paused for longer than that already\./) };
+    expect(pause(60)).toMatchObject({ ok: true });
+    expect(pause(59)).toEqual(longer);
+    expect(readState().paused).toEqual({ since: NOW, until: NOW + 60 * 60_000 });
+    expect(pause(60)).toMatchObject({ ok: true });
+    expect(pause(61)).toMatchObject({ ok: true });
+    expect(pause()).toMatchObject({ ok: true });
+    expect(pause(100_000)).toEqual(longer);
+    expect(readState().paused).toEqual({ since: NOW });
+    expect(desk.pause({ until: NOW + 60_000 })).toMatchObject({ ok: true });
   });
 
   it('says so when quail was never started', () => {
