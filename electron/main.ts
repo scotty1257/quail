@@ -167,9 +167,9 @@ app.setAppLogsPath(SMOKE ? join(homedir(), 'Library', 'Logs', 'Quail') : undefin
 // secure context (clipboard). Must happen before `ready`.
 //
 // codeCache keeps V8's compiled form of the page's 3.4 MB script between launches (in userData, `Code Cache`), as
-// Chromium does for a site. It writes one the second time it runs a script, and uses it from the third. app.js keeps
-// its name across builds, and that is safe: for a scheme like this one Chromium matches the cache against a hash of
-// the script's text, so a rebuilt one, even of the same length, is compiled afresh.
+// Chromium does for a site. It writes one the second time it runs a script, if that is within 72 hours of the first,
+// and uses it from then on. app.js keeps its name across builds, and that is safe: for a scheme like this one Chromium
+// matches the cache against a hash of the script's text, so a rebuilt one, even of the same length, is compiled afresh.
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, codeCache: true } },
 ]);
@@ -357,7 +357,7 @@ if (SMOKE) {
   });
   // The login shell takes half a second or more, and the engine waits for it, so it is read while Electron comes up.
   const reading = readShellEnv();
-  // launch says why it failed. Until it gets that far, a failure here must not count as one nobody handles.
+  // launch awaits it, and the catch below says why it failed. Until then it must not count as one nobody handles.
   reading.catch(() => {});
   // Not a top-level await: Electron fires `ready` only after an ES-module main script finishes evaluating.
   app
