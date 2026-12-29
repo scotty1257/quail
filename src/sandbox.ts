@@ -342,26 +342,68 @@ export function pathRunsFromWritable(cwd: string): boolean {
 export function trustedProgram(name: string, project: string): string {
   const file = installedProgram(name, { project });
   if (file) return file;
+  const passedBy = whyPassedBy(name, { project });
   const problem = `${name} is not on PATH in a folder that is closed to the commands quail runs in its sandbox`;
-  throw Object.assign(new Error(problem), { code: 'ENOENT' });
+  throw Object.assign(new Error(passedBy ? `${problem}: ${passedBy}` : problem), { code: 'ENOENT' });
+}
+
+/** Where quail looks for a program that it starts for itself. */
+interface ProgramSearch {
+  /** The project that the program is for. Left out for one that has nothing to do with any (installedProgram). */
+  project?: string;
+  /** Folders to look in after those on PATH. */
+  also?: string[];
+}
+
+/** A file that may be run, found by the name of a program. */
+interface FoundProgram {
+  /** By the real path of its folder. */
+  file: string;
+  /** The real path at which a command can have written it, where one can: its own, or that of what it leads to. */
+  writable?: string;
+  /** Whether that is so whatever the project is. */
+  isOpenToAll: boolean;
+}
+
+/** Those files in the order of the search. */
+function* programsCalled(
+  name: string,
+  { project = process.cwd(), also = [] }: ProgramSearch = {},
+): Generator<FoundProgram> {
+  const own = sandboxRootProblem(project) ? undefined : realish(project);
+  const shared = sharedAreas();
+  const isShared = (path: string) => PROJECT_TOOL_BINS.test(dirname(path)) || shared.some((area) => inside(area, path));
+  for (const entry of [...(process.env.PATH ?? '/usr/bin:/bin').split(':'), ...also]) {
+    if (!entry.startsWith('/') || !mayRun(join(entry, name))) continue;
+    const file = join(realish(entry), name);
+    const places = [file, realish(file)];
+    const open = places.find(isShared);
+    const writable = open ?? places.find((path) => own !== undefined && inside(own, path));
+    yield { file, writable, isOpenToAll: open !== undefined };
+  }
 }
 
 /**
  * trustedProgram for one that quail can do without: undefined when there is none. `project` is left out where the
  * program has nothing to do with one, as the server of the models: then it is the folder that quail runs in, which is
- * no better place for a program because of that. `also` are folders to look in after those on PATH.
+ * no better place for a program because of that.
  */
-export function installedProgram(
-  name: string,
-  { project = process.cwd(), also = [] }: { project?: string; also?: string[] } = {},
-): string | undefined {
-  const open = [...(sandboxRootProblem(project) ? [] : [realish(project)]), ...sharedAreas()];
-  const isOpen = (path: string) => PROJECT_TOOL_BINS.test(dirname(path)) || open.some((area) => inside(area, path));
-  for (const entry of [...(process.env.PATH ?? '/usr/bin:/bin').split(':'), ...also]) {
-    if (!entry.startsWith('/') || !mayRun(join(entry, name))) continue;
-    const file = join(realish(entry), name);
-    if (!isOpen(file) && !isOpen(realish(file))) return file;
-  }
+export function installedProgram(name: string, search?: ProgramSearch): string | undefined {
+  for (const { file, writable } of programsCalled(name, search)) if (writable === undefined) return file;
+  return undefined;
+}
+
+/**
+ * What the owner is told of the first program of that name that installedProgram passed by, where it found no other:
+ * they know it to be there, and "not found" would send them looking for a mistake of their own. Undefined when there is
+ * none at all.
+ */
+export function whyPassedBy(name: string, search?: ProgramSearch): string | undefined {
+  for (const { writable, isOpenToAll } of programsCalled(name, search))
+    if (writable !== undefined)
+      return isOpenToAll
+        ? `quail doesn't start ${writable}, because a command could have written it`
+        : `quail starts ${writable} only from another folder, because a command could have written it in this project`;
   return undefined;
 }
 

@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
+import { localChecks } from '../src/doctor/local';
 import { gitCheck } from '../src/doctor/system';
 import { cloneProject } from '../src/engine/workspace';
 import { lintCount } from '../src/eval/lint';
@@ -14,7 +15,8 @@ import { gitGlance } from '../src/git/glance';
 import { gitSnapshot } from '../src/git/snapshot';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { readChanges } from '../src/interaction/changes';
-import { findLlamaServer } from '../src/models/llamastart';
+import { localBaseUrl } from '../src/llm/providers';
+import { ensureLlamaServer, findLlamaServer } from '../src/models/llamastart';
 import { findOllama } from '../src/models/ollamastart';
 import { ollamaServerProcess } from '../src/models/profile';
 import { checkpointsDir } from '../src/paths';
@@ -24,7 +26,7 @@ import { sweepCheckpoints } from '../src/telemetry/housekeeping';
 import { grepTool } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
 import { editInEditor, editorCommand } from '../src/ui/editor';
-import { findExecutable } from '../src/voice/dictate';
+import { findExecutable, resolveTranscription, resolveVoice } from '../src/voice/dictate';
 import { closeSpeech, resolveSpeech, synthesize } from '../src/voice/tts';
 import { closedFolder, realTempDir, tempDir, toolCtx } from './helpers';
 import { canStartSandbox } from './own-sandbox';
@@ -149,6 +151,68 @@ describe('a program in the folder that quail runs in, where a quail with another
       ...[findLlamaServer([]), findOllama(), JSON.parse(editorCommand({}))],
       ...[findExecutable('rec'), findExecutable('whisper-cli'), speech.ok && speech.plan.python],
     ]).toEqual(names.map((name) => join(own, name)));
+  });
+
+  /** What an owner is told who has these programs on PATH in `folder` alone, by each part of quail that needs one. */
+  async function toldOf(folder: string): Promise<{ start: string; doctor?: string; voice: string; hub: string }> {
+    for (const name of ['llama-server', 'whisper-cli', 'rec']) program(folder, name);
+    vi.stubEnv('PATH', `${folder}:/usr/bin:/bin`);
+    const config = structuredClone(DEFAULTS);
+    Object.assign(config.local, { port: 9, models: tempDir('no-models') });
+    config.providers.local = { kind: 'llama-server', baseUrl: localBaseUrl(9) };
+    config.models.chat = 'local/x';
+    // Without Homebrew's folders, where this Mac may have one.
+    const findBin = () => findLlamaServer([]);
+    const start = await ensureLlamaServer(config.local, { findBin }).catch((e: Error) => e.message);
+    const checks = await localChecks(config, { findBin, at: 'terminal' });
+    const [voice, hub] = [resolveVoice, resolveTranscription].map((resolve) => {
+      const found = resolve(config.voice, 'darwin');
+      return found.ok ? '' : found.message;
+    });
+    const doctor = checks.find(({ name }) => name === 'llama-server')?.detail;
+    return { start: start ?? '', doctor, voice: voice!, hub: hub! };
+  }
+
+  // One who works on llama.cpp or whisper.cpp has the program that they built there on PATH.
+  it('is named to an owner who has no other one, with where quail does start it', async () => {
+    const project = join(closedFolder(), 'project');
+    vi.spyOn(process, 'cwd').mockReturnValue(project);
+    const bin = join(project, 'build', 'bin');
+    const passedBy = (name: string) =>
+      `quail starts ${join(bin, name)} only from another folder, because a command could have written it in this project`;
+    const { start, doctor, voice, hub } = await toldOf(bin);
+    expect(start).toBe(
+      `${passedBy('llama-server')}. Install it with \`brew install llama.cpp\`, or set [local] start = false and run a server yourself.`,
+    );
+    expect(doctor).toBe(passedBy('llama-server'));
+    expect(voice).toContain(
+      `Voice input needs sox and whisper.cpp (${passedBy('rec')}; ${passedBy('whisper-cli')}): brew install sox whisper-cpp`,
+    );
+    expect(hub).toBe(`Voice input needs whisper.cpp (${passedBy('whisper-cli')}): brew install whisper-cpp.`);
+    expect(() => trustedProgram('llama-server', project)).toThrow(`: ${passedBy('llama-server')}`);
+    const named = resolveVoice({ ...DEFAULTS.voice, whisper: 'my-whisper' }, 'darwin');
+    expect(!named.ok && named.message).toContain(
+      `(${passedBy('rec')}; [voice] whisper = "my-whisper" was not found): brew install`,
+    );
+  });
+
+  it('is named without another folder to go to when quail starts it from none', async () => {
+    const venv = join(closedFolder(), 'other', '.venv', 'bin');
+    const { start, doctor, hub } = await toldOf(venv);
+    const passedBy = `quail doesn't start ${join(venv, 'llama-server')}, because a command could have written it`;
+    expect(start).toMatch(`${passedBy}. Install it with`);
+    expect(doctor).toBe(passedBy);
+    expect(hub).toContain(`(${passedBy.replace('llama-server', 'whisper-cli')}): brew install whisper-cpp`);
+  });
+
+  it('is named by where it is when a link elsewhere leads to it', () => {
+    const closed = closedFolder();
+    const project = join(closed, 'project');
+    const built = program(join(project, 'build'), 'llama-server');
+    mkdirSync(join(closed, 'links'));
+    symlinkSync(built, join(closed, 'links', 'llama-server'));
+    vi.stubEnv('PATH', join(closed, 'links'));
+    expect(() => trustedProgram('llama-server', project)).toThrow(`: quail starts ${built} only from another folder`);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   singleModelMessage,
 } from '../models/llamastart';
 import { type LocalModel, listLocalModels, missingLocalModel } from '../models/local';
+import { whyPassedBy } from '../sandbox';
 import { type Surface, surface } from '../util/surface';
 import type { Check } from './check';
 
@@ -77,7 +78,7 @@ function binaryCheck(bin: string | undefined, at: Surface): Check {
     : {
         name: 'llama-server',
         status: 'fail',
-        detail: 'not found on PATH',
+        detail: whyPassedBy('llama-server') ?? 'not found on PATH',
         fix: {
           terminal: 'brew install llama.cpp, or set [local] start = false and run a server yourself',
           app: `Run ${inShell('brew install llama.cpp', 'app')}`,
