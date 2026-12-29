@@ -23,7 +23,7 @@ import { addGrant, startRunning } from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
 import { readFileTool } from '../src/tools/fs';
 import { Openable } from '../src/tools/openable';
-import { macNotesTool, todosTool } from '../src/tools/personal';
+import { todosTool } from '../src/tools/personal';
 import {
   defineTool,
   parseArgs,
@@ -548,13 +548,7 @@ describe('a reopened call that would leave something behind', () => {
     for (const tool of ['fetch_url', 'read_file', 'run_command', 'logs_show'])
       expect(reopened(saved(said, tool), []), tool).toEqual([{ output: '', summary: 'earlier' }]);
     expect(reopened(saved(said, 'todos'), [])).toEqual([{ output: said, summary: 'waiting for you' }]);
-    // Two tools have this name, and only the one that writes to Apple Notes will act.
-    expect(reopened(saved(said, 'notes'), [])).toEqual([{ output: '', summary: 'earlier' }]);
-    Object.assign(macNotesTool, { effect: () => undefined });
-    try {
-      expect(reopened(saved(said, 'notes'), [])).toEqual([{ output: said, summary: 'waiting for you' }]);
-    } finally {
-      Object.assign(macNotesTool, { effect: undefined });
-    }
+    // Two tools have this name, and the one that writes to Apple Notes acts.
+    expect(reopened(saved(said, 'notes'), [])).toEqual([{ output: said, summary: 'waiting for you' }]);
   });
 });

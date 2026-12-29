@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,9 +10,8 @@ const dir = mkdtempSync(join(tmpdir(), 'quail-personal-answers-'));
 vi.stubEnv('QUAIL_DATA_DIR', dir);
 vi.stubEnv('QUAIL_CONFIG_DIR', join(dir, 'config'));
 vi.stubEnv('QUAIL_DB', join(dir, 'quail.db'));
-// A fake osascript that saves its script and prints $FAKE_REMINDERS. PATH has no folder with the real one.
-const sent = join(dir, 'sent.scpt');
-writeFileSync(join(dir, 'osascript'), `#!/bin/sh\nprintf %s "$2" > "${sent}"\nprintf %s "$FAKE_REMINDERS"\n`);
+// A fake osascript that prints $FAKE_REMINDERS. PATH has no folder with the real one.
+writeFileSync(join(dir, 'osascript'), '#!/bin/sh\nprintf %s "$FAKE_REMINDERS"\n');
 chmodSync(join(dir, 'osascript'), 0o755);
 vi.stubEnv('PATH', `${dir}:/bin`);
 vi.stubEnv('QUAIL_OSASCRIPT_BIN', join(dir, 'osascript'));
@@ -38,7 +37,6 @@ const pretendPlatform = (platform: NodeJS.Platform) =>
 
 beforeEach(() => {
   for (const table of ['notes', 'todos', 'memories']) store.getDb().exec(`DELETE FROM ${table}`);
-  rmSync(sent, { force: true });
 });
 afterAll(() => vi.unstubAllEnvs());
 
@@ -122,17 +120,11 @@ describe('a blank note, todo, memory or reminder', () => {
   afterEach(() => pretendPlatform(realPlatform));
 
   it.each([
-    ['note', notesTool, { action: 'add', text: ' \n ' }],
-    ['note', macNotesTool, { action: 'add', text: ' \n ' }],
     ['todo', todosTool, { action: 'add', text: '  ' }],
     ['memory', memoryTool, { action: 'save', text: '  ' }],
-    ['reminder', remindersTool, { action: 'add', title: '  ' }],
     // A zero-width space, joiners and a direction mark: nothing that shows
-    ['note', notesTool, { action: 'add', text: '\u200b' }],
-    ['note', macNotesTool, { action: 'add', text: ' \u200b\u2060\n' }],
     ['todo', todosTool, { action: 'add', text: '\u200d\ufeff' }],
     ['memory', memoryTool, { action: 'save', text: '\u200e \u00ad' }],
-    ['reminder', remindersTool, { action: 'add', title: '\u200b' }],
   ])('is not saved, and the answer says so (%s)', async (kind, tool, args) => {
     pretendPlatform('darwin');
     const { output, isError } = await run(tool as ToolDef, args);
@@ -141,7 +133,19 @@ describe('a blank note, todo, memory or reminder', () => {
     expect(store.searchNotes('')).toEqual([]);
     expect(store.listTodos()).toEqual([]);
     expect(store.allMemories()).toEqual([]);
-    expect(existsSync(sent)).toBe(false);
+  });
+
+  it.each<[string, ToolDef, object]>([
+    ['note', notesTool as ToolDef, { action: 'add', text: ' \n ' }],
+    ['note', notesTool as ToolDef, { action: 'add', text: '\u200b' }],
+    ['note', macNotesTool as ToolDef, { action: 'add', text: ' \n ' }],
+    ['note', macNotesTool as ToolDef, { action: 'add', text: ' \u200b\u2060\n' }],
+    ['reminder', remindersTool as ToolDef, { action: 'add', title: '  ' }],
+    ['reminder', remindersTool as ToolDef, { action: 'add', title: '\u200b' }],
+  ])('is no act either, where one goes through its row (%s)', (kind, tool, args) => {
+    expect(tool.effect?.(args as never, ctx as never)).toEqual({
+      problem: expect.stringMatching(`^(text|title) is required: a blank ${kind} is not saved\\.`),
+    });
   });
 });
 
@@ -154,21 +158,17 @@ describe('reminders', () => {
     pretendPlatform(realPlatform);
     vi.useRealTimers();
   });
-  const add = (when: string) => run(remindersTool, { action: 'add', title: 'Call mum', when });
+  const refusal = (when: string) =>
+    remindersTool.refusal?.({ action: 'add', title: 'Call mum', when } as never, ctx as never);
 
   it.each(['2025-11-20 09:00', '2026-12-24 11:28', '2026-12-24'])('refuses %s, which has passed', async (when) => {
-    const { output, isError } = await add(when);
+    const { output, isError } = (await refusal(when)) ?? {};
     expect(isError).toBe(true);
     expect(output).toMatch(/has passed, so no reminder was added\. It is now Thu, Dec 24, 2026, 11:29\sAM\./);
-    expect(existsSync(sent)).toBe(false);
   });
 
-  it('adds one for this minute or later, and names the year', async () => {
-    expect((await add('2026-12-24 11:29')).isError).toBeFalsy();
-    const { output, summary } = await add('2027-01-02 09:00');
-    expect(output).toMatch(/^Added reminder: Call mum — Sat, Jan 2, 2027, 9:00\sAM$/);
-    expect(summary).toContain('2027');
-    expect(readFileSync(sent, 'utf8')).toContain('set year of d to 2027');
+  it('takes one for this minute or later', async () => {
+    for (const when of ['2026-12-24 11:29', '2027-01-02 09:00']) expect(await refusal(when), when).toBeUndefined();
   });
 
   describe('in the night the clocks go back', () => {
@@ -182,23 +182,23 @@ describe('reminders', () => {
 
     it('says that 1:30 AM comes twice when the first one has passed, and which time works', async () => {
       at('06:10');
-      const { output, isError } = await add('2026-11-01 01:30');
+      const { output, isError } = (await refusal('2026-11-01 01:30')) ?? {};
       expect(isError).toBe(true);
       expect(output).toMatch(
         /1:30\sAM comes twice because the clocks go back, and the Reminders app only takes the first/,
       );
       expect(output).toMatch(/such as Sun, Nov 1, 2026, 2:30\sAM/);
-      expect(existsSync(sent)).toBe(false);
-      expect((await add('2026-11-01 02:30')).isError).toBeFalsy();
+      expect(output).toMatch(/has passed\. No reminder was added\. Give a time after the hour that repeats/);
+      expect(await refusal('2026-11-01 02:30')).toBeUndefined();
     });
 
-    it('adds one for the first 1:30 AM, and refuses 1:30 AM once both have passed', async () => {
+    it('takes one for the first 1:30 AM, and refuses 1:30 AM once both have passed', async () => {
       at('05:10');
-      expect((await add('2026-11-01 01:30')).isError).toBeFalsy();
+      expect(await refusal('2026-11-01 01:30')).toBeUndefined();
       at('06:40');
-      expect((await add('2026-11-01 01:30')).output).toMatch(/1:30\sAM has passed, so no reminder was added/);
+      expect((await refusal('2026-11-01 01:30'))?.output).toMatch(/1:30\sAM has passed, so no reminder was added/);
       at('08:00');
-      expect((await add('2026-11-01 00:30')).output).toMatch(/12:30\sAM has passed/);
+      expect((await refusal('2026-11-01 00:30'))?.output).toMatch(/12:30\sAM has passed/);
     });
   });
 

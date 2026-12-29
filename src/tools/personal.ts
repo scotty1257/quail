@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
+import { inTheUsualOne, noteName, noteText, OWN_NOTES, parseWhen, throughItsRow } from '../apple';
 import { named } from '../autonomy/decide';
 import type { EffectDraft } from '../autonomy/effect';
 import {
@@ -13,6 +13,7 @@ import {
   REMEMBERED,
   UNLABELLED,
 } from '../autonomy/label';
+import { NUMBERS } from '../autonomy/numbers';
 import { whenSaid } from '../autonomy/said';
 import { hoursAhead, nowString, timeIn, timeOfDayIn, userTimeZone } from '../clock';
 import { buildClockCard, buildListCard, CARD_MAX_ITEMS, type ListCard } from '../interaction/card';
@@ -26,12 +27,12 @@ import { todosForChat } from '../store/assistant';
 import * as store from '../store/db';
 import type { Paid } from '../util/cost';
 import { countOf, firstLines } from '../util/count';
-import { isBlank, plainLine, writtenOut } from '../util/text';
+import { holdsUnseen, isBlank, plainLine } from '../util/text';
 import { rejectOnStop } from '../util/within';
 import { resolvePlace, sourceNote } from './location/geocode';
 import { placeTimeZone } from './location/weather';
 import { holdsAddress } from './openable';
-import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
+import { defineTool, type ToolContext, type ToolDef, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -91,9 +92,7 @@ const CARD_ROW_CHARS = 200;
 
 /** Why quail doesn't write a text down by itself: the owner can't say yes to characters that nobody sees. */
 const unseenProblem = (text: string): string | undefined =>
-  writtenOut(text, { prose: true }) === text.replaceAll('\r\n', '\n')
-    ? undefined
-    : 'The text holds characters that nobody can see. Write it without them.';
+  holdsUnseen(text) ? 'The text holds characters that nobody can see. Write it without them.' : undefined;
 
 /** Adding a to-do in the background. */
 function todoDraft(a: { text?: string; due?: string }): EffectDraft | { problem: string } {
@@ -356,15 +355,51 @@ export const notesTool = defineTool({
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
+  effect: (a) =>
+    a.action === 'add'
+      ? noteDraft(a, { scope: OWN_NOTES, row: { label: 'Kept in', value: "quail's notes" } })
+      : undefined,
   async run({ action, text, id }, ctx) {
-    if (action === 'add') {
-      if (text === undefined || isBlank(text)) return blank('note');
-      return { output: `Saved note #${store.addNote(text)}.`, summary: 'saved' };
-    }
+    if (action === 'add') return throughItsRow();
     if (action === 'delete') return removeNote(id, (n) => `Deleted note #${n}.`);
     return findNotes(text, ctx);
   },
 });
+
+/** Where a note goes, and the row of its card that says so. */
+interface NotePlace extends Pick<EffectDraft, 'scope' | 'content'> {
+  row: { label: string; value: string };
+}
+
+/** In the Notes app: quail's own folder from the background, and in a chat where new notes go. */
+const inNotesApp = (ctx: ToolContext): NotePlace =>
+  ctx.background
+    ? { scope: `folder:${NUMBERS.own}`, row: { label: 'Folder', value: NUMBERS.own } }
+    : {
+        ...{ scope: 'folder:default', row: { label: 'Folder', value: 'the default one in Notes' } },
+        content: inTheUsualOne(ctx),
+      };
+
+/** Making a note. */
+function noteDraft(
+  a: { title?: string; text?: string },
+  { scope, row, content }: NotePlace,
+): EffectDraft | { problem: string } {
+  if (a.text === undefined || isBlank(a.text)) return { problem: blankProblem('note') };
+  const title = a.title && plainLine(a.title);
+  const body = noteText(a.text, title);
+  const problem = unseenProblem(body);
+  if (problem) return { problem };
+  return {
+    kind: 'note.add',
+    scope,
+    recipients: [],
+    // The title is the note's first line by now, and noteText() leaves a text that has it already as it is.
+    args: { action: 'add', text: body },
+    shown: { title: `Add a note: ${noteName(body)}`, rows: [row], body },
+    content,
+  };
+}
 
 /**
  * Notes on the Mac: a new note goes to Apple's Notes app, and quail keeps a copy so search works without reading the
@@ -391,24 +426,16 @@ export const macNotesTool = defineTool({
     return `${a.action}${named ? ` "${named.slice(0, 40)}"` : ''}`;
   },
   preview: async (a) => (a.action === 'add' && a.text ? noteText(a.text, a.title) : undefined),
-  async run({ action, title, text, id }, ctx) {
-    if (action === 'delete') {
-      return removeNote(id, (n) => `Deleted quail's copy of note #${n}. If it is in the Notes app, it is still there.`);
-    }
+  effect: (a, ctx) => (a.action === 'add' ? noteDraft(a, inNotesApp(ctx)) : undefined),
+  async run({ action, text, id }, ctx) {
+    if (action === 'add') return throughItsRow();
     if (action === 'search') return findNotes(text, ctx);
-    if (text === undefined || isBlank(text)) return blank('note');
-    const note = noteText(text, title);
-    try {
-      await addAppleNote(note);
-    } catch (e) {
-      return { output: appleProblem('Notes', e, 'note'), isError: true };
-    }
-    return {
-      output: `Added to the Notes app (quail's copy is note #${store.addNote(note)}).`,
-      summary: 'added to Notes',
-    };
+    return removeNote(id, (n) => `Deleted quail's copy of note #${n}. If it is in the Notes app, it is still there.`);
   },
 });
+
+/** The `notes` of this machine. */
+export const notesHere = (): ToolDef => (process.platform === 'darwin' ? macNotesTool : notesTool);
 
 export const todosTool = defineTool({
   name: 'todos',

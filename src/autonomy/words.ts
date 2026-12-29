@@ -22,7 +22,7 @@ export function placeSaid(scope: string, home: string): string {
  * The name of a list, a calendar or a folder in Notes within a sentence, in quotation marks unless it is quail's own.
  * Somebody else may have chosen it, and without them it could go on as words of quail's: "Quail: up to 1 a day".
  */
-const quoted = (name: string): string => (name === NUMBERS.own ? name : `"${name.replaceAll('"', '\\"')}"`);
+export const quoted = (name: string): string => (name === NUMBERS.own ? name : `"${name.replaceAll('"', '\\"')}"`);
 
 /** What a standing yes lets quail do, as the start of a sentence: "Add reminders to the list Quail". */
 const DOES: Record<Kind, (place: string) => string> = {
@@ -53,6 +53,7 @@ const DOES: Record<Kind, (place: string) => string> = {
 export function doesSaid(d: Pick<GrantDraft, 'kind' | 'scope'>, home: string): string {
   // A newer quail may have written the row, and one it can't name mustn't keep the owner from the rest of the list.
   if (!Object.hasOwn(DOES, d.kind)) return `Do something this quail doesn't know (${inOneLine(d.kind)})`;
+  if (d.kind === 'note.add' && d.scope === 'notes') return 'Write notes'; // quail's own list of them has no folder
   return DOES[d.kind as Kind](placeSaid(d.scope, home));
 }
 

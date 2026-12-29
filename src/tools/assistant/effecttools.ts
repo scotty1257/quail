@@ -1,20 +1,21 @@
-import { remindersTool } from '../../apple';
 import type { Kind } from '../../autonomy/kinds';
 import { writeFileTool } from '../edit';
-import { macNotesTool, memoryTool, todosTool } from '../personal';
+import { memoryTool, notesHere, todosTool } from '../personal';
 import type { ToolDef } from '../registry';
 import { runCommandTool } from '../shell';
+import { assistantRemindersTool } from './reminders';
 
 const EFFECT_TOOLS: ReadonlyMap<string, ToolDef> = new Map(
-  [todosTool, memoryTool, macNotesTool, remindersTool, writeFileTool, runCommandTool].map((tool) => [tool.name, tool]),
+  [todosTool, memoryTool, assistantRemindersTool, writeFileTool, runCommandTool].map((tool) => [tool.name, tool]),
 );
 
 /**
  * The tool a saved effect's name means. Not builtinTool(): two tools are called `notes` and two `reminders`, and it knows
- * the first one defined. The wider one of a pair reads what either wrote (test/effect-kinds.test.ts).
+ * the first one defined. The wider `reminders` reads what either wrote (test/effect-tools.test.ts). Of `notes` a machine
+ * only ever has one.
  */
 export function effectTool(name: string): ToolDef | undefined {
-  return EFFECT_TOOLS.get(name);
+  return name === 'notes' ? notesHere() : EFFECT_TOOLS.get(name);
 }
 
 /** What the owner may change on a card, by kind. A kind that isn't here has no Change it. */

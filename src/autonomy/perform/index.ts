@@ -1,5 +1,6 @@
 import { NotDone, type Performer } from '../effect';
 import type { Kind } from '../kinds';
+import { APPLE } from './apple';
 import { QUAILS_OWN } from './quail';
 
 /**
@@ -16,11 +17,7 @@ const notYet: Performer = {
 /** How each kind of effect is done. A new kind doesn't compile until it has its line here. */
 const PERFORMERS: Record<Kind, Performer> = {
   ...QUAILS_OWN,
-  'note.add': notYet,
-  'reminder.add': notYet,
-  'reminder.done': notYet,
-  'event.add': notYet,
-  'event.move': notYet,
+  ...APPLE,
   'event.invite': notYet,
   'mail.draft': notYet,
   'mail.file': notYet,

@@ -882,7 +882,7 @@ describe('what a quail that died left behind', () => {
   it('is unknown when this quail has nobody who could look', async () => {
     const rows = [
       left(DAY),
-      left(DAY, { kind: 'event.add', scope: 'calendar:Home', recipients: [] }),
+      left(DAY, { kind: 'mission.start', scope: 'missions', recipients: [] }),
       left(DAY, { kind: 'poll.vote', scope: 'poll:7', recipients: [] }),
     ];
     await settleUnfinished(NOW);
@@ -951,7 +951,9 @@ describe('who does what', () => {
     const own = ['memory.save', 'todo.add', 'todo.done'];
     const kinds = Object.keys(KINDS) as Kind[];
     expect(kinds.filter((kind) => performerOf(kind).inside).sort()).toEqual(own);
-    for (const kind of kinds.filter((name) => !own.includes(name)))
+    // Done in Reminders, Calendar and Notes: test/perform-apple.test.ts.
+    const made = [...own, 'event.add', 'event.move', 'note.add', 'reminder.add', 'reminder.done'];
+    for (const kind of kinds.filter((name) => !made.includes(name)))
       await expect(performerOf(kind).act({} as EffectRow, {} as never), kind).rejects.toThrow(
         "Quail can't do this yet.",
       );

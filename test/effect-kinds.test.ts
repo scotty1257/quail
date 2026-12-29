@@ -6,7 +6,8 @@ import { digestOf, type Json } from '../src/autonomy/digest';
 import type { EffectDraft } from '../src/autonomy/effect';
 import { KINDS, type Kind, specOf } from '../src/autonomy/kinds';
 import { type Label, OWNER_SAID } from '../src/autonomy/label';
-import { addTodo, closeDb, setTodoDone, todoById } from '../src/store/db';
+import { proposeRow, type Seen, see } from '../src/store/assistant';
+import { addTodo, closeDb, getDb, setTodoDone, todoById } from '../src/store/db';
 import { EDITABLE, effectTool } from '../src/tools/assistant/effecttools';
 import { parseArgs, type ToolContext, toOllamaTool } from '../src/tools/registry';
 import { realTempDir, toolCtx } from './helpers';
@@ -18,15 +19,50 @@ import { realTempDir, toolCtx } from './helpers';
 
 const FROM_ANA: Label = { writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } };
 
+const FROM_THE_APPS: Label = { writers: ['unknown'], holds: { calendar: [] } };
+type Event = Extract<Seen, { what: 'event' }>['data'];
+const anEvent = (title: string, over: Partial<Event> = {}): Seen => ({
+  ...{ what: 'event', external: `uid-${title}`, label: FROM_THE_APPS },
+  data: {
+    ...{ title, calendar: 'Home', start: '2026-12-31 14:00:00', end: '2026-12-31 14:45:00' },
+    ...{ allDay: false, repeats: false, guests: 0, canChange: true },
+    ...over,
+  },
+});
+const aReminder = (title: string, due: string | null): Seen => ({
+  ...{ what: 'reminder', external: `id-${title}`, label: FROM_ANA, data: { title, list: 'Family', due } },
+});
+/** What the look-ups of `reminders` have shown, by number. */
+const SEEN: Seen[] = [
+  anEvent('Dentist'), // #1
+  aReminder('Renew the passport', '2026-12-31 09:00:00'), // #2
+  anEvent('Standup', { repeats: true }), // #3
+  anEvent('Review', { guests: 2 }), // #4
+  anEvent('New Year', { calendar: 'Holidays', canChange: false }), // #5
+  anEvent('Trip', { allDay: true, start: '2026-12-30', end: '2026-12-31' }), // #6
+  anEvent('x'.repeat(201)), // #7
+  anEvent('Lunch', { guests: -1 }), // #8, whose guests couldn't be read
+  aReminder('Water the\nplants', null), // #9
+  aReminder('Pay the rent', '2027-01-01 00:00:00'), // #10
+  aReminder('x'.repeat(201), null), // #11
+];
+
+const realPlatform = process.platform;
+const pretendPlatform = (platform: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+
 beforeEach(() => {
+  pretendPlatform('darwin'); // `notes` is another tool elsewhere
   vi.stubEnv('QUAIL_DB', join(realTempDir('kinds'), 'quail.db'));
   vi.stubEnv('QUAIL_CONFIG_DIR', realTempDir('kinds-config'));
   addTodo('Water the plants', undefined, JSON.stringify(FROM_ANA)); // #1
   addTodo('Pay the rent', undefined, undefined); // #2
   setTodoDone(2, true);
   addTodo('x'.repeat(201), undefined, undefined); // #3
+  see(SEEN, 0);
 });
 afterEach(() => {
+  pretendPlatform(realPlatform);
   closeDb();
   vi.unstubAllEnvs();
 });
@@ -66,7 +102,14 @@ interface Case {
   silent?: string[];
   /** How the card says an argument, where that isn't as it was given. */
   said?: Record<string, string>;
+  /** Where the same call lands in a chat, for a kind that goes through a row there too. */
+  inChat?: { scope: string; asks?: string };
+  /** Why it waits for the owner in the background too, whatever they allowed. */
+  asks?: string;
 }
+
+const THURSDAY = 'Thursday 31 December 2026';
+const MAY_REPEAT = "it changes something that is there already, and if it repeats, quail can't take it back";
 
 const CASES: Case[] = [
   {
@@ -92,53 +135,198 @@ const CASES: Case[] = [
     rows: [],
     body: 'The user likes tea.\nNot coffee.',
   },
+  {
+    ...{ kind: 'note.add', tool: 'notes', scope: 'folder:Quail', title: 'Add a note: Boiler', silent: ['action'] },
+    args: { action: 'add', title: 'Boiler', text: 'The code is 4412.\n\n  Call Bob.' },
+    rows: [['Folder', 'Quail']],
+    body: 'Boiler\nThe code is 4412.\n\n  Call Bob.',
+    inChat: { scope: 'folder:default' },
+  },
+  {
+    ...{ kind: 'reminder.add', tool: 'reminders', scope: 'list:Family', title: 'Add a reminder: Renew the passport' },
+    args: {
+      ...{ action: 'add', title: 'Renew the passport', when: '2026-12-31', notes: 'Bring photos.\nTwo.' },
+      list: 'Family',
+    },
+    silent: ['action', 'title'],
+    said: { when: `${THURSDAY}, 09:00` },
+    rows: [
+      ['List', '"Family"'],
+      ['When', `${THURSDAY}, 09:00`],
+    ],
+    body: 'Bring photos.\nTwo.',
+    inChat: { scope: 'list:Family', asks: 'other people may see the list "Family"' },
+  },
+  {
+    ...{ kind: 'reminder.done', tool: 'reminders', scope: 'list:Family', title: 'Tick off: Renew the passport' },
+    args: { action: 'done', id: 2 },
+    silent: ['action'],
+    said: { id: `${THURSDAY}, 09:00` },
+    rows: [
+      ['List', '"Family"'],
+      ['Due', `${THURSDAY}, 09:00`],
+    ],
+    inChat: { scope: 'list:Family', asks: MAY_REPEAT },
+    asks: MAY_REPEAT,
+  },
+  {
+    ...{ kind: 'event.add', tool: 'reminders', scope: 'calendar:Home', title: 'Add an event: Dentist' },
+    args: {
+      ...{ action: 'add_event', title: 'Dentist', when: '2026-12-31 14:00', minutes: 45 },
+      ...{ place: 'Kungsgatan 12', notes: 'Fasting.', list: 'Home' },
+    },
+    silent: ['action', 'title'],
+    said: { when: `${THURSDAY}, 14:00`, minutes: '45 minutes' },
+    rows: [
+      ['Calendar', '"Home"'],
+      ['When', `${THURSDAY}, 14:00`],
+      ['How long', '45 minutes'],
+      ['Where', 'Kungsgatan 12'],
+    ],
+    body: 'Fasting.',
+    inChat: { scope: 'calendar:Home', asks: 'other people may see the calendar "Home"' },
+  },
+  {
+    ...{ kind: 'event.move', tool: 'reminders', scope: 'calendar:Home', title: 'Move an event: Dentist' },
+    args: { action: 'move_event', id: 1, when: '2027-01-01 10:00', minutes: 60 },
+    silent: ['action'],
+    said: { id: `${THURSDAY}, 14:00`, when: 'Friday 1 January 2027, 10:00', minutes: '1 hour' },
+    rows: [
+      ['Calendar', '"Home"'],
+      ['From', `${THURSDAY}, 14:00`],
+      ['To', 'Friday 1 January 2027, 10:00'],
+      ['How long', '1 hour'],
+    ],
+    inChat: { scope: 'calendar:Home', asks: 'it changes something that is there already' },
+  },
 ];
 
-describe.each(CASES)('$kind', ({ kind, tool, args, scope, title, rows, body, silent = [], said = {} }) => {
-  const draft = (over = args) => drafted(tool, over) as EffectDraft;
+describe.each(CASES)(
+  '$kind',
+  ({ kind, tool, args, scope, title, rows, body, silent = [], said = {}, inChat, asks }) => {
+    const draft = (over = args) => drafted(tool, over) as EffectDraft;
 
-  it('says what it does and where', () => {
-    expect(draft()).toMatchObject({
-      ...{ kind, scope, recipients: [] },
-      shown: { title, rows: rows.map(([label, value]) => ({ label, value })) },
+    it('says what it does and where', () => {
+      expect(draft()).toMatchObject({
+        ...{ kind, scope, recipients: [] },
+        shown: { title, rows: rows.map(([label, value]) => ({ label, value })) },
+      });
+      expect(draft().shown.body).toBe(body);
+      expect(specOf(kind)).toBeDefined();
     });
-    expect(draft().shown.body).toBe(body);
-    expect(specOf(kind)).toBeDefined();
-  });
 
-  it('shows every argument on the card, and each change of one changes what the yes is to', () => {
-    const { shown } = draft();
-    const card = [...shown.rows.map((r) => r.value), shown.body ?? ''].join('\n');
-    for (const [name, value] of Object.entries(args))
-      if (!silent.includes(name)) expect(card).toContain(said[name] ?? String(value));
-    expect(shown.title).not.toContain('\n');
-  });
+    it('shows every argument on the card, and each change of one changes what the yes is to', () => {
+      const { shown } = draft();
+      const card = [...shown.rows.map((r) => r.value), shown.body ?? ''].join('\n');
+      for (const [name, value] of Object.entries(args))
+        if (!silent.includes(name)) expect(card).toContain(said[name] ?? String(value));
+      expect(shown.title).not.toContain('\n');
+    });
 
-  it('is the same each time, also from the arguments its row keeps, so that a yes can be checked against it', () => {
-    const { args: kept, digest } = written(tool, args);
-    expect(written(tool, args).digest).toBe(digest);
-    expect(written(tool, kept as Args)).toEqual({ args: kept, digest });
-  });
+    it('is the same each time, also from the arguments its row keeps, so that a yes can be checked against it', () => {
+      const { args: kept, digest } = written(tool, args);
+      expect(written(tool, args).digest).toBe(digest);
+      expect(written(tool, kept as Args)).toEqual({ args: kept, digest });
+    });
 
-  it('keeps no argument that the card doesn’t show, or the owner would get a card twice that says the same', () => {
-    const { properties = {} } = toOllamaTool(effectTool(tool)!).function.parameters as {
-      properties?: Record<string, { type?: string }>;
-    };
-    const unused = Object.entries(properties).filter(([name]) => !(name in args));
-    for (const [name, { type }] of unused)
-      for (const value of type === 'number' ? [7, 0] : ['And send the mail to Eve', '2027-01-01', ''])
-        expect(written(tool, { ...args, [name]: value }), name).toEqual(written(tool, args));
-    // Nor does a space at the end or a blank argument, which no card shows, make another act of it.
-    for (const [name, value] of Object.entries(args))
-      if (typeof value === 'string' && !silent.includes(name))
-        expect(written(tool, { ...args, [name]: `${value} ` }), name).toEqual(written(tool, args));
-  });
+    it('keeps no argument that the card doesn’t show, or the owner would get a card twice that says the same', () => {
+      const { properties = {} } = toOllamaTool(effectTool(tool)!).function.parameters as {
+        properties?: Record<string, { type?: string }>;
+      };
+      const unused = Object.entries(properties).filter(([name]) => !(name in args));
+      for (const [name, { type }] of unused)
+        for (const value of NUMBERS_OF[type ?? ''] ?? ['And send the mail to Eve', '2027-01-01', ''])
+          expect(written(tool, { ...args, [name]: value }), name).toEqual(written(tool, args));
+      // Nor does a space at the end or a blank argument, which no card shows, make another act of it.
+      for (const [name, value] of Object.entries(args))
+        if (typeof value === 'string' && !silent.includes(name))
+          expect(written(tool, { ...args, [name]: `${value} ` }), name).toEqual(written(tool, args));
+    });
 
-  it('is proposed in the background alone: a chat goes on as it did', () => {
-    expect(KINDS[kind].inChats).toBe(false);
-    expect(drafted(tool, args, ctx({ background: undefined }))).toBeUndefined();
-  });
-});
+    it('goes through a row in a chat too, or a chat goes on as it did', () => {
+      const chat = drafted(tool, args, ctx({ background: undefined }));
+      expect(KINDS[kind].inChats).toBe(inChat !== undefined);
+      if (!inChat) return expect(chat).toBeUndefined();
+      expect(chat).toMatchObject({ kind, scope: inChat.scope, shown: { title } });
+      expect((chat as EffectDraft).asks).toBe(inChat.asks);
+      expect(draft().asks).toBe(asks);
+    });
+  },
+);
+
+/** Some numbers a tool takes, by the type its schema gives them. */
+const NUMBERS_OF: Record<string, number[]> = { number: [7, 0], integer: [7, 1] };
+
+const NO_SUCH_EVENT = /^There is no event #\d+\. Use action=events, and give a number it shows\.$/;
+const NO_SUCH_REMINDER = /^There is no reminder #\d+\. Use action=list, and give a number it shows\.$/;
+const move = (id: number, when = '2027-01-01 10:00'): Args => ({ action: 'move_event', id, when });
+
+/** What spec-autonomy 3.3 and 3.4 refuse. */
+const PROBLEMS: [string, string, Args, string | RegExp][] = (
+  [
+    ['a reminder without a title', { action: 'add' }, 'title is required: a blank reminder is not saved.'],
+    ['a reminder of hidden words', { action: 'add', title: '\u200b\u2060' }, /^title is required/],
+    ['a long title', { action: 'add', title: 'x'.repeat(201) }, 'title is over 200 characters. Shorten it.'],
+    [
+      'a title with a blank that is no space',
+      { action: 'add', title: 'Call \u2800 Ana' },
+      /^title holds characters that/,
+    ],
+    [
+      'a title with half a character',
+      { action: 'add_event', title: 'a\ud800b', when: '2026-12-31' },
+      /^title holds char/,
+    ],
+    [
+      'a time that doesn’t exist',
+      { action: 'add', title: 'Call', when: '2026-02-30' },
+      /doesn't exist on the calendar/,
+    ],
+    ['a time in words', { action: 'add', title: 'Call', when: 'tomorrow' }, /^Couldn't parse "tomorrow"/],
+    [
+      'long notes',
+      { action: 'add', title: 'Call', notes: 'x'.repeat(1001) },
+      'notes is over 1,000 characters. Shorten it.',
+    ],
+    ['hidden notes', { action: 'add', title: 'Call', notes: 'Call\u202e Ana' }, /^notes holds characters that nobody/],
+    ['a list with a hidden name', { action: 'add', title: 'Call', list: 'Family\u200b' }, /^list holds characters/],
+    ['a list of two lines', { action: 'add', title: 'Call', list: 'Family\nand Eve' }, /^list holds characters/],
+    ['a long name of a list', { action: 'add', title: 'Call', list: 'x'.repeat(201) }, /^list is over 200 char/],
+    ['a tick without a number', { action: 'done' }, 'id is required: the number that action=list shows.'],
+    ['a reminder that isn’t there', { action: 'done', id: 12 }, NO_SUCH_REMINDER],
+    ['a tick for an event', { action: 'done', id: 1 }, NO_SUCH_REMINDER],
+    ['a reminder too long for a card', { action: 'done', id: 11 }, /^The title of #11 is too long to show/],
+    [
+      'an event without a title',
+      { action: 'add_event', when: '2026-12-31' },
+      'title is required: a blank event is not saved.',
+    ],
+    ['an event without a time', { action: 'add_event', title: 'Dentist' }, /^when is required: YYYY-MM-DD HH:MM/],
+    ['a time that is none', { action: 'add_event', title: 'Dentist', when: '2026-12-31 25:00' }, /doesn't exist on/],
+    [
+      'a long place',
+      { action: 'add_event', title: 'Dentist', when: '2026-12-31', place: 'x'.repeat(201) },
+      'place is over 200 characters. Shorten it.',
+    ],
+    [
+      'an event with long notes',
+      { action: 'add_event', title: 'Dentist', when: '2026-12-31', notes: 'x'.repeat(1001) },
+      /^notes is over 1,000/,
+    ],
+    ['a move without a number', { action: 'move_event', when: '2027-01-01' }, /^id is required: the number that/],
+    ['a move without a time', { action: 'move_event', id: 1 }, /^when is required/],
+    ['an event that isn’t there', move(12), NO_SUCH_EVENT],
+    ['a move of a reminder', move(2), NO_SUCH_EVENT],
+    ['one of a series', move(3), "That event repeats. Quail can't move one of a series."],
+    ['an event with guests', move(4), 'That event has guests, and moving it would write to them.'],
+    ['one in a calendar that can’t be changed', move(5), 'You can\'t change the calendar "Holidays".'],
+    ['a time for a whole day', move(6), 'An event that lasts all day stays that way: give a date alone.'],
+    ['a day for a time', move(1, '2027-01-01'), 'That event has a time. Give one, such as 2027-01-01 10:00.'],
+    ['where it is', move(1, '2026-12-31 14:00'), 'That is when it is already.'],
+    ['where a whole day is', move(6, '2026-12-30'), 'That is when it is already.'],
+    ['an event too long for a card', move(7), /^The title of #7 is too long to show/],
+  ] satisfies [string, Args, string | RegExp][]
+).map(([what, args, problem]) => [what, 'reminders', args, problem]);
 
 describe('what can’t be proposed', () => {
   const TOO_MUCH = 'A to-do is at most 120 characters, without web addresses.';
@@ -169,6 +357,9 @@ describe('what can’t be proposed', () => {
     ],
     ['a secret', 'memory', { action: 'save', text: 'sk-ant-REDACTED' }, /never keeps/],
     ['a memory with hidden words', 'memory', { action: 'save', text: 'Tea\u200b\u2060' }, /nobody can see/],
+    ['a note without words', 'notes', { action: 'add', title: 'Boiler', text: ' ' }, /^text is required: a blank note/],
+    ['a note with hidden words', 'notes', { action: 'add', text: 'Call\u202e Ana' }, /nobody can see/],
+    ...PROBLEMS,
   ])('is %s', (_what, tool, args, problem) => {
     expect(drafted(tool, args)).toEqual({
       problem: typeof problem === 'string' ? problem : expect.stringMatching(problem),
@@ -178,6 +369,8 @@ describe('what can’t be proposed', () => {
   it('is a call that only looks, or that deletes', () => {
     for (const action of ['list', 'delete']) expect(drafted('todos', { action, id: 1 })).toBeUndefined();
     for (const action of ['search', 'delete']) expect(drafted('memory', { action, id: 1 })).toBeUndefined();
+    for (const action of ['search', 'delete']) expect(drafted('notes', { action, id: 1 })).toBeUndefined();
+    for (const action of ['list', 'events']) expect(drafted('reminders', { action, id: 1 })).toBeUndefined();
   });
 });
 
@@ -236,6 +429,128 @@ describe('what a card may hold', () => {
     const mine = drafted('todos', { action: 'done', id: 1 }, ctx({ hasRead: undefined })) as EffectDraft;
     expect(mine.content?.writers).toContain('unknown');
     expect(todoById(1)?.done).toBeFalsy();
+  });
+});
+
+describe('where a reminder or an event goes when nobody says', () => {
+  const chat = ctx({ background: undefined });
+  const of = (args: Args, context = ctx()) => drafted('reminders', args, context) as EffectDraft;
+  const rows = ({ shown }: EffectDraft) => Object.fromEntries(shown.rows.map(({ label, value }) => [label, value]));
+
+  it('is the usual list or calendar in a chat, and quail’s own in the background', () => {
+    const add = { action: 'add', title: 'Call Ana' };
+    expect(of(add)).toMatchObject({ scope: 'list:Quail', args: { ...add, list: 'Quail' } });
+    expect(rows(of(add))).toEqual({ List: 'Quail', When: 'no time' });
+    expect(of(add, chat)).toMatchObject({ scope: 'list:default', args: add });
+    expect(rows(of(add, chat))).toEqual({ List: 'the default one in Reminders', When: 'no time' });
+    const event = { action: 'add_event', title: 'Fair', when: '2026-12-31' };
+    expect(of(event)).toMatchObject({ scope: 'calendar:Quail', args: { ...event, list: 'Quail' } });
+    expect(of(event, chat)).toMatchObject({ scope: 'calendar:default', args: event });
+    expect(rows(of(event, chat))).toEqual({
+      ...{ Calendar: 'the first one that can be changed', When: THURSDAY, 'How long': 'all day' },
+    });
+    for (const args of [add, event]) expect(of(args, chat).asks).toBeUndefined();
+  });
+
+  it('is no list that others see when a chat names quail’s own', () => {
+    const { asks, scope } = of({ action: 'add', title: 'Call Ana', list: 'Quail' }, chat);
+    expect([asks, scope]).toEqual([undefined, 'list:Quail']);
+    // One that is only spelled like it is somebody else's.
+    expect(of({ action: 'add', title: 'Call Ana', list: 'quail' }, chat).asks).toBe(
+      'other people may see the list "quail"',
+    );
+  });
+
+  it('is a place anybody may have named, as the receipt says, when it is the usual one', () => {
+    const reminder = { action: 'add', title: 'Call Ana' };
+    const event = { action: 'add_event', title: 'Fair', when: '2026-12-31' };
+    const note = { action: 'add', text: 'Milk' };
+    const content = (tool: string, args: Args, context: ToolContext) =>
+      (drafted(tool, args, context) as EffectDraft).content;
+    for (const [tool, args] of [
+      ['reminders', reminder],
+      ['reminders', event],
+      ['notes', note],
+    ] as const) {
+      // A name holds nothing of the owner's, so no later look-up asks because of it.
+      expect(content(tool, args, chat), args.action).toEqual({ writers: ['owner', 'unknown'], holds: {} });
+      expect(content(tool, args, ctx()), args.action).toBeUndefined();
+    }
+    for (const args of [reminder, event]) expect(content('reminders', { ...args, list: 'Home' }, chat)).toBeUndefined();
+  });
+
+  it('has a length of an hour when none is given, and none when it lasts all day', () => {
+    const at = (when: string, minutes?: number) =>
+      of({ action: 'add_event', title: 'Fair', when, ...(minutes && { minutes }) });
+    expect(at('2026-12-31 10:00').args).toEqual(at('2026-12-31 10:00', 60).args);
+    expect(rows(at('2026-12-31 10:00'))['How long']).toBe('1 hour');
+    expect(at('2026-12-31', 30)).toEqual(at('2026-12-31'));
+  });
+
+  it('is of no use after its time', () => {
+    const until = (args: Args) => of(args).until;
+    expect(until({ action: 'add', title: 'x' })).toBeUndefined();
+    expect(until({ action: 'add', title: 'x', when: '2026-12-31' })).toBe(new Date(2026, 11, 31, 9, 1).getTime());
+    expect(until({ action: 'add_event', title: 'x', when: '2026-12-31' })).toBe(new Date(2027, 0, 1).getTime());
+    expect(until(move(1))).toBe(new Date(2027, 0, 1, 10, 1).getTime());
+    // One that only gets longer counts until its new end.
+    expect(until({ ...move(1, '2026-12-31 14:00'), minutes: 90 })).toBe(new Date(2026, 11, 31, 15, 30).getTime());
+    expect(until(move(6, '2027-01-04'))).toBe(new Date(2027, 0, 5).getTime());
+  });
+
+  it('is said of what is there by what quail saw, with whose words those are', () => {
+    expect(rows(of({ action: 'done', id: 9 }))).toEqual({ List: '"Family"', Due: 'no time' });
+    expect(of({ action: 'done', id: 9 }).shown.title).toBe('Tick off: Water the plants');
+    expect(rows(of({ action: 'done', id: 10 })).Due).toBe('Friday 1 January 2027');
+    expect(of({ action: 'done', id: 2 }).content?.writers).toEqual(['mail:ana@example.com', 'owner']);
+    expect(of(move(1)).content).toEqual({ writers: ['owner', 'unknown'], holds: { calendar: [] } });
+    const unread = ctx({ hasRead: undefined });
+    expect(of(move(1), unread).content?.holds).toHaveProperty('other');
+    expect(of({ action: 'done', id: 2 }, unread).content?.writers).toContain('unknown');
+  });
+
+  it('is a move without a length when that stays, and one whose guests are looked for again', () => {
+    expect(of({ ...move(1), minutes: 45 })).toEqual(of(move(1)));
+    expect(rows(of(move(1)))).not.toHaveProperty('How long');
+    expect(of(move(8))).toMatchObject({ kind: 'event.move' });
+    expect(rows(of(move(6, '2027-01-04')))).toEqual({
+      ...{ Calendar: '"Home"', From: 'Wednesday 30 December 2026', To: 'Monday 4 January 2027' },
+    });
+  });
+});
+
+describe('an event quail has invited people to', () => {
+  let keys = 0;
+  /** An invitation that went out, as item A9d writes one. */
+  function invited(over: { title?: string; when?: string; state?: string; people?: string[] } = {}): void {
+    const { title = 'Dentist', when = '2026-12-31 14:00', state = 'done', people = ['ana@example.com'] } = over;
+    const shown = { title: `Invite to ${title}`, rows: [] };
+    const draft = { kind: 'event.invite', scope: `to:${people}`, recipients: people, shown };
+    const { id } = proposeRow(draft, {
+      ...{ tool: 'reminders', args: { action: 'add_event', title, when }, control: OWNER_SAID, content: OWNER_SAID },
+      ...{ model: 'ornith', origin: 'chat', cause: 'chat:1', state: 'held', due: 0, by: 'owner' },
+      key: `${++keys}`.padStart(64, '0'),
+    });
+    getDb().exec(`UPDATE effects SET state = 'sending' WHERE id = ${id}`);
+    getDb().exec(`UPDATE effects SET state = '${state}', receipt = '{"text":"Invited."}' WHERE id = ${id}`);
+  }
+  const asks = (context = ctx()) => (drafted('reminders', move(1), context) as EffectDraft).asks;
+
+  it('asks before a move that doesn’t tell them, wherever it is asked for', () => {
+    invited();
+    const why = "ana@example.com was invited to this, and moving it here doesn't tell them";
+    expect(asks()).toBe(why);
+    expect(asks(ctx({ background: undefined }))).toBe(why);
+    invited({ people: ['ana@example.com', 'bob@example.com'] });
+    expect(asks()).toBe("ana@example.com, bob@example.com were invited to this, and moving it here doesn't tell them");
+  });
+
+  it('is another one when its title or its time is, or when nothing went out', () => {
+    invited({ title: 'Lunch' });
+    invited({ when: '2026-12-31 15:00' });
+    invited({ when: '2026-12-31' });
+    invited({ state: 'failed' });
+    expect(asks()).toBeUndefined();
   });
 });
 

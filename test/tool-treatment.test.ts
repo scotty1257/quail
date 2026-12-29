@@ -12,6 +12,7 @@ import { BUILTIN_AGENTS, taskTool } from '../src/custom/agents';
 import { resourceTools } from '../src/mcp/resources';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { decide, type Rules } from '../src/settings';
+import { assistantRemindersTool } from '../src/tools/assistant/reminders';
 import { calculateTool } from '../src/tools/calc';
 import { apiDocsTool, codeNavTool } from '../src/tools/code';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
@@ -92,6 +93,7 @@ function builtinTools(): ToolDef[] {
     notesTool,
     todosTool,
     remindersTool,
+    assistantRemindersTool,
     ...locationTools,
     ...financeTools,
     view3dTool,
@@ -104,6 +106,9 @@ function builtinTools(): ToolDef[] {
     ...resources,
   ];
 }
+
+/** What the fixture calls a tool. Two are named `reminders`, and a session has one of them. */
+const keyOf = (t: ToolDef): string => (t === assistantRemindersTool ? 'reminders with the assistant on' : t.name);
 
 const staticRisk = (t: ToolDef): Risk => (typeof t.risk === 'string' ? t.risk : 'exec');
 
@@ -336,7 +341,7 @@ describe('tool treatment', () => {
   it('is the same for every built-in tool as on main', () => {
     const tools = builtinTools();
     const reasons: string[] = [];
-    const now = Object.fromEntries(tools.map((t) => [t.name, treatment(t, reasons)]));
+    const now = Object.fromEntries(tools.map((t) => [keyOf(t), treatment(t, reasons)]));
     const others = {
       mcp: treatment(mcpTool('srv'), reasons),
       mcpTrusted: treatment(mcpTool('srv', true), reasons),

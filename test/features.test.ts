@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { appleDate, parseWhen } from '../src/apple';
+import { MOMENT_HANDLERS, momentArg, momentFrom, parseWhen } from '../src/apple';
 import { extractImages, stripContext, toMarkdown } from '../src/attachments';
 import { expandCommand, loadCommands } from '../src/custom/commands';
 import { codeMap, symbolsOf } from '../src/repo/codemap';
@@ -93,12 +93,12 @@ describe('apple helpers', () => {
     expect(parseWhen('2026-11-20')!.getHours()).toBe(9);
     expect(parseWhen('tomorrow')).toBeUndefined();
   });
-  it('builds locale-independent AppleScript dates', () => {
-    const s = appleDate(new Date(2026, 0, 31, 8, 15));
-    expect(s).toContain('set day of d to 1'); // avoids month-overflow when changing month
-    expect(s).toContain('set month of d to 1');
-    expect(s).toContain('set day of d to 31');
-    expect(s).toContain(`set time of d to ${8 * 3600 + 15 * 60}`);
+  it('gives AppleScript a date as numbers, in no language', () => {
+    const at = new Date(2026, 0, 31, 8, 15);
+    expect(momentArg(at)).toBe(`2026,1,31,${8 * 3600 + 15 * 60}`);
+    expect(momentFrom(momentArg(at))).toEqual(at);
+    // Day 1 before the month is set: from the 31st, "month 2" would be March.
+    expect(MOMENT_HANDLERS).toMatch(/set day of d to 1\n(.*\n)*.*set month of d(.*\n)*.*set day of d to \(item 3/);
   });
 });
 

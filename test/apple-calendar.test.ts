@@ -4,9 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EVENTS_SHOWN, remindersTool, todaysEvents } from '../src/apple';
+import { appleDraft, EVENTS_SHOWN, type RemindersArgs, remindersTool, todaysEvents } from '../src/apple';
 import { resolveToolName } from '../src/llm/toolnames';
-import { macNotesTool } from '../src/tools/personal';
 import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
 import { toolCtx } from './helpers';
 
@@ -70,13 +69,14 @@ const printed = (events: Saved[]) =>
   events
     .map(({ start, end, title, place = '', rule = '', excluded = [], allDay = false }, i) =>
       [
-        '1',
+        ...['1', 'Home', '1'],
         `uid-${i}`,
         allDay ? '1' : '0',
         stamp(start),
         stamp(end),
         rule,
         excluded.map(stamp).join(' '),
+        ...['?', ''],
         title,
         place,
       ].join('\u001f'),
@@ -138,7 +138,8 @@ describe('the Calendar events in chat', () => {
       );
     }
     // A week more on either side is read, for an occurrence that was moved in or out of these days.
-    expect(sentArgs()).toEqual(['2026,12,23,0', '2027,1,9,0']);
+    // Who is invited takes three questions more a calendar, and this answer has no use for it.
+    expect(sentArgs()).toEqual(['2026,12,23,0', '2027,1,9,0', 'no guests']);
     // AppleScript has a repeating event on its first date alone, so those are asked for whatever their date.
     expect(readFileSync(script, 'utf8')).toMatch(/whose \(start date < .*\) or recurrence contains "FREQ="/);
   });
@@ -206,7 +207,11 @@ describe('the Calendar events in chat', () => {
   });
 
   it('says how many events it could not read', async () => {
-    const broken = ['1\u001fuid\u001f0\u001fsoon', printed([dentist]).replace('Dentist', 'Den\u001ftist'), 'x'];
+    const broken = [
+      '1\u001fHome\u001f1\u001fuid\u001f0\u001fsoon',
+      printed([dentist]).replace('Dentist', 'Den\u001ftist'),
+      'x',
+    ];
     for (const [count, what] of [
       [1, '1 event'],
       [3, '3 events'],
@@ -283,32 +288,13 @@ describe("today's events, for the briefing", () => {
 });
 
 describe('adding a Calendar event', () => {
-  const add = (args: object) => run({ action: 'add_event', title: 'Dentist', ...args });
-
-  it('sends the times and the title as arguments, and never as script', async () => {
-    vi.stubEnv('FAKE_CALENDAR', 'Home\n');
-    const title = '-e "x" & (do shell script "open -a Calculator")';
-    const { output, summary, isError } = await add({ title, when: '2026-12-31 15:00', minutes: 90 });
-    expect(isError).toBeFalsy();
-    expect(plain(output)).toBe(`Added to the calendar "Home": ${title}, Thu, Dec 31, 2026, 3:00 PM to 4:30 PM.`);
-    expect(plain(summary)).toBe('added to Home');
-    // The dates come first: osascript would read a title that starts with a dash as an option of its own.
-    expect(sentArgs()).toEqual(['2026,12,31,54000', '2026,12,31,59400', 'timed', title]);
-    expect(readFileSync(script, 'utf8')).not.toContain('Calculator');
-  });
-
-  it('lasts an hour unless it says how long, also past midnight', async () => {
-    await add({ when: '2026-12-31 23:30' });
-    expect(sentArgs().slice(0, 2)).toEqual(['2026,12,31,84600', '2027,1,1,1800']);
-  });
-
-  // Calendar takes the next midnight for the end of a second day.
-  it('is all day for a date alone, up to the last second of that day', async () => {
-    vi.stubEnv('FAKE_CALENDAR', 'Home');
-    const { output } = await add({ when: '2026-12-31', minutes: 60 });
-    expect(output).toBe('Added to the calendar "Home": Dentist, Thu, Dec 31, 2026, all day.');
-    expect(sentArgs()).toEqual(['2026,12,31,0', '2026,12,31,86399', 'all day', 'Dentist']);
-  });
+  /** Why the call is refused before the owner is asked: by its arguments, or by the clock. */
+  const problem = async (args: object) => {
+    const call = { action: 'add_event', title: 'Dentist', ...args } as RemindersArgs;
+    const draft = appleDraft(call, ctx as never);
+    if (draft && 'problem' in draft) return draft.problem;
+    return (await remindersTool.refusal?.(call as never, ctx as never))?.output;
+  };
 
   it.each<[string, object, RegExp]>([
     [
@@ -322,21 +308,12 @@ describe('adding a Calendar event', () => {
     ['a time it cannot read', { when: '2026-12-31 3pm' }, /24-hour local time/],
     ['a blank title', { title: ' \u200b', when: '2026-12-31' }, /^title is required: a blank event is not saved\./],
   ])('is refused with %s, before the owner is asked', async (_, args, reason) => {
-    const { output, isError } = await add(args);
-    expect(isError).toBe(true);
-    expect(plain(output)).toMatch(reason);
-    expect(existsSync(sent)).toBe(false);
-    const call = { action: 'add_event', title: 'Dentist', ...args };
-    expect(await remindersTool.refusal?.(call as never, ctx as never)).toMatchObject({ output, isError: true });
+    expect(plain(await problem(args))).toMatch(reason);
   });
 
   it('can be for today, all day or later on, and is not refused then', async () => {
-    for (const when of ['2026-12-24', '2026-12-24 11:29', '2026-12-24 18:00']) {
-      expect(await remindersTool.refusal?.({ action: 'add_event', title: 'x', when } as never, ctx as never)).toBe(
-        undefined,
-      );
-      expect((await add({ when })).isError).toBeFalsy();
-    }
+    for (const when of ['2026-12-24', '2026-12-24 11:29', '2026-12-24 18:00'])
+      expect(await problem({ when }), when).toBeUndefined();
   });
 
   it('shows the owner the whole event before it asks', async () => {
@@ -351,38 +328,14 @@ describe('adding a Calendar event', () => {
   });
 
   it('keeps the title on one line, so that it cannot pass for the time in what the owner is asked', async () => {
-    const call = { action: 'add_event', title: ' Dentist\nFri, Jan 1, 2027, all day\u202e ', when: '2026-12-31 15:00' };
+    const title = ' Dentist\nFri, Jan 1, 2027, all day\u202e ';
+    const call = { action: 'add_event' as const, title, when: '2026-12-31 15:00' };
     const preview = plain(await remindersTool.preview?.(call as never, ctx as never));
     expect(preview).toBe(
       'Dentist Fri, Jan 1, 2027, all day\nThu, Dec 31, 2026, 3:00 PM to 4:00 PM, in the Calendar app',
     );
-    await run(call);
-    expect(sentArgs().slice(3)).toEqual(['Dentist Fri, Jan 1, 2027, all day']);
-  });
-
-  it('says what Calendar answered when there is no calendar to add it to', async () => {
-    vi.stubEnv('FAKE_STDERR', '9:1: execution error: The Calendar app has no calendar that can be changed. (-2700)');
-    expect(await add({ when: '2026-12-31' })).toMatchObject({
-      isError: true,
-      output: 'Calendar error: The Calendar app has no calendar that can be changed. (-2700)',
-    });
-  });
-});
-
-/** An app that was stopped while it added something may have added it, and a second try would make two. */
-describe('adding something that the app did not answer to in time', () => {
-  const addNote = () => macNotesTool.run({ action: 'add', text: 'milk' } as never, ctx as never);
-  it.each<[string, string, () => unknown]>([
-    ['event', 'Calendar', () => run({ action: 'add_event', title: 'Dentist', when: '2026-12-31 15:00' })],
-    ['reminder', 'Reminders', () => run({ action: 'add', title: 'Call mum' })],
-    ['note', 'Notes', addNote],
-  ])('says that the %s may be there', async (what, app, add) => {
-    const output = `${app} didn't answer in time, so the ${what} may have been added all the same. Ask the user to look in the ${app} app before adding it again.`;
-    vi.stubEnv('FAKE_HANG', '1');
-    limits.instead = 50;
-    expect(await add()).toEqual({ output, isError: true });
-    vi.stubEnv('FAKE_STDERR', `9:1: execution error: ${app} got an error: AppleEvent timed out. (-1712)`);
-    expect(await add()).toEqual({ output, isError: true });
+    // And what is added has that title.
+    expect(appleDraft(call, ctx as never)).toMatchObject({ args: { title: 'Dentist Fri, Jan 1, 2027, all day' } });
   });
 });
 
@@ -391,9 +344,11 @@ describe('a when without a time', () => {
     expect(JSON.stringify(toOllamaTool(remindersTool))).toContain(
       'YYYY-MM-DD HH:MM, local time. A date alone is 9:00 for add, and the whole day for events and add_event',
     );
-    await run({ action: 'add', title: 'Call mum', when: '2026-12-31' });
-    expect(readFileSync(script, 'utf8')).toContain(`set time of d to ${9 * 3600}`);
-    await run({ action: 'add_event', title: 'Trip', when: '2026-12-31' });
-    expect(sentArgs()[2]).toBe('all day');
+    const rows = (action: 'add' | 'add_event') => {
+      const draft = appleDraft({ action, title: 'Trip', when: '2026-12-31' }, ctx as never);
+      return draft && 'shown' in draft ? draft.shown.rows.map(({ value }) => value) : [];
+    };
+    expect(rows('add')).toContain('Thursday 31 December 2026, 09:00');
+    expect(rows('add_event')).toContain('all day');
   });
 });

@@ -12,10 +12,25 @@
 
 import { headText, plainLine } from './util/text';
 
+/** One guest of an event, and what they answered. */
+export interface Guest {
+  /** '' for one Calendar has no address of. */
+  email: string;
+  status: 'accepted' | 'declined' | 'tentative' | 'unknown';
+}
+
 /** An event as Calendar keeps it. One that repeats has its rule, an RRULE of RFC 5545, and its first occurrence. */
 export interface CalendarEvent {
-  /** Which calendar it is in: only compared, never shown. */
+  /** Which calendar it is in, by its place among them: only compared, never shown. Two can have the same name. */
+  calendarId: string;
+  /** The name of that calendar. Whoever shares it with the owner may have chosen it. */
   calendar: string;
+  /** Whether the owner can change that calendar. False for one they only subscribe to. */
+  writable: boolean;
+  /** Who was invited. Absent when that couldn't be read, or wasn't asked for: that is no "nobody". */
+  guests?: readonly Guest[];
+  /** What quail wrote in its url when it made it, `quail://effect/…`. Anybody who sees it there can copy it. */
+  mark?: string;
   uid: string;
   title: string;
   place: string;
@@ -35,7 +50,11 @@ export interface Range {
 }
 
 /** One time an event takes place. An all-day one ends at the midnight after its last day. */
-export interface Occurrence extends Pick<CalendarEvent, 'title' | 'place' | 'allDay' | 'start' | 'end'> {
+export interface Occurrence
+  extends Pick<
+    CalendarEvent,
+    'title' | 'place' | 'allDay' | 'start' | 'end' | 'calendar' | 'writable' | 'guests' | 'mark'
+  > {
   /** The event it is of: the series' own uid for a date that is sure to have been changed, whatever uid it got then. */
   uid: string;
   /**
@@ -133,8 +152,21 @@ function dateOfDay(day: number): { year: number; month: number; date: number } {
 }
 
 /** The day of `d` as "2027-01-11", in no language. */
-const dayName = (d: Date): string =>
+export const dayName = (d: Date): string =>
   [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+
+/**
+ * A time as "2026-12-31 14:00:00", by this Mac's clock: how quail's own records have one (what a look-up showed, a
+ * receipt, the inbox), so that the same time is the same text in each of them.
+ */
+export const stampOf = (d: Date): string =>
+  `${dayName(d)} ${[d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':')}`;
+
+/** The time stampOf() wrote, or the midnight a day written alone begins with. Undefined for any other text. */
+export function fromStamp(text: string): Date | undefined {
+  const m = /^(\d{4,})-(\d\d)-(\d\d)(?: (\d\d):(\d\d):(\d\d))?$/.exec(text);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)) : undefined;
+}
 
 /** 0 for Sunday. 1 January 1970 was a Thursday. */
 const weekdayOf = (day: number): number => (((day + 4) % 7) + 7) % 7;
@@ -387,13 +419,17 @@ export function repeatDates(text: string, start: Date, allDay: boolean, range: R
 }
 
 /** The midnight after an all-day event's last day. Calendar gives that, or the last second of the day. */
-export function allDayEnd({ start, end }: CalendarEvent): Date {
+export function allDayEnd({ start, end }: Pick<CalendarEvent, 'start' | 'end'>): Date {
   const lastDay = Math.max(dayOf(start), dayOf(new Date(end.getTime() - 1)));
   return fromWallClock((lastDay + 1) * DAY_MS);
 }
 
 const firstOccurrence = (event: CalendarEvent): Occurrence => ({
   uid: event.uid,
+  calendar: event.calendar,
+  writable: event.writable,
+  ...(event.guests && { guests: event.guests }),
+  ...(event.mark && { mark: event.mark }),
   title: event.title,
   place: event.place,
   allDay: event.allDay,
@@ -475,7 +511,7 @@ function changeOf(single: CalendarEvent, all: Series[]): Change | undefined {
   const isSameTitle = ({ event }: Series) => single.title !== '' && event.title === single.title;
   const distance = (date: Date) => Math.abs(wallClock(date) - wallClock(single.start));
   const near = all
-    .filter((series) => series.event.calendar === single.calendar && (isSameUid(series) || isSameTitle(series)))
+    .filter((series) => series.event.calendarId === single.calendarId && (isSameUid(series) || isSameTitle(series)))
     .flatMap((series) => series.dates.map((date) => ({ series, date })))
     .filter(({ date }) => distance(date) <= MOVED_WITHIN_DAYS * DAY_MS)
     .sort((a, b) => distance(a.date) - distance(b.date));

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { LabelGuard } from '../src/agent/labels';
 import type { AgentEvent, ApprovalRequest, Session } from '../src/agent/session';
 import { runSubagent } from '../src/agent/subagent';
+import { remindersTool } from '../src/apple';
 import {
   FILE_TEXT,
   join as joined,
@@ -21,6 +22,7 @@ import { mcpToolDefs } from '../src/mcp/tools';
 import { createSession } from '../src/modes';
 import { agentsDir, skillsDir } from '../src/paths';
 import { closeDb } from '../src/store/db';
+import { assistantRemindersTool } from '../src/tools/assistant/reminders';
 import { systemNet } from '../src/tools/netguard';
 import { builtinTool, defineTool, type ToolDef, type ToolResult, traitsFor } from '../src/tools/registry';
 import { registeredTools } from '../src/tools/traits';
@@ -114,7 +116,6 @@ describe('every tool quail can offer', () => {
     edit_file: 'The check that runs after an edit prints anything, as a command does.',
     write_file: 'The same check runs after it.',
     screen: 'It shows any app, also Mail. Left out on purpose: chats that use it would ask before each look-up.',
-    reminders: 'It reads the calendar, and shall say so: until then nothing holds a chat to that.',
     location: 'It says where the owner is, which none of the kinds of private data stands for.',
     skill: 'A skill is a text of the owner’s, of the project or of a plugin, and it doesn’t say which.',
     view3d: 'It gives the names and sizes in a part’s file, which anyone may have made.',
@@ -136,17 +137,23 @@ describe('every tool quail can offer', () => {
     writeFileSync(join(project, '.quail', 'apidocs', 'api.md'), '## Door.Open\n\nOpens the door.\n');
   }
 
-  /** The tools of a new conversation in every mode, on a Mac and on a server, and any other that quail defines. */
+  /**
+   * The tools of a new conversation in every mode, on a Mac and on a server, with the assistant on and off, and any other
+   * that quail defines.
+   */
   function allTools(): ToolDef[] {
     addExtras();
     const web = { ...DEFAULTS.web, provider: 'searxng' as const, searxngUrl: 'http://127.0.0.1:1' };
     const offered = ['darwin', 'linux'].flatMap((platform) => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
-      return MODES.flatMap((mode) => {
-        const s = createSession({ config: config({ web }), mode, cwd: project, model: 'small' });
-        s.contextSnapshot(); // which also makes tool_search and call_tool
-        return s.tools;
-      });
+      return MODES.flatMap((mode) =>
+        [false, true].flatMap((on) => {
+          const assistant = { ...DEFAULTS.assistant, on };
+          const s = createSession({ config: config({ web, assistant }), mode, cwd: project, model: 'small' });
+          s.contextSnapshot(); // which also makes tool_search and call_tool
+          return s.tools;
+        }),
+      );
     });
     return [...offered, ...[...registeredTools().keys()].map((name) => builtinTool(name)!)];
   }
@@ -160,6 +167,11 @@ describe('every tool quail can offer', () => {
     expect([...silent].filter((name) => !SAYS_NOTHING[name])).toEqual([]);
     const outdated = Object.keys(SAYS_NOTHING).filter((name) => !silent.has(name));
     expect(outdated, 'on the list, though it says what it brings or is gone').toEqual([]);
+  });
+
+  it('are both of those that are called `reminders`', () => {
+    const tools = allTools().filter((t) => t.name === 'reminders');
+    for (const tool of [remindersTool, assistantRemindersTool]) expect(tools).toContain(tool);
   });
 
   it('brings a file of the project’s, where it reads one', () => {

@@ -202,6 +202,10 @@ describe('the sentence of a standing yes', () => {
     expect(doesSaid({ kind, scope }, HOME)).toBe(does);
   });
 
+  it('names no folder for quail’s own list of notes, which is where they go when there is no Mac', () => {
+    expect(doesSaid({ kind: 'note.add', scope: 'notes' }, HOME)).toBe('Write notes');
+  });
+
   // Whoever shares a calendar names it, and the owner agrees to a sentence with that name in it.
   it.each<[Kind, string]>([
     ['reminder.add', 'list'],

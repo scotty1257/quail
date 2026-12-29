@@ -3,7 +3,7 @@ import { looksSecret } from '../../memory/secret';
 import { sameWording } from '../../memory/similar';
 import { addTodo, deleteTodo, getDb, inTransaction, setTodoDone, todoById } from '../../store/db';
 import { activeRecords, addRecord } from '../../store/memory';
-import { plainLine, writtenOut } from '../../util/text';
+import { holdsUnseen, plainLine } from '../../util/text';
 import { type EffectRow, NotDone, type Performer, type Receipt } from '../effect';
 import { join } from '../label';
 
@@ -23,14 +23,14 @@ const inside = (does: (e: EffectRow) => Receipt, undo?: Performer['undo']): Perf
 });
 
 /** The arguments the tool was called with. effect() has checked them, so one that is missing is a row nobody should do. */
-function argsOf<T>(shape: z.ZodType<T>, e: EffectRow): T {
+export function argsOf<T>(shape: z.ZodType<T>, e: EffectRow): T {
   const { success, data } = shape.safeParse(e.args);
   if (!success) throw new NotDone("Quail can't read what it was to do.");
   return data;
 }
 
 /** What the receipt keeps for Undo. */
-function refOf<T>(shape: z.ZodType<T>, e: EffectRow): T {
+export function refOf<T>(shape: z.ZodType<T>, e: EffectRow): T {
   const { success, data } = shape.safeParse(e.receipt?.ref);
   if (!success) throw new Error("Quail can't read what it did.");
   return data;
@@ -41,8 +41,8 @@ function refOf<T>(shape: z.ZodType<T>, e: EffectRow): T {
  * the owner into what goes along with every conversation, or hide a password from looksSecret(). Half a character is
  * among them: SQLite keeps another in its place, so Undo would take the to-do for one that the owner changed.
  */
-function refuseUnseen(text: string): void {
-  if (writtenOut(text, { prose: true }) === text.replaceAll('\r\n', '\n')) return;
+export function refuseUnseen(text: string): void {
+  if (!holdsUnseen(text)) return;
   throw new NotDone(
     "It holds characters that nobody can see, so quail didn't write it down. Type it yourself if you want it.",
   );

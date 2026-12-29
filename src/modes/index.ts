@@ -34,6 +34,7 @@ import { decide, type Instructions, type Rules, trustedInstructions } from '../s
 import { todosCounted, todosForChat } from '../store/assistant';
 import { allMemories } from '../store/db';
 import { ASK_USER, askUserTool } from '../tools/ask';
+import { assistantRemindersTool } from '../tools/assistant/reminders';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
@@ -42,7 +43,7 @@ import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { imageGenTool } from '../tools/imagegen';
 import { locationTools } from '../tools/location';
 import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
-import { macNotesTool, memoryTool, notesTool, nowTool, todoLabel, todoLine, todosTool } from '../tools/personal';
+import { memoryTool, notesHere, nowTool, todoLabel, todoLine, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenTool } from '../tools/screen';
@@ -92,9 +93,10 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
       const builtins = [
         nowTool,
         memoryTool,
-        process.platform === 'darwin' ? macNotesTool : notesTool,
+        notesHere(),
         todosTool,
-        ...(process.platform === 'darwin' ? [remindersTool] : []),
+        // Chosen once, as the conversation is made: its tools stay the same bytes when the assistant is switched on.
+        ...(process.platform === 'darwin' ? [c.assistant.on ? assistantRemindersTool : remindersTool] : []),
         ...webTools(c),
         ...locationTools,
         ...financeTools,

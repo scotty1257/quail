@@ -293,7 +293,7 @@ describe('the dates a rule gives', () => {
 
 function event(over: Partial<Omit<CalendarEvent, 'start' | 'end'>> & { start: string; end: string }): CalendarEvent {
   return {
-    calendar: '1',
+    ...{ calendarId: '1', calendar: 'Home', writable: true },
     uid: over.title ?? 'uid',
     title: 'Standup',
     place: '',
@@ -366,16 +366,19 @@ describe('the events of some days', () => {
     expect(allDayEnd({ ...trip, end: trip.start })).toEqual(at('2027-01-01'));
   });
 
-  it('say which event each is, and which date of a series', () => {
+  it('say which event each is, where it is and who is invited, and which date of a series', () => {
+    const guests = [{ email: 'ana@example.com', status: 'accepted' as const }];
+    const mark = 'quail://effect/0123456789abcdef';
     const events = [
-      event({ uid: 'D', start: '2026-12-31 14:00', end: '2026-12-31 15:30' }),
-      event({ uid: 'S', start: '2026-09-03 09:00', end: '2026-09-03 09:15', rule: 'FREQ=WEEKLY' }),
+      event({ uid: 'D', start: '2026-12-31 14:00', end: '2026-12-31 15:30', calendar: 'Work', writable: false, mark }),
+      event({ uid: 'S', start: '2026-09-03 09:00', end: '2026-09-03 09:15', rule: 'FREQ=WEEKLY', guests }),
     ];
     const agenda = agendaOf(events, { from: at('2026-12-31'), to: at('2027-01-01') });
     expect(agenda.events).toEqual([
       {
         uid: 'S',
         date: '2026-12-31',
+        ...{ calendar: 'Home', writable: true, guests },
         title: 'Standup',
         place: '',
         allDay: false,
@@ -384,6 +387,7 @@ describe('the events of some days', () => {
       },
       {
         uid: 'D',
+        ...{ calendar: 'Work', writable: false, mark },
         title: 'Standup',
         place: '',
         allDay: false,
@@ -574,8 +578,8 @@ describe('a single event beside a series with its title', () => {
 
   it.each<[string, CalendarEvent]>([
     ['another title', single('2026-12-30 14:00', '2026-12-30 14:30', { title: 'Lunch' })],
-    ['another calendar', single('2026-12-30 14:00', '2026-12-30 14:30', { calendar: '2' })],
-    ['another calendar and the same start', single('2026-12-29 09:00', '2026-12-29 09:30', { calendar: '2' })],
+    ['another calendar', single('2026-12-30 14:00', '2026-12-30 14:30', { calendarId: '2' })],
+    ['another calendar and the same start', single('2026-12-29 09:00', '2026-12-29 09:30', { calendarId: '2' })],
     ['another length', single('2026-12-29 14:00', '2026-12-29 16:00')],
   ])('brings no note when it has %s: both are listed', (_, other) => {
     const found = lines([series(), other], '2026-12-28', '2027-01-04');

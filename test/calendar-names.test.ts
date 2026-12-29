@@ -14,7 +14,7 @@ const january = (day: number, hour = 0, minute = 0): Date => new Date(2027, 0, d
 
 /** An hour of therapy on Monday 4 January at 14:00, unless it says otherwise. */
 const event = (over: Partial<CalendarEvent> = {}): CalendarEvent => ({
-  calendar: '1',
+  ...{ calendarId: '1', calendar: 'Home', writable: true },
   uid: 'S',
   title: 'Therapy',
   place: 'K 12',
@@ -177,9 +177,23 @@ describe('the agenda read from the Calendar app', () => {
   chmodSync(osascript, 0o755);
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  /** An event as the script prints it: calendar, uid, all day, start, end, rule, excluded dates, title, place. */
-  const printed = (uid: string, start: string, end: string, rule: string, place: string): string =>
-    ['1', uid, '0', start, end, rule, '', 'Therapy', place].join('\u001f');
+  /**
+   * An event as the script prints it: its calendar with the name and whether it can be changed, uid, all day, start,
+   * end, rule, excluded dates, guests, quail's mark, title, place.
+   */
+  const printed = (
+    uid: string,
+    start: string,
+    end: string,
+    rule: string,
+    place: string,
+    more: Printed = {},
+  ): string => {
+    const { calendar = '1', name = 'Home', writable = '1', guests = '?', mark = '' } = more;
+    return [calendar, name, writable, uid, '0', start, end, rule, '', guests, mark, 'Therapy', place].join('\u001f');
+  };
+  type Printed = { calendar?: string; name?: string; writable?: string; guests?: string; mark?: string };
+  const noon = ['2027,1,4,43200', '2027,1,4,46800', '', 'K 12'] as const;
 
   it('has the names in every look, whatever changed in between', async () => {
     vi.stubEnv('QUAIL_OSASCRIPT_BIN', osascript);
@@ -194,5 +208,43 @@ describe('the agenda read from the Calendar app', () => {
     expect(namesOf(second.events)).toEqual(mondays);
     expect([first, second].map((agenda) => named(agenda, 'S/2027-01-11').place)).toEqual(['K 12', 'O 3']);
     expect(second.lost).toBe(0);
+  });
+
+  it('has the calendar of each event, and never takes two of one name for the same', async () => {
+    vi.stubEnv('QUAIL_OSASCRIPT_BIN', osascript);
+    const series = printed('S', '2027,1,4,50400', '2027,1,4,54000', 'FREQ=WEEKLY', 'K 12');
+    const other = { calendar: '2', writable: '0' };
+    // What a changed date of the series would look like, but for being in another calendar.
+    const same = printed('other', '2027,1,11,50400', '2027,1,11,54000', '', 'O 3', other);
+    vi.stubEnv('FAKE_CALENDAR', [series, same].join('\u001e'));
+    const { events } = await readAgenda(allMonth, { timeout: 10_000 });
+    expect(namesOf(events).sort()).toEqual([...mondays, 'other']);
+    const placeOf = (uid: string) => events.filter((e) => e.uid === uid).map((e) => [e.calendar, e.writable]);
+    expect(placeOf('S')).toEqual(Array(4).fill(['Home', true]));
+    expect(placeOf('other')).toEqual([['Home', false]]);
+  });
+
+  it('has the guests of an event with their answers, and none where they couldn’t be read', async () => {
+    vi.stubEnv('QUAIL_OSASCRIPT_BIN', osascript);
+    const guest = (...parts: string[]) => parts.join('\u001c');
+    const all = [
+      ...[guest('Ana@Example.com', 'accepted'), guest('bob@example.com', '«constant ****E6dp»')],
+      ...[guest('eve@example.com', 'tentative'), guest('', 'unknown'), guest('dana@example.com', 'needs action')],
+    ];
+    const guestsOf = async (guests: string) => {
+      vi.stubEnv('FAKE_CALENDAR', printed('D', ...noon, { guests, mark: 'quail://effect/0123456789abcdef' }));
+      const [found] = (await readAgenda(allMonth, { timeout: 10_000, guests: true })).events;
+      expect(found.mark).toBe('quail://effect/0123456789abcdef');
+      return found.guests;
+    };
+    expect(await guestsOf(all.join('\u001d'))).toEqual([
+      { email: 'ana@example.com', status: 'accepted' },
+      { email: 'bob@example.com', status: 'declined' },
+      { email: 'eve@example.com', status: 'tentative' },
+      { email: '', status: 'unknown' },
+      { email: 'dana@example.com', status: 'unknown' },
+    ]);
+    expect(await guestsOf('')).toEqual([]);
+    expect(await guestsOf('?')).toBeUndefined();
   });
 });

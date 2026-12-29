@@ -35,7 +35,8 @@ function limits(key: string): { min: number; max: number } {
  * The list the settings page edits, in the order it shows them. Anything that changes the system prompt or the
  * tool list (names, tools.surface, think) must be 'restart', so a running session's cached prompt prefix stays
  * byte-identical (CLAUDE.md "The cache prefix is sacred"). 'now' is only for values the session reads each time it
- * uses them.
+ * uses them. The one exception is assistant.on, which starts and stops the assistant at once: a conversation reads it
+ * for its tools once, when it is made (toolsFor in src/modes/index.ts), and keeps the `reminders` it got.
  */
 export const CONFIG_FIELDS: ConfigField[] = [
   {

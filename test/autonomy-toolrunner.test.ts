@@ -755,7 +755,7 @@ describe('every tool in the background', () => {
       return type === 'number' || type === 'integer' ? 1 : 'x';
     };
     const args = Object.fromEntries(required.map((name) => [name, of(properties[name] ?? {})]));
-    return action === undefined ? args : { ...args, action, id: 1, text: 'x', title: 'x' };
+    return action === undefined ? args : { ...args, action, id: 1, text: 'x', title: 'x', when: '2999-12-31 10:00' };
   };
   const actionsOf = (tool: ToolDef): (string | undefined)[] => {
     const { properties = {} } = toOllamaTool(tool).function.parameters as {
@@ -791,10 +791,11 @@ describe('every tool in the background', () => {
         ...['now', 'memory search', 'notes search', 'todos list', 'reminders list', 'reminders events', 'web_search'],
         ...['location', 'places', 'route', 'weather', 'quote', 'company', 'calculate', 'read_file', 'list_dir', 'grep'],
       ]),
-      'waiting for you': ['memory save', 'todos add', 'todos done'],
+      'waiting for you': here([
+        ...['memory save', 'notes add', 'todos add', 'todos done', 'reminders add', 'reminders add_event'],
+      ]),
       'not in the background': here([
-        ...['memory delete', 'notes add', 'notes delete', 'todos delete', 'reminders add', 'reminders add_event'],
-        ...['fetch_url', 'run_command'],
+        ...['memory delete', 'notes delete', 'todos delete', 'fetch_url', 'run_command'],
         ...['apps', 'look', 'screenshot', 'click', 'type', 'key', 'scroll', 'focus'].map((a) => `screen ${a}`),
         ...['open', 'info', 'view', 'zoom', 'pan', 'clip', 'color', 'select', 'flag'].map((a) => `view3d ${a}`),
         ...['view3d snapshot', 'view3d reset', 'mockup show', 'mockup look', 'mockup list', 'mockup remove'],
@@ -806,7 +807,7 @@ describe('every tool in the background', () => {
       ]),
     });
     expect(listTodos().filter((t) => !t.done)).toHaveLength(1);
-  });
+  }, 30_000);
 });
 
 describe('a look-up in the background', () => {

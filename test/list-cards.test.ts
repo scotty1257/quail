@@ -148,12 +148,11 @@ describe('the notes card', () => {
     }
   });
 
-  it('leaves the text alone when nothing was found, and shows no list for an add or a delete', async () => {
+  it('leaves the text alone when nothing was found, and shows no list for a delete', async () => {
     const none = await notes({ action: 'search', text: 'feeder' });
     expect(none.output).toBe('No notes.');
     expect(listOf(none).items).toEqual([]);
-    const added = await notes({ action: 'add', text: 'Feeder mix' });
-    expect(added).toEqual({ output: 'Saved note #1.', summary: 'saved' });
+    store.addNote('Feeder mix');
     expect(await notes({ action: 'delete', id: 1 })).toEqual({ output: 'Deleted note #1.', summary: 'deleted' });
   });
 });
