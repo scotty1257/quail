@@ -35,7 +35,7 @@ import { rememberHomeStart } from './homestart';
 import { appBridge, tellAppSignedOut } from './iosapp';
 import { lastList } from './lastlist';
 import { type Activities, liveActivity } from './live';
-import { morphPage, type PageContent, pageTurn } from './morph';
+import { endMorph, morphPage, type PageContent, pageTurn } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
 import { nothingFocused } from './questionfocus';
@@ -260,8 +260,10 @@ function App() {
   const show = useCallback(async (next: Route, move?: PopStateEvent) => {
     const morph = pageTurn(shown.current, next, move);
     shown.current = next;
-    if (morph) await morphPage(morph, () => flushSync(() => setRoute(next)), contentOf(next));
-    else setRoute(next);
+    if (morph) return morphPage(morph, () => flushSync(() => setRoute(next)), contentOf(next));
+    // Safari's swipe back shows the page already. A search typed into its page leaves that page's fade alone.
+    if (move?.hasUAVisualTransition) endMorph();
+    setRoute(next);
   }, []);
 
   const go = useCallback(

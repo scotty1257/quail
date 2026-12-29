@@ -44,14 +44,80 @@ const REDUCE_MOTION = '(prefers-reduced-motion: reduce)';
  */
 export const HOLD_MS: Record<Morph, number> = { composer: 250, page: 250, conversation: 150 };
 
-/** A transition that has not ended: `change` draws its page if the browser has not yet, `skip` ends it now. */
-interface Running {
-  change: () => void;
-  skip: () => void;
+/**
+ * The longest one picture of the old page stays up while presses on further conversations overtake each other, in
+ * milliseconds from the first. Past it the newest shows as it is, empty if its content has still not come, since a
+ * window that never changes under steady pressing looks stuck.
+ */
+export const STEADY_HOLD_MS = 300;
+
+/**
+ * One view transition's pages: usually one, and more when presses overtake each other while the old page is still held.
+ * Those are drawn behind the same picture. A transition of their own would end the hold, and the conversation they
+ * overtook would show, empty, as the page they fade from.
+ */
+class Turn {
+  private undrawn: { update: () => void; drawn: () => void }[] = [];
+  /** The newest page's content, which is what the hold waits for. */
+  private content?: PageContent;
+  /** The browser has its picture of the old page, so a page can be drawn at once. */
+  private pictured = false;
+  private released = false;
+  /** Tells the hold that `content` is another page's now. */
+  private overtaken = () => {};
+  skip = () => {};
+
+  constructor(private readonly morph: Morph) {}
+
+  /** Whether a page that moves as `morph` can still be drawn behind this turn's picture. */
+  takes(morph: Morph): boolean {
+    return morph === 'conversation' && this.morph === 'conversation' && !this.released;
+  }
+
+  /** Adds a page, which shows in place of those before it. Resolves once it is drawn. */
+  add(update: () => void, content?: PageContent): Promise<void> {
+    const drawing = new Promise<void>((drawn) => this.undrawn.push({ update, drawn }));
+    this.content = content;
+    this.overtaken();
+    if (this.pictured) this.draw();
+    return drawing;
+  }
+
+  /** Draws the pages not drawn yet, oldest first. None is dropped: drawing one sends the message home handed it. */
+  draw(): void {
+    for (let page = this.undrawn.shift(); page; page = this.undrawn.shift()) {
+      try {
+        page.update();
+      } finally {
+        page.drawn();
+      }
+    }
+  }
+
+  /** The browser's call once it has its picture: draws the page and resolves when the picture may go. */
+  async run(): Promise<void> {
+    this.pictured = true;
+    this.draw();
+    await this.hold();
+    this.released = true;
+  }
+
+  private async hold(): Promise<void> {
+    const until = performance.now() + STEADY_HOLD_MS;
+    for (let waitingFor = this.content; waitingFor; ) {
+      const overtaken = new Promise<void>((resolve) => {
+        this.overtaken = resolve;
+      });
+      const limit = Math.min(HOLD_MS[this.morph], Math.max(0, until - performance.now()));
+      await Promise.race([settled(waitingFor.here, waitingFor.subscribe, limit), overtaken]);
+      if (this.content === waitingFor) return;
+      waitingFor = this.content;
+    }
+  }
 }
 
-/** Each document's newest transition: the one whose end clears the mark on the root. */
-const newest = new WeakMap<MorphDocument, Running>();
+/** Each document's newest transition until it ends: the one whose end clears the mark on the root. */
+const newest = new WeakMap<MorphDocument, Turn>();
 
 /**
  * Runs `update`, which must draw the new page before it returns (React's flushSync), inside a view transition. The
@@ -59,7 +125,8 @@ const newest = new WeakMap<MorphDocument, Running>();
  * transition names, so nothing is named outside one. The browser runs `update` a frame later, once it has its picture
  * of the old page, and shows that picture until the page's `content` (looked for once the page is drawn) is here, or
  * for HOLD_MS. Without a transition `update` runs at once, and so it does for a conversation in memory opened from
- * another: there is nothing to wait for, and even a short fade is felt when flicking through them.
+ * another: there is nothing to wait for, and even a short fade is felt when flicking through them. One opened while
+ * the old page is still held for another is drawn behind the same picture (Turn).
  *
  * Resolves once the page has changed, not once it has stopped moving: until then the old page is still what shows, so
  * whoever left it keeps it as it was (home holds its composer).
@@ -70,58 +137,46 @@ export async function morphPage(
   content?: PageContent,
   doc: MorphDocument = document,
 ): Promise<void> {
-  // A page the browser has not drawn yet is drawn now, or it would come after this one and stay. It is not dropped,
-  // since drawing a conversation is what sends the first message home handed it.
-  newest.get(doc)?.change();
   const reduced = doc.defaultView?.matchMedia?.(REDUCE_MOTION).matches ?? false;
   if (!doc.startViewTransition || reduced || (morph === 'conversation' && content?.here())) {
-    endRunning(doc);
+    endMorph(doc);
     update();
     return;
   }
+  const running = newest.get(doc);
+  if (running?.takes(morph)) return running.add(update, content);
+  // A page the browser has not drawn yet is drawn now, or it would come after this one and stay.
+  running?.draw();
   const root = doc.documentElement.dataset;
   root.morph = morph;
-  let changed = () => {};
-  const changing = new Promise<void>((resolve) => {
-    changed = resolve;
-  });
-  let drawn = false;
-  const change = () => {
-    if (drawn) return;
-    drawn = true;
-    try {
-      update();
-    } finally {
-      changed();
-    }
-  };
-  const transition = doc.startViewTransition(async () => {
-    change();
-    if (content) await settled(content.here, content.subscribe, HOLD_MS[morph]);
-  });
-  const running: Running = { change, skip: () => transition.skipTransition() };
-  newest.set(doc, running);
+  const turn = new Turn(morph);
+  const drawing = turn.add(update, content);
+  const transition = doc.startViewTransition(() => turn.run());
+  turn.skip = () => transition.skipTransition();
+  newest.set(doc, turn);
   // A page change cuts short the one before it, which then ends while this one still needs the names.
   const done = () => {
-    if (newest.get(doc) !== running) return;
+    if (newest.get(doc) !== turn) return;
     newest.delete(doc);
     delete root.morph;
   };
   // Rejects when the browser skips the transition (a hidden tab, or another page change): the page has still changed.
   transition.ready.catch(() => {});
   transition.finished.then(done, done);
-  await changing;
+  await drawing;
 }
 
 /**
- * Ends the transition still running, for a page that changes without one: the browser would go on showing its pictures
- * over the new page.
+ * Ends the page change still running, for a page that comes without one (a conversation in memory, or Safari's swipe
+ * back, which the browser has drawn itself). The browser would go on showing its pictures over the new page, and a
+ * page it has not drawn yet would come after the new one and stay, so that is drawn first.
  */
-function endRunning(doc: MorphDocument): void {
+export function endMorph(doc: MorphDocument = document): void {
   const running = newest.get(doc);
   if (!running) return;
   newest.delete(doc);
   delete doc.documentElement.dataset.morph;
+  running.draw();
   running.skip();
 }
 

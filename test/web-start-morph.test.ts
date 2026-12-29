@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendWaitingFor, setDraft, takeDraft } from '../web/src/draft';
-import { HOLD_MS, type MorphDocument, morphPage, pageTurn, settled } from '../web/src/morph';
+import { endMorph, HOLD_MS, type MorphDocument, morphPage, pageTurn, STEADY_HOLD_MS, settled } from '../web/src/morph';
 import { ASTRYX, CSS, declared, decls, rulesOf } from './css';
 import { installFakeWindow } from './fake-dom';
 
@@ -249,6 +249,125 @@ describe('morphPage from one conversation to another', () => {
     await Promise.all(moves);
     expect(shown).toEqual(['b', 'c', 'd']);
     expect(m.dataset.morph).toBeUndefined();
+  });
+});
+
+describe('a press on another conversation while the page is still held for the last one', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Moves to `name`, whose content comes when the test says, noting it in `shown` as it is drawn. */
+  function press(m: ReturnType<typeof morphDoc>, shown: string[], name: string) {
+    const content = pageContent();
+    void morphPage('conversation', () => shown.push(name), content, m.doc);
+    return content;
+  }
+
+  /** Whether the browser still shows its picture of the old page in transition `run`. */
+  function holding(m: ReturnType<typeof morphDoc>, run = 0) {
+    const state = { held: true };
+    void Promise.resolve(m.runs[run].updated).then(() => (state.held = false));
+    return state;
+  }
+
+  it('is drawn behind the same picture, so the empty page it overtakes never shows', async () => {
+    const m = morphDoc();
+    const shown: string[] = [];
+    press(m, shown, 'c');
+    const hold = holding(m);
+    await vi.advanceTimersByTimeAsync(40);
+    const d = press(m, shown, 'd');
+    expect(shown).toEqual(['c', 'd']);
+    expect(m.runs).toHaveLength(1);
+    expect(m.runs[0].skipped).toBe(false);
+    // Its wait starts over: the first one would have ended by now.
+    await vi.advanceTimersByTimeAsync(HOLD_MS.conversation - 10);
+    expect(hold.held).toBe(true);
+    d.comes();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hold.held).toBe(false);
+    m.runs[0].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.dataset.morph).toBeUndefined();
+  });
+
+  it('is not let go by the content of the one it overtook', async () => {
+    const m = morphDoc();
+    const c = press(m, [], 'c');
+    const hold = holding(m);
+    press(m, [], 'd');
+    c.comes();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hold.held).toBe(true);
+  });
+
+  it('never holds the first page for longer than the limit, however steady the presses', async () => {
+    const m = morphDoc();
+    press(m, [], '0');
+    const hold = holding(m);
+    for (let at = 50; at < STEADY_HOLD_MS; at += 50) {
+      await vi.advanceTimersByTimeAsync(50);
+      press(m, [], String(at));
+    }
+    await vi.advanceTimersByTimeAsync(49);
+    expect(hold.held).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hold.held).toBe(false);
+    expect(m.runs).toHaveLength(1);
+    // The next one gets a transition of its own.
+    press(m, [], 'next');
+    expect(m.runs).toHaveLength(2);
+  });
+
+  it('waits for the browser to have its picture before it is drawn, and is drawn last', async () => {
+    const m = morphDoc();
+    let start: () => unknown = () => {};
+    m.doc.startViewTransition = (update) => {
+      start = update;
+      return { ready: Promise.resolve(), finished: new Promise(() => {}), skipTransition: () => {} };
+    };
+    const shown: string[] = [];
+    press(m, shown, 'c');
+    press(m, shown, 'd');
+    expect(shown).toEqual([]);
+    void start();
+    expect(shown).toEqual(['c', 'd']);
+  });
+
+  it('ends the hold at once when it is in memory, or when it goes to a page of another kind', () => {
+    const m = morphDoc();
+    const shown: string[] = [];
+    press(m, shown, 'c');
+    void morphPage('conversation', () => shown.push('b'), pageContent(true), m.doc);
+    expect(shown).toEqual(['c', 'b']);
+    expect(m.runs[0].skipped).toBe(true);
+    press(m, shown, 'c');
+    void morphPage('composer', () => shown.push('home'), undefined, m.doc);
+    expect(m.runs.map((run) => run.during)).toEqual(['conversation', 'conversation', 'composer']);
+    expect(shown.at(-1)).toBe('home');
+  });
+});
+
+describe('endMorph', () => {
+  it('draws a page the browser had not got to, then ends its transition', () => {
+    const m = morphDoc();
+    const skip = vi.fn();
+    m.doc.startViewTransition = () => ({
+      ready: Promise.resolve(),
+      finished: new Promise(() => {}),
+      skipTransition: skip,
+    });
+    const update = vi.fn();
+    void morphPage('page', update, undefined, m.doc);
+    endMorph(m.doc);
+    expect(update).toHaveBeenCalledOnce();
+    expect(skip).toHaveBeenCalledOnce();
+    expect(m.dataset.morph).toBeUndefined();
+  });
+
+  it('does nothing when no page is turning', () => {
+    const m = morphDoc();
+    expect(() => endMorph(m.doc)).not.toThrow();
   });
 });
 
