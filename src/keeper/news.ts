@@ -70,7 +70,8 @@ export function meets(match: Match, item: InboxItem): boolean {
     case 'from':
       return item.source === match.source && item.who === match.who && isFromSomebody(item);
     case 'changed':
-      return item.source === match.source && item.external === match.external;
+      // An event that is only soon is as it was.
+      return item.source === match.source && item.external === match.external && item.kind !== 'event.soon';
     case 'effect':
       return isAbout('effect', match.id);
     case 'question':

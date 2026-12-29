@@ -206,7 +206,7 @@ export function noteHtml(note: string): string {
  * Where macOS keeps the permission to use an app. Calendar asks for two: to be told what to do, and to show the owner's
  * calendars to whoever tells it. It answers -1743 for either.
  */
-const permissionPlace = (app: string): string =>
+export const permissionPlace = (app: string): string =>
   `System Settings → Privacy & Security → Automation${app === EVENT.app ? ', and under Calendars there too' : ''}`;
 
 /** What osascript's failure says. Its message is the command line, and so holds the user's text: this never does. */

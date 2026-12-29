@@ -18,15 +18,16 @@ function become<T extends object>(mine: T, file: T): void {
 
 /**
  * Puts what config.toml says about the assistant into the running settings, in place: the copies that conversations
- * have share these tables, and a source reads its account there when it opens.
+ * have share these tables, and a source reads its account there when it opens. The location is for the weather.
  */
 function follow(config: Config): void {
-  const { assistant, sources, share, mail, models } = readConfig(configPath());
+  const { assistant, sources, share, mail, models, location } = readConfig(configPath());
   become(config.assistant, assistant);
   become(config.sources, sources);
   become(config.share, share);
   become(config.mail, mail);
   config.models.assistant = models.assistant;
+  config.location = location;
 }
 
 /** What the file holds: undefined when there is none, null when it can't be opened. */
