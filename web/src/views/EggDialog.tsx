@@ -1,3 +1,4 @@
+import { useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -71,6 +72,7 @@ function EggForm({
   const [error, setError] = useState<string>();
   const [saving, runSave] = usePending();
   const save = useRef<HTMLButtonElement>(null);
+  const { isMobile } = useAppShellMobile();
   const isOpen = useRef(false);
   useEffect(() => {
     isOpen.current = true;
@@ -91,6 +93,7 @@ function EggForm({
   return (
     <form
       className="egg-form"
+      data-narrow={isMobile || undefined}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
