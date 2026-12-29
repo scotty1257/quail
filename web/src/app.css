@@ -3852,6 +3852,34 @@ button.row-title:disabled {
 }
 
 /*
+ * An item at rest (web/src/resting.ts) is neither styled, laid out nor painted while it is well off screen. Only in
+ * the Quail app, and only while it has said that no assistive tool is on (data-offscreen-rows="skipped" on the root):
+ * Chromium keeps the words of an item never drawn from a screen reader, though Find and a selection reach them. The
+ * item holds a height near most of its kind until it is first drawn, a moment after the conversation opens, and its
+ * own last height after. It also needs a browser that keeps the reader's place as an item above them takes its real
+ * height (overflow-anchor). On paper every item is drawn.
+ *
+ * The browser clips such an item to its box, on screen too, so a focus ring at its edge gets the room it needs. The
+ * message being edited is ringed all round and never rests.
+ */
+@media screen {
+  @supports (content-visibility: auto) and (overflow-anchor: auto) {
+    :root[data-offscreen-rows] .transcript > [data-rests] {
+      contain-intrinsic-block-size: auto calc(var(--spacing-8) * 20);
+      overflow-clip-margin: var(--spacing-3);
+    }
+
+    :root[data-offscreen-rows] .transcript > .row-user[data-rests] {
+      contain-intrinsic-block-size: auto calc(var(--spacing-8) * 2.5);
+    }
+
+    :root[data-offscreen-rows="skipped"] .transcript > [data-rests]:not([data-editing], [data-drawing]) {
+      content-visibility: auto;
+    }
+  }
+}
+
+/*
  * The divider before a later exchange: its time, small and in the secondary colour as a message's own time is, with
  * a hairline running out from it to either side of the column, 1px of the border colour warmed by the mode's: enough
  * to carry the mode down the transcript, and still a line and not a rule.

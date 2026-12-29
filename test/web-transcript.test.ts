@@ -294,9 +294,19 @@ describe("a conversation's exchanges", () => {
   // Some ICU versions part the time from AM/PM with a narrow no-break space.
   const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');
 
+  it('marks the message and the turn of an earlier exchange as at rest, and nothing of the newest', () => {
+    const out = draw([...exchange(1), ...exchange(2)]);
+    const [first, newest] = out.split(/(?=<li [^>]*data-message="u2")/);
+    expect(first.match(/<li [^>]*data-rests=""[^>]*>/g)?.map((li) => /data-message|turn-band/.exec(li)?.[0])).toEqual([
+      'data-message',
+      'turn-band',
+    ]);
+    expect(newest).not.toContain('data-rests');
+  });
+
   it("sets each of quail's turns in one list item of its own, its thought and steps inside and the owner's outside", () => {
     const out = draw([...exchange(1), ...exchange(2)]);
-    const [before, first, second] = out.split('<li class="turn-band"><ol class="turn-rows">');
+    const [before, first, second] = out.split(/<li class="turn-band"(?: data-rests="")?><ol class="turn-rows">/);
     expect(count(out, 'class="turn-band"')).toBe(2);
     expect(before).toContain('data-message="u1"');
     for (const kind of ['thinking', 'tool', 'assistant']) expect(first).toContain(`data-kind="${kind}"`);

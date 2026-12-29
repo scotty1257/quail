@@ -33,6 +33,7 @@ import { keepSame, sameFields } from '../keep';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { useReducedMotion } from '../pixel/frame';
+import { drawOnce, itemsAtRest, maySkip } from '../resting';
 import {
   type ActivityRow,
   type AnswerRow,
@@ -235,6 +236,8 @@ export function Transcript({
   });
   const rows = withoutDocked(all, docked);
   const parts = useKept(transcriptParts(rows, { tail: Boolean(tail) }));
+  const atRest = itemsAtRest(parts);
+  useDrawnOnce(list, atRest.size);
   const drawing: Drawing = {
     onAnswer,
     folder,
@@ -252,9 +255,22 @@ export function Transcript({
   };
   return (
     <ol className="transcript" ref={list}>
-      <Parts parts={parts} drawing={drawing} tail={tail} />
+      <Parts parts={parts} atRest={atRest} drawing={drawing} tail={tail} />
     </ol>
   );
+}
+
+/** Has each item at rest drawn once while the page is idle (drawOnce), as more of them come: `count` says there are. */
+function useDrawnOnce(list: RefObject<HTMLElement | null>, count: number): void {
+  const drawer = useRef<ReturnType<typeof drawOnce>>(undefined);
+  useEffect(() => {
+    if (!list.current || !maySkip()) return;
+    drawer.current = drawOnce(list.current);
+    return () => drawer.current?.stop();
+  }, [list]);
+  useEffect(() => {
+    if (count > 0) drawer.current?.wake();
+  }, [count]);
 }
 
 /**
@@ -329,10 +345,13 @@ export function useArrivals(ref: RefObject<HTMLElement | null>, text: string, wa
  */
 function Parts({
   parts,
+  atRest,
   drawing,
   tail,
 }: {
   parts: readonly TranscriptPart[];
+  /** The items the browser may leave undrawn off screen (itemsAtRest). */
+  atRest: ReadonlySet<string>;
   drawing: Drawing;
   tail: ReactNode;
 }): ReactNode {
@@ -341,7 +360,7 @@ function Parts({
       return (
         <Fragment key={part.row.id}>
           {part.divider !== undefined && <ExchangeDivider at={part.divider} message={part.row.id} drawing={drawing} />}
-          <RowItem row={part.row} drawing={drawing} />
+          <RowItem row={part.row} drawing={drawing} rests={atRest.has(part.row.id)} />
         </Fragment>
       );
     }
@@ -354,7 +373,7 @@ function Parts({
       );
     }
     return (
-      <li key={part.id} className="turn-band">
+      <li key={part.id} className="turn-band" data-rests={atRest.has(part.id) ? '' : undefined}>
         <ol className="turn-rows">
           <Rows rows={part.rows} drawing={drawing} />
           {part.tail && <li className="turn-tail">{tail}</li>}
@@ -398,6 +417,8 @@ function Rows({ rows, drawing }: { rows: readonly TranscriptRow[]; drawing: Draw
 interface RowProps {
   row: TranscriptRow;
   drawing: Drawing;
+  /** A message at rest (itemsAtRest), which the stylesheet leaves undrawn off screen. */
+  rests?: boolean;
 }
 
 /** Every block a row draws, by id: its own, and those of the steps folded into it. */
@@ -417,7 +438,7 @@ function drawnIds(row: TranscriptRow): string[] {
  * drew them all, and a dozen exchanges with code kept the page busy the whole time.
  */
 function sameRow(a: RowProps, b: RowProps): boolean {
-  if (a.row !== b.row) return false;
+  if (a.row !== b.row || a.rests !== b.rests) return false;
   const { marked: markedA, editing: editingA, arrived: arrivedA, dated: datedA, row: withA, ...restA } = a.drawing;
   const { marked: markedB, editing: editingB, arrived: arrivedB, dated: datedB, row: withB, ...restB } = b.drawing;
   if (!sameFields(restA, restB) || !sameFields(withA, withB)) return false;
@@ -431,7 +452,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
 }
 
 /** The list item for one row. */
-const RowItem = memo(function RowItem({ row, drawing }: RowProps): ReactNode {
+const RowItem = memo(function RowItem({ row, drawing, rests = false }: RowProps): ReactNode {
   switch (row.kind) {
     case 'tools':
       return <ToolGroup row={row} drawing={drawing} />;
@@ -480,6 +501,7 @@ const RowItem = memo(function RowItem({ row, drawing }: RowProps): ReactNode {
           data-message={message ? row.id : undefined}
           data-marked={row.id === drawing.marked ? '' : undefined}
           data-editing={row.id === drawing.editing ? '' : undefined}
+          data-rests={rests ? '' : undefined}
         >
           <RowBody row={row} drawing={drawing} />
         </li>

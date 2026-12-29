@@ -41,6 +41,7 @@ import { portSocket } from './portsocket';
 import { nothingFocused } from './questionfocus';
 import { canQuoteAt, quoteInMessage } from './quote';
 import { neighbours, openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
+import { followAssistive } from './resting';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
 import { watchSeen } from './seen';
@@ -697,6 +698,7 @@ keepHeldEnter(window);
 catchDroppedFiles(window, { app: bridge !== undefined, holds: dialogHolds });
 startTheme();
 markTitleBar(document.documentElement, bridge);
+followAssistive(document.documentElement, bridge);
 // The window draws Liquid Glass behind the sidebar: tell it where the sidebar is (glass.ts).
 if (bridge?.liquidGlass && bridge.glass && documentPath === undefined) watchSidebarGlass(document, bridge.glass);
 const root = document.getElementById('root');
