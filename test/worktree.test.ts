@@ -9,7 +9,7 @@ const setup = () => {
   const repo = realTempDir('repo');
   const git = (cwd: string, ...a: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
-  git(repo, 'init', '-q');
+  git(repo, 'init', '-q', '-b', 'master');
   writeFileSync(join(repo, 'a.txt'), 'a\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'init');

@@ -408,6 +408,34 @@ describe('a worktree on exit', () => {
     expect(git(w.path, 'log', '-1', '--format=%s')).toBe('more\n');
   }, 60_000);
 
+  it('goes with its branch when git has packed the refs meanwhile, as its maintenance does', () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'packed');
+    git(dir, 'pack-refs', '--all');
+    expect(read(dir, '.git', 'packed-refs')).toContain(w.branch);
+    expect(finishWorktree(w)).toEqual({ removed: true, message: 'no changes — removed worktree quail/packed' });
+    expect(git(dir, 'branch', '--list', w.branch)).toBe('');
+  }, 60_000);
+
+  // The session can have pushed it, and the owner's next worktree of that name would be set up with what is left.
+  it('goes with what the config says of its branch', () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'pushed');
+    const before = read(dir, '.git', 'config');
+    git(w.path, 'config', `branch.${w.branch}.remote`, 'origin');
+    expect(finishWorktree(w)).toEqual({ removed: true, message: 'no changes — removed worktree quail/pushed' });
+    expect(read(dir, '.git', 'config')).toBe(before);
+  }, 60_000);
+
+  it('goes with its branch in a repository that keeps its refs in tables', () => {
+    const dir = clean();
+    git(dir, 'refs', 'migrate', '--ref-format=reftable');
+    const w = createWorktree(dir, 'tables');
+    expect(git(dir, 'rev-parse', '--show-ref-format')).toBe('reftable\n');
+    expect(finishWorktree(w)).toEqual({ removed: true, message: 'no changes — removed worktree quail/tables' });
+    expect(git(dir, 'branch', '--list', w.branch)).toBe('');
+  }, 60_000);
+
   it('does not name a branch as left over that the session deleted itself', () => {
     const dir = clean();
     const w = createWorktree(dir, 'gone');
