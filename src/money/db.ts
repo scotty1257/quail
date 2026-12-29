@@ -20,6 +20,9 @@ const BUSY_TIMEOUT_MS = 5000;
  * gave it: that finds it again in another statement, and it goes when the last of those imports is undone.
  * `unpaired_transfers` holds the pairs you split by what they are, not by id, so that no import makes them again, also
  * after one was undone.
+ *
+ * `prices` has the last price of each symbol, in whole units of its currency, and when it was fetched.
+ * `investment_values` has what an account's holdings were worth by day; one without cents marks the day they were gone.
  */
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL);
@@ -59,6 +62,13 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS holdings (
     id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     symbol TEXT NOT NULL, units TEXT NOT NULL, cost_cents INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS prices (
+    symbol TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL, price REAL NOT NULL, fetched INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS investment_values (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, day TEXT NOT NULL, cents INTEGER,
+    PRIMARY KEY (account_id, day)
   );
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;

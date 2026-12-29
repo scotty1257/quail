@@ -49,8 +49,11 @@ export interface MoneyData {
   budgets: Budget[];
   /** Absent when there are no holdings. */
   investments?: Portfolio;
-  /** What each account's holdings were worth on the days it was stored. They count when the holdings are gone too. */
-  investmentValues?: { accountId: number; on: string; cents: number }[];
+  /**
+   * What each account's holdings were worth on the days it was stored, and null on a day they were gone. They count when
+   * the holdings are gone too.
+   */
+  investmentValues?: { accountId: number; on: string; cents: number | null }[];
 }
 
 type DayValue = { on: string; cents: number };
@@ -141,7 +144,8 @@ function unusualOf(now: Transaction[], usual: Transaction[][]): Overview['unusua
 /**
  * What the account held at the end of a day, from its nearest known balance and the transactions between; undefined when
  * that day comes before all that is known of it. It knows typed balances and transactions, not holdings, so for an
- * account with investments it can differ from the Overview. It goes through every transaction: for a run of days, use dailyBalances.
+ * account with investments it can differ from the Overview. It goes through every transaction: for a run of days, use
+ * dailyBalances.
  */
 export function balanceOn(accountId: number, data: MoneyData, on: string): number | undefined {
   const balances = data.balances.filter((b) => b.accountId === accountId).sort(byDay);
@@ -203,39 +207,82 @@ interface AccountFacts {
   /** Typed or from a statement. */
   balances: DayValue[];
   moves: DayValue[];
-  /** What its holdings were worth on the days it was stored. */
-  stored: DayValue[];
+  /** What its holdings were worth on the days it was stored, oldest first; null: they were gone. */
+  stored: { on: string; cents: number | null }[];
   /** Today's holdings, when it has any; `cents` is absent when one of them has no price. */
   held?: { cents?: number };
 }
 
+/** The days an account had holdings, from the first stored value to the day they were gone, if that was noted. */
+interface Run {
+  first: number;
+  last: number;
+  end?: number;
+}
+
+function runsOf(stored: AccountFacts['stored']): Run[] {
+  const runs: Run[] = [];
+  for (const { on, cents } of stored) {
+    const day = dayNumber(on);
+    const run = runs.at(-1);
+    const isOpen = run !== undefined && run.end === undefined;
+    if (cents === null) {
+      if (isOpen) run.end = day;
+    } else if (isOpen) run.last = day;
+    else runs.push({ first: day, last: day });
+  }
+  return runs;
+}
+
+/** When an account counts by its balances, as one without holdings does: from a day up to, not including, another. */
+interface Stretch {
+  from: number;
+  until: number;
+}
+
+/** The stretches before, between and after the runs. Today's holdings are the last run's, or begin one today. */
+function stretchesOf(runs: Run[], isHeld: boolean, today: number): Stretch[] {
+  const starts = runs.map((run) => run.first);
+  if (isHeld && (runs.length === 0 || runs.at(-1)?.end !== undefined)) starts.push(today);
+  const until = (i: number) => starts[i] ?? Number.POSITIVE_INFINITY;
+  const after = runs.flatMap((run, i) => {
+    // Without an end mark, holdings that are gone went at some time after the last stored value.
+    const from = run.end ?? (isHeld ? undefined : run.last + 1);
+    return from === undefined ? [] : [{ from, until: until(i + 1) }];
+  });
+  return [{ from: Number.NEGATIVE_INFINITY, until: until(0) }, ...after];
+}
+
 /**
- * One account's value by day. Until the first stored value of its holdings the balances typed by then count, and the
- * latest stored value from then on. After the last one the account either still has holdings, or is an ordinary one again.
+ * One account's value by day: the latest stored value while it has holdings, and its balances before, between and after
+ * that. A balance isn't run back across the time with holdings: buying shares needn't be a transaction.
  */
 function dailyValues({ balances, moves, stored, held }: AccountFacts, today: number): Daily | undefined {
-  if (stored.length === 0 && !held) return dailyBalances(balances, moves, today);
+  const runs = runsOf(stored);
+  if (runs.length === 0 && !held) return dailyBalances(balances, moves, today);
 
-  const storedOn = new Map(stored.map((v) => [dayNumber(v.on), v.cents]));
-  // Without a stored value, today is the first day the holdings count.
-  const firstStored = Math.min(today, ...storedOn.keys());
-  const lastStored = Math.max(...storedOn.keys());
-  // A later balance isn't run back across the time with holdings: buying shares needn't be a transaction.
-  const earlierBalances = balances.filter((b) => dayNumber(b.on) <= firstStored);
-  const typed = dailyBalances(earlierBalances, moves, today);
-  const laterBalances = balances.filter((b) => dayNumber(b.on) > lastStored);
-  const later = held ? undefined : dailyBalances(laterBalances, moves, today, lastStored + 1);
+  const ordinary = stretchesOf(runs, held !== undefined, today).map(({ from, until }) => {
+    // One of the day the holdings came still tells what the account had before them.
+    const own = balances.filter((b) => dayNumber(b.on) >= from && dayNumber(b.on) <= until);
+    return { from, until, daily: dailyBalances(own, moves, today, from) };
+  });
+  const firstHeld = runs[0]?.first ?? today;
+  const start = Math.min(ordinary[0]?.daily?.start ?? firstHeld, firstHeld);
+  const cents: Daily['cents'] = Array.from({ length: today - start + 1 });
 
-  const start = Math.min(typed?.start ?? firstStored, firstStored);
-  const cents: Daily['cents'] = [];
+  const storedOn = new Map(stored.map((v) => [dayNumber(v.on), v.cents ?? undefined]));
+  // With a holding that has no price, nothing is known after the last stored day. An end mark stops the value itself.
+  const lastRun = runs.at(-1);
+  const isUnpriced = held !== undefined && held.cents === undefined;
+  const lastHeld = isUnpriced && lastRun && lastRun.end === undefined ? lastRun.last : today;
   let latest: number | undefined;
-  for (let day = start; day <= today; day++) {
-    latest = storedOn.get(day) ?? latest;
-    if (day === today && held?.cents !== undefined) cents.push(held.cents);
-    else if (day < firstStored) cents.push(valueOn(typed, day));
-    else if (day <= lastStored || held?.cents !== undefined) cents.push(latest);
-    else cents.push(valueOn(later, day));
+  for (let day = firstHeld; day <= lastHeld; day++) {
+    if (storedOn.has(day)) latest = storedOn.get(day);
+    cents[day - start] = latest;
   }
+  for (const { from, until, daily } of ordinary)
+    for (let day = Math.max(from, start); day < until && day <= today; day++) cents[day - start] = valueOn(daily, day);
+  if (held?.cents !== undefined) cents[today - start] = held.cents;
   return { start, cents };
 }
 
@@ -255,7 +302,7 @@ function worthOf(data: MoneyData, transactions: Transaction[], today: string): P
   const todayNumber = dayNumber(today);
   const heldBy = holdingsByAccount(data.investments);
   const balancesOf = groupBy(data.balances.filter((b) => b.on <= today).sort(byDay), (b) => b.accountId);
-  const storedOf = groupBy(data.investmentValues?.filter((v) => v.on <= today) ?? [], (v) => v.accountId);
+  const storedOf = groupBy((data.investmentValues ?? []).filter((v) => v.on <= today).sort(byDay), (v) => v.accountId);
   const movesOf = groupBy(transactions, (t) => t.accountId);
 
   const worked = data.accounts.map(({ balance: _, ...account }) => {
@@ -265,7 +312,7 @@ function worthOf(data: MoneyData, transactions: Transaction[], today: string): P
     const daily = dailyValues({ balances, moves: movesOf.get(account.id) ?? [], stored, held }, todayNumber);
     // A value stored earlier today doesn't stand in for a price that is missing now.
     const cents = held ? held.cents : valueOn(daily, todayNumber);
-    const isFromHoldings = held !== undefined || stored.some((v) => v.on === today);
+    const isFromHoldings = held !== undefined || stored.some((v) => v.on === today && v.cents !== null);
     const on = isFromHoldings ? today : balances.at(-1)?.on;
     return { daily, account: { ...account, ...(cents !== undefined && on && { balance: { cents, on } }) } };
   });

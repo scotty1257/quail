@@ -549,6 +549,57 @@ describe('net worth', () => {
       expect(from('2026-03-03', held)).toEqual({ 1: 700, 2: 700, 3: 400, 4: 500, 5: 500, 6: 600 });
     });
 
+    describe('when an end mark says which day the holdings went', () => {
+      const only2 = { accounts: accounts.slice(1, 2), balances: [known(2, '2026-03-05', 700)] };
+      const mark = (on: string) => ({ accountId: 2, on, cents: null });
+
+      it('is an ordinary account from the mark to the next holdings', () => {
+        const investmentValues = [known(2, '2026-03-03', 1000), mark('2026-03-05'), known(2, '2026-03-08', 900)];
+        const o = of({ ...only2, investmentValues, investments: portfolio([2, 900]) }, '2026-03-08');
+        expect(points(o)).toEqual({ 3: 1000, 4: 1000, 5: 700, 6: 700, 7: 700, 8: 900 });
+        // Bought back today, with nothing stored yet.
+        const today = of({
+          ...only2,
+          investmentValues: investmentValues.slice(0, 2),
+          investments: portfolio([2, 900]),
+        });
+        expect(points(today)).toEqual({ 3: 1000, 4: 1000, 5: 700, 6: 900 });
+        // The same without a price: today isn't known.
+        const unpriced = of({ ...only2, investmentValues: investmentValues.slice(0, 2), investments: portfolio([2]) });
+        expect(points(unpriced)).toEqual({ 3: 1000, 4: 1000, 5: 700 });
+        expect(unpriced.accounts[0]).not.toHaveProperty('balance');
+      });
+
+      it('counts only balances from the mark on and by the next first day', () => {
+        const values = (on: string) =>
+          points(
+            of(
+              {
+                ...only2,
+                balances: [known(2, '2026-03-04', 50), known(2, on, 700)],
+                transactions: ['2026-03-01', '2026-03-07'].map((day) => tx(day, -100, undefined, { accountId: 2 })),
+                investmentValues: [known(2, '2026-03-03', 1000), mark('2026-03-05'), known(2, '2026-03-08', 900)],
+                investments: portfolio([2, 900]),
+              },
+              '2026-03-09',
+            ),
+          );
+        // Run back from the 8th to the mark, and no further.
+        expect(values('2026-03-08')).toEqual({ 3: 1000, 4: 1000, 5: 800, 6: 800, 7: 700, 8: 900, 9: 900 });
+        expect(values('2026-03-09')).toEqual({ 3: 1000, 4: 1000, 8: 900, 9: 900 });
+      });
+
+      it('shows the balance typed since, or none', () => {
+        const investmentValues = [known(2, '2026-03-03', 1000), mark('2026-03-06')];
+        const before = of({ ...only2, investmentValues });
+        expect(points(before)).toEqual({ 3: 1000, 4: 1000, 5: 1000 });
+        expect(before.accounts[0]).not.toHaveProperty('balance');
+        const after = of({ ...only2, balances: [known(2, '2026-03-06', 700)], investmentValues }, '2026-03-07');
+        expect(points(after)).toEqual({ 3: 1000, 4: 1000, 5: 1000, 6: 700, 7: 700 });
+        expect(after.accounts[0]?.balance).toEqual({ cents: 700, on: '2026-03-06' });
+      });
+    });
+
     it('ignores stored values after today', () => {
       const o = of({ investmentValues, investments: portfolio([2, 1], [3, 2]) }, '2026-03-02');
       expect(cents(o)).toEqual([1230, 1003]);

@@ -1,0 +1,331 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closeMoneyDb } from '../src/money/db';
+import { addHolding, portfolio, resetPrices } from '../src/money/prices';
+import {
+  listHoldings,
+  listInvestmentValues,
+  removeAccount,
+  removeHolding,
+  saveAccount,
+  setCurrency,
+} from '../src/money/records';
+import { chartReply, FakeYahoo, type Json } from './fake-yahoo';
+
+/** What holdings are worth, at Yahoo's prices or the last ones known, and what is stored of it by day. */
+
+const MINUTE = 60_000;
+const yahoo = new FakeYahoo();
+let isDown: boolean;
+let accountId: number;
+
+beforeEach(() => {
+  yahoo.reset();
+  resetPrices();
+  isDown = false;
+  vi.stubEnv('TZ', 'America/New_York');
+  vi.stubEnv('QUAIL_MONEY_DB', join(mkdtempSync(join(tmpdir(), 'quail-prices-')), 'money.db'));
+  // 8 PM in New York, when it is already the 5th in UTC.
+  vi.useFakeTimers({ now: Date.parse('2026-03-05T01:00:00Z'), toFake: ['Date'] });
+  vi.stubGlobal('fetch', async (input: string | URL) => {
+    const url = new URL(String(input));
+    const reply = yahoo.reply(url);
+    if (isDown) throw new TypeError('fetch failed');
+    return reply;
+  });
+  setCurrency('USD');
+  accountId = saveAccount({ name: 'Broker', kind: 'investment' }).id;
+  price('AAPL', 100);
+  price('MSFT', 10.5);
+});
+afterEach(() => {
+  closeMoneyDb();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+const signal = new AbortController().signal;
+function price(symbol: string, regularMarketPrice: number, meta: Json = {}): void {
+  yahoo.charts[symbol] = chartReply({ symbol, longName: `${symbol} Inc.`, regularMarketPrice, ...meta });
+}
+const add = (symbol: string, units = '1', more: { id?: number; accountId?: number; costCents?: number } = {}) =>
+  addHolding({ accountId, symbol, units, costCents: 5000, ...more }, signal);
+const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+const onDay = (day: string) => vi.setSystemTime(Date.parse(`${day}T17:00:00Z`));
+const broker = (name: string) => saveAccount({ name, kind: 'investment' }).id;
+
+describe('adding a holding', () => {
+  it('finds the symbol, and saves with it', async () => {
+    yahoo.searches.apple = { quotes: [{ symbol: 'AAPL', quoteType: 'EQUITY', longname: 'Apple Inc.' }] };
+    const saved = await add('apple', '1.5');
+    expect(saved).toEqual({ id: saved.id, accountId, symbol: 'AAPL', units: '1.5', costCents: 5000 });
+    expect(listHoldings()).toEqual([saved]);
+  });
+
+  it('changes one, and takes its own symbol as it is', async () => {
+    // Typed alone, CORN means the future.
+    yahoo.searches.teucrium = { quotes: [{ symbol: 'CORN', quoteType: 'ETF', longname: 'Teucrium Corn' }] };
+    price('CORN', 18);
+    const { id } = await add('teucrium');
+    expect(await add('CORN', '3', { id })).toEqual({ id, accountId, symbol: 'CORN', units: '3', costCents: 5000 });
+    expect(listHoldings()).toHaveLength(1);
+  });
+
+  it.each(['0', '0.000', '-1', '1,5', '1e3', '', '0.123456789', 'ten'])('refuses the amount "%s"', async (units) => {
+    await expect(add('AAPL', units)).rejects.toThrow(
+      'The amount has to be a number above zero with at most 8 decimals, like 1.5.',
+    );
+    expect(yahoo.asked).toEqual([]);
+  });
+
+  it('refuses an account that is not for investments, or is gone', async () => {
+    const checking = saveAccount({ name: 'Current', kind: 'checking' }).id;
+    await expect(add('AAPL', '1', { accountId: checking })).rejects.toThrow(
+      'Current is not an investment account. Choose one that is, or add one.',
+    );
+    await expect(add('AAPL', '1', { accountId: 999 })).rejects.toThrow('That account is no longer there.');
+    expect(yahoo.asked).toEqual([]);
+  });
+
+  it('refuses another currency, an unknown symbol and one it cannot check', async () => {
+    price('SAP.DE', 200, { currency: 'EUR' });
+    await expect(add('SAP.DE')).rejects.toThrow(
+      'SAP.DE is priced in EUR, and your money is in USD. Choose a listing priced in USD.',
+    );
+    await expect(add('NOPE')).rejects.toThrow('No market symbol found for "NOPE". Try the ticker.');
+    isDown = true;
+    await expect(add('AAPL')).rejects.toThrow('Could not reach Yahoo Finance. Check the connection and ask again.');
+    expect(listHoldings()).toEqual([]);
+  });
+
+  it('saves nothing once aborted', async () => {
+    const stop = new AbortController();
+    const adding = addHolding({ accountId, symbol: 'AAPL', units: '1', costCents: 1 }, stop.signal);
+    stop.abort();
+    await expect(adding).rejects.toThrow();
+    expect(listHoldings()).toEqual([]);
+  });
+
+  it('takes a price in hundredths as its currency', async () => {
+    removeAccount(accountId);
+    setCurrency('GBP');
+    accountId = broker('ISA');
+    price('VOD.L', 72.46, { currency: 'GBp' });
+    await add('VOD.L', '1000');
+    expect((await portfolio(signal))?.holdings[0]).toMatchObject({ price: 0.7246, cents: 72460 });
+  });
+});
+
+describe('the portfolio', () => {
+  it('is undefined without holdings', async () => {
+    expect(await portfolio(signal)).toBeUndefined();
+  });
+
+  it('adds up what the holdings are worth', async () => {
+    const [apple, microsoft] = [await add('AAPL', '2'), await add('MSFT', '3', { costCents: 3000 })];
+    expect(await portfolio(signal)).toEqual({
+      cents: 23150,
+      costCents: 8000,
+      asOf: Date.now(),
+      holdings: [
+        { ...apple, name: 'AAPL Inc.', price: 100, cents: 20000 },
+        { ...microsoft, name: 'MSFT Inc.', price: 10.5, cents: 3150 },
+      ],
+    });
+  });
+
+  it.each([
+    ['1', 1.005, 101], // 1.005 * 100 is 100.49999999999999 in floating point
+    ['0.00000001', 500_000, 1], // half a cent
+    ['0.00000001', 499_999, 0],
+    ['123456789.12345678', 0.07, 864197524],
+    ['3000000', 1.5e-7, 45],
+  ])('works out %s units at %d exactly', async (units, at, cents) => {
+    price('AAPL', at);
+    await add('AAPL', units);
+    expect((await portfolio(signal))?.cents).toBe(cents);
+  });
+
+  it('rounds a price below zero away from zero too', async () => {
+    price('CL=F', -0.125, { instrumentType: 'FUTURE' });
+    await add('oil', '1');
+    expect((await portfolio(signal))?.cents).toBe(-13);
+  });
+
+  it('asks once for each symbol, and not again for 15 minutes', async () => {
+    await add('AAPL');
+    await add('AAPL', '2', { accountId: broker('Other') });
+    await add('MSFT');
+    await portfolio(signal);
+    later(14 * MINUTE);
+    await portfolio(signal);
+    expect(yahoo.chartsAsked).toEqual(['AAPL 1d', 'MSFT 1d']);
+    later(MINUTE);
+    await Promise.all([portfolio(signal), portfolio(signal)]);
+    expect(yahoo.chartsAsked).toEqual(['AAPL 1d', 'MSFT 1d', 'AAPL 1d', 'MSFT 1d']);
+  });
+
+  it('sends Yahoo the symbols and nothing else', async () => {
+    await add('AAPL', '17.25', { costCents: 987654 });
+    await portfolio(signal);
+    expect(yahoo.asked.map(String)).toEqual([
+      'https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=5m',
+    ]);
+  });
+
+  it('uses the last price when Yahoo fails, says so, and waits a minute to ask again', async () => {
+    await add('AAPL');
+    const fetchedAt = Date.now();
+    later(20 * MINUTE);
+    await add('MSFT');
+    yahoo.charts.AAPL = 500;
+    const worth = await portfolio(signal);
+    expect(worth?.asOf).toBe(fetchedAt);
+    expect(worth?.holdings[0]).toMatchObject({ price: 100, cents: 10000, stale: true });
+    expect(worth?.holdings[1]).not.toHaveProperty('stale');
+    const asked = yahoo.asked.length;
+    later(MINUTE - 1);
+    await portfolio(signal);
+    expect(yahoo.asked).toHaveLength(asked);
+    price('AAPL', 120);
+    later(1);
+    expect((await portfolio(signal))?.holdings[0]).toEqual(expect.not.objectContaining({ stale: true }));
+    expect((await portfolio(signal))?.holdings[0]?.price).toBe(120);
+  });
+
+  it('leaves a holding without any usable price out of both sums, and keeps it in the list', async () => {
+    await add('AAPL');
+    const held = await add('MSFT', '1', { costCents: 700 });
+    later(20 * MINUTE);
+    price('MSFT', 9, { currency: 'EUR' }); // moved to another listing: never counted as dollars
+    const worth = await portfolio(signal);
+    expect(worth).toMatchObject({ cents: 10000, costCents: 5000 });
+    expect(worth?.holdings[1]).toEqual({ ...held, name: 'MSFT Inc.' });
+    price('AAPL', 9, { currency: 'EUR' });
+    later(20 * MINUTE);
+    expect(await portfolio(signal)).not.toHaveProperty('asOf');
+  });
+
+  it('ends only the wait of the caller that stopped', async () => {
+    await add('AAPL');
+    later(20 * MINUTE);
+    const stop = new AbortController();
+    const [stopped, other] = [portfolio(stop.signal), portfolio(signal)];
+    stop.abort();
+    await expect(stopped).rejects.toThrow();
+    expect((await other)?.holdings[0]).not.toHaveProperty('stale');
+    expect(yahoo.asked).toHaveLength(2);
+  });
+});
+
+describe('values by day', () => {
+  const values = () => listInvestmentValues().map((v) => [v.accountId, v.on, v.cents]);
+
+  it("keeps one for each account and day, the local day's latest", async () => {
+    await add('AAPL');
+    const other = broker('Other');
+    await add('MSFT', '2', { accountId: other });
+    expect(values()).toEqual([]);
+    await portfolio(signal);
+    price('AAPL', 110);
+    later(20 * MINUTE);
+    await portfolio(signal);
+    const first = [
+      [accountId, '2026-03-04', 11000],
+      [other, '2026-03-04', 2100],
+    ];
+    expect(values()).toEqual(first);
+    onDay('2026-03-05');
+    await portfolio(signal);
+    expect(values()).toEqual([...first, [accountId, '2026-03-05', 11000], [other, '2026-03-05', 2100]]);
+  });
+
+  it('keeps none for an account with an old price, or one fetched before midnight', async () => {
+    await add('AAPL');
+    await add('MSFT');
+    const other = broker('Other');
+    await add('AAPL', '1', { accountId: other });
+    later(20 * MINUTE);
+    yahoo.charts.MSFT = 500;
+    await portfolio(signal);
+    expect(values()).toEqual([[other, '2026-03-04', 10000]]);
+    vi.setSystemTime(Date.parse('2026-03-05T04:55:00Z'));
+    await portfolio(signal);
+    later(10 * MINUTE);
+    await portfolio(signal);
+    expect(values()).toEqual([[other, '2026-03-04', 10000]]);
+  });
+
+  it('ends them when the last holding goes, and not before', async () => {
+    const [apple, microsoft] = [await add('AAPL'), await add('MSFT')];
+    await portfolio(signal);
+    onDay('2026-03-06');
+    await portfolio(signal);
+    removeHolding(apple.id);
+    expect(values().at(-1)).toEqual([accountId, '2026-03-06', 11050]);
+    removeHolding(microsoft.id);
+    const ended = [
+      [accountId, '2026-03-04', 11050],
+      [accountId, '2026-03-06', null],
+    ];
+    expect(values()).toEqual(ended);
+    // Added again the same day, it takes the mark away, and its value takes the place.
+    const again = await add('AAPL', '3');
+    expect(values()).toEqual(ended.slice(0, 1));
+    await portfolio(signal);
+    expect(values()).toEqual([ended[0], [accountId, '2026-03-06', 30000]]);
+    removeHolding(again.id);
+    expect(values()).toEqual(ended);
+  });
+
+  it('ends those of the account a holding moved away from', async () => {
+    const { id } = await add('AAPL');
+    await portfolio(signal);
+    onDay('2026-03-06');
+    const other = broker('Other');
+    await add('AAPL', '1', { id, accountId: other });
+    await portfolio(signal);
+    expect(values()).toEqual([
+      [accountId, '2026-03-04', 10000],
+      [accountId, '2026-03-06', null],
+      [other, '2026-03-06', 10000],
+    ]);
+  });
+
+  it('forgets those that began the day the last holding went, but not the ones before', async () => {
+    const first = await add('AAPL');
+    await portfolio(signal);
+    removeHolding(first.id);
+    expect(values()).toEqual([]);
+    const second = await add('AAPL');
+    await portfolio(signal);
+    onDay('2026-03-06');
+    removeHolding(second.id);
+    const ended = values();
+    onDay('2026-03-08');
+    const slip = await add('AAPL');
+    await portfolio(signal);
+    removeHolding(slip.id);
+    expect(values()).toEqual(ended);
+  });
+
+  it('keeps no value of a holding that went while its price was asked for', async () => {
+    const { id } = await add('AAPL');
+    await portfolio(signal);
+    onDay('2026-03-06');
+    const asking = portfolio(signal);
+    removeHolding(id);
+    expect(await asking).toBeUndefined();
+    expect(values().at(-1)).toEqual([accountId, '2026-03-06', null]);
+  });
+
+  it('go with their account', async () => {
+    await add('AAPL');
+    await portfolio(signal);
+    removeAccount(accountId);
+    expect(values()).toEqual([]);
+  });
+});

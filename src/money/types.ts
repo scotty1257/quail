@@ -53,8 +53,8 @@ export interface Holding {
 export interface Portfolio {
   cents: number;
   costCents: number;
-  /** When the prices were fetched. */
-  asOf: number;
+  /** When the oldest price in it was fetched; absent when no holding has one. */
+  asOf?: number;
   holdings: (Holding & { name: string; price?: number; cents?: number; stale?: true })[];
 }
 

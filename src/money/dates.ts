@@ -1,9 +1,15 @@
 /**
  * Sums on `YYYY-MM-DD` days and `YYYY-MM` months. Days are counted in UTC, so neither a time zone nor a clock change can
- * move one. This module imports nothing, so the browser page can use it too.
+ * move one; only localDay reads the clock's zone. This module imports nothing, so the browser page can use it too.
  */
 
 const DAY_MS = 86_400_000;
+
+/** The day it is on this machine at a moment in ms. */
+export function localDay(at: number): string {
+  const date = new Date(at);
+  return dayOf(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS);
+}
 
 /** The day as a number that goes up by one a day. */
 export const dayNumber = (on: string): number =>

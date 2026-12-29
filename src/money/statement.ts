@@ -30,14 +30,19 @@ function isReference(word: string, index: number): boolean {
  */
 export function merchantOf(description: string): string {
   const plain = description.replace(/\s+/g, ' ').trim();
-  const words = plain
+  return (nameWords(plain).join(' ') || plain)
+    .toLowerCase()
+    .replace(/(^|[^\p{L}\p{N}'’.])\p{L}/gu, (start) => start.toUpperCase());
+}
+
+/** Whether merchantOf found a name. Without one it gives the description itself, which can be a date or an account. */
+export const hasName = (merchant: string): boolean => nameWords(merchant).length > 0;
+
+const nameWords = (plain: string): string[] =>
+  plain
     .replace(PREFIX, '')
     .replace(NAMED_DAY, ' ')
     .replace(/\*\S*\d\S*/g, ' ') // AMZN MKTP US*2A3BC4D5E
     .split(/[\s*]+/)
     .filter(Boolean)
     .filter((word, i) => !isReference(word, i));
-  return (words.join(' ') || plain)
-    .toLowerCase()
-    .replace(/(^|[^\p{L}\p{N}'’.])\p{L}/gu, (start) => start.toUpperCase());
-}

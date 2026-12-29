@@ -1,3 +1,4 @@
+import { localDay } from './dates';
 import { getMoneyDb, inMoneyTransaction } from './db';
 import {
   type Account,
@@ -215,6 +216,40 @@ export function removeRule(id: number): boolean {
   return changed('DELETE FROM rules WHERE id = ?', id);
 }
 
+/** Gives the rows without a category the one of their merchant's rule. */
+export function applyRules(): void {
+  run(
+    `UPDATE transactions SET suggested = 0, category = (SELECT category FROM rules WHERE merchant = transactions.merchant)
+     WHERE category IS NULL AND merchant IN (SELECT merchant FROM rules)`,
+  );
+}
+
+/** A merchant's transactions in one direction. */
+export interface MerchantMoves {
+  merchant: string;
+  isOut: boolean;
+}
+
+/** Whose transactions have no category, transfers aside, latest first. */
+export function uncategorisedMerchants(): MerchantMoves[] {
+  return all<{ merchant: string; out: number }>(
+    `SELECT merchant, cents < 0 AS out FROM transactions WHERE category IS NULL AND transfer_id IS NULL
+     GROUP BY merchant, out ORDER BY max(day) DESC, merchant, out DESC`,
+  ).map(({ merchant, out }) => ({ merchant, isOut: out === 1 }));
+}
+
+/** Gives the category as a suggestion to those of the transactions that still have none. Returns how many. */
+export function suggestCategory({ merchant, isOut }: MerchantMoves, category: string): number {
+  const { changes } = run(
+    `UPDATE transactions SET category = ?, suggested = 1
+     WHERE merchant = ? AND (cents < 0) = ? AND category IS NULL AND transfer_id IS NULL`,
+    category,
+    merchant,
+    Number(isOut),
+  );
+  return Number(changes);
+}
+
 /** The monthly limits, by category. */
 export function listBudgets(): Budget[] {
   return all<Budget>('SELECT category, cents FROM budgets ORDER BY category').map((row) => ({ ...row }));
@@ -239,22 +274,100 @@ export function listHoldings(): Holding[] {
   ).map((row) => ({ ...row }));
 }
 
-/** Adds a holding, or changes the one with `id`. */
+/**
+ * Adds a holding, or changes the one with `id`. When that moves the last one out of an account, the account's values end
+ * today; one added to an account whose values ended today lets them go on.
+ */
 export function saveHolding(holding: Omit<Holding, 'id'> & { id?: number }): Holding {
   const { id, accountId, symbol, units, costCents } = holding;
   const values = [accountId, symbol, units, costCents];
-  if (id === undefined) {
-    const added = run('INSERT INTO holdings(account_id, symbol, units, cost_cents) VALUES (?, ?, ?, ?)', ...values);
-    return { id: Number(added.lastInsertRowid), accountId, symbol, units, costCents };
-  }
-  const sql = 'UPDATE holdings SET account_id = ?, symbol = ?, units = ?, cost_cents = ? WHERE id = ?';
-  if (!changed(sql, ...values, id)) throw new Error('That holding is no longer there.');
-  return { id, accountId, symbol, units, costCents };
+  return inMoneyTransaction(() => {
+    run(
+      'DELETE FROM investment_values WHERE account_id = ? AND day = ? AND cents IS NULL',
+      accountId,
+      localDay(Date.now()),
+    );
+    if (id === undefined) {
+      const added = run('INSERT INTO holdings(account_id, symbol, units, cost_cents) VALUES (?, ?, ?, ?)', ...values);
+      return { id: Number(added.lastInsertRowid), accountId, symbol, units, costCents };
+    }
+    const before = get<{ accountId: number }>('SELECT account_id AS accountId FROM holdings WHERE id = ?', id);
+    if (!before) throw new Error('That holding is no longer there.');
+    run('UPDATE holdings SET account_id = ?, symbol = ?, units = ?, cost_cents = ? WHERE id = ?', ...values, id);
+    endValues(before.accountId);
+    return { id, accountId, symbol, units, costCents };
+  });
 }
 
-/** Removes the holding. Whether there was one. */
+/** Removes the holding; when it was its account's last, the account's values end today. Whether there was one. */
 export function removeHolding(id: number): boolean {
-  return changed('DELETE FROM holdings WHERE id = ?', id);
+  return inMoneyTransaction(() => {
+    const removed = get<{ accountId: number }>(
+      'DELETE FROM holdings WHERE id = ? RETURNING account_id AS accountId',
+      id,
+    );
+    if (removed) endValues(removed.accountId);
+    return removed !== undefined;
+  });
+}
+
+/**
+ * Marks today as the day the account's holdings were gone, if they are. Values that only began today are deleted
+ * without a mark: the holding was a slip.
+ */
+function endValues(accountId: number): void {
+  if (get('SELECT 1 FROM holdings WHERE account_id = ?', accountId)) return;
+  const today = localDay(Date.now());
+  run('DELETE FROM investment_values WHERE account_id = ? AND day >= ?', accountId, today);
+  const last = get<{ cents: number | null }>(
+    'SELECT cents FROM investment_values WHERE account_id = ? ORDER BY day DESC LIMIT 1',
+    accountId,
+  );
+  if (last && last.cents !== null) saveInvestmentValue(accountId, today, null);
+}
+
+/** What the account's holdings are worth on a day, in place of what was stored for it; null: they are gone. */
+export function saveInvestmentValue(accountId: number, on: string, cents: number | null): void {
+  run(
+    `INSERT INTO investment_values(account_id, day, cents) VALUES (?, ?, ?)
+     ON CONFLICT(account_id, day) DO UPDATE SET cents = excluded.cents`,
+    accountId,
+    on,
+    cents,
+  );
+}
+
+/** What each account's holdings were worth by day, oldest first; null on the day they were gone. */
+export function listInvestmentValues(): { accountId: number; on: string; cents: number | null }[] {
+  return all<{ accountId: number; on: string; cents: number | null }>(
+    'SELECT account_id AS accountId, day AS "on", cents FROM investment_values ORDER BY day, account_id',
+  ).map((row) => ({ ...row }));
+}
+
+/** A symbol's last known price. */
+export interface Price {
+  name: string;
+  currency: string;
+  /** In whole units of the currency: pounds, not pence. */
+  price: number;
+  /** When it was fetched, in ms. */
+  at: number;
+}
+
+export function getPrice(symbol: string): Price | undefined {
+  const row = get<Price>('SELECT name, currency, price, fetched AS at FROM prices WHERE symbol = ?', symbol);
+  return row && { ...row };
+}
+
+export function savePrice(symbol: string, { name, currency, price, at }: Price): void {
+  run(
+    'INSERT OR REPLACE INTO prices(symbol, name, currency, price, fetched) VALUES (?, ?, ?, ?, ?)',
+    symbol,
+    name,
+    currency,
+    price,
+    at,
+  );
 }
 
 const setting = (key: string) => get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key)?.value;
