@@ -1,6 +1,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
+import { flowchartSource } from '../../src/util/flowchart';
 import { latexToUnicode } from '../../src/util/latex';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions, planText, showWholePlan } from '../../src/util/mdtext';
@@ -43,6 +44,8 @@ interface Draw {
   inBlock?: boolean;
   /** The block a streaming answer ends in: a table there is still coming in, so it has no copy to give yet. */
   growing?: Token;
+  /** A plan to approve: a flowchart shows as its source, since a drawing leaves out what is in its comments. */
+  plan?: boolean;
   /** Drawing a table's cell: its words so far, for Copy table. */
   cell?: string[];
 }
@@ -80,7 +83,7 @@ export function Markdown({
   const tokens = LEXER.lexer(plan ? planText(text) : answerText(plainBreaks(text)));
   if (plan) showWholePlan(tokens, LEXER);
   else keepUnusedDefinitions(tokens, LEXER);
-  const draw: Draw = { offset: 0, cuts, now: Date.now(), sources, growing: cuts && lastBlock(tokens) };
+  const draw: Draw = { offset: 0, cuts, now: Date.now(), sources, growing: cuts && lastBlock(tokens), plan };
   return <div className="md">{blocks(tokens, draw)}</div>;
 }
 
@@ -249,13 +252,14 @@ function paragraph(words: ReactNode, key: number, d: Draw): ReactNode {
 /**
  * A fenced code block, counted whole into the rendered length (its code stays one text node, which its colours need,
  * so it is never split). It rises into place when it starts after a recent cut: it arrived with the text streaming in.
+ * A flowchart's drawing takes the place of its code, which stays in the page's text, so it counts the same.
  */
 function code(t: Tokens.Code, key: number, d: Draw): ReactNode {
   const lang = t.lang || undefined;
   const start = d.offset;
   d.offset += codeBlockText(t.text, lang).length;
   const rise = recentCuts(d.cuts ?? [], d.now).some((c) => c.at <= start);
-  return <CodeBlock key={key} text={t.text} lang={lang} rise={rise} />;
+  return <CodeBlock key={key} text={t.text} lang={lang} rise={rise} chart={d.plan ? undefined : flowchartSource(t)} />;
 }
 
 /**

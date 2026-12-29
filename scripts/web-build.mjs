@@ -22,8 +22,9 @@ const KATEX_LICENSE = fileURLToPath(new URL('../node_modules/katex/LICENSE', imp
  * by path the first time it opens: app.js carries none of ghostty-web (about 1.3 MB with its WASM, inlined as bytes
  * by the binary loader), and quail web, which never shows a terminal, never fetches it. A separate entry rather than
  * code splitting, because splitting would move code app.js and viewer.js share into chunks the viewer's server
- * (src/web/viewerserver.ts) doesn't serve. KaTeX's stylesheet (imported by web/src/math.tsx, so app.css alone has
- * it) goes through katexFonts, which points its fonts at /fonts/ too.
+ * (src/web/viewerserver.ts) doesn't serve. Mermaid's flowcharts (web/src/flowchart/draw.ts → flowchart.js) are a
+ * fifth, imported by path the first time an answer holds one, for the same reasons. KaTeX's stylesheet (imported by
+ * web/src/math.tsx, so app.css alone has it) goes through katexFonts, which points its fonts at /fonts/ too.
  */
 export function webBuildOptions(outdir) {
   return {
@@ -32,6 +33,7 @@ export function webBuildOptions(outdir) {
       viewer: 'web/src/viewer-page.tsx',
       'voice-worklet': 'web/src/voice/worklet.ts',
       terminal: 'web/src/terminal/emulator.ts',
+      flowchart: 'web/src/flowchart/draw.ts',
     },
     outdir,
     bundle: true,

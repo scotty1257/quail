@@ -28,7 +28,8 @@ const WEB = join(ROOT, 'web', 'src');
  * protocol schemas, marked for Markdown, Astryx for the components and the neutral theme, and Iconoir for the app's
  * own icons (web/src/icons.ts); three draws the 3D viewer's part with WebGL;
  * ghostty-web (and its WASM) is the Quail app's terminal emulator, imported by web/src/terminal/emulator.ts alone;
- * KaTeX (and its stylesheet) typesets math in answers, imported by web/src/math.tsx.
+ * KaTeX (and its stylesheet) typesets math in answers, imported by web/src/math.tsx;
+ * Mermaid draws flowcharts, imported by web/src/flowchart/draw.ts alone.
  */
 const PACKAGES = new Set([
   'three',
@@ -43,6 +44,8 @@ const PACKAGES = new Set([
   'ghostty-web/ghostty-vt.wasm',
   'katex',
   'katex/dist/katex-swap.css',
+  '@mermaid-js/mermaid-base',
+  '@mermaid-js/diagram-flowchart',
 ]);
 const isAllowedPackage = (spec: string) =>
   PACKAGES.has(spec) || spec.startsWith('@astryxdesign/core/') || spec === '@astryxdesign/theme-neutral/built';
@@ -95,6 +98,19 @@ describe('the browser client', () => {
       path.endsWith('terminal.js'),
     );
     expect(terminalOutput?.[1].imports).toEqual([]);
+    // Mermaid's flowcharts are one too, loaded by path when an answer holds one, by quail web and the app alike.
+    const flowchart = result.outputFiles?.find((f) => f.path.endsWith('/flowchart.js'))?.text ?? '';
+    expect(flowchart).toMatch(/export\s*\{[^}]*\bdrawFlowchart\b/);
+    const outputs = Object.entries(result.metafile?.outputs ?? {});
+    expect(outputs.find(([path]) => path.endsWith('/flowchart.js'))?.[1].imports).toEqual([]);
+    const carriers = outputs.filter(([, o]) => Object.keys(o.inputs).some((input) => input.includes('@mermaid-js/')));
+    expect(carriers.map(([path]) => path.split('/').pop())).toEqual(['flowchart.js']);
+  });
+
+  it('imports Mermaid from the flowchart drawer alone', () => {
+    const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
+    const users = files.filter((f) => /from '@mermaid-js/.test(readFileSync(join(WEB, f), 'utf8')));
+    expect(users).toEqual(['flowchart/draw.ts']);
   });
 
   it('imports ghostty-web from the emulator adapter alone', () => {
@@ -125,7 +141,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/engine/protocol, src/art, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
+  it('imports only from src/interaction, src/engine/protocol, src/art, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/flowchart, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -143,6 +159,8 @@ describe('the browser client', () => {
             target === 'src/util/count' ||
             target === 'src/util/duration' ||
             target === 'src/util/exif' ||
+            // Which code blocks are flowcharts, by the terminal's rule. It imports nothing.
+            target === 'src/util/flowchart' ||
             // Math as plain Unicode, for a copied table's cells. It imports nothing.
             target === 'src/util/latex' ||
             // Imports marked, which the page has, and src/util/text, which imports nothing.

@@ -6137,6 +6137,29 @@ button.row-title:disabled {
   grid-template-columns: auto minmax(0, 1fr);
 }
 
+/* A flowchart is drawn in the code's place (CodeBlock's Drawing), and the code stays in the page's text. */
+.code-body[hidden] {
+  display: none;
+}
+
+/*
+ * A flowchart's drawing, in the middle of the block. One wider than the block shrinks to fit as far as its words stay
+ * readable (the image's min-width, from CodeBlock's Drawing), then scrolls across: `safe` keeps its left end in reach.
+ * The image is drawn on the code colour (web/src/flowchart/draw.ts), as the block is.
+ */
+.flowchart {
+  display: flex;
+  align-items: flex-start;
+  justify-content: safe center;
+  padding: var(--spacing-1) var(--spacing-3) var(--spacing-3);
+  overflow-x: auto;
+}
+
+.flowchart > img {
+  max-width: 100%;
+  height: auto;
+}
+
 /*
  * The line numbers: in the code's face, and in the size and leading the theme gives <code>, with the code's own
  * padding above and below, so each number sits on its line. They start where the language label does and stand the
