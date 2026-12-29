@@ -1722,8 +1722,12 @@ function runsIn(forms: string[][]): string | undefined {
   for (const argv of forms) {
     const [program, ...args] = argv;
     // go takes its `-C` right after the subcommand.
-    const own = { env: wrappedCommand(argv)?.own ?? args, git: gitSubcommand(argv)?.globals, go: args.slice(1, 3) };
-    const named = valuesOf(own[program as keyof typeof own] ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
+    const own = new Map([
+      ['env', wrappedCommand(argv)?.own ?? args],
+      ['git', gitSubcommand(argv)?.globals],
+      ['go', args.slice(1, 3)],
+    ]);
+    const named = valuesOf(own.get(program) ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
     if (named.length) folders.add(named.reduce(goesTo));
   }
   return folders.size > 1 ? UNTOLD : [...folders][0];
@@ -3157,19 +3161,21 @@ const withoutQuoted = (text: string) => text.replace(/\\[()]|'[^']*'|"(?:[^"\\$`
 const HANDS_AS_THEY_ARE = /^(?:-(?:[0rtnLP]|[nLP]?\d+)|--null|--no-run-if-empty|\d+)$/;
 
 /** Programs that pass on some of the lines they are given, each as it was, with the options that keep it so. */
-const KEEPS_LINES: Record<string, RegExp> = {
-  cat: /^$/,
-  egrep: /^-[viEFwx]+$/,
-  fgrep: /^-[viEFwx]+$/,
-  grep: /^-[viEFwx]+$/,
-  head: /^-(?:n|n?\d+)$/,
-  sort: /^-[urnVfzRh]+$/,
-  tail: /^-(?:n|n?\d+)$/,
-  uniq: /^-[ud]$/,
-};
+const KEEPS_LINES = new Map(
+  Object.entries({
+    cat: /^$/,
+    egrep: /^-[viEFwx]+$/,
+    fgrep: /^-[viEFwx]+$/,
+    grep: /^-[viEFwx]+$/,
+    head: /^-(?:n|n?\d+)$/,
+    sort: /^-[urnVfzRh]+$/,
+    tail: /^-(?:n|n?\d+)$/,
+    uniq: /^-[ud]$/,
+  }),
+);
 function keepsLines([word = '', ...args]: string[]): boolean {
   const program = programName(word);
-  const kept = KEEPS_LINES[program];
+  const kept = KEEPS_LINES.get(program);
   // The text grep looks for is its only word; another would be a file, whose lines come instead.
   const words = args.filter((a) => !a.startsWith('-') && !/^\d+$/.test(a)).length;
   const isOnlyInput = words <= (program.endsWith('grep') ? 1 : 0);

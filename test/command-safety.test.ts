@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decide, type Rules, suggestRule } from '../src/settings';
-import { classifyCommand } from '../src/tools/classify';
+import { classifyCommand, commandReadTaint } from '../src/tools/classify';
 
 const safe = (command: string) => classifyCommand(command).safe;
 const rules = (allow: string[] = [], deny: string[] = [], ask: string[] = []): Rules => ({ allow, deny, ask });
@@ -123,6 +123,20 @@ describe('classifyCommand: programs and options that run code or write files are
     '   ',
   ])('%j', (command) => {
     expect(safe(command)).toBe(false);
+  });
+});
+
+describe('classifyCommand: a command named like a property every object has', () => {
+  it.each([
+    'constructor',
+    'toString x',
+    '__proto__',
+    'env valueOf x',
+    'ls && hasOwnProperty -C x',
+    'ls | constructor -n 5',
+  ])('is one quail does not know: %s', (command) => {
+    expect(classifyCommand(command, '/tmp').safe).toBe(false);
+    expect(() => commandReadTaint(command, '/tmp')).not.toThrow();
   });
 });
 
