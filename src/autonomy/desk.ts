@@ -40,6 +40,7 @@ import { plainLine } from '../util/text';
 import {
   type Allowable,
   AROUND_ITS_END_MS,
+  ASKS_EACH_TIME,
   allowsAll,
   areInForce,
   endOf,
@@ -422,7 +423,7 @@ class OwnersDesk implements Desk {
     const config = settingsNow(this.config);
     return {
       ...{ now: Date.now(), config, own: ownPlaces(), rules: once(() => rulesNow(config)) },
-      canDo: (kind) => performerFor(kind) !== NOBODY,
+      canDo: (kind) => performerFor(kind) !== NOBODY && !ASKS_EACH_TIME.has(kind),
       canUndo: (kind) => performerFor(kind).undo !== undefined,
     };
   }

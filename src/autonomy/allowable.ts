@@ -10,7 +10,7 @@ import { mostWritten } from '../store/nudges';
 import { displayText, plainLine } from '../util/text';
 import type { EffectRow } from './effect';
 import { type Grant, TELLABLE } from './grant';
-import { specOf } from './kinds';
+import { type Kind, specOf } from './kinds';
 import { NUMBERS } from './numbers';
 import { type GrantDraft, isNameable, offerFor, offerInMission, widened } from './offer';
 import type { Outcome } from './outcomes';
@@ -36,9 +36,15 @@ export interface Look {
   readonly own: OwnPlaces;
   /** The owner's rules (rulesNow). Read when the first row asks for them, and then kept for all the others. */
   rules(): Rules;
-  /** Whether anything does this kind yet. A standing yes for one that nothing does would only be in the way later. */
+  /** Whether quail does this kind by itself once it may. A standing yes for any other would promise what never comes. */
   canDo(kind: string): boolean;
 }
+
+/**
+ * Kinds whose tool asks each time, whatever the owner allowed (EffectDraft.asks). alwaysAsks() has it from the tool for a
+ * card, but there is no call yet for a starter, and none that can be read once the look-up behind it was cleaned away.
+ */
+export const ASKS_EACH_TIME: ReadonlySet<string> = new Set<Kind>(['reminder.done']);
 
 /** The real path of quail's own folder. While there is none, '' refuses every folder. */
 export function ownPlaces(): OwnPlaces {

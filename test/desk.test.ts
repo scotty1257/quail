@@ -1053,32 +1053,39 @@ describe('a starter', () => {
     expect(countIn('grants')).toBe(2);
   });
 
+  /** An event as a look-up of quail's showed it. */
+  const seeEventIn = (calendar: string, canChange = true) => {
+    const times = { allDay: false, start: '2026-12-31 14:00', end: '2026-12-31 14:45' };
+    const data = { ...times, title: 'Dentist', calendar, canChange, repeats: false, guests: 0 };
+    store.see([{ what: 'event', external: `in ${calendar}`, label: OWNER_SAID, data }], NOW);
+  };
+
   it('takes a place only from the list it shows', () => {
-    standIn('reminder.done');
-    const milk = { title: 'Milk', list: 'Groceries', due: null };
-    store.see([{ what: 'reminder', external: 'r1', label: OWNER_SAID, data: milk }], NOW);
-    expect(starter('tick')?.place).toEqual({ label: 'List', typed: false, choices: ['Quail', 'Groceries'] });
-    expect(allow({ starter: 'tick', place: 'Family' })).toEqual({
-      ok: false,
-      text: 'Quail has not seen a list of that name. Choose one of the list.',
-    });
-    expect(allow({ starter: 'tick' })).toEqual({ ok: false, text: 'Choose a list first.' });
+    standIn('event.move');
+    seeEventIn('Home');
+    seeEventIn('Holidays', false);
+    expect(starter('move-events')?.place).toEqual({ label: 'Calendar', typed: false, choices: ['Quail', 'Home'] });
+    for (const place of ['Family', 'Holidays'])
+      expect(allow({ starter: 'move-events', place })).toEqual({
+        ok: false,
+        text: 'Quail has not seen a calendar of that name. Choose one of the list.',
+      });
+    expect(allow({ starter: 'move-events' })).toEqual({ ok: false, text: 'Choose a calendar first.' });
     expect(countIn('grants')).toBe(0);
-    expect(allow({ starter: 'tick', place: 'Groceries' })).toMatchObject({ ok: true });
-    expect(live()).toMatchObject([{ kind: 'reminder.done', scope: 'list:Groceries' }]);
+    expect(allow({ starter: 'move-events', place: 'Home' })).toMatchObject({ ok: true });
+    expect(live()).toMatchObject([{ kind: 'event.move', scope: 'calendar:Home' }]);
   });
 
   it('with a place shows what it gives there before it gives it, and not what it gives elsewhere', () => {
-    standIn('reminder.done');
-    const milk = { title: 'Milk', list: 'Groceries', due: null };
-    store.see([{ what: 'reminder', external: 'r1', label: OWNER_SAID, data: milk }], NOW);
-    const first = desk.allow({ starter: 'tick', place: 'Groceries' }, 'desktop');
+    standIn('event.move');
+    seeEventIn('Home');
+    const first = desk.allow({ starter: 'move-events', place: 'Home' }, 'desktop');
     const said = String((first as { said?: string }).said);
-    expect(said).toContain('Groceries');
+    expect(said).toContain('Home');
     expect(first).toEqual({ ok: false, text: `Read what you would allow now, then press it again: ${said}`, said });
-    expect(desk.allow({ starter: 'tick', place: 'Quail' }, 'desktop', said)).toMatchObject({ ok: false });
+    expect(desk.allow({ starter: 'move-events', place: 'Quail' }, 'desktop', said)).toMatchObject({ ok: false });
     expect(countIn('grants')).toBe(0);
-    expect(desk.allow({ starter: 'tick', place: 'Groceries' }, 'desktop', said)).toMatchObject({ ok: true });
+    expect(desk.allow({ starter: 'move-events', place: 'Home' }, 'desktop', said)).toMatchObject({ ok: true });
     expect(get('SELECT said FROM grants')).toEqual({ said });
   });
 
