@@ -36,6 +36,10 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@mermaid-js/core": "13.0.0",
+    "@mermaid-js/diagram-flowchart": "13.0.0",
+    "@mermaid-js/mermaid-base": "13.0.0",
+    "@mermaid-js/shared": "13.0.0",
     "@simplewebauthn/server": "^14.2.0",
     "@vscode/tree-sitter-wasm": "^0.3.1",
     "chalk": "^6.0.1",
