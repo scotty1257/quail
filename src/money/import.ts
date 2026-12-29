@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { signFits } from './cells';
 import { csvHeader } from './csv';
 import { backUpMoney, getMoneyDb, inMoneyTransaction } from './db';
 import { getCurrency, listAccounts, listRules, setBalance } from './records';
@@ -21,22 +21,13 @@ function headerKey(text: string): string | undefined {
   return header.length ? JSON.stringify(header) : undefined;
 }
 
-/** Reads with the columns given, else the remembered ones, else afresh, also when the remembered ones read nothing. */
-function readFor(accountId: number, text: string, mapping?: CsvMapping): Read {
-  const header = mapping ? undefined : headerKey(text);
-  const remembered = header && rememberedMapping(accountId, header);
-  if (remembered) {
-    const read = readStatement(text, remembered);
-    if (read.kind === 'rows' && read.rows.length) return read;
-  }
-  return readStatement(text, mapping);
-}
-
 /** The statement, once it is sure that it can go into the account. */
 function readable(accountId: number, text: string, mapping?: CsvMapping): Read {
-  if (!listAccounts().some((account) => account.id === accountId))
-    throw new Error('That account is no longer there. Choose another one.');
-  const read = readFor(accountId, text, mapping);
+  const account = listAccounts().find(({ id }) => id === accountId);
+  if (!account) throw new Error('That account is no longer there. Choose another one.');
+  const header = mapping ? undefined : headerKey(text);
+  const remembered = header === undefined ? undefined : rememberedMapping(accountId, header);
+  const read = readStatement(text, mapping, { kind: account.kind, remembered });
   if (read.kind === 'ask') return read;
   if (!read.rows.length) {
     const [first] = read.skipped;
@@ -47,42 +38,100 @@ function readable(accountId: number, text: string, mapping?: CsvMapping): Read {
     );
   }
   const currency = getCurrency();
-  if (currency && read.currency && read.currency !== currency)
+  const { currency: named = currency, currencySign: sign } = read;
+  if (currency && (named !== currency || (sign && !signFits(sign, currency))))
     throw new Error(
-      `This statement is in ${read.currency}, and your accounts are in ${currency}. Import one in ${currency}.`,
+      `This statement is in ${sign ?? named}, and your accounts are in ${currency}. Import one in ${currency}.`,
     );
   return read;
 }
 
-/**
- * What finds each row again in another statement: the bank's id, else its date, amount and description with how many
- * times that same line has occurred in the file, so that two equal coffees on one day are two.
- */
-function keysOf(rows: StatementRow[]): string[] {
-  const occurrences = new Map<string, number>();
-  return rows.map(({ on, cents, description, bankId }) => {
-    if (bankId) return `id:${bankId}`;
-    const line = JSON.stringify([on, cents, description]);
-    const occurrence = (occurrences.get(line) ?? 0) + 1;
-    occurrences.set(line, occurrence);
-    return `row:${createHash('sha256').update(`${line}${occurrence}`).digest('hex')}`;
-  });
+/** A saved transaction, with how each import that contained it gave it. */
+interface Saved {
+  id: number;
+  cents: number;
+  sightings: { on: string; description: string; bankId: string | null }[];
 }
 
-/** The rows that the account doesn't have yet, each with its key. */
-function freshRows(accountId: number, rows: StatementRow[]): { row: StatementRow; key: string }[] {
-  const saved = getMoneyDb()
-    .prepare('SELECT import_key AS key FROM transactions WHERE account_id = ? AND import_key IS NOT NULL')
-    .all(accountId) as { key: string }[];
-  const known = new Set(saved.map((r) => r.key));
-  const keys = keysOf(rows);
-  return rows.flatMap((row, i) => {
-    const key = keys[i]!;
-    if (known.has(key)) return [];
-    known.add(key);
-    return { row, key };
-  });
+/** The account's imported transactions, by amount. */
+function savedByCents(accountId: number): Map<number, Saved[]> {
+  const rows = getMoneyDb()
+    .prepare(
+      `SELECT t.id, t.cents, s.day AS "on", s.description, s.bank_id AS bankId
+       FROM transactions t JOIN sightings s ON s.transaction_id = t.id WHERE t.account_id = ? ORDER BY t.id`,
+    )
+    .all(accountId) as unknown as (Omit<Saved, 'sightings'> & Saved['sightings'][number])[];
+  const byId = new Map<number, Saved>();
+  const byCents = new Map<number, Saved[]>();
+  for (const { id, cents, on, description, bankId } of rows) {
+    let saved = byId.get(id);
+    if (!saved) {
+      byId.set(id, (saved = { id, cents, sightings: [] }));
+      if (!byCents.get(cents)?.push(saved)) byCents.set(cents, [saved]);
+    }
+    saved.sightings.push({ on, description, bankId });
+  }
+  return byCents;
 }
+
+/**
+ * How many days a bank may move a transaction that keeps its id. Further apart it is another one: some banks start
+ * their ids again for each statement, and then the rent is number 1 of the same amount every month.
+ */
+const SAME_ID_DAYS = 5;
+
+const daysApart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+
+const hasSameId = (row: StatementRow, saved: Saved) =>
+  row.bankId !== undefined &&
+  saved.sightings.some((s) => s.bankId === row.bankId && daysApart(s.on, row.on) <= SAME_ID_DAYS);
+
+/**
+ * Whether both are on one day and nothing says that they differ. Two different ids do, and so do two descriptions where
+ * neither has an id; a CSV and an OFX file word the same transaction differently, so between those only the day counts.
+ */
+function mayBeSame(row: StatementRow, saved: Saved): boolean {
+  if (!saved.sightings.some((s) => s.on === row.on)) return false;
+  const alike = saved.sightings.filter((s) => (s.bankId === null) === (row.bankId === undefined));
+  if (!alike.length) return true;
+  return row.bankId === undefined && alike.some((s) => s.on === row.on && s.description === row.description);
+}
+
+const hasSameText = (row: StatementRow, saved: Saved) =>
+  mayBeSame(row, saved) && saved.sightings.some((s) => s.on === row.on && s.description === row.description);
+
+interface Match {
+  row: StatementRow;
+  /** The saved transaction that the row is; undefined for a new one. */
+  savedId?: number;
+}
+
+/**
+ * Finds each row among the account's transactions. Amounts must be equal, and each saved one is taken once, so that two
+ * equal coffees on one day are two. The surest matches are made first, so that a lesser one can't take their place.
+ */
+function matchRows(accountId: number, rows: StatementRow[]): Match[] {
+  const byCents = savedByCents(accountId);
+  const taken = new Set<number>();
+  const matches: Match[] = rows.map((row) => ({ row }));
+  for (const isSame of [hasSameId, hasSameText, mayBeSame])
+    for (const match of matches) {
+      if (match.savedId !== undefined) continue;
+      const saved = byCents.get(match.row.cents)?.find((s) => !taken.has(s.id) && isSame(match.row, s));
+      if (!saved) continue;
+      match.savedId = saved.id;
+      taken.add(saved.id);
+    }
+  return matches;
+}
+
+/** The rows without those that repeat a bank id: ids that differing rows share are gone by now, so it is one row twice. */
+function withoutRepeats(rows: StatementRow[]): StatementRow[] {
+  const seen = new Set<string>();
+  return rows.filter(({ bankId }) => !bankId || (!seen.has(bankId) && seen.add(bankId)));
+}
+
+const freshCount = (matches: Match[]) => matches.filter((m) => m.savedId === undefined).length;
 
 /** How many rows a preview shows. */
 const PREVIEW_SAMPLE = 8;
@@ -91,7 +140,7 @@ const PREVIEW_SAMPLE = 8;
 export function previewImport(accountId: number, text: string, mapping?: CsvMapping): Preview {
   const read = readable(accountId, text, mapping);
   if (read.kind === 'ask') return { fresh: 0, known: 0, skipped: [], sample: [], read };
-  const fresh = freshRows(accountId, read.rows).length;
+  const fresh = freshCount(matchRows(accountId, withoutRepeats(read.rows)));
   return {
     fresh,
     known: read.rows.length - fresh,
@@ -139,7 +188,9 @@ function pairTransfers(): void {
       `SELECT o.id AS out_id, i.id AS in_id FROM transactions o JOIN transactions i
          ON i.day BETWEEN date(o.day, ?) AND date(o.day, ?) AND i.cents = -o.cents AND i.account_id <> o.account_id
        WHERE o.cents < 0 AND o.transfer_id IS NULL AND i.transfer_id IS NULL AND NOT EXISTS (
-         SELECT 1 FROM unpaired_transfers WHERE low_id = min(o.id, i.id) AND high_id = max(o.id, i.id))
+         SELECT 1 FROM unpaired_transfers WHERE out_account = o.account_id AND out_day = o.day
+           AND in_account = i.account_id AND in_day = i.day AND in_cents = i.cents
+           AND out_description = o.description AND in_description = i.description)
        ORDER BY abs(julianday(o.day) - julianday(i.day)), o.day, o.id, i.id`,
     )
     .all(`-${TRANSFER_DAYS} days`, `+${TRANSFER_DAYS} days`) as { out_id: number; in_id: number }[];
@@ -156,39 +207,53 @@ function pairTransfers(): void {
 /**
  * Adds the rows of a statement that the account doesn't have yet, with their merchants and the categories of your
  * rules, keeps the balance it gives, and pairs moves between your accounts. A backup is made first, and it happens
- * whole or not at all. Throws a sentence for a file it refuses.
+ * whole or not at all. There is no `importId`, and nothing to undo, when the file holds nothing new. Throws a sentence
+ * for a file it refuses.
  */
 export function applyImport(
   accountId: number,
   text: string,
   mapping?: CsvMapping,
-): { importId: number; added: number } {
+): { importId?: number; added: number } {
   const read = readable(accountId, text, mapping);
   if (read.kind === 'ask')
     throw new Error(
       read.about === 'dateOrder'
-        ? "This file's dates don't tell whether the day or the month comes first. Choose one, then import it."
-        : "quail can't tell this file's columns apart. Choose them, then import it.",
+        ? "This file's dates don't tell in which order the day, the month and the year come. Choose one, then import it."
+        : "quail can't tell for certain how to read this file's columns. Check them, then import it.",
     );
+  const { balance } = read;
+  const rows = withoutRepeats(read.rows);
+  const newBalance = balance !== undefined && balanceOn(accountId, balance.on) !== balance.cents;
+  if (!newBalance && !freshCount(matchRows(accountId, rows))) return { added: 0 };
   const header = read.mapping && headerKey(text);
   backUpMoney();
   return inMoneyTransaction(() => {
     const importId = addImport(accountId, read, header);
-    if (read.balance) setBalance(accountId, read.balance.cents, read.balance.on);
-    const categories = new Map(listRules().map((rule) => [rule.merchant, rule.category]));
-    const insert = getMoneyDb().prepare(
-      `INSERT INTO transactions(account_id, day, cents, description, merchant, category, import_id, import_key)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    const fresh = freshRows(accountId, read.rows);
-    for (const { row, key } of fresh) {
-      const merchant = merchantOf(row.description);
-      const category = categories.get(merchant) ?? null;
-      insert.run(accountId, row.on, row.cents, row.description, merchant, category, importId, key);
-    }
+    if (balance) setBalance(accountId, balance.cents, balance.on);
+    const matches = matchRows(accountId, rows);
+    addRows(accountId, importId, matches);
     pairTransfers();
-    return { importId, added: fresh.length };
+    return { importId, added: freshCount(matches) };
   });
+}
+
+/** Adds the new rows, and notes for every row that this import contained it. */
+function addRows(accountId: number, importId: number, matches: Match[]): void {
+  const categories = new Map(listRules().map((rule) => [rule.merchant, rule.category]));
+  const insert = getMoneyDb().prepare(
+    `INSERT INTO transactions(account_id, day, cents, description, merchant, category) VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  const sight = getMoneyDb().prepare(
+    'INSERT INTO sightings(transaction_id, import_id, day, description, bank_id) VALUES (?, ?, ?, ?, ?)',
+  );
+  for (const { row, savedId } of matches) {
+    const { on, cents, description, bankId } = row;
+    const merchant = merchantOf(description);
+    const category = categories.get(merchant) ?? null;
+    const id = savedId ?? insert.run(accountId, on, cents, description, merchant, category).lastInsertRowid;
+    sight.run(id, importId, on, description, bankId ?? null);
+  }
 }
 
 interface ImportRow {
@@ -219,15 +284,23 @@ function takeBackBalance(importId: number, row: ImportRow): void {
   }
 }
 
-/** Removes the rows an import added, the balance it set and the columns it remembered. Says how many rows went. */
+/**
+ * Takes an import back: its rows, but for those that another import contained too, the balance it set and the columns it
+ * remembered. Says how many rows went.
+ */
 export function undoImport(importId: number): { removed: number } {
   return inMoneyTransaction(() => {
     const db = getMoneyDb();
     const row = db.prepare('SELECT * FROM imports WHERE id = ?').get(importId) as ImportRow | undefined;
     if (!row) return { removed: 0 };
     takeBackBalance(importId, row);
-    const removed = Number(db.prepare('DELETE FROM transactions WHERE import_id = ?').run(importId).changes);
+    const { changes } = db
+      .prepare(
+        `DELETE FROM transactions WHERE id IN (SELECT transaction_id FROM sightings WHERE import_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM sightings WHERE transaction_id = transactions.id AND import_id <> ?1)`,
+      )
+      .run(importId);
     db.prepare('DELETE FROM imports WHERE id = ?').run(importId);
-    return { removed };
+    return { removed: Number(changes) };
   });
 }

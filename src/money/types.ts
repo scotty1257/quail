@@ -95,6 +95,8 @@ export type Read =
       /** How a CSV file was read. */
       mapping?: CsvMapping;
       currency?: string;
+      /** A sign that several currencies share, such as `$`, when nothing else names the currency. */
+      currencySign?: string;
       balance?: { cents: number; on: string };
     }
   | {

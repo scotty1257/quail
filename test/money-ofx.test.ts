@@ -44,11 +44,25 @@ describe('an OFX statement', () => {
     const read = readStatement(ofx(transaction('0', '-1.00', 'LIDL') + transaction('0', '-2.00', 'ALDI')));
     expect(read).toMatchObject({ rows: [{ cents: -100 }, { cents: -200 }] });
     expect(JSON.stringify(read)).not.toContain('bankId');
+    expect(readStatement(ofx(transaction('0', '-1.00', 'LIDL')))).not.toHaveProperty('rows.0.bankId');
   });
 
   it('skips an amount that is not whole cents', () => {
     const read = readStatement(ofx(transaction('1', '-1.005', 'LIDL')));
     expect(read).toMatchObject({ rows: [], skipped: [{ line: 1 }] });
+  });
+
+  it('skips a positive amount marked as a debit', () => {
+    const read = readStatement(ofx(transaction('1', '1.00', 'LIDL').replace('<DTPOSTED>', '<TRNTYPE>DEBIT<DTPOSTED>')));
+    expect(read).toMatchObject({ rows: [], skipped: [{ line: 1, why: expect.stringMatching(/debit/) }] });
+  });
+
+  it('refuses two accounts that share a number but not a type or bank', () => {
+    const one = (bank: string, type: string) =>
+      `<STMTRS><BANKACCTFROM><BANKID>${bank}<ACCTID>1234<ACCTTYPE>${type}</BANKACCTFROM></STMTRS>`;
+    expect(() => readStatement(`<OFX>${one('1', 'CHECKING')}${one('1', 'SAVINGS')}</OFX>`)).toThrow(/more than one/);
+    expect(() => readStatement(`<OFX>${one('1', 'CHECKING')}${one('2', 'CHECKING')}</OFX>`)).toThrow(/more than one/);
+    expect(() => readStatement(`<OFX>${one('1', 'CHECKING')}${one('1', 'CHECKING')}</OFX>`)).not.toThrow();
   });
 
   it('refuses a file with two accounts, whose rows would be mixed', () => {

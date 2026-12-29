@@ -16,8 +16,10 @@ const BUSY_TIMEOUT_MS = 5000;
  * own. Deleting an account takes its rows with it, and deleting a transaction unpairs its other side.
  *
  * An import keeps how it read a CSV file (`header` and `mapping`, both JSON) and the balance it set, with the one that
- * replaced, so that undoing it can go back to both. `import_key` is what finds a transaction again in another
- * statement. `unpaired_transfers` holds the pairs you split, so that no import makes them again.
+ * replaced, so that undoing it can go back to both. `sightings` holds each transaction as every import that contained it
+ * gave it: that finds it again in another statement, and it goes when the last of those imports is undone.
+ * `unpaired_transfers` holds the pairs you split by what they are, not by id, so that no import makes them again, also
+ * after one was undone.
  */
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL);
@@ -33,21 +35,25 @@ const SCHEMA = `
     id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     day TEXT NOT NULL, cents INTEGER NOT NULL, description TEXT NOT NULL, merchant TEXT NOT NULL, category TEXT,
     suggested INTEGER NOT NULL DEFAULT 0, note TEXT,
-    transfer_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
-    import_id INTEGER REFERENCES imports(id) ON DELETE CASCADE, import_key TEXT
+    transfer_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL
   );
-  CREATE UNIQUE INDEX IF NOT EXISTS transactions_import_key ON transactions(account_id, import_key);
   CREATE INDEX IF NOT EXISTS transactions_cents ON transactions(cents, day);
-  CREATE INDEX IF NOT EXISTS transactions_import ON transactions(import_id);
   CREATE INDEX IF NOT EXISTS transactions_day ON transactions(day DESC, id DESC);
   CREATE INDEX IF NOT EXISTS transactions_account ON transactions(account_id);
   CREATE INDEX IF NOT EXISTS transactions_merchant ON transactions(merchant);
   CREATE INDEX IF NOT EXISTS transactions_transfer ON transactions(transfer_id);
-  CREATE TABLE IF NOT EXISTS unpaired_transfers (
-    low_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
-    high_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE, PRIMARY KEY (low_id, high_id)
+  CREATE TABLE IF NOT EXISTS sightings (
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    import_id INTEGER NOT NULL REFERENCES imports(id) ON DELETE CASCADE,
+    day TEXT NOT NULL, description TEXT NOT NULL, bank_id TEXT, PRIMARY KEY (transaction_id, import_id)
   );
-  CREATE INDEX IF NOT EXISTS unpaired_transfers_high ON unpaired_transfers(high_id);
+  CREATE INDEX IF NOT EXISTS sightings_import ON sightings(import_id);
+  CREATE TABLE IF NOT EXISTS unpaired_transfers (
+    out_account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, out_day TEXT NOT NULL,
+    out_description TEXT NOT NULL, in_account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    in_day TEXT NOT NULL, in_description TEXT NOT NULL, in_cents INTEGER NOT NULL,
+    PRIMARY KEY (out_account, out_day, in_account, in_day, in_cents, out_description, in_description)
+  );
   CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY, merchant TEXT NOT NULL UNIQUE, category TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, cents INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS holdings (

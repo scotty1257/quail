@@ -1,5 +1,19 @@
-import { currencyIn, dateOrderOf, decimalOf, isAmount, isDate, parseCents, parseDate, withoutCurrency } from './cells';
-import type { CsvMapping, Read, SkippedLine, StatementRow } from './types';
+import {
+  BALANCE_ROW,
+  currencyIn,
+  dateOrderOf,
+  dateOrdersIn,
+  decimalsIn,
+  isAmount,
+  isBalance,
+  isDate,
+  parseCents,
+  parseDate,
+  signFits,
+  signIn,
+  withoutCurrency,
+} from './cells';
+import type { AccountKind, CsvMapping, Read, SkippedLine, StatementRow } from './types';
 
 /** Reads a bank's CSV export: text in, rows out. */
 
@@ -125,6 +139,21 @@ interface Table {
   /** Empty when the file has none. */
   header: string[];
   lines: Line[];
+  /** Lines with more or fewer cells than the others, as an unquoted comma makes: their cells may have shifted. */
+  misfits: Line[];
+}
+
+/**
+ * How many cells a line has: as many as the header, unless more transactions share another number, since some banks end
+ * every line but the header in a comma, or leave out an empty end. That number is the fewest there is: a shifted cell
+ * can only make a line longer.
+ */
+function cellsPerLine(header: string[], lines: Line[]): number {
+  const widths = lines.filter(isTransaction).map(({ cells }) => cells.length);
+  const fewest = widths.reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY);
+  if (!header.length) return fewest;
+  const count = (width: number) => widths.filter((w) => w === width).length;
+  return count(fewest) > Math.max(1, count(header.length)) ? fewest : header.length;
 }
 
 /** The header by its words, else the line of words above the first transaction; what is above it is not the table. */
@@ -134,11 +163,18 @@ function tableOf(text: string): Table {
   let at = lines.slice(0, HEADER_WITHIN).findIndex(({ cells }) => isHeader(cells));
   if (at === -1) {
     const first = lines.findIndex(isTransaction);
-    if (first === -1) return { header: [], lines: [] };
+    if (first === -1) return { header: [], lines: [], misfits: [] };
     const above = lines[first - 1]?.cells.filter(Boolean) ?? [];
     if (above.length >= MIN_COLUMNS && !above.some((cell) => isDate(cell) || isAmount(cell))) at = first - 1;
   }
-  return { header: lines[at]?.cells ?? [], lines: lines.slice(at + 1) };
+  const header = lines[at]?.cells ?? [];
+  const below = lines.slice(at + 1);
+  const width = cellsPerLine(header, below);
+  return {
+    header,
+    lines: below.filter(({ cells }) => cells.length === width),
+    misfits: below.filter(({ cells }) => cells.length !== width),
+  };
 }
 
 /** The header line of a CSV file, by which its mapping is remembered; empty when it has none. */
@@ -152,25 +188,88 @@ const widthOf = (lines: Line[]) => Math.max(...lines.slice(0, HEADER_WITHIN).map
 
 const mostly = (cells: string[], is: (cell: string) => boolean) => cells.filter(is).length * 2 >= cells.length;
 
-/** Words that show money coming in, whichever sign the file gives it. */
-const MONEY_IN = /\b(thank you|payment received|salary|payroll|wages)\b/i;
+/** What else is known besides the text of a CSV file. */
+export interface CsvHints {
+  /** Bank accounts write money out with a minus; cards do it either way. */
+  kind?: AccountKind;
+  /** How an earlier file with the same header was read. It is asked about again when this one's cells go against it. */
+  remembered?: CsvMapping;
+}
+
+const PAY = /\b(salary|payroll|wages)\b/i;
+const CARD_PAYMENT = /\b(payment\b.*\bthank you|thank you\b.*\bpayment|payment received)\b/i;
+
+interface Signed {
+  cents: number;
+  description: string;
+}
+
+const isBankKind = (kind: AccountKind | undefined) => kind !== undefined && kind !== 'card' && kind !== 'loan';
 
 /**
- * Whether the file writes money out as positive; undefined when it can't be told. Rows that must be money in settle
- * it. Without them it takes at least one minus, and more rows out than in.
+ * Whether the file writes money out as positive, going by rows that must be money in; undefined when there are none or
+ * they disagree. A payment to a card is money in on the card's statement only.
  */
-function flipOf(rows: { cents: number; description: string }[]): boolean | undefined {
-  const negative = rows.filter((r) => r.cents < 0).length;
-  const positive = rows.filter((r) => r.cents > 0).length;
-  if (!negative) return rows.length === 0 ? false : undefined;
-  const moneyIn = rows.filter((r) => r.cents !== 0 && MONEY_IN.test(r.description));
-  if (moneyIn.length && moneyIn.every((r) => r.cents > 0)) return false;
-  if (moneyIn.length) return moneyIn.every((r) => r.cents < 0) && positive >= negative ? true : undefined;
-  return negative > positive ? false : undefined;
+function flipByRows(rows: Signed[], kind: AccountKind | undefined): boolean | undefined {
+  const isMoneyIn = (text: string) => PAY.test(text) || (!isBankKind(kind) && CARD_PAYMENT.test(text));
+  const flips = new Set(rows.filter((r) => r.cents !== 0 && isMoneyIn(r.description)).map((r) => r.cents < 0));
+  return flips.size === 1 ? [...flips][0] : undefined;
+}
+
+/**
+ * Whether the file writes money out as positive; undefined when a person has to say. It is never settled by which sign
+ * is more frequent, and not without a single minus, since the file may then leave the signs out.
+ */
+function flipOf(rows: Signed[], kind: AccountKind | undefined): boolean | undefined {
+  if (!rows.some((r) => r.cents < 0)) return rows.length === 0 ? false : undefined;
+  const byRows = flipByRows(rows, kind);
+  if (isBankKind(kind)) return byRows ? undefined : false;
+  if (byRows !== undefined) return byRows;
+  const oneSign = !rows.some((r) => r.cents > 0);
+  return oneSign && kind === undefined ? false : undefined;
+}
+
+/** The amounts of one column with their descriptions, as the file signs them. */
+const signedRows = (lines: Line[], amount: number, decimal: '.' | ',', description: number[]): Signed[] =>
+  lines.flatMap(({ cells }) => {
+    const cents = parseCents(cells[amount] ?? '', decimal);
+    return cents === undefined ? [] : { cents, description: description.map((i) => cells[i] ?? '').join(' ') };
+  });
+
+const amountColumnsOf = ({ amount }: CsvMapping) =>
+  'column' in amount ? [amount.column] : [amount.debit, amount.credit];
+
+/**
+ * A question when the cells go against the remembered mapping, with what they tell instead as the guess; undefined
+ * when it still fits.
+ */
+function doubtOf(table: Table, remembered: CsvMapping, kind: AccountKind | undefined): Read | undefined {
+  const { dateOrder, decimal, amount, ...rest } = remembered;
+  const dates = column(table.lines, remembered.date);
+  const dateFits = dateOrdersIn(dates)?.has(dateOrder) ?? true;
+  const marks = decimalsIn(amountColumnsOf(remembered).flatMap((i) => column(table.lines, i)));
+  const decimalFits = marks.size === 0 || (marks.size === 1 && marks.has(decimal));
+  const flip =
+    'column' in amount
+      ? flipByRows(signedRows(table.lines, amount.column, decimal, remembered.description), kind)
+      : undefined;
+  const flipFits = !('column' in amount) || flip === undefined || flip === amount.flip;
+  if (dateFits && decimalFits && flipFits) return undefined;
+  const order = dateFits ? dateOrder : dateOrderOf(dates);
+  const mark = decimalFits ? decimal : marks.size === 1 ? [...marks][0] : undefined;
+  return ask(table, decimalFits && flipFits ? 'dateOrder' : 'columns', {
+    ...rest,
+    ...(order && { dateOrder: order }),
+    ...(mark && { decimal: mark }),
+    amount: 'column' in amount && !flipFits ? { ...amount, flip: !amount.flip } : amount,
+  });
 }
 
 /** What the header and the cells tell about the columns. `sure` is false when a person has to look. */
-function guessMapping({ header, lines }: Table): { guess: Partial<CsvMapping>; sure: boolean } {
+function guessMapping(
+  { header, lines }: Table,
+  kind: AccountKind | undefined,
+): { guess: Partial<CsvMapping>; sure: boolean } {
   const words = header.map(headerWord);
   const indexes = Array.from({ length: widthOf(lines) }, (_, i) => i);
   const byWord = (list: string[], is: (cell: string) => boolean) =>
@@ -197,17 +296,13 @@ function guessMapping({ header, lines }: Table): { guess: Partial<CsvMapping>; s
     only((cell) => /\p{L}/u.test(cell) && !isDate(cell) && !isAmount(cell), [date, single, debit, credit]);
 
   const amounts = pair ? [pair.debit, pair.credit] : single !== undefined ? [single] : [];
-  const decimal = amounts.length ? decimalOf(amounts.flatMap((i) => column(lines, i))) : undefined;
+  const marks = decimalsIn(amounts.flatMap((i) => column(lines, i)));
+  const decimal = amounts.length && marks.size < 2 ? ([...marks][0] ?? '.') : undefined;
   const dateOrder = date === undefined ? undefined : dateOrderOf(column(lines, date));
   const flip =
     single === undefined || !decimal
       ? undefined
-      : flipOf(
-          lines.flatMap(({ cells }) => {
-            const cents = parseCents(cells[single] ?? '', decimal);
-            return cents === undefined ? [] : { cents, description: cells[description ?? -1] ?? '' };
-          }),
-        );
+      : flipOf(signedRows(lines, single, decimal, description === undefined ? [] : [description]), kind);
   const guess: Partial<CsvMapping> = {
     ...(date !== undefined && { date }),
     ...(description !== undefined && { description: [description] }),
@@ -248,10 +343,14 @@ function mostFrequent(values: string[]): string | undefined {
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
+const FEE = /(^| )(fees?|commission|charges?)$/;
+
+const MISFIT = 'It has more or fewer columns than the others.';
+
 /** The rows as `mapping` says. Every line that gives none is in `skipped`. */
-function readRows({ header, lines }: Table, mapping: CsvMapping): Read & { kind: 'rows' } {
+function readRows({ header, lines, misfits }: Table, mapping: CsvMapping): Read & { kind: 'rows' } {
   const { amount, decimal } = mapping;
-  const amountColumns = 'column' in amount ? [amount.column] : [amount.debit, amount.credit];
+  const amountColumns = amountColumnsOf(mapping);
 
   const cents = (cell: string | undefined) => (cell ? parseCents(cell, decimal) : 0);
   // Some banks give the money-out column a minus of its own. A single minus among others there is money given back.
@@ -268,51 +367,78 @@ function readRows({ header, lines }: Table, mapping: CsvMapping): Read & { kind:
   };
 
   const currencyColumn = header.findIndex((cell) => headerWord(cell) === 'currency');
-  const headerCurrency = amountColumns.map((i) => currencyIn(header[i] ?? '')).find(Boolean);
-  const currencyOf = (cells: string[]) =>
-    currencyIn(cells[currencyColumn]?.toUpperCase() ?? '') ??
-    amountColumns.map((i) => currencyIn(cells[i] ?? '')).find(Boolean) ??
-    headerCurrency;
+  const amountHeader = amountColumns.map((i) => header[i] ?? '').join(' ');
+  /** A currency's code, a sign that several share, or undefined when the row names none. */
+  const currencyOf = (cells: string[]) => {
+    const amounts = amountColumns.map((i) => cells[i] ?? '').join(' ');
+    return (
+      currencyIn(cells[currencyColumn]?.toUpperCase() ?? '') ??
+      currencyIn(amounts) ??
+      currencyIn(amountHeader) ??
+      signIn(amounts) ??
+      signIn(amountHeader)
+    );
+  };
   const currency = mostFrequent(lines.flatMap(({ cells }) => currencyOf(cells) ?? []));
+  const isCode = currency !== undefined && currency.length === 3;
+  const isForeign = (cells: string[]) => {
+    const sign = signIn(amountColumns.map((i) => cells[i] ?? '').join(' '));
+    return (currencyOf(cells) ?? currency) !== currency || !!(sign && isCode && !signFits(sign, currency));
+  };
+  const feeColumns = header.flatMap((cell, i) => (FEE.test(headerWord(cell)) && !amountColumns.includes(i) ? i : []));
 
   const rowOf = (cells: string[]): StatementRow | string => {
-    if (header.length && cells.slice(header.length).some(Boolean)) return 'It has more columns than the header.';
+    if (cells.some(isBalance)) return BALANCE_ROW;
+    if (header.length && cells.slice(header.length).some(Boolean)) return MISFIT;
     if (!cells[mapping.date]) return 'It has no date.';
     const on = parseDate(cells[mapping.date]!, mapping.dateOrder);
     if (!on) return "Its date can't be read.";
     if (!amountColumns.some((i) => cells[i])) return 'It has no amount.';
     const value = centsOf(cells);
     if (value === undefined) return "Its amount can't be read.";
-    if ((currencyOf(cells) ?? currency) !== currency) return 'It is in another currency.';
+    if (feeColumns.some((i) => cells[i] && isAmount(cells[i]) && cents(cells[i]) !== 0))
+      return "It has a fee in a column of its own, which quail can't add to the amount.";
+    if (isForeign(cells)) return 'It is in another currency.';
     const description = mapping.description.flatMap((i) => cells[i] || []).join(' ');
     return { on, cents: value, description: description || 'No description' };
   };
 
   const rows: StatementRow[] = [];
-  const skipped: SkippedLine[] = [];
+  const skipped: SkippedLine[] = misfits.map(({ line }) => ({ line, why: MISFIT }));
   for (const { line, cells } of lines) {
     const row = rowOf(cells);
     if (typeof row === 'string') skipped.push({ line, why: row });
     else rows.push(row);
   }
-  return { kind: 'rows', rows, skipped, mapping, ...(currency && { currency }) };
+  skipped.sort((a, b) => a.line - b.line);
+  const named = currency && (isCode ? { currency } : { currencySign: currency });
+  return { kind: 'rows', rows, skipped, mapping, ...named };
 }
 
 /** How many lines a question shows. */
 const ASK_SAMPLE = 5;
 
-/** Reads a CSV file as `mapping` says, or as its header and cells tell; asks when they leave a doubt. */
-export function readCsv(text: string, mapping?: CsvMapping): Read {
+const ask = (table: Table, about: 'dateOrder' | 'columns', guess: Partial<CsvMapping>): Read => ({
+  kind: 'ask',
+  about,
+  header: table.header,
+  sample: table.lines.slice(0, ASK_SAMPLE).map((l) => l.cells),
+  guess,
+});
+
+/**
+ * Reads a CSV file as `mapping` says, else as an earlier file with its header was read, else as its header and cells
+ * tell; asks when they leave a doubt.
+ */
+export function readCsv(text: string, mapping?: CsvMapping, { kind, remembered }: CsvHints = {}): Read {
   const table = tableOf(text);
-  if (!table.lines.length) return { kind: 'rows', rows: [], skipped: [] };
-  const { guess, sure } = mapping ? { guess: mapping, sure: true } : guessMapping(table);
+  if (!table.lines.length)
+    return { kind: 'rows', rows: [], skipped: table.misfits.map(({ line }) => ({ line, why: MISFIT })) };
+  const settled = mapping ?? remembered;
+  const { guess, sure } = settled ? { guess: settled, sure: true } : guessMapping(table, kind);
   if (guess.amount && 'column' in guess.amount) refuseUnsigned(table.lines, guess.amount.column);
+  const doubt = !mapping && remembered && doubtOf(table, remembered, kind);
+  if (doubt) return doubt;
   if (sure && guess.dateOrder) return readRows(table, guess as CsvMapping);
-  return {
-    kind: 'ask',
-    about: sure ? 'dateOrder' : 'columns',
-    header: table.header,
-    sample: table.lines.slice(0, ASK_SAMPLE).map((l) => l.cells),
-    guess,
-  };
+  return ask(table, sure ? 'dateOrder' : 'columns', guess);
 }

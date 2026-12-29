@@ -4,13 +4,22 @@ import type { CsvMapping } from './types';
 
 const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
 
-/** The signs that stand for one currency only: `$` and `¥` don't. */
+/** The signs that stand for one currency. `$` and `¥` are shared, so they only rule others out. */
 const SIGNS: Record<string, string> = { '£': 'GBP', '€': 'EUR', '₹': 'INR' };
 
-/** The currency `text` names, by its code or its sign. */
+/** The currency sign in `text`. */
+export const signIn = (text: string): string | undefined => text.match(/\p{Sc}/u)?.[0];
+
+/** The currency that `text` names for certain, by its code or its sign. */
 export function currencyIn(text: string): string | undefined {
   const code = text.match(/\b[A-Z]{3}\b/g)?.find((word) => CURRENCIES.has(word));
-  return code ?? SIGNS[text.match(/[£€₹]/)?.[0] ?? ''];
+  return code ?? SIGNS[signIn(text) ?? ''];
+}
+
+/** Whether amounts in `currency` can carry the sign: `$` fits USD and CAD, but not GBP. */
+export function signFits(sign: string, currency: string): boolean {
+  const format = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' });
+  return format.formatToParts(0).some((part) => part.type === 'currency' && part.value.includes(sign));
 }
 
 /** `text` without currency codes and signs. */
@@ -56,13 +65,11 @@ function decimalOfCell(cell: string): { mark: '.' | ','; sure: boolean } | undef
   return { mark: other, sure: false };
 }
 
-/** Which mark the amounts of a file use for decimals; undefined when they contradict each other. */
-export function decimalOf(cells: string[]): '.' | ',' | undefined {
+/** The marks the amounts of a file use for decimals: none when they hold no mark, two when they contradict. */
+export function decimalsIn(cells: string[]): Set<'.' | ','> {
   const found = cells.flatMap((cell) => decimalOfCell(cell) ?? []);
   const sure = found.filter((d) => d.sure);
-  const marks = new Set((sure.length ? sure : found).map((d) => d.mark));
-  if (marks.size > 1) return undefined;
-  return [...marks][0] ?? '.';
+  return new Set((sure.length ? sure : found).map((d) => d.mark));
 }
 
 /** `YYYY-MM-DD`, or undefined for a day the calendar doesn't have. */
@@ -99,7 +106,7 @@ const withoutTime = (cell: string) => cell.trim().replace(/[T\s]+\d{1,2}:\d\d.*$
 
 /**
  * The date of a cell; a time after it is ignored. `order` matters only to a date like 03/04/2026: one that starts with
- * its year or names its month reads the same whatever the order.
+ * its four-digit year or names its month reads the same whatever the order.
  */
 export function parseDate(cell: string, order: CsvMapping['dateOrder']): string | undefined {
   const text = withoutTime(cell);
@@ -109,7 +116,11 @@ export function parseDate(cell: string, order: CsvMapping['dateOrder']): string 
     return calendarDay(fullYear(m[3]!), monthOf(m[2]!), Number(m[1]));
   if ((m = /^(\p{L}+)[-\s/.]*(\d{1,2})[-\s/,]+(\d{4}|\d\d)$/u.exec(text)))
     return calendarDay(fullYear(m[3]!), monthOf(m[1]!), Number(m[2]));
-  if (order === 'ymd' || !(m = NUMERIC_DATE.exec(text))) return undefined;
+  if (!(m = NUMERIC_DATE.exec(text))) return undefined;
+  if (order === 'ymd') {
+    if (m[1]!.length !== 2 || m[4]!.length !== 2) return undefined;
+    return calendarDay(fullYear(m[1]!), Number(m[3]), Number(m[4]));
+  }
   const [day, month] = order === 'dmy' ? [m[1], m[3]] : [m[3], m[1]];
   return calendarDay(fullYear(m[4]!), Number(month), Number(day));
 }
@@ -120,18 +131,35 @@ const YEAR_FIRST = /^\d{4}([-/.])\d{1,2}\1\d{1,2}$/;
 export const isDate = (cell: string): boolean =>
   NUMERIC_DATE.test(withoutTime(cell)) || YEAR_FIRST.test(withoutTime(cell)) || parseDate(cell, 'ymd') !== undefined;
 
-/** The order the dates of a file are written in; undefined when they leave it open or contradict each other. */
-export function dateOrderOf(cells: string[]): CsvMapping['dateOrder'] | undefined {
-  let open = false;
-  const settled = new Set<'dmy' | 'mdy'>();
+type DateOrder = CsvMapping['dateOrder'];
+
+/** The orders in which every date of a file is a real one, be it 0, 1 or more; undefined when no date depends on it. */
+export function dateOrdersIn(cells: string[]): Set<DateOrder> | undefined {
+  let orders: DateOrder[] | undefined;
   for (const cell of cells) {
     if (!NUMERIC_DATE.test(withoutTime(cell))) continue;
-    const dayFirst = parseDate(cell, 'dmy') !== undefined;
-    const monthFirst = parseDate(cell, 'mdy') !== undefined;
-    if (dayFirst && monthFirst) open = true;
-    else if (dayFirst) settled.add('dmy');
-    else if (monthFirst) settled.add('mdy');
+    const fits = (order: DateOrder) => parseDate(cell, order) !== undefined;
+    // One that is real in no order is a mistake of its own, and says nothing about the others.
+    if ((['dmy', 'mdy', 'ymd'] as const).some(fits)) orders = (orders ?? ['dmy', 'mdy', 'ymd']).filter(fits);
   }
-  if (settled.size === 1) return [...settled][0];
-  return open || settled.size ? undefined : 'ymd';
+  return orders && new Set(orders);
 }
+
+/**
+ * The order the dates of a file are written in; undefined when they leave it open. Two-digit years never settle it as
+ * year-first: before 2032 such a file reads day-first as well, so only a mistyped date can seem to.
+ */
+export function dateOrderOf(cells: string[]): DateOrder | undefined {
+  const orders = dateOrdersIn(cells);
+  if (!orders) return 'ymd';
+  const [only] = orders;
+  return orders.size === 1 && only !== 'ymd' ? only : undefined;
+}
+
+const BALANCE =
+  /^(?:(?:statement )?(?:opening|closing|beginning|ending|starting|previous) balance\b|balance (?:brought|carried) (?:forward|down)\b|balance [bc]\/[fd]\b|(?:brought|carried) forward$)/i;
+
+/** Whether the text names a balance between the transactions, which is no money in or out. */
+export const isBalance = (text: string): boolean => BALANCE.test(text);
+
+export const BALANCE_ROW = 'It is a balance, not a transaction.';

@@ -1,4 +1,4 @@
-import { calendarDay, parseCents } from './cells';
+import { BALANCE_ROW, calendarDay, isBalance, parseCents } from './cells';
 import type { Read, SkippedLine, StatementRow } from './types';
 
 /** Reads OFX and QFX statements: text in, rows out. QFX is OFX with Quicken's own fields added. */
@@ -22,7 +22,10 @@ const decode = (value: string) =>
     .trim();
 
 /** The spec allows either decimal mark and no thousands, so a lone comma is a decimal one. */
-const centsOf = (amount: string) => parseCents(amount, amount.includes(',') && !amount.includes('.') ? ',' : '.');
+const centsOf = (amount: string) =>
+  /^[-+\d.,]+$/.test(amount)
+    ? parseCents(amount, amount.includes(',') && !amount.includes('.') ? ',' : '.')
+    : undefined;
 
 /** The date as the bank wrote it: the time and zone after it would only move it to another day. */
 function dayOf(posted: string): string | undefined {
@@ -45,11 +48,15 @@ function rowOf({ values }: Entry, currency: string | undefined): StatementRow | 
   if (cents === undefined) return "Its amount can't be read.";
   const own = values.get('CURRENCY/CURSYM');
   if (own && own.toUpperCase() !== currency) return 'It is in another currency.';
+  if (cents > 0 && values.get('TRNTYPE')?.toUpperCase() === 'DEBIT') return 'It is marked as a debit, but is positive.';
+  const description = descriptionOf(values);
+  if (isBalance(description)) return BALANCE_ROW;
   const bankId = values.get('FITID');
-  return { on, cents, description: descriptionOf(values), ...(bankId && { bankId }) };
+  // Some banks fill in 0 where they have no id.
+  return { on, cents, description, ...(bankId && !/^0+$/.test(bankId) && { bankId }) };
 }
 
-/** Takes the bank's id off rows that share one but differ: it would make all but the first look known already. */
+/** Takes the bank's id off rows that share one but differ, since it identifies none of them. */
 function withoutSharedIds(rows: StatementRow[]): StatementRow[] {
   const first = new Map<string, StatementRow>();
   const shared = new Set<string>();
@@ -62,17 +69,24 @@ function withoutSharedIds(rows: StatementRow[]): StatementRow[] {
   return rows.map(({ bankId, ...row }) => (bankId && !shared.has(bankId) ? { ...row, bankId } : row));
 }
 
+/** The groups that give the values in them their meaning: LEDGERBAL and AVAILBAL hold the same tags. */
+const ACCOUNT_GROUPS = ['BANKACCTFROM', 'CCACCTFROM', 'INVACCTFROM'];
+const GROUPS = [...ACCOUNT_GROUPS, 'LEDGERBAL', 'AVAILBAL', 'CURRENCY', 'ORIGCURRENCY'];
+
+/** What tells two accounts apart: a bank can give its checking and savings account one number. */
+const accountKey = (values: Map<string, string>) =>
+  JSON.stringify(['BANKID', 'ACCTID', 'ACCTTYPE'].map((tag) => values.get(tag)?.toUpperCase()));
+
 /**
  * Reads both forms: OFX 1.x is SGML whose values have no closing tags, 2.x is XML. In either a value is the text behind
  * its opening tag, and only the groups are always closed.
  */
 export function readOfx(text: string): Read {
   const entries: Entry[] = [];
-  const accounts = new Set<string>();
+  const accounts: Map<string, string>[] = [];
   const ledger = new Map<string, string>();
   let currency: string | undefined;
   let entry: Entry | undefined;
-  /** The group that gives a value below its meaning: LEDGERBAL and AVAILBAL hold the same tags. */
   let group = '';
   let line = 1;
   let counted = 0;
@@ -90,16 +104,16 @@ export function readOfx(text: string): Read {
       counted = match.index;
       entries.push((entry = { line, values: new Map() }));
     } else if (!value) {
-      if (['LEDGERBAL', 'AVAILBAL', 'BANKACCTFROM', 'CCACCTFROM', 'CURRENCY', 'ORIGCURRENCY'].includes(tag))
-        group = tag;
+      if (GROUPS.includes(tag)) group = tag;
+      if (ACCOUNT_GROUPS.includes(tag)) accounts.push(new Map());
     } else if (entry) {
       const name = tag === 'CURSYM' ? `${group}/${tag}` : tag;
       if (!entry.values.has(name)) entry.values.set(name, value);
     } else if (tag === 'CURDEF') currency = value.toUpperCase();
-    else if (tag === 'ACCTID' && (group === 'BANKACCTFROM' || group === 'CCACCTFROM')) accounts.add(value);
+    else if (ACCOUNT_GROUPS.includes(group)) accounts.at(-1)!.set(tag, value);
     else if (group === 'LEDGERBAL') ledger.set(tag, value);
   }
-  if (accounts.size > 1)
+  if (new Set(accounts.map(accountKey)).size > 1)
     throw new Error(
       'This file holds more than one account. Export a file for each account and import them one by one.',
     );

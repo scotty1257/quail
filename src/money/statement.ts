@@ -1,13 +1,14 @@
-import { readCsv } from './csv';
+import { type CsvHints, readCsv } from './csv';
 import { isOfx, readOfx } from './ofx';
 import type { CsvMapping, Read } from './types';
 
 /**
  * Reads a bank statement, whose text tells whether it is OFX (also QFX) or CSV. `mapping` says how to read a CSV
- * file's columns; without it they are worked out, or asked about. Throws a sentence for a file it can't read safely.
+ * file's columns; without it they are worked out with the help of `hints`, or asked about. Throws a sentence for a file
+ * it can't read safely.
  */
-export function readStatement(text: string, mapping?: CsvMapping): Read {
-  return isOfx(text) ? readOfx(text) : readCsv(text, mapping);
+export function readStatement(text: string, mapping?: CsvMapping, hints?: CsvHints): Read {
+  return isOfx(text) ? readOfx(text) : readCsv(text, mapping, hints);
 }
 
 /** What a payment service or a bank puts before the merchant's name. */

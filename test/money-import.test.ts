@@ -33,10 +33,18 @@ afterEach(() => {
 
 type Line = [on: string, description: string, amount: string];
 const csv = (...lines: Line[]) => ['Date,Description,Amount', ...lines.map((line) => line.join(','))].join('\n');
-const ofx = (balance: string, on = '20260430', currency = 'GBP') =>
+const ofx = (balance: string, on = '20260430', currency = 'GBP', id = balance) =>
   `<OFX><STMTRS><CURDEF>${currency}<BANKTRANLIST>
-   <STMTTRN><DTPOSTED>20260423<TRNAMT>-1.00<FITID>${balance}<NAME>LIDL</STMTTRN></BANKTRANLIST>
+   <STMTTRN><DTPOSTED>20260423<TRNAMT>-1.00<FITID>${id}<NAME>LIDL</STMTTRN></BANKTRANLIST>
    <LEDGERBAL><BALAMT>${balance}<DTASOF>${on}</LEDGERBAL></STMTRS></OFX>`;
+/** An OFX file without a balance; each row is its id, day of the month, amount and name. */
+const ofxRows = (month: string, ...rows: [id: string, day: string, amount: string, name: string][]) =>
+  `<OFX><STMTRS><BANKTRANLIST>${rows
+    .map(
+      ([id, day, amount, name]) =>
+        `<STMTTRN><DTPOSTED>${month}${day}<TRNAMT>${amount}<FITID>${id}<NAME>${name}</STMTTRN>`,
+    )
+    .join('')}</BANKTRANLIST></STMTRS></OFX>`;
 const all = () => listTransactions({ limit: 1000 });
 const descriptions = () =>
   all()
@@ -101,6 +109,13 @@ describe('importing a statement', () => {
     expect(readdirSync(moneyBackupsDir())).toHaveLength(1);
   });
 
+  it('makes no backup and no import when there is nothing to add', () => {
+    applyImport(current, csv(COFFEE));
+    expect(applyImport(current, csv(COFFEE))).toEqual({ added: 0 });
+    expect(readdirSync(moneyBackupsDir())).toHaveLength(1);
+    expect(getMoneyDb().prepare('SELECT * FROM imports').all()).toHaveLength(1);
+  });
+
   it('leaves nothing behind when it fails half way', () => {
     getMoneyDb().exec(`CREATE TRIGGER fail BEFORE INSERT ON transactions WHEN NEW.description = 'ALDI'
       BEGIN SELECT raise(ABORT, 'disk full'); END`);
@@ -110,9 +125,66 @@ describe('importing a statement', () => {
   });
 });
 
+describe("a row's match in another statement", () => {
+  const added = (text: string) => applyImport(current, text).added;
+
+  it('is not one with the same id and another amount, as when a bank starts its ids again', () => {
+    added(ofxRows('202604', ['1', '01', '-1.00', 'A'], ['2', '02', '-2.00', 'B']));
+    const may = ofxRows('202605', ['1', '01', '-3.00', 'C'], ['2', '02', '-4.00', 'D']);
+    expect(previewImport(current, may)).toMatchObject({ fresh: 2, known: 0 });
+    expect([added(may), added(may)]).toEqual([2, 0]);
+  });
+
+  it('is not one with the same id and amount a month later, as rent is when ids start again', () => {
+    added(ofxRows('202604', ['1', '01', '-900.00', 'RENT']));
+    expect(added(ofxRows('202605', ['1', '01', '-900.00', 'RENT']))).toBe(1);
+  });
+
+  it('is one whose id was shared in the file before', () => {
+    const shared = ofxRows('202604', ['7', '01', '-1.00', 'A'], ['7', '02', '-2.00', 'B']);
+    const alone = ofxRows('202604', ['7', '01', '-1.00', 'A']);
+    expect([added(shared), added(alone), added(shared)]).toEqual([2, 0, 0]);
+    undoImport(1);
+    expect([added(alone), added(shared), added(alone)]).toEqual([1, 1, 0]);
+  });
+
+  it('is found between CSV and OFX, two equal coffees included', () => {
+    const asCsv = csv(COFFEE, COFFEE, APRIL);
+    const asOfx = ofxRows(
+      '202604',
+      ['1', '23', '-3.00', 'COFFEE HOUSE'],
+      ['2', '23', '-3.00', 'COFFEE HOUSE'],
+      ['3', '24', '-20.00', 'LIDL'],
+    );
+    for (const [first, second] of [
+      [asCsv, asOfx],
+      [asOfx, asCsv],
+    ] as const) {
+      const { importId } = applyImport(current, first);
+      expect([added(second), added(first), all().length]).toEqual([0, 0, 3]);
+      undoImport(importId!);
+    }
+    expect(added(csv(COFFEE))).toBe(1);
+    expect([added(asOfx), added(asCsv), added(asOfx)]).toEqual([2, 0, 0]);
+  });
+
+  it('is never one with a different id, also when a CSV file brought it first', () => {
+    added(csv(COFFEE));
+    added(ofxRows('202604', ['1', '23', '-3.00', 'COFFEE'], ['9', '25', '-1.00', 'TEA']));
+    expect(added(ofxRows('202604', ['2', '23', '-3.00', 'COFFEE']))).toBe(1);
+  });
+
+  it('needs the same description between two CSV files', () => {
+    added(csv(COFFEE));
+    added(ofxRows('202604', ['1', '23', '-3.00', 'COFFEE'], ['9', '25', '-1.00', 'TEA']));
+    expect(added(csv(['2026-04-23', 'BUS', '-3.00']))).toBe(1);
+  });
+});
+
 describe('a refused import', () => {
   const refusals: [string, () => unknown, RegExp][] = [
     ['another currency', () => ofx('1.00', '20260430', 'EUR'), /in EUR.*in GBP/],
+    ['a sign of another currency', () => csv(['2026-04-23', 'LIDL', '-$1.00']), /in \$.*in GBP/],
     ['no transaction', () => 'Dear customer', /no transaction/i],
     ['no line that can be read', () => csv(['2026-02-31', 'SECRET', '-1.00']), /line 2/],
   ];
@@ -147,7 +219,7 @@ describe('the columns of a CSV file', () => {
       sample: [],
       read: { kind: 'ask', about: 'dateOrder' },
     });
-    expect(() => applyImport(current, text)).toThrow(/day or the month/);
+    expect(() => applyImport(current, text)).toThrow(/in which order/);
   });
 
   it('are remembered for the same header once imported', () => {
@@ -163,15 +235,36 @@ describe('the columns of a CSV file', () => {
     expect(previewImport(savings, text).read.kind).toBe('ask');
   });
 
-  it('are worked out afresh when the remembered ones read nothing', () => {
+  it('are asked about again when a date goes against the remembered order', () => {
     applyImport(current, text, mapping);
-    expect(previewImport(current, csv(['04/25/2026', 'TEA', '-1.00'])).sample[0]?.on).toBe('2026-04-25');
+    const read = previewImport(
+      current,
+      csv(['03/04/2026', 'A', '-1.00'], ['04/05/2026', 'B', '-1.00'], ['04/25/2026', 'C', '-1.00']),
+    ).read;
+    expect(read).toMatchObject({ kind: 'ask', about: 'dateOrder', guess: { ...mapping, dateOrder: 'mdy' } });
+  });
+
+  it('are asked about again when the decimal mark or the sign goes against the remembered one', () => {
+    applyImport(current, text, mapping);
+    const about = (...lines: Line[]) => previewImport(current, csv(...lines)).read;
+    expect(about(['06/05/2026', 'TEA', '"-1,50"'])).toMatchObject({ about: 'columns', guess: { decimal: ',' } });
+    expect(about(['06/05/2026', 'SALARY', '-900.00'], ['06/05/2026', 'TEA', '1.00'])).toMatchObject({
+      about: 'columns',
+      guess: { amount: { column: 2, flip: true } },
+    });
+  });
+
+  it('keep the sign you chose, though it is not the usual one for the account', () => {
+    applyImport(current, text, { ...mapping, amount: { column: 2, flip: true } });
+    expect(
+      previewImport(current, csv(['06/05/2026', 'TEA', '1.00'], ['07/05/2026', 'X', '-2.00'])).sample,
+    ).toMatchObject([{ cents: -100 }, { cents: 200 }]);
   });
 
   it('are forgotten with an undone import, back to the ones before it', () => {
     applyImport(current, text, mapping);
     const wrong = applyImport(current, csv(['06/05/2026', 'TEA', '-1.00']), { ...mapping, dateOrder: 'mdy' });
-    undoImport(wrong.importId);
+    undoImport(wrong.importId!);
     expect(previewImport(current, text).read).toMatchObject({ mapping });
   });
 });
@@ -182,21 +275,21 @@ describe('the balance of a statement', () => {
   it('is kept, and taken back with the import', () => {
     const { importId } = applyImport(current, ofx('5.00'));
     expect(listBalances()).toEqual([{ accountId: current, cents: 500, on: '2026-04-30' }]);
-    undoImport(importId);
+    undoImport(importId!);
     expect(balances()).toEqual([]);
   });
 
   it('gives back the typed one it replaced', () => {
     setBalance(current, 700, '2026-04-30');
     const { importId } = applyImport(current, ofx('5.00'));
-    undoImport(importId);
+    undoImport(importId!);
     expect(balances()).toEqual([700]);
   });
 
   it('stays when you typed another after the import', () => {
     const { importId } = applyImport(current, ofx('5.00'));
     setBalance(current, 700, '2026-04-30');
-    undoImport(importId);
+    undoImport(importId!);
     expect(balances()).toEqual([700]);
   });
 
@@ -207,7 +300,10 @@ describe('the balance of a statement', () => {
         [1, 0],
       ]) {
         setBalance(current, 700, '2026-04-30');
-        const ids = [applyImport(current, ofx('5.00')).importId, applyImport(current, ofx(second)).importId];
+        const ids = [
+          applyImport(current, ofx('5.00')),
+          applyImport(current, ofx(second, undefined, undefined, 'other')),
+        ].map((done) => done.importId!);
         undoImport(ids[order[0]!]!);
         expect(balances()).toEqual([order[0] === 0 ? Number(second) * 100 : 500]);
         undoImport(ids[order[1]!]!);
@@ -220,13 +316,21 @@ describe('undoing an import', () => {
   it('removes exactly the rows it added', () => {
     applyImport(current, csv(COFFEE, APRIL));
     const { importId } = applyImport(current, csv(APRIL, MAY));
-    expect(undoImport(importId)).toEqual({ removed: 1 });
+    expect(undoImport(importId!)).toEqual({ removed: 1 });
     expect(descriptions()).toEqual(['COFFEE', 'LIDL 0423 LEEDS']);
-    expect(undoImport(importId)).toEqual({ removed: 0 });
+    expect(undoImport(importId!)).toEqual({ removed: 0 });
+  });
+
+  it('leaves a row that a later import holds too, until that one is undone', () => {
+    const first = applyImport(current, csv(COFFEE, APRIL)).importId!;
+    const second = applyImport(current, csv(APRIL, MAY)).importId!;
+    expect(undoImport(first)).toEqual({ removed: 1 });
+    expect(descriptions()).toEqual(['ALDI', 'LIDL 0423 LEEDS']);
+    expect(undoImport(second)).toEqual({ removed: 2 });
   });
 
   it('lets the file be imported again', () => {
-    undoImport(applyImport(current, csv(COFFEE)).importId);
+    undoImport(applyImport(current, csv(COFFEE)).importId!);
     expect(applyImport(current, csv(COFFEE)).added).toBe(1);
   });
 });
@@ -270,9 +374,19 @@ describe('moves between your own accounts', () => {
     expect(all().filter((t) => t.transferId)).toEqual([]);
   });
 
+  it('stay apart when the import is undone and made again', () => {
+    applyImport(current, csv(OUT));
+    const text = csv(SPENT, SPENT, into('10'));
+    const { importId } = applyImport(savings, text);
+    unpairTransfer(all().find((t) => t.description === 'FROM CURRENT')!.id);
+    undoImport(importId!);
+    applyImport(savings, text);
+    expect(all().filter((t) => t.transferId)).toEqual([]);
+  });
+
   it('lose their pair when the other side is undone', () => {
     applyImport(current, csv(OUT));
-    undoImport(applyImport(savings, csv(SPENT, SPENT, into('10'))).importId);
+    undoImport(applyImport(savings, csv(SPENT, SPENT, into('10'))).importId!);
     expect(all().map((t) => t.transferId)).toEqual([undefined]);
   });
 });

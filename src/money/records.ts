@@ -168,8 +168,11 @@ export function editTransactions(ids: number[], change: { category?: string | nu
 export function unpairTransfer(id: number): boolean {
   return inMoneyTransaction(() => {
     run(
-      `INSERT OR IGNORE INTO unpaired_transfers(low_id, high_id)
-       SELECT min(id, transfer_id), max(id, transfer_id) FROM transactions WHERE id = ? AND transfer_id IS NOT NULL`,
+      `INSERT OR IGNORE INTO unpaired_transfers
+         (out_account, out_day, out_description, in_account, in_day, in_description, in_cents)
+       SELECT o.account_id, o.day, o.description, i.account_id, i.day, i.description, i.cents
+       FROM transactions o JOIN transactions i ON i.id = o.transfer_id WHERE o.cents < 0 AND (o.id = ? OR i.id = ?)`,
+      id,
       id,
     );
     return changed(

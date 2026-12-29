@@ -128,6 +128,86 @@ describe('a CSV statement', () => {
     expect(askOf(readStatement(text)).about).toBe('columns');
   });
 
+  it('asks when both signs occur and nothing tells which is spending', () => {
+    const text = csv(
+      'Date,Description,Amount',
+      '2026-04-23,AUTOPAY,-150.00',
+      '2026-04-24,AUTOPAY,-50.00',
+      '2026-04-25,LIDL,20.00',
+    );
+    expect(askOf(readStatement(text)).about).toBe('columns');
+    expect(askOf(readStatement(text, undefined, { kind: 'card' })).about).toBe('columns');
+    // A bank account's statement writes money out with a minus.
+    expect(rowsOf(readStatement(text, undefined, { kind: 'checking' })).rows.map((r) => r.cents)).toEqual([
+      -15000, -5000, 2000,
+    ]);
+  });
+
+  it("asks when the file's own rows go against the kind of account", () => {
+    const text = csv('Date,Description,Amount', '2026-04-23,SALARY,-900.00', '2026-04-24,LIDL,20.00');
+    expect(askOf(readStatement(text, undefined, { kind: 'checking' })).about).toBe('columns');
+  });
+
+  it('asks about a card file with one sign only, which could hold payments alone', () => {
+    const text = csv('Date,Description,Amount', '2026-04-23,AUTOPAY,-150.00');
+    expect(askOf(readStatement(text, undefined, { kind: 'card' })).about).toBe('columns');
+  });
+
+  it('skips a row with a fee in a column of its own', () => {
+    const text = csv('Date,Description,Amount,Fee', '2026-04-23,LIDL,-10.00,0.50', '2026-04-24,ALDI,-2.00,0.00');
+    const read = rowsOf(readStatement(text));
+    expect(read.rows.map((r) => r.cents)).toEqual([-200]);
+    expect(read.skipped).toEqual([{ line: 2, why: expect.stringMatching(/fee/) }]);
+  });
+
+  it('skips a row that an unquoted comma shifted', () => {
+    const good = '2026-04-24,ALDI,-3.00,';
+    for (const lines of [
+      ['Date,Description,Amount,Check', '2026-04-23,TEA, 5,-2.00,', good],
+      ['Date,Description,Amount,Check', '2026-04-23,TEA, 5,-2.00,'],
+    ]) {
+      const read = rowsOf(readStatement(csv(...lines), undefined, { kind: 'checking' }));
+      expect(read.rows.map((r) => r.cents)).toEqual(lines.includes(good) ? [-300] : []);
+      expect(read.skipped).toEqual([{ line: 2, why: expect.stringMatching(/columns/) }]);
+    }
+    const bare = rowsOf(
+      readStatement(csv('2026-04-23,TEA, 5,-2.00', '2026-04-24,ALDI,-3.00', '2026-04-25,LIDL,-4.00')),
+    );
+    expect([bare.rows.map((r) => r.cents), bare.skipped.map((s) => s.line)]).toEqual([[-300, -400], [1]]);
+  });
+
+  it('skips a shifted row that is as wide as the header, where the others leave out an empty end', () => {
+    const text = csv(
+      'Date,Description,Amount,Check',
+      '2026-04-23,TEA, 5,-2.00',
+      '2026-04-24,A,-3.00',
+      '2026-04-25,B,-4.00',
+    );
+    const read = rowsOf(readStatement(text));
+    expect([read.rows.map((r) => r.cents), read.skipped.map((l) => l.line)]).toEqual([[-300, -400], [2]]);
+  });
+
+  it('reads rows that all end in one more delimiter than the header', () => {
+    const text = csv('Date,Description,Amount', '2026-04-23,LIDL,-1.00,', '2026-04-24,ALDI,-2.00,');
+    expect(rowsOf(readStatement(text)).rows.map((r) => r.cents)).toEqual([-100, -200]);
+  });
+
+  it.each(['Opening balance', 'CLOSING BALANCE 30 APR', 'Balance brought forward', 'BALANCE C/F'])(
+    'skips %s',
+    (row) => {
+      const read = rowsOf(
+        readStatement(csv('Date,Description,Amount', `2026-04-23,${row},-9.00`, '2026-04-24,A,-1.00')),
+      );
+      expect(read.rows.map((r) => r.cents)).toEqual([-100]);
+      expect(read.skipped).toEqual([{ line: 2, why: expect.stringMatching(/balance/) }]);
+    },
+  );
+
+  it('keeps a merchant that has balance in its name', () => {
+    const text = csv('Date,Description,Amount', '2026-04-23,NEW BALANCE LEEDS,-9.00');
+    expect(rowsOf(readStatement(text)).rows).toHaveLength(1);
+  });
+
   it('refuses unsigned amounts whose direction is in another column', () => {
     const text = csv('Date,Description,Type,Amount', '25/04/2026,LIDL,Debit,23.40', '26/04/2026,SALARY,Credit,900.00');
     expect(() => readStatement(text)).toThrow(/OFX or QFX/);
@@ -145,6 +225,26 @@ describe('a CSV statement', () => {
       ],
       guess: { date: 0, description: [1], decimal: '.', amount: { column: 2, flip: false } },
     });
+  });
+
+  it('asks when two-digit parts could be the year first', () => {
+    const text = csv('Date,Description,Amount', '26/04/23,LIDL,-1.00', '26/04/24,ALDI,-2.00');
+    expect(askOf(readStatement(text)).about).toBe('dateOrder');
+    const mapping = { date: 0, description: [1], decimal: '.', amount: { column: 2, flip: false } } as const;
+    const on = (dateOrder: CsvMapping['dateOrder']) =>
+      rowsOf(readStatement(text, { ...mapping, description: [1], dateOrder })).rows.map((r) => r.on);
+    expect(on('ymd')).toEqual(['2026-04-23', '2026-04-24']);
+    expect(on('dmy')).toEqual(['2023-04-26', '2024-04-26']);
+  });
+
+  it('is not settled as year-first by a day that does not exist', () => {
+    const text = csv('Date,Description,Amount', '25/04/26,LIDL,-1.00', '31/02/26,ALDI,-2.00');
+    expect(askOf(readStatement(text)).about).toBe('dateOrder');
+  });
+
+  it('is settled for two-digit years when only month-first fits', () => {
+    const text = csv('Date,Description,Amount', '04/25/26,LIDL,-1.00');
+    expect(rowsOf(readStatement(text)).rows[0]?.on).toBe('2026-04-25');
   });
 
   it('is settled by one date that can only be day-first', () => {
