@@ -456,6 +456,8 @@ function ConversationView({
   const tail = busyLine || (hatch && <HatchHold key={hatch.key} seconds={hatch.seconds} onDone={dropHatch} />);
   const showOutput = outputAt !== undefined && outputAt === state.transcript.turnId;
   const empty = onPage.length === 0 && !showOutput;
+  /** A reopened conversation's history is on its way until it has caught up: no welcome card meanwhile. */
+  const welcomes = empty && !firstOnItsWay && state.caughtUp;
 
   const heading = conversationHeading(state.status);
   // Only a conversation in a project folder has changes to show (code and work mode).
@@ -545,6 +547,8 @@ function ConversationView({
       <div
         className="conversation"
         data-mode={shownMode(state.status.mode)}
+        // On the element rather than read with :has(), which would have every change on the page restyle all of it.
+        data-empty={welcomes ? '' : undefined}
         ref={fadeUnderTopBar}
         inert={comparing !== undefined}
       >
@@ -678,8 +682,7 @@ function ConversationView({
           }
           emptyState={
             <>
-              {/* A reopened conversation's history is on its way until it has caught up: no welcome card meanwhile. */}
-              {!firstOnItsWay && state.caughtUp && <EmptyConversation mode={state.status.mode} />}
+              {welcomes && <EmptyConversation mode={state.status.mode} />}
               {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
               {tail}
             </>

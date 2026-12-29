@@ -42,6 +42,16 @@ const drawer = (props: ShellNavProps) =>
     createElement(SideNavRenderContext, { value: 'drawer-content' }, createElement(ShellNav, props)),
   );
 
+/** The elements open around the first `needle` in some markup, outermost first, each by where its tag starts. */
+function around(html: string, needle: string): number[] {
+  const open: number[] = [];
+  for (const m of html.slice(0, html.indexOf(needle)).matchAll(/<(\/?)([a-z][\w-]*)[^>]*?(\/?)>/gi)) {
+    if (m[1]) open.pop();
+    else if (!m[3] && !/^(?:input|img|br|hr|link|meta)$/i.test(m[2])) open.push(m.index);
+  }
+  return open;
+}
+
 /** Recent's panel, as the rail's Conversations opens it over the chat. */
 const panel = (props: Parameters<typeof RecentList>[0]) => renderToStaticMarkup(createElement(RecentList, props));
 
@@ -93,6 +103,19 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   loadSidebar(undefined);
+});
+
+describe('the main area beside the sidebar', () => {
+  // The stylesheet knows it by `[role="main"]:is(.astryx-app-shell-sidenav ~ * *)`: this is Astryx's own nesting.
+  it('is inside an element that follows the sidebar, as the rules for a wide window expect', () => {
+    const html = render({ current: 'home' });
+    const shared = around(html, 'astryx-app-shell-sidenav');
+    const main = around(html, 'role="main"');
+    expect(html.indexOf('astryx-app-shell-sidenav')).toBeLessThan(html.indexOf('role="main"'));
+    // Main has at least one element of its own around it, in the box the sidebar is directly in.
+    expect(main.slice(0, shared.length)).toEqual(shared);
+    expect(main.length).toBeGreaterThan(shared.length);
+  });
 });
 
 describe('the app shell', () => {
