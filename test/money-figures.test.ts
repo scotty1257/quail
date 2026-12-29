@@ -212,8 +212,12 @@ describe('periods', () => {
 
   it('has nothing to compare with before the first transaction', () => {
     const rows = [tx('2026-02-20', -700, 'Travel'), tx('2026-03-01', -200, 'Travel')];
-    expect(overview(rows, '2026-03', '2026-03-19').out).toEqual({ now: 200 });
-    expect(overview(rows, '2026-03', '2026-03-20').out).toEqual({ now: 200, before: 700 });
+    const early = overview(rows, '2026-03', '2026-03-19');
+    expect(early.out).toEqual({ now: 200 });
+    expect(early.pace.before).toEqual([]);
+    const later = overview(rows, '2026-03', '2026-03-20');
+    expect(later.out).toEqual({ now: 200, before: 700 });
+    expect(later.pace.before).toHaveLength(28);
     // An empty month after the first transaction was a real zero.
     expect(overview(rows, '2026-05', '2026-05-20').out).toEqual({ now: 0, before: 0 });
   });
@@ -232,8 +236,7 @@ describe('periods', () => {
     expect([o.in, o.out, o.left]).toEqual([{ now: 0 }, { now: 0 }, { now: 0 }]);
     expect([o.pace.now, o.days, o.categories, o.unusual]).toEqual([[], [], [], []]);
     expect(o.uncategorised).toBe(0);
-    // March is under way: the days to come have no running total.
-    expect(o.pace.before).toEqual(Array(10).fill(200));
+    expect(o.pace.before).toEqual([]);
   });
 });
 
@@ -408,18 +411,24 @@ describe('net worth', () => {
   describe('with investments', () => {
     const accounts = [account(1), account(2, 'investment'), account(3, 'investment')];
     const balances = [known(1, '2026-03-01', 1000), known(2, '2026-03-01', 200), known(3, '2026-03-01', 30)];
-    const investmentValues = [
-      { on: '2026-03-04', cents: 500 },
-      { on: '2026-03-02', cents: 400 },
-    ];
+    const investmentValues = [known(2, '2026-03-04', 500), known(2, '2026-03-02', 400), known(3, '2026-03-03', 40)];
     const of = (more: Partial<MoneyData>, today = '2026-03-06') =>
       overviewOf(money({ accounts, balances, ...more }), '2026-03', today);
     const cents = (o: Overview) => o.netWorth.map((p) => p.cents);
+    /** Each day of March that has a point, and its value. */
+    const points = (o: Overview) => Object.fromEntries(o.netWorth.map((p) => [Number(p.on.slice(8)), p.cents]));
 
-    it('uses the stored values, and the prices of today', () => {
+    it("uses each account's stored values, and the prices of today", () => {
       const o = of({ investmentValues, investments: portfolio([2, 350], [2, 200], [3, 50]) });
-      // Typed balances on the 1st (1000 + 200 + 30), then 400, 400, 500, 500, and today's 600.
-      expect(cents(o)).toEqual([1230, 1400, 1400, 1500, 1500, 1600]);
+      // Account 1 has 1000 throughout.
+      expect(cents(o)).toEqual([
+        1230, // 200 + 30, typed
+        1430, // 400 stored + 30 typed
+        1440, // 400 + 40
+        1540, // 500 + 40
+        1540,
+        1600, // 550 + 50 at today's prices
+      ]);
       expect(o.accounts.map((a) => a.balance)).toEqual([
         { cents: 1000, on: '2026-03-01' },
         { cents: 550, on: '2026-03-06' },
@@ -429,8 +438,72 @@ describe('net worth', () => {
       expect(o.investments?.cents).toBe(600);
     });
 
+    it('keeps the typed balance of an account until its own first stored value', () => {
+      // Account 2 is worth 1000 all along. Account 3 has a typed 500, and its first holding on the 4th.
+      const o = of(
+        {
+          accounts: accounts.slice(1),
+          balances: [known(3, '2026-03-01', 500)],
+          investmentValues: [known(2, '2026-03-01', 1000), known(2, '2026-03-04', 1000), known(3, '2026-03-04', 500)],
+          investments: portfolio([2, 1000], [3, 500]),
+        },
+        '2026-03-05',
+      );
+      expect(cents(o)).toEqual([1500, 1500, 1500, 1500, 1500]);
+      expect(sumOf(o)).toBe(1500);
+    });
+
+    describe('when the holdings of an account are gone', () => {
+      // Account 2 had a typed 1000 before its holdings, which go on the 4th. Account 3 keeps its own.
+      const gone = (more: Partial<MoneyData> = {}) =>
+        of({
+          accounts: accounts.slice(1),
+          balances: [known(2, '2026-03-01', 1000)],
+          investmentValues: [
+            ...['01', '02', '03'].map((day) => known(2, `2026-03-${day}`, 1000)),
+            ...['01', '02', '03', '04'].map((day) => known(3, `2026-03-${day}`, 500)),
+          ],
+          investments: portfolio([3, 500]),
+          ...more,
+        });
+
+      it('counts it once while it had them, and not at all after without a later balance', () => {
+        const o = gone();
+        expect(points(o)).toEqual({ 1: 1500, 2: 1500, 3: 1500 });
+        expect(o.accounts[0]).not.toHaveProperty('balance');
+        expect(o.accounts[1]?.balance).toEqual({ cents: 500, on: '2026-03-06' });
+      });
+
+      it('leaves a gap until a later typed balance', () => {
+        const o = gone({ balances: [known(2, '2026-03-01', 1000), known(2, '2026-03-05', 700)] });
+        expect(points(o)).toEqual({ 1: 1500, 2: 1500, 3: 1500, 5: 1200, 6: 1200 });
+        expect(o.accounts[0]?.balance).toEqual({ cents: 700, on: '2026-03-05' });
+        expect(sumOf(o)).toBe(1200);
+      });
+
+      it('runs back from the later balance, no further than the day after the last stored one', () => {
+        const o = gone({
+          balances: [known(2, '2026-03-05', 700)],
+          transactions: [
+            tx('2026-02-20', 5, undefined, { accountId: 2 }),
+            tx('2026-03-05', -100, undefined, { accountId: 2 }),
+            tx('2026-03-06', -50, undefined, { accountId: 2 }),
+          ],
+        });
+        // On the 4th 700 + 100, and on the 6th 700 - 50.
+        expect(points(o)).toEqual({ 1: 1500, 2: 1500, 3: 1500, 4: 1300, 5: 1200, 6: 1150 });
+        expect(sumOf(o)).toBe(1150);
+      });
+
+      it('counts stored values also when no account has holdings any more', () => {
+        const o = gone({ investments: undefined });
+        expect(points(o)).toEqual({ 1: 1500, 2: 1500, 3: 1500 });
+        expect(o).not.toHaveProperty('investments');
+      });
+    });
+
     it('keeps an investment account without holdings an ordinary one', () => {
-      const o = of({ investmentValues, investments: portfolio([2, 600]) });
+      const o = of({ investmentValues: investmentValues.slice(0, 2), investments: portfolio([2, 600]) });
       expect(cents(o)).toEqual([1230, 1430, 1430, 1530, 1530, 1630]);
       expect(sumOf(o)).toBe(1630);
     });
@@ -438,28 +511,26 @@ describe('net worth', () => {
     it('starts at the first stored value when no balance was typed', () => {
       const typed = balances.slice(0, 1);
       const o = of({ balances: typed, investmentValues, investments: portfolio([2, 600], [3, 0]) });
-      expect(o.netWorth[0]).toEqual({ on: '2026-03-02', cents: 1400 });
+      expect(o.netWorth[0]).toEqual({ on: '2026-03-03', cents: 1440 }); // 1000 + 400 + 40
       // Nothing stored yet: today is the first day they are known.
       expect(of({ balances: typed, investments: portfolio([2, 600], [3, 0]) }).netWorth).toEqual([
         { on: '2026-03-06', cents: 1600 },
       ]);
     });
 
-    it('ends on the last stored day when a holding has no price', () => {
+    it('ends on the last stored day of an account with a holding that has no price', () => {
       const investments = portfolio([2, 600], [2], [3, 50]);
       const o = of({ investmentValues, investments });
-      expect(o.netWorth.at(-1)).toEqual({ on: '2026-03-04', cents: 1500 });
+      expect(o.netWorth.at(-1)).toEqual({ on: '2026-03-04', cents: 1540 }); // 1000 + 500 + 40
       expect(o.accounts[1]).not.toHaveProperty('balance');
       expect(o.accounts[2]?.balance).toEqual({ cents: 50, on: '2026-03-06' });
       // Nothing stored: the typed balances hold until the day before.
       expect(of({ investments }).netWorth.at(-1)).toEqual({ on: '2026-03-05', cents: 1230 });
     });
 
-    it('ignores stored values without holdings, and those after today', () => {
-      expect(cents(of({ investmentValues }))).toEqual(Array(6).fill(1230));
-      expect(cents(of({ investmentValues, investments: portfolio([2, 1], [3, 2]) }, '2026-03-03'))).toEqual([
-        1230, 1400, 1003,
-      ]);
+    it('ignores stored values after today', () => {
+      const o = of({ investmentValues, investments: portfolio([2, 1], [3, 2]) }, '2026-03-02');
+      expect(cents(o)).toEqual([1230, 1003]);
     });
   });
 });
@@ -494,7 +565,9 @@ describe('a large example', () => {
     );
     const accounts = Array.from({ length: 10 }, (_, i) => account(i + 1));
     const balances = accounts.flatMap((a) => [known(a.id, day(1000), 5000), known(a.id, day(3000), 7000)]);
-    const data = money({ accounts, balances, transactions });
+    const investmentValues = Array.from({ length: 1200 }, (_, i) => known((i % 2) + 1, day(2400 + (i >> 1) * 2), i));
+    const investments = portfolio([1, 900], [2, 800]);
+    const data = money({ accounts, balances, transactions, investmentValues, investments });
     overviewOf(data, '2026-12', '2026-12-20');
     const began = performance.now();
     const o = overviewOf(data, '2026-12', '2026-12-20');

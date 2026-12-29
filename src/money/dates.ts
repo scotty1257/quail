@@ -31,3 +31,6 @@ export const dayIn = (month: string, day: number): string =>
 
 /** Which day of its month a day is, from 1. */
 export const dayOfMonth = (on: string): number => Number(on.slice(8, 10));
+
+/** Sorts what has a day, oldest first. */
+export const byDay = (a: { on: string }, b: { on: string }): number => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0);

@@ -1,4 +1,4 @@
-import { addDays, addMonths, dayIn, dayNumber, dayOfMonth, daysIn, monthOf } from './dates';
+import { addDays, addMonths, byDay, dayIn, dayNumber, dayOfMonth, daysIn, monthOf } from './dates';
 import { groupBy } from './group';
 import type { Transaction } from './types';
 
@@ -30,6 +30,9 @@ const PERIODS: readonly Period[] = [
 
 /** Fewer charges than this don't show a pattern. */
 const FEWEST_CHARGES = 3;
+
+/** How many charges before the latest give the usual one. Few, so that a rise stops being news after some charges. */
+const USUAL_CHARGES = 3;
 
 const periodBetween = (earlier: Transaction, later: Transaction): Period | undefined => {
   const days = dayNumber(later.on) - dayNumber(earlier.on);
@@ -80,7 +83,7 @@ function billOf(charges: Transaction[], today: string): Bill | undefined {
   // Two charges in a row didn't come: it was cancelled.
   if (today >= expected(2)) return undefined;
   const cents = -latest.cents;
-  const usual = median(run.slice(0, -1).map((t) => -t.cents));
+  const usual = median(run.slice(-1 - USUAL_CHARGES, -1).map((t) => -t.cents));
   return {
     merchant: latest.merchant,
     cents,
@@ -98,12 +101,7 @@ export function findBills(transactions: Transaction[], today: string): Bill[] {
   );
   const byMerchant = groupBy(charges, (t) => t.merchant);
   return [...byMerchant.values()]
-    .map((paid) =>
-      billOf(
-        paid.sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0)),
-        today,
-      ),
-    )
+    .map((paid) => billOf(paid.sort(byDay), today))
     .filter((bill) => bill !== undefined)
-    .sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : a.merchant < b.merchant ? -1 : 1));
+    .sort((a, b) => byDay(a, b) || (a.merchant < b.merchant ? -1 : 1));
 }

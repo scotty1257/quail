@@ -92,8 +92,8 @@ describe('findBills', () => {
     for (const latest of [1020, 1030, 900]) expect(paid(latest)).not.toHaveProperty('roseFrom');
   });
 
-  it('takes the median of the charges before for the usual one, in whole cents', () => {
-    // Before the latest: 900, 1001, 1002, 5000. The middle two average 1001.5.
+  it('takes the median of the three charges before for the usual one', () => {
+    // 5000 is too long ago; the middle one of 900, 1002 and 1001 is 1001.
     const bill = findBills(
       charges(
         'Power',
@@ -105,7 +105,20 @@ describe('findBills', () => {
       ),
       '2026-05-20',
     )[0];
-    expect(bill?.roseFrom).toBe(1002);
+    expect(bill?.roseFrom).toBe(1001);
+  });
+
+  it('averages the two charges before in whole cents when there are only two', () => {
+    const paid = charges('Power', ['2026-01-12', 1000], ['2026-02-12', 1001], ['2026-03-12', 1200]);
+    expect(findBills(paid, '2026-03-20')[0]?.roseFrom).toBe(1001); // 1000.5
+  });
+
+  it('stops marking a rise once two of the three charges before were at the new price', () => {
+    const months = ['01', '02', '03', '04', '05', '06', '07', '08'];
+    const paid = charges('Netflix', ...months.map((m, i): [string, number] => [`2026-${m}-12`, i < 5 ? 1000 : 1200]));
+    const roseFrom = (count: number) => findBills(paid.slice(0, count), `2026-${months[count - 1]}-20`)[0]?.roseFrom;
+    // Before June's: 1000 three times. Before July's: 1000, 1000, 1200. Before August's: 1000, 1200, 1200.
+    expect([roseFrom(6), roseFrom(7), roseFrom(8)]).toEqual([1000, 1000, undefined]);
   });
 
   it('leaves charges from before the even run out of the usual amount', () => {
