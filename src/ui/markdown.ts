@@ -320,7 +320,8 @@ const FLOWCHART_LINES = /[\u2500-\u257f\u25b2-\u25c7]+/g;
 /** A fenced block: a flowchart as its drawing when it can be drawn and fits, anything else as code. */
 function fence(t: Tokens.Code, width: number, o: RenderOptions): string {
   const code = (note?: string) => codeBlock(detab(t.text), t.lang && detab(t.lang), width, o, note);
-  if (!/^\s*mermaid\b/i.test(t.lang ?? '')) return code();
+  // A plan stays source: a drawing leaves out comments and directives that its reader is approving.
+  if (o.plan || !/^\s*mermaid\b/i.test(t.lang ?? '')) return code();
   // From the fence's first line on, so that Mermaid is there by the time a streaming chart is whole.
   void loadFlowcharts();
   const source = flowchartSource(t);

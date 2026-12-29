@@ -73,6 +73,14 @@ describe('a flowchart in the terminal', () => {
     for (const block of others) expect(draw(block), block).toEqual(asCode(block));
   });
 
+  it('stays source in a plan to approve, with the comments a drawing leaves out', async () => {
+    await charts.loadFlowcharts();
+    const rows = draw(fenced(`${CHART}\n  %% then delete the branch`), 60, { plan: true });
+    expect(rows[0]).toContain('mermaid');
+    expect(rows.join('\n')).toContain('%% then delete the branch');
+    expect(rows.join('\n')).not.toContain('▼');
+  });
+
   it('loads as its fence streams in, so the finished block is drawn', async () => {
     const live = new md.LiveHighlight();
     md.renderMarkdown('Words, and `mermaid`.', 60, { live });
