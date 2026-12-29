@@ -23,7 +23,7 @@ import { canSandbox, spawnSandboxed, trustedProgram } from '../src/sandbox';
 import { sweepCheckpoints } from '../src/telemetry/housekeeping';
 import { grepTool } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
-import { editInEditor } from '../src/ui/editor';
+import { editInEditor, editorCommand } from '../src/ui/editor';
 import { findExecutable } from '../src/voice/dictate';
 import { closeSpeech, resolveSpeech, synthesize } from '../src/voice/tts';
 import { closedFolder, realTempDir, tempDir, toolCtx } from './helpers';
@@ -127,6 +127,27 @@ describe('trustedProgram', () => {
 
   it('fails as the start of a program does that is not there', () => {
     expect(() => find('/nowhere/project', '/nowhere/bin')).toThrow(expect.objectContaining({ code: 'ENOENT' }));
+  });
+});
+
+// Its `bin` is closed to the commands of this quail when it is on PATH, but not to those of one with another PATH.
+describe('a program in the folder that quail runs in, where a quail with another PATH may have left it', () => {
+  it('is not taken by any part of quail that needs a program and has no project to name', () => {
+    const closed = closedFolder();
+    const [planted, own] = [join(closed, 'project', 'bin'), join(closed, 'own')];
+    const names = ['llama-server', 'ollama', 'vi', 'rec', 'whisper-cli', 'python3'];
+    for (const name of names) for (const folder of [planted, own]) program(folder, name);
+    vi.spyOn(process, 'cwd').mockReturnValue(join(closed, 'project'));
+    vi.stubEnv('PATH', `${planted}:${own}`);
+    vi.stubEnv('QUAIL_OLLAMA_BIN', '');
+    const model = tempDir('caramel');
+    mkdirSync(join(model, 'weights'));
+    for (const file of ['caramel.py', 'weights/model.safetensors']) writeFileSync(join(model, file), 'x');
+    const speech = resolveSpeech({ ...DEFAULTS.voice, ttsModel: model });
+    expect([
+      ...[findLlamaServer([]), findOllama(), JSON.parse(editorCommand({}))],
+      ...[findExecutable('rec'), findExecutable('whisper-cli'), speech.ok && speech.plan.python],
+    ]).toEqual(names.map((name) => join(own, name)));
   });
 });
 

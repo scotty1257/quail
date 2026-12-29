@@ -342,13 +342,16 @@ export function trustedProgram(name: string, project: string): string {
 
 /**
  * trustedProgram for one that quail can do without: undefined when there is none. `project` is left out where the
- * program has nothing to do with one, and `also` are folders to look in after those on PATH.
+ * program has nothing to do with one, as the server of the models: then it is the folder that quail runs in, which is
+ * no better place for a program because of that. `also` are folders to look in after those on PATH.
  */
-export function installedProgram(name: string, o: { project?: string; also?: string[] } = {}): string | undefined {
-  const own = o.project === undefined || sandboxRootProblem(o.project) ? [] : [realish(o.project)];
-  const open = [...own, ...sharedAreas()];
+export function installedProgram(
+  name: string,
+  { project = process.cwd(), also = [] }: { project?: string; also?: string[] } = {},
+): string | undefined {
+  const open = [...(sandboxRootProblem(project) ? [] : [realish(project)]), ...sharedAreas()];
   const isOpen = (path: string) => PROJECT_TOOL_BINS.test(dirname(path)) || open.some((area) => inside(area, path));
-  for (const entry of [...(process.env.PATH ?? '/usr/bin:/bin').split(':'), ...(o.also ?? [])]) {
+  for (const entry of [...(process.env.PATH ?? '/usr/bin:/bin').split(':'), ...also]) {
     if (!entry.startsWith('/') || !mayRun(join(entry, name))) continue;
     const file = join(realish(entry), name);
     if (!isOpen(file) && !isOpen(realish(file))) return file;
