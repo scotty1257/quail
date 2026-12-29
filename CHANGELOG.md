@@ -144,6 +144,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - **Tick several answers to a question.** When more than one answer can apply (which features, which sections), quail's question now lets you tick as many as you like, add your own words, and send them together. In the terminal, space or a digit ticks and enter sends; in quail web and the Quail app the card has checkboxes and a Send button. Questions with one answer work as before (README, "Questions").
 
 ### Changed
+- **The Quail app and quail web feel quicker.**
+  - Typing under a very long conversation no longer lags: each letter used to make the page work out the look of the whole conversation again.
+  - A long answer streams smoothly. Each update draws only the part still being written, where it used to draw the whole answer again.
+  - Going from one conversation to another is quicker: one you have already opened shows at once, and one still loading comes in with a brief fade.
+  - The Quail app's sidebar shows your recent conversations as soon as a window opens, instead of staying empty until the engine has started. The app is also ready to chat a little sooner.
 - In Talk mode, quail is asked to answer in one or two short sentences, so you aren't left listening for a while. Ask for more detail, a story or a full explanation to hear a longer answer.
 - In quail web and the Quail app, quail's box under a message you just sent starts as tall as a one-line message of yours, and takes its full padding once there is more than one line in it. Before, it stood half as tall again.
 - The thinking icon under the message box in quail web and the Quail app now shows its level: one, two or three filled dots under the brain for Low, Medium and High, and three empty ones when thinking is off. The brain takes the accent colour while thinking is on.
