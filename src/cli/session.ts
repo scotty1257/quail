@@ -177,7 +177,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (today) {
     // Its answer comes from the data it gathers: no search before it, though the model may still make one.
     if (session.grounding === 'always') session.grounding = 'auto';
-    briefing = await briefingPrompt(config);
+    briefing = await briefingPrompt(config, session);
   }
   const message = commandLineDraft({ typed, piped, briefing });
 

@@ -116,7 +116,13 @@ describe('AGENT-2: a key saved mid-session', () => {
     );
     setProviders({ ...DEFAULT_PROVIDERS, stub: { baseUrl: `${s.base}/v1`, apiKeyEnv: 'STUB_API_KEY' } });
     const ask = () =>
-      drain(chatStream('http://unused', { model: 'stub/m', messages: [{ role: 'user', content: 'hi' }] }));
+      drain(
+        chatStream('http://unused', {
+          model: 'stub/m',
+          messages: [{ role: 'user', content: 'hi' }],
+          carries: undefined,
+        }),
+      );
 
     // Picked before connecting: no key at all.
     expect((await ask()).error).toMatchObject({ kind: 'auth' });
@@ -157,7 +163,12 @@ describe('AGENT-3: warmup', () => {
     const s = await ollamaStub();
     await warmup(s.base, 'm', '30m', requestCtx(config, 'm'));
     await drain(
-      chatStream(s.base, { model: 'm', messages: [{ role: 'user', content: 'hi' }], numCtx: requestCtx(config, 'm') }),
+      chatStream(s.base, {
+        model: 'm',
+        messages: [{ role: 'user', content: 'hi' }],
+        carries: undefined,
+        numCtx: requestCtx(config, 'm'),
+      }),
     );
     const opts = (url: string) => s.requests.find((r) => r.url === url)?.options as { num_ctx?: number } | undefined;
     return { warm: opts('/api/generate'), chat: opts('/api/chat') };
@@ -214,7 +225,14 @@ describe('AGENT-4: a 4xx that mentions tools', () => {
     const s = await stub((_b, _req, res) => (n++ === 0 ? jsonError(res, 400, OVERFLOW) : sseReply(res, 'ok')));
     setProviders({ ...DEFAULT_PROVIDERS, ctx: { baseUrl: `${s.base}/v1`, apiKey: 'k' } });
     const ask = () =>
-      drain(chatStream('http://unused', { model: 'ctx/overflow', messages: [{ role: 'user', content: 'x' }], tools }));
+      drain(
+        chatStream('http://unused', {
+          model: 'ctx/overflow',
+          messages: [{ role: 'user', content: 'x' }],
+          carries: undefined,
+          tools,
+        }),
+      );
     expect((await ask()).error).toMatchObject({
       kind: 'bad_request',
       status: 400,

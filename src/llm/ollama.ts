@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Ollama, type ChatRequest as OllamaChat, type ToolCall } from 'ollama';
+import { type ModelResponse, Ollama, type ChatRequest as OllamaChat, type ToolCall } from 'ollama';
 import { advice } from '../advice';
 import { holdsSignIn, shownAddress, withShownAddresses } from '../util/http';
 import {
@@ -78,6 +78,27 @@ export function ollamaClient(host: string): Ollama {
  */
 export const briefOllamaClient = (host: string, ms: number): Ollama =>
   new Ollama({ host, fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(ms) }) });
+
+/**
+ * The models of the Ollama at `host`, which can also be another server's address: 'no Ollama' when that one doesn't know
+ * the question. Undefined when it says neither within `ms`.
+ */
+export async function ollamaModelsAt(host: string, ms: number): Promise<ModelResponse[] | 'no Ollama' | undefined> {
+  let status = 0;
+  const ask: typeof fetch = async (url, init) => {
+    const reply = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+    status = reply.status;
+    return reply.ok ? reply : Response.json({}); // ollama-js prints what it does with a refusal
+  };
+  try {
+    const said = await new Ollama({ host, fetch: ask }).list();
+    if ('models' in said) return Array.isArray(said.models) ? said.models : undefined;
+    // LM Studio answers what it doesn't know with a 200 as well.
+    return [200, 404, 405].includes(status) ? 'no Ollama' : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function mapOllamaError(e: unknown, host: string): Error {
   if (e instanceof BackendError) return e;

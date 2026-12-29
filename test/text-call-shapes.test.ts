@@ -291,7 +291,8 @@ describe('such a call through chatStream (#353)', () => {
   async function reply(content: string, doneReason?: string) {
     ollama.script = [{ content, ...(doneReason ? { doneReason } : {}) }];
     const events: StreamEvent[] = [];
-    const o = { model: 'small', messages: [{ role: 'user', content: 'x' }], tools: declared };
+    const messages = [{ role: 'user', content: 'x' }];
+    const o = { model: 'small', messages, carries: undefined, tools: declared };
     for await (const ev of chatStream(ollama.host, o)) events.push(ev);
     const shown = events.flatMap((e) => (e.type === 'text' ? [e.text] : [])).join('');
     const { message } = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;

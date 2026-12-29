@@ -84,7 +84,11 @@ const loaded = () => router.routerModels?.filter((m) => m.status === 'loaded').m
 /** What a small request to `model` answers. */
 async function ask(c: Config, model = ORNITH): Promise<string> {
   let text = '';
-  for await (const ev of chatStream(c.host, { model, messages: [{ role: 'user', content: 'hello' }] }))
+  for await (const ev of chatStream(c.host, {
+    model,
+    messages: [{ role: 'user', content: 'hello' }],
+    carries: undefined,
+  }))
     if (ev.type === 'text') text += ev.text;
   return text;
 }
@@ -233,7 +237,9 @@ describe.runIf(process.platform === 'darwin')('the servers quail started', () =>
     const c = config();
     const unloading = unload(c);
     router.script = [{ content: 'A title' }];
-    expect(await completeFast(c, { messages: [{ role: 'user', content: 'name it' }] })).toBe('A title');
+    expect(await completeFast(c, { messages: [{ role: 'user', content: 'name it' }], carries: undefined })).toBe(
+      'A title',
+    );
     await unloading;
     expect(router.requests).toHaveLength(1);
   });
@@ -424,7 +430,8 @@ describe('a request that starts during an unload', () => {
   it('gives up the wait when it is stopped', async () => {
     unloadBy(process.ppid);
     const stop = new AbortController();
-    const request = { model: ORNITH, messages: [{ role: 'user', content: 'hello' }], signal: stop.signal };
+    const messages = [{ role: 'user', content: 'hello' }];
+    const request = { model: ORNITH, messages, carries: undefined, signal: stop.signal };
     const answer = chatStream(config().host, request).next();
     setTimeout(() => stop.abort(), 20);
     await expect(answer).rejects.toThrow(/interrupted/i);

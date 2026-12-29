@@ -13,7 +13,7 @@ import type { AssistantState } from '../autonomy/state';
 import type { InboxItem, Match, NewItem, NewWait, RunnerName } from '../keeper/types';
 import { gatedKinds } from '../llm/share';
 import { countOf } from '../util/count';
-import { ANY_JSON, jsonOf, LABEL, maybe, oneOf, SOURCE_NAME, WRITER } from './columns';
+import { ANY_JSON, jsonOf, LABEL, LABEL_IN_CHAT, maybe, oneOf, SOURCE_NAME, WRITER } from './columns';
 import { getDb, inTransaction, listTodos, type Todo } from './db';
 
 /**
@@ -959,7 +959,7 @@ const SEEN = z.discriminatedUnion('what', [
   z.object({
     what: z.literal('event'),
     external: z.string(),
-    label: LABEL,
+    label: LABEL_IN_CHAT,
     data: jsonOf(
       z.object({
         title: z.string(),
@@ -976,7 +976,7 @@ const SEEN = z.discriminatedUnion('what', [
   z.object({
     what: z.literal('reminder'),
     external: z.string(),
-    label: LABEL,
+    label: LABEL_IN_CHAT,
     data: jsonOf(z.object({ title: z.string(), list: z.string(), due: z.string().nullable() })),
   }),
 ]) satisfies z.ZodType<Seen>;

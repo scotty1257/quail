@@ -403,17 +403,21 @@ describe('it still asks', () => {
   });
 
   it('in its subagents, and after one of them has read it', async () => {
-    const agentOf = (s: Session) => {
-      const { makeAgent } = s as unknown as { makeAgent(parent: Session, name: string): Session };
-      const child = makeAgent(s, 'explore');
-      child.allowedTools = undefined;
-      return child;
+    /** Lets the chat's agents use every tool there is. */
+    const withAgents = (s: Session) => {
+      const host = s as unknown as { makeAgent(parent: Session, name: string): Session };
+      const { makeAgent } = host;
+      host.makeAgent = (parent, name) => Object.assign(makeAgent(parent, name), { allowedTools: undefined });
+      return host;
     };
     const parent = await readMail();
-    await expectAllAsk(agentOf(parent));
+    await expectAllAsk(withAgents(parent).makeAgent(parent, 'explore'));
+
     const other = session();
-    await turn(other, []);
-    await turn(agentOf(other), [READ_MAIL]);
+    withAgents(other);
+    const report = [{ content: 'Ana sent a code.' }, { content: 'no JSON' }];
+    await turn(other, [call('task', { task: 'Read the mail.', agent: 'explore' }), READ_MAIL, ...report]);
+    expect(other.labels.label.holds).toHaveProperty('mail');
     await expectAllAsk(other);
   });
 

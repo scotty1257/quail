@@ -6,7 +6,7 @@ import type { ToolCall } from 'ollama';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { approvalFor, RECOVERED_REASON } from '../src/agent/approval';
-import { GOES_OUT } from '../src/agent/background';
+import { carriedBy, GOES_OUT } from '../src/agent/background';
 import { EgressGuard } from '../src/agent/egress';
 import { EgressPolicy } from '../src/agent/egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/events';
@@ -31,7 +31,7 @@ import { loadSettings } from '../src/settings';
 import * as store from '../src/store/assistant';
 import { addTodo, closeDb, getDb, listTodos } from '../src/store/db';
 import { Openable } from '../src/tools/openable';
-import { todosTool } from '../src/tools/personal';
+import { notesTool, todosTool } from '../src/tools/personal';
 import { defineTool, type Risk, type ToolContext, type ToolDef, toOllamaTool, traitsFor } from '../src/tools/registry';
 import { fetchUrlTool, webSearchTool } from '../src/tools/web';
 import { noStandIns, standIn } from './fakes/performers';
@@ -135,6 +135,8 @@ interface Setting {
   /** Whether a command that runs unasked would run with the network off (ApprovalState). */
   egressOffline?: boolean;
   config?: Partial<Config>;
+  /** One on this Mac when unset, which may have everything. */
+  model?: string;
   hook?: ToolRunnerHost['runHook'];
   /** Null: the session has no list. */
   openable?: Openable | null;
@@ -167,7 +169,8 @@ function harness(tools: ToolDef[], o: Setting = {}) {
   const policy = new EgressPolicy({ ...session, conversation: { view: { messages } } });
   const host: ToolRunnerHost = {
     ...session,
-    ...{ policy, background, mode: 'chat', model: 'm', searchOff: false, planMode: false, plan: [], unsandboxed: [] },
+    ...{ policy, background, mode: 'chat', searchOff: false, planMode: false, plan: [], unsandboxed: [] },
+    model: o.model ?? 'local/m',
     unattended: !!background || !!o.scheduled,
     auto: o.auto ?? false,
     allowed: new Set(o.allowed),
@@ -191,7 +194,7 @@ function harness(tools: ToolDef[], o: Setting = {}) {
     unread: () => undefined,
     ctx: (signal): ToolContext => ({
       ...{ cwd, config, signal, background, hasRead: labels.label },
-      carries: () => ({ holds: [], background: !!background, shared: [] }),
+      carries: () => carriedBy(labels.label, !!background, []),
       mayRead: () => true,
     }),
     runHook: o.hook ?? (async () => undefined),
@@ -226,7 +229,8 @@ function harness(tools: ToolDef[], o: Setting = {}) {
       next = await gen.next();
     }
     const end = events.find((e) => e.type === 'tool_end');
-    return { ...end?.result, stopped: next.value === 'stop', stored: messages.at(-1)?.content ?? '' };
+    const told = events.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+    return { ...end?.result, stopped: next.value === 'stop', stored: messages.at(-1)?.content ?? '', told };
   };
   return { run, asked, state, strikes, turn, labels, host };
 }
@@ -732,12 +736,109 @@ describe('an act in the background', () => {
     expect(await list()).toBe('1 open');
   });
 
+  // Any chat may read the notes, so what counts is what a chat is held to, and not the files a run is held to as well.
+  it.each<[string, Label, string, number]>([
+    ['waits with a note once the run has read mail', FROM_ANA, 'waiting for you', 0],
+    ['adds a note by itself when it has read files', { writers: ['quail'], holds: { files: [] } }, 'added', 1],
+  ])('%s', async (_what, read, summary, done) => {
+    mayDo('note.add', 'notes');
+    const act = standIn('note.add');
+    const h = harness([notesTool as ToolDef], { background: {}, read });
+    expect(await h.run({ action: 'add', text: 'Ana comes at six.' })).toMatchObject({ summary });
+    expect(act.did).toHaveLength(done);
+    if (!done) expect(rows()[0].why).toContain('has your mail in it, and a note can go to any model');
+  });
+
   it('brings what its row holds into the session', async () => {
     addTodo('Call Bob back', undefined, JSON.stringify(FROM_BOB));
     const h = harness([todosTool as ToolDef], { background: {} });
     await h.run({ action: 'done', id: 1 });
     expect(rows()[0].content.writers).toContain('mail:bob@example.com');
     expect(h.labels.label.writers).toContain('mail:bob@example.com');
+  });
+});
+
+describe('an answer that the model may not have', () => {
+  const model = 'openrouter/anthropic/claude-sonnet-5';
+  const LEFT_OUT = "Left out: this holds your mail, and you don't let mail go to anthropic/claude-sonnet-5.";
+  /** As a chat is that has read nothing of the owner's. */
+  const UNREAD: Label = { writers: ['owner', 'quail'], holds: {} };
+  const lawyer = (own: Partial<ToolDef> = {}) =>
+    acting(({ text }) => (text === 'Lunch' ? draftFor('mail.send') : { problem: 'Yours are: Divorce lawyer.' }), {
+      brings: () => FROM_BOB,
+      ...own,
+    }).tool;
+
+  it('stays out when it says why there can be no such act, and the chat has not read it', async () => {
+    const h = harness([lawyer()], { model });
+    expect(await h.run()).toMatchObject({ isError: true, summary: 'bad arguments', output: LEFT_OUT });
+    expect(h.labels.label).toEqual(UNREAD);
+  });
+
+  it('stays out of what is said of the owner’s change, though they are told it themselves', async () => {
+    const h = harness([lawyer()], { model, approve: () => ({ edit: { text: 'Dinner' } }) });
+    const r = await h.run({ text: 'Lunch' });
+    expect(r.stored).toContain(`it can't run as changed (${LEFT_OUT})`);
+    expect(r.stored).not.toContain('Divorce lawyer');
+    expect(r.told).toEqual([expect.stringContaining('(Yours are: Divorce lawyer.)')]);
+    expect(h.labels.label).toEqual(UNREAD);
+  });
+
+  it('stays out when the tool itself has something against that change', async () => {
+    const refusal = async ({ text }: { text?: string }) =>
+      text === 'past' ? { output: 'Bob is there already.', isError: true, brings: FROM_BOB } : undefined;
+    const { tool } = mail({ refusal } as object);
+    const h = harness([tool], { model, approve: () => ({ edit: { text: 'past' } }) });
+    const r = await h.run({ text: 'Lunch' });
+    expect(r.stored).toContain(LEFT_OUT);
+    expect(r.stored).not.toContain('Bob is there');
+    expect(h.labels.label).toEqual(UNREAD);
+  });
+
+  it.each<[string, object | undefined]>([
+    ['in a chat', undefined],
+    ['in the background', {}],
+  ])('stays out when the tool refuses the call %s', async (_, background) => {
+    const refusal = async () => ({
+      output: 'Bob is there already: Divorce lawyer.',
+      summary: 'clashes with Divorce lawyer',
+      isError: true,
+      brings: FROM_BOB,
+    });
+    const h = harness([mail({ refusal } as object).tool], { model, background, read: UNREAD });
+    const r = await h.run({ text: 'Lunch' });
+    // Nothing was done, so nothing says that it was, and no word of the refusal is told.
+    expect(r).toMatchObject({ stored: LEFT_OUT, summary: 'left out', isError: true });
+    expect(rows()).toEqual([]);
+    expect(h.labels.label).toEqual(UNREAD);
+  });
+
+  it('still says how an act stands, so that it isn’t done twice', async () => {
+    const act = standIn('mail.send');
+    const h = harness([mail({ brings: () => FROM_BOB }).tool], { model });
+    const r = await h.run({ text: 'Yes.' });
+    expect(act.did).toHaveLength(1);
+    expect(r.stored).toBe(`${LEFT_OUT} The owner reads beside this call: "sent". Do not make it again.`);
+    expect(r).toMatchObject({ summary: 'sent', effect: rows()[0].id });
+    expect(h.labels.label).toEqual(UNREAD);
+  });
+
+  it('does so in the background, where the model is held to the files too', async () => {
+    const h = harness([mail({ brings: () => FROM_BOB }).tool], { model, background: {}, read: QUAIL_SAID });
+    const r = await h.run({ text: 'Yes.' });
+    expect(r.stored).toBe(`${LEFT_OUT} The owner reads beside this call: "waiting for you". Do not make it again.`);
+    expect(r).toMatchObject({ summary: 'waiting for you', effect: rows()[0].id });
+    expect(h.labels.label).toEqual(QUAIL_SAID);
+
+    // A tool that doesn't say what it brings may have brought anything.
+    const unsaid = harness([lawyer({ brings: undefined })], { model, background: {} });
+    expect((await unsaid.run()).stored).toMatch(/^Left out: /);
+
+    addTodo('Call Bob back');
+    const list = { action: 'list' };
+    const looks = harness([todosTool as ToolDef], { model, background: {} });
+    expect((await looks.run(list)).stored).toMatch(/^Left out: this holds your files, /);
+    expect((await harness([todosTool as ToolDef], { model }).run(list)).stored).toContain('Call Bob back');
   });
 });
 

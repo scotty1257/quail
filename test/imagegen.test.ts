@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalFor } from '../src/agent/approval';
+import type { DataKind } from '../src/autonomy/label';
 import { DEFAULTS } from '../src/config';
 import { toolsFor } from '../src/modes';
 import { imageGenTool } from '../src/tools/imagegen';
@@ -22,6 +23,11 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 const ctx = (): ToolContext => ({ cwd, config: DEFAULTS, signal: new AbortController().signal, ...HOLDS_NOTHING });
+/** In a conversation that has read the owner's mail and their files, with these kinds shared. */
+const afterMail = (background: boolean, ...shared: DataKind[]): ToolContext => ({
+  ...ctx(),
+  carries: () => ({ holds: ['mail', 'files'], background, shared }),
+});
 
 type Body = { model: string; modalities: string[]; messages: { role: string; content: unknown[] }[] };
 type Call = { url: string; init: RequestInit; body: Body };
@@ -55,6 +61,21 @@ describe('generate_image', () => {
     expect(calls[0].body.modalities).toEqual(['image', 'text']);
     expect('stream' in calls[0].body).toBe(false);
     expect(calls[0].body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'a quail' }] }]);
+  });
+
+  it('asks nobody for a picture in a conversation that has what the owner keeps on this Mac', async () => {
+    const { calls, fetchImpl } = fakeFetch(imageReply());
+    const draw = (on: ToolContext) => tool(DEFAULTS, fetchImpl).run({ prompt: 'a quail' }, on);
+    expect(await draw(afterMail(false))).toEqual({
+      output: "No picture was made: this conversation has your mail in it, and you don't let mail go to OpenRouter.",
+      isError: true,
+      summary: 'kept on this Mac',
+    });
+    // By itself quail is held to the files too, which a chat sends as it always did.
+    expect(await draw(afterMail(true, 'mail'))).toMatchObject({ isError: true, summary: 'kept on this Mac' });
+    expect(calls).toEqual([]);
+    expect(await draw(afterMail(false, 'mail'))).not.toHaveProperty('isError', true);
+    expect(calls).toHaveLength(1);
   });
 
   it('saves the picture and shows it, naming the relative path and the model text', async () => {

@@ -130,7 +130,9 @@ async function planSearch(
       { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Latest message: ${input}` },
     ],
   };
-  const raw = await completeFast(c, request, job);
+  // Nothing that is kept on this Mac: saidSoFar has only what the owner typed, and answers from before quail read
+  // anything of theirs.
+  const raw = await completeFast(c, { ...request, carries: undefined }, job);
   const j = jsonObjectIn(raw);
   const query = typeof j?.query === 'string' ? j.query.trim() : '';
   return { search: !!j?.search && !!query, query };

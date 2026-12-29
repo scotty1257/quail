@@ -6,6 +6,7 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { cmdJobs, cmdPermissions } from '../src/interaction/slash/general';
 import { jobsTool, killJobsIn, runningJobs, startJob } from '../src/tools/shell';
+import { toolCtx } from './helpers';
 
 const cwd = mkdtempSync(join(tmpdir(), 'jobs-slash-'));
 afterAll(() => killJobsIn(cwd));
@@ -15,7 +16,7 @@ it('/jobs says a server whose output is redirected is still running', async () =
   startJob('sleep 20 > server.log 2>&1 &', cwd, false);
   await new Promise((r) => setTimeout(r, 500));
   expect(runningJobs(cwd)).toHaveLength(1);
-  const tool = await jobsTool.run({ action: 'list' }, { cwd } as never);
+  const tool = await jobsTool.run({ action: 'list' }, toolCtx(cwd));
   expect(typeof tool === 'string' ? tool : tool.output).toContain('running');
   const said: string[] = [];
   const host = { session: () => ({ cwd }), say: (s: string) => said.push(s), notice: () => {} };

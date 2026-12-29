@@ -3,8 +3,11 @@ import { shortModel } from '../custom/agents';
 import { readShownImages } from '../interaction/images';
 import { UNUSABLE_EDIT } from '../interaction/refusals';
 import { replyShown } from '../interaction/strip';
-import { type ShownImage, type ToolResult, traitsOf, truncate } from '../tools/registry';
+import { MOCKUP_TOOL } from '../tools/mockup';
+import { type Risk, type ShownImage, type ToolResult, traitsOf, truncate } from '../tools/registry';
+import { VIEW3D_TOOL } from '../tools/view3d';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
+import { changesFiles } from './filehistory';
 import { renderReport } from './report';
 import type { Session } from './session';
 import { errorResult } from './toolcall';
@@ -22,6 +25,8 @@ interface SubagentJob {
   approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
   /** A person answers `approve` (see TurnOptions.interactive). */
   interactive?: boolean;
+  /** Holds the parent to `label`: the child may leave words with it where only their place is known (leavesWords). */
+  leaves: (label: Label) => void;
 }
 
 /**
@@ -63,7 +68,11 @@ async function resultOf(child: Session, o: SubagentJob): Promise<ToolResult> {
   })) {
     if (ev.type === 'notice' && editRefused) o.notice(`${name} agent: ${ev.text}`);
     editRefused = ev.type === 'tool_end' && ev.result.summary === UNUSABLE_EDIT;
-    if (ev.type === 'tool_start') o.progress(`${who} · ${ev.name} ${ev.label}`.slice(0, 160));
+    if (ev.type === 'tool_start') {
+      // As it starts, since one that fails or is stopped may have done half of it.
+      if (leavesWords(child, ev.name, ev.risk)) o.leaves(child.labels.label);
+      o.progress(`${who} · ${ev.name} ${ev.label}`.slice(0, 160));
+    }
     if (ev.type === 'tool_end') {
       calls++;
       if (ev.result.isError) errors++;
@@ -90,6 +99,20 @@ async function resultOf(child: Session, o: SubagentJob): Promise<ToolResult> {
     ...(child.textHeldBack !== undefined && { textHeldBack: true }),
     ...(shown.size && { shownImages: [...shown.values()] }),
   };
+}
+
+/** What a subagent has in common with its parent, beside the files: the mockups and the part in the 3D viewer. */
+const IN_COMMON: ReadonlySet<string> = new Set([MOCKUP_TOOL, VIEW3D_TOOL]);
+
+/**
+ * Whether a subagent's call may leave words of its own where its parent can read them without their label: in a file,
+ * by a command or a tool quail can't see into, or in what the two have in common. The parent's model may not have what
+ * the child has read, and leaving out the report alone wouldn't keep it from that. A to-do has its label, and before a
+ * memory or a note is kept the owner is asked.
+ */
+function leavesWords(child: Pick<Session, 'tools'>, name: string, risk: Risk = 'exec'): boolean {
+  const { measured } = traitsOf(child.tools.find((t) => t.name === name));
+  return IN_COMMON.has(name) || changesFiles({ risk, always: measured === 'always' });
 }
 
 /** Whether the subagent's tool of this name writes the file at its path (ToolTraits.writesPath). */

@@ -1,10 +1,12 @@
 import type { Message } from 'ollama';
+import { labelInChat } from '../autonomy/label';
 import type { Config } from '../config';
 import { isHosted } from '../llm/providers';
 import { fastModel } from '../models/providerstart';
 import { isUnloaded } from '../models/unloading';
 import { hasSession } from '../store/db';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
+import { chatCarries } from '../util/llm';
 import { within } from '../util/within';
 import { summariseEpisode } from './episodes';
 import { rememberFact, suggestMemories } from './index';
@@ -150,12 +152,13 @@ interface Reading {
 const inFlight = new Map<string, Reading>();
 
 async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
-  const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS, inUse: s.model });
+  const job = { inUse: s.model, carries: chatCarries(c, labelInChat(s.label)) };
+  const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS, ...job });
   const saved: Captured[] = [];
   for (const fact of facts) {
     if (s.isDeleted?.()) break;
     if (looksSecret(fact)) continue;
-    const from = { source: 'auto', sessionId: s.id, inUse: s.model } as const;
+    const from = { source: 'auto', sessionId: s.id, ...job } as const;
     const { record, outcome, replaced } = await rememberFact(c, fact, from);
     if (outcome === 'duplicate') continue;
     // A fact that rewords one saved a moment ago takes its place in the list: one memory, reported once.

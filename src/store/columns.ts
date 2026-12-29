@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Json } from '../autonomy/digest';
-import { type Label, parseLabel, type Writer } from '../autonomy/label';
+import { type Label, labelInChat, parseLabel, type Writer } from '../autonomy/label';
 import type { SourceName } from '../keeper/types';
 
 /**
@@ -33,6 +33,9 @@ export const ANY_JSON = z.custom<Json>((value) => value !== undefined);
 
 /** A label that can't be read is UNLABELLED, so it doesn't make the row unreadable: it makes it one that asks. */
 export const LABEL = z.unknown().transform((text): Label => parseLabel(typeof text === 'string' ? text : undefined));
+
+/** The label of what a chat may be told of. One that can't be read holds every kind there (labelInChat). */
+export const LABEL_IN_CHAT = z.unknown().transform((text): Label => labelInChat(String(text)));
 
 /** Read by the rule for the writers of a label. */
 export const WRITER = z.custom<Writer>(

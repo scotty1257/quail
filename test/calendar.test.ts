@@ -312,7 +312,7 @@ function lines(events: CalendarEvent[], from: string, to: string): string[] {
   return [
     ...agenda.events.map(eventLine),
     ...agenda.moved.map(movedLine),
-    ...agenda.unreadable.map((t) => `? ${t}`),
+    ...agenda.unreadable.map(({ title }) => `? ${title}`),
   ].map((line) => line.replace(/\u202f/g, ' '));
 }
 

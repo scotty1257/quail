@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { typedMessage } from './helpers';
+import { toolCtx, typedMessage } from './helpers';
 
 const client = vi.hoisted(() => ({
   embed: vi.fn(),
@@ -114,7 +114,7 @@ describe('the memory tool', () => {
     replies();
     store.addMemory('Has been to Kyoto before.');
     await episodes.summariseEpisode(config(), session('abcd1234ef', 3));
-    const ctx = { cwd: tmpdir(), config: config(), signal: new AbortController().signal };
+    const ctx = toolCtx(tmpdir(), config());
     const out = (await memoryTool.run({ action: 'search', text: 'kyoto' }, ctx as never)) as { output: string };
     const lines = out.output.split('\n');
     expect(lines[0]).toMatch(/^#\d+ \(.*\): Has been to Kyoto before\.$/);
@@ -123,7 +123,7 @@ describe('the memory tool', () => {
   });
 
   it('says so when nothing matches', async () => {
-    const ctx = { cwd: tmpdir(), config: config(), signal: new AbortController().signal };
+    const ctx = toolCtx(tmpdir(), config());
     const out = (await memoryTool.run({ action: 'search', text: 'zebra' }, ctx as never)) as { output: string };
     expect(out.output).toBe('Nothing found.');
   });

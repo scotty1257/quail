@@ -98,7 +98,11 @@ describe('a model reload caused by another program', () => {
       fake.responder = () => {
         if (fake.requests.length > 1) return { content: 'done', loadMs: 8300 };
         // A job of another conversation, while this turn's first step is answered.
-        const job = complete(fake.host, { model: 'local/ornith', messages: [{ role: 'user', content: 'sum up' }] });
+        const job = complete(fake.host, {
+          model: 'local/ornith',
+          messages: [{ role: 'user', content: 'sum up' }],
+          carries: undefined,
+        });
         void job.finally(used.release);
         return { ...list, until: used.until };
       };

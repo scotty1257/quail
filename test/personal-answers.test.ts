@@ -10,8 +10,10 @@ const dir = mkdtempSync(join(tmpdir(), 'quail-personal-answers-'));
 vi.stubEnv('QUAIL_DATA_DIR', dir);
 vi.stubEnv('QUAIL_CONFIG_DIR', join(dir, 'config'));
 vi.stubEnv('QUAIL_DB', join(dir, 'quail.db'));
-// A fake osascript that prints $FAKE_REMINDERS. PATH has no folder with the real one.
-writeFileSync(join(dir, 'osascript'), '#!/bin/sh\nprintf %s "$FAKE_REMINDERS"\n');
+// A fake osascript that prints $FAKE_REMINDERS, with what it is told to put between fields and reminders for each , and ;
+// in it. PATH has no folder with the real one.
+const printing = `#!/bin/sh\nprintf %s "$FAKE_REMINDERS" | /usr/bin/sed "s/,/$3/g; s/;/$4/g"\n`;
+writeFileSync(join(dir, 'osascript'), printing);
 chmodSync(join(dir, 'osascript'), 0o755);
 vi.stubEnv('PATH', `${dir}:/bin`);
 vi.stubEnv('QUAIL_OSASCRIPT_BIN', join(dir, 'osascript'));
@@ -21,13 +23,14 @@ const { DEFAULTS } = await import('../src/config');
 const { createSession } = await import('../src/modes');
 const store = await import('../src/store/db');
 const { macNotesTool, memoryTool, notesTool, todosTool } = await import('../src/tools/personal');
+const { toolCtx } = await import('./helpers');
 
 const config = {
   ...structuredClone(DEFAULTS),
   local: { ...DEFAULTS.local, start: false },
   models: { ...DEFAULTS.models, embed: '' },
 };
-const ctx = { cwd: dir, config, signal: new AbortController().signal };
+const ctx = toolCtx(dir, config);
 const run = async (tool: ToolDef, args: object) => (await tool.run(args as never, ctx as never)) as ToolResult;
 const search = (tool: ToolDef, text?: string) => run(tool, { action: 'search', text });
 
@@ -203,7 +206,7 @@ describe('reminders', () => {
   });
 
   it('lists 50 and says how many more are open', async () => {
-    vi.stubEnv('FAKE_REMINDERS', Array.from({ length: 57 }, (_, i) => `Task ${i} | \n`).join(''));
+    vi.stubEnv('FAKE_REMINDERS', Array.from({ length: 57 }, (_, i) => `r${i},Task ${i},Reminders,,`).join(';'));
     const { output, summary } = await run(remindersTool, { action: 'list' });
     expect(output.split('\n')).toHaveLength(51);
     expect(output.split('\n').at(-1)).toBe('… and 7 more reminders');

@@ -116,8 +116,8 @@ export interface Agenda {
   events: Occurrence[];
   /** The dates in the range that were moved, or may have been: at most one for each single event. */
   moved: Moved[];
-  /** Titles of the events whose rule can't be read, so that more of their dates may be in the range. */
-  unreadable: string[];
+  /** The first date of each event whose rule can't be read, so more may be in the range. One stands for all of a title. */
+  unreadable: Occurrence[];
 }
 
 const DAY_MS = 86_400_000;
@@ -575,7 +575,7 @@ export function agendaOf(events: CalendarEvent[], range: Range): Agenda {
   return {
     events: [...once, ...repeated.flatMap((found) => found.events)].sort(inOrder),
     moved: repeated.flatMap((found) => found.moved),
-    unreadable: [...new Set(unreadable.map(({ event }) => event.title))],
+    unreadable: [...new Map(unreadable.map(({ first }) => [first.title, first])).values()],
   };
 }
 

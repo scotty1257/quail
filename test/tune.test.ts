@@ -795,7 +795,8 @@ describe('reloadTuned', () => {
       return release;
     };
     const ask = async (c: Config, id: string, signal?: AbortSignal) => {
-      const request = { model: id, messages: [{ role: 'user', content: 'hi' }], temperature: 0, signal };
+      const messages = [{ role: 'user', content: 'hi' }];
+      const request = { model: id, messages, carries: undefined, temperature: 0, signal };
       for await (const ev of chatStream(c.host, request)) if (ev.type === 'done') return ev.message.content;
     };
 

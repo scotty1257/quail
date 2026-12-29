@@ -416,7 +416,8 @@ export function App({
     if (!steps.offerMemories) return exit();
     showRemembering();
     try {
-      const facts = await suggestMemories(s.config, s.conversation.view.messages, { inUse: s.model });
+      const from = { inUse: s.model, carries: s.carries() };
+      const facts = await suggestMemories(s.config, s.conversation.view.messages, from);
       setBusy(false);
       if (facts.length) setReview(facts);
       else exit();
@@ -902,7 +903,8 @@ export function App({
           <MemoryReview
             facts={review}
             onDone={async (keep) => {
-              for (const f of keep) await saveMemory(session.config, f, { inUse: session.model });
+              const from = { inUse: session.model, carries: session.carries() };
+              for (const f of keep) await saveMemory(session.config, f, from);
               if (keep.length) notice(`Remembered ${keep.length} thing${keep.length === 1 ? '' : 's'}`, 'ok');
               setReview(null);
               setTimeout(() => exit(), 50);

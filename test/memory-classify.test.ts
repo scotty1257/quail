@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toolCtx } from './helpers';
 
 const client = vi.hoisted(() => ({
   embed: vi.fn(),
@@ -34,7 +35,7 @@ afterEach(() => store.closeDb());
 describe('classifyFact', () => {
   it('classifies a preference', async () => {
     client.complete.mockResolvedValue(shape({ kind: 'preference', sensitive: false, entities: [] }));
-    expect(await classifyFact(config(), 'Prefers metric units.')).toEqual({
+    expect(await classifyFact(config(), 'Prefers metric units.', { carries: undefined })).toEqual({
       kind: 'preference',
       sensitive: false,
       entities: [],
@@ -44,10 +45,18 @@ describe('classifyFact', () => {
   it('falls back to fact when the model returns junk', async () => {
     for (const reply of ['not json', shape({ kind: 'weather', sensitive: 'yes' }), shape({ entities: 3 })]) {
       client.complete.mockResolvedValueOnce(reply);
-      expect(await classifyFact(config(), 'Something.')).toEqual({ kind: 'fact', sensitive: false, entities: [] });
+      expect(await classifyFact(config(), 'Something.', { carries: undefined })).toEqual({
+        kind: 'fact',
+        sensitive: false,
+        entities: [],
+      });
     }
     client.complete.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-    expect(await classifyFact(config(), 'Something.')).toEqual({ kind: 'fact', sensitive: false, entities: [] });
+    expect(await classifyFact(config(), 'Something.', { carries: undefined })).toEqual({
+      kind: 'fact',
+      sensitive: false,
+      entities: [],
+    });
   });
 
   it('keeps well-formed entities and drops bad ones', async () => {
@@ -62,7 +71,7 @@ describe('classifyFact', () => {
         ],
       }),
     );
-    expect((await classifyFact(config(), 'Has a beagle named Pepper.')).entities).toEqual([
+    expect((await classifyFact(config(), 'Has a beagle named Pepper.', { carries: undefined })).entities).toEqual([
       { name: 'Pepper', kind: 'pet' },
     ]);
   });
@@ -139,7 +148,11 @@ describe('people and things a memory mentions', () => {
 describe('saveMemory', () => {
   it('returns the record with its source, session and sensitivity', async () => {
     client.complete.mockResolvedValue(shape({ kind: 'identity', sensitive: true, entities: [] }));
-    const r = await memory.saveMemory(config(), 'Has type 1 diabetes.', { source: 'auto', sessionId: 'abc123' });
+    const r = await memory.saveMemory(config(), 'Has type 1 diabetes.', {
+      source: 'auto',
+      sessionId: 'abc123',
+      carries: undefined,
+    });
     expect(r).toMatchObject({ text: 'Has type 1 diabetes.', kind: 'identity', sensitive: true, source: 'auto' });
     expect(r.sessionId).toBe('abc123');
   });
@@ -158,7 +171,7 @@ describe('the memory tool', () => {
   it('reports the saved id and records the tool as the source', async () => {
     const { memoryTool } = await import('../src/tools/personal');
     client.complete.mockResolvedValue(shape({ kind: 'preference', sensitive: false, entities: [] }));
-    const ctx = { cwd: tmpdir(), config: config(), signal: new AbortController().signal };
+    const ctx = toolCtx(tmpdir(), config());
     const out = (await memoryTool.run({ action: 'save', text: 'Prefers trains to planes.' }, ctx as never)) as {
       output: string;
     };

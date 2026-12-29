@@ -158,15 +158,47 @@ export const costOfFailed = (e: unknown, model: string, stopped: boolean): Reque
 /** The tag of a model that runs in Ollama's cloud: `gpt-oss:cloud`, `qwen3-vl:235b-cloud`. */
 const CLOUD_TAG = /:(?:[^:/]+-)?cloud$/i;
 
-/** Where Ollama said each of its models runs. A cloud model can have any name (`ollama cp`), so the tag isn't enough. */
+/**
+ * Where an Ollama said that each of its models runs (entryOf). A cloud model can have any name (`ollama cp`), so the tag
+ * isn't enough.
+ */
 const ollamaRuns = new Map<string, 'itself' | 'cloud'>();
 
 /** Ollama's full name of a model: `qwen3` is `qwen3:latest`. */
 const tagged = (model: string) => (model.includes(':') ? model : `${model}:latest`).toLowerCase();
 
-/** Notes where an Ollama model runs, from what /api/show or /api/tags says of it: `remote_host` for a cloud model. */
-export function noteOllamaModel(model: string, says: object): void {
-  ollamaRuns.set(tagged(model), 'remote_host' in says && says.remote_host ? 'cloud' : 'itself');
+/** A model by the server that has it, since two on this machine can give one name to different models. */
+const entryOf = (server: string, name: string) => `${server} ${tagged(name)}`;
+
+/** Stands for Ollama's address (`host` in config.toml), for those who ask about a plain name and don't know it. */
+const OLLAMA = 'ollama';
+
+/**
+ * Notes where a model of the Ollama at `server` runs, from what /api/show or /api/tags says of it: `remote_host` for a
+ * cloud model. `ollamaHost` is the address that plain names go to.
+ */
+export function noteOllamaModel(ollamaHost: string, server: string, model: string, says: object): void {
+  const runs = 'remote_host' in says && says.remote_host ? 'cloud' : 'itself';
+  ollamaRuns.set(entryOf(server, model), runs);
+  if (server === ollamaHost) ollamaRuns.set(entryOf(OLLAMA, model), runs);
+}
+
+/** The servers on this machine that said they are no Ollama, so that their models run where they do. */
+const otherServers = new Set<string>();
+
+/** Notes whether this server, one that whereToAsk gave, is an Ollama, once it has said so. */
+export function noteServer(server: string, isOllama: boolean): void {
+  if (isOllama) otherServers.delete(server);
+  else otherServers.add(server);
+}
+
+/** The address a provider's server has by itself: without the `/v1` of its OpenAI-style one. */
+const serverAt = (baseUrl: string) => baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
+
+/** The server that has `model`, as noteOllamaModel and noteServer know it: its provider's, or Ollama. */
+function serverWith(model: string, ollamaHost = OLLAMA): string {
+  const remote = remoteModel(model);
+  return remote ? serverAt(remote.baseUrl) : ollamaHost;
 }
 
 /**
@@ -179,10 +211,21 @@ function ollamaName(model: string): string | undefined {
   return remote.kind !== 'llama-server' && isLocalHost(remote.baseUrl) ? remote.id : undefined;
 }
 
-/** Whether `model` is one the local Ollama passes on to Ollama's cloud, as far as its tag or Ollama has said. */
+/** Where `model` runs, as the Ollama that has it said. Undefined until it has, and for one that no Ollama has. */
+function saidToRun(model: string, ollamaHost?: string): 'itself' | 'cloud' | undefined {
+  const name = ollamaName(model);
+  return name === undefined ? undefined : ollamaRuns.get(entryOf(serverWith(model, ollamaHost), name));
+}
+
+/**
+ * Whether `model` is one the local Ollama passes on to Ollama's cloud, as far as its tag or Ollama has said. A provider
+ * may be another name for that same Ollama, so until its own server has said, what Ollama says of the name counts.
+ */
 export function isOllamaCloud(model: string): boolean {
   const name = ollamaName(model);
-  return name !== undefined && (CLOUD_TAG.test(name) || ollamaRuns.get(tagged(name)) === 'cloud');
+  if (name === undefined) return false;
+  const maybeSame = otherServers.has(serverWith(model)) ? undefined : ollamaRuns.get(entryOf(OLLAMA, name));
+  return CLOUD_TAG.test(name) || (saidToRun(model) ?? maybeSame) === 'cloud';
 }
 
 /** Whether Ollama loads `model` into its own memory: not one at a provider, nor one that runs in Ollama's cloud. */
@@ -192,6 +235,32 @@ export const ollamaLoads = (model: string) => !isRemote(model) && !isOllamaCloud
 export const isHosted = (model: string) => hostedModel(model) !== undefined || isOllamaCloud(model);
 
 /**
+ * The Ollama to ask where `model` runs, when that one hasn't said yet. A provider on this machine can be its OpenAI-style
+ * address, so that one is asked too: any other server there answers that it doesn't know the question (noteServer).
+ */
+export function whereToAsk(ollamaHost: string, model: string): string | undefined {
+  const name = ollamaName(model);
+  if (name === undefined || CLOUD_TAG.test(name) || saidToRun(model, ollamaHost)) return undefined;
+  return serverWith(model, ollamaHost);
+}
+
+/** Every server that may be an Ollama: the one at `ollamaHost`, and the providers on this machine that whereToAsk asks. */
+export function placesToAsk(ollamaHost: string): string[] {
+  const local = Object.values(providers).filter((p) => p?.kind !== 'llama-server' && isLocalHost(p?.baseUrl ?? ''));
+  return [...new Set([ollamaHost, ...local.map((p) => serverAt(p.baseUrl))])];
+}
+
+/**
+ * Whether `model` may have what the owner keeps on this machine. A provider's local address (runsHere) doesn't do for
+ * that: behind it can be an Ollama that passes the model on to its cloud. So the server there has to have said where this
+ * one runs, or that it is no Ollama. Until then the model counts as elsewhere.
+ */
+export function surelyHere(ollamaHost: string, model: string): boolean {
+  const unsaid = whereToAsk(ollamaHost, model);
+  return runsHere(ollamaHost, model) && (unsaid === undefined || otherServers.has(unsaid));
+}
+
+/**
  * Whether `model` is known to run on this machine: its server's address is here, and an Ollama model isn't one of its
  * cloud's. Until Ollama has said so (noteOllamaModel) it counts as elsewhere.
  */
@@ -199,7 +268,7 @@ export function runsHere(ollamaHost: string, model: string): boolean {
   const remote = remoteModel(model);
   if (isOllamaCloud(model)) return false;
   if (remote) return isLocalHost(remote.baseUrl);
-  return isLocalHost(ollamaHost) && ollamaRuns.get(tagged(model)) === 'itself';
+  return isLocalHost(ollamaHost) && saidToRun(model, ollamaHost) === 'itself';
 }
 
 /**
@@ -210,7 +279,7 @@ export function runsHere(ollamaHost: string, model: string): boolean {
 export function serverOf(ollamaHost: string, model: string): string | undefined {
   if (isOllamaCloud(model)) return 'https://ollama.com';
   const remote = remoteModel(model);
-  if (!remote && !ollamaRuns.has(tagged(model))) return undefined;
+  if (!remote && !saidToRun(model, ollamaHost)) return undefined;
   try {
     const { origin } = new URL(remote?.baseUrl ?? ollamaHost);
     return origin === 'null' ? undefined : origin;

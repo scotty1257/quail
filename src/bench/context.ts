@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import type { Config } from '../config';
 import { updateCalibration } from '../llm/calibration';
 import { chatStream } from '../llm/client';
+import { GATED_IN_CHATS } from '../llm/share';
 import { charsPerToken } from '../llm/tokens';
-import { loadFixtures, quailRoot, repoBenchDir, userFixturesDir } from './fixture';
+import { fixtureHolds, loadFixtures, quailRoot, repoBenchDir, userFixturesDir } from './fixture';
 
 /**
  * Effective context: how deep into a long prompt the model still finds things. Facts are planted early in a
@@ -59,10 +60,14 @@ function plant(depth: number): Planted {
   };
 }
 
-/** Real filler: recorded sessions (tool output, code, reasoning) and quail's own source. */
+/**
+ * Real filler: recorded sessions (tool output, code, reasoning) and quail's own source. A session that read the owner's
+ * mail or the like is no filler, so what is made of this may go to any model.
+ */
 export function fillerCorpus(): string {
   const parts: string[] = [];
-  for (const f of [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())])
+  const recorded = [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
+  for (const f of recorded.filter((r) => !fixtureHolds(r).some((k) => GATED_IN_CHATS.includes(k))))
     for (const m of f.messages) if (m.content.length > 200) parts.push(m.content);
   const walk = (dir: string) => {
     for (const e of readdirSync(dir)) {
@@ -119,6 +124,7 @@ export async function probeDepth(
       { role: 'system', content: 'You read long project material carefully and answer questions about it exactly.' },
       { role: 'user', content: `<material>\n${text}\n</material>\n\n${question}` },
     ],
+    carries: undefined, // made-up facts among what fillerCorpus takes
     think: false,
     format: SCHEMA,
     temperature: 0,

@@ -26,6 +26,7 @@ export async function suggestCommand(
   } catch {}
   const shell = basename(process.env.SHELL ?? 'sh');
   const raw = await completeFast(c, {
+    carries: undefined, // the owner's own words, and the names of files
     temperature: 0,
     format: {
       type: 'object',

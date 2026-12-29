@@ -17,7 +17,13 @@ import { FakeOllama, held } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
 
 // The briefing reads the Mac's own Calendar and Reminders.
-vi.mock('../src/today', () => ({ briefingPrompt: async () => 'BRIEFING with @notes.txt in an event' }));
+const briefedFor = vi.hoisted(() => [] as unknown[]);
+vi.mock('../src/today', () => ({
+  briefingPrompt: async (_: unknown, asks?: { id: string }) => {
+    briefedFor.push(asks?.id);
+    return 'BRIEFING with @notes.txt in an event';
+  },
+}));
 
 const fake = new FakeOllama();
 let home: string;
@@ -149,6 +155,7 @@ describe('a run of a schedule', () => {
     expect(fake.requests).toHaveLength(1); // no search was planned first
     expect(sentTo(0)).toContain('BRIEFING with @notes.txt');
     const [saved] = listSessions();
+    expect(briefedFor).toEqual([saved.id]); // whose model gets the owner's calendar depends on it
     expect(saved.title).toMatch(/^Today · /);
     expect(loadSession(saved.id)?.messages[0]).toMatchObject({ label: 'Today' });
   });

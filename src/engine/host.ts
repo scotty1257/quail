@@ -117,7 +117,7 @@ export interface HostOptions {
   /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
-  briefing?: (config: Config) => Promise<string>;
+  briefing?: typeof briefingPrompt;
   /**
    * The clients that follow this conversation. Only the session hub passes it, and only then is the conversation's 3D
    * viewer linked to its clients (viewerlink.ts): the stdio helper's app has no viewer.
@@ -334,7 +334,7 @@ export class SessionHost {
   private readonly openCopy?: HostOptions['openCopy'];
   /** See HostOptions.ready. Used once: after a close the saved row may say more than this session does. */
   private ready?: Session;
-  private readonly briefing: (config: Config) => Promise<string>;
+  private readonly briefing: typeof briefingPrompt;
   private readonly broker: DecisionBroker;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
   private readonly viewer?: ViewerBridge;
@@ -678,7 +678,7 @@ export class SessionHost {
     const name = "Today's briefing";
     const gather = async () => {
       try {
-        return await this.briefing(this.config);
+        return await this.briefing(this.config, live.session);
       } catch (e) {
         throw new Error(`Today's briefing could not gather its data: ${messageOf(e)}`);
       }

@@ -1,5 +1,7 @@
-import { type Config, keepAlive, requestCtx } from '../config';
+import { kindsIn, type Label } from '../autonomy/label';
+import { type Config, keepAlive, requestCtx, sharedKinds } from '../config';
 import { type ChatOptions, complete } from '../llm/client';
+import type { Carried } from '../llm/share';
 import { fastModel } from '../models/providerstart';
 import type { Paid } from './cost';
 
@@ -11,9 +13,22 @@ export interface SessionJob {
   paid?: Paid;
 }
 
+/** A job about one text, whose caller says what of the owner's can be in it (ChatOptions.carries). */
+export interface CarryingJob extends SessionJob {
+  carries: Carried | undefined;
+}
+
+/** What a job carries whose text has this label, for a job that belongs to a chat or to nothing (ChatOptions.carries). */
+export const chatCarries = (c: Config, label: Label): Carried => ({
+  holds: kindsIn(label),
+  background: false,
+  shared: sharedKinds(c),
+});
+
 /**
  * One non-streaming call with the fast model and the usual per-model context/keep-alive settings — the shared shape
- * of every background job (titles, summaries, memory extraction, `??` commands, grounding's search decision).
+ * of every background job (titles, summaries, memory extraction, `??` commands, grounding's search decision). The fast
+ * model can be a hosted one when the conversation's is on this Mac, so each job says what it carries.
  */
 export function completeFast(
   c: Config,

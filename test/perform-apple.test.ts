@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { proposalOf } from '../src/agent/background';
+import { remindersTool } from '../src/apple';
 import { createActions } from '../src/autonomy/actions';
 import type { BackgroundHost } from '../src/autonomy/background';
 import { type EffectDraft, type EffectRow, NotDone } from '../src/autonomy/effect';
@@ -145,14 +146,7 @@ const pretendPlatform = (platform: NodeJS.Platform) =>
   Object.defineProperty(process, 'platform', { value: platform, configurable: true });
 
 let file: string;
-const theMac = (): FakeMac => {
-  // The program writes the file whole, but not in one step.
-  for (;;) {
-    try {
-      return JSON.parse(readFileSync(file, 'utf8'));
-    } catch {}
-  }
-};
+const theMac = (): FakeMac => JSON.parse(readFileSync(file, 'utf8'));
 function change(how: (mac: FakeMac) => void): void {
   const mac = theMac();
   how(mac);
@@ -1238,6 +1232,46 @@ describe('a look-up with numbers', () => {
     }
   });
 
+  it.each<[string, (event: FakeEvent, events: FakeEvent[]) => void]>([
+    ['is as it was made', () => {}],
+    ['has guests by now', (e) => void e.guests.push({ email: 'ana@example.com', status: 'accepted' })],
+    [
+      'repeats by now, with a date that was moved',
+      (e, all) => {
+        e.rule = 'FREQ=WEEKLY';
+        all.push({ ...e, uid: 'moved', rule: '', start: at('2027,2,9', 12), end: at('2027,2,9', 13) });
+      },
+    ],
+    ['repeats by a rule quail can’t read', (e) => void (e.rule = 'FREQ=SECONDLY')],
+  ])('leaves out an event that a mail led to where the model may not have mail, when it %s', async (_which, since) => {
+    const ANA: Label = { writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } };
+    await act({ args: { action: 'add_event', title: 'Lunch', when: '2027-02-01 12:00', list: 'Home' } }, ANA);
+    change((mac) => {
+      const { events } = mac.calendars[1];
+      since(events.at(-1)!, events);
+    });
+    const ctx = { ...ctxFor({}), mayRead: (kind: string) => kind !== 'mail' };
+    for (const tool of [remindersTool, assistantRemindersTool]) {
+      const args = { action: 'events', when: '2027-02-01', days: 9 };
+      const { output, brings } = (await tool.run(args as never, ctx as never)) as ToolResult;
+      expect(output).toContain('Standup'); // the daily one
+      expect(output).not.toContain('Lunch');
+      expect(output).toMatch(/Left out: \d events? holds? your mail/);
+      expect(brings?.holds).toEqual({ calendar: [] });
+    }
+  });
+
+  it('says that it left out an event of which only a note could have told', async () => {
+    const ANA: Label = { writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } };
+    await act({ args: { action: 'add_event', title: 'Lunch', when: '2027-02-01 12:00', list: 'Home' } }, ANA);
+    change((mac) => void (mac.calendars[1].events = [{ ...mac.calendars[1].events.at(-1)!, rule: 'FREQ=SECONDLY' }]));
+    const ctx = { ...ctxFor({}), mayRead: (kind: string) => kind !== 'mail' };
+    const { output } = (await remindersTool.run({ action: 'events', when: '2027-03-01' } as never, ctx)) as ToolResult;
+    expect(output).toBe(
+      "No events found on Mon, Mar 1, 2027.\nLeft out: 1 event holds your mail, and you don't let mail go to this model.",
+    );
+  });
+
   it('knows a list or a calendar only by the name the act was made with: whoever shares it can write a new one', async () => {
     const mine = { writers: ['owner'], holds: { calendar: [] } };
     change((mac) => {
@@ -1300,6 +1334,37 @@ describe('a look-up with numbers', () => {
       mac.lists[0].reminders = [{ ...made, body: `quail://effect/${key.slice(0, 16)}`, completed: false }];
     });
     expect((await look({ action: 'list' })).brings?.writers).toContain('unknown');
+  });
+
+  it('goes by every mark in the notes, since anybody can write another one before or behind it', async () => {
+    const ANA: Label = { writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } };
+    await act({ args: { action: 'add', title: 'Milk', list: 'Reminders' } });
+    const [milk] = reminder('Milk');
+    await act({ args: { action: 'add', title: 'Call Ana', list: 'Reminders' } }, ANA);
+    const [made] = reminder('Call Ana');
+    for (const body of [`${milk.body}\n${made.body}`, `${made.body}\n${milk.body}`]) {
+      change((mac) => void (mac.lists[0].reminders = [{ ...made, body }]));
+      const { brings } = await look({ action: 'list' });
+      expect(brings?.writers, body).toEqual(['mail:ana@example.com', 'owner', 'unknown']);
+      expect(Object.keys(brings?.holds ?? {}), body).toEqual(['calendar', 'mail']);
+    }
+  });
+
+  it.each(['\u001e', '\u001f'])('reads a reminder whole, and by its mark, with %j anywhere in it', async (c) => {
+    const ANA: Label = { writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } };
+    await act({ args: { action: 'add', title: 'Call Ana', list: 'Reminders' } }, ANA);
+    const [made] = reminder('Call Ana');
+    const written: [string, FakeReminder][] = [
+      ['Reminders', { ...made, name: `Call${c}Ana` }],
+      [`Remin${c}ders`, made],
+      ['Reminders', { ...made, body: `Bring${c}it\n${made.body}` }],
+    ];
+    for (const [name, one] of written) {
+      change((mac) => void (mac.lists = [{ id: 'list-a', name, reminders: [one] }]));
+      const { output, summary, brings } = await look({ action: 'list' });
+      expect(summary, output).toBe('1 open');
+      expect(Object.keys(brings?.holds ?? {}), output).toEqual(['calendar', 'mail']);
+    }
   });
 
   it('takes no event for its own that has the id, the title and the mark of a reminder of its own', async () => {

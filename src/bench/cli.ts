@@ -2,12 +2,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
+import { labelInChat } from '../autonomy/label';
 import { note, say as sayLine } from '../cli/print';
-import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
+import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx, sharedKinds } from '../config';
 import { namedTasks } from '../eval';
 import { BackendError } from '../llm/backend';
+import { keptFrom } from '../llm/client';
+import { whyKept } from '../llm/share';
 import { dataDir } from '../paths';
 import { theme } from '../style';
+import { chatCarries } from '../util/llm';
 import { wholeNumber } from '../util/number';
 import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { type ReplayOptions, runForced } from './forced';
@@ -68,13 +72,24 @@ function resultsPath(label: string) {
   return join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${label.replace(/[^\w.-]+/g, '_')}.json`);
 }
 
-function fixtures(dir?: string): Fixture[] {
+function allFixtures(dir?: string): Fixture[] {
   if (dir) {
     const found = loadFixtures(resolve(dir));
     if (!found.length) fail(`no fixtures in ${dir}`);
     return found;
   }
   return [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
+}
+
+/** The fixtures to run on this model. A conversation of the owner's that it may not have is left out, and said so. */
+async function fixtures({ config, model, a }: BenchRun): Promise<Fixture[]> {
+  const mayHave: Fixture[] = [];
+  for (const f of allFixtures(a.fixtures)) {
+    const kinds = await keptFrom(config.host, model, chatCarries(config, labelInChat(f.label)));
+    if (kinds.length) say(dim(`left out ${f.id}: this conversation ${whyKept(kinds, model)}`));
+    else mayHave.push(f);
+  }
+  return mayHave;
 }
 
 function tasks(arg?: string) {
@@ -114,6 +129,7 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
     replayThinking,
     numCtx: numCtx(config, model),
     keepAlive: keepAlive(config, model),
+    shared: sharedKinds(config),
     log: say,
   };
 
@@ -136,7 +152,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
       return sayLine(BENCH_HELP);
 
     case 'forced': {
-      const fx = fixtures(a.fixtures);
+      const fx = await fixtures(run);
       if (!fx.length)
         fail('no fixtures — record some with `quail bench record`, or export a session with `quail bench export <id>`');
       say(dim(`forced replay · ${fx.length} fixtures · ${model} · reasoning ${settings.reasoning}`));
@@ -169,7 +185,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
     case 'run': {
       // Read before the replay, which takes minutes: a mistyped task must not be found out after it.
       const ts = tasks(a.tasks);
-      const fx = fixtures(a.fixtures);
+      const fx = await fixtures(run);
       const header = await benchHeader(config, model, a.label ?? 'run', settings);
       let forced: BenchResult['forced'];
       if (fx.length) {
@@ -217,7 +233,8 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
           messages: row.messages,
           skills: false,
         });
-        const f = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
+        const made = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
+        const f = row.label ? { ...made, label: row.label } : made;
         say(`${chalk.hex(theme.ok)('✔')} ${row.title ?? row.id} → ${saveFixture(userFixturesDir(), f)}`);
       }
       return;
@@ -264,8 +281,9 @@ export function stoppedTasks(tasks: LiveTaskResult[]): LiveTaskResult[] {
 }
 
 /** Prefix verification: every request of each fixture must extend the one before it. */
-async function verifyPrefixes({ config, model, a, settings, replay, replayThinking }: BenchRun) {
-  const fx = fixtures(a.fixtures);
+async function verifyPrefixes(run: BenchRun) {
+  const { config, model, settings, replay, replayThinking } = run;
+  const fx = await fixtures(run);
   if (!fx.length) fail('no fixtures to verify');
   const { backendFor } = await import('../llm/client');
   const { backend, id } = backendFor(config.host, model);
@@ -375,8 +393,9 @@ async function probeContext({ config, model, a, settings }: BenchRun) {
 }
 
 /** What a subagent costs the parent: the resume probe on the three longest fixtures. */
-async function probeResume({ config, model, a, settings, replay }: BenchRun) {
-  const fx = fixtures(a.fixtures)
+async function probeResume(run: BenchRun) {
+  const { config, model, a, settings, replay } = run;
+  const fx = (await fixtures(run))
     .sort((x, y) => JSON.stringify(y.messages).length - JSON.stringify(x.messages).length)
     .slice(0, 3);
   if (!fx.length) fail('no fixtures');

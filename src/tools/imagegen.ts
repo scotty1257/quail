@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import { mayHaveArrived } from '../llm/backend';
 import { type ReportedCost, requestCost } from '../llm/openrouter';
 import { missingKey, type RemoteModel, remoteModel } from '../llm/providers';
+import { keptBack, whyKept } from '../llm/share';
 import { resolvePath } from '../pathutil';
 import type { RequestCost } from '../util/cost';
 import { holdsSignIn, withShownAddresses } from '../util/http';
@@ -111,6 +112,11 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
       const remote = remoteModel('openrouter/x');
       if (!remote || missingKey(remote)) return fail(`No OpenRouter key. ${advice('imageKey')}`, 'no key');
       if (holdsSignIn(remote.baseUrl)) return fail(signInAddressAdvice(remote), 'unusable address');
+      // This request goes round the door of src/llm/client.ts, so it asks for itself. The model wrote the prompt, which
+      // can repeat whatever the conversation holds.
+      const kinds = keptBack(false, ctx.carries());
+      if (kinds.length)
+        return fail(`No picture was made: this conversation ${whyKept(kinds, 'OpenRouter')}.`, 'kept on this Mac');
       const parts: unknown[] = [{ type: 'text', text: prompt }];
       if (image) {
         const url = await readSourceImage(ctx.cwd, image);

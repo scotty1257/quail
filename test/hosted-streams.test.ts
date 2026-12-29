@@ -117,7 +117,7 @@ describe('a provider that sends keep-alive comments', () => {
   it('is waited for by a side request too, as long and no longer', async () => {
     const s = await session();
     const recorder = { recordStandalone: vi.fn(), brokenOff: vi.fn(), trip: vi.fn() } as never;
-    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 300 };
+    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 300, carries: undefined };
     const ask = () => standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 });
     waitedFor(800);
     hosted.script = [{ ...comments(4), content: 'advice' }, endless];
@@ -133,7 +133,11 @@ describe('a provider that sends keep-alive comments', () => {
     await session();
     server.script = [{ ...comments(3), content: 'ok' }];
     const types: string[] = [];
-    for await (const ev of chatStream('http://127.0.0.1:1', { model, messages: [{ role: 'user', content: 'x' }] }))
+    for await (const ev of chatStream('http://127.0.0.1:1', {
+      model,
+      messages: [{ role: 'user', content: 'x' }],
+      carries: undefined,
+    }))
       types.push(ev.type);
     expect(types.filter((t) => t === 'waiting')).toHaveLength(signs);
     expect(types.at(-1)).toBe('done');
@@ -305,7 +309,8 @@ describe('a reply the provider stopped', () => {
 
   it.each(['length', 'error', 'content_filter'])('is no answer to a background job: %s', async (doneReason) => {
     await session();
-    const ask = () => complete('', { model: 'fake/m', messages: [{ role: 'user', content: 'hi' }] });
+    const ask = () =>
+      complete('', { model: 'fake/m', messages: [{ role: 'user', content: 'hi' }], carries: undefined });
     hosted.script = [{ content: 'rm -rf build', doneReason }, { content: 'rm -rf build/tmp' }];
     expect(await ask()).toBe('');
     expect(await ask()).toBe('rm -rf build/tmp');
@@ -315,7 +320,7 @@ describe('a reply the provider stopped', () => {
     const s = await session();
     const recorder = { recordStandalone: vi.fn(), brokenOff: vi.fn(), trip: vi.fn() } as never;
     hosted.script = [{ content: 'Half a sum', doneReason: 'content_filter' }];
-    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 30 };
+    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 30, carries: undefined };
     expect(await standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 })).toBeUndefined();
   });
 });

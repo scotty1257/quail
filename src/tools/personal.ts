@@ -19,6 +19,7 @@ import { hoursAhead, nowString, timeIn, timeOfDayIn, userTimeZone } from '../clo
 import { buildClockCard, buildListCard, CARD_MAX_ITEMS, type ListCard } from '../interaction/card';
 import { OPENS } from '../interaction/pipedtext';
 import { LIST_CARD_LINE } from '../interaction/strip';
+import { whyAskToKeep } from '../llm/share';
 import { matching, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
@@ -29,10 +30,11 @@ import type { Paid } from '../util/cost';
 import { countOf, firstLines } from '../util/count';
 import { holdsUnseen, isBlank, plainLine } from '../util/text';
 import { rejectOnStop } from '../util/within';
+import { notListed } from './leftout';
 import { resolvePlace, sourceNote } from './location/geocode';
 import { placeTimeZone } from './location/weather';
 import { holdsAddress } from './openable';
-import { defineTool, type ToolContext, type ToolDef, type ToolResult, traitsFor } from './registry';
+import { defineTool, keptOf, type ToolContext, type ToolDef, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -48,6 +50,9 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
   const short = text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
   return `delete the ${kind} "${short}"`;
 }
+
+/** Why the owner is asked before `what`, a memory or a note, is written down. No standing yes answers a reason. */
+const keepReason = (what: string, ctx: ToolContext): string | undefined => whyAskToKeep(ctx.carries(), what);
 
 /** The first `max` notes or memories, a line each, and how many more there are. */
 function firstOf(items: store.Memory[], max: number, one: string, many?: string): string[] {
@@ -270,7 +275,10 @@ export const memoryTool = defineTool({
   risk: 'safe',
   traits: traitsFor({ readsOnly: (a) => a.action === 'search' }),
   brings: (a) => (a.action === 'search' ? REMEMBERED : QUAIL_SAID),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('memory', a.id) : undefined),
+  alwaysAsk(a, ctx) {
+    if (a.action === 'delete') return deleteReason('memory', a.id);
+    return a.action === 'save' ? keepReason('a memory', ctx) : undefined;
+  },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
@@ -281,7 +289,8 @@ export const memoryTool = defineTool({
       // Memory is resent with every conversation and synced to the cloud, so a secret never goes in it.
       if (looksSecret(text)) return { output: NOT_A_SECRET, isError: true };
       const paid: Paid = (cost, model) => ctx.paidFor?.('memory', cost, model);
-      const saved = await saveMemory(ctx.config, text, { source: 'tool', paid, inUse: ctx.model });
+      const from = { source: 'tool', paid, inUse: ctx.model, carries: ctx.carries() } as const;
+      const saved = await saveMemory(ctx.config, text, from);
       return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
     }
     if (action === 'delete') {
@@ -292,21 +301,26 @@ export const memoryTool = defineTool({
     }
     const query = text?.trim();
     const shown = query ? 8 : 20;
-    const hits = query ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown)) : store.allMemories(-1);
+    const hits = query
+      ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown, ctx.carries()))
+      : store.allMemories(-1);
     if (query && !hits.length && !store.ftsQuery(query)) return unsearchable(query);
     const found = query ? searchEpisodes(query, 4) : []; // one more than is shown, to know whether these are all
     const past = found.slice(0, 3);
+    // The summary of a conversation is made from all it had read.
+    const labels = past.map((e) => labelInChat(e.label));
+    const told = past.filter((_, i) => !keptOf(labels[i], ctx).length);
     const lines = firstOf(hits, shown, 'memory', 'memories');
     if (past.length) {
       lines.push(found.length > past.length ? 'Past conversations, the 3 closest:' : 'Past conversations:');
-      for (const e of past) lines.push(`${e.sessionId.slice(0, 8)} (${when(e.at)}): ${e.title} — ${e.summary}`);
+      for (const e of told) lines.push(`${e.sessionId.slice(0, 8)} (${when(e.at)}): ${e.title} — ${e.summary}`);
+      lines.push(...notListed(labels, ctx, 'past conversation'));
     }
     return withCard(
       {
         output: lines.join('\n') || 'Nothing found.',
         summary: `${hits.length} found${past.length ? `, ${past.length} past conversation${past.length === 1 ? '' : 's'}` : ''}`,
-        // The summary of a conversation is made from all it had read.
-        brings: join(REMEMBERED, ...past.map((e) => labelInChat(e.label))),
+        brings: join(REMEMBERED, ...labels.filter((label) => !keptOf(label, ctx).length)),
       },
       // Past conversations are in the text alone: with nothing else found, the card would say there is nothing.
       hits.length || !past.length ? buildListCard({ of: 'memories', items: hits }) : undefined,
@@ -351,7 +365,10 @@ export const notesTool = defineTool({
   risk: 'safe',
   traits: traitsFor({ readsOnly: (a) => a.action === 'search' }),
   brings: (a) => (a.action === 'search' ? FILE_TEXT : QUAIL_SAID),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
+  alwaysAsk(a, ctx) {
+    if (a.action === 'delete') return deleteReason('note', a.id);
+    return a.action === 'add' ? keepReason('a note', ctx) : undefined;
+  },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
@@ -418,7 +435,10 @@ export const macNotesTool = defineTool({
   risk: (a) => (a.action === 'add' ? 'write' : 'safe'),
   traits: traitsFor({ readsOnly: (a) => a.action === 'search' }),
   brings: (a) => (a.action === 'search' ? FILE_TEXT : QUAIL_SAID),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
+  alwaysAsk(a, ctx) {
+    if (a.action === 'delete') return deleteReason('note', a.id);
+    return a.action === 'add' ? keepReason('a note', ctx) : undefined;
+  },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => {
@@ -474,16 +494,23 @@ export const todosTool = defineTool({
       if (action === 'delete') return { output: `Todo #${id} deleted.`, summary: action };
       return withCard({ output: `Todo #${id} completed.`, summary: action }, todosCard(store.listTodos(), id));
     }
-    const { named: told, held, byQuail } = todosForChat();
-    const quoted = [...held, ...byQuail];
+    const { named, held, byQuail } = todosForChat();
+    const mayTell = (t: store.Todo) => !keptOf(todoLabel(t), ctx).length;
+    const told = named.filter(mayTell);
+    const quoted = [...held, ...byQuail].filter(mayTell);
     const items = store.listTodos();
+    // The card shows them all: it is the owner's, and no model reads it.
     const card = todosCard(items);
-    const lines = [...told.map(todoLine), ...(quoted.length ? [BY_QUAIL, ...quoted.map(itemLine)] : [])];
+    const lines = [
+      ...told.map(todoLine),
+      ...(quoted.length ? [BY_QUAIL, ...quoted.map(itemLine)] : []),
+      ...notListed(items.map(todoLabel), ctx, 'to-do'),
+    ];
     return withCard(
       {
         output: listText(lines, 'No open todos.', card, ctx),
         summary: `${items.length} open`,
-        brings: join(QUAIL_SAID, ...items.map(todoLabel)),
+        brings: join(QUAIL_SAID, ...[...told, ...quoted].map(todoLabel)),
       },
       card,
     );

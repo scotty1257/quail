@@ -2,9 +2,10 @@ import { join } from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EffectDraft } from '../src/autonomy/effect';
-import { type Label, OWNER_SAID, UNLABELLED } from '../src/autonomy/label';
+import { type Label, labelInChat, OWNER_SAID, UNLABELLED } from '../src/autonomy/label';
 import type { GrantDraft } from '../src/autonomy/offer';
 import { asksAbout, enough, RECORD } from '../src/autonomy/record';
+import { gatedKinds } from '../src/llm/share';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
 import { realTempDir } from './helpers';
@@ -372,9 +373,11 @@ describe('what a look-up showed', () => {
     },
   );
 
-  it('is of nobody known when its label can’t be read', () => {
+  it('is of nobody known and holds every kind when its label can’t be read, since a chat is told of it', () => {
     const [id] = store.see([dentist], NOW);
     exec("UPDATE seen SET label = '{'");
-    expect(store.seen(id, 'event')).toEqual({ ...dentist, label: UNLABELLED });
+    const found = store.seen(id, 'event');
+    expect(found).toEqual({ ...dentist, label: labelInChat('{') });
+    expect(gatedKinds(found?.label as Label)).toContain('mail');
   });
 });

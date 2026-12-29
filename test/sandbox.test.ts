@@ -39,13 +39,14 @@ import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
 import { entry, install, installPlugins, makePlugin } from './fake-plugins';
-import { realTempDir } from './helpers';
+import { HOLDS_NOTHING, realTempDir } from './helpers';
 
 const ctx = (cwd: string, sandbox: boolean | 'reads' = false) => ({
   cwd,
   config: structuredClone(DEFAULTS),
   signal: new AbortController().signal,
   sandbox,
+  ...HOLDS_NOTHING,
 });
 /** The rules that come after the allow list: the profile's denials of PATH folders. */
 const denials = (profile: string) => profile.slice(profile.lastIndexOf('(allow file-write*'));

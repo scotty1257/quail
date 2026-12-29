@@ -1130,7 +1130,9 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
   child.allowed = parent.allowed;
   // One conversation's taint: what the child reads reaches the parent through its report, and the reverse.
   child.egress = parent.egress;
-  child.labels = parent.labels;
+  // A label of its own, which its report brings: a parent whose model may not have that never reads it, and goes on.
+  // Unless the child left words where the parent can find them by itself: then it holds that too (runSubagent).
+  child.labels.note(parent.labels.label);
   child.planMode = false;
   child.escalateAfter = 0; // the parent decides about escalation
   if (def.think !== undefined) child.think = thinkAsAsked(child.config, child.model, child.mode, def.think);

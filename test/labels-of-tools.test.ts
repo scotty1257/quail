@@ -112,7 +112,7 @@ describe('every tool quail can offer', () => {
    */
   const SAYS_NOTHING: Readonly<Record<string, string>> = {
     run_command: 'A command prints anything, and nobody can say whose words they are.',
-    jobs: 'It gives what a command printed.',
+    jobs: 'It gives what a command printed. Its result says what the chat that started the command had read.',
     edit_file: 'The check that runs after an edit prints anything, as a command does.',
     write_file: 'The same check runs after it.',
     screen: 'It shows any app, also Mail. Left out on purpose: chats that use it would ask before each look-up.',
@@ -216,7 +216,7 @@ describe('a subagent', () => {
       run: () => turn(child),
       report: async () => undefined,
     };
-    const says = { progress: () => {}, notice: () => {}, approve: async () => 'no' as const };
+    const says = { progress: () => {}, notice: () => {}, approve: async () => 'no' as const, leaves: () => {} };
     return runSubagent(child as unknown as Session, { name: 'clerk', task: 't', parentModel: 'm', signal, ...says });
   }
   const readsAgenda: Run = async function* (child) {
@@ -271,6 +271,51 @@ describe('a subagent', () => {
   });
 });
 
+describe('what a subagent leaves where its parent finds it without a label', () => {
+  /** What the parent is held to for a call the agent makes after it read the calendar, or before (`first`). */
+  async function heldTo(call: Partial<AgentEvent>, { first = false, stopped = false } = {}) {
+    const labels = new LabelGuard();
+    const builtins = [...registeredTools().keys()].map((name) => builtinTool(name)!);
+    const child = {
+      ...{ model: 'm', brief: '', tools: [...builtins, ...serverTools], labels },
+      async *run() {
+        if (!first) labels.note(CALENDAR);
+        yield { type: 'tool_start', label: '', ...call };
+        if (stopped) throw new Error('aborted');
+        if (first) labels.note(CALENDAR);
+      },
+      conversation: { view: { messages: [] } },
+    };
+    const held = new LabelGuard();
+    const says = { progress: () => {}, notice: () => {}, approve: async () => 'no' as const };
+    const signal = stopped ? AbortSignal.abort() : new AbortController().signal;
+    const job = { name: 'clerk', task: 't', parentModel: 'm', signal, leaves: (l: Label) => held.note(l), ...says };
+    await runSubagent(child as unknown as Session, job).catch(() => {});
+    return held.label.holds;
+  }
+
+  it.each<[string, Partial<AgentEvent>]>([
+    ['a file', { name: 'write_file', risk: 'write' }],
+    ['a command that may write one', { name: 'run_command', risk: 'exec' }],
+    ['a call that doesn’t say what it can do', { name: 'run_command' }],
+    ['what a server may do, though its tool is trusted', { name: serverTools[0].name, risk: 'safe' }],
+    ['a mockup', { name: 'mockup', risk: 'safe' }],
+    ['a flag in the 3D viewer', { name: 'view3d', risk: 'safe' }],
+  ])('is %s, also when it is stopped at that', async (_what, call) => {
+    expect(await heldTo(call)).toEqual(CALENDAR.holds);
+    expect(await heldTo(call, { stopped: true })).toEqual(CALENDAR.holds);
+    expect(await heldTo(call, { first: true })).toEqual({}); // it had nothing to leave yet
+  });
+
+  it.each<[string, Partial<AgentEvent>]>([
+    ['a command that only reads', { name: 'run_command', risk: 'safe' }],
+    ['a page', { name: 'fetch_url', risk: 'network' }],
+    ['a to-do, which has its label', { name: 'todos', risk: 'safe' }],
+  ])('is not %s', async (_what, call) => {
+    expect(await heldTo(call)).toEqual({});
+  });
+});
+
 describe('the task tool', () => {
   const tool = taskTool(BUILTIN_AGENTS);
   /** What the conversation has read after a call, by what the tool runner notes. */
@@ -317,35 +362,26 @@ describe('a chat that hands a job to a subagent', () => {
     return reasons;
   }
 
-  /** A chat with an agent that may read the calendar. `apart` gives that agent a guard that isn't the chat's. */
-  function chat({ apart }: { apart: boolean }): Session {
+  /** A chat with an agent that may read the calendar. */
+  function chat(): Session {
     mkdirSync(agentsDir(), { recursive: true });
     writeFileSync(
       join(agentsDir(), 'clerk.md'),
       '---\ndescription: A clerk.\ntools: made_up_agenda\n---\nYou are a clerk.\n',
     );
-    const s = createSession({ config: config(), mode: 'code', cwd: project, model: 'small', skills: false });
-    const host = s as unknown as { makeAgent(parent: Session, name: string): Session };
-    const { makeAgent } = host;
-    if (apart)
-      host.makeAgent = (parent, name) => {
-        const child = makeAgent(parent, name);
-        child.labels = new LabelGuard();
-        return child;
-      };
-    return s;
+    return createSession({ config: config(), mode: 'code', cwd: project, model: 'small', skills: false });
   }
 
-  // The guard is shared today, so the chat hears at once. Its report says it as well, whoever holds the guard.
-  it.each([false, true])('asks before the next address once the agent read the calendar (apart: %s)', async (apart) => {
-    const s = chat({ apart });
+  // The agent holds what it read by itself, so its report is all that tells the chat.
+  it('asks before the next address once the agent read the calendar', async () => {
+    const s = chat();
     expect(await reasonsOf(s, [LEAVES, { content: 'done' }])).toEqual([]);
     const agent = [call('made_up_agenda'), { content: 'Dentist at nine.' }, { content: 'no JSON' }];
     expect(await reasonsOf(s, [HAND_OVER, ...agent, LEAVES, { content: 'done' }])).toEqual([BECAUSE_OF_CALENDAR]);
   });
 
-  it.each([false, true])('asks also when that agent failed afterwards (apart: %s)', async (apart) => {
-    const s = chat({ apart });
+  it('asks also when that agent failed afterwards', async () => {
+    const s = chat();
     const agent: Reply[] = [call('made_up_agenda'), { error: { status: 500, message: 'Dentist at nine is no JSON' } }];
     expect(await reasonsOf(s, [HAND_OVER, ...agent, LEAVES, { content: 'done' }])).toEqual([BECAUSE_OF_CALENDAR]);
     const told = s.conversation.view.messages.find((m) => m.role === 'tool' && m.tool_name === 'task');
@@ -353,13 +389,13 @@ describe('a chat that hands a job to a subagent', () => {
   });
 
   it('asks as before after an agent that read nothing of the owner’s', async () => {
-    const s = chat({ apart: true });
+    const s = chat();
     const agent = [{ content: 'Nothing.' }, { content: 'no JSON' }];
     expect(await reasonsOf(s, [HAND_OVER, ...agent, LEAVES, { content: 'done' }])).toEqual([]);
   });
 
   it('keeps the label out of what a client and the model are given', async () => {
-    const s = chat({ apart: false });
+    const s = chat();
     const events: AgentEvent[] = [];
     fake.script = [HAND_OVER, call('made_up_agenda'), { content: 'Dentist.' }, { content: 'x' }, { content: 'done' }];
     const signal = new AbortController().signal;

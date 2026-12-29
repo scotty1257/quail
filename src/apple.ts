@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { type Span, untilOf } from './autonomy/chance';
 import { type EffectDraft, type EffectRow, NotDone } from './autonomy/effect';
-import { join, type Label, QUAIL_SAID, UNLABELLED } from './autonomy/label';
+import type { Kind } from './autonomy/kinds';
+import { join, type Label, labelInChat, QUAIL_SAID, UNLABELLED } from './autonomy/label';
 import { NUMBERS } from './autonomy/numbers';
 import { hasHidden, minutesSaid, whenSaid } from './autonomy/said';
 import { quoted } from './autonomy/words';
@@ -17,6 +19,7 @@ import {
   fullDay,
   type Guest,
   movedLine,
+  type Occurrence,
   type Range,
   stampOf,
   timesText,
@@ -25,6 +28,7 @@ import {
 } from './calendar';
 import { parseEffect, type Seen, seen } from './store/assistant';
 import { getDb } from './store/db';
+import { type Reader, tellable } from './tools/leftout';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './tools/registry';
 import { countOf, firstLines } from './util/count';
 import { osascriptBin } from './util/osascript';
@@ -142,24 +146,6 @@ const hasPassed = (when: string, nothing: string): string =>
     `${when} has passed, so ${nothing}. It is now ${fullDate(new Date())}.`,
     'Give a later time, or ask the user which date they mean.',
   ].join(' ');
-
-/** The open reminders of the default list, as "title | due date". */
-export async function listReminders(): Promise<string[]> {
-  const out = await osascript(
-    `set out to ""
-tell application "Reminders"
-  repeat with r in (reminders of default list whose completed is false)
-    set dd to ""
-    try
-      set dd to (due date of r) as string
-    end try
-    set out to out & (name of r) & " | " & dd & linefeed
-  end repeat
-end tell
-return out`,
-  );
-  return out.split('\n').filter(Boolean);
-}
 
 /** How many reminders the model is given at once. */
 export const REMINDERS_SHOWN = 50;
@@ -437,48 +423,83 @@ export interface OpenReminder {
   /** The name of its list. Whoever shares it with the owner may have chosen it. */
   list: string;
   due?: Date;
-  /** The last line of its notes, where quail writes MARK: anybody else can too. */
-  mark: string;
+  /** Where quail writes MARK, and anybody else can write around it. */
+  notes: string;
 }
 
-/** One question a list for each thing asked, however many reminders are in it. */
-const READ_REMINDERS_SCRIPT = `-- quail:reminders
+/** Puts the open reminders of theList in out, with one question for each thing asked, however many there are. */
+const READ_LIST = `set listName to name of theList
+    set {ids, names, dues, notes} to {id, name, due date, body} of (reminders of theList whose completed is false)
+    repeat with j from 1 to count of ids
+      set fields to {item j of ids, item j of names, listName, my momentOf(item j of dues), my textOf(item j of notes)}
+      set end of out to my joined(fields, fieldEnd)
+    end repeat`;
+
+/**
+ * A script that gives the open reminders of the lists that `lists` goes through, with READ_LIST for each.
+ * argv: what to put between two fields, and between two reminders
+ */
+const readRemindersScript = (name: string, lists: string): string => `-- quail:${name}
 
 ${MOMENT_HANDLERS}
 
 ${LINE_HANDLERS}
 
-on lastLineOf(notes)
-  set written to textOf(notes)
-  if written is "" then return ""
-  return last paragraph of written
-end lastLineOf
-
 on run argv
+  set {fieldEnd, lineEnd} to argv
   set out to {}
   tell application "Reminders"
-    repeat with i from 1 to count of lists
-      set theList to list i
-      set listName to name of theList
-      set {ids, names, dues, notes} to {id, name, due date, body} of (reminders of theList whose completed is false)
-      repeat with j from 1 to count of ids
-        set fields to {item j of ids, item j of names, listName, my momentOf(item j of dues), my lastLineOf(item j of notes)}
-        set end of out to my joined(fields, character id 31)
-      end repeat
-    end repeat
+    ${lists}
   end tell
-  return joined(out, character id 30)
+  return joined(out, lineEnd)
 end run`;
 
-/** The open reminders of every list, the next one first and those without a time last. */
-export async function openReminders(signal: AbortSignal): Promise<OpenReminder[]> {
-  const printed = await osascript(READ_REMINDERS_SCRIPT, { timeout: PERMISSION_TIMEOUT_MS, signal });
-  const read = printed ? printed.split(LINE_END).map((line) => line.split(FIELD_END)) : [];
+const EVERY_LIST = readRemindersScript(
+  'reminders',
+  `repeat with i from 1 to count of lists
+    set theList to list i
+    ${READ_LIST}
+    end repeat`,
+);
+const USUAL_LIST = readRemindersScript('reminders.usual', `set theList to default list\n    ${READ_LIST}`);
+
+/**
+ * The open reminders a script of those gives, the next one first and those without a time last. What stands between them
+ * is made up each time. Whoever shares a list can write any character in it, and one that ended a field would cut
+ * quail's mark off: a hosted model would then be told of a reminder that a mail led to.
+ */
+async function readReminders(
+  script: string,
+  limit: { timeout?: number; signal?: AbortSignal } = {},
+): Promise<OpenReminder[]> {
+  const [fieldEnd, lineEnd] = [randomUUID(), randomUUID()];
+  const printed = await osascript(script, { args: [fieldEnd, lineEnd], ...limit });
+  const read = printed ? printed.split(lineEnd).map((line) => line.split(fieldEnd)) : [];
   const dueOf = ({ due }: OpenReminder) => due?.getTime() ?? Number.POSITIVE_INFINITY;
   return read
-    .map(([id, title = '', list = '', due = '', mark = '']) => ({ id, title, list, due: momentFrom(due), mark }))
+    .map(([id, title = '', list = '', due = '', notes = '']) => ({ id, title, list, due: momentFrom(due), notes }))
     .sort((a, b) => (dueOf(a) === dueOf(b) ? 0 : dueOf(a) - dueOf(b)));
 }
+
+/** The open reminders of every list. */
+export const openReminders = (signal: AbortSignal): Promise<OpenReminder[]> =>
+  readReminders(EVERY_LIST, { timeout: PERMISSION_TIMEOUT_MS, signal });
+
+/** An open reminder for the model: "Renew the passport, Thursday 31 December 2026, 09:00". */
+export function reminderLine({ title, due }: OpenReminder): string {
+  const time = dueSaid(due ? stampOf(due) : null);
+  return `${titleText(title)}${time ? `, ${time}` : ''}`;
+}
+
+/** What a look-up tells of one thing in the two apps, and whose words and data are in it. */
+export interface AppLine {
+  line: string;
+  label: Label;
+}
+
+/** The open reminders of the default list. */
+export const listReminders = async (): Promise<AppLine[]> =>
+  (await readReminders(USUAL_LIST)).map((r) => ({ line: reminderLine(r), label: reminderLabel(r) }));
 
 /** The agenda of some days, and how many events Calendar gave in a form quail can't read. */
 export type ReadAgenda = Agenda & { lost: number };
@@ -500,26 +521,34 @@ export async function readAgenda(
 }
 
 /** What the reader has to know besides the events: which may have been moved, and what couldn't be read. */
-const agendaNotes = ({ moved, unreadable, lost }: ReadAgenda): string[] => [
-  ...moved.map(movedLine),
-  ...unreadable.map(
-    (title) =>
-      `"${titleText(title)}" repeats by a rule quail can't read, so its dates couldn't be worked out. The Calendar app shows them.`,
-  ),
+const agendaNotes = ({ moved, unreadable, lost }: ReadAgenda): AppLine[] => [
+  ...moved.map((change) => ({
+    line: movedLine(change),
+    label: join(eventLabel(change.from), eventLabel(change.to)),
+  })),
+  ...unreadable.map((event) => ({
+    line: `"${titleText(event.title)}" repeats by a rule quail can't read, so its dates couldn't be worked out. The Calendar app shows them.`,
+    label: eventLabel(event),
+  })),
   ...(lost
-    ? [`${countOf(lost, 'event')} couldn't be read and may be missing here. The Calendar app shows every event.`]
+    ? [
+        {
+          line: `${countOf(lost, 'event')} couldn't be read and may be missing here. The Calendar app shows every event.`,
+          label: QUAIL_SAID,
+        },
+      ]
     : []),
 ];
 
 /** How long the briefing waits for Calendar. It goes on without it, and the owner is there for macOS's question. */
 const BRIEFING_TIMEOUT_MS = 12_000;
 
-/** Today's events from the Calendar app, a line each, for the briefing. */
-export async function todaysEvents(): Promise<string[]> {
+/** Today's events from the Calendar app, for the briefing. */
+export async function todaysEvents(): Promise<AppLine[]> {
   const now = new Date();
   const today = { from: midnight(now), to: midnight(now, 1) };
   const agenda = await readAgenda(today, { timeout: BRIEFING_TIMEOUT_MS });
-  return [...agenda.events.map(eventLine), ...agendaNotes(agenda)];
+  return [...agenda.events.map((e) => ({ line: eventLine(e), label: eventLabel(e) })), ...agendaNotes(agenda)];
 }
 
 /** How many events the model is given at once. */
@@ -541,29 +570,56 @@ export function daysAsked(when: string | undefined, days = 1): DaysAsked | { pro
   return { range, which: days === 1 ? `on ${first}` : `from ${first} to ${fullDay(midnight(named, days - 1))}` };
 }
 
-/** The answer to an events call. `lines` has a line for each event of the agenda, of which EVENTS_SHOWN are given. */
-export function eventsTold(agenda: ReadAgenda, which: string, lines: string[]): ToolResult {
+/** The labels of what a look-up tells, joined. That there is nothing is quail's own word. */
+export function bringing(told: readonly { label: Label }[]): Label {
+  const [first, ...others] = told.map(({ label }) => label);
+  return first ? join(first, ...others) : QUAIL_SAID;
+}
+
+/**
+ * The answer to an events call, without what the model may not have. `linesOf` gives a line for each event that it may,
+ * of which EVENTS_SHOWN are told.
+ */
+export function eventsTold(
+  agenda: ReadAgenda,
+  which: string,
+  reader: Reader,
+  linesOf = (events: Occurrence[]): string[] => events.map(eventLine),
+): ToolResult {
+  const events = agenda.events.map((event) => ({ event, label: eventLabel(event) }));
+  const { told, leftOut } = tellable(events, reader, 'event');
+  const notes = tellable(agendaNotes(agenda), reader, 'event');
+  const lines = linesOf(told.map(({ event }) => event));
   const shown = firstLines(lines, EVENTS_SHOWN, 'event');
   if (lines.length > EVENTS_SHOWN) shown[EVENTS_SHOWN] += '. Give a later when, or fewer days, to see them.';
-  const heading = lines.length ? `Events ${which}:` : `No events found ${which}.`;
+  const heading = events.length ? `Events ${which}:` : `No events found ${which}.`;
   return {
-    output: [heading, ...shown, ...agendaNotes(agenda)].join('\n'),
+    // The events of the notes are counted only where there are no others: most are among those.
+    output: [
+      heading,
+      ...shown,
+      ...notes.told.map(({ line }) => line),
+      ...(leftOut.length ? leftOut : notes.leftOut),
+    ].join('\n'),
     summary: countOf(lines.length, 'event'),
+    brings: bringing([...told.slice(0, EVENTS_SHOWN), ...notes.told]),
   };
 }
 
-async function eventsAnswer({ when, days }: RemindersArgs, signal: AbortSignal): Promise<ToolResult> {
+async function eventsAnswer({ when, days }: RemindersArgs, ctx: ToolContext): Promise<ToolResult> {
   const asked = daysAsked(when, days);
   if ('problem' in asked) return { output: asked.problem, isError: true };
-  const agenda = await readAgenda(asked.range, { timeout: PERMISSION_TIMEOUT_MS, signal });
-  return eventsTold(agenda, asked.which, agenda.events.map(eventLine));
+  const agenda = await readAgenda(asked.range, { timeout: PERMISSION_TIMEOUT_MS, signal: ctx.signal });
+  return eventsTold(agenda, asked.which, ctx);
 }
 
-async function remindersAnswer(): Promise<ToolResult> {
-  const items = await listReminders();
+async function remindersAnswer(ctx: ToolContext): Promise<ToolResult> {
+  const { told, leftOut } = tellable(await listReminders(), ctx, 'reminder');
+  const lines = told.map(({ line }) => line);
   return {
-    output: firstLines(items, REMINDERS_SHOWN, 'reminder').join('\n') || 'No open reminders.',
-    summary: `${items.length} open`,
+    output: [...firstLines(lines, REMINDERS_SHOWN, 'reminder'), ...leftOut].join('\n') || 'No open reminders.',
+    summary: `${told.length} open`,
+    brings: bringing(told.slice(0, REMINDERS_SHOWN)),
   };
 }
 
@@ -932,6 +988,78 @@ export const looksUp = (a: { action?: unknown }) => a.action === 'list' || a.act
 /** What was written in Reminders or Calendar: anybody may have, and nobody but the owner is known to see it. */
 export const FROM_THE_APPS: Label = { writers: ['unknown'], holds: { calendar: [] } };
 
+/** An event with guests whose organiser AppleScript doesn't say. */
+const INVITED: Label = { writers: ['event:unknown'], holds: { calendar: [] } };
+
+/** Something in one of the two apps, as far as it tells whether quail made it. */
+interface Marked {
+  kind: Kind;
+  /** Its notes, or its url: what quail's mark is in. */
+  marked: string;
+  /** The app's id of it: `id` or `uid` in the receipt. */
+  id: string;
+  /** What a look-up tells of it. */
+  title: string;
+  place?: string;
+  /** The name of its list or its calendar, which a look-up tells as well. */
+  within: string;
+}
+
+/** What the receipts of both kinds keep, by the names either has for it. */
+const MADE = z.union([
+  z.object({ id: z.string(), name: z.string() }).transform(({ id, name }) => ({ id, title: name })),
+  z
+    .object({ uid: z.string(), title: z.string(), place: z.string() })
+    .transform(({ uid, ...rest }) => ({ id: uid, ...rest })),
+]);
+
+/**
+ * Whose words are in something with a mark that goes on with `start`, or undefined when no row has such a key. They are
+ * those of the act that made it, when its receipt names this very thing and nobody has written another title or place in
+ * it since, and when its list or calendar has the name the act was made with: whoever shares one can call it anything. A
+ * mark by itself can be copied by whoever sees it, so then they can be anybody's as well. So can those of a row that can't
+ * be read. Its labels still count, and are read as for a chat, where one that is damaged holds everything.
+ */
+function labelOfMark(start: string, { kind, id, title, place, within }: Marked): Label | undefined {
+  // 'g' comes after every digit a key can go on with.
+  const row = getDb().prepare('SELECT * FROM effects WHERE key > ? AND key < ?').get(start, `${start}g`);
+  if (!row) return;
+  const [control, content] = [row.control, row.content].map((label) => labelInChat(String(label)));
+  const from = join(control, content, { writers: control.writers, holds: { calendar: [] } });
+  const made = parseEffect(row);
+  const ref: Partial<Marked> | undefined = MADE.safeParse(made?.receipt?.ref).data;
+  const isSame = ref?.id === id && ref.title === title && ref.place === place;
+  const list = made?.args.list;
+  const isNamedSo = typeof list === 'string' && isNamed(within, list);
+  const isIt = made?.kind === kind && made.state === 'done' && isSame && isNamedSo;
+  return isIt ? from : join(from, FROM_THE_APPS);
+}
+
+const MARKS = new RegExp(`${MARK}([0-9a-f]{16})`, 'g');
+
+/**
+ * Whose words are in something that quail made, or undefined when nothing says that it did. A mark counts wherever it
+ * stands, since the owner can write below it or go on behind it, and every one counts, since anybody can add another.
+ */
+function madeByQuail(thing: Marked): Label | undefined {
+  const labels = [...thing.marked.matchAll(MARKS)].flatMap(([, start]) => labelOfMark(start, thing) ?? []);
+  const [first, ...others] = labels;
+  return first && join(first, ...others);
+}
+
+export const reminderLabel = ({ id, title, notes, list }: OpenReminder): Label =>
+  madeByQuail({ kind: 'reminder.add', marked: notes, id, title, within: list }) ?? FROM_THE_APPS;
+
+/** The id Calendar keeps an event under. That of its series would find the series, with the times of that. */
+export const idOf = ({ ownUid, uid }: Occurrence): string => ownUid ?? uid;
+
+export function eventLabel(event: Occurrence): Label {
+  const { mark: marked = '', title, place, calendar, guests } = event;
+  const made = madeByQuail({ kind: 'event.add', marked, id: idOf(event), title, place, within: calendar });
+  if (guests?.length) return made ? join(made, INVITED) : INVITED;
+  return made ?? FROM_THE_APPS;
+}
+
 /** Whose words a call brings into the conversation (ToolDef.brings): why one isn't done can name what is there too. */
 export const appleBrings = ({ action }: Pick<RemindersArgs, 'action'>): Label =>
   action === 'add' || action === 'add_event' ? QUAIL_SAID : FROM_THE_APPS;
@@ -1002,7 +1130,7 @@ export const remindersTool = defineTool({
     if (process.platform !== 'darwin')
       return { output: 'Reminders and Calendar are only available on macOS.', isError: true };
     try {
-      return a.action === 'list' ? await remindersAnswer() : await eventsAnswer(a, ctx.signal);
+      return a.action === 'list' ? await remindersAnswer(ctx) : await eventsAnswer(a, ctx);
     } catch (e) {
       return lookUpProblem(a, e, ctx.signal);
     }

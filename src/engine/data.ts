@@ -223,7 +223,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'memory.list':
       return memoryList(frame.params);
     case 'memory.add':
-      return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
+      return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text) });
     case 'memory.edit':
       return memoryEdit(frame.params);
     case 'memory.forget':

@@ -190,7 +190,9 @@ describe('the to-dos in a chat’s context', () => {
 
 describe('the to-dos in the daily opening', () => {
   const opening = async () =>
-    (await briefingPrompt({ ...DEFAULTS, location: '' })).match(/Todos \(quail\):\n([\s\S]*?)\n<\/today>/)?.[1];
+    (await briefingPrompt({ ...DEFAULTS, location: '' }, undefined)).match(
+      /Todos \(quail\):\n([\s\S]*?)\n<\/today>/,
+    )?.[1];
 
   it('are the same ones, and the rest are counted', async () => {
     expect(await opening()).toBe('- none');

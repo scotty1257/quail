@@ -2,7 +2,7 @@ import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { BackgroundHost } from '../autonomy/background';
 import type { EffectDraft } from '../autonomy/effect';
-import type { DataKind, Label } from '../autonomy/label';
+import { type DataKind, kindsIn, type Label } from '../autonomy/label';
 import type { Config } from '../config';
 import type { FileSide } from '../git/fileside';
 import type { CardDisplay } from '../interaction/card';
@@ -126,6 +126,10 @@ export interface ToolContext {
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
   mockups?: Mockups;
 }
+
+/** The kinds of the owner's data in something with this label that the session's model may not have. */
+export const keptOf = (label: Label, ctx: Pick<ToolContext, 'mayRead'>): DataKind[] =>
+  kindsIn(label).filter((kind) => !ctx.mayRead(kind));
 
 /** What was at the real path `abs` when a question about changing it opened: the diff the owner saw was made from it. */
 export interface AskedAbout {

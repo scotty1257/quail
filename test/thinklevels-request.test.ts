@@ -37,7 +37,12 @@ beforeEach(() => {
 afterEach(() => forgetThinkMarks());
 
 async function ask(model: string, think: Think | undefined) {
-  for await (const _ of chatStream('http://unused', { model, messages: [{ role: 'user', content: 'hi' }], think }));
+  for await (const _ of chatStream('http://unused', {
+    model,
+    messages: [{ role: 'user', content: 'hi' }],
+    carries: undefined,
+    think,
+  }));
 }
 const body = (f: FakeOpenAI, i = 0) => f.requests.filter((r) => Array.isArray(r.messages))[i];
 

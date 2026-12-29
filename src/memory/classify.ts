@@ -3,7 +3,7 @@ import { jsonObjectIn } from '../llm/nearjson';
 import { getDb } from '../store/db';
 import { sameName } from '../store/match';
 import { MEMORY_KINDS, type MemoryKind, type MemoryRecord, recordByUid } from '../store/memory';
-import { completeFast, type SessionJob } from '../util/llm';
+import { type CarryingJob, completeFast } from '../util/llm';
 
 export type EntityKind = 'person' | 'place' | 'organisation' | 'project' | 'pet' | 'thing';
 const ENTITY_KINDS: readonly EntityKind[] = ['person', 'place', 'organisation', 'project', 'pet', 'thing'];
@@ -36,7 +36,7 @@ const classifyPrompt = [
  * Sort a fact with the fast model. Any failure (no server, junk JSON, an unknown kind) gives a plain `fact` with no
  * entities: classification only labels a memory, so it never stops one being saved.
  */
-export async function classifyFact(c: Config, text: string, job: SessionJob = {}): Promise<FactShape> {
+export async function classifyFact(c: Config, text: string, job: CarryingJob): Promise<FactShape> {
   const request = {
     temperature: 0,
     format: {
@@ -62,7 +62,7 @@ export async function classifyFact(c: Config, text: string, job: SessionJob = {}
   };
   let raw: unknown;
   try {
-    raw = await completeFast(c, request, job);
+    raw = await completeFast(c, { ...request, carries: job.carries }, job);
   } catch {
     return FALLBACK;
   }

@@ -328,7 +328,7 @@ describe('what is no news', () => {
   it('is a series whose rule quail can’t read any more', async () => {
     has(visit({ uid: 'S', date: '2026-12-30', title: 'Standup' }), visit());
     const parts = await keep();
-    calendar = { events: [], unreadable: ['Standup'] };
+    calendar = { events: [], unreadable: [visit({ title: 'Standup' })] };
     await parts.clock.advance(5 * MINUTE);
     expect(kinds()).toEqual(['event.gone D']);
     expect(sourceRow()).toMatchObject({ state: 'limited' });
@@ -347,7 +347,7 @@ describe('what is no news', () => {
     calendar = { events: [visit(), standup], lost: 1 };
     const parts = await keep();
     // The rule of Standup, and then one event more than ever.
-    calendar = { events: [visit()], lost: 1, unreadable: ['Standup'] };
+    calendar = { events: [visit()], lost: 1, unreadable: [visit({ title: 'Standup' })] };
     await parts.clock.advance(10 * MINUTE);
     expect(kinds()).toEqual([]);
     calendar = { events: [visit()], lost: 1 };
@@ -364,21 +364,21 @@ describe('what is no news', () => {
   });
 
   it('is held for an event more, and not for a series with its title that never could be read', async () => {
-    calendar = { events: [visit()], unreadable: ['Dentist'] };
+    calendar = { events: [visit()], unreadable: [visit({ title: 'Dentist' })] };
     const parts = await keep();
-    calendar = { events: [], unreadable: ['Dentist'], lost: 1 };
+    calendar = { events: [], unreadable: [visit({ title: 'Dentist' })], lost: 1 };
     await parts.clock.advance(5 * MINUTE);
     expect(kinds()).toEqual([]);
-    calendar = { events: [], unreadable: ['Dentist'] };
+    calendar = { events: [], unreadable: [visit({ title: 'Dentist' })] };
     await parts.clock.advance(5 * MINUTE);
     expect(kinds()).toEqual(['event.gone D']);
   });
 
   it('isn’t an event that goes while a series with its title is as unreadable as it always was', async () => {
     const standup = visit({ uid: 'X', title: 'Standup' });
-    calendar = { events: [visit(), standup], unreadable: ['Standup'] };
+    calendar = { events: [visit(), standup], unreadable: [visit({ title: 'Standup' })] };
     const parts = await keep();
-    calendar = { events: [visit()], unreadable: ['Standup'] };
+    calendar = { events: [visit()], unreadable: [visit({ title: 'Standup' })] };
     await parts.clock.advance(5 * MINUTE);
     expect(kinds()).toEqual(['event.gone X']);
     expect(window()?.meetings).toMatchObject([{ external: 'D' }]);
@@ -525,8 +525,8 @@ describe('a wait for a change', () => {
 
 describe('the reminders', () => {
   const ON = '[sources]\nreminders = true';
-  const milk: apple.OpenReminder = { id: 'r1', title: 'Milk', list: 'Groceries', mark: '' };
-  const rent: apple.OpenReminder = { id: 'r2', title: 'Rent', list: 'Home', due: on(31, 9), mark: 'quail://effect/1' };
+  const milk: apple.OpenReminder = { id: 'r1', title: 'Milk', list: 'Groceries', notes: '' };
+  const rent: apple.OpenReminder = { id: 'r2', title: 'Rent', list: 'Home', due: on(31, 9), notes: 'quail://effect/1' };
 
   it('are kept whole, and what changed is a row', async () => {
     reminders = [rent, milk];

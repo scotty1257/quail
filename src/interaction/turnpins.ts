@@ -24,12 +24,24 @@ export function readPins(value: unknown): TurnPins | undefined {
 /** What a turn's message is called in keptOn: one that goes on with a command's work runs on that command's model. */
 export const turnOf = (steers: boolean | undefined): string => (steers ? 'This message' : 'This command');
 
+/**
+ * What stops a conversation going to another model (Session.sendsOutTo), as words after "this conversation": what it
+ * read, with where that model runs, or what it holds that the owner keeps from that model (whyKept).
+ */
+export type StaysFrom = { taint: string; place: string } | { kept: string };
+
+/** The same as a sentence that ends with what the owner can do about it. */
+export const whyItStays = (named: string, out: StaysFrom): string =>
+  'kept' in out
+    ? `${out.kept}. Change that under Sharing to allow it, or /clear to start fresh.`
+    : `${out.taint}, and ${named} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+
 /** Why `who` runs on the conversation's model `own` and not on the one `named` for it (Session.sendsOutTo). */
-export const keptOn = (who: string, own: string, named: string, out: { taint: string; place: string }): string =>
-  `${who} runs on ${own}, not on ${named}: this conversation ${out.taint}, and ${named} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+export const keptOn = (who: string, own: string, named: string, out: StaysFrom): string =>
+  `${who} runs on ${own}, not on ${named}: this conversation ${whyItStays(named, out)}`;
 
 /**
- * `pins` as the conversation may follow them now: without their model once it has read a secret and may not leave for
+ * `pins` as the conversation may follow them now: without their model once it holds something that may not leave for
  * that model's provider (Session.sendsOutTo), and then with why.
  */
 function allowed(

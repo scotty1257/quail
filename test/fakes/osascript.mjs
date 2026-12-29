@@ -1,5 +1,5 @@
 /**
- * A stand-in for macOS's osascript, for the scripts of src/autonomy/perform/applescript.ts and the two that read in
+ * A stand-in for macOS's osascript, for the scripts of src/autonomy/perform/applescript.ts and those that read in
  * src/apple.ts. It knows a script by its first line, `-- quail:<name>`, and answers as Reminders, Calendar and Notes
  * would, from the JSON file that $QUAIL_FAKE_MAC names. No AppleScript runs, so what the real apps make of a script is
  * for the owner's tries alone. test/perform-apple.test.ts writes the file and starts this program (QUAIL_OSASCRIPT_BIN).
@@ -11,14 +11,14 @@
  * - `refused half-way`: event.move changed one of the two times, and Calendar refused the other.
  * - `not allowed`: macOS's -1743.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 const file = process.env.QUAIL_FAKE_MAC;
 const mac = JSON.parse(readFileSync(file, 'utf8'));
 const [, , flag, script, ...given] = process.argv;
 const name = /^-- quail:(\S+)\n/.exec(script)?.[1];
 /** The ones that act get a word first, since osascript takes an argument that starts with a dash for an option. */
-const isRead = name === 'events' || name === 'reminders';
+const isRead = ['events', 'reminders', 'reminders.usual'].includes(name);
 const args = isRead ? given : given.slice(1);
 
 const FIELD = '\u001f';
@@ -58,6 +58,13 @@ const reminderOf = (id) => listOf(id)?.reminders.find((r) => r.id === id);
 const theList = (wanted) => (wanted ? named(mac.lists, wanted) : mac.lists[0]);
 const reminderFacts = (r, list) => [r.id, r.name, r.body, r.due, list.id, list.name];
 
+const openIn = (lists, fieldEnd, lineEnd) =>
+  lists
+    .flatMap((list) => list.reminders.map((r) => [r, list]))
+    .filter(([r]) => !r.completed)
+    .map(([r, list]) => [r.id, r.name, list.name, r.due, r.body].join(fieldEnd))
+    .join(lineEnd);
+
 const theCalendar = (wanted) =>
   wanted ? named(mac.calendars, wanted) : (mac.calendars.find((c) => c.writable) ?? 'no calendar');
 const eventFacts = (e, calendar) => [e.uid, calendar.name, e.title, e.start, e.end, e.place, e.notes];
@@ -91,12 +98,8 @@ const SCRIPTS = {
       )
       .join(ITEM),
 
-  reminders: () =>
-    mac.lists
-      .flatMap((list) => list.reminders.map((r) => [r, list]))
-      .filter(([r]) => !r.completed)
-      .map(([r, list]) => [r.id, r.name, list.name, r.due, r.body.split('\n').at(-1)].join(FIELD))
-      .join(ITEM),
+  reminders: (...ends) => openIn(mac.lists, ...ends),
+  'reminders.usual': (...ends) => openIn([theList('')], ...ends),
 
   'reminder.add'(wanted, mayMake, title, notes, due) {
     let [list, made] = [theList(wanted), ''];
@@ -232,6 +235,12 @@ const SCRIPTS = {
   },
 };
 
+/** In one step, since the briefing asks two apps at once and the other one may be reading it. */
+function save(what) {
+  writeFileSync(`${file}.${process.pid}`, JSON.stringify(what));
+  renameSync(`${file}.${process.pid}`, file);
+}
+
 function fail(said) {
   process.stderr.write(`0:1: execution error: ${said}\n`);
   process.exit(1);
@@ -242,7 +251,7 @@ function fail(said) {
  * stopped can't, so it ends by itself long after any test has.
  */
 function hang() {
-  writeFileSync(file, JSON.stringify({ ...mac, hangs: process.pid }));
+  save({ ...mac, hangs: process.pid });
   setTimeout(() => process.exit(1), 120_000);
 }
 
@@ -261,13 +270,13 @@ if (!isRead && given[0] !== 'go') fail(`the first argument could be an option: $
 if (given.some((value) => value.length > 11 && script.includes(value)))
   fail(`a value is in the script ${name} (-2700)`);
 mac.asked = [...(mac.asked ?? []), name];
-writeFileSync(file, JSON.stringify(mac));
+save(mac);
 if (mode === 'not allowed') fail('Not authorized to send Apple events. (-1743)');
 if (mode === 'hangs before') {
   hang();
 } else {
   const said = SCRIPTS[name](...args);
-  writeFileSync(file, JSON.stringify(mac));
+  save(mac);
   if (Object.hasOwn(FAILS_AFTER, mode)) fail(FAILS_AFTER[mode]);
   if (mode === 'hangs after') hang();
   else process.stdout.write(`${mac.says ?? said}\n`);

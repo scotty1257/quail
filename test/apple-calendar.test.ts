@@ -267,7 +267,7 @@ describe('the Calendar events in chat', () => {
 describe("today's events, for the briefing", () => {
   it('have the ones that repeat, in order', async () => {
     calendarHas(dentist, standup, { ...dentist, title: 'Tomorrow', start: new Date(2026, 11, 25, 9) });
-    expect((await todaysEvents()).map(plain)).toEqual([
+    expect((await todaysEvents()).map(({ line }) => plain(line))).toEqual([
       'Thu, Dec 24, 9:00 AM to 9:30 AM: Standup (Room 4 Boston)',
       'Thu, Dec 24, 3:00 PM to 4:00 PM: Dentist',
     ]);
@@ -283,7 +283,9 @@ describe("today's events, for the briefing", () => {
 
   it('say which event could not be worked out', async () => {
     calendarHas({ ...standup, title: 'Board', rule: 'FREQ=SOMETIMES' });
-    expect(await todaysEvents()).toEqual([expect.stringMatching(/^"Board" repeats by a rule quail can't read/)]);
+    expect(await todaysEvents()).toMatchObject([
+      { line: expect.stringMatching(/^"Board" repeats by a rule quail can't read/) },
+    ]);
   });
 });
 

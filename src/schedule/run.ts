@@ -271,7 +271,7 @@ async function said(session: Session, prompt: string) {
   if (!isBriefing(prompt)) return { text: prompt, words: { ownWords: prompt, unread: [...namedPaths(prompt)] } };
   // As in `quail today`: the answer comes from what the briefing gathers, with no search before it.
   if (session.grounding === 'always') session.grounding = 'auto';
-  return { text: await briefingPrompt(session.config), words: { label: prompt.trim() } };
+  return { text: await briefingPrompt(session.config, session), words: { label: prompt.trim() } };
 }
 
 /** "What's on today, and what is due? · 26 Dec 2026": the runs of one schedule are told apart by their day. */

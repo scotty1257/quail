@@ -1,7 +1,9 @@
 import type { Message } from 'ollama';
+import type { DataKind } from '../autonomy/label';
 import type { RequestMetrics } from '../llm/backend';
 import { chatStream } from '../llm/client';
-import { type Fixture, requestPoints } from './fixture';
+import type { Carried } from '../llm/share';
+import { type Fixture, fixtureHolds, requestPoints } from './fixture';
 import { pct, secs } from './report';
 import type { BenchResult, FixtureResult, ReplayTurn, Totals } from './result';
 
@@ -13,11 +15,20 @@ export interface ReplayOptions {
   think?: boolean;
   numCtx?: number;
   keepAlive?: string;
+  /** The kinds of the owner's data that may go to a model that isn't on this Mac (sharedKinds). None when unset. */
+  shared?: readonly DataKind[];
   /** Evaluated tokens beyond the new content tolerated at the seam where generated text is re-tokenized. */
   seamTolerance?: number;
   signal?: AbortSignal;
   log?: (s: string) => void;
 }
+
+/** What replaying `f` sends: all that is in the conversation it was made from. */
+const carriedBy = (f: Fixture, { shared = [] }: ReplayOptions): Carried => ({
+  holds: fixtureHolds(f),
+  background: false,
+  shared,
+});
 
 /** What prompted the request at `at`: a user message, a tool result, or a compaction. */
 function turnKind(f: Fixture, at: number): ReplayTurn['kind'] {
@@ -45,6 +56,7 @@ export async function replayFixture(host: string, f: Fixture, o: ReplayOptions):
     for await (const ev of chatStream(host, {
       model: o.model,
       messages,
+      carries: carriedBy(f, o),
       tools: f.tools.length ? f.tools : undefined,
       think: o.think ?? false,
       numCtx: o.numCtx,
@@ -144,6 +156,7 @@ export async function resumeProbe(host: string, f: Fixture, o: ReplayOptions): P
     for await (const ev of chatStream(host, {
       model: o.model,
       messages,
+      carries: carriedBy(f, o),
       tools: f.tools.length ? f.tools : undefined,
       think: false,
       numCtx: o.numCtx,

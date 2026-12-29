@@ -9,7 +9,9 @@ import { type Config, type HookEvent, type Mode, sharedKinds } from '../config';
 import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
 import { NOT_ALLOWED_IN_BACKGROUND, NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from '../interaction/refusals';
+import { keptFrom } from '../llm/client';
 import { serverOf } from '../llm/providers';
+import { keptBack, leftOutFor } from '../llm/share';
 import { inOneLook } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
@@ -35,6 +37,7 @@ import { type Approval, RECOVERED_REASON } from './approval';
 import {
   askForEffect,
   backgroundRefusal,
+  carriedBy,
   draftOf,
   goesThroughRow,
   limitOf,
@@ -325,8 +328,8 @@ export class ToolRunner {
     }
     // Told after the deny rules, since it can hold what the tool looked up.
     if (proposal && 'problem' in proposal) {
-      this.noteLookedUp(tool, args);
-      yield block(proposal.problem, 'bad arguments');
+      const leftOut = await this.leftOutOf(tool.brings?.(args as never), opts.signal);
+      yield block(leftOut ?? proposal.problem, 'bad arguments');
       return;
     }
     if (proposed && !this.host.unattended) need = askForEffect(proposed, need, this.host.policy.outTaint(ANYWHERE));
@@ -398,7 +401,8 @@ export class ToolRunner {
         if ('problem' in edited) {
           // Nothing they allowed can run, so what the model makes of it asks again.
           state.answered(false);
-          yield refuse(unusableEditResult(name, asked.edit, edited.problem, edited.stopped), UNUSABLE_EDIT);
+          const told = edited.leftOut ?? edited.problem;
+          yield refuse(unusableEditResult(name, asked.edit, told, edited.stopped), UNUSABLE_EDIT);
           yield {
             type: 'notice',
             text: `Nothing was run: the ${name} call can't run as you changed it (${edited.problem}). The model was told, and goes on with the task.`,
@@ -429,6 +433,7 @@ export class ToolRunner {
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
+    let isKept = false;
     try {
       // Before the call starts, so that a stop during the look keeps it from running.
       const before =
@@ -451,8 +456,8 @@ export class ToolRunner {
         envAtStart: before?.values[0],
         askedAbout,
       };
-      const throughRow = proposed && goesThroughRow(proposed) ? proposed : undefined;
       // A refused call is never run, not even to be refused again: nobody was asked about it.
+      const throughRow = !refused && proposed && goesThroughRow(proposed) ? proposed : undefined;
       result =
         refused ??
         (yield* runWithProgress(
@@ -480,7 +485,11 @@ export class ToolRunner {
       }
       this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
       // For a failed call too, whose error can hold what it had read by then.
-      this.host.labels.note(result.brings ?? tool.brings?.(args as never) ?? UNLABELLED);
+      const brought = result.brings ?? tool.brings?.(args as never);
+      // By the rule for chats in a background session too: it is they who may read what is written down.
+      isKept = !!brought && keptBack(false, carriedBy(brought, false, sharedKinds(this.host.config))).length > 0;
+      const leftOut = await this.leftOutOf(brought, opts.signal);
+      if (leftOut !== undefined) result = throughRow ? actLeftOut(leftOut, result) : resultLeftOut(leftOut, result);
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       // The whole output, not a summary of it: the model can read the rest from the scratch file.
       const output = result.fullOutput ?? result.output;
@@ -562,19 +571,24 @@ export class ToolRunner {
       await endCall();
     }
     // Every tool result has a token cap; the full output goes to a scratch file the model can read. A summarised
-    // result (a failing test run) saves the output it summarised, and the clients never get that copy.
+    // result (a failing test run) saves the output it summarised, and the clients never get that copy. No label goes with
+    // the file, and any chat may read it: what the owner keeps from hosted models is not written there.
     const { fullOutput, ...shown } = result;
     result = shown;
     const cap = {
       tool: name,
       maxTokens: tool.maxOutputTokens ?? this.host.config.tools.maxOutputTokens,
       model: this.host.model,
-      scratchDir: join(scratchRoot(), this.host.id),
+      scratchDir: isKept ? undefined : join(scratchRoot(), this.host.id),
       hint: tool.outputHint,
     };
     const capped = fullOutput ? capSummarised(result.output, fullOutput, cap) : capOutput(result.output, cap);
     if (capped.capped)
-      result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
+      result = {
+        ...result,
+        output: capped.text,
+        summary: `${result.summary ?? 'done'} · long output ${capped.file ? 'saved' : 'cut'}`,
+      };
     const stuck =
       this.host.settings.checks.stuckNudge &&
       state.stuck.observe({
@@ -680,9 +694,16 @@ export class ToolRunner {
     return draft && !('problem' in draft) ? proposalOf(tool, args, draft, this.host.labels.label) : draft;
   }
 
-  /** Why there can't be such an act is said from what the tool looked up, so the conversation has read that. */
-  private noteLookedUp(tool: ToolDef, args: Record<string, unknown>, brought?: Label): void {
-    this.host.labels.note(brought ?? tool.brings?.(args as never) ?? UNLABELLED);
+  /**
+   * Notes what a tool's words bring into the conversation, before the model reads them. When its model may not have
+   * that, they stay out and nothing is noted: this is then what the model reads in their place.
+   */
+  private async leftOutOf(brings: Label | undefined, signal: AbortSignal): Promise<string | undefined> {
+    const { config, model, background, labels } = this.host;
+    const label = brings ?? UNLABELLED;
+    const kinds = await keptFrom(config.host, model, carriedBy(label, !!background, sharedKinds(config)), signal);
+    if (kinds.length) return leftOutFor(kinds, model);
+    labels.note(label);
   }
 
   /** Why a session that nobody watches doesn't run this call, with its row's summary. Undefined when it may go on. */
@@ -742,8 +763,9 @@ export class ToolRunner {
     }
     // That it would ask in a chat (need.ask) is no reason by itself: a standing yes is there to answer that.
     const reason = by.need.reason ?? proposed.asks ?? limit.ask;
-    const told = await this.host.actions.propose(proposed, reason, by.signal);
-    this.host.labels.note(broughtBy(told, tool, args));
+    const answered = await this.host.actions.propose(proposed, reason, by.signal);
+    const leftOut = await this.leftOutOf(broughtBy(answered, tool, args), by.signal);
+    const told = leftOut === undefined ? answered : actLeftOut(leftOut, answered);
     state.repeats.ran(answer.name, by.counted, false);
     if (!told.isError && tool.changes?.(args)) state.repeats.changedOwn(answer.name, args);
     yield answer.defer(told, Date.now() - started);
@@ -784,7 +806,13 @@ export class ToolRunner {
     opts: CallOptions,
   ): AsyncGenerator<
     AgentEvent,
-    { args: Record<string, unknown>; judged?: Judged; proposed?: Proposed } | { problem: string; stopped?: boolean }
+    | { args: Record<string, unknown>; judged?: Judged; proposed?: Proposed }
+    | {
+        problem: string;
+        stopped?: boolean;
+        /** What the model reads in place of the problem, when it may not have what that is made of. */
+        leftOut?: string;
+      }
   > {
     const edited = editedCall(tool, args, edit);
     if ('problem' in edited || isDeepStrictEqual(edited.args, args)) return edited;
@@ -793,8 +821,8 @@ export class ToolRunner {
     if (judged.need.deny) return { problem: deniedEdit(judged.need), stopped: true };
     const proposed = this.proposalFor(tool, edited.args, opts.signal);
     if (proposed && 'problem' in proposed) {
-      this.noteLookedUp(tool, edited.args);
-      return proposed;
+      // Why there can't be such an act is said from what the tool looked up.
+      return { ...proposed, leftOut: await this.leftOutOf(tool.brings?.(edited.args as never), opts.signal) };
     }
     const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: tool.name, args: edited.args });
     for (const text of pre?.warnings ?? []) yield { type: 'notice', text };
@@ -803,8 +831,8 @@ export class ToolRunner {
       const { refused, unchecked } = await refusalOf(tool, edited.args, this.host.ctx(opts.signal));
       const problem = refused?.output ?? unchecked;
       if (problem !== undefined) {
-        this.noteLookedUp(tool, edited.args, refused?.brings);
-        return { problem };
+        const brings = refused?.brings ?? tool.brings?.(edited.args as never);
+        return { problem, leftOut: await this.leftOutOf(brings, opts.signal) };
       }
     }
     return { args: edited.args, judged, proposed };
@@ -998,6 +1026,33 @@ async function refusalOf(
   } catch (e) {
     return { unchecked: `quail could not check it first: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+/** The summary of a call whose result the model may not have. */
+const LEFT_OUT = 'left out';
+
+/**
+ * A result that the model may not have, with `leftOut` in its place. Built up from what tells of the call and not of its
+ * result, so that a part of a result that is added later doesn't slip through.
+ */
+function resultLeftOut(leftOut: string, result: ToolResult): ToolResult {
+  const { isError, wrote, edited, effect, ownerNotice, progressed, idle, moved, textHeldBack } = result;
+  const ofTheCall = { isError, wrote, edited, effect, ownerNotice, progressed, idle, moved, textHeldBack };
+  return { ...ofTheCall, output: leftOut, summary: LEFT_OUT };
+}
+
+/**
+ * The same of an act, which has happened or waits. Its summary is one of quail's own and says how it stands, and without
+ * that the model would do it again.
+ */
+function actLeftOut(leftOut: string, act: Pick<ToolResult, 'summary' | 'isError' | 'effect'>): Answered {
+  const { summary = 'done', isError, effect } = act;
+  return {
+    output: `${leftOut} The owner reads beside this call: "${summary}". Do not make it again.`,
+    summary,
+    isError,
+    effect,
+  };
 }
 
 /** What the answer to an act brings into the conversation: what its row holds, and what a call of the tool brings. */

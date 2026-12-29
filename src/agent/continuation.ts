@@ -3,6 +3,7 @@ import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
 import { isBrokenOff, wasCut } from '../llm/backend';
 import { chatStream } from '../llm/client';
 import { costOfFailed } from '../llm/providers';
+import type { Carried } from '../llm/share';
 import type { RequestRecorder } from './recorder';
 import { buildRequest, type FrozenPrefix } from './request';
 import { Watchdog } from './watchdog';
@@ -14,6 +15,8 @@ export interface RequestSource {
   recorder: RequestRecorder;
   /** The stall limit the request runs under (seconds; ≤ 0 turns it off). */
   stallSec: number;
+  /** What the session holds (Session.carries): a side request resends the conversation, or tells of it. */
+  carries: Carried | undefined;
 }
 
 /** What a continuation request needs from the session it continues. */
@@ -94,6 +97,7 @@ async function jsonReply(
     for await (const ev of chatStream(s.config.host, {
       model: s.model,
       messages,
+      carries: s.carries,
       tools,
       think: false,
       format: o.format,

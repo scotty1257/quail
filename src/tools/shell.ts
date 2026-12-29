@@ -5,7 +5,7 @@ import type { EffectDraft } from '../autonomy/effect';
 import { join, type Label, UNLABELLED } from '../autonomy/label';
 import { hasHidden, waitSaid } from '../autonomy/said';
 import { placeSaid } from '../autonomy/words';
-import { gatedKinds } from '../llm/share';
+import { gatedKinds, leftOutFor } from '../llm/share';
 import { realTarget } from '../pathutil';
 import {
   type CommandGroup,
@@ -23,7 +23,7 @@ import { isBlank, lastLine, shownOutput, tailText, unseenIn, writtenOut } from '
 import { AMPERSAND_HINT, classifyCommand, foldersAddedUp, startFolder } from './classify';
 import type { EnvValues } from './envvalues';
 import { outputCard } from './outputshape';
-import { defineTool, givenNumber, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, keptOf, type ToolContext, traitsFor, truncate } from './registry';
 import { leftOutNote, type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
@@ -240,7 +240,15 @@ export function takeJobNotices(cwd: string): string[] {
 /** "running" or "exited <code>", by the process group, so `/jobs` and the `jobs` tool agree. */
 export const jobState = (j: Job) => (isRunning(j) ? 'running' : `exited ${j.exitCode}`);
 
-const jobLine = (j: Job) => `#${j.id} ${jobState(j)} · ${Math.round((Date.now() - j.started) / 1000)}s · ${j.command}`;
+const jobLine = (j: Job, what = j.command) =>
+  `#${j.id} ${jobState(j)} · ${Math.round((Date.now() - j.started) / 1000)}s · ${what}`;
+
+/** What a model reads in place of a job's command line and output, when it may not have what these can hold. */
+function jobLeftOut(j: Job, ctx: ToolContext): string | undefined {
+  const kinds = keptOf(j.hasRead ?? UNLABELLED, ctx);
+  if (!kinds.length) return undefined;
+  return leftOutFor(kinds, ctx.model ?? 'this model', 'the conversation that started it holds');
+}
 
 /** What a conversation has read once it is told of these jobs, whichever conversation in the folder started them. */
 const broughtBy = (told: Job[]): Label => join(UNLABELLED, ...told.map((j) => j.hasRead ?? UNLABELLED));
@@ -262,9 +270,9 @@ export const jobsTool = defineTool({
     const mine = listJobs(ctx.cwd);
     if (action === 'list') {
       return {
-        output: mine.length ? mine.map(jobLine).join('\n') : 'No background jobs.',
+        output: mine.length ? mine.map((j) => jobLine(j, jobLeftOut(j, ctx))).join('\n') : 'No background jobs.',
         summary: `${runningJobs(ctx.cwd).length} running`,
-        brings: broughtBy(mine),
+        brings: broughtBy(mine.filter((j) => !jobLeftOut(j, ctx))),
       };
     }
     const jobs = `Jobs: ${mine.map((x) => `#${x.id}`).join(', ') || 'none'}`;
@@ -287,6 +295,9 @@ export const jobsTool = defineTool({
         summary: ok ? 'stopped' : 'not running',
       };
     }
+    // Before anything of it counts as read: a conversation that may have it can still ask.
+    const leftOut = jobLeftOut(j, ctx);
+    if (leftOut) return { output: leftOut, summary: 'left out' };
     const fresh = j.out.slice(j.readTo);
     j.readTo = j.out.length;
     const running = isRunning(j);

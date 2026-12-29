@@ -40,7 +40,13 @@ async function sentBody(o: Partial<ChatOptions>, providers: Record<string, Parti
     return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   });
   const { signal } = new AbortController();
-  for await (const _ of chatStream('http://ollama.test', { model: CLAUDE, messages, signal, ...o }));
+  for await (const _ of chatStream('http://ollama.test', {
+    model: CLAUDE,
+    messages,
+    carries: undefined,
+    signal,
+    ...o,
+  }));
   expect(bodies).toHaveLength(1);
   return bodies[0];
 }

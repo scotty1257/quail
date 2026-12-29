@@ -2,10 +2,11 @@ import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import type { StoredMessage } from '../agent/request';
 import { splitInput, stripContext, typedWords } from '../attachments';
+import { labelInChat } from '../autonomy/label';
 import type { Config } from '../config';
 import { jsonObjectIn } from '../llm/nearjson';
 import { ftsQuery, getDb } from '../store/db';
-import { completeFast } from '../util/llm';
+import { chatCarries, completeFast } from '../util/llm';
 import { looksSecret } from './secret';
 
 /** What one conversation was about: one row per session, replaced as the session grows. */
@@ -94,7 +95,8 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
   };
   let raw: unknown;
   try {
-    raw = await completeFast(c, request, { inUse: s.model });
+    // The replies can repeat all that the conversation read.
+    raw = await completeFast(c, { ...request, carries: chatCarries(c, labelInChat(label)) }, { inUse: s.model });
   } catch {
     return;
   }

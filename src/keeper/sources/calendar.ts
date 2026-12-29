@@ -65,19 +65,23 @@ function isNews(row: Rows[number], last: CalendarSeen, now: Days & Pick<Calendar
   return row.kind !== 'event.gone' || isIn(now, meetingOf(row));
 }
 
+/** What is kept of the events whose rule quail can't read. */
+const titlesOf = ({ unreadable }: ReadAgenda): string[] => unreadable.map(({ title }) => title);
+
 /**
  * Of the events that are missing, those that may still be there: since the last look that saw them, Calendar gives more
  * events that quail can't read, or one with this title whose rule it can't. To take them for gone would be to say that a
  * meeting was called off. What was as unreadable when they were seen isn't what took them away.
  */
-function heldOf(gone: readonly Meeting[], last: CalendarSeen, { lost, unreadable }: ReadAgenda): CalendarSeen['held'] {
+function heldOf(gone: readonly Meeting[], last: CalendarSeen, read: ReadAgenda): CalendarSeen['held'] {
+  const unreadable = titlesOf(read);
   return gone.flatMap(({ external, title }) => {
     const atLastSight = last.held.find((one) => one.external === external) ?? {
       external,
       lost: last.lost,
       isUnreadable: last.unreadable.includes(title),
     };
-    const isUnsure = lost > atLastSight.lost || (unreadable.includes(title) && !atLastSight.isUnreadable);
+    const isUnsure = read.lost > atLastSight.lost || (unreadable.includes(title) && !atLastSight.isUnreadable);
     return isUnsure ? [atLastSight] : [];
   });
 }
@@ -104,7 +108,7 @@ function compareLooks(
     looked,
     looked,
   );
-  const kept = { ...now, lost: read.lost, unreadable: read.unreadable };
+  const kept = { ...now, lost: read.lost, unreadable: titlesOf(read) };
   if (!last) return { seen: { ...kept, held: [], window }, rows: [] };
   const gone = rows.filter(({ kind }) => kind === 'event.gone').map(meetingOf);
   const held = heldOf(gone, last, read);
