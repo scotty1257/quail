@@ -127,6 +127,23 @@ describe('sandboxDenial', () => {
     );
   });
 
+  // Each names a reason that sends everybody looking for a file, a process or the way the Mac was started.
+  it.each([
+    'hdiutil: create failed - No such file or directory',
+    'Error: Command failed: hdiutil create -srcfolder app x.dmg hdiutil: create failed - No such file or directory',
+    'hdiutil: unmount failed - No such process',
+    'Unable to run because unable to use the DiskManagement framework.\nCommon reasons include, but are not limited to, the DiskArbitration\nframework being unavailable due to being booted in single-user mode.',
+  ])('says that a disk program was without the disk service: %s', (output) => {
+    const block = sandboxDenial(`Building\n${output}`, blocks);
+    expect(block).toEqual({ disks: true });
+    expect(sandboxDenial(`${output}\n${REAL.touch}`, blocks)).toEqual({ path: '/opt/homebrew/x' });
+    expect(sandboxHint(block ?? {})).toContain('disk images');
+    expect(sandboxHint(block ?? {})).not.toContain('write');
+    expect(rerunQuestion(block ?? {})).toBe(
+      'This command was blocked by the sandbox: it needed the part of macOS that makes and mounts disk images, which the sandbox closes. Run it again without the sandbox?',
+    );
+  });
+
   it('keeps reporting a real write block, and a name the command does not run as a program', () => {
     expect(sandboxDenial(REAL.zshRedirect, blocks, { programs: ['echo'] })).toEqual({ path: '/opt/homebrew/x' });
     expect(sandboxDenial('zsh:1: operation not permitted: out.txt', blocks, { programs: ['echo'] })).toEqual({});
@@ -327,6 +344,26 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
     expect(r.output).not.toContain('write inside the project');
     expect(r.output).not.toContain('from writing');
   });
+
+  it('says so when a script could make no disk image, and leaves one that did alone', async () => {
+    const run = async (command: string) =>
+      (await runCommandTool.run(
+        { command },
+        {
+          cwd: project,
+          config: structuredClone(DEFAULTS),
+          signal: new AbortController().signal,
+          sandbox: true,
+        },
+      )) as ToolResult;
+    mkdirSync(join(project, 'app'));
+    writeFileSync(join(project, 'build.sh'), 'hdiutil create -srcfolder app -volname App app.dmg\n');
+    const made = await run('sh build.sh');
+    expect(made.sandboxBlocked).toEqual({ disks: true });
+    expect(made.output).toContain("[sandbox: quail's sandbox");
+    writeFileSync(join(project, 'build.sh'), 'hdiutil makehybrid -quiet -hfs -o app.dmg app\n');
+    expect(await run('sh build.sh')).toMatchObject({ isError: false, sandboxBlocked: undefined });
+  }, 60_000);
 
   it('still reports a block when the output names the path relative to the project', async () => {
     const ctx = {

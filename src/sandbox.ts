@@ -116,7 +116,8 @@ function offlineRules(withLocalhost: boolean): string {
  *   not permitted" (macOS 27).
  * - diskarbitrationd, which mounts a disk in /Volumes or takes one away, where an image could stand for the owner's
  *   disk of that name: it is denied, so a command can't ask it. Without it `hdiutil attach` attaches nothing and says
- *   nothing of it, so run_command asks before it (src/tools/classify.ts), and `diskutil` can't reach DiskManagement.
+ *   nothing of it, and `hdiutil create` and `diskutil` give another reason. So run_command asks before these
+ *   (src/tools/classify.ts), and knows those reasons when a script gets them (src/tools/sandboxdenial.ts).
  * - An FSKit filesystem (msdos, exfat, …), whose mount(2) is made by fskitd, a separate entitled daemon, so file-mount
  *   on the command's own process doesn't reach it: a read-only `mount -F` of an attached device went over a closed
  *   folder under a profile with the first two rules alone. So the FSKit and StorageKit mount services are denied too,

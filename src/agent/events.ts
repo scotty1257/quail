@@ -25,6 +25,7 @@ export interface ApprovalRequest {
     path?: string;
     also?: string[];
     launch?: string;
+    disks?: boolean;
     offline?: boolean;
     prefix?: string;
     network?: string;
