@@ -490,12 +490,7 @@ export class Checkpoints {
     const noted = this.readBroken();
     if (!noted.length) return;
     const there = noted.filter((path) => this.onDisk(`${path}/.git`) && !this.isBelowLink(path));
-    const hasCommit = (repo: string) =>
-      this.askRepo(repo, AbortSignal.timeout(5000), ['rev-parse', '--verify', '--quiet', 'HEAD']).then(
-        () => true,
-        () => false,
-      );
-    const works = await mapLimit(there, MAX_REPOS_ASKED, hasCommit);
+    const works = await mapLimit(there, MAX_REPOS_ASKED, (repo) => this.headOf(repo).then(Boolean, () => false));
     const repaired = there.filter((_, i) => works[i]);
     if (repaired.length) await this.unstage(await this.heldUnder(repaired));
     const left = there.filter((_, i) => !works[i]);
@@ -1823,17 +1818,30 @@ export class Checkpoints {
 
   /**
    * Those of the repositories around these paths that a rewind leaves alone, when a checkpoint of `time` has files there.
-   * Not one in a folder that is older: that is the folder the checkpoint has. Somebody ran `git init` in it, and git
-   * takes it for a repository only since quail took its last file away. Nor one that a tool call made anew, as long as
-   * nothing stands where the files go. But a rewind never puts a file in the place of a repository.
+   * One without a commit is a folder like any other: `uv init` makes one where quail deleted the owner's folder, and
+   * neither its age nor its maker says whose work the rewind has to bring back. What stands in the way of that is asked
+   * about (see unsavedInTheWay). With a commit it is left alone when quail did not make all that is in it. But not in a
+   * folder that is older than the checkpoint, which has that very folder: git takes it for a repository only since quail
+   * took its last file away. And a rewind never puts a file in the place of a repository.
    */
   private async reposLeftAlone(paths: string[], time: number): Promise<string[]> {
-    return (await this.reposAround(paths)).filter((repo) => {
+    const repos = await this.reposAround(paths);
+    // One that git can't read counts as one with a commit.
+    const hasCommit = await mapLimit(repos, MAX_REPOS_ASKED, (repo) => this.headOf(repo).then(Boolean, () => true));
+    return repos.filter((repo, i) => {
       if (paths.includes(repo)) return true;
-      const folder = lstatSync(join(this.cwd, repo), { bigint: true });
-      if (Number(folder.birthtimeNs) / 1e6 <= time) return false;
-      const isByCall = this.calls.some((call) => madeWithin(folder, call));
-      return !isByCall || paths.some((path) => isUnder(path, repo) && this.onDisk(path));
+      if (!hasCommit[i] || lstatSync(join(this.cwd, repo)).birthtimeMs <= time) return false;
+      const inside = this.filesNotMade([repo], MAX_HIDDEN_SEEN);
+      return inside.more || inside.paths.length > 0;
+    });
+  }
+
+  /** The commit that a nested repository has checked out, '' when it has none yet. Rejects when git can't read it. */
+  private async headOf(repo: string): Promise<string> {
+    const signal = AbortSignal.timeout(5000);
+    return this.askRepo(repo, signal, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch((e) => {
+      if (e.code === 1) return '';
+      throw e;
     });
   }
 
@@ -1877,8 +1885,7 @@ export class Checkpoints {
    * changed. One that is clean and where the checkpoint left it has nothing a rewind could have restored, and is
    * not named: a submodule nobody touched would get the line on every rewind and retry. One that git could not add, or
    * that the project ignores, shows in no diff either. It is named when the checkpoint has files in its place, unless
-   * they can go back there (see reposLeftAlone): a rewind would write them into the repository, over work that nothing
-   * has a copy of, and the checkpoints would take it for a plain folder from then on.
+   * they can go back there (see reposLeftAlone): the checkpoints would take it for a plain folder from then on.
    *
    * Then the files a rewind would delete as "made since": each path staged now that the checkpoint lacks. That is
    * only right for a file that did not exist when the checkpoint was taken, and a file can be on disk and in no
