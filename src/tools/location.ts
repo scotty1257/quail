@@ -23,6 +23,8 @@ const locationTool = defineTool({
     place: z.string().optional().describe("A place, address or city; leave out for the user's own location"),
   }),
   risk: 'network',
+  // No `brings`: an answer says where the owner is, and one about a named place how far that is from them. None of the
+  // kinds of private data stands for that, so it stays what quail can't account for, and isn't called public.
   traits: traitsFor({ readsOnly: () => true }),
   label: (a) => a.place || 'current location',
   async run({ place }, ctx) {

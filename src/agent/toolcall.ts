@@ -397,6 +397,12 @@ export class CallAnswer {
   }
 }
 
+/** What a call answers whose tool threw this. */
+export function errorResult(e: unknown): ToolResult {
+  const msg = (e as Error)?.message ?? String(e);
+  return { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
+}
+
 /**
  * Run a tool, turning what it reports through `progress` into tool_progress events while it runs, and what it says
  * through `notice` into notices. A tool that throws becomes an error result, unless the turn was cancelled, in which case the error is rethrown.
@@ -437,8 +443,7 @@ export async function* runWithProgress(
   const done = settled as { r?: ToolResult | string; e?: unknown };
   if ('e' in done) {
     if (signal.aborted) throw done.e;
-    const msg = (done.e as Error)?.message ?? String(done.e);
-    return { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
+    return errorResult(done.e);
   }
   return typeof done.r === 'string' ? { output: done.r } : done.r!;
 }

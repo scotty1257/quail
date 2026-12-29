@@ -4,6 +4,7 @@ import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
 import { lookUp } from '../apidocs/lookup';
 import { docsLeftOut } from '../apidocs/sources';
+import { FILE_TEXT } from '../autonomy/label';
 import { buildProblemsCard, type MatchHit } from '../interaction/card';
 import { lspFor } from '../lsp';
 import type { LspClient } from '../lsp/client';
@@ -394,6 +395,7 @@ const codeNav = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ showsPath: 'read', pathIs: 'file-or-project', underReadRules: true, listsMatches: true }),
+  brings: () => FILE_TEXT,
   label: (a) => `${a.action} ${a.symbol ?? ''}${a.path ? ` in ${rel(a.path)}` : ''}`.trim(),
   // outline and the symbol lookups read the file itself, so a secret one asks as read_file does.
   alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
@@ -580,6 +582,7 @@ export const apiDocsTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({}),
+  brings: () => FILE_TEXT,
   label: (a) => a.query,
   async run(a, ctx) {
     const idx = apiIndex(ctx.config, ctx.cwd);

@@ -1,3 +1,4 @@
+import type { Label } from '../autonomy/label';
 import { shortModel } from '../custom/agents';
 import { readShownImages } from '../interaction/images';
 import { UNUSABLE_EDIT } from '../interaction/refusals';
@@ -6,28 +7,42 @@ import { type ShownImage, type ToolResult, traitsOf, truncate } from '../tools/r
 import type { ApprovalAnswer, ApprovalRequest } from './events';
 import { renderReport } from './report';
 import type { Session } from './session';
+import { errorResult } from './toolcall';
+
+/** One job for a subagent, and how it reaches the parent's conversation meanwhile. */
+interface SubagentJob {
+  name: string;
+  task: string;
+  /** The parent's model: the child's is named only when it differs. */
+  parentModel: string;
+  signal: AbortSignal;
+  progress: (t: string) => void;
+  /** Tells the owner something in the parent's conversation. */
+  notice: (t: string) => void;
+  approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /** A person answers `approve` (see TurnOptions.interactive). */
+  interactive?: boolean;
+}
 
 /**
- * Run a subagent to completion and turn what it found into the task tool's result. The child's progress is shown as
- * one line per tool it starts; its answer is asked for as a structured report (one more, cached, turn of its own
- * conversation), falling back to its last reply.
+ * Run a subagent to completion and turn what it found into the task tool's result. That always says what the child's
+ * conversation holds in the end: its report can have anything of it, and so can the error of one that failed.
  */
-export async function runSubagent(
-  child: Session,
-  o: {
-    name: string;
-    task: string;
-    /** The parent's model: the child's is named only when it differs. */
-    parentModel: string;
-    signal: AbortSignal;
-    progress: (t: string) => void;
-    /** Tells the owner something in the parent's conversation. */
-    notice: (t: string) => void;
-    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
-    /** A person answers `approve` (see TurnOptions.interactive). */
-    interactive?: boolean;
-  },
-): Promise<ToolResult> {
+export async function runSubagent(child: Session, job: SubagentJob): Promise<ToolResult & { brings: Label }> {
+  try {
+    const result = await resultOf(child, job);
+    return { ...result, brings: child.labels.label };
+  } catch (e) {
+    if (job.signal.aborted) throw e; // the parent's turn ends too, so nothing of this comes into its conversation
+    return { ...errorResult(e), brings: child.labels.label };
+  }
+}
+
+/**
+ * The child's run, and what came of it. Its progress is shown as one line per tool it starts; its answer is asked for as
+ * a structured report (one more, cached, turn of its own conversation), falling back to its last reply.
+ */
+async function resultOf(child: Session, o: SubagentJob): Promise<ToolResult> {
   const { name, signal } = o;
   const started = Date.now();
   let calls = 0;

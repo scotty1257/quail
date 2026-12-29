@@ -342,17 +342,23 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
 }
 
 /**
+ * What a call to the MCP server of this name brings: its words, and quail can't tell what of the owner's is in them. A
+ * saved writer has no spaces in it (parseLabel).
+ */
+export const labelOfServer = (server: string): Label => ({
+  writers: [`mcp:${server.replace(/\s+/g, '_')}`],
+  holds: { other: [] },
+});
+
+/**
  * A tool from outside quail (an MCP server's): never registered, so its name can't borrow a built-in's traits. What it
- * gives is the words of `server`, and quail can't tell what of the owner's is in them.
+ * gives is the words of `server`.
  */
 export function defineExternalTool<S extends z.ZodObject>({
   server,
   ...def
 }: ToolDef<S> & { server?: string }): ToolDef {
-  // A saved writer has no spaces in it (parseLabel).
-  const label: Label | undefined = server
-    ? { writers: [`mcp:${server.replace(/\s+/g, '_')}`], holds: { other: [] } }
-    : undefined;
+  const label = server ? labelOfServer(server) : undefined;
   return { ...def, ...(label && { brings: () => label }) } as unknown as ToolDef;
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LabelGuard } from '../src/agent/labels';
 import type { Session } from '../src/agent/session';
 import { runSubagent } from '../src/agent/subagent';
 import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../src/interaction/strip';
@@ -9,6 +10,7 @@ function child(results: object[], replies = ['done']): Session {
     model: 'm',
     brief: '',
     tools: [],
+    labels: new LabelGuard(),
     conversation: { view: { messages: replies.map((content) => ({ role: 'assistant', content })) } },
     async *run() {
       for (const result of results) yield { type: 'tool_end', name: 'generate_image', result };
