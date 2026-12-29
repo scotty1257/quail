@@ -144,66 +144,39 @@ interface Table {
   /** Empty when the file has none. */
   header: string[];
   lines: Line[];
-  /** Lines whose cells may have shifted, as an unquoted comma in a description makes them. */
+  /** Lines with more cells than the table has columns, as an unquoted comma makes. */
   misfits: Line[];
+  /** How many cells most of `lines` have. */
+  usual: number;
 }
 
-/**
- * How many cells a transaction has: the most frequent number that at least two share, else as many as the header. Some
- * banks end every line but the header in a comma, or leave out an empty end.
- */
-function usualLength(header: string[], transactions: Line[]): number {
+/** The most frequent number of cells; of two as frequent the header's, else the larger. */
+function usualWidth(lines: Line[], header: string[]): number {
   const counts = new Map<number, number>();
-  for (const { cells } of transactions) counts.set(cells.length, (counts.get(cells.length) ?? 0) + 1);
-  // Of two as frequent the header's wins, then the shorter: a shifted cell can only make a line longer.
-  const [best] = [...counts].sort(
-    ([a, countA], [b, countB]) => countB - countA || Number(b === header.length) - Number(a === header.length) || a - b,
-  );
-  return best && (best[1] > 1 || !header.length) ? best[0] : header.length;
+  for (const { cells } of lines) counts.set(cells.length, (counts.get(cells.length) ?? 0) + 1);
+  const rank = (width: number) => (width === header.length ? Number.POSITIVE_INFINITY : width);
+  return [...counts].sort(([a, countA], [b, countB]) => countB - countA || rank(b) - rank(a))[0]?.[0] ?? 0;
 }
 
 /**
- * Whether an unquoted comma could have split the description: in `TEA, 5,-2.00` the text is followed by an amount that
- * may be a part of it, since another one comes next.
+ * How many cells a line can have. More than the header has are damage, such as an unquoted comma, unless they are a
+ * habit of the whole file: every transaction ends in the same number of empty ones. A single transaction shows a habit
+ * only together with a balance line, and is refused without one.
  */
-const mayBeShifted = (cells: string[]) =>
-  cells.some(
-    (cell, i) =>
-      cell &&
-      !isDate(cell) &&
-      !isAmount(cell) &&
-      holdsAmount(cells[i + 1]) &&
-      holdsAmount(cells.slice(i + 2).find(Boolean)),
-  );
-
-/**
- * Tells whether the cells of a line are in their columns. A line of another length is, when only empty cells make the
- * difference and it can't be shifted, or when the lines of the usual length have amounts in the same columns.
- */
-function fitsTable(header: string[], lines: Line[]): (line: Line) => boolean {
+function widest(header: string[], lines: Line[]): number {
+  if (!header.length) return usualWidth(lines, header);
   const transactions = lines.filter((line) => isTransaction(line) && !statesBalance(line));
-  const usual = usualLength(header, transactions);
-  const longest = Math.max(usual, header.length);
-  /** Which columns hold amounts in most lines of one length, or a balance by their header. */
-  const amountColumns = (length: number): boolean[] => {
-    const alike = transactions.filter(({ cells }) => cells.length === length);
-    return Array.from({ length: longest }, (_, i) => {
-      if (headerWord(header[i] ?? '').includes('balance')) return true;
-      return alike.length > 0 && alike.filter(({ cells }) => holdsAmount(cells[i])).length * 2 >= alike.length;
-    });
-  };
-  const [byUsual, byHeader] = [amountColumns(usual), amountColumns(header.length)];
-  const headerIsUsed = transactions.some(({ cells }) => cells.length === header.length);
-
-  return ({ cells }) => {
-    const isUsual = cells.length === usual;
-    if (isUsual && (usual === header.length || !headerIsUsed)) return true;
-    if (cells.slice(longest).some(Boolean)) return false;
-    if (!mayBeShifted(cells)) return true;
-    if (cells.length > longest) return false;
-    const isAmountColumn = isUsual ? byHeader : byUsual;
-    return cells.every((cell, i) => !holdsAmount(cell) || isAmountColumn[i]);
-  };
+  const width = transactions[0]?.cells.length ?? 0;
+  if (width <= header.length) return header.length;
+  if (transactions.length === 1 && !lines.some((line) => statesBalance(line) && line.cells.length === width))
+    throw new Error(
+      "The only transaction in this file has more columns than the header, so quail can't tell which is the amount. " +
+        'Export a longer period, or choose OFX or QFX.',
+    );
+  const isHabit = transactions.every(
+    ({ cells }) => cells.length === width && !cells.slice(header.length).some(Boolean),
+  );
+  return isHabit ? width : header.length;
 }
 
 /** The header by its words, else the line of words above the first transaction; what is above it is not the table. */
@@ -213,17 +186,19 @@ function tableOf(text: string): Table {
   let at = lines.slice(0, HEADER_WITHIN).findIndex(({ cells }) => isHeader(cells));
   if (at === -1) {
     const first = lines.findIndex(isTransaction);
-    if (first === -1) return { header: [], lines: [], misfits: [] };
+    if (first === -1) return { header: [], lines: [], misfits: [], usual: 0 };
     const above = lines[first - 1]?.cells.filter(Boolean) ?? [];
     if (above.length >= MIN_COLUMNS && !above.some((cell) => isDate(cell) || isAmount(cell))) at = first - 1;
   }
   const header = lines[at]?.cells ?? [];
   const below = lines.slice(at + 1);
-  const fits = fitsTable(header, below);
+  const width = widest(header, below);
+  const fitting = below.filter(({ cells }) => cells.length <= width);
   return {
     header,
-    lines: below.filter(fits),
-    misfits: below.filter((line) => !fits(line)),
+    lines: fitting,
+    misfits: below.filter(({ cells }) => cells.length > width),
+    usual: usualWidth(fitting, header),
   };
 }
 
@@ -242,6 +217,8 @@ const mostly = (cells: string[], is: (cell: string) => boolean) => cells.filter(
 export interface CsvHints {
   /** Bank accounts write money out with a minus; cards do it either way. */
   kind?: AccountKind;
+  /** The accounts' currency. Rows in another are skipped. */
+  currency?: string;
   /** How an earlier file with the same header was read. It is asked about again when this one's cells go against it. */
   remembered?: RememberedMapping;
 }
@@ -354,8 +331,12 @@ function guessMapping(
   const debit = byWord(DEBIT_WORDS, isAmount);
   const credit = byWord(CREDIT_WORDS, isAmount);
   const pair = debit !== undefined && credit !== undefined ? { debit, credit } : undefined;
-  const balance = words.findIndex((word) => word.includes('balance'));
-  const single = pair ? undefined : (byWord(AMOUNT_WORDS, isAmount) ?? only(holdsAmount, [date, balance]));
+  // One column of a pair is never the amount by itself: every row would go one way.
+  const others = indexes.filter((i) => {
+    const word = words[i] ?? '';
+    return word.includes('balance') || DEBIT_WORDS.includes(word) || CREDIT_WORDS.includes(word);
+  });
+  const single = pair ? undefined : (byWord(AMOUNT_WORDS, isAmount) ?? only(holdsAmount, [date, ...others]));
   const description =
     byWord(DESCRIPTION_WORDS, () => true) ??
     only((cell) => /\p{L}/u.test(cell) && !isDate(cell) && !isAmount(cell), [date, single, debit, credit]);
@@ -401,36 +382,24 @@ function refuseUnsigned(lines: Line[], amountColumn: number): void {
   }
 }
 
-/** The most frequent value, the first of equals. */
-function mostFrequent(values: string[]): string | undefined {
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-}
-
-const isCurrencyCode = (named: string) => named.length === 3;
-
-/** The currency most rows name. A bare `$` counts for the one code beside it that it fits. */
-function currencyOfAll(named: string[]): string | undefined {
-  const most = mostFrequent(named);
-  if (most === undefined || isCurrencyCode(most)) return most;
-  const fitting = [...new Set(named)].filter((other) => isCurrencyCode(other) && signFits(most, other));
-  return fitting.length === 1 ? fitting[0] : most;
-}
-
 const FEE = /\b(fees?|commissions?|charges?)\b/;
 
-/** `Charge date` and `Fee currency` say something about a fee, but hold none. */
-const NOT_A_FEE = /\b(date|currency)\b/;
+/** Whether a cell of a fee column holds a fee: a number other than zero, be it a fraction of a cent. */
+const isFee = (cell: string) =>
+  /[1-9]/.test(cell) && !isDate(cell) && /^[-−+(]?[\d.,'’\s]+[-−)]?$/.test(withoutCurrency(cell).trim());
 
-const NO_FEE = /^[-–—−+(]?\s*0*[.,]?0*\s*\)?$/;
+const TYPE_WORDS = ['type', 'transaction type'];
 
-const MISFIT = "Its columns don't match the others. A comma inside a description can cause that.";
+const MISFIT = "Its columns don't match the others. A comma that belongs to a cell can cause that.";
 
 const skipMisfit = (line: Line): SkippedLine => ({ line: line.line, why: statesBalance(line) ? BALANCE_ROW : MISFIT });
 
 /** The rows as `mapping` says. Every line that gives none is in `skipped`. */
-function readRows({ header, lines, misfits }: Table, mapping: CsvMapping): Read & { kind: 'rows' } {
+function readRows(
+  { header, lines, misfits, usual }: Table,
+  mapping: CsvMapping,
+  currency: string | undefined,
+): Read & { kind: 'rows' } {
   const { amount, decimal } = mapping;
   const amountColumns = amountColumnsOf(mapping);
 
@@ -448,48 +417,46 @@ function readRows({ header, lines, misfits }: Table, mapping: CsvMapping): Read 
     return out ? out * debitSign : into;
   };
 
-  const currencyColumn = header.findIndex((cell) => headerWord(cell) === 'currency');
+  const words = header.map(headerWord);
+  const currencyColumn = words.indexOf('currency');
   const amountHeader = amountColumns.map((i) => header[i] ?? '').join(' ');
-  /** A currency's code, a sign that several share, or undefined when the row names none. */
-  const currencyOf = (cells: string[]) => {
+  /** Whether a row names another currency than the accounts', by a code or by a sign that doesn't fit theirs. */
+  const isForeign = (cells: string[]): boolean => {
+    if (!currency) return false;
+    const own = cells[currencyColumn]?.toUpperCase() ?? '';
     const amounts = amountColumns.map((i) => cells[i] ?? '').join(' ');
-    return (
-      currencyIn(cells[currencyColumn]?.toUpperCase() ?? '') ??
-      currencyIn(amounts) ??
-      currencyIn(amountHeader) ??
-      signIn(amounts) ??
-      signIn(amountHeader)
-    );
+    const code = currencyIn(own) ?? currencyIn(amounts) ?? currencyIn(amountHeader);
+    const sign = signIn(own) ?? signIn(amounts) ?? signIn(amountHeader);
+    if (own && !currencyIn(own) && !signIn(own)) return true; // such as BTC
+    return (code !== undefined && code !== currency) || (sign !== undefined && !signFits(sign, currency));
   };
-  const currency = currencyOfAll(lines.flatMap(({ cells }) => currencyOf(cells) ?? []));
-  const isCode = currency !== undefined && isCurrencyCode(currency);
-  const isForeign = (cells: string[]) => {
-    const sign = signIn(amountColumns.map((i) => cells[i] ?? '').join(' '));
-    if (sign && isCode && !signFits(sign, currency)) return true;
-    const named = currencyOf(cells);
-    return named !== undefined && named !== currency && !(isCode && named === sign);
-  };
+
   const mapped = [mapping.date, ...mapping.description, ...amountColumns];
-  const feeColumns = header.flatMap((cell, i) => {
-    const word = headerWord(cell);
-    return FEE.test(word) && !NOT_A_FEE.test(word) && !mapped.includes(i) ? i : [];
-  });
+  const feeColumns = words.flatMap((word, i) => (FEE.test(word) && !mapped.includes(i) ? i : []));
+  const typeColumns = words.flatMap((word, i) => (TYPE_WORDS.includes(word) ? i : []));
+  const needed = [mapping.date, ...mapping.description, ...('column' in amount ? [amount.column] : [])];
+  const usualLines = lines.filter(({ cells }) => cells.length === usual);
+  const usualAmounts = new Set(
+    usualLines.flatMap(({ cells }) => cells.flatMap((cell, i) => (holdsAmount(cell) ? i : []))),
+  );
+  /** Whether a line of another width has an amount where the others have none, as one with shifted cells does. */
+  const isShifted = (cells: string[]) =>
+    cells.length !== usual && cells.some((cell, i) => holdsAmount(cell) && !mapped.includes(i) && !usualAmounts.has(i));
 
   const rowOf = (cells: string[]): StatementRow | string => {
     const texts = mapping.description.flatMap((i) => cells[i] || []);
-    // Without a description another column may say so, such as the type.
-    if ((texts.length ? texts : cells).some(isBalance)) return BALANCE_ROW;
-    if (header.length && cells.slice(header.length).some(Boolean)) return MISFIT;
-    if (mapped.some((i) => i >= cells.length)) return 'It is too short to have every column that is needed.';
+    if ([...texts, ...typeColumns.map((i) => cells[i] ?? '')].some(isBalance)) return BALANCE_ROW;
+    if (isShifted(cells)) return MISFIT;
+    if (needed.some((i) => i >= cells.length)) return 'It is too short to have every column that is needed.';
     if (!cells[mapping.date]) return 'It has no date.';
     const on = parseDate(cells[mapping.date]!, mapping.dateOrder);
     if (!on) return "Its date can't be read.";
     if (!amountColumns.some((i) => cells[i])) return 'It has no amount.';
     const value = centsOf(cells);
     if (value === undefined) return "Its amount can't be read.";
-    if (feeColumns.some((i) => !NO_FEE.test(withoutCurrency(cells[i] ?? '').trim())))
+    if (feeColumns.some((i) => isFee(cells[i] ?? '')))
       return "It has a fee in a column of its own, which quail can't add to the amount.";
-    if (isForeign(cells)) return 'It is in another currency.';
+    if (isForeign(cells)) return `It is in another currency than your accounts, which are in ${currency}.`;
     return { on, cents: value, description: texts.join(' ') || 'No description' };
   };
 
@@ -501,8 +468,7 @@ function readRows({ header, lines, misfits }: Table, mapping: CsvMapping): Read 
     else rows.push(row);
   }
   skipped.sort((a, b) => a.line - b.line);
-  const named = currency && (isCode ? { currency } : { currencySign: currency });
-  return { kind: 'rows', rows, skipped, mapping, ...named };
+  return { kind: 'rows', rows, skipped, mapping };
 }
 
 /** How many lines a question shows. */
@@ -520,7 +486,7 @@ const ask = (table: Table, about: 'dateOrder' | 'columns', guess: Partial<CsvMap
  * Reads a CSV file as `mapping` says, else as an earlier file with its header was read, else as its header and cells
  * tell; asks when they leave a doubt.
  */
-export function readCsv(text: string, mapping?: CsvMapping, { kind, remembered }: CsvHints = {}): Read {
+export function readCsv(text: string, mapping?: CsvMapping, { kind, currency, remembered }: CsvHints = {}): Read {
   const table = tableOf(text);
   if (!table.lines.length) return { kind: 'rows', rows: [], skipped: table.misfits.map(skipMisfit) };
   const settled = mapping ?? remembered?.mapping;
@@ -528,6 +494,6 @@ export function readCsv(text: string, mapping?: CsvMapping, { kind, remembered }
   if (guess.amount && 'column' in guess.amount) refuseUnsigned(table.lines, guess.amount.column);
   const doubt = !mapping && remembered && doubtOf(table, remembered, kind);
   if (doubt) return doubt;
-  if (sure && guess.dateOrder) return readRows(table, guess as CsvMapping);
+  if (sure && guess.dateOrder) return readRows(table, guess as CsvMapping, currency);
   return ask(table, sure ? 'dateOrder' : 'columns', guess);
 }

@@ -184,7 +184,11 @@ describe("a row's match in another statement", () => {
 describe('a refused import', () => {
   const refusals: [string, () => unknown, RegExp][] = [
     ['another currency', () => ofx('1.00', '20260430', 'EUR'), /in EUR.*in GBP/],
-    ['a sign of another currency', () => csv(['2026-04-23', 'LIDL', '-$1.00']), /in \$.*in GBP/],
+    [
+      'a sign of another currency',
+      () => csv(['2026-04-23', 'LIDL', '-$1.00']),
+      /another currency than your accounts, which are in GBP/,
+    ],
     ['no transaction', () => 'Dear customer', /no transaction/i],
     ['no line that can be read', () => csv(['2026-02-31', 'SECRET', '-1.00']), /line 2/],
   ];
@@ -193,6 +197,13 @@ describe('a refused import', () => {
       expect(() => act(current, text() as string)).toThrow(message);
       expect(() => act(current, text() as string)).not.toThrow(/SECRET|LIDL/);
     }
+    expect(all()).toEqual([]);
+  });
+
+  it('says why: no currency is chosen yet', () => {
+    getMoneyDb().exec('DELETE FROM settings');
+    for (const text of [csv(COFFEE), ofx('5.00')])
+      for (const act of [previewImport, applyImport]) expect(() => act(current, text)).toThrow(/Choose the currency/);
     expect(all()).toEqual([]);
   });
 
@@ -233,6 +244,12 @@ describe('the columns of a CSV file', () => {
   it("are not taken from another account's file, whose signs may differ", () => {
     applyImport(current, text, mapping);
     expect(previewImport(savings, text).read.kind).toBe('ask');
+  });
+
+  it("read the next month's file whole", () => {
+    applyImport(current, text, mapping);
+    const next = csv(['03/05/2026', 'A', '-1.00'], ['04/05/2026', 'B', '2.00']);
+    expect(previewImport(current, next)).toMatchObject({ fresh: 2, skipped: [], sample: [{ on: '2026-05-03' }, {}] });
   });
 
   it('are asked about again when a date goes against the remembered order', () => {

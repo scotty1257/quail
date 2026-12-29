@@ -94,9 +94,8 @@ export type Read =
       skipped: SkippedLine[];
       /** How a CSV file was read. */
       mapping?: CsvMapping;
+      /** An OFX file's. A CSV file can name one for each row, and rows in another than the accounts' are skipped. */
       currency?: string;
-      /** A sign that several currencies share, such as `$`, when nothing else names the currency. */
-      currencySign?: string;
       balance?: { cents: number; on: string };
     }
   | {

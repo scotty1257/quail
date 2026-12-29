@@ -4,17 +4,12 @@ import type { CsvMapping } from './types';
 
 const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
 
-/** The signs that stand for one currency. `$` and `¥` are shared, so they only rule others out. */
-const SIGNS: Record<string, string> = { '£': 'GBP', '€': 'EUR', '₹': 'INR' };
-
 /** The currency sign in `text`. */
 export const signIn = (text: string): string | undefined => text.match(/\p{Sc}/u)?.[0];
 
-/** The currency that `text` names for certain, by its code or its sign. */
-export function currencyIn(text: string): string | undefined {
-  const code = text.match(/\b[A-Z]{3}\b/g)?.find((word) => CURRENCIES.has(word));
-  return code ?? SIGNS[signIn(text) ?? ''];
-}
+/** The currency whose code is in `text`. */
+export const currencyIn = (text: string): string | undefined =>
+  text.match(/\b[A-Z]{3}\b/g)?.find((word) => CURRENCIES.has(word));
 
 /** Whether amounts in `currency` can carry the sign: `$` fits USD and CAD, but not GBP. */
 export function signFits(sign: string, currency: string): boolean {
@@ -161,21 +156,24 @@ export function dateOrderOf(cells: string[]): DateOrder | undefined {
 
 const MONTH = '(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*';
 const DAY = `(?:\\d{1,2} ${MONTH}(?: \\d{2,4})?|${MONTH} \\d{1,2}(?:,? \\d{4})?|\\d{1,4}[-/.]\\d{1,2}(?:[-/.]\\d{1,4})?)`;
-const WHICH =
-  '(?:(?:opening|closing|beginning|ending|starting|previous|final|statement|available|current|ledger|account) )*';
-const CARRIED = '(?:(?:brought|carried) (?:forward|down|fwd)|forward|[bc]/(?:f|d|fwd))';
+const WHICH = '(?:(?:your|total|closing|final|statement|available|current|ledger|account) )*';
+const CARRIED = '(?:(?:(?:brought|carried) )?(?:forward|down|fwd)|[bc]/(?:f|d|fwd))';
 
-/** A whole description that states a balance, with the day or the amount it may add: `Closing balance 30 Apr`. */
+/** What a balance line starts with, whatever comes after it. */
+const BALANCE_START =
+  /^(?:(?:opening|closing|beginning|ending|starting|previous) bal(?:ance)?|bal(?:ance)? (?:(?:brought|carried) forward|[bc]\/(?:f|fwd)))\b/i;
+
+/** Other wordings, which have to be the whole text but for a day or an amount: `Balance as of 30 Apr`. */
 const BALANCE = new RegExp(
-  `^(?:${WHICH}bal(?:ance)?(?: ${CARRIED})?|(?:brought|carried) (?:forward|down)|[bc]/(?:f|d|fwd))` +
+  `^(?:${WHICH}bal(?:ance)?(?: ${CARRIED})?|(?:brought|carried) (?:forward|down|fwd)|[bc]/(?:f|d|fwd))` +
     `(?: (?:as (?:of|at|on) |on |at )?${DAY})?(?: \\p{Sc}?[\\d.,]+[.,]\\d\\d)?$`,
   'iu',
 );
 
 /**
- * Whether the text names a balance between the transactions, which is no money in or out. The whole of it has to: NEW
- * BALANCE is a shop, and a balance transfer moves money.
+ * Whether the text names a balance between the transactions, which is no money in or out. NEW BALANCE is a shop, and a
+ * balance transfer moves money.
  */
-export const isBalance = (text: string): boolean => BALANCE.test(text);
+export const isBalance = (text: string): boolean => BALANCE_START.test(text) || BALANCE.test(text);
 
 export const BALANCE_ROW = 'It is a balance, not a transaction.';

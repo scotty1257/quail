@@ -1,4 +1,3 @@
-import { signFits } from './cells';
 import { csvHeader, type RememberedMapping, toRemember } from './csv';
 import { backUpMoney, getMoneyDb, inMoneyTransaction } from './db';
 import { getCurrency, listAccounts, listRules, setBalance } from './records';
@@ -25,9 +24,11 @@ function headerKey(text: string): string | undefined {
 function readable(accountId: number, text: string, mapping?: CsvMapping): Read {
   const account = listAccounts().find(({ id }) => id === accountId);
   if (!account) throw new Error('That account is no longer there. Choose another one.');
+  const currency = getCurrency();
+  if (!currency) throw new Error('Choose the currency of your accounts first, then import the statement.');
   const header = mapping ? undefined : headerKey(text);
   const remembered = header === undefined ? undefined : rememberedMapping(accountId, header);
-  const read = readStatement(text, mapping, { kind: account.kind, remembered });
+  const read = readStatement(text, mapping, { kind: account.kind, currency, remembered });
   if (read.kind === 'ask') return read;
   if (!read.rows.length) {
     const [first] = read.skipped;
@@ -37,11 +38,9 @@ function readable(accountId: number, text: string, mapping?: CsvMapping): Read {
         : 'There is no transaction in this file. Export a statement from your bank as CSV, OFX or QFX.',
     );
   }
-  const currency = getCurrency();
-  const { currency: named = currency, currencySign: sign } = read;
-  if (currency && (named !== currency || (sign && !signFits(sign, currency))))
+  if (read.currency && read.currency !== currency)
     throw new Error(
-      `This statement is in ${sign ?? named}, and your accounts are in ${currency}. Import one in ${currency}.`,
+      `This statement is in ${read.currency}, and your accounts are in ${currency}. Import one in ${currency}.`,
     );
   return read;
 }
