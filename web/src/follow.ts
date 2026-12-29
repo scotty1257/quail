@@ -45,6 +45,8 @@ export class EndFollower {
   private atEnd = true;
   /** When the reader last asked to go up. */
   private leftAt = 0;
+  /** Whether the end has been out of view since they did. */
+  private hasLeft = true;
   /** The reader's last move was down, toward the end. */
   private returning = false;
 
@@ -72,7 +74,10 @@ export class EndFollower {
     const top = this.view.scrollTop;
     const comingBack = top > this.lastTop && (this.returning || this.held) && this.distance() <= NEAR_END_PX;
     this.atEnd = this.distance() <= AT_END_PX;
-    if (this.atEnd || comingBack) this.following = true;
+    if (!this.atEnd) this.hasLeft = true;
+    // A key scrolls smoothly, and the first frame of it going up is still within a pixel of the end.
+    const isLeaving = !this.hasLeft && this.now() - this.leftAt <= LEAVING_MS;
+    if ((this.atEnd && !isLeaving) || comingBack) this.following = true;
     else if (this.held && top < this.lastTop) this.following = false;
     this.lastTop = top;
     this.report();
@@ -84,6 +89,7 @@ export class EndFollower {
     if (this.view.scrollHeight <= this.view.clientHeight) return;
     this.following = false;
     this.leftAt = this.now();
+    this.hasLeft = this.distance() > AT_END_PX;
     this.report();
   }
 
@@ -139,6 +145,14 @@ const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
 /** Keys that scroll a page down. */
 const DOWN_KEYS = new Set(['PageDown', 'ArrowDown', 'End']);
+
+/** How wide, in px, the scrollbar's strip at the scroller's right edge is taken to be. */
+const SCROLLBAR_PX = 16;
+
+function isOnScrollbar(scroller: HTMLElement, { clientX, clientY }: PointerEvent): boolean {
+  const { right, top, bottom } = scroller.getBoundingClientRect();
+  return clientX >= right - SCROLLBAR_PX && clientX <= right && clientY >= top && clientY <= bottom;
+}
 
 /** Whether a key went to a field (the composer, a search box) rather than to the page. */
 function typedInField(target: EventTarget | null): boolean {
@@ -239,9 +253,10 @@ export function followEnd(
     else follower.readerDown();
   };
   const onTouch = () => follower.grab();
-  // A press on the scroller itself, not on anything in it, is on its scrollbar.
+  // A press on the scroller itself, not on anything in it, is on its scrollbar. So is one on its strip: right after a
+  // conversation opens, Chromium says that such a press is on what the scroller stands in.
   const onPress = (e: PointerEvent) => {
-    if (e.target === scroller) follower.grab();
+    if (e.target === scroller || isOnScrollbar(scroller, e)) follower.grab();
   };
   const onLetGo = () => follower.release();
   // A scrollbar let go of sends no pointerup in Chromium: the next move with no button down says the hold is over.
@@ -253,7 +268,7 @@ export function followEnd(
   scroller.addEventListener('scroll', onScroll, { passive: true });
   scroller.addEventListener('wheel', onWheel, { passive: true });
   scroller.addEventListener('touchstart', onTouch, { passive: true });
-  scroller.addEventListener('pointerdown', onPress);
+  doc.addEventListener('pointerdown', onPress);
   scroller.addEventListener(READER_JUMP, onJump);
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('touchend', onLetGo);
@@ -273,7 +288,7 @@ export function followEnd(
       scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('wheel', onWheel);
       scroller.removeEventListener('touchstart', onTouch);
-      scroller.removeEventListener('pointerdown', onPress);
+      doc.removeEventListener('pointerdown', onPress);
       scroller.removeEventListener(READER_JUMP, onJump);
       doc.removeEventListener('keydown', onKey);
       doc.removeEventListener('touchend', onLetGo);

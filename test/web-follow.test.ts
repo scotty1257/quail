@@ -172,6 +172,35 @@ describe('a reader who is at the end after all', () => {
     expect(view.behindBy).toBe(0);
   });
 
+  it('is not followed as a key takes them up, though the first frame of it moves the page by less than a pixel', () => {
+    const { clock, view, follower } = atEnd();
+    follower.readerUp();
+    for (const step of [0.6, 14.4, 25]) {
+      clock.now += 16;
+      view.scrollTop -= step;
+      follower.scrolled();
+    }
+    clock.now += 1000;
+    view.setHeight(2057);
+    follower.resized();
+    expect(view.behindBy).toBe(97);
+  });
+
+  it('is not followed as a key takes them up, though rows above grew under the first frame of it', () => {
+    const { clock, view, follower } = atEnd();
+    follower.readerUp();
+    view.setHeight(2300);
+    view.scrollTop += 299.4;
+    follower.resized();
+    follower.scrolled();
+    clock.now += 1000;
+    view.scrollTop -= 40;
+    follower.scrolled();
+    view.setHeight(2400);
+    follower.resized();
+    expect(view.behindBy).toBeCloseTo(140.6);
+  });
+
   it('is left alone a line up from it when they went no further down', () => {
     const { clock, view, follower } = atEnd();
     follower.readerUp();
@@ -276,10 +305,26 @@ describe('followEnd on the page', () => {
     expect(p.view.behindBy).toBe(500);
   });
 
+  it('knows a press on the scrollbar that Chromium says is on what the scroller stands in, and not one on the text', () => {
+    const drag = (clientX: number) => {
+      const p = page();
+      Object.assign(p.view, { getBoundingClientRect: () => ({ right: 800, top: 0, bottom: 600 }) });
+      p.resize();
+      p.docListeners.get('pointerdown')?.({ target: {}, clientX, clientY: 300 });
+      p.view.scrollTop -= 80;
+      p.listeners.get('scroll')?.({});
+      p.view.setHeight(2100);
+      p.resize();
+      return p.view.behindBy;
+    };
+    expect(drag(795)).toBe(180);
+    expect(drag(500)).toBe(0);
+  });
+
   it('lets go of a scrollbar whose release was never heard, once the pointer moves with no button down', () => {
     const p = page();
     p.resize();
-    p.listeners.get('pointerdown')?.({ target: p.view });
+    p.docListeners.get('pointerdown')?.({ target: p.view });
     p.docListeners.get('pointermove')?.({ buttons: 0 });
     p.view.scrollTop -= 80;
     p.listeners.get('scroll')?.({});
