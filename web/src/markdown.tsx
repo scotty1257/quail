@@ -1,5 +1,5 @@
 import { Marked, type Token, type Tokens } from 'marked';
-import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, useRef, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { flowchartSource } from '../../src/util/flowchart';
 import { latexToUnicode } from '../../src/util/latex';
@@ -7,6 +7,7 @@ import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyn
 import { decodeEntities, isLineBreak, keepUnusedDefinitions, planText, showWholePlan } from '../../src/util/mdtext';
 import { answerText, plainBreaks, withoutReversal } from '../../src/util/text';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
+import { type Lexed, lexStream } from './lexstream';
 import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
 import { CopyTable } from './views/CopyTable';
@@ -48,6 +49,24 @@ interface Draw {
   plan?: boolean;
   /** Drawing a table's cell: its words so far, for Copy table. */
   cell?: string[];
+  /** The math drawn so far in this outermost block, whose rendered length can still change (see mathLength). */
+  math?: MathToken[];
+}
+
+/** An outermost block as drawn with nothing in it fading in: its element, and what its rendered length is made of. */
+interface DrawnBlock {
+  node: ReactNode;
+  /** The rendered length of all but its math. */
+  words: number;
+  math: readonly MathToken[];
+}
+
+/** What a streaming answer keeps between two draws, so that each one costs what is new and not the whole answer. */
+interface Kept {
+  lexed: Lexed;
+  /** The blocks drawn, by their tokens: a settled block has the same token each time (lexStream). */
+  drawn: WeakMap<Token, DrawnBlock>;
+  sources?: readonly Source[];
 }
 
 /**
@@ -68,6 +87,9 @@ interface Draw {
  * the answer reads as the model wrote it and its rendered length is the same with links as without.
  *
  * `plan`: the text is a plan to approve, so what can't be seen in it is written out, where an answer leaves it out.
+ *
+ * An answer that streams is drawn again for every few words. Its finished blocks keep the elements they were drawn
+ * with, which React passes over, so a draw costs what the blocks still growing do: drawing 48 KB whole took 13 ms.
  */
 export function Markdown({
   text,
@@ -80,12 +102,52 @@ export function Markdown({
   sources?: readonly Source[];
   plan?: boolean;
 }): ReactNode {
-  const tokens = LEXER.lexer(plan ? planText(text) : answerText(plainBreaks(text)));
-  if (plan) showWholePlan(tokens, LEXER);
-  else keepUnusedDefinitions(tokens, LEXER);
-  const draw: Draw = { offset: 0, cuts, now: Date.now(), sources, growing: cuts && lastBlock(tokens), plan };
-  return <div className="md">{blocks(tokens, draw)}</div>;
+  const kept = useRef<Kept | undefined>(undefined);
+  if (plan) {
+    const tokens = LEXER.lexer(planText(text));
+    showWholePlan(tokens, LEXER);
+    const growing = cuts && lastBlock(tokens);
+    return <div className="md">{blocks(tokens, { offset: 0, cuts, now: Date.now(), sources, growing, plan })}</div>;
+  }
+  const last = kept.current;
+  const lexed = lexStream(LEXER, answerText(plainBreaks(text)), last?.lexed);
+  if (!lexed.settles && lexed !== last?.lexed) keepUnusedDefinitions(lexed.tokens, LEXER);
+  const drawn = last && last.sources === sources ? last.drawn : new WeakMap<Token, DrawnBlock>();
+  // Once it has finished nothing is added to it, and its tokens would only take memory.
+  kept.current = cuts && { lexed, drawn, sources };
+  const draw: Draw = { offset: 0, cuts, now: Date.now(), sources, growing: cuts && lastBlock(lexed.tokens) };
+  return <div className="md">{answerBlocks(lexed.tokens, draw, drawn)}</div>;
 }
+
+/**
+ * An answer's outermost blocks, each as `drawn` has it when it would be drawn the same. Without cuts in it a block's
+ * element doesn't depend on where the block stands, so only its length is counted. A block a recent cut reaches is
+ * fading in and is drawn anew, as is the last one, which is still growing.
+ */
+function answerBlocks(tokens: Token[], d: Draw, drawn: WeakMap<Token, DrawnBlock>): ReactNode[] {
+  const recent = recentCuts(d.cuts ?? [], d.now);
+  const fades = (end: number) => recent.some((c) => c.at < end);
+  const growing = d.cuts && tokens.findLast((t) => t.type !== 'space');
+  return tokens.map((t, i) => {
+    const start = d.offset;
+    const known = t === growing ? undefined : drawn.get(t);
+    if (known) {
+      const end = start + known.words + mathLengths(known.math);
+      if (!fades(end)) {
+        d.offset = end;
+        return known.node;
+      }
+    }
+    const math: MathToken[] = [];
+    d.math = math;
+    const node = block(t, i, d);
+    if (t !== growing && !fades(d.offset)) drawn.set(t, { node, words: d.offset - start - mathLengths(math), math });
+    return node;
+  });
+}
+
+const mathLengths = (math: readonly MathToken[]): number =>
+  math.reduce((sum, m) => sum + mathLength(m.text, m.display), 0);
 
 export function renderMarkdown(text: string): ReactNode {
   return <Markdown text={text} />;
@@ -268,6 +330,7 @@ function code(t: Tokens.Code, key: number, d: Draw): ReactNode {
  */
 function math(t: MathToken, key: number, d: Draw): ReactNode {
   d.offset += mathLength(t.text, t.display);
+  d.math?.push(t);
   d.cell?.push(latexToUnicode(t.text));
   return <MathView key={key} tex={t.text} display={t.display} block={t.type === 'mathBlock'} />;
 }
