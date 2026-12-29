@@ -1,5 +1,5 @@
 import type { ReadySession } from '../agent/ready';
-import type { Session } from '../agent/session';
+import type { Session, StaysHere } from '../agent/session';
 import { routeModel } from '../config';
 import type { Think } from '../llm/backend';
 import { isLevel, startingLevel, thinkAsAsked, thinkOf } from '../llm/thinklevels';
@@ -25,8 +25,8 @@ export function readPins(value: unknown): TurnPins | undefined {
 export const turnOf = (steers: boolean | undefined): string => (steers ? 'This message' : 'This command');
 
 /** Why `who` runs on the conversation's model `own` and not on the one `named` for it (Session.sendsOutTo). */
-export const keptOn = (who: string, own: string, named: string, out: { taint: string; place: string }): string =>
-  `${who} runs on ${own}, not on ${named}: this conversation ${out.taint}, and ${named} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+export const keptOn = (who: string, own: string, named: string, out: StaysHere): string =>
+  `${who} runs on ${own}, not on ${named}: this conversation ${out.taint}, and ${named} runs ${out.place}. ${out.remedy}`;
 
 /**
  * `pins` as the conversation may follow them now: without their model once it has read a secret and may not leave for

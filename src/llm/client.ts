@@ -23,6 +23,7 @@ import { costOfFailed, noteOllamaModel, ollamaLoads, type RemoteModel, remoteMod
 import type { ReasoningDetail, SentReasoning } from './reasoningdetails';
 import { pastReload } from './reloadgate';
 import { onceThereIsRoom } from './routerbusy';
+import { MONEY_STAYS_HERE, mustStayHere } from './stayshere';
 import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from './toolparse';
@@ -114,6 +115,11 @@ export interface ChatOptions {
   /** Refuse a prompt longer than the window instead of cutting its start (ChatRequest.refuseTooLong). */
   refuseTooLong?: boolean;
   signal?: AbortSignal;
+  /**
+   * Whether the conversation this text comes from holds the owner's money records (Session.holdsMoney): then it only
+   * goes to a model on this Mac. Required, so that a new caller has to say.
+   */
+  holdsMoney: boolean;
 }
 
 /** @deprecated use ollamaClient; kept for callers outside the backend layer. */
@@ -201,6 +207,8 @@ async function* streamed(
   onThinkingLeftOut?: () => void,
   isLast = false,
 ): AsyncGenerator<StreamEvent> {
+  // Every chat request leaves through here, whoever makes it, so this is the check that nothing gets around.
+  if (mustStayHere(host, o.model, o.holdsMoney)) throw new Error(MONEY_STAYS_HERE);
   const { backend, id, remote } = backendFor(host, o.model);
   noteModelUse(modelServer(host, remote), o.model);
   // Off is not sent to a model that can't be turned off: it would be refused.
@@ -636,7 +644,17 @@ export async function makeRoomFor(host: string, keep: string, signal?: AbortSign
   await untilStopped(signal, within(ROOM_LIMIT_MS, freed));
 }
 
-export async function embed(host: string, model: string, input: string[]): Promise<number[][] | undefined> {
+/**
+ * The embeddings of some texts, or undefined when there are none to be had. `holdsMoney` as in ChatOptions: such a text
+ * isn't sent to a hosted model.
+ */
+export async function embed(
+  host: string,
+  model: string,
+  input: string[],
+  holdsMoney: boolean,
+): Promise<number[][] | undefined> {
+  if (mustStayHere(host, model, holdsMoney)) return undefined;
   const remote = remoteModel(model);
   noteModelUse(modelServer(host, remote), model);
   if (remote) return remoteEmbed(remote, input);

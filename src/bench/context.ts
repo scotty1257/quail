@@ -125,6 +125,7 @@ export async function probeDepth(
     maxTokens: 300,
     numCtx,
     signal,
+    holdsMoney: false,
   })) {
     if (ev.type !== 'done') continue;
     raw = ev.message.content;

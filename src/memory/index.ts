@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import { embed, listModels } from '../llm/client';
 import { jsonObjectIn } from '../llm/nearjson';
 import { remoteModel } from '../llm/providers';
+import { mustStayHere } from '../llm/stayshere';
 import * as store from '../store/db';
 import { folded } from '../store/match';
 import type { MemoryRecord, MemorySource } from '../store/memory';
@@ -53,9 +54,12 @@ async function noteEmbedResult(c: Config, ok: boolean) {
   else embedState.retryAt = Date.now() + EMBED_RETRY_MS;
 }
 
-async function embedOne(c: Config, text: string): Promise<number[] | undefined> {
+/** The embedding of a text; `holdsMoney` says that it comes from a conversation with the owner's money records. */
+async function embedOne(c: Config, text: string, holdsMoney = false): Promise<number[] | undefined> {
   if (!c.models.embed || embedPaused()) return; // no embedding model set: keyword recall only
-  const v = await embed(c.host, c.models.embed, [text]);
+  // Known before it is asked: a refusal says nothing of the model, which other conversations go on using.
+  if (mustStayHere(c.host, c.models.embed, holdsMoney)) return;
+  const v = await embed(c.host, c.models.embed, [text], holdsMoney);
   await noteEmbedResult(c, !!v);
   return v?.[0];
 }
@@ -134,7 +138,7 @@ async function findDuplicate(
   const same = all.find((m) => sameFact(text, m.text, c.userName));
   if (same) return { memory: same, relation: 'duplicate' };
 
-  const candidates = shortlist(c, all, text, vec ?? (await embedOne(c, text)));
+  const candidates = shortlist(c, all, text, vec ?? (await embedOne(c, text, job.holdsMoney)));
   if (!candidates.length) return;
 
   const request = {
@@ -178,10 +182,10 @@ async function findDuplicate(
 }
 
 /** Where a fact comes from, and the session whose job it is to compare and sort it (none when unset). */
-export interface RememberOptions extends SessionJob {
+export type RememberOptions = SessionJob & {
   source?: MemorySource;
   sessionId?: string;
-}
+};
 
 /** What saving a fact did: a new memory, one that replaced an older memory, or nothing because it was known. */
 export interface Remembered {
@@ -198,7 +202,7 @@ export interface Remembered {
  * one place a fact is compared with what is remembered, so each fact costs at most one call to the judge.
  */
 export async function rememberFact(c: Config, text: string, opts: RememberOptions = {}): Promise<Remembered> {
-  const v = await embedOne(c, text);
+  const v = await embedOne(c, text, opts.holdsMoney);
   const found = await findDuplicate(c, text, v, opts);
   if (found?.relation === 'duplicate') {
     const existing = journal.recordById(found.memory.id);
@@ -232,6 +236,7 @@ export async function backfillEmbeddings(c: Config) {
     c.host,
     c.models.embed,
     missing.map((m) => m.text),
+    false, // memories, which belong to no conversation
   );
   await noteEmbedResult(c, !!vecs);
   vecs?.forEach((v, i) => {
@@ -243,14 +248,17 @@ export async function backfillEmbeddings(c: Config) {
  * Hybrid recall: semantic similarity when an embedding model is available, merged with
  * keyword (FTS) hits so exact names still match.
  */
-export async function recall(c: Config, query: string, k = 8): Promise<store.Memory[]> {
-  return (await matching(c, query, k)).slice(0, k);
+export async function recall(c: Config, query: string, k = 8, holdsMoney = false): Promise<store.Memory[]> {
+  return (await matching(c, query, k, holdsMoney)).slice(0, k);
 }
 
-/** Every memory that matches, best first, for a caller that says how many there are. `k` is how many it will show. */
-export async function matching(c: Config, query: string, k: number): Promise<store.Memory[]> {
+/**
+ * Every memory that matches, best first, for a caller that says how many there are. `k` is how many it will show, and
+ * `holdsMoney` says that the query comes from a conversation with the owner's money records.
+ */
+export async function matching(c: Config, query: string, k: number, holdsMoney = false): Promise<store.Memory[]> {
   const scored = new Map<number, { m: store.Memory; score: number }>();
-  const q = query.trim() ? await embedOne(c, query) : undefined;
+  const q = query.trim() ? await embedOne(c, query, holdsMoney) : undefined;
   if (q) {
     for (const m of store.memoriesWithEmbeddings()) {
       if (!m.embedding) continue;
@@ -273,14 +281,14 @@ export async function matching(c: Config, query: string, k: number): Promise<sto
  * Memories to put in the message's context: everything when there are few, otherwise relevant + recent. `userText` is
  * what the owner typed. A file piped in or attached would have every word of it looked up (3 seconds for 60,000), and
  * a stranger's text would choose what quail recalls. `counts` is whether this is a use of them by the owner: a
- * schedule's prompt, the same every day, is not.
+ * schedule's prompt, the same every day, is not. `holdsMoney` is the conversation's (Session.holdsMoney).
  */
 export async function memoriesForPrompt(
   c: Config,
   userText: string,
-  { counts = true }: { counts?: boolean } = {},
+  { counts = true, holdsMoney = false }: { counts?: boolean; holdsMoney?: boolean } = {},
 ): Promise<store.Memory[]> {
-  const chosen = await chooseForPrompt(c, userText);
+  const chosen = await chooseForPrompt(c, userText, holdsMoney);
   if (!counts) return chosen;
   // Use counts feed the Memory page (what quail actually leans on); a failure here must not cost the turn.
   try {
@@ -289,10 +297,10 @@ export async function memoriesForPrompt(
   return chosen;
 }
 
-async function chooseForPrompt(c: Config, userText: string): Promise<store.Memory[]> {
+async function chooseForPrompt(c: Config, userText: string, holdsMoney: boolean): Promise<store.Memory[]> {
   const all = store.allMemories(500);
   if (all.length <= 25) return all;
-  const relevant = await recall(c, userText, 12);
+  const relevant = await recall(c, userText, 12, holdsMoney);
   const recent = all.slice(0, 8);
   const seen = new Set<number>();
   return [...relevant, ...recent].filter((m) => !seen.has(m.id) && seen.add(m.id));

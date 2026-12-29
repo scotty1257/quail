@@ -150,9 +150,10 @@ export class SavedCopy {
     const all = aboutColumns(now.about);
     const changed = this.seen ? changedColumns(this.seen.about, all) : all;
     if (this.seen && this.unsaid(now)) return this.writeAbout(this.seen, now, changed);
-    // The model, the mode and the taint go with the new words; the rest stays unless it was changed here, so a name
-    // given elsewhere is not put back.
-    const about = { ...changed, model: all.model, mode: all.mode, egress: all.egress };
+    // The model, the mode, the taint and the note on money go with the new words; the rest stays unless it was changed
+    // here, so a name given elsewhere is not put back.
+    const { model, mode, egress, holds_money } = all;
+    const about = { ...changed, model, mode, egress, holds_money };
     if (!this.seen) return this.start(this.row, now, about);
     const saved = saveConversation(this.seen, about, now.words);
     if (saved === 'changed') return this.split(this.seen, now, all);

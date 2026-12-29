@@ -62,12 +62,14 @@ export interface MoneyData {
 
 type DayValue = { on: string; cents: number };
 
-const UNCATEGORISED = 'Uncategorised';
+/** What transactions without a category are counted under. */
+export const UNCATEGORISED = 'Uncategorised';
 const MONTHS_SHOWN = 12;
 const MERCHANTS_SHOWN = 10;
 const UNUSUAL_SHOWN = 6;
 const USUAL_MONTHS = 3;
-const UPCOMING_DAYS = 30;
+/** How many days ahead `upcoming` looks. */
+export const UPCOMING_DAYS = 30;
 
 export const sumOf = (values: number[]): number => values.reduce((sum, value) => sum + value, 0);
 
@@ -351,6 +353,31 @@ function worthOf(data: MoneyData, transactions: Transaction[], today: string): P
 }
 
 // --- Beside the overview ---
+
+/** What some transactions come to. */
+export interface Moved {
+  in: { cents: number; count: number };
+  /** Net of refunds, which count as transactions too. */
+  out: { cents: number; count: number };
+  /** All of `out` by category, largest first. One with more refunds than spending is below zero. */
+  categories: { category: string; cents: number }[];
+  /** Largest first, net of refunds; none that comes to zero or less. */
+  merchants: { merchant: string; cents: number }[];
+}
+
+/** What these transactions come to, counted as the overview counts a month. Moves between own accounts are in neither. */
+export function movedBy(transactions: Transaction[]): Moved {
+  const moves = transactions.filter((t) => t.transferId === undefined);
+  const count = moves.filter(isMoneyIn).length;
+  return {
+    in: { cents: totalIn(moves), count },
+    out: { cents: totalOut(moves), count: moves.length - count },
+    categories: [...outBy(moves, categoryOf)]
+      .map(([category, cents]) => ({ category, cents }))
+      .sort((a, b) => b.cents - a.cents || (a.category < b.category ? -1 : 1)),
+    merchants: ranked(outBy(moves, (t) => t.merchant)).map(([merchant, cents]) => ({ merchant, cents })),
+  };
+}
 
 /** The months that the usual spending of `month` is taken from, oldest first. */
 const monthsBefore = (month: string): string[] =>

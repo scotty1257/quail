@@ -116,6 +116,13 @@ export interface ToolContext {
    * the result: a call that fails or is stopped may have been paid for as well.
    */
   paidFor?: (on: SpentOn, cost: RequestCost, model: string) => void;
+  /** Whether the conversation holds the owner's money records (Session.holdsMoney): a tool then asks no hosted model. */
+  holdsMoney?: boolean;
+  /**
+   * For the money tool. `refusal` says why this turn may not read the records, and `hold` keeps the conversation on this
+   * Mac from then on, so it is called before anything is read. Unset where there is no session: nothing is read then.
+   */
+  money?: { refusal: () => Promise<string | undefined>; hold: () => void };
   /** True when this exact tool output is still in the conversation (lets read_file skip re-sending a file). */
   inContext?: (tool: string, output: string) => boolean;
   /** The first line of `text`, the content of the file at real path `abs`, the model wasn't shown (src/agent/seen.ts). */

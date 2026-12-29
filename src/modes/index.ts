@@ -25,9 +25,11 @@ import { thinkAsAsked } from '../llm/thinklevels';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
+import { hasMoney } from '../money/db';
 import { isGone, listProjectFiles, projectFiles, sh } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import type { Listing } from '../repo/tree';
+import { noSchedulesHere } from '../schedule/manage';
 import { decide, type Instructions, type Rules, trustedInstructions } from '../settings';
 import { allMemories, listTodos } from '../store/db';
 import { ASK_USER, askUserTool } from '../tools/ask';
@@ -41,6 +43,7 @@ import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { imageGenTool } from '../tools/imagegen';
 import { locationTools } from '../tools/location';
 import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
+import { MONEY_TOOL, moneyTool } from '../tools/money';
 import { macNotesTool, memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
@@ -97,14 +100,29 @@ const browserTools = (browser: Browser): ToolDef[] =>
   process.platform === 'darwin' && surface() !== 'web' ? [browserTool(browser)] : [];
 
 /**
+ * Whether a chat that starts now can ask about the owner's money: on their own Mac, in the terminal or the desktop app
+ * (`drawsCards`), with somebody there, and once there is an account. Records that can't be read are no reason to refuse
+ * the chat. As with ask_expert, the tool list stays as it is when this changes later.
+ */
+function canAskMoney({ drawsCards, unattended }: { drawsCards?: boolean; unattended?: boolean }): boolean {
+  if (!drawsCards || unattended || surface() === 'web' || noSchedulesHere() !== undefined) return false;
+  try {
+    return hasMoney();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The tools of a mode, for a conversation that uses `browser`. `expert` says whether ask_expert is one: by default when
- * a session on its model has one to ask.
+ * a session on its model has one to ask. `money` says the same of the money tool, which only chat has.
  */
 export function toolsFor(
   mode: Mode,
   c: Config,
   expert = canAskExpert(c, c.models[mode]),
   browser = new Browser(),
+  money = false,
 ): ToolDef[] {
   switch (mode) {
     case 'ask':
@@ -131,6 +149,7 @@ export function toolsFor(
         imageGenTool(c),
         askUserTool,
         ...(expert ? [askExpertTool] : []),
+        ...(money ? [moneyTool] : []),
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -381,6 +400,12 @@ function askPrompt(s: Session): string {
   ].join('\n');
 }
 
+/** When to use the money tool, for a chat that has it. Fixed text (part of the cached prefix). */
+const MONEY_GUIDE =
+  "- money: anything about the user's own money: what they spent or earned, budgets, bills, net worth, investments. Always look it up, never guess or add up yourself, and say which days it covers.";
+
+const hasMoneyTool = (s: Session) => s.tools.some((t) => t.name === MONEY_TOOL);
+
 function chatPrompt(s: Session): string {
   const c = s.config;
   const persona = readPersona();
@@ -408,6 +433,7 @@ function chatPrompt(s: Session): string {
           '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
           ASK_USER_GUIDE,
         ]),
+    hasMoneyTool(s) ? MONEY_GUIDE : '',
     hasExpert(s) ? ASK_EXPERT_GUIDE : '',
     hasScreen(s) ? SCREEN_GUIDE : '',
     hasBrowser(s) ? BROWSER_GUIDE : '',
@@ -861,6 +887,8 @@ export function createSession(o: {
   rules?: Partial<Rules>;
   /** The egress taint saved with a resumed session (see SessionInit.egress). */
   egress?: string | null;
+  /** Whether a resumed session holds the owner's money records (see SessionInit.holdsMoney). */
+  holdsMoney?: boolean;
   /** Where the saved messages' calls ran, when that isn't `cwd` (see SessionInit.savedIn). */
   savedIn?: string;
   /** The pinned facts and summary saved with a resumed session (see SessionInit.pinned). */
@@ -892,6 +920,11 @@ export function createSession(o: {
    * its original has, whose prompt and tools it sends (forkSession).
    */
   expert?: boolean;
+  /**
+   * Offer the money tool in chat. Left out, it is offered where the owner can ask about their money (canAskMoney). A
+   * fork passes what its original has, as for `expert`.
+   */
+  money?: boolean;
   /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. Work mode has none. */
   screen?: boolean;
   /**
@@ -1028,7 +1061,10 @@ export function createSession(o: {
     }
     let context: string | undefined;
     if (s.mode === 'chat') {
-      s.turn.memories = await untilStopped(signal, memoriesForPrompt(s.config, typed, { counts: !s.unattended }));
+      s.turn.memories = await untilStopped(
+        signal,
+        memoriesForPrompt(s.config, typed, { counts: !s.unattended, holdsMoney: s.holdsMoney }),
+      );
       if (signal.aborted) return;
       context = chatContext(s, panes);
     } else {
@@ -1058,7 +1094,7 @@ export function createSession(o: {
       s.paidFor('search_decision', cost, model);
       if (cost.reloaded && model === runsOn) s.turn.loadMs = cost.loadMs; // the answer waited for it too
     };
-    const job = { inUse: runsOn, paid };
+    const job = { inUse: runsOn, paid, holdsMoney: s.holdsMoney };
     const grounded = yield* groundTurn(s.config, searchable, s.conversation.view.messages, s.grounding, signal, job);
     return [context, grounded].filter(Boolean).join('\n\n');
   }
@@ -1066,7 +1102,8 @@ export function createSession(o: {
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
   const model = o.model ?? o.config.models[o.mode];
   const browser = o.browser || new Browser();
-  const tools = toolsFor(o.mode, o.config, o.expert ?? canAskExpert(o.config, model), browser)
+  const expert = o.expert ?? canAskExpert(o.config, model);
+  const tools = toolsFor(o.mode, o.config, expert, browser, o.money ?? canAskMoney(o))
     .filter((t) => o.screen !== false || t.name !== SCREEN_TOOL)
     .filter((t) => o.browser !== false || t.name !== BROWSER_TOOL)
     // Unattended, it isn't offered what it could never use. A call of one is refused all the same (unattended.ts).
@@ -1096,6 +1133,7 @@ export function createSession(o: {
     beforeTurn,
     rules: o.rules,
     drawsCards: o.drawsCards,
+    holdsMoney: o.holdsMoney,
     unattended: o.unattended,
     egress: o.egress,
     savedIn: o.savedIn,
@@ -1145,7 +1183,7 @@ function newMockups(saved: string | null | undefined): Mockups {
 /**
  * The tools no subagent gets, whatever its file lists. Not ask_user and ask_expert: it reports to the main
  * conversation, which can ask either, and whose turn counts the questions that cost money. Not browser: the owner's
- * yes to a site was for the conversation they follow.
+ * yes to a site was for the conversation they follow. Not money: the figures belong to the chat that asked.
  */
 const NOT_FOR_AGENTS: ReadonlySet<string> = new Set([
   'task',
@@ -1154,6 +1192,7 @@ const NOT_FOR_AGENTS: ReadonlySet<string> = new Set([
   ASK_USER,
   ASK_EXPERT,
   BROWSER_TOOL,
+  MONEY_TOOL,
 ]);
 
 /**

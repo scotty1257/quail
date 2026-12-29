@@ -68,6 +68,7 @@ import {
   queueToSave,
   type Sender,
   savedQueue,
+  sentAtThisMac,
   sentBy,
   sharedQueue,
   stillWaiting,
@@ -191,7 +192,7 @@ interface RunningTurn {
 }
 
 /** A command as its client sent it, and the request it came with. */
-interface SentCommand extends Pick<Input, 'images' | 'asked'> {
+interface SentCommand extends Pick<Input, 'images' | 'asked' | 'atThisMac'> {
   line: string;
   requestId: string;
   /** Another engine had taken it when Stop came to hand it back (interrupt), so it can't be said to be unsent. */
@@ -476,6 +477,7 @@ export class SessionHost {
             images: frame.params.images,
             spoken: frame.params.spoken,
             mentions: sender,
+            ...sentAtThisMac(sender),
             asked: this.clientsId(frame.requestId),
           },
           frame.params.queue,
@@ -807,7 +809,10 @@ export class SessionHost {
     const named = live.queue[index];
     if (named.writing) return busy(`${nameInOneLine(at.text)} is still being prepared. Send it again in a moment.`);
     const followersGo = () => letFollowersGo(live, named, sender);
-    if (isUnwritten(named)) return this.writeWaiting(live, index, followersGo);
+    if (isUnwritten(named)) {
+      live.queue[index] = sentBy(named, sender);
+      return this.writeWaiting(live, index, followersGo);
+    }
     const input = this.takeToSend(live, index);
     if (!input) return ok<'queue.send'>({ turnId: null }, () => this.takenElsewhere(live));
     followersGo();
@@ -1191,7 +1196,7 @@ export class SessionHost {
     if (refused !== undefined) return failure('invalid', refused);
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
-    const command = { line, images, asked: this.clientsId(requestId) };
+    const command = { line, images, asked: this.clientsId(requestId), ...sentAtThisMac(sender) };
     const cwd = live.session.cwd;
     const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
     const skill = custom
@@ -1242,11 +1247,11 @@ export class SessionHost {
    * it waits when it is still there.
    */
   private async write(live: Live, sent: SentCommand, work: Writer): Promise<Served> {
-    const { line, images, asked } = sent;
+    const { line, images, asked, atThisMac } = sent;
     const { cmd } = parseSlash(line);
     const writing = new AbortController();
     live.writing.set(writing, sent);
-    const input = joining({ text: '', line, images, asked, writing });
+    const input = joining({ text: '', line, images, asked, writing, ...optional({ atThisMac }) });
     if (held(live)) {
       live.queue.push(input);
       this.queueChanged(live);
@@ -1514,7 +1519,7 @@ export class SessionHost {
         this.tellSettingsProblems(live);
       },
       refresh: () => this.statusChanged(live),
-      submit: async (text, o) => void this.startTurn(live, { text, images: o?.images }),
+      submit: async (text, o) => void this.startTurn(live, { text, images: o?.images, ...sentAtThisMac(sender) }),
       prepare: async (text, o) => {
         // What can refuse a message here: the message itself (readyMessage), and the UserPromptSubmit hooks.
         const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
@@ -1527,7 +1532,7 @@ export class SessionHost {
         const { images, ownWords, notAttached } = ready;
         const { unread, typedLine, label, pins, imagesGone, steers } = o ?? {};
         const sent = { ...optional({ unread, typedLine, label, pins, imagesGone, steers }), notAttached };
-        const input = { text, attached: ready.text, images, hooked, ownWords, ...sent };
+        const input = { text, attached: ready.text, images, hooked, ownWords, ...sent, ...sentAtThisMac(sender) };
         const send = () => {
           this.release(live, stop);
           this.startTurn(live, input, { stopped: stop.signal });
@@ -1976,6 +1981,7 @@ export class SessionHost {
           ...(ready.images?.length ? { images: ready.images } : {}),
           ...(hooked ? { hooked } : {}),
           ...(spoken ? { spoken } : {}),
+          atThisMac: input.atThisMac,
           ownWords: ready.ownWords,
           unread: input.unread,
           ...optional({ label: input.label, typedLine, waited, imagesGone: input.imagesGone, steers: input.steers }),

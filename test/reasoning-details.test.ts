@@ -261,7 +261,8 @@ describe('a server that refuses the reasoning', () => {
     setProviders({ openrouter: { baseUrl: `${router.base}/v1`, apiKey: 'k' } });
     let refused = 0;
     const events: StreamEvent[] = [];
-    const request = { model, messages, think: true, ownReasoning: own, onReasoningRefused: () => void refused++, ...o };
+    const heard = { onReasoningRefused: () => void refused++ };
+    const request = { model, messages, think: true, ownReasoning: own, ...heard, ...o, holdsMoney: false };
     for await (const ev of chatStream('http://unused', request)) events.push(ev);
     return { refused, events };
   }

@@ -42,6 +42,7 @@ const session = (id: string, turns: number) => ({
   id,
   mode: 'chat',
   cwd: '/Users/me',
+  holdsMoney: false,
   messages: Array.from({ length: turns }, (_, i): Message[] => [
     typedMessage(`Question ${i + 1} about Kyoto`),
     { role: 'assistant', content: 'An answer.' },

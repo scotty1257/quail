@@ -102,6 +102,7 @@ const chat = (id: string, turns: [user: string, assistant: string][], mode = 'ch
   id,
   mode,
   cwd: tmpdir(),
+  holdsMoney: false,
   messages: turns.flatMap(([user, assistant]): Message[] => [
     typedMessage(user),
     { role: 'assistant', content: assistant },
@@ -417,9 +418,9 @@ describe('automatic capture', () => {
     const ten: Message[] = [typedMessage('I want to tell you ten things about me.')];
     expect(await memory.suggestMemories(config, ten)).toHaveLength(8);
     expect(extractions().at(-1)?.messages[0].content).toMatch(/At most 8\./);
-    expect(await captureFromSession(config, { id: 'many', mode: 'chat', cwd: tmpdir(), messages: ten })).toHaveLength(
-      5,
-    );
+    expect(
+      await captureFromSession(config, { holdsMoney: false, id: 'many', mode: 'chat', cwd: tmpdir(), messages: ten }),
+    ).toHaveLength(5);
     expect(extractions().at(-1)?.messages[0].content).toMatch(/At most 5\./);
   });
 

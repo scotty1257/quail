@@ -94,7 +94,8 @@ async function askForSections(c: Config, facts: string, inUse?: string): Promise
   };
   let raw: string;
   try {
-    raw = await completeFast(c, request, { inUse });
+    // Memories, which belong to no conversation.
+    raw = await completeFast(c, request, { inUse, holdsMoney: false });
   } catch (e) {
     const reason = (e as Error).message.trim().replace(/([^.!?])$/, '$1.');
     throw new Error(`${asked} couldn't build the profile. ${reason} ${change.first}, then try again.`);

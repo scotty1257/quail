@@ -15,6 +15,10 @@ import { sha256 } from '../util/hash';
  */
 export type Sender = Pick<MessageSender, 'mentionRoots'>;
 
+/** What the input of a client's message or command says of where it was sent from. */
+export const sentAtThisMac = ({ mentionRoots }: Sender): Pick<Input, 'atThisMac'> =>
+  mentionRoots === undefined ? { atThisMac: true } : {};
+
 /** What the owner sent: the text, and any images (base64) that go with it. */
 export interface Input {
   text: string;
@@ -29,6 +33,11 @@ export interface Input {
    * an `@path` in those attaches nothing.
    */
   mentions?: Sender;
+  /**
+   * Everyone who had a hand in sending it sits at this Mac (sentAtThisMac), so that its turn may read the money records
+   * (TurnOptions.atThisMac). Absent for a browser, and for a message whose sender isn't known.
+   */
+  atThisMac?: true;
   /** A retry's or an edit's message with its mentions already attached: what the model gets in place of `text`. */
   attached?: string;
   /** For such a message, the owner's own words in it and the paths that aren't theirs (StoredMessage). */
@@ -92,12 +101,15 @@ export const isUnwritten = (input: Input): input is Input & { line: string } =>
 
 /**
  * A queued message as `sender` may send it on: its mentions reach only what both it and `sender` may attach. The one who
- * queued it may have been the desktop app, or a page of a server that served more folders than it does now.
+ * queued it may have been the desktop app, or a page of a server that served more folders than it does now. Sent on by a
+ * browser it is no message from this Mac any more, since its answer goes there.
  */
 export function sentBy(input: Input, { mentionRoots: may }: Sender): Input {
-  if (!input.mentions || !may) return input;
-  const { mentionRoots: might } = input.mentions;
-  return { ...input, mentions: { mentionRoots: might ? sharedFolders(might, may) : may } };
+  if (!may) return input;
+  const { atThisMac: _, ...sent } = input;
+  if (!sent.mentions) return sent;
+  const { mentionRoots: might } = sent.mentions;
+  return { ...sent, mentions: { mentionRoots: might ? sharedFolders(might, may) : may } };
 }
 
 /** The folders that are in both lists or inside a folder of the other one. */
@@ -135,6 +147,7 @@ const savedInputSchema = z
       .strictObject({ mentionRoots: z.array(z.string()).optional() })
       .optional()
       .catch({ mentionRoots: [] }),
+    atThisMac: z.literal(true).optional().catch(undefined),
     attached: z.string().optional().catch(undefined),
     ownWords: z.string().optional().catch(undefined),
     typedLine: z.string().optional().catch(''),

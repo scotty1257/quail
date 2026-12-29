@@ -7,6 +7,7 @@ import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
 import { type CompactedCount, queuedCounts, type SavedAt, sessionImages } from '../store/db';
 import { ASK_EXPERT } from '../tools/expert';
+import { MONEY_TOOL } from '../tools/money';
 
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
@@ -14,13 +15,21 @@ import { ASK_EXPERT } from '../tools/expert';
  * made when nothing was running: someone who quits mid-turn wants out now. Captures that wait, as of a conversation
  * that was left for this one, are read either way, and ctrl+c skips them (requestExit in src/ui/app.tsx).
  */
-export function exitSteps(o: { busy: boolean; mode: Mode; userTurns: number; capture?: 'auto' | 'ask' | 'off' }): {
+export function exitSteps(o: {
+  busy: boolean;
+  mode: Mode;
+  userTurns: number;
+  capture?: 'auto' | 'ask' | 'off';
+  /** Session.holdsMoney: no facts are taken from such a conversation but those the owner asks for in it. */
+  holdsMoney?: boolean;
+}): {
   abortTurn: boolean;
   offerMemories: boolean;
 } {
   // With automatic capture (memory.capture = auto) facts were saved as the chat went, so there is nothing to review.
   const ask = (o.capture ?? 'ask') === 'ask';
-  return { abortTurn: o.busy, offerMemories: ask && !o.busy && o.mode === 'chat' && o.userTurns >= 2 };
+  const offerMemories = ask && !o.busy && !o.holdsMoney && o.mode === 'chat' && o.userTurns >= 2;
+  return { abortTurn: o.busy, offerMemories };
 }
 
 /** A saved session as /resume loads it (the parts that make a Session). */
@@ -34,6 +43,8 @@ export interface SavedSession extends SavedAt {
   /** The pinned facts compaction carried forward, and the summary rendered from them; absent before they were kept. */
   pinned?: PinnedFacts;
   summary?: string;
+  /** Whether it holds the owner's money records (Session.holdsMoney). */
+  holdsMoney?: boolean;
   /** The 3D viewer's scene as saved (JSON text, checked when restored); null or absent when no part was open. */
   view3d?: string | null;
   /** The mockups as saved (JSON text, checked when restored); null or absent when there were never any. */
@@ -61,6 +72,7 @@ export function savedConversation(saved: SavedSession | undefined) {
     messages: sessionImages(saved.id, saved.messages),
     title: saved.title,
     egress: saved.egress ?? null,
+    holdsMoney: saved.holdsMoney,
     pinned: saved.pinned,
     summary: saved.summary,
     compacted: saved.compacted,
@@ -95,10 +107,15 @@ export const savedAs = ({ id, savedId }: Pick<Session, 'id' | 'savedId'>): strin
  * rules, auto mode and plan mode (code mode only) were picked for this run, not for the session on disk, so
  * resuming another conversation mustn't reset them. The thinking level belongs to the model (keepThink). /web belongs
  * to each conversation, but a run that turned search off doesn't get it back by going to another one. `savedIn` is
- * the folder its calls ran in, when that isn't this run's (SessionInit.savedIn). `expert` says whether it has
- * ask_expert, for a fork; any other conversation has it when there is an expert to ask now.
+ * the folder its calls ran in, when that isn't this run's (SessionInit.savedIn). The last argument says whether it has
+ * ask_expert and the money tool, for a fork; any other conversation has each when it is offered now.
  */
-export function resumeSession(current: Session, saved: SavedSession, savedIn?: string, expert?: boolean): Session {
+export function resumeSession(
+  current: Session,
+  saved: SavedSession,
+  savedIn?: string,
+  { expert, money }: { expert?: boolean; money?: boolean } = {},
+): Session {
   const mode: Mode = isMode(saved.mode) ? saved.mode : 'chat';
   const next = createSession({
     config: current.config,
@@ -110,6 +127,7 @@ export function resumeSession(current: Session, saved: SavedSession, savedIn?: s
     rules: current.cliRules,
     drawsCards: current.drawsCards,
     expert,
+    money,
   });
   next.auto = current.auto;
   if (current.grounding === 'off') next.grounding = 'off';
@@ -123,17 +141,17 @@ export function resumeSession(current: Session, saved: SavedSession, savedIn?: s
  * The session /fork goes on in: a copy of `current`'s conversation, or of its first `count` messages, saved as one of
  * its own. It is opened as /resume opens any other, so it keeps this run's choices, and gets with that what no row
  * says: the plan (unless a turn that was left out wrote it, as after a cut), and the prompt and tools as the original
- * sent them, so the model's cache is reused. That is why it has ask_expert when the original does, even with no expert
- * to ask any more: a call then says so, while a tool that is declared and missing would be an error. What the owner
- * allowed for the session is not copied: they answered for the other conversation. A deny rule the original keeps from
- * a settings file that is broken or gone holds in the copy too (keepLooking). `current` goes on as it was. Throws when
- * the copy can't be saved.
+ * sent them, so the model's cache is reused. That is why it has ask_expert and the money tool when the original does,
+ * even with no expert to ask or no account any more: a call then says so, while a tool that is declared and missing
+ * would be an error. What the owner allowed for the session is not copied: they answered for the other conversation. A
+ * deny rule the original keeps from a settings file that is broken or gone holds in the copy too (keepLooking).
+ * `current` goes on as it was. Throws when the copy can't be saved.
  */
 export function forkSession(current: Session, count: number): Session {
   const leftOut = current.conversation.view.messages.slice(count);
   const saved = current.saveFork(forkTitle(current.title), count);
-  const hasExpert = current.tools.some((tool) => tool.name === ASK_EXPERT);
-  const next = resumeSession(current, saved, current.savedIn, hasExpert);
+  const has = (name: string) => current.tools.some((tool) => tool.name === name);
+  const next = resumeSession(current, saved, current.savedIn, { expert: has(ASK_EXPERT), money: has(MONEY_TOOL) });
   next.egress.fromElsewhere = current.egress.fromElsewhere;
   next.toldGone = current.toldGone;
   next.toldThinking = new Set(current.toldThinking);

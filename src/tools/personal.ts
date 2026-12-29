@@ -10,7 +10,7 @@ import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import type { Paid } from '../util/cost';
 import { countOf, firstLines } from '../util/count';
-import { isBlank } from '../util/text';
+import { inOneLine, isBlank } from '../util/text';
 import { rejectOnStop } from '../util/within';
 import { resolvePlace, sourceNote } from './location/geocode';
 import { placeTimeZone } from './location/weather';
@@ -30,6 +30,13 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
   const short = text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
   return `delete the ${kind} "${short}"`;
 }
+
+/**
+ * The reason a save is confirmed in a conversation with the owner's money records: those stay on this Mac, and a memory
+ * goes along with every conversation and to the owner's other devices. All of the text, since the yes is to that.
+ */
+const saveReason = (text: string): string =>
+  `save “${inOneLine(text)}” from a conversation with your money records: a memory is used in every conversation, also with hosted models, and synced`;
 
 /** The first `max` notes or memories, a line each, and how many more there are. */
 function firstOf(items: store.Memory[], max: number, one: string, many?: string): string[] {
@@ -143,7 +150,10 @@ export const memoryTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ readsOnly: (a) => a.action === 'search' }),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('memory', a.id) : undefined),
+  alwaysAsk: (a, ctx) => {
+    if (a.action === 'delete') return deleteReason('memory', a.id);
+    return a.action === 'save' && ctx.holdsMoney && a.text ? saveReason(a.text) : undefined;
+  },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
@@ -158,7 +168,12 @@ export const memoryTool = defineTool({
         };
       }
       const paid: Paid = (cost, model) => ctx.paidFor?.('memory', cost, model);
-      const saved = await saveMemory(ctx.config, text, { source: 'tool', paid, inUse: ctx.model });
+      const saved = await saveMemory(ctx.config, text, {
+        source: 'tool',
+        paid,
+        inUse: ctx.model,
+        holdsMoney: ctx.holdsMoney === true,
+      });
       return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
     }
     if (action === 'delete') {
@@ -169,7 +184,9 @@ export const memoryTool = defineTool({
     }
     const query = text?.trim();
     const shown = query ? 8 : 20;
-    const hits = query ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown)) : store.allMemories(-1);
+    const hits = query
+      ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown, ctx.holdsMoney))
+      : store.allMemories(-1);
     if (query && !hits.length && !store.ftsQuery(query)) return unsearchable(query);
     const found = query ? searchEpisodes(query, 4) : []; // one more than is shown, to know whether these are all
     const past = found.slice(0, 3);

@@ -73,7 +73,13 @@ function fromCommandLine(o: { typed: string; piped?: string }): StoredMessage {
   };
 }
 const reply = (content = 'Done.'): StoredMessage => ({ role: 'assistant', content });
-const saved = (messages: StoredMessage[]) => ({ id: 'piped-1', mode: 'chat' as const, cwd: '/p', messages });
+const saved = (messages: StoredMessage[]) => ({
+  id: 'piped-1',
+  mode: 'chat' as const,
+  cwd: '/p',
+  messages,
+  holdsMoney: false,
+});
 
 const PIPED = [
   ['after a typed prompt', { typed: 'summarise this letter', piped: LETTER }],

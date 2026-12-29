@@ -79,6 +79,7 @@ describe('summarising a conversation', () => {
     id: 'kyoto',
     mode: 'chat',
     cwd: '/work',
+    holdsMoney: false,
     messages: [1, 2, 3].flatMap((n): Message[] => [
       { role: 'user', content: `Question ${n} about Kyoto` },
       { role: 'assistant', content: 'An answer.' },

@@ -186,6 +186,8 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'prompt_tokens', 'INTEGER');
     // What /web set in the conversation (Session.webChoice); NULL when it follows the config.
     addColumn(handle, 'sessions', 'grounding', 'TEXT');
+    // Whether the conversation read the owner's money records (Session.holdsMoney); NULL when it did not.
+    addColumn(handle, 'sessions', 'holds_money', 'TEXT');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -353,6 +355,8 @@ export interface SavedAbout {
   title: string | null;
   /** The egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts). */
   egress: string;
+  /** Session.holdsMoney. Only a yes is written: what was saved with one keeps it. */
+  holdsMoney?: boolean;
   /** Undefined leaves the saved ones: a session that takes no checkpoints keeps those of one that did. */
   checkpoints?: SavedCheckpoint[];
   /**
@@ -378,6 +382,7 @@ const ABOUT = [
   'mockups',
   'text_held_back',
   'grounding',
+  'holds_money',
 ] as const;
 
 /** SavedAbout as the row's text; null leaves a column as it is. */
@@ -396,6 +401,7 @@ export function aboutColumns(a: SavedAbout): AboutColumns {
     mockups: json(a.mockups),
     text_held_back: a.textHeldBack === undefined ? '' : String(a.textHeldBack),
     grounding: a.grounding ?? null,
+    holds_money: a.holdsMoney ? '1' : null,
   };
 }
 
@@ -442,7 +448,7 @@ function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: 
     .prepare(
       `INSERT INTO sessions
        (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted, prompt_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
   saveImages(getDb(), at.id, words.messages);
@@ -851,6 +857,7 @@ type StoredSession = SessionRow & {
   rev: string | null;
   prompt_tokens?: number | null;
   grounding?: string | null;
+  holds_money?: unknown;
 };
 
 /**
@@ -867,6 +874,8 @@ export type LoadedSession = SessionRow &
     mockups: string | null;
     /** Session.textHeldBack as saved; absent for none, 0 (the call asks) when it can't be read. */
     textHeldBack?: number;
+    /** Session.holdsMoney as saved. */
+    holdsMoney: boolean;
     /** The messages still queued, as changeQueue left them (JSON text, unchecked: savedQueue checks it); null for none. */
     queued: string | null;
     /** Which conversation, and which state of it, for the save that goes on from it (SavedAt). */
@@ -982,6 +991,8 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     mockups: row.mockups || null,
     textHeldBack: readHeldBack(row.text_held_back),
     queued: row.queued || null,
+    // Anything there says yes: only a yes is written.
+    holdsMoney: row.holds_money != null,
     grounding: parseWebChoice(row.grounding),
     ...(row.uid && row.rev ? { uid: row.uid, rev: row.rev } : named(row.id)),
   };

@@ -480,7 +480,8 @@ export class ToolRunner {
         stopAfter = r.stop;
       }
       // What the call made can be a way to a secret too: a link, a copy of a folder.
-      this.host.egress.note(this.host.policy.readsOfCall(tool, args));
+      // A tool that says itself what it reads has read nothing when it was refused.
+      if (!(refused && tool.readTaint)) this.host.egress.note(this.host.policy.readsOfCall(tool, args));
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       for (const site of result.signedInSites ?? []) this.host.egress.readPage(site);
       readSignedIn = !!result.signedInSites?.length;

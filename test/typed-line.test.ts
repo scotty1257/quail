@@ -237,7 +237,7 @@ describe('memory and the messages a command wrote', () => {
       typedMessage('thanks'),
       reply(),
     ];
-    await summariseEpisode(config, { id: 'line-1', mode: 'chat', cwd: '/p', messages });
+    await summariseEpisode(config, { holdsMoney: false, id: 'line-1', mode: 'chat', cwd: '/p', messages });
     const [transcript] = shownFor('summary');
     expect(transcript).toContain(`USER: ${LINE}\nASSISTANT:`);
     expect(transcript).toContain(`USER: ${LINE}\nand cranes\nASSISTANT:`);

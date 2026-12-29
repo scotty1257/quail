@@ -47,6 +47,7 @@ const chat = (id: string, ...userLines: string[]) => ({
   id,
   mode: 'chat' as const,
   cwd: tmpdir(),
+  holdsMoney: false,
   messages: userLines.flatMap((content): Message[] => [
     typedMessage(content),
     { role: 'assistant', content: 'Noted.' },

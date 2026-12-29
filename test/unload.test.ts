@@ -84,7 +84,11 @@ const loaded = () => router.routerModels?.filter((m) => m.status === 'loaded').m
 /** What a small request to `model` answers. */
 async function ask(c: Config, model = ORNITH): Promise<string> {
   let text = '';
-  for await (const ev of chatStream(c.host, { model, messages: [{ role: 'user', content: 'hello' }] }))
+  for await (const ev of chatStream(c.host, {
+    holdsMoney: false,
+    model,
+    messages: [{ role: 'user', content: 'hello' }],
+  }))
     if (ev.type === 'text') text += ev.text;
   return text;
 }
@@ -424,7 +428,12 @@ describe('a request that starts during an unload', () => {
   it('gives up the wait when it is stopped', async () => {
     unloadBy(process.ppid);
     const stop = new AbortController();
-    const request = { model: ORNITH, messages: [{ role: 'user', content: 'hello' }], signal: stop.signal };
+    const request = {
+      model: ORNITH,
+      messages: [{ role: 'user', content: 'hello' }],
+      signal: stop.signal,
+      holdsMoney: false,
+    };
     const answer = chatStream(config().host, request).next();
     setTimeout(() => stop.abort(), 20);
     await expect(answer).rejects.toThrow(/interrupted/i);

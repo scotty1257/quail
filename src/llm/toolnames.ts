@@ -23,6 +23,7 @@ export const TOOL_NAMES: string[] = [
   'location',
   'memory',
   'mockup',
+  'money',
   'notes',
   'now',
   'places',
