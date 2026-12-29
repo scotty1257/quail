@@ -264,6 +264,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
+- A request that quail makes again, because the provider was busy, the connection dropped or the reply broke off, no longer counts as one of a turn's `maxSteps`.
 - **A damaged `quail.db` that is a link is moved aside as a file.** quail used to rename only the link, so the damaged database kept its old name, with its log beside it, where quail no longer looked. Now the file the link leads to is renamed to `….corrupt-<time>` and your link stays, for the new database.
 - When quail shortens a long conversation, your answers to its questions stay in it word for word. A long answer could be dropped, and the model told to ask you again.
 - **A folder dropped on the Quail app's window opens a conversation there again.** It did nothing. Several folders at once, or a package such as an `.app`, open nothing, and quail says why.
