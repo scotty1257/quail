@@ -56,6 +56,7 @@ import { TileSource } from '../src/web/tiles';
 import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 import { storedTheme, themeStep, windowBackground } from './appearance';
+import { AssistiveWatch, LOOK_MS } from './assistive';
 import {
   closeQuestion,
   conversationHidden,
@@ -432,6 +433,7 @@ async function launch(reading: ReturnType<typeof readShellEnv>): Promise<void> {
     markReply({ kind: 'focus' });
   });
   app.on('browser-window-blur', updateMenu);
+  watchAssistive();
   // A file or folder opened from Finder to launch the app gets its own window, so no empty Home window is added.
   restoreWindows(handedFolders.length > 0);
   launched = true;
@@ -942,6 +944,7 @@ function listenToPages(): void {
     GLASS.setGlass(win.getNativeWindowHandle(), panel);
   });
   listen(IPC.theme, (_event, choice) => setTheme(choice));
+  listen(IPC.assistive, (event) => event.sender.send(IPC.assistive, assistive.isOn()));
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
   answer(IPC.keys, () => storedKeys.statuses(engineEnv));
   answer(IPC.setKey, (_event, name, value) => changeKey(storedKeys.set(name, value)));
@@ -1187,6 +1190,20 @@ function summon(command: ShortcutCommand): void {
   const front = frontWindow();
   if (front) bringToFront(front);
   inbox.send((front ?? createWindow('/')).webContents.id, { kind: command });
+}
+
+/** Whether an assistive tool is on, told to every window as it changes; a page asks for it as it starts. */
+const assistive = new AssistiveWatch(
+  () => app.getAccessibilitySupportFeatures(),
+  (isOn) => {
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(IPC.assistive, isOn);
+  },
+);
+
+/** Looks for an assistive tool on Electron's event and, since some come without one, every second. */
+function watchAssistive(): void {
+  app.on('accessibility-support-changed', () => assistive.look());
+  setInterval(() => assistive.look(), LOOK_MS);
 }
 
 /** The theme theme.json remembers, in force before the first window opens. */
