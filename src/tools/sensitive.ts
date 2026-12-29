@@ -2,7 +2,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
-import { browserDir } from '../paths';
+import { browserDir, moneyBackupsDir, moneyDbPath } from '../paths';
 import { inTempFolder, oncePerLook, realRoot, realTarget, within } from '../pathutil';
 import { TOOL_IMAGE_DIR } from './toolimages';
 
@@ -83,7 +83,7 @@ const ENV_FILE = /^\.env(\..+)?$/i;
  */
 const SECRET_MARKERS = [
   ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains' && !SHELL_STARTUP.includes(p)),
-  ...['keychains', 'credentials', 'environ', 'gcloud', '_history', 'quail/browser'],
+  ...['keychains', 'credentials', 'environ', 'gcloud', '_history', 'quail/browser', 'money.db', 'money-backups'],
 ];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -144,17 +144,22 @@ function findSecretLocations(): SecretLocation[] {
   const home = homedir();
   const creds = credentialsPath();
   const browser = browserDir();
+  const money = moneyDbPath();
+  // The database, the files SQLite keeps beside it (which hold the same rows), and the copies of it.
+  const moneyFiles = [...['', '-wal', '-shm', '-journal'].map((end) => money + end), moneyBackupsDir()];
   return [
     ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
     { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
     { path: browser, shown: tildePath(browser), holds: "the sign-ins of quail's browser" },
+    ...moneyFiles.map((path) => ({ path, shown: tildePath(path), holds: 'your money records' })),
   ].map((l) => ({ ...l, real: secretKey(realTarget(l.path) ?? l.path) }));
 }
 
 /**
  * Why reading `abs` needs a human in every mode, or undefined for an ordinary path: it is (or is inside) a well-known
- * secret location (~/.ssh, ~/.aws, quail's credentials.json, …), or a `.env` file outside the project. Compared by
- * real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it. Reads HOME when called.
+ * secret location (~/.ssh, ~/.aws, quail's credentials.json and money records, …), or a `.env` file outside the
+ * project. Compared by real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it. Reads HOME when
+ * called.
  */
 export function secretPathReason(abs: string, cwd = process.cwd()): string | undefined {
   return oncePerLook(`secret ${JSON.stringify([abs, cwd])}`, () => whySecret(abs, cwd));

@@ -119,7 +119,7 @@ const SQLITE_BUSY = 5;
  * answers "locked" at once, so several quails started on a new database failed (#380). It is tried again here until
  * `busyMs` have passed.
  */
-function turnOnWal(handle: DB, busyMs: number): void {
+export function turnOnWal(handle: DB, busyMs: number): void {
   const giveUp = Date.now() + busyMs;
   while (true) {
     try {

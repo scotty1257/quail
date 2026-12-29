@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /**
  * Where quail keeps its files. Every location is a function that reads the environment when called, never a constant
@@ -50,6 +50,12 @@ export const profilesDir = () => process.env.QUAIL_PROFILES_DIR || join(configDi
 
 /** The SQLite database: QUAIL_DB when set (`:memory:` works), else quail.db in the data directory. */
 export const dbPath = () => process.env.QUAIL_DB ?? join(dataDir(), 'quail.db');
+
+/** The Money page's records, apart from quail.db so they never sync: QUAIL_MONEY_DB, else money.db in dataDir(). */
+export const moneyDbPath = () => process.env.QUAIL_MONEY_DB || join(dataDir(), 'money.db');
+
+/** The copies of the money records, beside them (backUpMoney in src/money/db.ts). */
+export const moneyBackupsDir = () => join(dirname(moneyDbPath()), 'money-backups');
 
 /** Caches quail can rebuild, kept apart from the user's data so they can be deleted whole. */
 export const cacheDir = () => join(dataDir(), 'cache');

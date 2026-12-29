@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { dataDir } from '../src/paths';
 import { writeAskReason } from '../src/tools/fs';
 import { isToolPicturePath, runsLaterReason, secretPathReason } from '../src/tools/sensitive';
 
@@ -61,5 +62,22 @@ describe('isToolPicturePath', () => {
     mkdirSync(project);
     symlinkSync(join(root, 'elsewhere'), join(project, '.quail'));
     expect(isToolPicturePath(join(project, '.quail', 'images', 'a.png'), project)).toBe(false);
+  });
+});
+
+describe('the money records are secret', () => {
+  it.each(['money.db', 'money.db-wal', 'money.db-shm', 'money.db-journal', 'money-backups', 'money-backups/a.db'])(
+    '%s in the data folder',
+    (name) => {
+      expect(secretPathReason(join(dataDir(), name))).toMatch(/money records/);
+    },
+  );
+
+  it('wherever QUAIL_MONEY_DB puts them', () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'quail-money-')));
+    vi.stubEnv('QUAIL_MONEY_DB', join(folder, 'mine.sqlite'));
+    expect(secretPathReason(join(folder, 'mine.sqlite'))).toMatch(/money records/);
+    expect(secretPathReason(join(folder, 'money-backups', 'a.db'))).toMatch(/money records/);
+    vi.unstubAllEnvs();
   });
 });

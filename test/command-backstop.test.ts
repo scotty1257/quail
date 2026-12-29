@@ -37,6 +37,9 @@ describe('any line that names a secret or a file that runs later asks', () => {
     'cat $(git rev-parse --git-path hooks/pre-commit)',
     'git rev-parse --git-path hooks',
     'echo x > .git/hooks/pre-commit',
+    'sqlite3 money.db .dump',
+    'cd "$D" && cp money.db-wal /tmp/x',
+    'ls money-backups',
   ])('%j', (command) => {
     expect(asks(command)).toBeTruthy();
   });

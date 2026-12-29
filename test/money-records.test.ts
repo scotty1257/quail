@@ -1,0 +1,330 @@
+import { existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { backUpMoney, closeMoneyDb, getMoneyDb, hasMoney } from '../src/money/db';
+import {
+  editTransactions,
+  getCurrency,
+  getLayout,
+  listAccounts,
+  listBalances,
+  listBudgets,
+  listHoldings,
+  listRules,
+  listTransactions,
+  removeAccount,
+  removeHolding,
+  removeRule,
+  saveAccount,
+  saveHolding,
+  saveRule,
+  setBalance,
+  setBudget,
+  setCurrency,
+  setLayout,
+  unpairTransfer,
+} from '../src/money/records';
+import { DEFAULT_LAYOUT, type WidgetPlace } from '../src/money/types';
+import { moneyDbPath } from '../src/paths';
+
+let folder: string;
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'quail-money-'));
+  vi.stubEnv('QUAIL_MONEY_DB', join(folder, 'money.db'));
+});
+afterEach(() => {
+  closeMoneyDb();
+  vi.unstubAllEnvs();
+});
+
+/** A row as an import will write it; the tests have no other way to make one yet. */
+function addRow(accountId: number, on: string, over: { merchant?: string; category?: string; suggested?: boolean }) {
+  const { merchant = 'Lidl', category = null, suggested = false } = over;
+  const added = getMoneyDb()
+    .prepare(
+      `INSERT INTO transactions(account_id, day, cents, description, merchant, category, suggested)
+       VALUES (?, ?, -500, ?, ?, ?, ?)`,
+    )
+    .run(accountId, on, `CARD ${merchant.toUpperCase()}`, merchant, category, Number(suggested));
+  return Number(added.lastInsertRowid);
+}
+
+const account = (name = 'Current') => saveAccount({ name, kind: 'checking' });
+const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
+const all = () => listTransactions({ limit: 100 });
+const byId = (id: number) => all().find((t) => t.id === id)!;
+
+describe('the money file', () => {
+  it('is money.db in the data folder unless QUAIL_MONEY_DB names another', () => {
+    expect(moneyDbPath()).toBe(join(folder, 'money.db'));
+    vi.stubEnv('QUAIL_MONEY_DB', undefined);
+    vi.stubEnv('QUAIL_DATA_DIR', folder);
+    expect(moneyDbPath()).toBe(join(folder, 'money.db'));
+  });
+
+  it('is not made by asking whether there is money', () => {
+    expect(hasMoney()).toBe(false);
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it('has money once there is an account', () => {
+    listAccounts();
+    expect(hasMoney()).toBe(false);
+    account();
+    expect(hasMoney()).toBe(true);
+  });
+
+  it('can be read by its owner alone', () => {
+    account();
+    for (const name of ['money.db', 'money.db-wal', 'money.db-shm'])
+      expect(statSync(join(folder, name)).mode & 0o777, name).toBe(0o600);
+  });
+
+  it('follows a changed path', () => {
+    account();
+    vi.stubEnv('QUAIL_MONEY_DB', join(folder, 'other', 'money.db'));
+    expect(listAccounts()).toEqual([]);
+    expect(existsSync(moneyDbPath())).toBe(true);
+  });
+
+  it('keeps the newest five backups, each readable by its owner alone', () => {
+    const backups = join(dirname(moneyDbPath()), 'money-backups');
+    const names = () => readdirSync(backups).sort();
+    account();
+    for (let i = 0; i < 5; i++) backUpMoney();
+    const first = names();
+    expect(first).toHaveLength(5);
+    backUpMoney();
+    expect(names()).toHaveLength(5);
+    expect(names().slice(0, 4)).toEqual(first.slice(1));
+    expect(statSync(backups).mode & 0o777).toBe(0o700);
+    for (const name of names()) expect(statSync(join(backups, name)).mode & 0o777).toBe(0o600);
+    vi.stubEnv('QUAIL_MONEY_DB', join(backups, names()[4]));
+    expect(listAccounts().map((a) => a.name)).toEqual(['Current']);
+  });
+
+  it('has nothing to back up before it exists', () => {
+    backUpMoney();
+    expect(readdirSync(folder)).toEqual([]);
+  });
+});
+
+describe('accounts and balances', () => {
+  it('are saved, renamed and removed', () => {
+    const saved = account();
+    expect(listAccounts()).toEqual([{ id: saved.id, name: 'Current', kind: 'checking' }]);
+    saveAccount({ id: saved.id, name: 'Joint', kind: 'savings' });
+    expect(listAccounts()).toEqual([{ id: saved.id, name: 'Joint', kind: 'savings' }]);
+    expect(removeAccount(saved.id)).toBe(true);
+    expect(removeAccount(saved.id)).toBe(false);
+    expect(listAccounts()).toEqual([]);
+  });
+
+  it('are not made by saving one that is gone', () => {
+    expect(() => saveAccount({ id: 7, name: 'Gone', kind: 'cash' })).toThrow(/no longer there/);
+    expect(listAccounts()).toEqual([]);
+  });
+
+  it('hold one balance a day, and show the latest', () => {
+    const { id } = account();
+    setBalance(id, 100, '2026-03-02');
+    setBalance(id, 200, '2026-03-01');
+    setBalance(id, 150, '2026-03-02');
+    expect(listAccounts()[0].balance).toEqual({ cents: 150, on: '2026-03-02' });
+    expect(listBalances()).toEqual([
+      { accountId: id, cents: 200, on: '2026-03-01' },
+      { accountId: id, cents: 150, on: '2026-03-02' },
+    ]);
+  });
+
+  it('take their balances, transactions and holdings with them', () => {
+    const { id } = account();
+    const kept = account('Savings').id;
+    setBalance(id, 100, '2026-03-02');
+    const gone = addRow(id, '2026-03-02', {});
+    const other = addRow(kept, '2026-03-02', {});
+    getMoneyDb().prepare('UPDATE transactions SET transfer_id = ? WHERE id = ?').run(gone, other);
+    saveHolding({ accountId: id, symbol: 'VOD.L', units: '1.5', costCents: 900 });
+    removeAccount(id);
+    expect(listBalances()).toEqual([]);
+    expect(listHoldings()).toEqual([]);
+    expect(ids(all())).toEqual([other]);
+    expect(byId(other).transferId).toBeUndefined();
+  });
+});
+
+describe('transactions', () => {
+  it('come back newest first, with only the fields they have', () => {
+    const { id: accountId } = account();
+    const old = addRow(accountId, '2026-03-01', {});
+    const later = addRow(accountId, '2026-03-05', { category: 'Groceries', suggested: true });
+    const sameDay = addRow(accountId, '2026-03-05', {});
+    expect(ids(all())).toEqual([sameDay, later, old]);
+    expect(byId(later)).toEqual({
+      id: later,
+      accountId,
+      on: '2026-03-05',
+      cents: -500,
+      description: 'CARD LIDL',
+      merchant: 'Lidl',
+      category: 'Groceries',
+      suggested: true,
+    });
+  });
+
+  it('page without repeating or missing a row', () => {
+    const { id } = account();
+    const rows = ['2026-03-02', '2026-03-05', '2026-03-05', '2026-03-01', '2026-03-05'].map((on) => addRow(id, on, {}));
+    const seen: number[] = [];
+    let page = listTransactions({ limit: 2 });
+    while (page.length) {
+      seen.push(...ids(page));
+      page = listTransactions({ limit: 2, before: page.at(-1) });
+    }
+    expect(seen).toEqual([rows[4], rows[2], rows[1], rows[0], rows[3]]);
+  });
+
+  it('are filtered by account, category, dates and words', () => {
+    const a = account().id;
+    const b = account('Card').id;
+    const lidl = addRow(a, '2026-03-01', { category: 'Groceries' });
+    const cafe = addRow(b, '2026-03-05', { merchant: 'Café Nero', category: 'Eating out' });
+    editTransactions([lidl], { note: 'Party food' });
+    const found = (filter: object) => ids(listTransactions({ limit: 100, ...filter }));
+    expect(found({ accountId: b })).toEqual([cafe]);
+    expect(found({ category: 'Groceries' })).toEqual([lidl]);
+    expect(found({ from: '2026-03-05' })).toEqual([cafe]);
+    expect(found({ to: '2026-03-01' })).toEqual([lidl]);
+    expect(found({ q: 'CAFÉ' })).toEqual([cafe]);
+    expect(found({ q: 'card lidl' })).toEqual([lidl]);
+    expect(found({ q: 'party' })).toEqual([lidl]);
+    expect(found({ q: '%' })).toEqual([]);
+  });
+
+  it('take a category you choose, which is no longer a suggestion, and a note', () => {
+    const { id } = account();
+    const a = addRow(id, '2026-03-01', { category: 'Other', suggested: true });
+    const b = addRow(id, '2026-03-02', { category: 'Other', suggested: true });
+    expect(editTransactions([a], { note: 'x' })).toBe(1);
+    expect(byId(a)).toMatchObject({ note: 'x', suggested: true });
+    expect(editTransactions([a, b, 999], { category: 'Gifts' })).toBe(2);
+    expect(byId(a)).toMatchObject({ category: 'Gifts', suggested: false, note: 'x' });
+    expect(byId(b)).toMatchObject({ category: 'Gifts', suggested: false });
+    editTransactions([a], { category: null, note: null });
+    expect(byId(a).category).toBeUndefined();
+    expect(byId(a).note).toBeUndefined();
+    expect(editTransactions([a], {})).toBe(0);
+  });
+
+  it('can be unpaired from either side', () => {
+    const { id } = account();
+    for (const side of [0, 1]) {
+      const pair = [addRow(id, '2026-03-01', {}), addRow(id, '2026-03-02', {})];
+      const set = getMoneyDb().prepare('UPDATE transactions SET transfer_id = ? WHERE id = ?');
+      set.run(pair[1], pair[0]);
+      set.run(pair[0], pair[1]);
+      expect(byId(pair[0]).transferId).toBe(pair[1]);
+      expect(unpairTransfer(pair[side])).toBe(true);
+      expect(byId(pair[0]).transferId).toBeUndefined();
+      expect(byId(pair[1]).transferId).toBeUndefined();
+      expect(unpairTransfer(pair[side])).toBe(false);
+    }
+  });
+});
+
+describe('rules', () => {
+  it('are one a merchant, and can be removed', () => {
+    const rule = saveRule({ merchant: 'Lidl', category: 'Other' });
+    expect(saveRule({ merchant: 'Lidl', category: 'Groceries' })).toEqual({ ...rule, category: 'Groceries' });
+    expect(listRules()).toEqual([{ id: rule.id, merchant: 'Lidl', category: 'Groceries' }]);
+    expect(removeRule(rule.id)).toBe(true);
+    expect(removeRule(rule.id)).toBe(false);
+    expect(listRules()).toEqual([]);
+  });
+
+  it("recategorise the merchant's suggested and uncategorised rows, and leave what you chose", () => {
+    const { id } = account();
+    const none = addRow(id, '2026-03-01', {});
+    const suggested = addRow(id, '2026-03-02', { category: 'Other', suggested: true });
+    const chosen = addRow(id, '2026-03-03', { category: 'Gifts' });
+    const elsewhere = addRow(id, '2026-03-04', { merchant: 'Aldi' });
+    saveRule({ merchant: 'Lidl', category: 'Groceries' });
+    expect(byId(none)).toMatchObject({ category: 'Groceries', suggested: false });
+    expect(byId(suggested)).toMatchObject({ category: 'Groceries', suggested: false });
+    expect(byId(chosen).category).toBe('Gifts');
+    expect(byId(elsewhere).category).toBeUndefined();
+  });
+});
+
+describe('budgets, holdings and the currency', () => {
+  it('sets, changes and clears a budget', () => {
+    setBudget('Groceries', 30000);
+    setBudget('Travel', 100);
+    setBudget('Groceries', 25000);
+    expect(listBudgets()).toEqual([
+      { category: 'Groceries', cents: 25000 },
+      { category: 'Travel', cents: 100 },
+    ]);
+    setBudget('Travel', null);
+    expect(listBudgets()).toEqual([{ category: 'Groceries', cents: 25000 }]);
+  });
+
+  it('saves, changes and removes a holding, keeping every decimal', () => {
+    const accountId = account().id;
+    const holding = saveHolding({ accountId, symbol: 'BTC-GBP', units: '0.00000001', costCents: 1 });
+    expect(listHoldings()).toEqual([holding]);
+    const changed = { ...holding, units: '123456789.12345678' };
+    expect(saveHolding(changed)).toEqual(changed);
+    expect(listHoldings()).toEqual([changed]);
+    expect(removeHolding(holding.id)).toBe(true);
+    expect(removeHolding(holding.id)).toBe(false);
+    expect(() => saveHolding(changed)).toThrow(/no longer there/);
+  });
+
+  it('keeps the currency once an account exists', () => {
+    expect(getCurrency()).toBeUndefined();
+    setCurrency('GBP');
+    setCurrency('EUR');
+    account();
+    expect(() => setCurrency('USD')).toThrow(/currency/i);
+    expect(() => setCurrency('EUR')).not.toThrow();
+    expect(getCurrency()).toBe('EUR');
+  });
+});
+
+describe('the layout', () => {
+  const stored = (value: string) =>
+    getMoneyDb().prepare("INSERT OR REPLACE INTO settings(key, value) VALUES ('layout', ?)").run(value);
+
+  it("starts as the design's table and keeps what you make of it", () => {
+    expect(getLayout()).toEqual(DEFAULT_LAYOUT);
+    expect(DEFAULT_LAYOUT.map((w) => `${w.id}:${w.columns}`).join(' ')).toBe(
+      'networth:4 in:1 out:1 left:1 rate:1 cashflow:2 pace:2 categories:2 budgets:2 upcoming:2 calendar:2 ' +
+        'merchants:2 unusual:2 accounts:2 investments:2',
+    );
+    const layout: WidgetPlace[] = [
+      { id: 'pace', columns: 4 },
+      { id: 'in', columns: 2 },
+    ];
+    expect(setLayout(layout)).toEqual(layout);
+    expect(getLayout()).toEqual(layout);
+    setLayout([]);
+    expect(getLayout()).toEqual([]);
+  });
+
+  it('drops a widget it does not know, one twice over and a width it cannot draw', () => {
+    stored(
+      '[{"id":"weather","columns":2},{"id":"pace","columns":4},{"id":"pace","columns":1},{"id":"in","columns":3},7]',
+    );
+    expect(getLayout()).toEqual([
+      { id: 'pace', columns: 4 },
+      { id: 'in', columns: 1 },
+    ]);
+  });
+
+  it.each(['{', '"pace"', 'null'])('falls back to the first one on %j', (value) => {
+    stored(value);
+    expect(getLayout()).toEqual(DEFAULT_LAYOUT);
+  });
+});

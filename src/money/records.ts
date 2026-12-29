@@ -1,0 +1,303 @@
+import { getMoneyDb, inMoneyTransaction } from './db';
+import {
+  type Account,
+  type AccountKind,
+  type Budget,
+  DEFAULT_LAYOUT,
+  type Holding,
+  type Rule,
+  type Transaction,
+  type WidgetPlace,
+} from './types';
+
+/** Reads and writes of the money records. Callers check what a person or a page sent before it gets here. */
+
+type Value = string | number | null;
+
+const all = <T>(sql: string, ...values: Value[]) =>
+  getMoneyDb()
+    .prepare(sql)
+    .all(...values) as T[];
+const get = <T>(sql: string, ...values: Value[]) =>
+  getMoneyDb()
+    .prepare(sql)
+    .get(...values) as T | undefined;
+const run = (sql: string, ...values: Value[]) =>
+  getMoneyDb()
+    .prepare(sql)
+    .run(...values);
+/** Whether the statement changed a row. */
+const changed = (sql: string, ...values: Value[]) => run(sql, ...values).changes > 0;
+
+export function listAccounts(): Account[] {
+  type Row = { id: number; name: string; kind: AccountKind; cents: number | null; day: string | null };
+  return all<Row>(
+    `SELECT a.id, a.name, a.kind, b.cents, b.day FROM accounts a
+     LEFT JOIN balances b ON b.account_id = a.id
+       AND b.day = (SELECT max(day) FROM balances WHERE account_id = a.id)
+     ORDER BY a.id`,
+  ).map(({ id, name, kind, cents, day }) => ({
+    id,
+    name,
+    kind,
+    ...(cents !== null && day !== null && { balance: { cents, on: day } }),
+  }));
+}
+
+/** Adds an account, or renames the one with `id`. Balances are set with setBalance. */
+export function saveAccount(account: { id?: number; name: string; kind: AccountKind }): Account {
+  const { id, name, kind } = account;
+  if (id === undefined)
+    return {
+      id: Number(run('INSERT INTO accounts(name, kind) VALUES (?, ?)', name, kind).lastInsertRowid),
+      name,
+      kind,
+    };
+  if (!changed('UPDATE accounts SET name = ?, kind = ? WHERE id = ?', name, kind, id))
+    throw new Error('That account is no longer there.');
+  return { id, name, kind };
+}
+
+/** Removes the account with its balances, transactions and holdings. */
+export function removeAccount(id: number): boolean {
+  return changed('DELETE FROM accounts WHERE id = ?', id);
+}
+
+/** One balance is kept for each account and day; a second one that day replaces the first. */
+export function setBalance(accountId: number, cents: number, on: string): void {
+  run(
+    `INSERT INTO balances(account_id, day, cents) VALUES (?, ?, ?)
+     ON CONFLICT(account_id, day) DO UPDATE SET cents = excluded.cents`,
+    accountId,
+    on,
+    cents,
+  );
+}
+
+/** Every known balance, oldest first, for net worth over time. */
+export function listBalances(): { accountId: number; cents: number; on: string }[] {
+  return all<{ accountId: number; cents: number; on: string }>(
+    'SELECT account_id AS accountId, cents, day AS "on" FROM balances ORDER BY day, account_id',
+  ).map((row) => ({ ...row }));
+}
+
+export interface TransactionFilter {
+  /** Words to find in the description, merchant or note, ignoring case. */
+  q?: string;
+  accountId?: number;
+  category?: string;
+  /** The first and last day to include. */
+  from?: string;
+  to?: string;
+  limit: number;
+  /** The last row of the page before: only rows that come after it are returned. */
+  before?: { on: string; id: number };
+}
+
+interface TransactionRow {
+  id: number;
+  account_id: number;
+  day: string;
+  cents: number;
+  description: string;
+  merchant: string;
+  category: string | null;
+  suggested: number;
+  note: string | null;
+  transfer_id: number | null;
+}
+
+const toTransaction = (row: TransactionRow): Transaction => ({
+  id: row.id,
+  accountId: row.account_id,
+  on: row.day,
+  cents: row.cents,
+  description: row.description,
+  merchant: row.merchant,
+  ...(row.category !== null && { category: row.category }),
+  suggested: row.suggested === 1,
+  ...(row.note !== null && { note: row.note }),
+  ...(row.transfer_id !== null && { transferId: row.transfer_id }),
+});
+
+/** Newest first; rows of one day are newest-added first, so the order is the same on every page. */
+export function listTransactions(filter: TransactionFilter): Transaction[] {
+  const wheres: string[] = [];
+  const values: Value[] = [];
+  const where = (sql: string, ...bound: Value[]) => {
+    wheres.push(sql);
+    values.push(...bound);
+  };
+  const { q, accountId, category, from, to, before, limit } = filter;
+  if (q) {
+    const sought = q.toLowerCase();
+    where('(instr(fold(description), ?) OR instr(fold(merchant), ?) OR instr(fold(note), ?))', sought, sought, sought);
+  }
+  if (accountId !== undefined) where('account_id = ?', accountId);
+  if (category !== undefined) where('category = ?', category);
+  if (from !== undefined) where('day >= ?', from);
+  if (to !== undefined) where('day <= ?', to);
+  if (before) where('(day, id) < (?, ?)', before.on, before.id);
+  const sql = `SELECT * FROM transactions ${wheres.length ? `WHERE ${wheres.join(' AND ')}` : ''}
+    ORDER BY day DESC, id DESC LIMIT ?`;
+  return all<TransactionRow>(sql, ...values, limit).map(toTransaction);
+}
+
+/**
+ * Sets the category, the note or both on the rows `ids`; null clears one. A category set here is yours, so it is no
+ * longer a suggestion, also when it is the one suggested. Returns how many rows changed.
+ */
+export function editTransactions(ids: number[], change: { category?: string | null; note?: string | null }): number {
+  const sets: string[] = [];
+  const values: Value[] = [];
+  if (change.category !== undefined) {
+    sets.push('category = ?', 'suggested = 0');
+    values.push(change.category);
+  }
+  if (change.note !== undefined) {
+    sets.push('note = ?');
+    values.push(change.note);
+  }
+  if (!sets.length) return 0;
+  const sql = `UPDATE transactions SET ${sets.join(', ')} WHERE id IN (SELECT value FROM json_each(?))`;
+  return Number(run(sql, ...values, JSON.stringify(ids)).changes);
+}
+
+/** Splits the transfer that `id` is one side of, on both sides. */
+export function unpairTransfer(id: number): boolean {
+  return changed(
+    'UPDATE transactions SET transfer_id = NULL WHERE (id = ? OR transfer_id = ?) AND transfer_id IS NOT NULL',
+    id,
+    id,
+  );
+}
+
+export function listRules(): Rule[] {
+  return all<Rule>('SELECT id, merchant, category FROM rules ORDER BY merchant').map((row) => ({ ...row }));
+}
+
+/**
+ * Makes `category` the merchant's (one rule a merchant), and gives it to that merchant's rows that have no category or
+ * only a suggested one. A category you chose stays.
+ */
+export function saveRule({ merchant, category }: { merchant: string; category: string }): Rule {
+  return inMoneyTransaction(() => {
+    const { id } = get<{ id: number }>(
+      `INSERT INTO rules(merchant, category) VALUES (?, ?)
+       ON CONFLICT(merchant) DO UPDATE SET category = excluded.category RETURNING id`,
+      merchant,
+      category,
+    )!;
+    run(
+      `UPDATE transactions SET category = ?, suggested = 0
+       WHERE merchant = ? AND (category IS NULL OR suggested = 1)`,
+      category,
+      merchant,
+    );
+    return { id, merchant, category };
+  });
+}
+
+export function removeRule(id: number): boolean {
+  return changed('DELETE FROM rules WHERE id = ?', id);
+}
+
+export function listBudgets(): Budget[] {
+  return all<Budget>('SELECT category, cents FROM budgets ORDER BY category').map((row) => ({ ...row }));
+}
+
+/** Sets the monthly limit of a category; null removes it. */
+export function setBudget(category: string, cents: number | null): void {
+  if (cents === null) run('DELETE FROM budgets WHERE category = ?', category);
+  else
+    run(
+      `INSERT INTO budgets(category, cents) VALUES (?, ?)
+       ON CONFLICT(category) DO UPDATE SET cents = excluded.cents`,
+      category,
+      cents,
+    );
+}
+
+export function listHoldings(): Holding[] {
+  return all<Holding>(
+    'SELECT id, account_id AS accountId, symbol, units, cost_cents AS costCents FROM holdings ORDER BY id',
+  ).map((row) => ({ ...row }));
+}
+
+/** Adds a holding, or changes the one with `id`. */
+export function saveHolding(holding: Omit<Holding, 'id'> & { id?: number }): Holding {
+  const { id, accountId, symbol, units, costCents } = holding;
+  const values = [accountId, symbol, units, costCents];
+  if (id === undefined) {
+    const added = run('INSERT INTO holdings(account_id, symbol, units, cost_cents) VALUES (?, ?, ?, ?)', ...values);
+    return { id: Number(added.lastInsertRowid), accountId, symbol, units, costCents };
+  }
+  const sql = 'UPDATE holdings SET account_id = ?, symbol = ?, units = ?, cost_cents = ? WHERE id = ?';
+  if (!changed(sql, ...values, id)) throw new Error('That holding is no longer there.');
+  return { id, accountId, symbol, units, costCents };
+}
+
+export function removeHolding(id: number): boolean {
+  return changed('DELETE FROM holdings WHERE id = ?', id);
+}
+
+const setting = (key: string) => get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key)?.value;
+
+const saveSetting = (key: string, value: string) =>
+  run(
+    'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    key,
+    value,
+  );
+
+const WIDTHS: readonly unknown[] = [1, 2, 4] satisfies WidgetPlace['columns'][];
+
+/**
+ * The widgets of `saved` that the page can draw: a widget quail doesn't know or has already is dropped, and an unknown
+ * width becomes the widget's first one. An empty list is a page with every widget removed.
+ */
+function drawable(saved: unknown[]): WidgetPlace[] {
+  const places = new Map<string, WidgetPlace>();
+  for (const entry of saved) {
+    const { id, columns } = (entry ?? {}) as { id?: unknown; columns?: unknown };
+    const known = DEFAULT_LAYOUT.find((w) => w.id === id);
+    if (!known || places.has(known.id)) continue;
+    places.set(known.id, {
+      id: known.id,
+      columns: WIDTHS.includes(columns) ? (columns as WidgetPlace['columns']) : known.columns,
+    });
+  }
+  return [...places.values()];
+}
+
+/** The saved layout, or the first one when none is saved or it can't be read. */
+export function getLayout(): WidgetPlace[] {
+  try {
+    const saved: unknown = JSON.parse(setting('layout') ?? 'null');
+    if (Array.isArray(saved)) return drawable(saved);
+  } catch {}
+  return DEFAULT_LAYOUT.map((w) => ({ ...w }));
+}
+
+/** Saves the layout and returns it as getLayout will. */
+export function setLayout(layout: WidgetPlace[]): WidgetPlace[] {
+  saveSetting('layout', JSON.stringify(drawable(layout)));
+  return getLayout();
+}
+
+/** The currency of every amount; undefined until one is chosen. */
+export function getCurrency(): string | undefined {
+  return setting('currency');
+}
+
+/** Refused once there is an account: the amounts on record would silently change their meaning. */
+export function setCurrency(currency: string): void {
+  inMoneyTransaction(() => {
+    if (currency === getCurrency()) return;
+    if (get('SELECT 1 FROM accounts LIMIT 1'))
+      throw new Error(
+        "The currency can't change once you have an account. To choose another, remove your accounts first.",
+      );
+    saveSetting('currency', currency);
+  });
+}
