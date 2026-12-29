@@ -133,6 +133,9 @@ export const isDate = (cell: string): boolean =>
 
 type DateOrder = CsvMapping['dateOrder'];
 
+/** How many digits the year has, 2 or 4, in a date like 03/04/26 that depends on the order; undefined for others. */
+export const yearDigits = (cell: string): number | undefined => NUMERIC_DATE.exec(withoutTime(cell))?.[4]?.length;
+
 /** The orders in which every date of a file is a real one, be it 0, 1 or more; undefined when no date depends on it. */
 export function dateOrdersIn(cells: string[]): Set<DateOrder> | undefined {
   let orders: DateOrder[] | undefined;
@@ -156,10 +159,23 @@ export function dateOrderOf(cells: string[]): DateOrder | undefined {
   return orders.size === 1 && only !== 'ymd' ? only : undefined;
 }
 
-const BALANCE =
-  /^(?:(?:statement )?(?:opening|closing|beginning|ending|starting|previous) balance\b|balance (?:brought|carried) (?:forward|down)\b|balance [bc]\/[fd]\b|(?:brought|carried) forward$)/i;
+const MONTH = '(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*';
+const DAY = `(?:\\d{1,2} ${MONTH}(?: \\d{2,4})?|${MONTH} \\d{1,2}(?:,? \\d{4})?|\\d{1,4}[-/.]\\d{1,2}(?:[-/.]\\d{1,4})?)`;
+const WHICH =
+  '(?:(?:opening|closing|beginning|ending|starting|previous|final|statement|available|current|ledger|account) )*';
+const CARRIED = '(?:(?:brought|carried) (?:forward|down|fwd)|forward|[bc]/(?:f|d|fwd))';
 
-/** Whether the text names a balance between the transactions, which is no money in or out. */
+/** A whole description that states a balance, with the day or the amount it may add: `Closing balance 30 Apr`. */
+const BALANCE = new RegExp(
+  `^(?:${WHICH}bal(?:ance)?(?: ${CARRIED})?|(?:brought|carried) (?:forward|down)|[bc]/(?:f|d|fwd))` +
+    `(?: (?:as (?:of|at|on) |on |at )?${DAY})?(?: \\p{Sc}?[\\d.,]+[.,]\\d\\d)?$`,
+  'iu',
+);
+
+/**
+ * Whether the text names a balance between the transactions, which is no money in or out. The whole of it has to: NEW
+ * BALANCE is a shop, and a balance transfer moves money.
+ */
 export const isBalance = (text: string): boolean => BALANCE.test(text);
 
 export const BALANCE_ROW = 'It is a balance, not a transaction.';

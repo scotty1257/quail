@@ -244,6 +244,25 @@ describe('the columns of a CSV file', () => {
     expect(read).toMatchObject({ kind: 'ask', about: 'dateOrder', guess: { ...mapping, dateOrder: 'mdy' } });
   });
 
+  it.each([
+    ['2026-04-23', '25/04/26'],
+    ['23 Apr 2026', '10/12/26'],
+    ['25/04/2026', '10/12/26'],
+    ['2026-04-23', '10/12/2026'],
+  ])('are asked about again when %s was read and %s follows', (before, after) => {
+    applyImport(current, csv([before, 'A', '-1.00']));
+    const next = csv([after, 'B', '-1.00'], [after.replace('10/', '11/'), 'C', '-1.00']);
+    expect(previewImport(current, next).read).toMatchObject({ kind: 'ask', about: 'dateOrder' });
+    // The order chosen for such dates is remembered for them.
+    applyImport(current, next, { ...mapping, dateOrder: 'ymd', ...(after.endsWith('2026') && { dateOrder: 'mdy' }) });
+    expect(previewImport(current, next).read.kind).toBe('rows');
+  });
+
+  it('are asked about again when an order was chosen that the file had no use for', () => {
+    applyImport(current, csv(COFFEE), mapping);
+    expect(previewImport(current, text).read).toMatchObject({ kind: 'ask', about: 'dateOrder' });
+  });
+
   it('are asked about again when the decimal mark or the sign goes against the remembered one', () => {
     applyImport(current, text, mapping);
     const about = (...lines: Line[]) => previewImport(current, csv(...lines)).read;

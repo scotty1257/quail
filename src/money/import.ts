@@ -1,5 +1,5 @@
 import { signFits } from './cells';
-import { csvHeader } from './csv';
+import { csvHeader, type RememberedMapping, toRemember } from './csv';
 import { backUpMoney, getMoneyDb, inMoneyTransaction } from './db';
 import { getCurrency, listAccounts, listRules, setBalance } from './records';
 import { merchantOf, readStatement } from './statement';
@@ -8,7 +8,7 @@ import type { CsvMapping, Preview, Read, StatementRow } from './types';
 /** Importing a statement into an account: preview, apply, undo. An error's message never quotes the file. */
 
 /** The columns of the account's latest import with this header. Kept for each account: signs differ between banks. */
-function rememberedMapping(accountId: number, header: string): CsvMapping | undefined {
+function rememberedMapping(accountId: number, header: string): RememberedMapping | undefined {
   const row = getMoneyDb()
     .prepare('SELECT mapping FROM imports WHERE account_id = ? AND header = ? ORDER BY id DESC LIMIT 1')
     .get(accountId, header) as { mapping: string } | undefined;
@@ -158,9 +158,10 @@ const balanceOn = (accountId: number, on: string) =>
   )?.cents;
 
 /** Notes the import, with what undoing it has to go back to. */
-function addImport(accountId: number, read: Read & { kind: 'rows' }, header: string | undefined): number {
+function addImport(accountId: number, text: string, read: Read & { kind: 'rows' }): number {
   const { balance, mapping } = read;
-  const remembered = header && mapping ? JSON.stringify(mapping) : undefined;
+  const header = mapping && headerKey(text);
+  const remembered = header && mapping ? JSON.stringify(toRemember(text, mapping)) : undefined;
   const added = getMoneyDb()
     .prepare(
       `INSERT INTO imports(account_id, header, mapping, balance_day, balance_cents, replaced_cents)
@@ -226,10 +227,9 @@ export function applyImport(
   const rows = withoutRepeats(read.rows);
   const newBalance = balance !== undefined && balanceOn(accountId, balance.on) !== balance.cents;
   if (!newBalance && !freshCount(matchRows(accountId, rows))) return { added: 0 };
-  const header = read.mapping && headerKey(text);
   backUpMoney();
   return inMoneyTransaction(() => {
-    const importId = addImport(accountId, read, header);
+    const importId = addImport(accountId, text, read);
     if (balance) setBalance(accountId, balance.cents, balance.on);
     const matches = matchRows(accountId, rows);
     addRows(accountId, importId, matches);
