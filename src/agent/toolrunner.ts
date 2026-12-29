@@ -7,6 +7,7 @@ import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
 import { NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from '../interaction/refusals';
 import { serverOf } from '../llm/providers';
+import { moneyScratchDir } from '../paths';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
@@ -400,7 +401,7 @@ export class ToolRunner {
         editNote = editedNote(asked.edit);
       }
       // A read that asks for a reason of its own (a rule, a secret) says nothing of the call from the text.
-      if (need.reason === RECOVERED_REASON) state.answered(true);
+      if (need.reason?.startsWith(RECOVERED_REASON)) state.answered(true);
     }
 
     // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
@@ -579,7 +580,7 @@ export class ToolRunner {
       tool: name,
       maxTokens: tool.maxOutputTokens ?? this.host.config.tools.maxOutputTokens,
       model: this.host.model,
-      scratchDir: join(scratchRoot(), this.host.id),
+      scratchDir: join(this.host.egress.holdsMoney ? moneyScratchDir() : scratchRoot(), this.host.id),
       hint: tool.outputHint,
     };
     const capped = fullOutput ? capSummarised(result.output, fullOutput, cap) : capOutput(result.output, cap);

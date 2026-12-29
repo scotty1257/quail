@@ -1,3 +1,4 @@
+import { BackendError } from './backend';
 import { runsHere } from './providers';
 
 /** What the owner reads when their message, in a conversation that holds their money records, would go to a hosted model. */
@@ -14,3 +15,19 @@ export const MONEY_NOT_SENT =
  */
 export const mustStayHere = (ollamaHost: string, model: string, holdsMoney: boolean): boolean =>
   holdsMoney && !runsHere(ollamaHost, model);
+
+/** What `fetch` does with a redirect: it refuses one that would carry money records to an address nobody judged. */
+export const redirectFor = (holdsMoney: boolean | undefined): RequestRedirect => (holdsMoney ? 'error' : 'follow');
+
+/**
+ * What the owner reads when `server` tried to pass such a request on; undefined for any other error. Node says so in the
+ * cause of its "fetch failed".
+ */
+export function redirectRefused(e: unknown, server: string): BackendError | undefined {
+  const cause = (e as { cause?: { message?: unknown } } | undefined)?.cause?.message;
+  if (typeof cause !== 'string' || !/unexpected redirect/i.test(cause)) return;
+  return new BackendError(
+    `${server} passed the request on to another address, so it was stopped: this conversation has your money records in it and stays on this Mac. Pick another local model, or start a new conversation.`,
+    'bad_request',
+  );
+}

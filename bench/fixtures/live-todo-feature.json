@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "live-todo-feature",
  "source": "live:todo-feature",
  "mode": "code",

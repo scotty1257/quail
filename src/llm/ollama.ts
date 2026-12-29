@@ -21,6 +21,7 @@ import {
   truncatedError,
 } from './backend';
 import { calibration, recordColdPrefill } from './calibration';
+import { redirectFor, redirectRefused } from './stayshere';
 import { takesThinkLevels } from './thinklevels';
 import { estimatePrompt, estimateReply } from './tokens';
 
@@ -72,6 +73,20 @@ export function ollamaClient(host: string): Ollama {
   return c;
 }
 
+/** A client for one request with a conversation's text, which ends with `signal` and is held to `host` (redirectFor). */
+export function ollamaClientFor(
+  host: string,
+  { signal, holdsMoney }: Pick<ChatRequest, 'signal' | 'holdsMoney'>,
+): Ollama {
+  if (!signal && !holdsMoney) return ollamaClient(host);
+  const both = (own?: AbortSignal | null) => (own && signal ? AbortSignal.any([own, signal]) : (own ?? signal));
+  const redirect = redirectFor(holdsMoney);
+  return new Ollama({
+    host,
+    fetch: (input, init) => fetch(input, { ...init, redirect, signal: both(init?.signal) }),
+  });
+}
+
 /**
  * A client for one question that nobody should wait long for: its request ends after `ms`. A server that takes
  * connections and answers none (stuck, or busy loading a model) would otherwise hold the question for ever.
@@ -85,6 +100,8 @@ export function mapOllamaError(e: unknown, host: string): Error {
   if (holdsSignIn(host)) return new BackendError(advice('ollamaSignIn'), 'bad_request');
   const msg = withShownAddresses((e as Error)?.message ?? String(e));
   const server = `Ollama at ${shownAddress(host)}`;
+  const passedOn = redirectRefused(e, server);
+  if (passedOn) return passedOn;
   // ollama-js, when the response closed before its `done` chunk.
   if (/did not receive done/i.test(msg)) return truncatedError(server);
   // Before the "can't reach" check: a timeout also says "fetch failed" or "terminated", and restarting a server
@@ -146,14 +163,7 @@ export class OllamaBackend implements Backend {
   async *chat(req: ChatRequest): AsyncGenerator<BackendEvent> {
     // A client per request whose fetch carries our signal: aborting then also cancels a request that hasn't
     // received its response headers yet (a model still loading), not only a stream in progress.
-    const signal = req.signal;
-    const api = signal
-      ? new Ollama({
-          host: this.host,
-          fetch: (input, init) =>
-            fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }),
-        })
-      : ollamaClient(this.host);
+    const api = ollamaClientFor(this.host, req);
     const started = Date.now();
     if (req.signal?.aborted) throw abortError();
     const options: Record<string, unknown> = {};

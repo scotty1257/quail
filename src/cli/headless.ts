@@ -273,7 +273,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
           skipped.push(`${ev.name} ${ev.label}`);
           const reason = sandboxBlocked
             ? "the sandbox blocked it, and a headless run can't ask to run it outside the sandbox"
-            : declinedReason === RECOVERED_REASON
+            : declinedReason?.startsWith(RECOVERED_REASON)
               ? `${declinedReason}. ${ALLOW_ONE}`
               : (declinedReason ?? 'headless runs only change files or run commands with --auto');
           if (format === 'text') print(process.stderr, `quail: skipped ${callWords(ev)} — ${reason}\n`);

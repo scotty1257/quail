@@ -6,6 +6,8 @@ import { note, say as sayLine } from '../cli/print';
 import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
 import { namedTasks } from '../eval';
 import { BackendError } from '../llm/backend';
+import { listModels } from '../llm/client';
+import { isRemote, runsHere } from '../llm/providers';
 import { dataDir } from '../paths';
 import { theme } from '../style';
 import { wholeNumber } from '../util/number';
@@ -77,6 +79,27 @@ function fixtures(dir?: string): Fixture[] {
   return [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
 }
 
+/** Whether the model is known to run on this Mac, asked of Ollama first when it is one of its models. */
+async function isOnThisMac({ config, model }: BenchRun): Promise<boolean> {
+  if (!isRemote(model)) await listModels(config.host).catch(() => []);
+  return runsHere(config.host, model);
+}
+
+/**
+ * The fixtures that may be sent to the model: for one that isn't on this Mac, those of conversations without the owner's
+ * money records. Checked here too and not only where requests leave, since `verify` has the server render the prompts.
+ */
+async function replayable(run: BenchRun): Promise<Fixture[]> {
+  const all = fixtures(run.a.fixtures);
+  const sendable = all.filter((f) => !f.holdsMoney);
+  if (sendable.length === all.length || (await isOnThisMac(run))) return all;
+  const count = all.length - sendable.length;
+  const why = `${count} of ${all.length} fixtures have your money records in them, or don't say, so they stay on this Mac, and ${run.model} doesn't run here.`;
+  if (!sendable.length) fail(`${why} Pick a local model with -m.`);
+  note(dim(`Left out: ${why}`));
+  return sendable;
+}
+
 function tasks(arg?: string) {
   const { tasks: picked, unknown } = namedTasks(LIVE_TASKS, arg);
   if (unknown.length) fail(`unknown task(s): ${unknown.join(', ')} — have: ${LIVE_TASKS.map((t) => t.id).join(', ')}`);
@@ -136,7 +159,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
       return sayLine(BENCH_HELP);
 
     case 'forced': {
-      const fx = fixtures(a.fixtures);
+      const fx = await replayable(run);
       if (!fx.length)
         fail('no fixtures — record some with `quail bench record`, or export a session with `quail bench export <id>`');
       say(dim(`forced replay · ${fx.length} fixtures · ${model} · reasoning ${settings.reasoning}`));
@@ -169,7 +192,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
     case 'run': {
       // Read before the replay, which takes minutes: a mistyped task must not be found out after it.
       const ts = tasks(a.tasks);
-      const fx = fixtures(a.fixtures);
+      const fx = await replayable(run);
       const header = await benchHeader(config, model, a.label ?? 'run', settings);
       let forced: BenchResult['forced'];
       if (fx.length) {
@@ -206,6 +229,10 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
           fail(e.message);
         }
         if (!row) fail(`no session matching ${id}`);
+        if (row.holdsMoney)
+          fail(
+            `“${row.title ?? row.id}” has your money records in it, so it stays in quail. Export another conversation.`,
+          );
         const mode: Fixture['mode'] = isMode(row.mode) ? row.mode : 'code';
         const cwd = row.cwd && existsSync(row.cwd) ? row.cwd : process.cwd();
         const s = createSession({
@@ -266,8 +293,9 @@ export function stoppedTasks(tasks: LiveTaskResult[]): LiveTaskResult[] {
 }
 
 /** Prefix verification: every request of each fixture must extend the one before it. */
-async function verifyPrefixes({ config, model, a, settings, replay, replayThinking }: BenchRun) {
-  const fx = fixtures(a.fixtures);
+async function verifyPrefixes(run: BenchRun) {
+  const { config, model, settings, replay, replayThinking } = run;
+  const fx = await replayable(run);
   if (!fx.length) fail('no fixtures to verify');
   const { backendFor } = await import('../llm/client');
   const { backend, id } = backendFor(config.host, model);
@@ -336,7 +364,8 @@ function parseDepths(text: string): number[] {
 }
 
 /** Effective context: plant facts early, ask for them late, and save the deepest depth that held. */
-async function probeContext({ config, model, a, settings }: BenchRun) {
+async function probeContext(run: BenchRun) {
+  const { config, model, a, settings } = run;
   const { fillerCorpus, probeDepth, saveBudget, effectiveBudget } = await import('./context');
   const ctx = numCtx(config, model);
   const depths = parseDepths(a.depths ?? '8k,16k,32k,64k');
@@ -345,7 +374,7 @@ async function probeContext({ config, model, a, settings }: BenchRun) {
   if (usable.length < depths.length)
     say(dim(`skipping depths beyond num_ctx ${ctx}: ${depths.filter((d) => !usable.includes(d)).join(', ')}`));
   say(dim(`effective context · ${model} · facts planted early, asked at the end (incl. one two-hop)`));
-  const corpus = fillerCorpus();
+  const corpus = fillerCorpus(await isOnThisMac(run));
   const results = [];
   for (const d of usable) {
     const r = await probeDepth(config, model, d, corpus, requestCtx(config, model));
@@ -377,8 +406,9 @@ async function probeContext({ config, model, a, settings }: BenchRun) {
 }
 
 /** What a subagent costs the parent: the resume probe on the three longest fixtures. */
-async function probeResume({ config, model, a, settings, replay }: BenchRun) {
-  const fx = fixtures(a.fixtures)
+async function probeResume(run: BenchRun) {
+  const { config, model, a, settings, replay } = run;
+  const fx = (await replayable(run))
     .sort((x, y) => JSON.stringify(y.messages).length - JSON.stringify(x.messages).length)
     .slice(0, 3);
   if (!fx.length) fail('no fixtures');

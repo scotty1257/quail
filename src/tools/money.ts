@@ -2,7 +2,14 @@ import { z } from 'zod';
 import { addDays, dayIn, isDay, isMonth, localDay, monthOf } from '../money/dates';
 import { movedBy, overviewOf, UNCATEGORISED, UPCOMING_DAYS } from '../money/figures';
 import { portfolio } from '../money/prices';
-import { getCurrency, listAccounts, listTransactions, moneyData } from '../money/records';
+import {
+  getCurrency,
+  listAccounts,
+  listTransactions,
+  moneyData,
+  type RecordedDays,
+  recordedDays,
+} from '../money/records';
 import { CATEGORIES, type Portfolio, type Transaction } from '../money/types';
 import { countOf } from '../util/count';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
@@ -50,6 +57,33 @@ interface Period {
 }
 
 const covered = ({ from, to }: Period): string => `from ${from} to ${to}`;
+
+/** Whether an account has records of no day of the period, or not of all its days. */
+const hasNone = ({ days }: RecordedDays, { from, to }: Period) => !days || days.to < from || days.from > to;
+const lacksSome = ({ days }: RecordedDays, { from, to }: Period) => !days || days.from > from || days.to < to;
+
+const recordsLine = ({ name, days }: RecordedDays): string =>
+  `- ${quoted(name)}: ${days ? `records ${covered(days)}` : 'no transactions'}`;
+
+/**
+ * A report on the transactions of a period, with the accounts that lack records of some of its days, which would
+ * otherwise read as days without spending. When no account has any of its days, there are no figures at all.
+ */
+function onRecordedDays(period: Period, report: () => string[]): string[] {
+  const accounts = recordedDays();
+  if (accounts.every((a) => hasNone(a, period)))
+    return [
+      `There are no records of the days ${covered(period)}, so nothing is known about them. That is not zero.`,
+      ...accounts.map(recordsLine),
+    ];
+  const lacking = accounts.filter((a) => lacksSome(a, period));
+  if (!lacking.length) return report();
+  return [
+    ...report(),
+    `These accounts don't have records of all the days ${covered(period)}. What is missing is unknown, not zero:`,
+    ...lacking.map(recordsLine),
+  ];
+}
 
 /** The days asked for: this month when none are, and never past today, since nothing after it counts. */
 function periodOf({ from, to }: Args, today: string): Period | { problem: string } {
@@ -105,7 +139,6 @@ function spending(asked: Asked): string[] {
     ...all.categories.map((c) => `- ${c.category}: ${amount(c.cents, currency)}`),
     ...(merchants.length ? [`Most went to${category ? ` (${category})` : ''}:`] : []),
     ...merchants.map((m) => `- ${quoted(m.merchant)}: ${amount(m.cents, currency)}`),
-    ...(merchants.length ? [BANK_WORDS] : []),
   ];
 }
 
@@ -144,7 +177,6 @@ function transactions(asked: Asked): string[] {
     `Money in: ${amount(moved.in.cents, currency)}. Money out, net of refunds: ${amount(moved.out.cents, currency)}. Moves between your own accounts are in neither.`,
     ...found.slice(0, LISTED).map((t) => transactionLine(t, currency, accounts)),
     ...(more > 0 ? [`${more} more are not listed: narrow the days, the category or the search to see them.`] : []),
-    ...(found.length ? [BANK_WORDS] : []),
   ];
 }
 
@@ -187,15 +219,19 @@ function budgets({ from, to, category, currency, today }: Asked): string[] {
   const month = monthOf(to);
   const end = month === monthOf(today) ? today : dayIn(month, 31);
   const shown = overviewOf(data, month, today).budgets.filter((b) => !category || b.category === category);
-  return [
-    `Budgets for ${month}, ${covered({ from: dayIn(month, 1), to: end })}. Spending is net of refunds.`,
-    ...(monthOf(from) === month ? [] : ['Budgets are looked at a month at a time: ask again for another month.']),
+  const days = { from: dayIn(month, 1), to: end };
+  const figures = () => [
+    `Budgets for ${month}, ${covered(days)}. Spending is net of refunds.`,
     ...shown.map(({ category: name, limit, spent }) => {
       const left = limit - spent;
       const rest = left < 0 ? `${amount(-left, currency)} over` : `${amount(left, currency)} left`;
       return `- ${name}: ${amount(spent, currency)} of ${amount(limit, currency)}, ${rest}`;
     }),
     ...(shown.length ? [] : ['No budget is set for that. Budgets are set on the Money page.']),
+  ];
+  return [
+    ...onRecordedDays(days, figures),
+    ...(monthOf(from) === month ? [] : ['Budgets are looked at a month at a time: ask again for another month.']),
   ];
 }
 
@@ -210,7 +246,7 @@ function bills({ currency, today }: Asked): string[] {
       const rose = roseFrom === undefined ? '' : `, up from ${amount(roseFrom, currency)}`;
       return `- ${on}: ${quoted(merchant)} ${amount(cents, currency)}, every ${every}${rose}${late}`;
     }),
-    ...(upcoming.length ? [BANK_WORDS] : ['None were found.']),
+    ...(upcoming.length ? [] : ['None were found.']),
   ];
 }
 
@@ -229,14 +265,29 @@ async function investments({ currency, signal }: Asked): Promise<string[]> {
 }
 
 const REPORTS: Record<Args['report'], (asked: Asked) => string[] | Promise<string[]>> = {
-  spending,
-  income,
+  spending: (asked) => onRecordedDays(asked, () => spending(asked)),
+  income: (asked) => onRecordedDays(asked, () => income(asked)),
   net_worth: netWorth,
   budgets,
   bills,
-  transactions,
+  transactions: (asked) => onRecordedDays(asked, () => transactions(asked)),
   investments,
 };
+
+/** The reports that `category` and `search` narrow. */
+const NARROWED_BY: Record<'category' | 'search', Args['report'][]> = {
+  category: ['spending', 'income', 'transactions', 'budgets'],
+  search: ['spending', 'income', 'transactions'],
+};
+
+/** Says which of the two were given and not used, so that nobody takes the figures for narrower ones. */
+function unusedNote(report: Args['report'], given: Pick<Asked, 'category' | 'search'>): string[] {
+  const unused = (['category', 'search'] as const).filter((by) => given[by] && !NARROWED_BY[by].includes(report));
+  if (!unused.length) return [];
+  return [
+    `${unused.join(' and ')} ${unused.length > 1 ? 'do' : 'does'} not apply to this report: it covers everything.`,
+  ];
+}
 
 const NO_ACCOUNT = 'There is no account with money records any more.';
 
@@ -250,7 +301,10 @@ async function answer(args: Args, signal: AbortSignal): Promise<ToolResult> {
   if (typeof category === 'object') return fail(category.problem, 'no such category');
   const search = args.search?.trim() || undefined;
   const lines = await REPORTS[args.report]({ ...period, category, search, currency, today, signal });
-  return { output: lines.join('\n'), summary: 'read' };
+  // Only `quoted` writes quotes, so any in the lines are around words from outside.
+  const hasWords = lines.some((line) => line.includes('"'));
+  const output = [...unusedNote(args.report, { category, search }), ...lines, ...(hasWords ? [BANK_WORDS] : [])];
+  return { output: output.join('\n'), summary: 'read' };
 }
 
 /** Why the records can't be read in this turn, as the tool's answer; undefined when they can. */

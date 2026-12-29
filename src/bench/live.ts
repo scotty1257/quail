@@ -135,6 +135,7 @@ export function sessionFixture(
     conversation: { readonly view: { readonly messages: readonly Message[] } };
     mode: Fixture['mode'];
     model: string;
+    holdsMoney: boolean;
     compactedAt?: number[];
   },
   id: string,
@@ -164,6 +165,7 @@ export function sessionFixture(
     system: s.system().content,
     tools: s.visibleTools().map(toOllamaTool),
     messages,
+    holdsMoney: s.holdsMoney,
     ...(s.compactedAt?.length ? { compactions: s.compactedAt } : {}),
   };
 }

@@ -57,6 +57,12 @@ export const moneyDbPath = () => process.env.QUAIL_MONEY_DB || join(dataDir(), '
 /** The copies of the money records, beside them (backUpMoney in src/money/db.ts). */
 export const moneyBackupsDir = () => join(dirname(moneyDbPath()), 'money-backups');
 
+/**
+ * Where long tool output goes in a conversation with money records, in place of the scratch folder that every
+ * conversation may read (scratchRoot in src/tools/output.ts).
+ */
+export const moneyScratchDir = () => join(dirname(moneyDbPath()), 'money-scratch');
+
 /** Caches quail can rebuild, kept apart from the user's data so they can be deleted whole. */
 export const cacheDir = () => join(dataDir(), 'cache');
 

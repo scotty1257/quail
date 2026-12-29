@@ -36,6 +36,7 @@ import {
   refusesReasoning,
   type SentReasoning,
 } from './reasoningdetails';
+import { redirectFor, redirectRefused } from './stayshere';
 import { blockGoesOn, endsReasoning, TextBefore, THINK_CLOSE, THINK_OPEN } from './thinktag';
 import { estimatePrompt, estimateReply } from './tokens';
 
@@ -790,10 +791,13 @@ export class OpenAIBackend implements Backend {
         headers: headers(r),
         body: JSON.stringify(this.body(req)),
         signal: req.signal,
+        redirect: redirectFor(req.holdsMoney),
       });
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
       if (e instanceof BackendError) throw e;
+      const passedOn = redirectRefused(e, serverAt(r));
+      if (passedOn) throw passedOn;
       const timeout = timeoutPhase(e);
       const failed = timeout
         ? timeoutError(serverAt(r), timeout, addressSetting(r))
@@ -1060,12 +1064,17 @@ export class OpenAIBackend implements Backend {
   }
 }
 
-export async function remoteEmbed(r: RemoteModel, input: string[]): Promise<number[][] | undefined> {
+export async function remoteEmbed(
+  r: RemoteModel,
+  input: string[],
+  holdsMoney: boolean,
+): Promise<number[][] | undefined> {
   try {
     const res = await fetch(`${r.baseUrl}/embeddings`, {
       method: 'POST',
       headers: headers(r),
       body: JSON.stringify({ model: r.id, input }),
+      redirect: redirectFor(holdsMoney),
     });
     if (!res.ok) return undefined;
     const j = (await res.json()) as { data: { embedding: number[]; index: number }[] };

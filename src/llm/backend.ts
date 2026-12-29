@@ -79,6 +79,11 @@ export interface ChatRequest {
   ownReasoning?: SentReasoning;
   /** Ask for an error when the prompt is longer than the window, on a server that would cut it silently (Ollama). */
   refuseTooLong?: boolean;
+  /**
+   * The text comes from a conversation with the owner's money records (ChatOptions.holdsMoney), so the server may not
+   * pass the request on to another address: only its own was judged.
+   */
+  holdsMoney?: boolean;
   signal?: AbortSignal;
 }
 

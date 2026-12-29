@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "live-config-defaults",
  "source": "live:config-defaults",
  "mode": "code",

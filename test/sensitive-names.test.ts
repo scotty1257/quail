@@ -3,8 +3,9 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dataDir } from '../src/paths';
+import { classifyCommand } from '../src/tools/classify';
 import { writeAskReason } from '../src/tools/fs';
-import { isToolPicturePath, runsLaterReason, secretPathReason } from '../src/tools/sensitive';
+import { isToolPicturePath, runsLaterReason, searchSecretReason, secretPathReason } from '../src/tools/sensitive';
 
 describe('names that run later or hold secrets', () => {
   it('launch agents and daemons, ~/.gitconfig and ~/.config/git run later', () => {
@@ -62,6 +63,46 @@ describe('isToolPicturePath', () => {
     mkdirSync(project);
     symlinkSync(join(root, 'elsewhere'), join(project, '.quail'));
     expect(isToolPicturePath(join(project, '.quail', 'images', 'a.png'), project)).toBe(false);
+  });
+});
+
+const tempFolder = () => realpathSync(mkdtempSync(join(tmpdir(), 'quail-saved-')));
+
+describe('the saved conversations are secret', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(['', '-wal', '-shm', '-journal', '.corrupt-1700000000000', '.corrupt-1700000000000-wal'])(
+    'quail.db%s asks, for the file tools and in a command',
+    (end) => {
+      const data = tempFolder();
+      vi.stubEnv('QUAIL_DATA_DIR', data);
+      vi.stubEnv('QUAIL_DB', undefined);
+      const file = join(data, `quail.db${end}`);
+      for (const path of [file, join(data, 'quail.db')]) writeFileSync(path, 'x');
+      expect(secretPathReason(file, '/work')).toContain('your saved conversations');
+      expect(searchSecretReason(data, '/work')).toContain('quail.db');
+      expect(classifyCommand(`cat ${file}`, '/work').safe).toBe(false);
+    },
+  );
+
+  it('wherever QUAIL_DB puts them, and one in memory is no file', () => {
+    const data = tempFolder();
+    vi.stubEnv('QUAIL_DATA_DIR', join(data, 'data'));
+    vi.stubEnv('QUAIL_DB', join(data, 'mine.sqlite'));
+    writeFileSync(join(data, 'mine.sqlite.corrupt-1'), 'x');
+    expect(secretPathReason(join(data, 'mine.sqlite'), '/work')).toBeDefined();
+    expect(secretPathReason(join(data, 'mine.sqlite.corrupt-1'), '/work')).toBeDefined();
+    expect(secretPathReason(join(data, 'other.txt'), data)).toBeUndefined();
+    for (const none of [':memory:', '']) {
+      vi.stubEnv('QUAIL_DB', none);
+      expect(secretPathReason(join(process.cwd(), 'package.json'))).toBeUndefined();
+    }
+  });
+
+  it('and so is what was typed to quail', () => {
+    const data = tempFolder();
+    vi.stubEnv('QUAIL_DATA_DIR', data);
+    expect(secretPathReason(join(data, 'history.jsonl'), '/work')).toContain('what you typed');
   });
 });
 

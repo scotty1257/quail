@@ -14,6 +14,7 @@ import {
   titleText,
   withMargin,
 } from './calendar';
+import { keepReason } from './tools/kept';
 import { defineTool, type ToolResult, traitsFor } from './tools/registry';
 import { countOf, firstLines } from './util/count';
 import { osascriptBin } from './util/osascript';
@@ -502,6 +503,7 @@ export const remindersTool = defineTool({
     minutes: z.number().int().min(1).max(10080).optional().describe('For add_event: its length, default 60'),
   }),
   risk: (a) => (looksUp(a) ? 'safe' : 'write'),
+  alwaysAsk: (a, ctx) => (looksUp(a) ? undefined : keepReason(ctx, a.title, a.when)),
   // No publicResult: reminders are the user's, and an event can be anyone's words, since invitations land there too.
   traits: traitsFor({ planMode: 'hidden', readsOnly: looksUp }),
   label(a) {

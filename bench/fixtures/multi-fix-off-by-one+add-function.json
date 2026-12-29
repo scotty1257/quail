@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "multi-fix-off-by-one+add-function",
  "source": "live:fix-off-by-one then live:add-function (two turns in one session)",
  "mode": "code",

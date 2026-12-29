@@ -10,8 +10,9 @@ import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import type { Paid } from '../util/cost';
 import { countOf, firstLines } from '../util/count';
-import { inOneLine, isBlank } from '../util/text';
+import { isBlank } from '../util/text';
 import { rejectOnStop } from '../util/within';
+import { keepReason } from './kept';
 import { resolvePlace, sourceNote } from './location/geocode';
 import { placeTimeZone } from './location/weather';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
@@ -30,13 +31,6 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
   const short = text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
   return `delete the ${kind} "${short}"`;
 }
-
-/**
- * The reason a save is confirmed in a conversation with the owner's money records: those stay on this Mac, and a memory
- * goes along with every conversation and to the owner's other devices. All of the text, since the yes is to that.
- */
-const saveReason = (text: string): string =>
-  `save “${inOneLine(text)}” from a conversation with your money records: a memory is used in every conversation, also with hosted models, and synced`;
 
 /** The first `max` notes or memories, a line each, and how many more there are. */
 function firstOf(items: store.Memory[], max: number, one: string, many?: string): string[] {
@@ -152,7 +146,8 @@ export const memoryTool = defineTool({
   traits: traitsFor({ readsOnly: (a) => a.action === 'search' }),
   alwaysAsk: (a, ctx) => {
     if (a.action === 'delete') return deleteReason('memory', a.id);
-    return a.action === 'save' && ctx.holdsMoney && a.text ? saveReason(a.text) : undefined;
+    const why = a.action === 'save' ? keepReason(ctx, a.text) : undefined;
+    return why && `${why}, and it goes along when memories sync`;
   },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
@@ -242,7 +237,10 @@ export const notesTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ readsOnly: (a) => a.action === 'search' }),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
+  alwaysAsk: (a, ctx) => {
+    if (a.action === 'delete') return deleteReason('note', a.id);
+    return a.action === 'add' ? keepReason(ctx, a.text) : undefined;
+  },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
@@ -272,7 +270,10 @@ export const macNotesTool = defineTool({
   }),
   risk: (a) => (a.action === 'add' ? 'write' : 'safe'),
   traits: traitsFor({ readsOnly: (a) => a.action === 'search' }),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
+  alwaysAsk: (a, ctx) => {
+    if (a.action === 'delete') return deleteReason('note', a.id);
+    return a.action === 'add' ? keepReason(ctx, a.title, a.text) : undefined;
+  },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => {
@@ -311,7 +312,10 @@ export const todosTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ readsOnly: (a) => a.action === 'list' }),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('todo', a.id) : undefined),
+  alwaysAsk: (a, ctx) => {
+    if (a.action === 'delete') return deleteReason('todo', a.id);
+    return a.action === 'add' ? keepReason(ctx, a.text, a.due) : undefined;
+  },
   rereads: (a) => a.action === 'list',
   changes: (a) => a.action !== 'list',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,

@@ -1,5 +1,8 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
+import { runHeadless } from '../src/cli/headless';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
 import { exitSteps, forkSession, resumeSession, savedConversation, switchMode } from '../src/interaction/lifecycle';
 import { reviseConversation } from '../src/interaction/revise';
@@ -511,7 +514,111 @@ describe('memory', () => {
   });
 });
 
+describe('what a tool keeps outside the conversation', () => {
+  const SALARY = 'Ask for more than 2500 EUR a month';
+  const soon = '2099-05-04 10:00';
+  const KEPT: [tool: string, args: Record<string, unknown>][] = [
+    ['todos', { action: 'add', text: SALARY }],
+    ['notes', { action: 'add', title: 'Pay', text: SALARY }],
+    ['reminders', { action: 'add', title: SALARY }],
+    ['reminders', { action: 'add_event', title: SALARY, when: soon }],
+    ['memory', { action: 'save', text: SALARY }],
+  ];
+
+  it.each(KEPT)('%s asks first in auto mode, with all of the text: %j', async (tool, args) => {
+    const s = await withMoney();
+    s.auto = true;
+    const { asked } = await turn(s, [call(tool, args)], 'no');
+    expect(asked).toHaveLength(1);
+    expect(asked[0].reason).toContain(SALARY);
+    expect(asked[0].reason).toMatch(/other chats .*hosted models/);
+  });
+
+  it('says so too of a call that the model wrote as text', async () => {
+    const s = await withMoney();
+    s.auto = true;
+    const args = { action: 'add', title: SALARY };
+    const { asked } = await turn(
+      s,
+      [{ content: `<tool_call>${JSON.stringify({ name: 'reminders', arguments: args })}</tool_call>` }],
+      'no',
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0].reason).toContain(SALARY);
+  });
+
+  it('gives a hosted chat nothing of a todo that was refused', async () => {
+    const add = call('todos', { action: 'add', text: SALARY });
+    await turn(await withMoney(), [add], 'no');
+    hosted.script = [{ content: 'Hello.' }];
+    await turn(chat(config(), 'hosted/m'), []);
+    expect(hosted.requests.length).toBeGreaterThan(0);
+    expect(JSON.stringify(hosted.requests)).not.toContain('2500');
+    // It would have been there, so the line above means something.
+    sentOut = [];
+    await turn(await withMoney(), [add], 'yes');
+    hosted.script = [{ content: 'Hello.' }];
+    await turn(chat(config(), 'hosted/m'), []);
+    expect(JSON.stringify(hosted.requests)).toContain('2500');
+  });
+
+  it('asks when the money is read in the same reply', async () => {
+    const add = { function: { name: 'todos', arguments: { action: 'add', text: SALARY } } };
+    const { asked } = await turn(chat(), [{ tool_calls: [...(MONEY.tool_calls ?? []), add] }], 'no');
+    expect(asked.map((a) => a.reason)).toEqual([expect.stringContaining(SALARY)]);
+    expect(store.listTodos()).toEqual([]);
+  });
+
+  it('refuses it in a headless run, also with --auto, where nobody can answer', async () => {
+    const s = await withMoney();
+    s.auto = true;
+    ollama.script = [call('todos', { action: 'add', text: SALARY }), { content: 'ok' }];
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    await runHeadless(s, { text: 'go on' }, 'text');
+    expect(said.mock.calls.join('')).toContain('other chats');
+    expect(store.listTodos()).toEqual([]);
+    vi.restoreAllMocks();
+    process.exitCode = undefined;
+  });
+
+  it('asks nothing in any other conversation', async () => {
+    const { asked } = await turn(chat(), [call('todos', { action: 'add', text: 'Buy milk' })]);
+    expect(asked).toEqual([]);
+    expect(store.listTodos()).toHaveLength(1);
+  });
+
+  it('keeps a long output in a folder that another conversation is asked about', async () => {
+    const page = join(realTempDir('money-long'), 'long.txt');
+    writeFileSync(page, 'figure 2500\n'.repeat(9000));
+    const s = await withMoney();
+    const { results } = await turn(s, [call('run_command', { command: `cat ${page}` }), { content: 'ok' }]);
+    const file = /(\/\S+\.txt)[^\n]*\]?/.exec(results[0].split('ull output').at(-1) ?? '')?.[1];
+    expect(file).toBeDefined();
+    const { asked } = await turn(chat(), [call('read_file', { path: file })], 'no');
+    expect(asked[0]?.reason).toContain('money records');
+    // The conversation it is from was told to read the rest there.
+    expect((await turn(s, [call('read_file', { path: file, offset: 4000 })], 'no')).asked).toEqual([]);
+  });
+});
+
 describe('the network after money', () => {
+  it('asks when the money is read in the same reply, before it or after it', async () => {
+    const page = { function: { name: 'fetch_url', arguments: { url: 'https://nowhere.invalid/42' } } };
+    const money = MONEY.tool_calls?.[0] as typeof page;
+    const s = chat(config({ permissions: DEFAULTS.permissions }));
+    const { asked } = await turn(s, [{ tool_calls: [money, page] }], 'no');
+    expect(asked[0]?.reason).toContain('read your money records');
+  });
+
+  it('sends the expert nothing when the money is read in the same reply', async () => {
+    const question = { function: { name: 'ask_expert', arguments: { question: 'Is 42.50 EUR a lot for food?' } } };
+    const s = chat();
+    const { asked } = await turn(s, [{ tool_calls: [...(MONEY.tool_calls ?? []), question] }, { content: 'ok' }]);
+    expect(asked).toEqual([]);
+    countFromHere();
+  });
+
   it('asks before a web page, unless the owner turned that question off', async () => {
     const fetchPage = call('fetch_url', { url: 'http://127.0.0.1:9/42' });
     const on = await withMoney(config({ permissions: DEFAULTS.permissions }));

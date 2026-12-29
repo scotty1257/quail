@@ -53,7 +53,7 @@ export async function replayFixture(host: string, f: Fixture, o: ReplayOptions):
       maxTokens: 1,
       replayThinking: o.replayThinking,
       signal: o.signal,
-      holdsMoney: false,
+      holdsMoney: f.holdsMoney,
     }))
       if (ev.type === 'done') metrics = ev.stats.metrics;
     if (!metrics) continue;
@@ -153,7 +153,7 @@ export async function resumeProbe(host: string, f: Fixture, o: ReplayOptions): P
       maxTokens: 1,
       replayThinking: o.replayThinking,
       signal: o.signal,
-      holdsMoney: false,
+      holdsMoney: f.holdsMoney,
     }))
       if (ev.type === 'done') m = ev.stats.metrics;
     return m!;

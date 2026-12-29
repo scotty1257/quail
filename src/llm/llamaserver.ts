@@ -5,6 +5,7 @@ import { BackendError, connectCode } from './backend';
 import { explainRouterError, isRouterList, mustLoad } from './llamalog';
 import { OpenAIBackend, refuseSignIn, toOpenAIMessages } from './openai';
 import type { RemoteModel } from './providers';
+import { redirectRefused } from './stayshere';
 import { LLAMA_THINK_BUDGET } from './thinklevels';
 
 /** What /props reports (the fields quail uses). */
@@ -148,8 +149,11 @@ export class LlamaServerBackend extends OpenAIBackend {
         headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
         body: JSON.stringify(body),
         signal,
+        redirect: 'error', // the text can be a conversation's, and only this address was judged
       });
     } catch (e) {
+      const passedOn = redirectRefused(e, `llama-server at ${shownAddress(this.root)}`);
+      if (passedOn) throw passedOn;
       throw new BackendError(
         `Can't reach llama-server at ${shownAddress(this.root)}.`,
         'unavailable',

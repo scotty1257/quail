@@ -10,6 +10,7 @@ import {
   type MatchFile,
   type MatchHit,
 } from '../interaction/card';
+import { moneyScratchDir } from '../paths';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
 import { decodeText, type LineRange, linesIn, linesInFile } from '../util/filetext';
@@ -19,7 +20,7 @@ import { headText, splitsPair } from '../util/text';
 import { globProblem, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
 import { documentAnswer, openForReading } from './readdocument';
-import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason, secretsIn } from './sensitive';
 
 export { displayPath, secretPathReason };
@@ -229,7 +230,10 @@ export const readFileTool = defineTool({
   outputHint: 'call read_file again with offset and limit for the omitted lines (line numbers are in the output).',
   fixArgs: splitLineSuffix,
   label: (a) => rel(a.path),
-  alwaysAsk: (a, ctx) => secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd),
+  alwaysAsk: (a, ctx) => {
+    const path = resolvePath(ctx.cwd, a.path);
+    return isOwnMoneyOutput(path, ctx) ? undefined : secretPathReason(path, ctx.cwd);
+  },
   async run(args, ctx) {
     const { path, offset = 1, limit = READ_LIMIT } = args;
     const abs = resolvePath(ctx.cwd, path);
@@ -295,6 +299,16 @@ function skippedFolderNote(pattern: string): string {
   const named = pattern.split('/').find((seg) => IGNORED.has(seg));
   if (!named) return '';
   return ` list_dir skips ${named} folders when it searches, so files inside one are not listed. Pass path to list its contents.`;
+}
+
+/**
+ * Whether `path` is a long output of this very conversation, cut and kept with the money records (moneyScratchDir): it
+ * was shown part of it and told to read the rest here, so that isn't asked about.
+ */
+function isOwnMoneyOutput(path: string, { holdsMoney, conversation }: ToolContext): boolean {
+  if (!holdsMoney || !conversation) return false;
+  const [folder, real] = [realTarget(join(moneyScratchDir(), conversation)), realTarget(path)];
+  return folder !== undefined && real !== undefined && within(folder, real);
 }
 
 export const listDirTool = defineTool({

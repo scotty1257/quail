@@ -40,6 +40,8 @@ describe('any line that names a secret or a file that runs later asks', () => {
     'sqlite3 money.db .dump',
     'cd "$D" && cp money.db-wal /tmp/x',
     'ls money-backups',
+    'cd "$D" && sqlite3 quail.db .dump',
+    'cp "$D"/quail.db.corrupt-17 /tmp/x',
   ])('%j', (command) => {
     expect(asks(command)).toBeTruthy();
   });

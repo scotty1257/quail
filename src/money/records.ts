@@ -165,6 +165,24 @@ export function countTransactions(filter: Omit<TransactionFilter, 'limit' | 'bef
   return get<{ count: number }>(`SELECT count(*) AS count FROM transactions ${sql}`, ...values)!.count;
 }
 
+/** An account by name, and the first and last day it has transactions of; no days when it has none. */
+export interface RecordedDays {
+  name: string;
+  days?: { from: string; to: string };
+}
+
+/** The days each account has transactions of, oldest account first: outside them nothing is known, which is not zero. */
+export function recordedDays(): RecordedDays[] {
+  return all<{ name: string; first: string | null; last: string | null }>(
+    `SELECT a.name, min(t.day) AS first, max(t.day) AS last FROM accounts a
+     LEFT JOIN transactions t ON t.account_id = a.id
+     GROUP BY a.id ORDER BY a.id`,
+  ).map(({ name, first, last }) => ({
+    name,
+    ...(first !== null && last !== null && { days: { from: first, to: last } }),
+  }));
+}
+
 /**
  * Sets the category, the note or both on the rows `ids`; null clears one. A category set here is yours, so it is no
  * longer a suggestion, also when it is the one suggested. Returns how many rows changed.

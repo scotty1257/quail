@@ -20,6 +20,11 @@ export interface Fixture {
   system: string;
   tools: Tool[];
   messages: Message[];
+  /**
+   * Whether the conversation holds the owner's money records (Session.holdsMoney): then it is only replayed on this Mac.
+   * One saved without this counts as holding them (loadFixtures).
+   */
+  holdsMoney: boolean;
   /** Message indices where history was rewritten on purpose (compaction); prefix checks skip these seams. */
   compactions?: number[];
 }
@@ -55,7 +60,8 @@ export function loadFixtures(dir: string): Fixture[] {
     .filter((f) => f.endsWith('.json'))
     .sort()
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as Fixture)
-    .filter((f) => f.version === 1 && Array.isArray(f.messages));
+    .filter((f) => f.version === 1 && Array.isArray(f.messages))
+    .map((f) => ({ ...f, holdsMoney: f.holdsMoney !== false }));
 }
 
 /** Indices of the assistant messages: each one is a request in the original session. */

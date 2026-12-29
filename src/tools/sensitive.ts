@@ -2,7 +2,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
-import { browserDir, moneyBackupsDir, moneyDbPath } from '../paths';
+import { browserDir, dbPath, historyPath, moneyBackupsDir, moneyDbPath, moneyScratchDir } from '../paths';
 import { inTempFolder, oncePerLook, realRoot, realTarget, within } from '../pathutil';
 import { TOOL_IMAGE_DIR } from './toolimages';
 
@@ -83,7 +83,8 @@ const ENV_FILE = /^\.env(\..+)?$/i;
  */
 const SECRET_MARKERS = [
   ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains' && !SHELL_STARTUP.includes(p)),
-  ...['keychains', 'credentials', 'environ', 'gcloud', '_history', 'quail/browser', 'money.db', 'money-backups'],
+  ...['keychains', 'credentials', 'environ', 'gcloud', '_history', 'quail/browser'],
+  ...['quail.db', 'money.db', 'money-backups', 'money-scratch'],
 ];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -135,7 +136,13 @@ export interface SecretLocation {
   /** As the user would write it (`~/.ssh`). */
   shown: string;
   holds: string;
+  /** A database that is set aside as `<its name>.corrupt-<time>` when it is damaged (getDb in src/store/db.ts). */
+  setAside?: true;
 }
+
+/** Whether the real path `key` is the location, inside it, or a damaged copy of it. By name, so no folder is listed. */
+const isIn = ({ real, setAside }: SecretLocation, key: string): boolean =>
+  key === real || key.startsWith(real + sep) || (setAside === true && key.startsWith(`${real}.corrupt-`));
 
 /** The secret locations, worked out when called so they follow HOME and QUAIL_CONFIG_DIR as they are now. */
 export const secretLocations = (): SecretLocation[] => oncePerLook('secret locations', findSecretLocations);
@@ -144,22 +151,34 @@ function findSecretLocations(): SecretLocation[] {
   const home = homedir();
   const creds = credentialsPath();
   const browser = browserDir();
-  const money = moneyDbPath();
-  // The database, the files SQLite keeps beside it (which hold the same rows), and the copies of it.
-  const moneyFiles = [...['', '-wal', '-shm', '-journal'].map((end) => money + end), moneyBackupsDir()];
+  const history = historyPath();
+  const db = dbPath();
+  // One in memory is no file.
+  const conversations = db && db !== ':memory:' ? databaseFiles(db) : [];
+  const moneyFiles = [...databaseFiles(moneyDbPath()), moneyBackupsDir(), moneyScratchDir()];
   return [
     ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
     { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
     { path: browser, shown: tildePath(browser), holds: "the sign-ins of quail's browser" },
+    ...conversations.map((path) => ({
+      path,
+      shown: tildePath(path),
+      holds: 'your saved conversations',
+      ...(path === db && { setAside: true as const }),
+    })),
+    { path: history, shown: tildePath(history), holds: 'what you typed to quail' },
     ...moneyFiles.map((path) => ({ path, shown: tildePath(path), holds: 'your money records' })),
   ].map((l) => ({ ...l, real: secretKey(realTarget(l.path) ?? l.path) }));
 }
 
+/** A database and the files SQLite keeps beside it, which hold the same rows. */
+const databaseFiles = (path: string): string[] => ['', '-wal', '-shm', '-journal'].map((end) => path + end);
+
 /**
  * Why reading `abs` needs a human in every mode, or undefined for an ordinary path: it is (or is inside) a well-known
- * secret location (~/.ssh, ~/.aws, quail's credentials.json and money records, …), or a `.env` file outside the
- * project. Compared by real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it. Reads HOME when
- * called.
+ * secret location (~/.ssh, ~/.aws, quail's credentials.json, saved conversations and money records, …), or a `.env`
+ * file outside the project. Compared by real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it.
+ * Reads HOME when called.
  */
 export function secretPathReason(abs: string, cwd = process.cwd()): string | undefined {
   return oncePerLook(`secret ${JSON.stringify([abs, cwd])}`, () => whySecret(abs, cwd));
@@ -172,7 +191,7 @@ function whySecret(abs: string, cwd: string): string | undefined {
   if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
   const key = secretKey(real);
   for (const loc of secretLocations()) {
-    if (!within(loc.real, key)) continue;
+    if (!isIn(loc, key)) continue;
     return shown === loc.shown
       ? `${shown} holds ${loc.holds}`
       : `${shown} is in ${loc.shown}, which holds ${loc.holds}`;
@@ -191,7 +210,7 @@ export function secretsIn(root: string, cwd: string): (real: string) => boolean 
   const locations = secretLocations().filter((l) => !within(l.real, base));
   return (real) => {
     const key = secretKey(real);
-    if (locations.some((l) => key === l.real || key.startsWith(l.real + sep))) return true;
+    if (locations.some((l) => isIn(l, key))) return true;
     return ENV_FILE.test(basename(real)) && !within(project, real);
   };
 }
