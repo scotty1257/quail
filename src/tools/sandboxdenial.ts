@@ -32,6 +32,8 @@ export interface SandboxBlock {
   offline?: boolean;
   /** The program the sandbox refused to start (setuid programs such as `ps` and `top`), not a write. */
   launch?: string;
+  /** The sandbox refused to let `open` (Launch Services) run another app; it opened nothing and wrote nothing. */
+  opened?: boolean;
 }
 
 /** Lines that mean the kernel refused an operation the way the sandbox does (EPERM). */
@@ -67,6 +69,13 @@ const DENIED_WITHOUT_PATH = [
 ];
 /** npm names the path on a line of its own (`npm error path /opt/…`, or `path: '/opt/…'` in an error object). */
 const NPM_PATH = /^npm (?:error|ERR!)\s+(?:path:?\s)/;
+
+/**
+ * What `open` prints when the sandbox denies it making Launch Services run another app (LAUNCH_RULES: `(deny lsopen)`):
+ * `_LSOpenURLsWithCompletionHandler() failed with error -54`. It opened nothing and names no write, so it counts as a
+ * path-less block, whose only point is to offer the rerun. Only in a sandboxed run does `open` fail this way.
+ */
+const LAUNCH_DENIED = /_LSOpen\w*\(\) failed with error/;
 
 /** The longest path quail shows: it comes from the command's output, which the model can shape. */
 const MAX_PATH = 200;
@@ -241,13 +250,20 @@ export function sandboxDenial(
   });
 }
 
-/** The block that these lines show: of a write, of the network, or of a program that the sandbox won't start. */
+/**
+ * The block that these lines show: of a write, of the network, of a program that the sandbox won't start, or (last,
+ * since it names nothing) of `open` making Launch Services run another app, which offers the rerun (openDenied).
+ */
 function blockIn(all: string[], blocks: (path: string) => boolean, o: RunFacts): SandboxBlock | undefined {
   const launches = all.map((l) => refusedProgram(l, o.programs ?? []));
   const lines = all.filter((_, i) => !launches[i]);
   const launch = launches.find(Boolean);
-  return writeBlock(lines, blocks, o) ?? (launch ? { launch } : undefined);
+  return writeBlock(lines, blocks, o) ?? (launch ? { launch } : openDenied(lines));
 }
+
+/** A block when the Launch Services refusal shows the sandbox stopped an `open`; otherwise nothing. */
+const openDenied = (lines: string[]): SandboxBlock | undefined =>
+  lines.some((l) => LAUNCH_DENIED.test(l)) ? { opened: true } : undefined;
 
 /**
  * The program a shell line says the kernel refused to start. `ps` and `top` are setuid, which sandbox-exec won't run:
@@ -285,6 +301,8 @@ export function sandboxHint(block: SandboxBlock): string {
     return "\n[sandbox: quail's sandbox cut this command off from the network. Don't retry it with other flags; ask the user to run it.]";
   if (block.launch)
     return `\n[sandbox: quail's sandbox can't start ${block.launch}, a setuid program. Don't retry it with other flags; ask the user to run it, or to turn off auto mode.]`;
+  if (block.opened)
+    return "\n[sandbox: quail's sandbox stopped this command from making another app open a file or URL, which would run outside the sandbox. Don't retry it another way; ask the user to run it, or to turn off auto mode.]";
   const guarded = guardedUses(block).map(({ act, what }) => `${act === 'open' ? 'opening' : 'changing'} ${what}`);
   if (guarded.length)
     return `\n[sandbox: quail's sandbox stopped this command from ${guarded.join(', and from ')}. Don't try to reach it another way; ask the user.]`;

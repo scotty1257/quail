@@ -161,6 +161,24 @@ describe('sandboxDenial', () => {
   it('ignores output with no denial', () => {
     expect(sandboxDenial('added 3 packages in 2s', blocks)).toBeUndefined();
   });
+
+  // `open` asks Launch Services to run another app, which would be outside the sandbox; the sandbox denies the lsopen
+  // operation, so `open` fails with this before anything starts. It names no write, so it is a path-less block whose
+  // only point is to offer the rerun.
+  it('treats a Launch Services refusal of open as a sandbox block (#189)', () => {
+    const app = '_LSOpenURLsWithCompletionHandler() failed with error -54.';
+    const file = '_LSOpenURLsWithCompletionHandler() failed with error -54 for the file /proj/index.html.';
+    expect(sandboxDenial(app, blocks)).toEqual({ opened: true });
+    expect(sandboxDenial(file, blocks)).toEqual({ opened: true });
+    // The person is offered the rerun, and told it was an open, not a write.
+    expect(rerunQuestion({ opened: true })).toBe(
+      'This command was blocked by the sandbox: it tried to make another app open a file or URL. Run it again without the sandbox?',
+    );
+    expect(sandboxHint({ opened: true })).toContain('from making another app open a file or URL');
+    // osascript opens nothing (its Apple Event is refused with -600); that is not a block, so no rerun is offered.
+    const osa = "execution error: Finder got an error: Application isn't running. (-600)";
+    expect(sandboxDenial(osa, blocks)).toBeUndefined();
+  });
 });
 
 describe('what a yes would also let the command do', () => {
@@ -338,6 +356,22 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
     const r = (await runCommandTool.run({ command: 'touch bin/x' }, ctx)) as ToolResult;
     expect(r.sandboxBlocked).toEqual({});
   });
+
+  // "Block, and offer to run": `open index.html` is blocked by the sandbox (Launch Services), reported as a block, and
+  // so one yes to the rerun lets it through (#189).
+  it('reports an `open` the sandbox blocked, so the rerun is offered', async () => {
+    writeFileSync(join(project, 'index.html'), '<html></html>');
+    const ctx = {
+      cwd: project,
+      config: structuredClone(DEFAULTS),
+      signal: new AbortController().signal,
+      sandbox: true,
+    };
+    const r = (await runCommandTool.run({ command: 'open index.html' }, ctx)) as ToolResult;
+    expect(r.output).toMatch(/error -54/);
+    expect(r.sandboxBlocked).toEqual({ opened: true });
+    expect(rerunQuestion(r.sandboxBlocked ?? { path: 'x' })).toContain('open a file or URL. Run it again');
+  });
 });
 
 describe('rerun prefixes', () => {
@@ -442,6 +476,8 @@ describe('rerun prefixes', () => {
       'mkdir -p /opt/x',
       'touch foo',
       'cp a /opt/x',
+      'open index.html',
+      'open -g -n /Applications/Foo.app',
       'npm install -g ./dir',
       'npm install -g ../x',
       'npm install -g --prefix / x',

@@ -139,6 +139,7 @@ function whatWasBlocked(block: SandboxBlock): string {
   const { path, offline, launch } = block;
   if (offline) return 'it was cut off from the network';
   if (launch) return `the sandbox can't start ${launch}, a setuid program`;
+  if (block.opened) return 'it tried to make another app open a file or URL';
   const guarded = guardedAttempt(block);
   if (guarded) return `it tried to ${guarded}`;
   // Without a path it may be a folder of the project that the sandbox closes (writeAreas in src/sandbox.ts).
