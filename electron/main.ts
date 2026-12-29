@@ -348,10 +348,14 @@ if (SMOKE) {
     if (launched) openHandedFolder(path);
     else handedFolders.push(path);
   });
+  // The login shell takes half a second or more, and the engine waits for it, so it is read while Electron comes up.
+  const reading = readShellEnv();
+  // launch says why it failed. Until it gets that far, a failure here must not count as one nobody handles.
+  reading.catch(() => {});
   // Not a top-level await: Electron fires `ready` only after an ES-module main script finishes evaluating.
   app
     .whenReady()
-    .then(launch)
+    .then(() => launch(reading))
     .catch((e: unknown) => {
       dialog.showErrorBox('Quail could not start', e instanceof Error ? e.message : String(e));
       app.exit(1);
@@ -377,7 +381,18 @@ function quitOnSignal(): void {
   lastSignalAt = Date.now();
 }
 
-async function launch(): Promise<void> {
+/** The login shell's environment, for the engine and the terminals. It needs only Node, so not Electron's `ready`. */
+function readShellEnv(): ReturnType<typeof loginShellEnv> {
+  return loginShellEnv({
+    shell: process.env.SHELL,
+    execPath: process.execPath,
+    home: homedir(),
+    base: process.env,
+  });
+}
+
+/** Opens the app once Electron is ready. The engine starts when `reading`, begun before that, has the environment. */
+async function launch(reading: ReturnType<typeof readShellEnv>): Promise<void> {
   // Not before `ready`: while Electron comes up it puts its own handler for these in place of any set earlier. That
   // one quits as ⌘Q does, question and all, and lets the next signal kill the app.
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, quitOnSignal);
@@ -422,12 +437,7 @@ async function launch(): Promise<void> {
   watchPower();
   registerGlobalShortcuts();
 
-  const shellEnv = await loginShellEnv({
-    shell: process.env.SHELL,
-    execPath: process.execPath,
-    home: homedir(),
-    base: process.env,
-  });
+  const shellEnv = await reading;
   if (shellEnv.source === 'fallback') {
     appendEngineLog(
       `--- ${new Date().toISOString()} The login shell's environment could not be read, so the engine has the ` +
@@ -1465,12 +1475,7 @@ function startSmokeRun(): void {
  * engine is shut down as Quit does before the terminal step.
  */
 async function runSmoke(): Promise<SmokeResult> {
-  const shellEnv = await loginShellEnv({
-    shell: process.env.SHELL,
-    execPath: process.execPath,
-    home: homedir(),
-    base: process.env,
-  });
+  const shellEnv = await readShellEnv();
   if (shellEnv.source === 'fallback') return { ok: false, reason: "the login shell's environment could not be read" };
   let stopped: (stop: EngineStopped) => void = () => {};
   const engineStops = new Promise<SmokeResult>((resolve) => {
