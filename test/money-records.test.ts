@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   closeMoneyDb();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
@@ -81,6 +82,14 @@ describe('the money file', () => {
       expect(statSync(join(folder, name)).mode & 0o777, name).toBe(0o600);
   });
 
+  it('is made readable by its owner alone again, when it was restored otherwise', () => {
+    writeFileSync(moneyDbPath(), '');
+    chmodSync(moneyDbPath(), 0o644);
+    account();
+    for (const name of ['money.db', 'money.db-wal', 'money.db-shm'])
+      expect(statSync(join(folder, name)).mode & 0o777, name).toBe(0o600);
+  });
+
   it('follows a changed path', () => {
     account();
     vi.stubEnv('QUAIL_MONEY_DB', join(folder, 'other', 'money.db'));
@@ -102,6 +111,21 @@ describe('the money file', () => {
     for (const name of names()) expect(statSync(join(backups, name)).mode & 0o777).toBe(0o600);
     vi.stubEnv('QUAIL_MONEY_DB', join(backups, names()[4]));
     expect(listAccounts().map((a) => a.name)).toEqual(['Current']);
+  });
+
+  it('keeps the copy just made as the newest when the clock was set back', () => {
+    const backups = join(dirname(moneyDbPath()), 'money-backups');
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-05-01T10:00:00Z') });
+    account();
+    for (let i = 0; i < 5; i++) backUpMoney();
+    const before = readdirSync(backups).sort();
+    writeFileSync(join(backups, 'money-mine.db'), '');
+    vi.setSystemTime(new Date('2026-05-01T10:00:00Z'));
+    backUpMoney();
+    const made = readdirSync(backups).filter((name) => !before.includes(name) && name !== 'money-mine.db');
+    expect(made).toHaveLength(1);
+    expect(made[0] > before[4]).toBe(true);
+    expect(readdirSync(backups).sort()).toEqual([...before.slice(1), made[0], 'money-mine.db'].sort());
   });
 
   it('has nothing to back up before it exists', () => {

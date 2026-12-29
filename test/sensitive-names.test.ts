@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dataDir } from '../src/paths';
 import { writeAskReason } from '../src/tools/fs';
 import { isToolPicturePath, runsLaterReason, secretPathReason } from '../src/tools/sensitive';
@@ -66,6 +66,8 @@ describe('isToolPicturePath', () => {
 });
 
 describe('the money records are secret', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it.each(['money.db', 'money.db-wal', 'money.db-shm', 'money.db-journal', 'money-backups', 'money-backups/a.db'])(
     '%s in the data folder',
     (name) => {
@@ -78,6 +80,5 @@ describe('the money records are secret', () => {
     vi.stubEnv('QUAIL_MONEY_DB', join(folder, 'mine.sqlite'));
     expect(secretPathReason(join(folder, 'mine.sqlite'))).toMatch(/money records/);
     expect(secretPathReason(join(folder, 'money-backups', 'a.db'))).toMatch(/money records/);
-    vi.unstubAllEnvs();
   });
 });

@@ -9,8 +9,8 @@ import { refuseRealSockets, refusingRealServers, takeRefusals } from './real-ser
  * Runs before every test file: a fresh temp HOME with quail's config and data directories inside it, so no test can
  * read or write the developer's real ~/.config/quail or ~/.local/share/quail, or pick up their config.toml and keys.
  * Plain assignments, not vi.stubEnv, so a test's vi.unstubAllEnvs() comes back to these values, not the real ones.
- * QUAIL_DB, QUAIL_PROFILES_DIR and QUAIL_VOICE_DIR are cleared so a value exported in the developer's shell can't
- * leak in.
+ * QUAIL_DB, QUAIL_MONEY_DB, QUAIL_PROFILES_DIR and QUAIL_VOICE_DIR are cleared so a value exported in the
+ * developer's shell can't leak in.
  */
 const home = mkdtempSync(join(tmpdir(), 'quail-test-home-'));
 const config = join(home, '.config');
@@ -31,6 +31,7 @@ process.env.QUAIL_OLLAMA_BIN = join(home, 'no-ollama');
 // No test makes a schedule in the developer's launchd or shows a notification: one that tries fails.
 refuseRealMac(home);
 delete process.env.QUAIL_DB;
+delete process.env.QUAIL_MONEY_DB;
 delete process.env.QUAIL_PROFILES_DIR;
 delete process.env.QUAIL_VOICE_DIR;
 

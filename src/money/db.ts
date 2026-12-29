@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, openSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { moneyBackupsDir, moneyDbPath } from '../paths';
@@ -54,6 +54,7 @@ export function getMoneyDb(): DatabaseSync {
   // SQLite gives the -wal and -shm files the database's own mode, so creating it 0600 first keeps all three private.
   ensurePrivateDir(dirname(path));
   closeSync(openSync(path, 'a', PRIVATE_FILE_MODE));
+  chmodSync(path, PRIVATE_FILE_MODE); // the mode above is for a new file; one restored from elsewhere may be looser
   const handle = new sqlite.DatabaseSync(path, { timeout: BUSY_TIMEOUT_MS });
   try {
     // SQLite's own lower() folds ASCII letters only, and a search for CAFÉ is to find Café.
@@ -68,6 +69,7 @@ export function getMoneyDb(): DatabaseSync {
   return handle;
 }
 
+/** Closes the database, which also folds the write-ahead log back into it. getMoneyDb opens it again if needed. */
 export function closeMoneyDb(): void {
   const handle = open?.handle;
   open = undefined;
@@ -95,19 +97,33 @@ function inTransactionOn<T>(handle: DatabaseSync, work: () => T): T {
 /** How many backups are kept. */
 const BACKUPS_KEPT = 5;
 
+/** A backup's file name, which is its time and so sorts by age. Other files in the folder are left alone. */
+const BACKUP_NAME = /^money-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z\.db$/;
+
+const backupName = (at: number) => `money-${new Date(at).toISOString().replace(/[:.]/g, '-')}.db`;
+
+const backupTime = (name: string) => Date.parse(name.replace(BACKUP_NAME, '$1T$2:$3:$4.$5Z'));
+
+/** The backups in `folder`, oldest first. */
+const backupsIn = (folder: string) =>
+  readdirSync(folder)
+    .filter((name) => BACKUP_NAME.test(name))
+    .sort();
+
 /**
  * Copy the database into money-backups/ beside it and drop all but the newest five: it is the only copy of what was
- * typed. Does nothing when there is no database yet.
+ * typed. Does nothing when there is no database yet. Call it before a transaction, not inside inMoneyTransaction:
+ * SQLite refuses to VACUUM there.
  */
 export function backUpMoney(): void {
   if (!existsSync(moneyDbPath())) return;
   const folder = moneyBackupsDir();
   ensurePrivateDir(folder);
-  // Named by the time, so names sort by age; two in one millisecond take the next one.
-  let at = Date.now();
-  const named = () => join(folder, `money-${new Date(at).toISOString().replace(/[:.]/g, '-')}.db`);
-  while (existsSync(named())) at++;
-  const copy = named();
+  // Later than the newest there is, also after the clock was set back or within one millisecond, so that the pruning
+  // below never takes the copy just made.
+  const newest = backupsIn(folder).at(-1);
+  const at = Math.max(Date.now(), (newest && backupTime(newest) + 1) || 0);
+  const copy = join(folder, backupName(at));
   // VACUUM INTO accepts an empty file, and one made 0600 first stays private.
   closeSync(openSync(copy, 'wx', PRIVATE_FILE_MODE));
   try {
@@ -116,8 +132,7 @@ export function backUpMoney(): void {
     rmSync(copy, { force: true }); // half a copy must not push a whole one out
     throw e;
   }
-  const backups = readdirSync(folder).filter((name) => /^money-.*\.db$/.test(name));
-  for (const name of backups.sort().slice(0, -BACKUPS_KEPT)) rmSync(join(folder, name), { force: true });
+  for (const name of backupsIn(folder).slice(0, -BACKUPS_KEPT)) rmSync(join(folder, name), { force: true });
 }
 
 /** Whether an account exists. Never creates the file, so asking leaves no trace for someone without money records. */

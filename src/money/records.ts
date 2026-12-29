@@ -29,6 +29,7 @@ const run = (sql: string, ...values: Value[]) =>
 /** Whether the statement changed a row. */
 const changed = (sql: string, ...values: Value[]) => run(sql, ...values).changes > 0;
 
+/** Every account, oldest first, each with its latest balance. */
 export function listAccounts(): Account[] {
   type Row = { id: number; name: string; kind: AccountKind; cents: number | null; day: string | null };
   return all<Row>(
@@ -172,6 +173,7 @@ export function unpairTransfer(id: number): boolean {
   );
 }
 
+/** Every rule, by merchant. */
 export function listRules(): Rule[] {
   return all<Rule>('SELECT id, merchant, category FROM rules ORDER BY merchant').map((row) => ({ ...row }));
 }
@@ -198,10 +200,12 @@ export function saveRule({ merchant, category }: { merchant: string; category: s
   });
 }
 
+/** Removes the rule; the rows it categorised keep their category. Whether there was one. */
 export function removeRule(id: number): boolean {
   return changed('DELETE FROM rules WHERE id = ?', id);
 }
 
+/** The monthly limits, by category. */
 export function listBudgets(): Budget[] {
   return all<Budget>('SELECT category, cents FROM budgets ORDER BY category').map((row) => ({ ...row }));
 }
@@ -218,6 +222,7 @@ export function setBudget(category: string, cents: number | null): void {
     );
 }
 
+/** Every holding, oldest first. */
 export function listHoldings(): Holding[] {
   return all<Holding>(
     'SELECT id, account_id AS accountId, symbol, units, cost_cents AS costCents FROM holdings ORDER BY id',
@@ -237,6 +242,7 @@ export function saveHolding(holding: Omit<Holding, 'id'> & { id?: number }): Hol
   return { id, accountId, symbol, units, costCents };
 }
 
+/** Removes the holding. Whether there was one. */
 export function removeHolding(id: number): boolean {
   return changed('DELETE FROM holdings WHERE id = ?', id);
 }
