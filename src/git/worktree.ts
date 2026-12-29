@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { realRoot, realTarget, within } from '../pathutil';
-import { confinement, isOpenToAll } from '../sandbox';
+import { linkProblem, realRoot, realTarget, within } from '../pathutil';
+import { confinement, isOpenToAll, stoppedByAnotherSandbox } from '../sandbox';
 import { singleQuoted } from '../tools/registry';
 import { childEnv } from '../util/childenv';
 import { readSmallFile } from '../util/smallfile';
@@ -46,10 +46,15 @@ const BRANCH_STORES = [
  * The same for git's words that make or delete a branch. The hook that git has for it (reference-transaction) is off.
  * `common` is the repository's own folder as it was found to be the project's: a command that was left running can lead
  * `.git` to another repository at any moment, and git may write in none but this one.
+ *
+ * git is told that folder too, and doesn't look for it again: one without a switch for that event (ALWAYS in
+ * src/git/ask.ts) starts a hook that comes after the look at the config, and what it may write here is the config of the
+ * project's repository. In there only who can write that anyway can name one.
  */
 function changeBranch(root: string, common: string, args: string[]): string {
   const changes = BRANCH_STORES.map((name) => join(common, name));
-  return askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changes }).trim();
+  const repository = { GIT_DIR: common };
+  return askGitSync(root, ['branch', ...args], { timeoutMs: GIT_TIMEOUT_MS, changes, repository }).trim();
 }
 
 /**
@@ -211,8 +216,8 @@ function checkBranchName(root: string, name: string, safe: string): void {
 }
 
 /**
- * Git's own reason for a failed command, or the last words of a program it started, without the command line and hints
- * Node's error message puts round it: that would be the whole sandbox.
+ * Git's own reason for a failed command, or the last words of a program that it or quail started, without the command
+ * line and hints Node's error message puts round it: that would be the whole sandbox.
  */
 function gitReason(e: unknown): string {
   const { stderr, status, message, code } = e as Error & {
@@ -222,16 +227,13 @@ function gitReason(e: unknown): string {
   };
   if (code === 'ETIMEDOUT') return `it took longer than ${GIT_TIMEOUT_MS / 1000} seconds`;
   const said = String(stderr ?? '');
-  const reason = said.match(/^fatal: (.*)$/m)?.[1] ?? said.split('\n').filter(Boolean).at(-1);
+  // A hook or filter that starts a sandbox of its own gets these words too, in quail's.
+  const stopped =
+    /sandbox_apply: Operation not permitted/.test(said) && stoppedByAnotherSandbox('start one of its own');
+  if (stopped) return stopped;
+  // Git ends the line with a semicolon when a hint follows on the next.
+  const reason = said.match(/^fatal: (.*?);?$/m)?.[1] ?? said.split('\n').filter(Boolean).at(-1);
   return reason ?? (typeof status === 'number' ? `git ended with exit code ${status}` : message.split('\n')[0]!);
-}
-
-/**
- * Throws when a link is in the place of a worktree or of a folder on the way there. A session may write all of the
- * folder it runs in, so a link that a command left there would open the folder that it leads to.
- */
-function refuseLink(path: string): void {
-  if (realTarget(path) !== path) throw new Error(`${path} is a link, or lies in a folder that is a link`);
 }
 
 /**
@@ -287,7 +289,10 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   const branch = `quail/${safe}`;
   checkBranchName(root, name, safe);
   const path = join(all, safe);
-  refuseLink(path);
+  // A session may write all of the folder it runs in, so a link that a command left there would open the folder that it
+  // leads to.
+  const problem = linkProblem(path);
+  if (problem) throw new Error(`--worktree can't be used in ${root}: ${problem}`);
   const sub = relative(root, cwd);
 
   const checkout = checkoutAt(root);
@@ -298,6 +303,11 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     throw new Error(
       `--worktree can't be used in ${root}: its .git leads to ${common}, and that repository doesn't have this folder as a checkout. A command may have changed .git, so look at it first${ownersRemedy(checkout)}`,
     );
+  const gitDir = gitDirOf(common, path);
+  const isThere = gitDir !== undefined && existsSync(path);
+  // One that is there can be gone back into: git writes nothing for that.
+  const stopped = isThere ? undefined : stoppedByAnotherSandbox('have git fill a worktree with files');
+  if (stopped) throw new Error(`--worktree can't be used in ${root}: ${stopped}. Start quail outside of that sandbox`);
   excludeWorktrees(checkout);
 
   let base: string;
@@ -306,8 +316,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   } catch {
     throw new Error('--worktree needs at least one commit');
   }
-  const gitDir = gitDirOf(common, path);
-  if (gitDir && existsSync(path)) {
+  if (isThere) {
     // Re-entering an existing worktree by name.
     return { cwd: existingFolder(path, sub), path, branch, base: sharedCommit(path, gitDir, base), root };
   }
@@ -321,7 +330,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     // Both are git's to make, but in the sandbox it can't: they hold other worktrees too.
     const folders = [all, join(common, 'worktrees')];
     makeFolders([join(root, '.quail'), folders[1]!], folders);
-    makeBranch(checkout, branch);
+    makeBranch(checkout, branch, base);
     git(root, ['worktree', 'add', path, branch]);
   } catch (e) {
     // git takes back a worktree that it couldn't fill with files, but for the folder itself, which its sandbox keeps in
@@ -336,32 +345,40 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
 }
 
 /**
- * Makes the session's branch at HEAD, unless it is there: `worktree add -b` would have git write the project's config for
- * it (branch.autoSetupMerge), which is closed in the sandbox.
+ * Makes the session's branch at the commit `base`, unless it is there: `worktree add -b` would have git write the
+ * project's config for it (branch.autoSetupMerge), which is closed in the sandbox.
  */
-function makeBranch({ root, common }: Checkout, branch: string): void {
+function makeBranch({ root, common }: Checkout, branch: string, base: string): void {
   try {
-    ask(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+    ask(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { GIT_DIR: common });
   } catch {
-    changeBranch(root, common, ['--no-track', branch, 'HEAD']);
+    changeBranch(root, common, ['--no-track', branch, base]);
   }
 }
 
 /** More than anyone writes by hand in a list of names. */
 const MAX_EXCLUDE = 1024 * 1024;
 
-/** Keeps the worktrees out of the main checkout's `git status`. */
+/** The line that keeps the worktrees out of the main checkout's `git status`. */
+const EXCLUDED = '.quail/worktrees/';
+
+/** Adds that line where it is missing. Throws a sentence when it can't. */
 function excludeWorktrees({ root, common }: Checkout): void {
   const info = join(common, 'info');
   const exclude = join(info, 'exclude');
+  const refusal = (why: string) =>
+    new Error(`--worktree can't be used in ${root}: quail adds a line to ${exclude}, and ${why}`);
   // A command can have put a pipe there, and quail would wait for good, deaf to Ctrl-C.
   const found = readSmallFile(exclude, MAX_EXCLUDE) ?? { text: '' };
-  if ('problem' in found)
-    throw new Error(`--worktree can't be used in ${root}: quail adds a line to ${exclude}, and ${found.problem}`);
+  if ('problem' in found) throw refusal(found.problem);
   const current = found.text;
-  if (current.split('\n').includes('.quail/worktrees/')) return;
-  const line = `${current && !current.endsWith('\n') ? '\n' : ''}.quail/worktrees/`;
-  writeWithin([info, exclude], '/bin/mkdir -p -- "$1" && printf "%s\\n" "$3" >> "$2"', [info, exclude, line]);
+  if (current.split('\n').includes(EXCLUDED)) return;
+  const line = `${current && !current.endsWith('\n') ? '\n' : ''}${EXCLUDED}`;
+  try {
+    writeWithin([info, exclude], '/bin/mkdir -p -- "$1" && printf "%s\\n" "$3" >> "$2"', [info, exclude, line]);
+  } catch (e) {
+    throw refusal(`${gitReason(e)}. You can add it yourself: ${EXCLUDED}`);
+  }
 }
 
 /** How many names `finishWorktree` lists before saying "and N more". */
@@ -377,6 +394,8 @@ interface InWorktree {
   repository: Repository;
   /** The folder of the repository that has the worktree, whatever the project's `.git` leads to by now. */
   common: string;
+  /** Whether the owner told git to leave the worktree alone (`git worktree lock`). */
+  isLocked: boolean;
 }
 
 /**
@@ -386,7 +405,8 @@ interface InWorktree {
  * goes with the worktree: the project's may be anywhere, and is closed to what a session may have planted.
  */
 function gitIn(w: Worktree): InWorktree {
-  refuseLink(w.path);
+  const problem = linkProblem(w.path);
+  if (problem) throw new Error(problem);
   const common = gitFolder(w.root, '--git-common-dir');
   const gitDir = gitDirOf(common, w.path);
   if (!gitDir) throw new Error("git doesn't list it as a worktree of the project");
@@ -394,7 +414,8 @@ function gitIn(w: Worktree): InWorktree {
   const inSandbox = gitWithPrograms(w.path, [gitDir], { isNew: false });
   const git: RunGit = (folder, args, repo) =>
     inSandbox(folder, ['-c', `lfs.storage=${join(gitDir, 'lfs')}`, ...args], repo);
-  return { ask: (args) => ask(w.path, args, repository), git, repository, common };
+  const isLocked = existsSync(join(gitDir, 'locked'));
+  return { ask: (args) => ask(w.path, args, repository), git, repository, common, isLocked };
 }
 
 /** Whether something in the worktree isn't committed. Both options are the owner's to set otherwise, for their eyes. */
@@ -441,7 +462,7 @@ function headNote(w: Worktree, { ask }: InWorktree): string {
   if (onBranch === w.branch) return '';
   if (onBranch) return `\n  HEAD is on ${onBranch}, not ${w.branch}; what ${w.branch} holds is kept`;
   const sha = ask(['rev-parse', '--short=8', 'HEAD']);
-  return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${w.path} branch <name> ${sha}`;
+  return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${singleQuoted(w.path)} branch <name> ${sha}`;
 }
 
 /** Why a filter may have failed that keeps its files in a folder that the config names: that one is closed to it. */
@@ -455,9 +476,8 @@ function closedStoreNote(root: string, common: string): string {
 
 /** Remove the worktree if nothing happened in it; otherwise keep it and say how to merge. */
 export function finishWorktree(w: Worktree): { removed: boolean; message: string } {
-  const discard = `git worktree remove --force ${w.path} && git branch -D ${w.branch}`;
   const kept = (message: string) => ({ removed: false, message });
-  let inside: InWorktree;
+  let inside: InWorktree | undefined;
   let dirty: boolean;
   let ahead: number;
   let ignored: string[];
@@ -467,10 +487,12 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     ahead = ownCommits(w, inside);
     ignored = ignoredFiles(w, inside);
   } catch (e) {
+    const discard = discardCommand(w, inside);
     return kept(
       `worktree kept at ${w.path}: couldn't check it for changes (${gitReason(e)})\n  look at it yourself, then discard it if nothing's needed: ${discard}`,
     );
   }
+  const discard = discardCommand(w, inside);
   if (!dirty && !ahead && ignored.length) {
     const shown = ignored.slice(0, SHOWN_IGNORED).join(', ');
     const more = ignored.length - SHOWN_IGNORED;
@@ -483,8 +505,15 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     .filter(Boolean)
     .join(' and ');
   return kept(
-    `worktree kept (${what}): ${w.path}${safely(() => headNote(w, inside))}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: ${discard}`,
+    `worktree kept (${what}): ${w.path}${safely(() => headNote(w, inside))}\n  ${dirty ? `commit there (git -C ${singleQuoted(w.path)} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: ${discard}`,
   );
+}
+
+/** What the owner types to throw a worktree away. One `--force` isn't enough for git to remove a locked one. */
+function discardCommand(w: Worktree, inside: InWorktree | undefined): string {
+  const path = singleQuoted(w.path);
+  const unlock = inside?.isLocked ? `git worktree unlock ${path} && ` : '';
+  return `${unlock}git worktree remove --force ${path} && git branch -D ${w.branch}`;
 }
 
 /** Removes a worktree in which nothing was done. Git looks once more, and refuses one that is locked or has submodules. */

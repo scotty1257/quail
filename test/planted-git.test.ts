@@ -9,10 +9,11 @@ import { type ChangesSource, readChanges } from '../src/interaction/changes';
 import { listMentionPaths } from '../src/interaction/mentionpaths';
 import { findServer, SERVERS } from '../src/lsp/find';
 import { listProjectFiles, projectFiles } from '../src/repo/project';
-import { canSandbox, spawnSandboxed } from '../src/sandbox';
+import { spawnSandboxed } from '../src/sandbox';
 import { isProjectTrusted, loadSettings, trustProject } from '../src/settings';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir, tempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, plantScript, ranIn, repository, stubGitConfig, touch, WAYS } from './planted-git';
 
 /*
@@ -237,7 +238,7 @@ describe('a submodule that names programs', () => {
 });
 
 // The whole way: the planting is a command's, in the sandbox that auto mode runs it in.
-describe.runIf(canSandbox)('a command in the sandbox that plants programs', () => {
+describe.runIf(canStartSandbox)('a command in the sandbox that plants programs', () => {
   it('gets none of them started outside it', async () => {
     const dir = repository();
     // A PATH folder is closed to the sandbox, wherever it is.

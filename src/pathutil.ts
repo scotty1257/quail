@@ -149,5 +149,17 @@ export function onTheWay(abs: string): { links: string[]; folders: string[] } {
   return { links: [...links], folders: [...folders] };
 }
 
+/**
+ * Why quail writes nothing at `path`, an absolute one without links in it as far as quail knew: a sentence for the owner
+ * that names the link which is there now, or on the way there. Undefined when there is none.
+ */
+export function linkProblem(path: string): string | undefined {
+  if (realTarget(path) === path) return undefined;
+  const [link] = onTheWay(path).links;
+  // A loop, or a folder that is closed to quail.
+  if (!link) return `quail can't tell where ${path} is`;
+  return `${link} is a link. quail writes nothing through one, as a command may have put it there: put a real file or folder in its place`;
+}
+
 /** The project root's real path (temp dirs on macOS are under /var, a symlink to /private/var). */
 export const realRoot = (cwd: string) => realTarget(resolve(cwd)) ?? resolve(cwd);

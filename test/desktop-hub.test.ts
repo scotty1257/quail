@@ -30,6 +30,7 @@ import { activeRecords, addRecord } from '../src/store/memory';
 import { FakeOllama, held } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
 import { NO_LOCAL_SERVER } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
@@ -242,7 +243,7 @@ describe('the session hub', () => {
 
   // quail web and the desktop app hold their conversations here, so this covers both: the hub's run_command is judged
   // by the terminal's own classifier (src/tools/classify.ts), whichever shell $SHELL is.
-  it.each([
+  it.skipIf(isRunInSandbox).each([
     ['hidden behind zsh syntax', 'true &!find a.txt -delete', 'recursive/forced delete'],
     ["under Homebrew's name for it", 'gfind a.txt -delete', 'recursive/forced delete'],
     // In the test's own home: a line that doesn't ask is run here.

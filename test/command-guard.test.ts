@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFile, readFileSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canSandbox, KILL_GRACE_MS, LOOK_AGAIN_MS } from '../src/sandbox';
+import { KILL_GRACE_MS, LOOK_AGAIN_MS } from '../src/sandbox';
 import { runHooks, runShell } from '../src/settings';
 import { jobsTool, killAllJobs, killJob, runCommandTool, runningJobs, startJob } from '../src/tools/shell';
 import { realTempDir, tempDir, toolCtx } from './helpers';
+import { canStartSandbox, isRunInSandbox } from './own-sandbox';
 
 /*
  * What becomes of a command's processes when quail ends (#518), and of the guard that sees to them. quail stops its
@@ -97,7 +98,7 @@ describe('when quail ends', () => {
     ['a command quail waits for', STUBBORN, { background: false }],
     ['a shell part of a custom command', STUBBORN, { background: false, shellPart: true }],
   ];
-  if (canSandbox) cases.push(['a sandboxed background command', STUBBORN, { background: true, sandbox: true }]);
+  if (canStartSandbox) cases.push(['a sandboxed background command', STUBBORN, { background: true, sandbox: true }]);
   if (existsSync('/bin/dash')) cases.push(['a command of dash', STUBBORN, { background: true, shell: '/bin/dash' }]);
 
   it.each(cases)(
@@ -214,13 +215,17 @@ describe('the guard of a command', () => {
     expect(output).toBe('waited\n[exit 0]');
   }, 20_000);
 
-  it('does not name the command, so that a command which stops others by name leaves it alone', async () => {
-    const job = startJob('sleep 30; echo some-dev-server', tempDir('guard-name'), false);
-    expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
-    const args = execFileSync('ps', ['-o', 'args=', '-p', String(guardsOf(job.pid!)[0])], { encoding: 'utf8' });
-    expect(args).toContain('quail-guard');
-    expect(args).not.toContain('some-dev-server');
-  }, 20_000);
+  it.skipIf(isRunInSandbox)(
+    'does not name the command, so that a command which stops others by name leaves it alone',
+    async () => {
+      const job = startJob('sleep 30; echo some-dev-server', tempDir('guard-name'), false);
+      expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
+      const args = execFileSync('ps', ['-o', 'args=', '-p', String(guardsOf(job.pid!)[0])], { encoding: 'utf8' });
+      expect(args).toContain('quail-guard');
+      expect(args).not.toContain('some-dev-server');
+    },
+    20_000,
+  );
 
   it('takes the command with it when it is killed: a command is never without one', async () => {
     const job = startJob('sleep 30', tempDir('guard-killed'), false);

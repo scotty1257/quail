@@ -41,7 +41,7 @@ import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { jobState, jobsTool, runCommandTool, startJob } from '../src/tools/shell';
 import { closeSpeech, synthesize } from '../src/voice/tts';
-import { attachDevice, diskImage, fatImageFile, mountOn, mountsIn, unmountAll } from './disk-image';
+import { attachDevice, attachVolume, diskImage, fatImageFile, mountOn, mountsIn, unmountAll } from './disk-image';
 import { closedFolder, realTempDir } from './helpers';
 import { git, stubGitConfig } from './planted-git';
 
@@ -142,7 +142,7 @@ describe('the sandbox profile and PATH', () => {
     expect(sandboxProfile(project)).not.toContain('(deny file-write* (');
   });
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses a real sandboxed write into a PATH folder inside the project',
     async () => {
       vi.stubEnv('PATH', [join(project, 'bin'), '/usr/bin', '/bin'].join(':'));
@@ -157,7 +157,7 @@ describe('the sandbox profile and PATH', () => {
     10_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses a real sandboxed rename of a folder above a PATH folder',
     async () => {
       mkdirSync(join(project, 'tools', 'bin'), { recursive: true });
@@ -220,7 +220,7 @@ describe('what is private', () => {
     onTestFinished(() => lookups.mockRestore());
     const places = PRIVATE_LIBRARY.map(({ path }) => join(home, 'Library', path));
     const forOwnPrograms = (cwd: string) => confinement(cwd, []);
-    for (const profileFor of [sandboxProfile, readingProfile, ...(canSandbox ? [forOwnPrograms] : [])]) {
+    for (const profileFor of [sandboxProfile, readingProfile, ...(canStartSandbox ? [forOwnPrograms] : [])]) {
       lookups.mockClear();
       profileFor(project);
       const asked = lookups.mock.calls.map(([path]) => path);
@@ -239,7 +239,7 @@ describe('what is private', () => {
     }
   });
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     "can't be read by a script, by its path or through a link",
     async () => {
       const files = [...PRIVATE_LIBRARY.map(({ path }) => join(home, 'Library', path, 'x.db')), ...own()];
@@ -258,7 +258,7 @@ describe('what is private', () => {
     30_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     "leaves ~/.ssh and the rest of the home folder readable, and the size of quail's own files in sight",
     async () => {
       write(join(home, '.ssh', 'config'), 'Host example');
@@ -279,7 +279,7 @@ describe('what is private', () => {
     30_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'is closed to a command that only reads too, in the home folder as well, and nothing else is',
     async () => {
       write(join(home, '.ssh', 'config'), 'Host example');
@@ -307,12 +307,12 @@ describe('what is private', () => {
     30_000,
   );
 
-  it.runIf(canSandbox)('is closed to one that reads in the background', async () => {
+  it.runIf(canStartSandbox)('is closed to one that reads in the background', async () => {
     const { output } = await reading({ command: `cat ${mailPasswordPath()}`, background: true });
     expect(output).toMatch(/not permitted/);
   });
 
-  it.runIf(canSandbox)('and what such a command prints about a refusal is not taken for one', async () => {
+  it.runIf(canStartSandbox)('and what such a command prints about a refusal is not taken for one', async () => {
     writeFileSync(join(project, 'build.log'), "Error: EPERM: operation not permitted, mkdir '/opt/x'\n");
     const { output, isError, sandboxBlocked } = await reading({ command: 'cat build.log' });
     expect(output).toBe("Error: EPERM: operation not permitted, mkdir '/opt/x'\n[exit 0]");
@@ -327,7 +327,7 @@ describe('what is private', () => {
   const leftOut = (output: string) =>
     /\[note: quail keeps commands that run unasked out of (.*?)\. A total or a list is without/.exec(output)?.[1];
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'is told to be missing from a total or a list, however the command got there',
     async () => {
       symlinkSync('../Library', join(project, 'up'));
@@ -379,25 +379,28 @@ describe('what is private', () => {
     60_000,
   );
 
-  it.runIf(canSandbox)('is told so of a command in the background too, and not of one that was allowed', async () => {
-    const started = await reading({ command: 'du -sh .', background: true }, home);
-    expect(leftOut(started.output), started.output).toContain('your messages');
-    const finished = async (sandbox: 'reads' | false) => {
-      const job = startJob('sleep 0.2; du -sh .', home, sandbox);
-      await vi.waitFor(() => expect(jobState(job)).toMatch(/exited/), 5000);
-      return job.id;
-    };
-    const newOutput = async (id: number) =>
-      ((await jobsTool.run({ action: 'output', id }, ctx(home) as never)) as ToolResult).output;
-    const confined = await finished('reads');
-    expect(leftOut(await newOutput(confined))).toContain('your messages');
-    expect(leftOut(await newOutput(confined))).toBeUndefined();
-    expect(leftOut(await newOutput(await finished(false)))).toBeUndefined();
-    const allowed = (await runCommandTool.run({ command: 'du -sh .' } as never, ctx(home) as never)) as ToolResult;
-    expect(leftOut(allowed.output)).toBeUndefined();
-  });
+  it.runIf(canStartSandbox)(
+    'is told so of a command in the background too, and not of one that was allowed',
+    async () => {
+      const started = await reading({ command: 'du -sh .', background: true }, home);
+      expect(leftOut(started.output), started.output).toContain('your messages');
+      const finished = async (sandbox: 'reads' | false) => {
+        const job = startJob('sleep 0.2; du -sh .', home, sandbox);
+        await vi.waitFor(() => expect(jobState(job)).toMatch(/exited/), 5000);
+        return job.id;
+      };
+      const newOutput = async (id: number) =>
+        ((await jobsTool.run({ action: 'output', id }, ctx(home) as never)) as ToolResult).output;
+      const confined = await finished('reads');
+      expect(leftOut(await newOutput(confined))).toContain('your messages');
+      expect(leftOut(await newOutput(confined))).toBeUndefined();
+      expect(leftOut(await newOutput(await finished(false)))).toBeUndefined();
+      const allowed = (await runCommandTool.run({ command: 'du -sh .' } as never, ctx(home) as never)) as ToolResult;
+      expect(leftOut(allowed.output)).toBeUndefined();
+    },
+  );
 
-  it.runIf(canSandbox)('is named when a script opens it by a path from its own folder', async () => {
+  it.runIf(canStartSandbox)('is named when a script opens it by a path from its own folder', async () => {
     mkdirSync(join(project, 'sub'));
     const messages = join(home, 'Library', 'Messages');
     writeFileSync(join(project, 'fetch.sh'), 'read -r x < ../Library/Messages/x.db\n');
@@ -429,7 +432,7 @@ describe('what is private', () => {
     'cat link',
   ];
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'is named when the sandbox stopped the script from a write too, whichever program was to read it',
     async () => {
       symlinkSync('../Library/Messages/x.db', join(project, 'link'));
@@ -469,7 +472,7 @@ describe('what is private', () => {
     expect(sandboxBlocksWrite('/Users/nobody-here/.local/share/quail', `${dirname(dbPath())}/other.txt`)).toBe(false);
   });
 
-  it.runIf(canSandbox)('is not changed or moved by a command in the folder it is in', async () => {
+  it.runIf(canStartSandbox)('is not changed or moved by a command in the folder it is in', async () => {
     const cwd = dirname(dbPath());
     const setAside = 'quail.db.corrupt-2027-01-01T10-00-00-000Z';
     const command = `echo x > other.txt; echo x > quail.db; mv recall gone; rm -rf kept; mv ${setAside} z; cat z`;
@@ -511,7 +514,7 @@ describe('what is private', () => {
     expect(stdout).toBe('Operation not permitted');
   });
 
-  it.runIf(canSandbox)('is not read under another name for the folder above it', async () => {
+  it.runIf(canStartSandbox)('is not read under another name for the folder above it', async () => {
     const support = join(home, 'Library', 'Application Support');
     const command = 'mv Google g2; cat g2/Chrome/x.db Google/Chrome/x.db';
     const result = (await runCommandTool.run({ command } as never, ctx(support, true) as never)) as { output: string };
@@ -638,7 +641,7 @@ describe("quail's settings", () => {
   });
 
   it
-    .runIf(canSandbox)
+    .runIf(canStartSandbox)
     .each([
       'cp new.toml qu*.toml',
       'D=quail; cp new.toml $D.toml',
@@ -655,13 +658,13 @@ describe("quail's settings", () => {
     expect(sandboxBlocked, output).toBeDefined();
   });
 
-  it.runIf(canSandbox)('leave the rest of their folder writable', async () => {
+  it.runIf(canStartSandbox)('leave the rest of their folder writable', async () => {
     const { output } = await run('cp new.toml other.toml && mkdir vim && mv new.toml vim/ && cat quail.toml');
     expect(output).toBe('old = 1\n[exit 0]');
     expect(existsSync(join(dotfiles, 'vim', 'new.toml'))).toBe(true);
   });
 
-  it.runIf(canSandbox)('are not exchanged for others by a new link, nor is the database', async () => {
+  it.runIf(canStartSandbox)('are not exchanged for others by a new link, nor is the database', async () => {
     const folder = dirname(configPath());
     writeFileSync(join(folder, 'mine.toml'), 'new = 1\n');
     await run('rm -f c*.toml; mv mine.toml c*.toml; ln -sf mine.toml c*.toml', folder);
@@ -682,7 +685,7 @@ describe("quail's settings", () => {
   });
 
   /** Exchanges a link that isn't the first of those on the way to the settings, nor the file they lead to. */
-  it.runIf(canSandbox).each([
+  it.runIf(canStartSandbox).each([
     {
       way: 'links that lead from one to the next',
       links: {
@@ -784,7 +787,7 @@ describe('the project folder itself', () => {
   }
 
   // The next command's sandbox would open the folder that the link leads to.
-  it.runIf(canSandbox).each([
+  it.runIf(canStartSandbox).each([
     ['removed', 'cd / && rm -rf "$P" && ln -s "$OUT" "$P"'],
     ['moved to a temp folder', 'cd / && mv "$P" "$AWAY/p"; ln -sfn "$OUT" "$P"'],
     ['removed by its parent when it is empty', 'cd / && rmdir "$P"; ln -s "$OUT" "$P"'],
@@ -802,7 +805,7 @@ describe('the project folder itself', () => {
   });
 
   // The caches are closed to no command, and the sandbox goes by where a link in the place of one leads.
-  it.runIf(canSandbox)('is not the way out through a link in the place of a cache, there or not', async () => {
+  it.runIf(canStartSandbox)('is not the way out through a link in the place of a cache, there or not', async () => {
     const { project, outside } = closedProject();
     const own = join(dirname(project), 'home');
     mkdirSync(join(own, '.npm'), { recursive: true });
@@ -820,7 +823,7 @@ describe('the project folder itself', () => {
   });
 
   // quail gives such a program the folder by its real path, and has to see a link there in the look that opens it.
-  it.runIf(canSandbox)('is not exchanged for a link while quail makes the sandbox of a program of its own', () => {
+  it.runIf(canStartSandbox)('is not exchanged for a link while quail makes the sandbox of a program of its own', () => {
     const { project, outside } = closedProject();
     const look = realpathSync.native;
     const looks = vi.spyOn(realpathSync, 'native').mockImplementation(((path: string) => {
@@ -840,7 +843,7 @@ describe('the project folder itself', () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
-  it.runIf(canSandbox)('can be emptied, filled again and given another mode and time', async () => {
+  it.runIf(canStartSandbox)('can be emptied, filled again and given another mode and time', async () => {
     const { project } = closedProject();
     mkdirSync(join(project, 'src'));
     const command = 'rm -rf src && mkdir -p src/a && mv src lib && touch . && chmod 755 . && cp -R lib again && ls';
@@ -866,7 +869,7 @@ describe("the project's own .git", () => {
   beforeEach(() => void stubGitConfig());
 
   // git takes the folder for one of the repository above it then, and quail would give it what the owner saved for that.
-  it.runIf(canSandbox)('stays in a folder of another repository, and all in it can change', async () => {
+  it.runIf(canStartSandbox)('stays in a folder of another repository, and all in it can change', async () => {
     const outer = mkdtempSync(join(__dirname, '.projects-'));
     onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
     init(outer);
@@ -887,7 +890,7 @@ describe("the project's own .git", () => {
     expect(sandboxBlocksWrite(project, join(project, '.git', 'config'))).toBe(false);
   });
 
-  it.runIf(canSandbox)('stays there under a language server too, which runs what a command planted', async () => {
+  it.runIf(canStartSandbox)('stays there under a language server too, which runs what a command planted', async () => {
     const outer = mkdtempSync(join(__dirname, '.projects-'));
     onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
     init(outer);
@@ -897,14 +900,14 @@ describe("the project's own .git", () => {
     expect([existsSync(join(project, '.git')), existsSync(join(project, 'ran'))]).toEqual([true, true]);
   });
 
-  it.runIf(canSandbox)('can be removed where there is no repository above, and made anew', async () => {
+  it.runIf(canStartSandbox)('can be removed where there is no repository above, and made anew', async () => {
     const project = realTempDir('alone');
     init(project);
     expect(await run(project, 'rm -rf .git')).toMatchObject({ isThere: false, sandboxBlocked: undefined });
     expect(await run(project, 'git init -q && rm -rf .git && git init -q')).toMatchObject({ isThere: true });
   });
 
-  it.runIf(canSandbox)('can be made and removed by one command in a folder of a repository', async () => {
+  it.runIf(canStartSandbox)('can be made and removed by one command in a folder of a repository', async () => {
     const outer = mkdtempSync(join(__dirname, '.projects-'));
     onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
     init(outer);
@@ -916,7 +919,7 @@ describe("the project's own .git", () => {
 });
 
 // The rules go by paths, and what is mounted over a folder makes another one of its path.
-describe.runIf(canSandbox)('a mount', () => {
+describe.runIf(canStartSandbox)('a mount', () => {
   let place: string;
   let project: string;
   let closed: string;
@@ -962,6 +965,23 @@ describe.runIf(canSandbox)('a mount', () => {
     const device = attachDevice(fatImageFile('OVER'));
     await run(`/sbin/mount -F -t msdos -r -o nobrowse '${device}' '${closed}'`);
     expect(mountsIn(place)).toEqual([]);
+  }, 120_000);
+
+  // storagekitd mounts for diskutil. The rules about diskarbitrationd stop diskutil sooner, so this one is asked alone.
+  it('is not made by StorageKit over a folder, also where nothing else is closed', () => {
+    const names = sandboxProfile(project).match(/\(global-name "com\.apple\.storagekitd[^"]*"\)/g) ?? [];
+    // By the second one diskutil adds a volume to a disk, which is then mounted in /Volumes.
+    expect(names).toEqual(['com.apple.storagekitd', 'com.apple.storagekitd.dm'].map((n) => `(global-name "${n}")`));
+    const volume = attachVolume(diskImage('over'));
+    const mount = (rules: string) => {
+      const command = ['/usr/sbin/diskutil', 'mount', 'nobrowse', '-mountPoint', closed, volume];
+      const o = { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL' } as const;
+      return spawnSync('/usr/bin/sandbox-exec', ['-p', `(version 1)(allow default)${rules}`, ...command], o).stderr;
+    };
+    expect(mount(`(deny mach-lookup ${names.join(' ')})`)).toContain('Failed to find disk');
+    expect(mountsIn(place)).toEqual([]);
+    mount('');
+    expect(mountsIn(place)).toEqual([closed]);
   }, 120_000);
 
   // macOS does this for a program that asks, by no rule about mounts: an image could take the name of the owner's disk.
@@ -1107,7 +1127,7 @@ describe('the home folder as the project', () => {
     expect(decide(project)).toEqual({ ask: false });
   });
 
-  it.runIf(canSandbox)('does not run a sandboxed command in the home folder', async () => {
+  it.runIf(canStartSandbox)('does not run a sandboxed command in the home folder', async () => {
     const result = (await runCommandTool.run({ command: 'echo x > marker' } as never, ctx(home, true) as never)) as {
       output: string;
       isError?: boolean;

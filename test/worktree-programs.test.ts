@@ -18,9 +18,9 @@ import { dirname, join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
-import { canSandbox } from '../src/sandbox';
 import { gitThrough, realTempDir, tempDir } from './helpers';
-import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
+import { canStartSandbox } from './own-sandbox';
+import { git, plantScript, ranIn, repository, stubGitConfig, touch, withoutEventSwitch } from './planted-git';
 
 /*
  * `quail code --worktree` has git fill a folder with files, which takes the programs that the project's git is set up
@@ -52,9 +52,9 @@ function script(file: string, lines: string[]): string {
 /** A folder of its own for a test. */
 const folder = (name: string) => mkdtempSync(join(place, `${name}-`));
 
-/** repository() with all its files committed. */
-function clean(): string {
-  const dir = repository(folder('repo'));
+/** repository() with all its files committed, in a folder with this in its name. */
+function clean(name = 'repo'): string {
+  const dir = repository(folder(name));
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'second');
   return dir;
@@ -205,7 +205,9 @@ describe('a worktree that is opened again by its name', () => {
     const other = clean();
     mkdirSync(join(dir, '.quail', 'worktrees'), { recursive: true });
     symlinkSync(other, join(dir, '.quail', 'worktrees', 'led'));
-    expect(() => createWorktree(dir, 'led')).toThrow(/led is a link, or lies in a folder that is a link/);
+    expect(() => createWorktree(dir, 'led')).toThrow(
+      /^--worktree can't be used in \S+: \S+\/led is a link\. quail writes nothing/,
+    );
   }, 60_000);
 
   /** A repository with a committed folder sub/deep. */
@@ -218,7 +220,8 @@ describe('a worktree that is opened again by its name', () => {
     return dir;
   }
 
-  it.each(['sub', 'sub/deep', 'sub/new'])(
+  // Only the sandbox keeps quail from making the last one through the link.
+  it.each(['sub', 'sub/deep', ...(canStartSandbox ? ['sub/new'] : [])])(
     'starts in the worktree itself when a session left a link to elsewhere where %s was',
     (sub) => {
       const dir = withFolders();
@@ -289,6 +292,51 @@ describe('a worktree of a quail that a git hook started', () => {
   }, 60_000);
 });
 
+describe('a project where quail may not add its line to .git/info/exclude', () => {
+  /** What createWorktree says instead of making one. */
+  const refusal = (dir: string): string => {
+    try {
+      return createWorktree(dir, 'refused').path;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const line = '.quail/worktrees/';
+
+  it('gets the reason in a sentence, and a worktree once the owner has added it', () => {
+    const dir = clean();
+    const exclude = join(dir, '.git', 'info', 'exclude');
+    writeFileSync(exclude, '*.log\n');
+    chmodSync(exclude, 0o444);
+    expect(refusal(dir)).toMatch(
+      /^--worktree can't be used in \S+: quail adds a line to \S+\/exclude, and .*Permission denied\. You can add it yourself: \.quail\/worktrees\/$/,
+    );
+    chmodSync(exclude, 0o644);
+    writeFileSync(exclude, `*.log\n${line}\n`);
+    chmodSync(exclude, 0o444);
+    expect(finishWorktree(createWorktree(dir, 'added')).removed).toBe(true);
+  }, 60_000);
+
+  it.runIf(canStartSandbox).each(['.git/info', '.git/info/exclude'])(
+    'is told what is wrong with a link in the place of %s, which may stay once the line is in the file',
+    (name) => {
+      const dir = clean();
+      const shared = folder('shared');
+      writeFileSync(join(shared, 'exclude'), '*.log\n');
+      const link = join(dir, name);
+      rmSync(link, { recursive: true });
+      symlinkSync(name.endsWith('exclude') ? join(shared, 'exclude') : shared, link);
+      expect(refusal(dir)).toBe(
+        `--worktree can't be used in ${dir}: quail adds a line to ${dir}/.git/info/exclude, and ${link} is a link. quail writes nothing through one, as a command may have put it there: put a real file or folder in its place. You can add it yourself: ${line}`,
+      );
+      appendFileSync(join(shared, 'exclude'), `${line}\n`);
+      expect(finishWorktree(createWorktree(dir, 'added')).removed).toBe(true);
+      expect(read(shared, 'exclude')).toBe(`*.log\n${line}\n`);
+    },
+    60_000,
+  );
+});
+
 describe('a worktree on exit', () => {
   it('is not called removed when git would not remove it', () => {
     const dir = clean();
@@ -297,7 +345,95 @@ describe('a worktree on exit', () => {
     const done = finishWorktree(w);
     expect(existsSync(w.path)).toBe(true);
     expect(done.removed).toBe(false);
-    expect(done.message).toMatch(/^worktree kept at .*locked/);
+    expect(done.message).toMatch(/^worktree kept at .*\(cannot remove a locked working tree\)\n/);
+  }, 60_000);
+
+  it.each([
+    ['nothing', () => {}],
+    ['a change', (path: string) => writeFileSync(join(path, 'new.txt'), 'x\n')],
+    ['a file that git ignores', (path: string) => writeFileSync(join(path, 'a.log'), 'x\n')],
+  ])(
+    'can be discarded by the command that quail gives when it is locked, with %s in it',
+    (_what, leave) => {
+      const dir = clean();
+      appendFileSync(join(dir, '.git', 'info', 'exclude'), '*.log\n');
+      const w = createWorktree(dir, 'locked');
+      leave(w.path);
+      git(dir, 'worktree', 'lock', '--reason', 'on a stick', w.path);
+      const { removed, message } = finishWorktree(w);
+      expect(removed).toBe(false);
+      execFileSync('/bin/sh', ['-c', message.slice(message.indexOf('git worktree '))], { cwd: dir, stdio: 'pipe' });
+      expect(existsSync(w.path)).toBe(false);
+      expect(git(dir, 'branch', '--list', w.branch)).toBe('');
+    },
+    60_000,
+  );
+
+  it.each([
+    ['a change', (path: string) => writeFileSync(join(path, 'new.txt'), 'x\n')],
+    ['a file that git ignores', (path: string) => writeFileSync(join(path, 'a.log'), 'x\n')],
+    [
+      'no repository that git can read',
+      (path: string) => writeFileSync(join(path, '..', '..', '..', '.git', 'HEAD'), 'x'),
+    ],
+  ])(
+    'can be discarded by the command that quail gives when the path has a space and a quote in it, with %s',
+    (_what, leave) => {
+      const dir = clean("it's my app");
+      appendFileSync(join(dir, '.git', 'info', 'exclude'), '*.log\n');
+      const head = read(dir, '.git', 'HEAD');
+      const w = createWorktree(dir, 'spaced');
+      leave(w.path);
+      const { removed, message } = finishWorktree(w);
+      writeFileSync(join(dir, '.git', 'HEAD'), head);
+      expect(removed).toBe(false);
+      execFileSync('/bin/sh', ['-c', message.slice(message.indexOf('git worktree '))], { cwd: dir, stdio: 'pipe' });
+      expect(existsSync(w.path)).toBe(false);
+      expect(git(dir, 'branch', '--list', w.branch)).toBe('');
+    },
+    60_000,
+  );
+
+  it('can have its work kept by the commands that quail gives, with such a path too', () => {
+    const dir = clean("it's my app");
+    const w = createWorktree(dir, 'spaced');
+    const run = (command = '') => execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe' });
+    git(w.path, 'switch', '-q', '--detach');
+    git(w.path, 'commit', '-q', '--allow-empty', '-m', 'work');
+    writeFileSync(join(w.path, 'a.txt'), 'changed\n');
+    const { message } = finishWorktree(w);
+    run(/keep what it holds with: (.*)/.exec(message)?.[1]?.replace('<name>', 'held'));
+    expect(git(dir, 'log', '-1', '--format=%s', 'held')).toBe('work\n');
+    run(/commit there \((.*) …\)/.exec(message)?.[1]?.concat(' more'));
+    expect(git(w.path, 'log', '-1', '--format=%s')).toBe('more\n');
+  }, 60_000);
+
+  it('goes with its branch when git has packed the refs meanwhile, as its maintenance does', () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'packed');
+    git(dir, 'pack-refs', '--all');
+    expect(read(dir, '.git', 'packed-refs')).toContain(w.branch);
+    expect(finishWorktree(w)).toEqual({ removed: true, message: 'no changes — removed worktree quail/packed' });
+    expect(git(dir, 'branch', '--list', w.branch)).toBe('');
+  }, 60_000);
+
+  // The session can have pushed it, and the owner's next worktree of that name would be set up with what is left.
+  it('goes with what the config says of its branch', () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'pushed');
+    const before = read(dir, '.git', 'config');
+    git(w.path, 'config', `branch.${w.branch}.remote`, 'origin');
+    expect(finishWorktree(w)).toEqual({ removed: true, message: 'no changes — removed worktree quail/pushed' });
+    expect(read(dir, '.git', 'config')).toBe(before);
+  }, 60_000);
+
+  it('goes with its branch in a repository that keeps its refs in tables', () => {
+    const dir = clean();
+    git(dir, 'refs', 'migrate', '--ref-format=reftable');
+    const w = createWorktree(dir, 'tables');
+    expect(git(dir, 'rev-parse', '--show-ref-format')).toBe('reftable\n');
+    expect(finishWorktree(w)).toEqual({ removed: true, message: 'no changes — removed worktree quail/tables' });
+    expect(git(dir, 'branch', '--list', w.branch)).toBe('');
   }, 60_000);
 
   it('does not name a branch as left over that the session deleted itself', () => {
@@ -389,7 +525,7 @@ describe('a worktree on exit', () => {
       writeFileSync(join(changed.path, 'big.bin'), 'another big file\n');
       expect(finishWorktree(changed).message).toContain('worktree kept (uncommitted changes)');
       expect(objects()).toEqual(before);
-      if (!canSandbox) return;
+      if (!canStartSandbox) return;
       renameSync(join(store, 'objects'), join(store, 'away'));
       expect(() => createWorktree(dir, 'missing')).toThrow(
         `git-lfs keeps its files in ${store}, and quail lets no filter write there. If some are missing, get them with: git lfs fetch`,
@@ -414,7 +550,57 @@ describe('a worktree on exit', () => {
   }, 60_000);
 });
 
-describe.runIf(canSandbox)('a program that was planted', () => {
+/** A quail that makes a worktree called `inner` of the project it is given and leaves it, as a program of its own. */
+async function innerQuail(): Promise<string> {
+  const quail = join(realTempDir('inner-quail'), 'worktree.mjs');
+  await build({
+    entryPoints: [join(__dirname, 'fixtures', 'inner-worktree.ts')],
+    outfile: quail,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    logLevel: 'error',
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  });
+  return quail;
+}
+
+// macOS starts no sandbox within another one, and quail has git write no files without.
+describe.runIf(canStartSandbox)("--worktree in another program's sandbox", () => {
+  /** What a quail says there that is asked for the worktree `inner`. */
+  async function inner(dir: string): Promise<string> {
+    const profile = '(version 1)(allow default)(deny file-write* (subpath "/Library"))';
+    const words = ['-p', profile, process.execPath, await innerQuail(), dir];
+    const { QUAIL_IN_SANDBOX: _, ...env } = process.env;
+    return spawnSync('/usr/bin/sandbox-exec', words, { encoding: 'utf8', env }).stdout;
+  }
+
+  it('is refused in one sentence that says why, whether the line is in .git/info/exclude or not', async () => {
+    const dir = clean();
+    const why = `--worktree can't be used in ${dir}: quail runs in another program's sandbox, where it can't have git fill a worktree with files. Start quail outside of that sandbox\n`;
+    expect(await inner(dir)).toBe(why);
+    appendFileSync(join(dir, '.git', 'info', 'exclude'), '.quail/worktrees/\n');
+    expect(await inner(dir)).toBe(why);
+    expect(git(dir, 'branch', '--list', 'quail/*')).toBe('');
+    expect(existsSync(join(dir, '.quail'))).toBe(false);
+  }, 60_000);
+
+  it('goes back into one that is there, and keeps it with the reason why it could not look at it', async () => {
+    const dir = clean();
+    const w = createWorktree(dir, 'inner');
+    const [first, done] = (await inner(dir)).split('\n');
+    expect(first).toBe('one');
+    expect(JSON.parse(done!)).toEqual({
+      removed: false,
+      message: expect.stringContaining(
+        "couldn't check it for changes (quail runs in another program's sandbox, where it can't start one of its own)\n",
+      ),
+    });
+    expect(finishWorktree(w).removed).toBe(true);
+  }, 60_000);
+});
+
+describe.runIf(canStartSandbox)('a program that was planted', () => {
   /** What it writes where any command may, and in a folder that is closed to the sandbox. */
   let open: string;
   let closed: string;
@@ -578,10 +764,12 @@ describe.runIf(canSandbox)('a program that was planted', () => {
       mkdirSync(join(dir, '.quail'));
       rmSync(join(dir, link), { recursive: true, force: true });
       symlinkSync(outside, join(dir, link));
-      expect(
-        said(() => createWorktree(dir, 'led')),
-        link,
-      ).toMatch(/(?:led|worktrees|lfs) is a link, or lies in a folder/);
+      const why = said(() => createWorktree(dir, 'led'));
+      expect(why, link).toContain(`${join(dir, link)} is a link. quail writes nothing through one`);
+      // One in .quail is found before git is asked to do anything.
+      expect(why, link).toMatch(
+        link.startsWith('.quail') ? /^--worktree can't be used in / : /^git couldn't make the /,
+      );
       expect(readdirSync(outside), link).toEqual([]);
     }
     const dir = clean();
@@ -641,6 +829,41 @@ describe.runIf(canSandbox)('a program that was planted', () => {
     60_000,
   );
 
+  // git starts a hook that comes that late when it has no switch for its event. The sandbox is open then in what git
+  // writes for a branch, the config of the repository too, which a command in a linked worktree can't write.
+  it.each(['made', 'removed'])(
+    "can't write in the project's repository when .git leads to another right after the look at the config, with a worktree being %s",
+    (step) => {
+      const main = clean();
+      const linked = join(folder('linked'), 'feature');
+      git(main, 'worktree', 'add', '-q', '-b', 'feature', linked);
+      const w = createWorktree(linked, 'there');
+      const other = repository(realTempDir('planted-other'));
+      git(other, 'branch', w.branch);
+      const say = script(join(other, 'say'), [
+        `echo ran >> '${open}'`,
+        `echo '[alias] x = y' >> '${main}/.git/config'`,
+      ]);
+      git(other, 'config', 'hook.planted.command', `'${say}'`);
+      git(other, 'config', 'hook.planted.event', 'reference-transaction');
+      const before = read(main, '.git', 'config');
+      withoutEventSwitch();
+      const lead = `echo 'gitdir: ${other}/.git' > '${linked}/.git'`;
+      gitThrough((real) => `case "$*" in *'config --list'*) ${real} "$@"; ${lead}; exit ;; esac\nexec ${real} "$@"`);
+      if (step === 'made') expect(() => createWorktree(linked, 'led')).toThrow(/couldn't make the worktree/);
+      else expect(finishWorktree(w).message).toContain("the project's .git was changed meanwhile");
+      expect(read(linked, '.git')).toContain(other);
+      expect(read(main, '.git', 'config')).toBe(before);
+      expect(git(main, 'branch', '--list', w.branch).trim()).toBe(step === 'made' ? `+ ${w.branch}` : '');
+      // Else the test would show nothing.
+      ranIn(open);
+      git(other, 'branch', 'more');
+      expect(ranIn(open)).toEqual(['ran']);
+      expect(read(main, '.git', 'config')).not.toBe(before);
+    },
+    60_000,
+  );
+
   it.each(['.git/info', '.git/info/exclude', '.git/worktrees', '.quail'])(
     'has quail itself write nothing through a link in the place of %s',
     (path) => {
@@ -673,16 +896,7 @@ describe.runIf(canSandbox)('a program that was planted', () => {
   }, 60_000);
 
   it('runs in the sandbox that quail itself is in, when there is one', async () => {
-    const quail = join(realTempDir('inner-quail'), 'worktree.mjs');
-    await build({
-      entryPoints: [join(__dirname, 'fixtures', 'inner-worktree.ts')],
-      outfile: quail,
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      logLevel: 'error',
-      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
-    });
+    const quail = await innerQuail();
     const { spawnSandboxed } = await import('../src/sandbox');
     const dir = clean();
     plant(join(dir, '.git'));

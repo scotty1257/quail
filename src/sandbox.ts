@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { readingStart } from './git/readingstart';
 import { checkpointsDir, configPath, ownPrivatePaths, type PrivatePath } from './paths';
-import { inOneLook, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
+import { inOneLook, linkProblem, oncePerLook, onTheWay, placeOf, realTarget, within } from './pathutil';
 import { PRIVATE_LIBRARY } from './privatepaths';
 import { childEnv } from './util/childenv';
 import { mayRun, startProblem } from './util/program';
@@ -123,20 +123,26 @@ const LAUNCH_RULES = `
 /**
  * A command changes nothing about what is mounted. All other rules go by paths, and a disk image that is put over a
  * folder makes another one of its path: of a PATH folder, or of the place where another project's repository says which
- * checkouts it has (src/git/checkout.ts). A filesystem reaches a folder three ways, and each is denied on its own.
+ * checkouts it has (src/git/checkout.ts). A filesystem reaches a folder four ways, and each is denied on its own.
  *
  * - A program that mounts by itself, or has one mounted on a folder it names, with the mount(2) syscall in its own
  *   process: file-mount. mount_nfs, mount_devfs, mount_apfs, mount_webdav, mount_ftp and the like end with "Operation
  *   not permitted" (macOS 27).
  * - diskarbitrationd, which mounts a disk in /Volumes or takes one away, where an image could stand for the owner's
  *   disk of that name: it is denied, so a command can't ask it. Without it `hdiutil attach` attaches nothing and says
- *   nothing of it, so run_command asks before it (src/tools/classify.ts), and `diskutil` can't reach DiskManagement.
+ *   nothing of it, and `hdiutil create` and `diskutil` give another reason. So run_command asks before these
+ *   (src/tools/classify.ts), and knows those reasons when a script gets them (src/tools/sandboxdenial.ts).
  * - An FSKit filesystem (msdos, exfat, …), whose mount(2) is made by fskitd, a separate entitled daemon, so file-mount
  *   on the command's own process doesn't reach it: a read-only `mount -F` of an attached device went over a closed
- *   folder under a profile with the first two rules alone. So the FSKit and StorageKit mount services are denied too,
- *   which refuses it ("Unable to invoke task"). A command can't attach a device of its own anyway (diskarbitrationd),
- *   and the FSKit module for a URL (ftp) wouldn't load here even unsandboxed; automountd and MobileStorageMounter mount
- *   only from root-owned maps or a connected device, out of a command's reach. Each rule still has to hold alone.
+ *   folder under a profile with the first two rules alone. So the FSKit services are denied too, which refuses it
+ *   ("Unable to invoke task"). The FSKit module for a URL (ftp) wouldn't load here even unsandboxed.
+ * - storagekitd, a daemon as well, which mounts an attached disk on a folder for `diskutil mount`. Its second service
+ *   has diskutil add a volume to an APFS disk, which it then mounts in /Volumes: with only the first one denied it still
+ *   did. diskutil gives up without diskarbitrationd, and macOS refuses StorageKit to a program without Apple's
+ *   entitlements, so today these two names only matter if one of those changes.
+ *
+ * A command can't attach a device of its own anyway (diskarbitrationd). automountd and MobileStorageMounter mount only
+ * from root-owned maps or a connected device, out of a command's reach. Each rule still has to hold alone.
  */
 const MOUNT_RULES = `
 (deny file-mount file-unmount)
@@ -375,23 +381,68 @@ export function pathRunsFromWritable(cwd: string): boolean {
 export function trustedProgram(name: string, project: string): string {
   const file = installedProgram(name, { project });
   if (file) return file;
+  const passedBy = whyPassedBy(name, { project });
   const problem = `${name} is not on PATH in a folder that is closed to the commands quail runs in its sandbox`;
-  throw Object.assign(new Error(problem), { code: 'ENOENT' });
+  throw Object.assign(new Error(passedBy ? `${problem}: ${passedBy}` : problem), { code: 'ENOENT' });
+}
+
+/** Where quail looks for a program that it starts for itself. */
+interface ProgramSearch {
+  /** The project that the program is for. Left out for one that has nothing to do with any (installedProgram). */
+  project?: string;
+  /** Folders to look in after those on PATH. */
+  also?: string[];
+}
+
+/** A file that may be run, found by the name of a program. */
+interface FoundProgram {
+  /** By the real path of its folder. */
+  file: string;
+  /** The real path at which a command can have written it, where one can: its own, or that of what it leads to. */
+  writable?: string;
+  /** Whether that is so whatever the project is. */
+  isOpenToAll: boolean;
+}
+
+/** Those files in the order of the search. */
+function* programsCalled(
+  name: string,
+  { project = process.cwd(), also = [] }: ProgramSearch = {},
+): Generator<FoundProgram> {
+  const own = sandboxRootProblem(project) ? undefined : realish(project);
+  const shared = sharedAreas();
+  const isShared = (path: string) => PROJECT_TOOL_BINS.test(dirname(path)) || shared.some((area) => inside(area, path));
+  for (const entry of [...(process.env.PATH ?? '/usr/bin:/bin').split(':'), ...also]) {
+    if (!entry.startsWith('/') || !mayRun(join(entry, name))) continue;
+    const file = join(realish(entry), name);
+    const places = [file, realish(file)];
+    const open = places.find(isShared);
+    const writable = open ?? places.find((path) => own !== undefined && inside(own, path));
+    yield { file, writable, isOpenToAll: open !== undefined };
+  }
 }
 
 /**
  * trustedProgram for one that quail can do without: undefined when there is none. `project` is left out where the
- * program has nothing to do with one, and `also` are folders to look in after those on PATH.
+ * program has nothing to do with one, as the server of the models: then it is the folder that quail runs in, which is
+ * no better place for a program because of that.
  */
-export function installedProgram(name: string, o: { project?: string; also?: string[] } = {}): string | undefined {
-  const own = o.project === undefined || sandboxRootProblem(o.project) ? [] : [realish(o.project)];
-  const open = [...own, ...sharedAreas()];
-  const isOpen = (path: string) => PROJECT_TOOL_BINS.test(dirname(path)) || open.some((area) => inside(area, path));
-  for (const entry of [...(process.env.PATH ?? '/usr/bin:/bin').split(':'), ...(o.also ?? [])]) {
-    if (!entry.startsWith('/') || !mayRun(join(entry, name))) continue;
-    const file = join(realish(entry), name);
-    if (!isOpen(file) && !isOpen(realish(file))) return file;
-  }
+export function installedProgram(name: string, search?: ProgramSearch): string | undefined {
+  for (const { file, writable } of programsCalled(name, search)) if (writable === undefined) return file;
+  return undefined;
+}
+
+/**
+ * What the owner is told of the first program of that name that installedProgram passed by, where it found no other:
+ * they know it to be there, and "not found" would send them looking for a mistake of their own. Undefined when there is
+ * none at all.
+ */
+export function whyPassedBy(name: string, search?: ProgramSearch): string | undefined {
+  for (const { writable, isOpenToAll } of programsCalled(name, search))
+    if (writable !== undefined)
+      return isOpenToAll
+        ? `quail doesn't start ${writable}, because a command could have written it`
+        : `quail starts ${writable} only from another folder, because a command could have written it in this project`;
   return undefined;
 }
 
@@ -870,8 +921,14 @@ let isRefusedProfile: boolean | undefined;
  */
 export const isInQuailsSandbox = (): boolean => !!process.env[IN_SANDBOX] && refusesProfiles();
 
-/** Whether this quail runs in a sandbox that isn't quail's. What confinement() is for can't be started there. */
-export const isInAnotherSandbox = (): boolean => canSandbox && !process.env[IN_SANDBOX] && refusesProfiles();
+/**
+ * Why quail can't do `what`, for which it needs confinement(): a clause for the owner when this quail runs in a sandbox
+ * that isn't quail's, where that starts nothing. Undefined elsewhere.
+ */
+export const stoppedByAnotherSandbox = (what: string): string | undefined =>
+  canSandbox && !process.env[IN_SANDBOX] && refusesProfiles()
+    ? `quail runs in another program's sandbox, where it can't ${what}`
+    : undefined;
 
 function refusesProfiles(): boolean {
   isRefusedProfile ??= /sandbox_apply: Operation not permitted/.test(
@@ -912,8 +969,10 @@ export function confinement(
   if (!canSandbox || isInQuailsSandbox()) return { words: [], env: {} };
   // In one look: a link that came after a first one would be followed by the second, which finds what to open.
   const profile = inOneLook(() => {
-    const led = [cwd, ...also].find((path) => realTarget(path) !== path);
-    if (led) throw new Error(`${led} is a link, or lies in a folder that is a link`);
+    for (const path of [cwd, ...also]) {
+      const problem = linkProblem(path);
+      if (problem) throw new Error(problem);
+    }
     const areas = findWriteAreas(cwd, { also, keepsProject });
     return writingProfile(areas, isOffline ? offlineRules(false) : '');
   });

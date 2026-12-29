@@ -19,6 +19,7 @@ import { fetchUrlTool } from '../src/tools/web';
 import { replayItems } from '../src/ui/transcript';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 /**
  * A call quail refused, live and in the reopened conversation (#465). Each refusal is made by a real session, so the
@@ -197,7 +198,7 @@ describe('a reopened call that quail refused', () => {
     expect(summaries.at(-1)).toEqual([true, 'repeated call']);
   });
 
-  it('ends failed when quail stopped it for the same output again', async () => {
+  it.skipIf(isRunInSandbox)('ends failed when quail stopped it for the same output again', async () => {
     const s = await session();
     const reads = ['cat a.txt', 'cat ./a.txt', 'cat < a.txt', 'cat a.txt | cat'];
     await turn(

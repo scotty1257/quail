@@ -2,9 +2,9 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS, type Hook } from '../src/config';
-import { canSandbox } from '../src/sandbox';
 import { loadSettings, runHooks, trustProject } from '../src/settings';
 import { realTempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 let project: string;
 beforeEach(() => {
@@ -109,7 +109,7 @@ describe('a PreToolUse hook with failClosed', () => {
     expect(out.warnings).toHaveLength(1);
   });
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'blocks the call when the sandbox stops the hook',
     async () => {
       // The sandbox denies writes to PATH folders, even inside the project (as in hook-sandbox.test.ts).

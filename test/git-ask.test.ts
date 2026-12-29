@@ -4,9 +4,10 @@ import { type AddressInfo, createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { askGit, askGitSync } from '../src/git/ask';
-import { canSandbox } from '../src/sandbox';
+import { settingsEnv } from '../src/git/settingsenv';
 import { gitThrough, realTempDir, tempDir } from './helpers';
-import { git, plantScript, ranIn, repository, stubGitConfig, touch } from './planted-git';
+import { canStartSandbox } from './own-sandbox';
+import { git, plantScript, ranIn, repository, stubGitConfig, touch, withoutEventSwitch } from './planted-git';
 
 beforeEach(() => void stubGitConfig());
 afterEach(() => vi.unstubAllEnvs());
@@ -83,7 +84,7 @@ describe.each(ASKS)('%s', (_, ask) => {
   });
 
   // What git is asked with was read before it reads the config itself, and a command can change it in between.
-  it.runIf(canSandbox)('keeps a filter that comes right after the look at the config in a sandbox', async () => {
+  it.runIf(canStartSandbox)('keeps a filter that comes right after the look at the config in a sandbox', async () => {
     const dir = repository();
     const open = join(tempDir('ask-open'), 'ran');
     const folder = realTempDir('ask-closed');
@@ -104,7 +105,7 @@ describe.each(ASKS)('%s', (_, ask) => {
   });
 
   // The conversation may have read a secret: its commands are offline then, and so is a program that one planted.
-  it.runIf(canSandbox)('keeps such a filter off the network, and from the servers on this Mac', async () => {
+  it.runIf(canStartSandbox)('keeps such a filter off the network, and from the servers on this Mac', async () => {
     const dir = repository();
     const ran = join(tempDir('ask-net'), 'ran');
     filterLater(dir, `nc -z -w 5 127.0.0.1 ${await openPort()} </dev/null >/dev/null 2>&1; echo $? >> '${ran}'; cat`);
@@ -157,19 +158,73 @@ describe('a question that changes the repository', () => {
   });
 });
 
-describe('a hook that comes right after the look at the config', () => {
-  it('is not started for a question that changes the repository, whatever its name', () => {
+/** Whether the git on PATH has a switch for all hooks of an event (withoutEventSwitch). */
+function hasEventSwitch(): boolean {
+  const { dir, marker } = planted();
+  const env = { ...process.env, ...settingsEnv([['hook.reference-transaction.enabled', 'false']]) };
+  execFileSync('git', ['branch', 'new', 'HEAD'], { cwd: dir, env });
+  return !ranIn(marker).includes('configured hook');
+}
+
+describe('a git that has no switch for an event', () => {
+  it('starts no hook either that the config names when quail looks at it', () => {
+    withoutEventSwitch();
+    expect(hasEventSwitch()).toBe(false);
+    const { dir, marker } = planted();
+    askGitSync(dir, ['branch', 'new', 'HEAD'], { timeoutMs: PATIENT_MS, changes: [join(dir, '.git')] });
+    askGitSync(dir, ['status', '--short'], { timeoutMs: PATIENT_MS, index: join(dir, '.git', 'index') });
+    expect(ranIn(marker)).toEqual([]);
+  });
+});
+
+describe.each([
+  ['the git that is here', () => {}],
+  ['a git that has no switch for an event', withoutEventSwitch],
+])('a hook that comes right after the look at the config, with %s', (_, prepare) => {
+  /** What it adds its name to: a file in a temp folder, and one where the sandbox lets no command write. */
+  let open: string;
+  let closed: string;
+  /** The hooks that git may start then. Without the switch it is those in the config, and the sandbox holds them. */
+  let started: string[];
+  beforeEach(() => {
+    prepare();
+    started = hasEventSwitch() ? [] : ['configured hook'];
+    open = join(tempDir('ask-open'), 'ran');
+    const folder = realTempDir('ask-closed');
+    closed = join(folder, 'ran');
+    // A PATH folder is closed to the sandbox, wherever it is.
+    vi.stubEnv('PATH', `${process.env.PATH}:${folder}`);
+  });
+  const expectHeld = () => {
+    expect(ranIn(open).filter((name) => name.includes('hook'))).toEqual(started);
+    if (canStartSandbox) expect(ranIn(closed)).toEqual([]);
+  };
+
+  it('is not started for a question that changes the repository, or can do no more than a command', () => {
     const dir = repository();
-    const { marker } = planted();
-    plantedLater(dir, 'branch', [marker]);
+    plantedLater(dir, 'branch', [open, closed]);
     askGitSync(dir, ['branch', 'new', 'HEAD'], { timeoutMs: PATIENT_MS, changes: [join(dir, '.git')] });
     expect(readFileSync(join(dir, '.git', 'config'), 'utf8')).toContain('[hook "planted"]');
+    expectHeld();
     askGitSync(dir, ['branch', '-D', 'new'], { timeoutMs: PATIENT_MS, changes: [join(dir, '.git')] });
-    expect(ranIn(marker)).toEqual([]);
-    vi.unstubAllEnvs();
-    stubGitConfig();
+    expect(ranIn(open)).toEqual([]);
     git(dir, 'branch', 'new', 'HEAD');
-    expect(ranIn(marker)).toContain('configured hook');
+    expect(ranIn(open)).toContain('configured hook');
+    expect(ranIn(closed)).toContain('configured hook');
+  });
+
+  it('is not started for a status that writes an index, or can do no more than a command', () => {
+    const dir = repository();
+    const index = join(realTempDir('ask-copy'), 'index');
+    copyFileSync(join(dir, '.git', 'index'), index);
+    plantedLater(dir, 'status', [open, closed]);
+    touch(join(dir, 'a.txt'));
+    const before = readFileSync(index);
+    expect(askGitSync(dir, ['status', '--short'], { timeoutMs: PATIENT_MS, index })).toContain('?? c.txt\n');
+    // git has a hook for that it has written an index.
+    expect(readFileSync(index).equals(before)).toBe(false);
+    expect(readFileSync(join(dir, '.git', 'config'), 'utf8')).toContain('[hook "planted"]');
+    expectHeld();
   });
 });
 
@@ -202,7 +257,7 @@ describe('a status that may store the times of files in the index', () => {
     expect(ranIn(marker)).toEqual([]);
   });
 
-  it.runIf(canSandbox)('lets a filter that comes right after the look at the config write nothing else', () => {
+  it.runIf(canStartSandbox)('lets a filter that comes right after the look at the config write nothing else', () => {
     const dir = closedRepository();
     const ran = join(tempDir('ask-index'), 'ran');
     const own = join(dir, '.git');
@@ -225,23 +280,6 @@ describe('a status that may store the times of files in the index', () => {
     execFileSync('mkfifo', [join(dir, '.gitignore')]);
     expect(() => status(dir, 1000)).toThrow(/ETIMEDOUT/);
     expect(existsSync(join(dir, '.git', 'index.lock'))).toBe(false);
-  });
-});
-
-describe('a hook that comes right after the look at the config, for a status that writes an index', () => {
-  it('is not started', () => {
-    const dir = repository();
-    const marker = join(tempDir('ask-marker'), 'ran');
-    const index = join(realTempDir('ask-copy'), 'index');
-    copyFileSync(join(dir, '.git', 'index'), index);
-    plantedLater(dir, 'status', [marker]);
-    touch(join(dir, 'a.txt'));
-    const before = readFileSync(index);
-    expect(askGitSync(dir, ['status', '--short'], { timeoutMs: PATIENT_MS, index })).toContain('?? c.txt\n');
-    // git has a hook for that it has written an index.
-    expect(readFileSync(index).equals(before)).toBe(false);
-    expect(readFileSync(join(dir, '.git', 'config'), 'utf8')).toContain('[hook "planted"]');
-    expect(ranIn(marker).filter((name) => name.includes('hook'))).toEqual([]);
   });
 });
 

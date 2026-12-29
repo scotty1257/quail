@@ -8,7 +8,6 @@ import { type Config, DEFAULTS } from '../src/config';
 import { createSession } from '../src/modes';
 import { dataDir, demosDir, epochPath, keptDir, mailPasswordPath, ownPrivatePaths, recallDir } from '../src/paths';
 import { PRIVATE_LIBRARY } from '../src/privatepaths';
-import { canSandbox } from '../src/sandbox';
 import { classifyCommand, commandReadTaint } from '../src/tools/classify';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
@@ -18,6 +17,7 @@ import { privateTextReason, runsLaterReason, secretsIn, sensitiveTextReason } fr
 import { runCommandTool } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome, toolCtx } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 /**
  * I17: no tool and no command that runs unasked reads the owner's messages, mail or browsing, or quail's own database,
@@ -795,7 +795,7 @@ describe('in a conversation', () => {
     expect(results.map((r) => r.output).join()).not.toContain('SEE YOU AT NINE');
   });
 
-  it.runIf(canSandbox)('is marked when a script the sandbox stopped is let out', async () => {
+  it.runIf(canStartSandbox)('is marked when a script the sandbox stopped is let out', async () => {
     const script = `import { readFileSync } from 'node:fs';\nconsole.log(readFileSync('${home}/Library/Messages/chat.db', 'utf8'));\n`;
     writeFileSync(join(project, 'read.mjs'), script);
     const inProject = { mode: 'code', cwd: project } as const;
@@ -811,7 +811,7 @@ describe('in a conversation', () => {
     expect(allowed.egress).toContain('which holds your messages');
   });
 
-  it.runIf(canSandbox).each([
+  it.runIf(canStartSandbox).each([
     ['cat ../Library/Messages/chat.db; mkdir /System/quail-probe', 'sh both.sh'],
     ['mkdir /System/quail-probe; grep -h NINE ../Library/Messages/chat.db', 'sh both.sh'],
     ['head -1 "$HOME/Library/Messages/chat.db"; mkdir /System/quail-probe', 'sh both.sh | tail -5'],
@@ -827,7 +827,7 @@ describe('in a conversation', () => {
     expect(egress).toContain('which holds your messages');
   });
 
-  it.runIf(canSandbox)('is closed to a command that only reads, where its words say nothing of it', async () => {
+  it.runIf(canStartSandbox)('is closed to a command that only reads, where its words say nothing of it', async () => {
     writeFileSync(join(project, 'names.txt'), 'README.md\n../Library/Messages/chat.db\n');
     const command = 'file -f names.txt';
     expect(classifyCommand(command, project)).toEqual({ safe: true, danger: undefined });

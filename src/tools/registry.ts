@@ -183,7 +183,7 @@ export interface ToolResult {
    * run_command: quail's sandbox blocked a write (and where, when the output said). The session offers to run the
    * command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
-  sandboxBlocked?: { path?: string; also?: string[]; launch?: string };
+  sandboxBlocked?: { path?: string; also?: string[]; launch?: string; disks?: boolean };
   /**
    * run_command: the whole result when `output` holds a summary of it (a long failing test run). The session saves it
    * to the scratch file the result then names, and drops it; the model sees only `output`.

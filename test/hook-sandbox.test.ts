@@ -6,6 +6,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { canSandbox } from '../src/sandbox';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 const fake = new FakeOllama();
 
@@ -74,7 +75,7 @@ const NAMES = ['prompt', 'pre', 'post', 'stop', 'verify', 'after-edit'];
 const planted = () => NAMES.filter((n) => existsSync(join(project, 'bin', n)));
 
 describe('hooks and checks in auto mode', () => {
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'run inside the sandbox, like run_command',
     async () => {
       await runTurn({}, true);
@@ -94,7 +95,7 @@ describe('hooks and checks in auto mode', () => {
     expect(planted()).toEqual(NAMES);
   }, 20_000);
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'say when the sandbox stopped a write',
     async () => {
       const fail = (name: string) => `echo planted > bin/${name}`;

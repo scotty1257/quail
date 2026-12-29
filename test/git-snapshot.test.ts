@@ -16,14 +16,36 @@ import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gitSnapshot } from '../src/git/snapshot';
 import { type ChangesSource, readChanges } from '../src/interaction/changes';
-import { canSandbox, spawnSandboxed } from '../src/sandbox';
+import { spawnSandboxed } from '../src/sandbox';
 import { realTempDir, tempDir } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 import { git, repository, stubGitConfig, touch } from './planted-git';
 
 /*
  * What the model hears of a project's changes with each turn, and what /diff says. quail asks git with every filter off
  * and nothing asked of a submodule (src/git/ask.ts), and must not say more than it knows from that.
  */
+
+/** What the owner does right before or after quail reads their index, once. */
+const meanwhile: { before?: () => void; after?: () => void } = {};
+vi.mock('../src/util/plainfile', async (original) => {
+  const actual = await original<typeof import('../src/util/plainfile')>();
+  const act = (when: keyof typeof meanwhile) => {
+    const { [when]: owner } = meanwhile;
+    delete meanwhile[when];
+    owner?.();
+  };
+  return {
+    ...actual,
+    readPlainFileSync: (path: string) => {
+      const isIndex = path.endsWith('/index');
+      if (isIndex) act('before');
+      const bytes = actual.readPlainFileSync(path);
+      if (isIndex) act('after');
+      return bytes;
+    },
+  };
+});
 
 beforeEach(() => void stubGitConfig());
 afterEach(() => vi.unstubAllEnvs());
@@ -237,6 +259,16 @@ describe('a file that a filter rewrites', () => {
     expect((await diff(dir)).heading).toContain(`; ${unknown('three.bin')})`);
   });
 
+  // The copy would hold the files of one index and the marks of another, and call the new file changed, or gone.
+  it.each(['before', 'after'] as const)('is not looked for in an index that changes right %s it is read', (when) => {
+    const dir = filtered();
+    meanwhile[when] = () => commit(dir, ['two.bin']);
+    expect(told(dir)).toEqual(['uncommitted changes: unknown (git status failed or took too long)']);
+    expect(meanwhile).toEqual({});
+    // The owner's git has compared the other file meanwhile.
+    expect(told(dir)).toEqual(['no uncommitted changes seen', unknown('two.bin')]);
+  });
+
   it('leaves git to see another file that changed in the second of the last commit', () => {
     const dir = filtered();
     makeAsOldAsTheIndex(dir, 'a.txt');
@@ -307,7 +339,7 @@ describe('a project whose index quail can not copy', () => {
     return quail;
   }
 
-  it.runIf(canSandbox)("is told the same by a quail that a command in quail's sandbox started", async () => {
+  it.runIf(canStartSandbox)("is told the same by a quail that a command in quail's sandbox started", async () => {
     vi.stubEnv('SHELL', '/bin/sh');
     const [dir, quail] = [changed(), await innerQuail()];
     const run = spawnSandboxed(`'${process.execPath}' '${quail}' '${dir}'`, { cwd: dir, sandbox: true });
@@ -320,7 +352,7 @@ describe('a project whose index quail can not copy', () => {
   });
 
   // macOS starts no sandbox within another one, and without it nothing keeps a filter that comes late from running.
-  it.runIf(canSandbox)("is said not to be looked at in another program's sandbox", async () => {
+  it.runIf(canStartSandbox)("is said not to be looked at in another program's sandbox", async () => {
     const [dir, quail] = [changed(), await innerQuail()];
     const profile = '(version 1)(allow default)(deny file-write* (subpath "/Library"))';
     const words = ['-p', profile, process.execPath, quail, dir];

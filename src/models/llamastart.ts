@@ -8,7 +8,7 @@ import { isRouterList, llamaLogPath } from '../llm/llamalog';
 import { localBaseUrl } from '../llm/providers';
 import { configPath, dataDir, slotsDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
-import { installedProgram } from '../sandbox';
+import { installedProgram, whyPassedBy } from '../sandbox';
 import { untilStopped } from '../util/within';
 import {
   mtpModelIds,
@@ -397,7 +397,10 @@ const running = new Map<number, Run>();
 /** Spawn llama-server detached, its output appended to the log. Throws when it can't be started at all. */
 function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const bin = (o.findBin ?? findLlamaServer)();
-  if (!bin) throw new LlamaStartError(`llama-server isn't installed (not on PATH). ${advice('llamaServer')}`);
+  if (!bin) {
+    const why = whyPassedBy('llama-server') ?? "llama-server isn't installed (not on PATH)";
+    throw new LlamaStartError(`${why}. ${advice('llamaServer')}`);
+  }
   const folder = modelsFolderPath(local);
   if (!existsSync(folder))
     throw new LlamaStartError(

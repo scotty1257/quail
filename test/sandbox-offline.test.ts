@@ -6,10 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { approvalFor } from '../src/agent/approval';
 import { localServicePorts } from '../src/agent/egress';
 import { DEFAULTS } from '../src/config';
-import { canSandbox, type Offline, sandboxProfile, spawnSandboxed } from '../src/sandbox';
+import { type Offline, sandboxProfile, spawnSandboxed } from '../src/sandbox';
 import { runCheck, runHooks } from '../src/settings';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir, toolCtx } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 /**
  * The sandbox with the network off, which the egress guard asks for once a conversation is tainted. 192.0.2.1 is a
@@ -64,7 +65,7 @@ describe('the offline sandbox profile', () => {
     expect(sandboxProfile('/tmp/x', { localPorts: [11434] })).not.toContain('localhost');
   });
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses a connection out, allows one to localhost when no local service is known',
     async () => {
       const cwd = realTempDir('offline');
@@ -79,7 +80,7 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses localhost when a local service is known (the model server could forward the data)',
     async () => {
       const cwd = realTempDir('offline');
@@ -90,7 +91,7 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses DNS lookups, which can carry data out in the name',
     async () => {
       const cwd = realTempDir('offline');
@@ -100,7 +101,7 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses Launch Services (open) and Apple Events (osascript), while node and tsc still run',
     async () => {
       const cwd = realTempDir('offline');
@@ -122,7 +123,7 @@ describe('the offline sandbox profile', () => {
     30_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'a failed check that ran offline says why',
     async () => {
       const cwd = realTempDir('offline');
@@ -135,7 +136,7 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'a sandboxed hook runs offline after a taint',
     async () => {
       const cwd = realTempDir('offline');

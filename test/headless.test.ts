@@ -21,10 +21,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { launcher } from '../scripts/launcher.mjs';
 import { PIPED_NOTE } from '../src/agent/contextnote';
 import { MAX_PIPED_CHARS } from '../src/cli/stdin';
-import { canSandbox } from '../src/sandbox';
 import { wellFormed } from '../src/util/text';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
+import { canStartSandbox, isRunInSandbox } from './own-sandbox';
 
 const run = promisify(execFile);
 const repo = resolve(import.meta.dirname, '..');
@@ -85,10 +85,15 @@ function shell(home: string, cwd: string, line: string) {
   return run('/bin/bash', ['-c', `set -o pipefail; ${quail}; ${line}`], { cwd, env: envFor(home), timeout: 30_000 });
 }
 
-/** The environment of a run: nothing from the developer's shell. A home with no config gets testConfig(). */
+/**
+ * The environment of a run: nothing from the developer's shell, but that it is a command of quail's that runs the tests:
+ * the quail that they start has to know that it is in a sandbox. A home with no config gets testConfig().
+ */
 function envFor(home: string) {
   if (!existsSync(join(home, '.config', 'quail', 'config.toml'))) writeConfig(home, testConfig());
+  const { QUAIL_IN_SANDBOX: inSandbox } = process.env;
   return {
+    ...(inSandbox && { QUAIL_IN_SANDBOX: inSandbox }),
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),
@@ -216,26 +221,30 @@ describe('quail -p', () => {
 });
 
 describe.runIf(process.platform === 'darwin')('quail in a terminal', () => {
-  it('says on SIGTERM that a message was not sent, when a hook had not let it through', async () => {
-    const { home, cwd } = dirs();
-    const at = (name: string) => join(home, name);
-    const hook = `touch '${at('started')}'; exec sleep 30`;
-    writeConfig(home, `${testConfig()}\n[[hooks]]\nevent = "UserPromptSubmit"\ncommand = "${hook}"\n`);
-    // `script` gives it a terminal. The shell's pid is quail's own after the exec.
-    const line = `echo $$ > '${at('pid')}'; exec '${process.execPath}' '${bundle}' -m small 'call Fake Customer'`;
-    const child = spawn('/usr/bin/script', ['-q', '/dev/null', '/bin/sh', '-c', line], {
-      cwd,
-      env: { ...envFor(home), TERM: 'xterm-256color' },
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    let said = '';
-    child.stdout.on('data', (chunk) => (said += chunk));
-    const ended = once(child, 'close');
-    await vi.waitFor(() => expect(existsSync(at('started')), said.slice(-2000)).toBe(true), 20_000);
-    process.kill(Number(readFileSync(at('pid'), 'utf8')), 'SIGTERM');
-    await ended;
-    expect(said.split('not sent: call Fake Customer')).toHaveLength(2);
-  }, 40_000);
+  it.skipIf(isRunInSandbox)(
+    'says on SIGTERM that a message was not sent, when a hook had not let it through',
+    async () => {
+      const { home, cwd } = dirs();
+      const at = (name: string) => join(home, name);
+      const hook = `touch '${at('started')}'; exec sleep 30`;
+      writeConfig(home, `${testConfig()}\n[[hooks]]\nevent = "UserPromptSubmit"\ncommand = "${hook}"\n`);
+      // `script` gives it a terminal. The shell's pid is quail's own after the exec.
+      const line = `echo $$ > '${at('pid')}'; exec '${process.execPath}' '${bundle}' -m small 'call Fake Customer'`;
+      const child = spawn('/usr/bin/script', ['-q', '/dev/null', '/bin/sh', '-c', line], {
+        cwd,
+        env: { ...envFor(home), TERM: 'xterm-256color' },
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      let said = '';
+      child.stdout.on('data', (chunk) => (said += chunk));
+      const ended = once(child, 'close');
+      await vi.waitFor(() => expect(existsSync(at('started')), said.slice(-2000)).toBe(true), 20_000);
+      process.kill(Number(readFileSync(at('pid'), 'utf8')), 'SIGTERM');
+      await ended;
+      expect(said.split('not sent: call Fake Customer')).toHaveLength(2);
+    },
+    40_000,
+  );
 });
 
 describe('quail -p in a project whose settings file has a mistake', () => {
@@ -561,18 +570,22 @@ describe('quail -p when quail stops the turn early', () => {
     return { code: done.code, result: JSON.parse(done.stdout) };
   }
 
-  it('exits 0 when the model sent an empty reply part way and then finished the work', async () => {
-    const fix = { path: 'x.txt', old_string: 'bad', new_string: 'good' };
-    fake.script = [
-      ...brokenThenEmpty,
-      { tool_calls: [{ function: { name: 'edit_file', arguments: fix } }] },
-      { content: 'All fixed.' },
-    ];
-    const { code, result } = await runWithCheck();
-    expect(result).toMatchObject({ result: 'All fixed.', is_error: false });
-    expect(result.error).toBeUndefined();
-    expect(code).toBe(0);
-  }, 60_000);
+  it.skipIf(isRunInSandbox)(
+    'exits 0 when the model sent an empty reply part way and then finished the work',
+    async () => {
+      const fix = { path: 'x.txt', old_string: 'bad', new_string: 'good' };
+      fake.script = [
+        ...brokenThenEmpty,
+        { tool_calls: [{ function: { name: 'edit_file', arguments: fix } }] },
+        { content: 'All fixed.' },
+      ];
+      const { code, result } = await runWithCheck();
+      expect(result).toMatchObject({ result: 'All fixed.', is_error: false });
+      expect(result.error).toBeUndefined();
+      expect(code).toBe(0);
+    },
+    60_000,
+  );
 
   it('exits 1 when the model was sent back to work and only sent empty replies', async () => {
     fake.script = [...brokenThenEmpty, ...Array.from({ length: 6 }, () => ({ content: '' }))];
@@ -677,7 +690,7 @@ describe('quail -p when what reads its output goes away', () => {
   // The reader leaves once the command has begun, which prints nothing: there is no write to notice it by. The
   // command ends by itself after ten seconds, so a run that doesn't stop it still ends. Not on Linux, where an empty
   // write to a closed pipe succeeds (lookForReader).
-  it.skipIf(process.platform !== 'darwin').each(['text', 'json', 'stream-json'])(
+  it.skipIf(process.platform !== 'darwin' || isRunInSandbox).each(['text', 'json', 'stream-json'])(
     'stops a silent command that is running, with %s output',
     async (format) => {
       const { home, cwd } = dirs();
@@ -892,7 +905,7 @@ describe('quail -p --auto after a command written as text', () => {
 });
 
 describe('quail -p --auto with a command the sandbox refuses', () => {
-  it.skipIf(!canSandbox)(
+  it.skipIf(!canStartSandbox)(
     'exits 2 and lists the command as skipped, since nobody can be asked',
     async () => {
       const { home, cwd } = dirs();
@@ -930,33 +943,37 @@ describe('quail started by its launcher', () => {
     });
   });
 
-  it("runs commands without the launcher's NODE_ENV=production, so npm install keeps devDependencies", async () => {
-    const { home, cwd } = dirs();
-    fake.script = [
-      { tool_calls: [{ function: { name: 'run_command', arguments: { command: 'echo "node_env=[$NODE_ENV]"' } } }] },
-      { content: 'done' },
-    ];
-    // No NODE_ENV here, as in a user's shell: the launcher sets it for quail itself.
-    const env = {
-      PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: home,
-      XDG_CONFIG_HOME: join(home, '.config'),
-      XDG_DATA_HOME: join(home, '.local', 'share'),
-      QUAIL_CONFIG_DIR: join(home, '.config', 'quail'),
-      QUAIL_DATA_DIR: join(home, '.local', 'share', 'quail'),
-      OLLAMA_HOST: fake.host,
-      QUAIL_OLLAMA_BIN: join(home, 'no-ollama'),
-    };
-    const child = run(process.execPath, [launcherFile, '-m', 'small', '--auto', 'code', '-p', 'show the env'], {
-      cwd,
-      env,
-      timeout: 30_000,
-    });
-    child.child.stdin?.end('');
-    await child;
+  it.skipIf(isRunInSandbox)(
+    "runs commands without the launcher's NODE_ENV=production, so npm install keeps devDependencies",
+    async () => {
+      const { home, cwd } = dirs();
+      fake.script = [
+        { tool_calls: [{ function: { name: 'run_command', arguments: { command: 'echo "node_env=[$NODE_ENV]"' } } }] },
+        { content: 'done' },
+      ];
+      // No NODE_ENV here, as in a user's shell: the launcher sets it for quail itself.
+      const env = {
+        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        HOME: home,
+        XDG_CONFIG_HOME: join(home, '.config'),
+        XDG_DATA_HOME: join(home, '.local', 'share'),
+        QUAIL_CONFIG_DIR: join(home, '.config', 'quail'),
+        QUAIL_DATA_DIR: join(home, '.local', 'share', 'quail'),
+        OLLAMA_HOST: fake.host,
+        QUAIL_OLLAMA_BIN: join(home, 'no-ollama'),
+      };
+      const child = run(process.execPath, [launcherFile, '-m', 'small', '--auto', 'code', '-p', 'show the env'], {
+        cwd,
+        env,
+        timeout: 30_000,
+      });
+      child.child.stdin?.end('');
+      await child;
 
-    expect(fake.requests.at(-1)?.messages.find((m) => m.role === 'tool')?.content).toMatch(/node_env=\[\]/);
-  }, 60_000);
+      expect(fake.requests.at(-1)?.messages.find((m) => m.role === 'tool')?.content).toMatch(/node_env=\[\]/);
+    },
+    60_000,
+  );
 });
 
 describe('only what the owner typed on the command line is read for mentions (#230)', () => {

@@ -235,8 +235,9 @@ const DANGEROUS: [RegExp, string][] = [
   ],
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, 'pipes a download into a shell'],
   [/\b(mkfs|dd\s+if=|shutdown|reboot|diskutil)\b/, 'system-level command'],
-  // The sandbox lets nothing be mounted (MOUNT_RULES), and hdiutil then ends as if it had: only a yes gets it done.
-  [/\bhdiutil\s+(?:attach|mount)\b/, 'system-level command'],
+  // The sandbox lets nothing be mounted (MOUNT_RULES), nor an image be made that is mounted to fill it. hdiutil then ends
+  // as if it had done it, or gives a wrong reason: only a yes gets it done.
+  [/\bhdiutil\s+(?:attach|mount|unmount|create)\b/, 'system-level command'],
   [LAUNCHCTL_CHANGES, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],

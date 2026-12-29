@@ -13,6 +13,7 @@ import { defineTool } from '../src/tools/registry';
 import { killJob, killJobsIn, listJobs, runningJobs, startJob } from '../src/tools/shell';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
+import { canStartSandbox, isRunInSandbox } from './own-sandbox';
 
 /**
  * The egress guard end to end: a code-mode session in auto mode with network calls auto-approved, a fake network tool
@@ -151,20 +152,23 @@ describe('network calls after a secret read', () => {
     expect(sent).toBe(0);
   });
 
-  it('ask after a command that printed an environment file it does not name, also when it failed', async () => {
-    writeFileSync(join(project, '.env'), 'API_KEY=invented\nNODE_ENV=development\n');
-    for (const command of ['ls -a | xargs cat 2>/dev/null', 'f=env; cat "$(echo .$f)"; false']) {
+  it.skipIf(isRunInSandbox)(
+    'ask after a command that printed an environment file it does not name, also when it failed',
+    async () => {
+      writeFileSync(join(project, '.env'), 'API_KEY=invented\nNODE_ENV=development\n');
+      for (const command of ['ls -a | xargs cat 2>/dev/null', 'f=env; cat "$(echo .$f)"; false']) {
+        const s = await session();
+        const asked = await turn(s, [call('run_command', { command }), send], 'no');
+        expect(netAsks(asked), command).toHaveLength(1);
+        expect(netAsks(asked)[0].reason).toMatch(/reads \.env \(an environment file\)/);
+      }
       const s = await session();
-      const asked = await turn(s, [call('run_command', { command }), send], 'no');
-      expect(netAsks(asked), command).toHaveLength(1);
-      expect(netAsks(asked)[0].reason).toMatch(/reads \.env \(an environment file\)/);
-    }
-    const s = await session();
-    expect(netAsks(await turn(s, [call('run_command', { command: 'echo NODE_ENV=development' }), send]))).toEqual([]);
-    // Gone when the command ends, but it was printed.
-    const command = 'f=env; cat "$(echo .$f)"; mv .env old.txt';
-    expect(netAsks(await turn(await session(), [call('run_command', { command }), send], 'no'))).toHaveLength(1);
-  });
+      expect(netAsks(await turn(s, [call('run_command', { command: 'echo NODE_ENV=development' }), send]))).toEqual([]);
+      // Gone when the command ends, but it was printed.
+      const command = 'f=env; cat "$(echo .$f)"; mv .env old.txt';
+      expect(netAsks(await turn(await session(), [call('run_command', { command }), send], 'no'))).toHaveLength(1);
+    },
+  );
 
   it('ask after a background command printed an environment file that is gone when its output is read', async () => {
     writeFileSync(join(project, '.env'), 'API_KEY=invented\n');
@@ -338,7 +342,7 @@ describe('scripts after a taint', () => {
   const CONNECTS_OUT =
     "require('net').connect(9, '192.0.2.1').on('error', (e) => { console.log('net:', e.code); process.exit(1); });\nsetTimeout(() => { console.log('net: timeout'); process.exit(2); }, 3000);\n";
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'runs a script the model just wrote unasked in auto mode, with the network off, and says so when it fails',
     async () => {
       const s = await session();
@@ -359,7 +363,7 @@ describe('scripts after a taint', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'runs a background script unasked in auto mode, with the network off',
     async () => {
       const s = await session();
@@ -405,7 +409,7 @@ describe('scripts after a taint', () => {
     expect(commandAsks(asked)[0].reason).toMatch(/~\/\.zshrc\b.*network calls ask first/);
   });
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     "runs the project's test command unasked, with the network off, and says so when it fails",
     async () => {
       writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node t.js' } }));
@@ -440,25 +444,28 @@ describe('scripts after a taint', () => {
 describe('a debug script the model writes outside the project', () => {
   // Each call writes the script on the line that runs it, as models nearly always do: a command's redirection makes
   // a file the conversation's own only on that line, so a bare `node OUT/debug.mjs` later would still taint.
-  it('runs unasked each time it is written and run on one line, and inline code after it too (no taint)', async () => {
-    const out = realTempDir('egress-out');
-    // Left by an earlier run, as /tmp/debug.mjs usually is.
-    writeFileSync(join(out, 'debug.mjs'), 'console.log("old");\n');
-    const write = [`cat > ${out}/debug.mjs <<'EOF'`, 'console.log(2 > 1 && "ok");', 'EOF'].join('\n');
-    const s = await session();
-    const { asked, results } = await turnWith(
-      s,
-      [
-        call('run_command', { command: `${write}\nnode ${out}/debug.mjs 2>&1 | head -30` }),
-        call('run_command', { command: `${write}\nnode ${out}/debug.mjs` }),
-        call('run_command', { command: 'node -e "1"' }),
-      ],
-      () => 'no',
-    );
-    expect(asked).toEqual([]);
-    expect(results.slice(0, 2).join('\n')).toMatch(/ok[\s\S]*ok/);
-    expect(s.egress.taint).toBeUndefined();
-  });
+  it.skipIf(isRunInSandbox)(
+    'runs unasked each time it is written and run on one line, and inline code after it too (no taint)',
+    async () => {
+      const out = realTempDir('egress-out');
+      // Left by an earlier run, as /tmp/debug.mjs usually is.
+      writeFileSync(join(out, 'debug.mjs'), 'console.log("old");\n');
+      const write = [`cat > ${out}/debug.mjs <<'EOF'`, 'console.log(2 > 1 && "ok");', 'EOF'].join('\n');
+      const s = await session();
+      const { asked, results } = await turnWith(
+        s,
+        [
+          call('run_command', { command: `${write}\nnode ${out}/debug.mjs 2>&1 | head -30` }),
+          call('run_command', { command: `${write}\nnode ${out}/debug.mjs` }),
+          call('run_command', { command: 'node -e "1"' }),
+        ],
+        () => 'no',
+      );
+      expect(asked).toEqual([]);
+      expect(results.slice(0, 2).join('\n')).toMatch(/ok[\s\S]*ok/);
+      expect(s.egress.taint).toBeUndefined();
+    },
+  );
 });
 
 describe('the taint saved with the session', () => {
@@ -561,7 +568,7 @@ describe('checks after a taint', () => {
     checks: { ...DEFAULTS.checks, afterEdit: CONNECT_OUT, auto: 'off' as const, lspDiagnostics: false },
   });
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'an afterEdit check outside auto mode runs in the sandbox with the network off',
     async () => {
       const s = await session({}, undefined, undefined, withCheck(true));

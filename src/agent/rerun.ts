@@ -136,10 +136,11 @@ export function matchesRerunPrefix(command: string, prefix: string[]): boolean {
 
 /** What the sandbox kept a command from. What is private is named, since a yes lets the command read it. */
 function whatWasBlocked(block: SandboxBlock): string {
-  const { path, offline, launch } = block;
+  const { path, offline, launch, disks, opened } = block;
   if (offline) return 'it was cut off from the network';
   if (launch) return `the sandbox can't start ${launch}, a setuid program`;
-  if (block.opened) return 'it tried to make another app open a file or URL';
+  if (opened) return 'it tried to make another app open a file or URL';
+  if (disks) return 'it needed the part of macOS that makes and mounts disk images, which the sandbox closes';
   const guarded = guardedAttempt(block);
   if (guarded) return `it tried to ${guarded}`;
   // Without a path it may be a folder of the project that the sandbox closes (writeAreas in src/sandbox.ts).

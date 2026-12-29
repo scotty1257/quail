@@ -22,11 +22,16 @@ export const realTempDir = (name: string) => realpathSync(tempDir(name));
 
 /**
  * A folder that is no temp one, gone after the test, for programs that quail is to start itself: it takes none from a
- * folder that a command in the sandbox can write in (trustedProgram in src/sandbox.ts).
+ * folder that a command in the sandbox can write in (trustedProgram in src/sandbox.ts). Nor from the one that it runs
+ * in, so for the rest of the test that is a temp one, as this folder has to be in the checkout.
  */
 export function closedFolder(): string {
   const dir = mkdtempSync(join(__dirname, '.closed-'));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(realTempDir('cwd'));
+  onTestFinished(() => {
+    cwd.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  });
   return dir;
 }
 

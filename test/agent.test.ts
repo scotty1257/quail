@@ -7,6 +7,7 @@ import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/s
 import { type Config, DEFAULTS } from '../src/config';
 import { trustProject } from '../src/settings';
 import { FakeOllama } from './fake-ollama';
+import { isRunInSandbox } from './own-sandbox';
 
 const fake = new FakeOllama();
 let host = '';
@@ -413,22 +414,25 @@ describe('agent loop', () => {
     expect(readFileSync(join(s.cwd, 'local.cfg'), 'utf8')).toBe('v1');
   });
 
-  it("counts the turn's tool writes as quail's, so a rewind restores them without asking (#105)", async () => {
-    const s = await session('code', { checkpoints: true });
-    writeFileSync(join(s.cwd, 'keep.txt'), 'v1');
-    fake.script = [
-      call('read_file', { path: 'keep.txt' }), // write_file replaces only what the model has seen (#446)
-      call('write_file', { path: 'keep.txt', content: 'v2' }),
-      call('run_command', { command: 'echo made > made.txt' }),
-      { content: 'ok' },
-    ];
-    s.auto = true;
-    await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
-    await s.history.endTurn();
-    const plan = await s.history.planRestore((await s.history.checkpoints())[0]);
-    expect(plan.changed.length).toBe(2);
-    expect(plan.conflicts).toEqual([]);
-  });
+  it.skipIf(isRunInSandbox)(
+    "counts the turn's tool writes as quail's, so a rewind restores them without asking (#105)",
+    async () => {
+      const s = await session('code', { checkpoints: true });
+      writeFileSync(join(s.cwd, 'keep.txt'), 'v1');
+      fake.script = [
+        call('read_file', { path: 'keep.txt' }), // write_file replaces only what the model has seen (#446)
+        call('write_file', { path: 'keep.txt', content: 'v2' }),
+        call('run_command', { command: 'echo made > made.txt' }),
+        { content: 'ok' },
+      ];
+      s.auto = true;
+      await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
+      await s.history.endTurn();
+      const plan = await s.history.planRestore((await s.history.checkpoints())[0]);
+      expect(plan.changed.length).toBe(2);
+      expect(plan.conflicts).toEqual([]);
+    },
+  );
 
   it("counts a subagent's writes as quail's when the turn is stopped while the subagent still works", async () => {
     const s = await session('code', { checkpoints: true });
@@ -691,7 +695,7 @@ describe('permissions', () => {
 });
 
 describe('checks and hooks', () => {
-  it('verify sends a failing turn back to the model', async () => {
+  it.skipIf(isRunInSandbox)('verify sends a failing turn back to the model', async () => {
     const s = await session('code', {
       checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2, auto: 'off', lspDiagnostics: false },
     });
@@ -731,7 +735,7 @@ describe('checks and hooks', () => {
     });
   });
 
-  it('PreToolUse exit 2 blocks the call; PostToolUse gets the file', async () => {
+  it.skipIf(isRunInSandbox)('PreToolUse exit 2 blocks the call; PostToolUse gets the file', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-hook-'));
     const log = join(dir, 'log');
     const s = await session('code', {
@@ -754,23 +758,27 @@ describe('checks and hooks', () => {
     expect(readFileSync(log, 'utf8')).toMatch(/write_file .*h\.txt/);
   });
 
-  it('esc while a PreToolUse hook runs stops the call before it writes', async () => {
-    // The hook says that it runs: esc after a fixed time can come before the model has even asked for the call.
-    const s = await session('code', {
-      hooks: [{ event: 'PreToolUse', command: 'touch hook-started; sleep 5; touch hook-finished' }],
-    });
-    s.auto = true;
-    fake.script = [call('write_file', { path: 'late.txt', content: 'x' }), { content: 'ok' }];
-    const wrote = (name: string) => existsSync(join(s.cwd, name));
-    const ac = new AbortController();
-    const turn = collect(s.run('go', { signal: ac.signal, approve: yes }));
-    await vi.waitFor(() => expect(wrote('hook-started')).toBe(true), { timeout: 10_000 });
-    ac.abort();
-    await turn;
-    expect(wrote('late.txt')).toBe(false);
-    expect(wrote('hook-finished')).toBe(false); // stopped, not waited for
-    expect(fake.requests).toHaveLength(1);
-  }, 15_000);
+  it.skipIf(isRunInSandbox)(
+    'esc while a PreToolUse hook runs stops the call before it writes',
+    async () => {
+      // The hook says that it runs: esc after a fixed time can come before the model has even asked for the call.
+      const s = await session('code', {
+        hooks: [{ event: 'PreToolUse', command: 'touch hook-started; sleep 5; touch hook-finished' }],
+      });
+      s.auto = true;
+      fake.script = [call('write_file', { path: 'late.txt', content: 'x' }), { content: 'ok' }];
+      const wrote = (name: string) => existsSync(join(s.cwd, name));
+      const ac = new AbortController();
+      const turn = collect(s.run('go', { signal: ac.signal, approve: yes }));
+      await vi.waitFor(() => expect(wrote('hook-started')).toBe(true), { timeout: 10_000 });
+      ac.abort();
+      await turn;
+      expect(wrote('late.txt')).toBe(false);
+      expect(wrote('hook-finished')).toBe(false); // stopped, not waited for
+      expect(fake.requests).toHaveLength(1);
+    },
+    15_000,
+  );
 
   it('a PreToolUse hook that finishes normally still lets the call run', async () => {
     const s = await session('code', { hooks: [{ event: 'PreToolUse', command: 'true' }] });
@@ -845,7 +853,7 @@ describe('subagents', () => {
     expect(end.result.output).toBe('[explore agent report]\nFound it in a.ts:3.');
   });
 
-  it("a general subagent's edits are checked when the parent finishes", async () => {
+  it.skipIf(isRunInSandbox)("a general subagent's edits are checked when the parent finishes", async () => {
     const s = await session('code', {
       checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2, auto: 'off', lspDiagnostics: false },
     });
@@ -1012,31 +1020,38 @@ describe('small-model quality features', () => {
     await clearProfile();
   });
 
-  it('reports compiler errors right after an edit and runs the detected build before finishing', async () => {
-    const s = await session('code');
-    tsProject(s.cwd);
-    writeFileSync(join(s.cwd, 'math.ts'), 'export function add(a: number, b: number): number {\n  return a + b;\n}\n');
-    s.auto = true;
-    fake.script = [
-      call('edit_file', { path: 'math.ts', old_string: 'return a + b;', new_string: 'return `${a}${b}`;' }),
-      { content: 'done' },
-      call('edit_file', { path: 'math.ts', old_string: 'return `${a}${b}`;', new_string: 'return a + b;' }),
-      { content: 'fixed' },
-    ];
-    const evs = await collect(s.run('change add', { signal: sig(), approve: yes }));
-    // 1. the edit result carries the language server's error
-    expect(fake.requests[1].messages.at(-1)!.content).toMatch(
-      /compiler errors in math\.ts[\s\S]*math\.ts:2:\d+: error[\s\S]*not assignable to type 'number'/,
-    );
-    // 2. the detected build (tsc) failed the first "done" and passed after the fix
-    const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check') as {
-      label: string;
-      result: { isError?: boolean };
-    }[];
-    expect(checks[0].label).toMatch(/tsc --noEmit/);
-    expect(checks.map((c) => !!c.result.isError)).toEqual([true, false]);
-    expect(s.conversation.view.messages.at(-1)!.content).toBe('fixed');
-  }, 60000);
+  it.skipIf(isRunInSandbox)(
+    'reports compiler errors right after an edit and runs the detected build before finishing',
+    async () => {
+      const s = await session('code');
+      tsProject(s.cwd);
+      writeFileSync(
+        join(s.cwd, 'math.ts'),
+        'export function add(a: number, b: number): number {\n  return a + b;\n}\n',
+      );
+      s.auto = true;
+      fake.script = [
+        call('edit_file', { path: 'math.ts', old_string: 'return a + b;', new_string: 'return `${a}${b}`;' }),
+        { content: 'done' },
+        call('edit_file', { path: 'math.ts', old_string: 'return `${a}${b}`;', new_string: 'return a + b;' }),
+        { content: 'fixed' },
+      ];
+      const evs = await collect(s.run('change add', { signal: sig(), approve: yes }));
+      // 1. the edit result carries the language server's error
+      expect(fake.requests[1].messages.at(-1)!.content).toMatch(
+        /compiler errors in math\.ts[\s\S]*math\.ts:2:\d+: error[\s\S]*not assignable to type 'number'/,
+      );
+      // 2. the detected build (tsc) failed the first "done" and passed after the fix
+      const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check') as {
+        label: string;
+        result: { isError?: boolean };
+      }[];
+      expect(checks[0].label).toMatch(/tsc --noEmit/);
+      expect(checks.map((c) => !!c.result.isError)).toEqual([true, false]);
+      expect(s.conversation.view.messages.at(-1)!.content).toBe('fixed');
+    },
+    60000,
+  );
 
   it('asks before running a detected build when not in auto mode', async () => {
     const s = await session('code');
