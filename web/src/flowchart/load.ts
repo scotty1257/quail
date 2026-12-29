@@ -23,10 +23,24 @@ function keep(key: string, image: FlowchartImage): FlowchartImage {
   return image;
 }
 
-/** Imported by path rather than by a specifier, so esbuild leaves it alone. The browser keeps the module. */
-function loadDrawer(): Promise<typeof import('./draw')> {
-  const path: string = FLOWCHART_MODULE;
-  return import(/* @vite-ignore */ path);
+/** How many loads of the module have failed: each try after a failure asks at an address of its own. */
+let failures = 0;
+
+/**
+ * Imported by path rather than by a specifier, so esbuild leaves it alone. The browser keeps the module, and WebKit
+ * keeps a failure to load it too: without a new address, one lost request (a deploy, a phone offline for a moment)
+ * would leave every later chart as source until the page is loaded again.
+ */
+async function loadDrawer(): Promise<typeof import('./draw')> {
+  const tried = failures;
+  const path: string = tried ? `${FLOWCHART_MODULE}?retry=${tried}` : FLOWCHART_MODULE;
+  try {
+    return await import(/* @vite-ignore */ path);
+  } catch (error) {
+    // Charts that failed together count once.
+    failures = tried + 1;
+    throw error;
+  }
 }
 
 /** The drawing of `source` for `theme`, when it was made before. */

@@ -19,6 +19,8 @@ describe('drawFlowchart', () => {
       const { svg, width, height } = await drawFlowchart(CHART, theme);
       for (const word of ['Ask', 'Yes', 'Done?']) expect(svg).toContain(`>${word}<`);
       expect(svg).toContain(FJORD[theme].ink);
+      // A label's colour is written out: worked out from its background, it takes CSS an older Safari can't read.
+      expect(svg).not.toContain('color(from');
       expect(svg).not.toContain(FJORD[theme === 'light' ? 'dark' : 'light'].ink);
       expect(width).toBeGreaterThan(50);
       expect(height).toBeGreaterThan(width);
@@ -34,7 +36,9 @@ describe('drawFlowchart', () => {
     expect(themed.width).toBe(plain.width);
   });
 
-  it('refuses a mistake and an empty chart', async () => {
+  it('refuses a mistake, an empty chart, and one with a picture an image would not load', async () => {
+    const picture = 'flowchart TD\n  A@{ img: "https://x.test/a.png", label: "Ask" } --> B';
+    await expect(drawFlowchart(picture, 'light')).rejects.toThrow('picture');
     await expect(drawFlowchart('flowchart TD\n  A[Ask', 'light')).rejects.toThrow();
     await expect(drawFlowchart('flowchart TD', 'light')).rejects.toThrow('empty');
   });
@@ -42,11 +46,14 @@ describe('drawFlowchart', () => {
 
 describe.runIf(process.platform === 'darwin')('a flowchart in an answer', { timeout: 60_000 }, () => {
   /** The page's body, where FLOWCHART_MODULE is `module`. */
-  const serving = (module: string) => {
-    const map = { imports: { [FLOWCHART_MODULE]: `data:text/javascript,${encodeURIComponent(module)}` } };
+  const serving = (module: string, retried = module) => {
+    const url = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`;
+    const map = { imports: { [FLOWCHART_MODULE]: url(module), [`${FLOWCHART_MODULE}?retry=1`]: url(retried) } };
     return `<script type="importmap">${JSON.stringify(map)}</script>`;
   };
   let real = '';
+  /** The page's body where the module fails to load the first time it is asked for. */
+  let recovering = '';
   beforeAll(async () => {
     const built = await build({
       entryPoints: ['web/src/flowchart/draw.ts'],
@@ -56,6 +63,7 @@ describe.runIf(process.platform === 'darwin')('a flowchart in an answer', { time
       write: false,
     });
     real = serving(built.outputFiles[0].text);
+    recovering = serving('throw new Error("offline")', built.outputFiles[0].text);
   });
 
   const HELPERS = `
@@ -154,6 +162,19 @@ describe.runIf(process.platform === 'darwin')('a flowchart in an answer', { time
     expect(got).toEqual({ image: false, code: true, buttons: ['Copy code'] });
   });
 
+  it('draws the next chart after the module once failed to load', async () => {
+    const got = await inView(
+      `${HELPERS}
+      const together = [CHART, CHART + '\\n  B --> C'].map((c) => T.draw('Markdown', { text: fence(c) }));
+      await wait();
+      const first = together.map((box) => look(box).image);
+      return { first, next: look(await draw(fence(CHART + '\\n  B --> D'))).image };`,
+      undefined,
+      recovering,
+    );
+    expect(got).toEqual({ first: [false, false], next: true });
+  });
+
   it("draws once the fence closes, and leaves a streaming answer's later words where they were", async () => {
     const got = await inView(
       `${HELPERS}
@@ -179,18 +200,19 @@ describe.runIf(process.platform === 'darwin')('a flowchart in an answer', { time
       T.setTheme('light');
       const box = await draw(fence(CHART));
       const light = box.querySelector('img').src;
+      let removed = 0;
+      const watch = new MutationObserver((changes) => {
+        for (const change of changes) removed += change.removedNodes.length;
+      });
+      watch.observe(box, { childList: true, subtree: true });
       T.setTheme('dark');
-      const seen = [];
-      for (let i = 0; i < 25; i++) {
-        seen.push(look(box).image);
-        if (box.querySelector('img')?.src !== light) break;
-        await wait();
-      }
-      return { kept: seen.every(Boolean), dark: decodeURIComponent(box.querySelector('img').src) };`,
+      for (let i = 0; i < 25 && (box.querySelector('img')?.src ?? light) === light; i++) await wait();
+      watch.disconnect();
+      return { removed, dark: decodeURIComponent(box.querySelector('img').src) };`,
       undefined,
       real,
     );
-    expect(got.kept).toBe(true);
+    expect(got.removed).toBe(0);
     expect(got.dark).toContain(FJORD.dark.ink);
   });
 

@@ -30,6 +30,7 @@ function themeVariables(theme: Theme): Record<string, string> {
     textColor: c.ink,
     titleColor: c.ink,
     edgeLabelBackground: c.code,
+    flowchartEdgeLabelColor: c.ink,
     clusterBkg: c.page,
     clusterBorder: c.line,
   };
@@ -59,9 +60,13 @@ function drawerFor(theme: Theme) {
 /** Anything drawn at all: a chart with no nodes yet (`flowchart TD` alone) comes out as an empty picture. */
 const SHAPE = /<(?:rect|path|circle|ellipse|polygon|text)\b/;
 
-/** Draws `source` in the page's colours for `theme`. Rejects when Mermaid can't read the chart, or it is empty. */
+/**
+ * Draws `source` in the page's colours for `theme`. Rejects when Mermaid can't read the chart, when it is empty, and
+ * when a node is a picture: an SVG shown as an image loads nothing, so the picture would be missing without a word.
+ */
 export async function drawFlowchart(source: string, theme: Theme): Promise<FlowchartSvg> {
   const { svg, width, height } = await (await drawerFor(theme)).render('flowchart', source);
   if (!SHAPE.test(svg)) throw new Error('The flowchart is empty.');
+  if (/<image\b/.test(svg)) throw new Error('The flowchart has a picture in it.');
   return { svg, width, height };
 }
