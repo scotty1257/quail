@@ -2491,6 +2491,10 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = 
   }
 }
 
+/** How far a pattern can lead, to compare two: a `**` goes further than any number of other wildcards. */
+const walkLength = (pattern: string): number =>
+  pattern.split('/').reduce((sum, part) => sum + (part === '**' ? 1000 : WILDCARD.test(part) ? 1 : 0), 0);
+
 /**
  * A word as a pattern to walk: from a variable or a brace on, it can be anything. Undefined when it starts with one,
  * since that can't say where it leads.
@@ -2556,23 +2560,37 @@ function secretReadBy(line: ShellLine, cwd: string, root: string): string | unde
   // The written path of a word without any of these is judged above by where it really leads.
   const walk = walkFor(line, cwd, root, fillIn);
   const needsWalk = (pattern: string) => walk.hasLinks || WILDCARD.test(pattern) || /\/\.\.(?:\/|$)/.test(pattern);
-  const walked = (word: string) =>
-    [...new Set(filledIn(word).flatMap((filled) => pathForms(filled).flatMap((form) => patternOf(form) ?? [])))]
+  const patterns = (word: string) =>
+    filledIn(word)
+      .flatMap((filled) => pathForms(filled).flatMap((form) => patternOf(form) ?? []))
       .filter(needsWalk)
-      .map((pattern) => walk.walk(pattern));
+      .flatMap((pattern) => (isGrouped(word, line.texts[0]) ? [pattern, withGroup(pattern)] : [pattern]));
+  const matched = new Map<string, string[]>();
   // Making a link reads nothing, so what `ln` itself names counts only as it is written.
   const read = line.commands.filter((command) => !isLn(command)).flatMap(({ argv }) => argv);
-  for (const word of new Set([...read, ...line.redirects.map((r) => r.target)])) {
-    const why = firstReason(walked(word), (led) => led.why);
+  const byPattern = new Map(
+    [...read, ...line.redirects.map((r) => r.target)].flatMap((word) => patterns(word).map((p) => [p, word] as const)),
+  );
+  // The short walks come first, so that a long one doesn't use up the limit before them.
+  const inOrder = [...byPattern].sort(([a], [b]) => walkLength(a) - walkLength(b));
+  for (const [pattern, word] of inOrder) {
+    const { ends, why } = walk.walk(pattern);
     if (why) return `${why} (${word})`;
+    matched.set(pattern, ends.filter(isNearSecret));
   }
+  // A later command could read through the link, so making one to a secret asks by itself.
+  const linked = firstReason(
+    walk.madeTargets(),
+    ({ ends, why }) => why ?? firstReason(ends.filter(isNearSecret), (path) => searchSecretReason(path, root)),
+  );
+  if (linked) return `makes a link, and ${linked}`;
 
   for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
     const args = command.argv.slice(1);
     const written = args.flatMap(filledIn).flatMap((word) => wordPaths(word, cwd));
     const folders = [
       ...written.flatMap(({ path, partial }) => (partial ? [] : [path])),
-      ...args.flatMap(walked).flatMap(({ ends }) => ends.filter(isNearSecret)),
+      ...args.flatMap(patterns).flatMap((pattern) => matched.get(pattern) ?? []),
       resolve(cwd),
     ];
     const reason = firstReason(folders, (path) => searchSecretReason(path, root));
@@ -2811,15 +2829,22 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
 const HIDDEN_MATCH = /dot_?glob|globignore|glob_?dots/i;
 
 /**
- * The read taint of a word whose wildcard matches a secret file that is there now: `cat .e*` beside a `.env`. The reader
- * ends a word at a `(`, so for one that goes on (`.@(env|x)`, zsh's `.e(nv)` and `*(D)`) the group can be any text.
+ * Whether a word goes on with a group: `.@(env|x)`, zsh's `.e(nv)` and `*(D)`. The reader ends a word at a `(`, so the
+ * group can be any text.
  */
-function wildcardTaint(word: string, text: string, here: string, cwd: string): string | undefined {
+function isGrouped(word: string, text: string): boolean {
   // Looked for in the whole text first: splitting a long here-doc for each of its words takes seconds.
-  const grouped =
-    word !== '' && text.includes(`${word}(`) && text.split(/\s/).some((written) => written.startsWith(`${word}(`));
+  return word !== '' && text.includes(`${word}(`) && text.split(/\s/).some((written) => written.startsWith(`${word}(`));
+}
+
+/** The pattern of a word that goes on with a group. */
+const withGroup = (form: string): string => `${form.replace(/[@+!*]$/, '')}*`;
+
+/** The read taint of a word whose wildcard matches a secret file that is there now: `cat .e*` beside a `.env`. */
+function wildcardTaint(word: string, text: string, here: string, cwd: string): string | undefined {
+  const grouped = isGrouped(word, text);
   for (const form of pathForms(word)) {
-    const pattern = grouped ? `${form.replace(/[@+!]$/, '')}*` : form;
+    const pattern = grouped ? withGroup(form) : form;
     // With a variable that can't be told, only what the command prints shows what it read (envValueIn).
     if (!/[*?[]/.test(pattern) || /[$`]/.test(pattern)) continue;
     const hidden = HIDDEN_MATCH.test(text) || grouped;

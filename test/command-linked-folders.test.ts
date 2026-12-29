@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { inOneLook } from '../src/pathutil';
 import { classifyCommand, commandReadTaint } from '../src/tools/classify';
 
 // A fake home with secrets and quail's own data in it, and a project whose links lead to them and to ordinary folders.
@@ -74,6 +75,8 @@ describe('a wildcard behind a linked folder is judged by where the folder leads'
     ['a way up from a matched link', 'cat */../home/.local/share/quail/t*'],
     ['a name with brackets, as written', String.raw`cat q\[1\]/t*`],
     ['a name with brackets, as written', "cat 'q[1]'/t*"],
+    ['a group', 'cat */id(_rsa|x)'],
+    ['a group', 'cat su*/k/i@(d_rsa|x)'],
     ['a folder below any number of others', 'cat **/k/id_*'],
     ['a folder below any number of others', 'cat pack*/**/deep/k*/id_*'],
     ['a folder that leads nowhere quail can follow', 'cat loop/x*'],
@@ -120,6 +123,19 @@ describe('a link made earlier on the line counts as well', () => {
     'ln -s src loop/n; cat loop/n/*', // a link inside one that leads nowhere
     'ln -s m n; ln -s n m; cat n/t*', // each leads to the other, so quail can't tell
     'ln -s "$SOMEWHERE" n; cat n/t*', // could be anywhere
+    // Making the link asks by itself: a later command could read through it.
+    'ln -s ~/.local n',
+    'ln -s ../../.local n',
+    'ln -s ../.. up',
+    'ln -s ~ sub/h',
+    'ln -s / r',
+    'ln -s d n',
+    'ln -s l/share n',
+    'ln -s ~/.loc* n',
+    'ln -s ~/.local/share',
+    'D=~/.local; ln -s $D n',
+    "sh -c 'ln -s ~/.local n'",
+    'cp a.ts b.ts && ln -sfn ~/.local/share/quail/ n',
   ])('%s', (command) => {
     expect(danger(command)).toBeTruthy();
   });
@@ -129,8 +145,13 @@ describe('a link made earlier on the line counts as well', () => {
     'ln -s src n && ls n/* && cat n/a.ts',
     'ln -sf a.ts src/b.ts; cat src/*.ts',
     'ln -s $PWD/src x; cat x/*.ts',
+    `ln -s ${join(root, 'deps')} node_modules`,
+    'ln -s ../../../deps node_modules',
+    'ln -s ~/code/proj/src sub/s3',
     'ln -s "$SOMEWHERE" n',
     'ln -s "$SOMEWHERE" n; ls *.md src/*',
+    'ln -s ~/code/proj/src src', // to itself
+    'ln -s m n; ln -s n m',
   ])('and one inside the project does not ask: %s', (command) => {
     expect(danger(command)).toBeUndefined();
   });
@@ -172,6 +193,18 @@ describe('ordinary wildcards in a project stay unasked', () => {
   it.each(ORDINARY)("in quail's own checkout: %s", (command) => {
     expect(danger(command, resolve('.'))).toBeUndefined();
   });
+});
+
+describe('in a home folder of its own', () => {
+  const plain = join(root, 'plain');
+  beforeAll(() => {
+    vi.stubEnv('HOME', plain);
+    const folders = ['.ssh', '.local/share/quail', 'Library/Keychains', 'Documents/tax', 'Pictures', 'code/proj'];
+    for (const folder of folders) mkdirSync(join(plain, folder), { recursive: true });
+    const files = ['.ssh/id_rsa', 'Library/Keychains/login.db', 'notes1.txt', 'a.md', 'b.pdf', 'code/proj/README.md'];
+    for (const file of files) writeFileSync(join(plain, file), 'x');
+  });
+  afterAll(() => vi.stubEnv('HOME', home));
 
   // The home folder holds the secrets themselves, but in hidden folders, which a wildcard leaves out.
   it.each([
@@ -188,14 +221,31 @@ describe('ordinary wildcards in a project stay unasked', () => {
     'wc -l notes?.txt',
     'head -3 code/*/README.md',
     'mv *.png Pictures/',
-  ])('in the home folder: %s', (command) => {
-    expect(danger(command, home)).toBeUndefined();
+    'cat */*/a.ts',
+    'ls **/*.ts',
+    'wc -l **/*.md',
+    'cat */*/.e*',
+    'ls *(.)',
+    'ls -t *(.om[1,5])',
+  ])('%s', (command) => {
+    expect(danger(command, plain)).toBeUndefined();
   });
 
-  it('but a wildcard for hidden names there still asks', () => {
-    for (const command of ['cat .s*/id_*', 'cat .*/id_rsa', 'cat .local/share/quail/*', 'cat .local/*/*/t*'])
+  it('but a wildcard for hidden names, or for the keychains, still asks', () => {
+    // Library/Keychains and what is in it are matches themselves.
+    for (const command of ['ls */*', 'ls */*/*', 'cat */*/login*'])
+      expect(danger(command, plain), command).toContain('Keychains');
+    for (const command of ['cat .s*/id_*', 'cat .*/id_rsa', 'cat .s*/*'])
+      expect(danger(command, plain), command).toBeTruthy();
+    expect(danger('shopt -s dotglob; cat */id_rsa', plain)).toBeTruthy();
+    for (const command of ['cat .local/share/quail/*', 'cat .local/*/*/t*'])
       expect(danger(command, home), command).toBeTruthy();
-    expect(danger('shopt -s dotglob; cat */id_rsa', home)).toBeTruthy();
+  });
+
+  it('and one that is more than quail looks through asks', () => {
+    for (let i = 0; i < 80; i++)
+      for (let j = 0; j < 100; j++) mkdirSync(join(plain, `Music/m${i}/n${j}`), { recursive: true });
+    expect(danger('cat **/*.ts', plain)).toMatch(/more .* than quail looks/);
   });
 });
 
@@ -215,6 +265,7 @@ describe('the walk through the folders ends', () => {
     ['many `**`', `ln -s files ${letters.join('/')}/zz; cat ${stars(15, '**')}/x*`, long],
     ['many `**` and names', `ln -s files ${letters.join('/')}/zz; cat ${stars(15, '**/*')}/x*`, long],
     ['many folders', `cat ${stars(12, '**/*')}/x*`, wide],
+    ['many ways up', `cat ${stars(300, '*/..')}/x*`, wide],
     ['many different words', Array.from({ length: 400 }, (_, i) => `cat */*/x${i}*`).join('; '), wide],
     [
       'many links',
@@ -230,8 +281,48 @@ describe('the walk through the folders ends', () => {
     expect(performance.now() - started).toBeLessThan(1500);
   });
 
-  it('and asks when there is more than it looks through', () => {
-    expect(danger('cat **/*/**/*/x*', wide)).toMatch(/more .* than quail looks/);
+  describe('and past its limit', () => {
+    beforeAll(() => {
+      symlinkSync(join(home, '.ssh'), join(wide, 'zlink'));
+    });
+
+    it.each(['cat **/*.ts', 'ls **/*.md', 'grep x **/*.json', 'cat **/*.ts **/*.md a0/*.ts', 'cat **/*.ts; ls */*.md'])(
+      'it goes by the written path in a project: %s',
+      (command) => {
+        expect(danger(command, wide)).toBeUndefined();
+        expect(commandReadTaint(command, wide)).toBeUndefined();
+      },
+    );
+
+    it.each([
+      'cat **/id_*',
+      'cat */id_*',
+      'cat **/zlink/*',
+      'cat **/zl*/i*',
+      'cat **/*.ts; cat zlink/i*',
+      'cat **/*.ts; cat zl*/i*',
+      'cat **/*.ts **/*.md; cat a0/../zl*/i*',
+      'cat **/*.ts */../zlink/i*',
+    ])('but what it found before counts, and a pattern of its own is still followed: %s', (command) => {
+      expect(danger(command, wide)).toContain('SSH keys');
+    });
+
+    it.each([
+      ['a linked folder with a secret', 'cat **/*.ts; cat zlink/**/i*', wide],
+      ['the home folder, by name', 'cat ~/**/*.ts', wide],
+      ['the home folder, by a way up', 'cat ../home/**/*.ts', wide],
+      ['the folder above it', 'cat ../**/*.ts', wide],
+      ['one with links made on the line', 'ln -s a0 n; cat **/*.ts', wide],
+    ])('it asks from %s', (_, command, cwd) => {
+      expect(danger(command, cwd)).toMatch(/may read a secret|more .* than quail looks/);
+    });
+
+    it('and the calls of a saved conversation do not use up the limit of the next', () => {
+      const judged = inOneLook(() =>
+        [...Array(5).fill('cat **/*.ts'), 'cat a0/*.ts', 'cat zl*/i*'].map((c) => commandReadTaint(c, wide)),
+      );
+      expect(judged.map((taint) => taint !== undefined)).toEqual([...Array(6).fill(false), true]);
+    });
   });
 
   it('or a folder in it cannot be read', () => {

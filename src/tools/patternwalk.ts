@@ -1,5 +1,5 @@
 import { type Dirent, lstatSync, readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { oncePerLook, realTarget } from '../pathutil';
 import { matchesName, nameMatcher, WILDCARD } from './namedfiles';
 import { foldCase } from './sensitive';
@@ -42,6 +42,23 @@ interface MadeLink {
 
 const folderKey = (folder: string): string => foldCase(folder === '/' ? folder : `${folder}/`);
 
+/** A place the walk comes to: the real path, and how it was reached when that is a link (`isLost`: one leading nowhere). */
+interface Reached {
+  at: string;
+  shown?: string;
+  isLost?: boolean;
+}
+
+/** A place, and which part of the pattern comes next there. */
+interface Place extends Reached {
+  i: number;
+}
+
+interface Followed {
+  places: Reached[];
+  why?: string;
+}
+
 /** One thing in a folder. `made` is set for a link of the line. */
 interface Entry {
   name: string;
@@ -51,16 +68,19 @@ interface Entry {
 }
 
 /**
- * How much one look at a line may do, counted in names compared with a part of a pattern: about 0.2 s. Opening a folder
+ * How much one look at a line may do, counted in names compared with a part of a pattern: about 0.15 s. Opening a folder
  * or following a link counts as FOLDER_COST of them, each thing in a folder as ENTRY_COST when it is opened, and coming
- * to a place or looking for one name as PLACE_COST. It is enough for a `**` in a project of some 4,000 folders,
+ * to a place or looking for one name as PLACE_COST. It is enough for a `**` in a project of some 3,000 folders,
  * node_modules included.
  */
-const MAX_WORK = 1_000_000;
+const MAX_WORK = 750_000;
 const FOLDER_COST = 100;
 const PLACE_COST = 20;
 const ENTRY_COST = 5;
+/** What each line has at least, so that one before it doesn't leave it without. */
+const LEAST_WORK = MAX_WORK / 10;
 const TOO_MUCH = 'has a wildcard that matches more files and folders than quail looks through';
+const IN_CIRCLES = "goes through links that quail can't follow";
 /** How many links made on the line may lead to each other. */
 const MAX_DEPTH = 40;
 
@@ -85,10 +105,12 @@ const listed = (folder: string, work: { left: number }): Dirent[] | undefined =>
 export class PatternWalk {
   private links: MadeLink[] = [];
   private depth = 0;
-  /** What is left of MAX_WORK, for all lines judged in the same look. */
+  /** What is left of MAX_WORK, for all lines judged in the same look: a saved conversation can have hundreds. */
   private work = oncePerLook('walk', () => ({ left: MAX_WORK }));
 
-  constructor(private o: WalkOptions) {}
+  constructor(private o: WalkOptions) {
+    this.work.left = Math.max(this.work.left, LEAST_WORK);
+  }
 
   get hasLinks(): boolean {
     return this.links.length > 0;
@@ -105,7 +127,7 @@ export class PatternWalk {
     for (const at of [...inside, ...itself, ...unseen]) {
       let walked: Walked | undefined;
       const from = isSymbolic ? at.folder : this.o.cwd;
-      if (target !== undefined && join(from, target) === join(at.folder, at.name)) continue; // it opens nothing
+      if (target !== undefined && resolve(from, target) === join(at.folder, at.name)) continue; // it opens nothing
       this.links.push({
         ...at,
         key: folderKey(at.folder),
@@ -117,6 +139,11 @@ export class PatternWalk {
     }
   }
 
+  /** Where each link made on the line leads, but for those that can't be told: only reading through one of them asks. */
+  madeTargets(): Walked[] {
+    return this.links.flatMap((link) => link.target() ?? []).filter(({ why }) => why !== IN_CIRCLES);
+  }
+
   /** The real folders a path leads to, or where it will be when the line still has to make it. */
   private foldersOf(path: string): string[] {
     const { ends } = this.walk(path);
@@ -125,9 +152,12 @@ export class PatternWalk {
     return [realTarget(at) ?? at];
   }
 
-  /** Where `pattern` leads from `from`, or why the line asks: the walk comes to a secret, or can't go on. */
+  /**
+   * What `pattern` matches from `from`, or why the line asks: a match is a secret, or the walk can't go on. Folders on
+   * the way don't count, since only what is matched is read.
+   */
   walk(pattern: string, from = this.o.cwd): Walked {
-    if (this.depth >= MAX_DEPTH) return { ends: [], why: "goes through links that quail can't follow" };
+    if (this.depth >= MAX_DEPTH) return { ends: [], why: IN_CIRCLES };
     this.depth++;
     try {
       return this.walkParts(partsOf(pattern), pattern.startsWith('/') ? '/' : (realTarget(from) ?? from));
@@ -139,37 +169,49 @@ export class PatternWalk {
   private walkParts(parts: string[], start: string): Walked {
     const ends = new Set<string>();
     const seen = parts.map(() => new Set<string>());
-    const next = [{ at: start, i: 0 }];
-    for (let place = next.pop(); place; place = next.pop()) {
-      const { at, i } = place;
+    const next: Place[] = [{ at: start, i: 0 }];
+    const deeper: Place[] = []; // what `**` goes into, after the folders above: a link near the top is found early
+    const firstWild = parts.findIndex((part) => WILDCARD.test(part));
+    const isLate = this.work.left <= 0 && !parts.includes('**');
+    let asksPastLimit = this.links.length > 0 || isLate;
+    for (let n = 0; next.length || n < deeper.length; ) {
+      const { at, i, shown, isLost } = next.pop() ?? deeper[n++];
       if (i === parts.length) {
+        const why = ends.has(at) ? undefined : this.o.reasonFor(shown ?? at, isLost ? undefined : at);
+        if (why) return { ends: [], why };
         ends.add(at);
         continue;
       }
       if (seen[i].has(at)) continue;
       seen[i].add(at);
+      const isNear = this.o.isNear(at);
+      if (i === firstWild) asksPastLimit ||= isNear;
       this.work.left -= PLACE_COST;
-      if (this.work.left <= 0) return { ends: [], why: TOO_MUCH };
+      // The folder the wildcards start from is always looked for: whether this asks depends on it.
+      if (this.work.left <= 0 && i >= firstWild)
+        return asksPastLimit ? { ends: [], why: TOO_MUCH } : { ends: [...ends] };
       const part = parts[i];
       if (part === '..') {
         next.push({ at: dirname(at), i: i + 1 });
         continue;
       }
       const isDeep = part === '**';
-      if (isDeep) next.push({ at, i: i + 1 });
+      const isLast = i === parts.length - 1;
       const entries = this.entriesFor(at, part);
       if (typeof entries === 'string') return { ends: [], why: entries };
-      const isLast = i === parts.length - 1;
-      const isNear = this.o.isNear(at);
       for (const entry of entries) {
         if (entry.isFile && !isLast) continue;
-        const led = this.follow(at, entry, isLast, isNear);
-        if (led.why) return led;
-        for (const end of led.ends) {
-          next.push({ at: end, i: i + 1 });
-          if (isDeep && !entry.isFile) next.push({ at: end, i });
+        const led = this.follow(at, entry, isLast);
+        if (led.why) return { ends: [], why: led.why };
+        // Of thousands of plain files in a folder away from every secret, none needs a look of its own.
+        const isPlain = isLast && !entry.isLink && !isNear && !entry.name.toLowerCase().startsWith('.env');
+        for (const place of led.places) {
+          if (isPlain) ends.add(place.at);
+          else next.push({ ...place, i: i + 1 });
+          if (isDeep && !entry.isFile) deeper.push({ ...place, i });
         }
       }
+      if (isDeep) next.push({ at, i: i + 1 });
     }
     return { ends: [...ends] };
   }
@@ -183,7 +225,6 @@ export class PatternWalk {
     const found = listed(folder, this.work);
     if (!found) return `goes through ${folder}, which quail can't read`;
     this.work.left -= found.length * part.length;
-    if (this.work.left <= 0) return TOO_MUCH;
     const matches = nameMatcher(part);
     const isOpen = this.o.hidden || !WILDCARD.test(part[0]);
     // `q[1]` is also the name itself, when its brackets are quoted.
@@ -219,20 +260,17 @@ export class PatternWalk {
   }
 
   /** Where an entry really is, or why the line asks. */
-  private follow(folder: string, { name, isLink, made }: Entry, isLast: boolean, isNear: boolean): Walked {
+  private follow(folder: string, { name, isLink, made }: Entry, isLast: boolean): Followed {
     const path = join(folder, name);
     if (made) {
       const led = made.target();
+      if (led) return { places: led.ends.map((at) => ({ at })), why: led.why };
       // Alone, a link quail can't tell says no more of a secret than a variable does.
-      if (!led) return isLast ? { ends: [] } : { ends: [], why: `goes through ${name}, a link that can lead anywhere` };
-      return led;
+      return { places: [], why: isLast ? undefined : `goes through ${name}, a link that can lead anywhere` };
     }
-    if (!isLink) {
-      const why = isNear || name.toLowerCase().startsWith('.env') ? this.o.reasonFor(path, path) : undefined;
-      return { ends: [path], why };
-    }
+    if (!isLink) return { places: [{ at: path }] };
     this.work.left -= FOLDER_COST;
     const real = realTarget(path);
-    return { ends: [real ?? path], why: this.o.reasonFor(path, real) };
+    return { places: [{ at: real ?? path, shown: path, isLost: real === undefined }] };
   }
 }
