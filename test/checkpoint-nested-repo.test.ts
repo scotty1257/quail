@@ -57,6 +57,69 @@ describe('checkpoints: a git repository inside the project (#181)', () => {
   });
 });
 
+// The checkpoint holds such a repository by its files, and git names no `.git`: nothing it lists shows that one goes too.
+describe('checkpoints: a folder with a `.git` in it that git takes for no repository', () => {
+  const STATES: [name: string, make: (cwd: string) => void][] = [
+    ['one that lost its HEAD', (cwd) => rmSync(join(nestedRepo(cwd, 'vendor/r'), '.git', 'HEAD'))],
+    [
+      'a linked worktree whose repository was moved away',
+      (cwd) => {
+        const repo = nestedRepo(tempDir('cp-nested-main'), 'main');
+        git(repo, 'worktree', 'add', '--quiet', '--detach', join(cwd, 'vendor', 'r'));
+        renameSync(repo, `${repo}-moved`);
+      },
+    ],
+    [
+      'one with nothing in it but its commits',
+      (cwd) => {
+        const repo = nestedRepo(cwd, 'vendor/r');
+        rmSync(join(repo, '.git', 'HEAD'));
+        rmSync(join(repo, 'src'), { recursive: true });
+      },
+    ],
+  ];
+
+  it.each(STATES)('answers false for a folder that holds %s', async (_, make) => {
+    const cwd = tempDir('cp-nested-unread');
+    mkdirSync(join(cwd, 'vendor'));
+    writeFileSync(join(cwd, 'vendor', 'a.txt'), 'one');
+    make(cwd);
+    const cps = new Checkpoints(cwd);
+    for (const turn of [0, 1]) {
+      expect(await cps.snapshot('t', turn)).toBeDefined();
+      expect(cps.canRestore([join(cwd, 'vendor')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'vendor', 'r')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'vendor', 'a.txt')])).toBe(true);
+    }
+  });
+
+  it('answers false when it lost its HEAD between two turns', async () => {
+    const cwd = tempDir('cp-nested-unread');
+    const repo = nestedRepo(cwd, 'vendor/r');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    await cps.settle();
+    rmSync(join(repo, '.git', 'HEAD'));
+    expect(await cps.snapshot('t', 1)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'vendor')])).toBe(false);
+  });
+
+  it('answers false for a folder of files that became a repository between two turns', async () => {
+    const cwd = tempDir('cp-nested-late');
+    mkdirSync(join(cwd, 'vendor', 'r'), { recursive: true });
+    writeFileSync(join(cwd, 'vendor', 'r', 'f.txt'), 'v1');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'vendor')])).toBe(true);
+    await cps.settle();
+    git(join(cwd, 'vendor', 'r'), 'init', '--quiet');
+    git(join(cwd, 'vendor', 'r'), 'add', '-A');
+    git(join(cwd, 'vendor', 'r'), 'commit', '--quiet', '-m', 'init');
+    expect(await cps.snapshot('t', 1)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'vendor')])).toBe(false);
+  });
+});
+
 // The shadow index keeps a nested repository's gitlink after its .git is gone, and `git add -A` never replaces it:
 // the folder looks like ordinary files on disk while no snapshot holds one of them. The next snapshot replaces the
 // entry with the folder's files (#192).

@@ -1646,8 +1646,9 @@ export class Checkpoints {
    * - none of them in, or holding, a git repository of its own. A snapshot stores a nested repository as one gitlink
    *   entry, not as files, and git lists nothing untracked inside it, which would read as "all held" (#181). The
    *   gitlinks are the ones the turn's snapshot found, the ones staged or dropped since (they show in the diff with
-   *   the checkpoint, and the index keeps one after the folder's `.git` is removed), and, on disk, a repository not
-   *   staged yet;
+   *   the checkpoint, and the index keeps one after the folder's `.git` is removed), and, on disk, each folder with a
+   *   `.git`, in whatever state that is: one that git can't read, or that came to a folder of files, is held by its
+   *   files, and git never lists the `.git` with its commits;
    * - nothing under them made or changed since the turn's checkpoint (#199). The index is staged again around every
    *   tool call, so it knows files the checkpoint never held (a note the owner saved mid-turn) and newer contents
    *   than it holds; a rewind brings back the checkpoint's copy or nothing. This is the strict reading: quail's own
@@ -1668,6 +1669,7 @@ export class Checkpoints {
     if (relPaths.some((p) => this.inNestedRepo(p)) || [...this.leftOut, ...this.nested].some(touches)) return false;
     try {
       if (this.gitSync(['ls-files', '--others', '-z', '--', ...relPaths]) !== '') return false;
+      if (relPaths.some((p) => this.hasGitBelow(p))) return false;
       // Every change is listed and matched here rather than by git: a gitlink above one of the paths must show too,
       // and after a rename by case only, git holds the file under its old name, which the name on disk doesn't
       // match (#214).
@@ -1759,6 +1761,13 @@ export class Checkpoints {
   private inNestedRepo(rel: string): boolean {
     const parts = rel.split('/');
     return parts.some((_, i) => existsSync(join(this.cwd, ...parts.slice(0, i + 1), '.git')));
+  }
+
+  /** Whether a `.git` is in the folder at `rel`, at any depth. False for a file, and it throws for what can't be read. */
+  private hasGitBelow(rel: string): boolean {
+    if (!this.onDisk(rel)?.isDirectory()) return false;
+    const entries = readdirSync(join(this.cwd, rel), { recursive: true, withFileTypes: true });
+    return entries.some((entry) => entry.name.toLowerCase() === '.git');
   }
 
   /**
