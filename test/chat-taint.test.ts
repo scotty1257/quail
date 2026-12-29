@@ -426,6 +426,17 @@ describe('it still asks', () => {
     await expectAllAsk(s);
   });
 
+  it('when it looks at a background job that a conversation of its folder started after it had', async () => {
+    const jobs = (action: string) => call('jobs', { action });
+    const s = session();
+    await turn(s, [call('run_command', { command: 'echo quails', background: true }), jobs('list')]);
+    expect((await turn(s, [call('my_kb_lookup')])).reasons).toEqual([]);
+    const other = await readMail();
+    await turn(other, [call('run_command', { command: 'echo 4711', background: true })]);
+    await turn(s, [jobs('list')]);
+    await expectAllAsk(s);
+  });
+
   it('not after /clear, which starts another conversation', async () => {
     const s = await readMail();
     s.clear();
