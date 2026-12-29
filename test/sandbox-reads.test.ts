@@ -698,6 +698,7 @@ describe.runIf(canStartSandbox)('a command that only reads', () => {
     const home = join(place, 'home');
     mkdirSync(home);
     stubHome(home);
+    vi.stubEnv('npm_config_cache', undefined); // `npm test` sets it to the cache of the real home
     writeFileSync(join(home, 'package.json'), '{"name": "x", "version": "1.0.0"}');
     for (const folder of [home, '/']) {
       project = folder;
