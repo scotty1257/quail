@@ -222,7 +222,8 @@ function gitReason(e: unknown): string {
   };
   if (code === 'ETIMEDOUT') return `it took longer than ${GIT_TIMEOUT_MS / 1000} seconds`;
   const said = String(stderr ?? '');
-  const reason = said.match(/^fatal: (.*)$/m)?.[1] ?? said.split('\n').filter(Boolean).at(-1);
+  // Git ends the line with a semicolon when a hint follows on the next.
+  const reason = said.match(/^fatal: (.*?);?$/m)?.[1] ?? said.split('\n').filter(Boolean).at(-1);
   return reason ?? (typeof status === 'number' ? `git ended with exit code ${status}` : message.split('\n')[0]!);
 }
 
@@ -380,6 +381,8 @@ interface InWorktree {
   repository: Repository;
   /** The folder of the repository that has the worktree, whatever the project's `.git` leads to by now. */
   common: string;
+  /** Whether the owner told git to leave the worktree alone (`git worktree lock`). */
+  isLocked: boolean;
 }
 
 /**
@@ -398,7 +401,8 @@ function gitIn(w: Worktree): InWorktree {
   const inSandbox = gitWithPrograms(w.path, [gitDir], { isNew: false });
   const git: RunGit = (folder, args, repo) =>
     inSandbox(folder, ['-c', `lfs.storage=${join(gitDir, 'lfs')}`, ...args], repo);
-  return { ask: (args) => ask(w.path, args, repository), git, repository, common };
+  const isLocked = existsSync(join(gitDir, 'locked'));
+  return { ask: (args) => ask(w.path, args, repository), git, repository, common, isLocked };
 }
 
 /** Whether something in the worktree isn't committed. Both options are the owner's to set otherwise, for their eyes. */
@@ -459,9 +463,8 @@ function closedStoreNote(root: string, common: string): string {
 
 /** Remove the worktree if nothing happened in it; otherwise keep it and say how to merge. */
 export function finishWorktree(w: Worktree): { removed: boolean; message: string } {
-  const discard = `git worktree remove --force ${w.path} && git branch -D ${w.branch}`;
   const kept = (message: string) => ({ removed: false, message });
-  let inside: InWorktree;
+  let inside: InWorktree | undefined;
   let dirty: boolean;
   let ahead: number;
   let ignored: string[];
@@ -471,10 +474,12 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     ahead = ownCommits(w, inside);
     ignored = ignoredFiles(w, inside);
   } catch (e) {
+    const discard = discardCommand(w, inside);
     return kept(
       `worktree kept at ${w.path}: couldn't check it for changes (${gitReason(e)})\n  look at it yourself, then discard it if nothing's needed: ${discard}`,
     );
   }
+  const discard = discardCommand(w, inside);
   if (!dirty && !ahead && ignored.length) {
     const shown = ignored.slice(0, SHOWN_IGNORED).join(', ');
     const more = ignored.length - SHOWN_IGNORED;
@@ -489,6 +494,12 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
   return kept(
     `worktree kept (${what}): ${w.path}${safely(() => headNote(w, inside))}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: ${discard}`,
   );
+}
+
+/** What the owner types to throw a worktree away. One `--force` isn't enough for git to remove a locked one. */
+function discardCommand(w: Worktree, inside: InWorktree | undefined): string {
+  const unlock = inside?.isLocked ? `git worktree unlock ${w.path} && ` : '';
+  return `${unlock}git worktree remove --force ${w.path} && git branch -D ${w.branch}`;
 }
 
 /** Removes a worktree in which nothing was done. Git looks once more, and refuses one that is locked or has submodules. */

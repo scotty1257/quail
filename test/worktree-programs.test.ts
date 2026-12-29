@@ -344,8 +344,29 @@ describe('a worktree on exit', () => {
     const done = finishWorktree(w);
     expect(existsSync(w.path)).toBe(true);
     expect(done.removed).toBe(false);
-    expect(done.message).toMatch(/^worktree kept at .*locked/);
+    expect(done.message).toMatch(/^worktree kept at .*\(cannot remove a locked working tree\)\n/);
   }, 60_000);
+
+  it.each([
+    ['nothing', () => {}],
+    ['a change', (path: string) => writeFileSync(join(path, 'new.txt'), 'x\n')],
+    ['a file that git ignores', (path: string) => writeFileSync(join(path, 'a.log'), 'x\n')],
+  ])(
+    'can be discarded by the command that quail gives when it is locked, with %s in it',
+    (_what, leave) => {
+      const dir = clean();
+      appendFileSync(join(dir, '.git', 'info', 'exclude'), '*.log\n');
+      const w = createWorktree(dir, 'locked');
+      leave(w.path);
+      git(dir, 'worktree', 'lock', '--reason', 'on a stick', w.path);
+      const { removed, message } = finishWorktree(w);
+      expect(removed).toBe(false);
+      execFileSync('/bin/sh', ['-c', message.slice(message.indexOf('git worktree '))], { cwd: dir, stdio: 'pipe' });
+      expect(existsSync(w.path)).toBe(false);
+      expect(git(dir, 'branch', '--list', w.branch)).toBe('');
+    },
+    60_000,
+  );
 
   it('does not name a branch as left over that the session deleted itself', () => {
     const dir = clean();
