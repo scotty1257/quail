@@ -430,11 +430,48 @@ export function withdrawNudges(
         acted: Number(o.acted),
         now: o.now,
       });
-    const cards = getDb().prepare("SELECT id FROM effects WHERE cause = ? AND state = 'waiting'");
-    for (const { cause } of ended) for (const { id } of cards.all(cause ?? null)) withdraw(Number(id), o.why, o.now);
+    for (const { cause } of ended) if (typeof cause === 'string') withdrawCards(cause, o.why, o.now);
     return ended.length;
   });
 }
+
+/** Takes back the cards of one look that still wait, with `why` as the reason the owner reads. Gives how many. */
+export function withdrawCards(cause: string, why: string, now: number): number {
+  const cards = getDb().prepare("SELECT id FROM effects WHERE cause = ? AND state = 'waiting'").all(cause);
+  return cards.filter(({ id }) => withdraw(Number(id), why, now)).length;
+}
+
+/**
+ * Ends one nudge by its id, and with it the cards its look left waiting: what it says is no longer so. False when it
+ * was over already.
+ */
+export function dropNudge(id: number, why: string, now: number): boolean {
+  return inTransaction(() => {
+    const nudge = readNudge(id);
+    if (!getDb().prepare(DROP).run({ id, now }).changes) return false;
+    if (nudge?.cause) withdrawCards(nudge.cause, why, now);
+    return true;
+  });
+}
+
+/** Keeps a nudge that waits to interrupt for the summary: it may not interrupt any more. False when it doesn't wait. */
+export const demoteNudge = (id: number, weighed: NudgeWeighed, now: number): boolean =>
+  getDb()
+    .prepare(DEMOTE)
+    .run({ id, weighed: JSON.stringify(weighed), now }).changes > 0;
+
+/** Ends the lines whose cards the owner answered after they were told; how many. Before anything is shown. */
+export const settleNudges = (now: number): number => Number(getDb().prepare(SETTLED).run({ now }).changes);
+
+/** Ends what it is too late to say, and what lay a week on the page without an answer; how many. */
+export const expireNudges = (now: number): number => Number(getDb().prepare(EXPIRE).run({ now }).changes);
+
+/** The cards of quail's own looks that lie there too long, while at most `most` of them may wait. */
+export const oldCards = (now: number, most: number): number[] =>
+  getDb()
+    .prepare(OLD_CARDS)
+    .all({ now, most })
+    .map(({ id }) => Number(id));
 
 /**
  * Ends each open nudge whose events are no longer as it says, and gives how many. One that can't be read ends too:

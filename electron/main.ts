@@ -1106,10 +1106,12 @@ const openAtLogin = onlyChanges((on: boolean) => {
 });
 
 /**
- * Shows a notification of the assistant's, with its buttons (core 16.7). Stop takes back the one act it names, Open
- * and a click bring Quail forward: none of them allows anything. macOS shows the buttons because Info.plist asks for
- * alerts (scripts/desktop-package.mjs). The engine is told whether macOS showed one of the gate's (`show`, `failed`):
- * one it didn't was no interruption. ui.notify = false turns these off as it does the others.
+ * Shows a notification of the assistant's, with its buttons (core 16.7). Stop takes back the one act it names, Later
+ * and Not this kind quieten the one nudge it names, Open and a click bring Quail forward: none of them allows anything.
+ * A nudge's has a name of its own, so the one that comes back after Later takes its place. macOS shows the buttons
+ * because Info.plist asks for alerts (scripts/desktop-package.mjs). The engine is told whether macOS showed one of the
+ * gate's (`show`, `failed`): one it didn't was no interruption. ui.notify = false turns these off as it does the
+ * others.
  */
 function presentNotice(said: NoticeSaid | AssistantNotification): void {
   const shown = 'notice' in said ? assistantNotification(said) : said;
@@ -1121,6 +1123,7 @@ function presentNotice(said: NoticeSaid | AssistantNotification): void {
     return;
   }
   const notification = new Notification({
+    ...(shown.id && { id: shown.id }),
     title: shown.title,
     body: shown.body,
     silent: shown.silent,
@@ -1141,12 +1144,13 @@ function presentNotice(said: NoticeSaid | AssistantNotification): void {
 
 /**
  * Carries out a press on an assistant notification (noticePressed). A Stop no engine was there to hear stopped
- * nothing, and the owner is told so.
+ * nothing, and the owner is told so. Later and Not this kind wait for an engine that is starting
+ * (EngineSupervisor.tell).
  */
 function answerNotice(shown: AssistantNotification, button: number | 'click'): void {
   const answer = noticePressed(shown, button);
   if (answer === 'open') runTrayCommand('show');
-  else if (answer && !engine.tell(answer.tell)) presentNotice(STOP_FAILED);
+  else if (answer && !engine.tell(answer.tell) && answer.tell.do === 'takeBack') presentNotice(STOP_FAILED);
 }
 
 /** Lists the conversations in the menu-bar icon's menu. */

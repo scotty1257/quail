@@ -3,6 +3,7 @@ import { type Config, readConfig } from '../src/config';
 import { settleOnceStarted } from '../src/engine/assistant';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ConversationLists, SessionHub } from '../src/engine/hub';
+import { type NudgePress, pressNudge } from '../src/initiative/deliver';
 import { createKeeper, macParts, withFeatures } from '../src/keeper/keeper';
 import type { AssistantNotice, Keeper, Presence } from '../src/keeper/types';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
@@ -63,6 +64,8 @@ export interface EngineOptions {
   refuseNotice?: (row: number) => void;
   /** The held acts whose notice went to the menu bar alone. Default heldInBar; the tests pass a fake. */
   heldInBar?: () => readonly number[];
+  /** Does Later or Not this kind for a nudge, pressed at the Mac. Default pressNudge; the tests pass a fake. */
+  pressNudge?: (nudge: number, press: NudgePress) => Told;
 }
 
 export interface Engine {
@@ -165,7 +168,15 @@ export function startEngine(o: EngineOptions): Engine {
     () => keeper.state,
   );
   const post = (said: AssistantSaid) => o.parent.post({ type: 'assistant', ...said });
-  const assistant = new AssistantLine(desk, settings, o.heldInBar ?? heldInBar, post);
+  const press = o.pressNudge ?? ((id, how) => pressNudge(id, how, 'desktop', settings(), Date.now()));
+  const pressed = (id: number, how: NudgePress): Told => {
+    const told = press(id, how);
+    // The keeper looks again, and the page reads what changed.
+    keeper.poke('row');
+    parts.changed();
+    return told;
+  };
+  const assistant = new AssistantLine(desk, settings, o.heldInBar ?? heldInBar, post, pressed);
   keeper.start();
   const cancelSettling = settleOnceStarted({ changed: () => hub.assistantChanged(), log: toLog });
 
@@ -367,6 +378,7 @@ class AssistantLine {
     private readonly settings: () => Config,
     private readonly inBar: () => readonly number[],
     post: (said: AssistantSaid) => void,
+    private readonly press: (nudge: number, how: NudgePress) => Told,
   ) {
     this.tell = onlyChanges(post, NO_ASSISTANT);
   }
@@ -444,7 +456,7 @@ class AssistantLine {
     }
   }
 
-  private toldOf({ do: what, id }: AssistantAsked): Promise<Told> | undefined {
+  private toldOf({ do: what, id, reaction }: AssistantAsked): Promise<Told> | undefined {
     switch (what) {
       case 'pause':
         return Promise.resolve(this.desk.pause({}));
@@ -452,6 +464,11 @@ class AssistantLine {
         return Promise.resolve(this.desk.resume('desktop'));
       case 'takeBack':
         return id === undefined ? undefined : this.desk.takeBack(id, 'desktop');
+      case 'react': {
+        // Only what a nudge's notification offers: both make quail quieter, neither allows anything.
+        const how = reaction === 'later' || reaction === 'quiet' ? reaction : undefined;
+        return id === undefined || !how ? undefined : new Promise((done) => done(this.press(id, how)));
+      }
       default:
         return undefined;
     }

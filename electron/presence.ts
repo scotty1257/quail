@@ -132,8 +132,11 @@ export function trayMenu(
   ];
 }
 
-/** A button of an assistant notification. Stop takes back what is held; Open brings Quail forward. */
-export type NoticeButton = 'Stop' | 'Open';
+/**
+ * A button of an assistant notification. Stop takes back what is held; Open brings Quail forward; Later and Not this
+ * kind make quail quieter about one thing it said by itself. None of them allows anything.
+ */
+export type NoticeButton = 'Stop' | 'Open' | 'Later' | 'Not this kind';
 
 /** An assistant notification as macOS is to show it. `stop` is the act its Stop button takes back. */
 export interface AssistantNotification {
@@ -143,21 +146,29 @@ export interface AssistantNotification {
   silent: boolean;
   buttons: NoticeButton[];
   stop?: number;
+  /** The nudge Later and Not this kind are about. */
+  nudge?: number;
+  /** macOS's name for it (`nudge-31`): the next one of that name takes its place, after Later. */
+  id?: string;
   /** Its row of `notices`, which the engine is told was shown or not. */
   row?: number;
 }
 
 /**
- * What a notice of the assistant's looks like (01-core.md, 16.7): its words come from noticeText, which names nothing
- * without `details`, and only what is held has Stop. Every one has Open, which is also what a click on it does.
+ * What a notice of the assistant's looks like (01-core.md, 16.7; spec-initiative 11.5): its words come from noticeText,
+ * which names nothing without `details`. Only what is held has Stop; a nudge has Later and Not this kind, and a click
+ * on it opens Quail; every other one has Open, which is also what a click on it does. Several nudges that went up as
+ * one have only Open: a press on them would not say which one it was about.
  */
 export function assistantNotification({ notice, details, way, row }: NoticeSaid): AssistantNotification {
   const { title, body } = noticeText(notice, details);
-  const stop = notice.what === 'held' ? notice.effect : undefined;
   const silent = way !== 'sound';
-  return stop === undefined
-    ? { title, body, silent, buttons: ['Open'], row }
-    : { title, body, silent, buttons: ['Stop', 'Open'], stop, row };
+  if (notice.what === 'held') return { title, body, silent, buttons: ['Stop', 'Open'], stop: notice.effect, row };
+  if (notice.what === 'nudge' && !notice.more) {
+    const { nudge } = notice;
+    return { title, body, silent, buttons: ['Later', 'Not this kind'], nudge, id: `nudge-${nudge}`, row };
+  }
+  return { title, body, silent, buttons: ['Open'], row };
 }
 
 /**
@@ -215,8 +226,8 @@ export class OwnerWhereabouts {
 
 /**
  * What a press on a notification does: Stop asks the engine to take back the one act it names, which can only stop
- * something; Open and a click on the notification itself only bring Quail forward. A button it doesn't have does
- * nothing.
+ * something; Later and Not this kind ask it to be quieter about the one nudge it names; Open and a click on the
+ * notification itself only bring Quail forward. A button it doesn't have does nothing.
  */
 export function noticePressed(
   shown: AssistantNotification,
@@ -224,8 +235,11 @@ export function noticePressed(
 ): { tell: AssistantAsked } | 'open' | undefined {
   const button = pressed === 'click' ? 'Open' : shown.buttons[pressed];
   if (button === 'Open') return 'open';
-  if (button !== 'Stop' || shown.stop === undefined) return undefined;
-  return { tell: { type: 'assistant', do: 'takeBack', id: shown.stop } };
+  if (button === 'Stop' && shown.stop !== undefined)
+    return { tell: { type: 'assistant', do: 'takeBack', id: shown.stop } };
+  const reaction = button === 'Later' ? 'later' : button === 'Not this kind' ? 'quiet' : undefined;
+  if (!reaction || shown.nudge === undefined) return undefined;
+  return { tell: { type: 'assistant', do: 'react', id: shown.nudge, reaction } };
 }
 
 /**

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Engine, NOTICED_MS, noticeSaid, startEngine } from '../electron/engine-core';
-import { type EngineChild, EngineSupervisor } from '../electron/engineproc';
+import { type EngineChild, EngineSupervisor, REACTIONS_KEPT } from '../electron/engineproc';
 import { GLYPH_POINTS, glyphPixels } from '../electron/glyphs';
 import {
   asEngineToMain,
@@ -56,6 +56,13 @@ const AGAIN: AssistantNotice = { ...HELD, due: at(8, 14), again: true };
 const SCREEN: AssistantNotice = { what: 'held', effect: 5, due: at(16, 10), title: 'Fill in the form', screen: true };
 const UNKNOWN: AssistantNotice = { what: 'unknown', effect: 4, title: TITLE };
 const SOURCE: AssistantNotice = { what: 'source', source: 'calendar' };
+const NUDGE: AssistantNotice = {
+  what: 'nudge',
+  nudge: 31,
+  kind: 'reply',
+  title: 'Ana asks if Thursday at two works',
+  text: 'You are free then. A yes is ready to send.',
+};
 
 /** What the main process shows of a notice the gate let through: `title / body [buttons]`, and `(silent)`. */
 function shown(
@@ -101,6 +108,27 @@ describe('a notification of the assistant (core 16.7)', () => {
     ],
   ])('when %s, says so and offers only what can stop it', (_, notice, words) => {
     expect(shown(notice)).toBe(words);
+  });
+
+  it('offers Later and Not this kind on what quail says by itself, and a click opens Quail', () => {
+    expect(shown(NUDGE)).toBe(
+      'Quail has something for you / Open the Assistant page to see it. [Later, Not this kind]',
+    );
+    expect(shown(NUDGE, settings({ noticeDetails: true }), { way: 'silent' })).toBe(
+      'Ana asks if Thursday at two works / You are free then. A yes is ready to send. [Later, Not this kind] (silent)',
+    );
+    const said = assistantNotification({ notice: NUDGE, details: false, way: 'silent', row: 7 });
+    // The one that comes back after Later takes the place of the first.
+    expect(said).toMatchObject({ nudge: 31, id: 'nudge-31', row: 7 });
+  });
+
+  it('offers only Open on several things at once, since a press would not say which it was about', () => {
+    expect(shown({ ...NUDGE, more: 2 })).toBe(
+      'Quail has 3 things for you / Open the Assistant page to see them. [Open]',
+    );
+    const said = assistantNotification({ notice: { ...NUDGE, more: 2 }, details: false, way: 'silent', row: 7 });
+    expect(said.nudge).toBeUndefined();
+    expect(said.id).toBeUndefined();
   });
 
   it('names nothing with the details off, as they are by default, and no title leaves the engine', () => {
@@ -154,6 +182,17 @@ describe('a press on a notification', () => {
     expect(noticePressed(waiting, 'click')).toBe('open');
   });
 
+  it('has Later and Not this kind ask to be quieter about the one nudge it names, and nothing else', () => {
+    const nudge = assistantNotification({ notice: NUDGE, details: false, way: 'silent', row: 9 });
+    expect(noticePressed(nudge, 0)).toEqual({ tell: { type: 'assistant', do: 'react', id: 31, reaction: 'later' } });
+    expect(noticePressed(nudge, 1)).toEqual({ tell: { type: 'assistant', do: 'react', id: 31, reaction: 'quiet' } });
+    expect(noticePressed(nudge, 'click')).toBe('open');
+    expect(noticePressed(nudge, 2)).toBeUndefined();
+    expect(noticePressed({ ...nudge, nudge: undefined }, 0)).toBeUndefined();
+    for (const pressed of [noticePressed(nudge, 0), noticePressed(nudge, 1)])
+      if (pressed && pressed !== 'open') expect(asMainToEngine(pressed.tell)).toEqual(pressed.tell);
+  });
+
   it('does nothing for a button it does not have', () => {
     expect(noticePressed(held, 2)).toBeUndefined();
     expect(noticePressed(waiting, 1)).toBeUndefined();
@@ -191,6 +230,47 @@ describe('a Stop that could not stop it', () => {
     hear({ type: 'ready', version: '1', notify: { on: true, afterSeconds: 20 } });
     expect(supervisor.tell(stop)).toBe(true);
     expect(said).toEqual([stop]);
+  });
+});
+
+describe('a press of Later or Not this kind while the engine starts', () => {
+  function supervisor() {
+    const said: unknown[] = [];
+    let hear: (data: unknown) => void = () => {};
+    const child: EngineChild<never> = {
+      postMessage: (msg) => void said.push(msg),
+      onMessage: (fn) => (hear = fn),
+      onExit: () => {},
+      onStderr: () => {},
+      kill: () => {},
+    };
+    const s = new EngineSupervisor<never>({ fork: () => child });
+    const ready = () => hear({ type: 'ready', version: '1', notify: { on: true, afterSeconds: 20 } });
+    return { s, said, ready };
+  }
+  const later = (id: number) => ({ type: 'assistant', do: 'react', id, reaction: 'later' }) as const;
+
+  it('waits for the engine to be ready, up to 20 of them, and nothing else does', () => {
+    const { s, said, ready } = supervisor();
+    expect(s.tell(later(1))).toBe(true);
+    s.start();
+    for (let id = 2; id <= REACTIONS_KEPT; id++) expect(s.tell(later(id))).toBe(true);
+    expect(s.tell(later(99))).toBe(false);
+    // A Stop is never taken for heard, and where the owner is is read anew once the engine is ready.
+    expect(s.tell({ type: 'assistant', do: 'takeBack', id: 4 })).toBe(false);
+    expect(s.tell({ type: 'presence', state: 'typing', since: 1 })).toBe(false);
+    expect(said).toEqual([]);
+    ready();
+    expect(said).toEqual(Array.from({ length: REACTIONS_KEPT }, (_, i) => later(i + 1)));
+    expect(s.tell(later(5))).toBe(true);
+    expect(said).toHaveLength(REACTIONS_KEPT + 1);
+  });
+
+  it('is dropped once the app quits', async () => {
+    const { s, said } = supervisor();
+    void s.shutdown();
+    expect(s.tell(later(1))).toBe(false);
+    expect(said).toEqual([]);
   });
 });
 
@@ -541,6 +621,7 @@ describe('the engine of the app', () => {
     let handler: (msg: MainToEngine) => void = () => {};
     const pokes: string[] = [];
     const refused: number[] = [];
+    const pressed: unknown[][] = [];
     const given: { parts?: KeeperParts } = {};
     /** What the fake keeper says of itself, which a test may change. */
     const keeper: { state: Keeper['state'] } = { state: 'working' };
@@ -556,6 +637,10 @@ describe('the engine of the app', () => {
       log: () => {},
       makeDesk: () => desk,
       refuseNotice: (row) => void refused.push(row),
+      pressNudge: (id, how) => {
+        pressed.push([id, how]);
+        return { ok: true, text: 'Quail tells you again later.' };
+      },
       heldInBar: () => o.inBar ?? [],
       startKeeper: (_config, parts): Keeper => {
         given.parts = parts;
@@ -575,7 +660,7 @@ describe('the engine of the app', () => {
       const read = asMainToEngine(structuredClone(msg));
       if (read) handler(read);
     };
-    return { posted, send, asked, pokes, refused, view, keeper, parts: () => given.parts as KeeperParts };
+    return { posted, send, asked, pokes, refused, pressed, view, keeper, parts: () => given.parts as KeeperParts };
   }
 
   const waitFor = async <T>(pick: () => T | undefined, what: string): Promise<T> => {
@@ -599,6 +684,30 @@ describe('the engine of the app', () => {
     send(pressed.tell);
     await waitFor(() => asked.find(([what]) => what === 'takeBack'), 'takeBack');
     expect(asked.filter(([what]) => what !== 'view')).toEqual([['takeBack', 4, 'desktop']]);
+  });
+
+  it('has Later and Not this kind in a notification reach the nudge it names, and the keeper look again', async () => {
+    const { posted, send, pressed, pokes, parts } = start();
+    parts().show(NUDGE, 'silent', 7);
+    const read = asEngineToMain(posted.find((m) => m.type === 'notice'));
+    if (read?.type !== 'notice') throw new Error('no notice');
+    for (const button of [0, 1]) {
+      const asked = noticePressed(assistantNotification(read), button);
+      if (!asked || asked === 'open') throw new Error('the button asks for nothing');
+      send(asked.tell);
+    }
+    await waitFor(() => (pressed.length === 2 ? pressed : undefined), 'both presses');
+    expect(pressed).toEqual([
+      [31, 'later'],
+      [31, 'quiet'],
+    ]);
+    expect(pokes).toContain('row');
+    // Nothing else a reaction could say does anything.
+    for (const reaction of ['thanks', 'done', 'sooner', 'allow'])
+      send({ type: 'assistant', do: 'react', id: 31, reaction });
+    send({ type: 'assistant', do: 'react', reaction: 'later' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(pressed).toHaveLength(2);
   });
 
   it('pauses and resumes from the menu bar, and lets no message do more', async () => {

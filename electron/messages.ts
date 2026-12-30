@@ -162,8 +162,8 @@ export type MainToEngine =
 
 /**
  * What the owner did in the menu bar or in a notification. A notification only stops something (`takeBack` of what is
- * held): none allows anything. Resume is the menu's, at the Mac. `react` and `screen` come with the features that
- * use them, and do nothing yet.
+ * held) or makes quail quieter (`react` with `later` or `quiet` for the nudge `id`): none allows anything. Resume is the
+ * menu's, at the Mac. `screen` comes with the feature that uses it, and does nothing yet.
  */
 export interface AssistantAsked {
   type: 'assistant';
