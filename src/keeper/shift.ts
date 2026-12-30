@@ -200,7 +200,7 @@ export class Shift {
         'Ending questions nobody answered',
         () => !this.isCatchingUp() && news.lapseQuestions(parts.now()) && this.o.again(),
       ],
-      ['Finding what is to be done', () => work.wakeDue(on(), parts.now())],
+      ['Finding what is to be done', () => work.wakeDue(on(), parts.now(), this.isCatchingUp())],
       [BEGINNING, () => work.begin(on())],
       ['Telling the phone', () => this.phone.tell()],
       ['Clearing up', () => this.clearUp()],

@@ -60,9 +60,11 @@ export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'p
       if (!initiative()) return;
       for (const item of items.filter(isSeenElsewhere)) wake({ ref: SEEN, inbox: item.id });
     },
-    due: (now) => [
+    // The notices never wait: a held act is told of in the pass that held it. Delivering does, while the sources catch
+    // up (9b): its tidying ends cards by age, and a line may be one the owner has read on the phone meanwhile.
+    due: (now, { catchingUp } = { catchingUp: false }) => [
       ...(anyToTell(at(now)) ? [NOTICES] : []),
-      ...(initiative() && deliverIsDue(at(now)) ? [DELIVER] : []),
+      ...(initiative() && !catchingUp && deliverIsDue(at(now)) ? [DELIVER] : []),
     ],
     run: async (job) => {
       const work = JOBS.get(job.ref);

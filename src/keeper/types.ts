@@ -117,8 +117,12 @@ export interface Runner {
   since?(): number;
   /** Sees every new row once, oldest first, in the transaction that moves its cursor. No model, no network. */
   onInbox?(items: readonly InboxItem[], wake: Wake): void;
-  /** Refs whose time has come, read from the feature's own tables at each pass. No model, no network. */
-  due?(now: number): readonly string[];
+  /**
+   * Refs whose time has come, read from the feature's own tables at each pass. No model, no network. `catchingUp`: for
+   * 2 minutes after a start, a pause or a sleep the sources may not have brought what came meanwhile, so nothing should
+   * end because its time is over, nor say something the owner may have answered elsewhere already. Absent is not.
+   */
+  due?(now: number, o?: { catchingUp: boolean }): readonly string[];
   /**
    * Does one job. Safe to start again from the beginning: its effects have keys. Resolves with one line for the log;
    * throws to be tried again after 1, 5 and 30 minutes, then it has failed and the page says so.

@@ -2153,6 +2153,28 @@ describe('the work', () => {
     });
   });
 
+  it('that a time wakes and that keeps failing the same way says so in the inbox once a day', async () => {
+    const { parts, runner } = await setUp(Object.assign(fakeRunner('missions'), { dueNow: ['deliver'] }));
+    let failure = 'the table is damaged';
+    runner.works = () => Promise.reject(new Error(failure));
+    /** Four tries over 36 minutes, then the hour in which a failed job isn't begun again. */
+    const failAll = async () => {
+      await parts.clock.advance(40 * MINUTE);
+      await sleep(parts, HOUR);
+    };
+    const told = () => rows("SELECT title FROM inbox WHERE kind = 'job.failed'").length;
+    for (let i = 0; i < 4; i++) await failAll();
+    expect(rows("SELECT id FROM jobs WHERE state = 'failed'").length).toBeGreaterThanOrEqual(4);
+    expect(told()).toBe(1);
+    failure = 'the disk is full';
+    await failAll();
+    expect(told()).toBe(2);
+    failure = 'the table is damaged';
+    await sleep(parts, DAY);
+    await failAll();
+    expect(told()).toBe(3);
+  });
+
   it('that was cut off five times has failed, and a failure in between counts apart', async () => {
     const { parts, runner, keeper } = await setUp();
     store.addToInbox(mailFrom('1'), NOW);

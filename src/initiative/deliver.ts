@@ -5,7 +5,7 @@ import { agendaNow } from '../keeper/agenda';
 import { type AssistantNotice, type InboxItem, isOld, type KeeperParts } from '../keeper/types';
 import { mailIn } from '../mail/data';
 import { nextRun } from '../schedule/when';
-import { parseInbox, withdraw } from '../store/assistant';
+import { ofLiveMission, parseInbox, withdraw } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 import {
   addTone,
@@ -81,12 +81,20 @@ function mailsOf(n: Nudge): InboxItem[] {
     .flatMap((row) => parseInbox(row) ?? []);
 }
 
+/** The rows that say the owner read a mail on another device, or put it away. */
+const elsewhereRows = (mail: InboxItem) =>
+  getDb()
+    .prepare("SELECT id, rev FROM inbox WHERE source = 'mail' AND external = ? AND kind IN ('mail.read', 'mail.gone')")
+    .all(mail.external)
+    .map(({ id, rev }) => ({ id: Number(id), rev }));
+
+/** Whether a mission that goes on has this mail, or a row of what the owner did with it: then it is the mission's. */
+const isMissions = (mail: InboxItem): boolean =>
+  ofLiveMission(mail.id) || elsewhereRows(mail).some((row) => ofLiveMission(row.id));
+
 /** What the owner did with a mail on another device. Put away counts before read, since it says more. */
 function elsewhereOf(mail: InboxItem): Facts['elsewhere'] {
-  const revs = getDb()
-    .prepare("SELECT rev FROM inbox WHERE source = 'mail' AND external = ? AND kind IN ('mail.read', 'mail.gone')")
-    .all(mail.external)
-    .map(({ rev }) => rev);
+  const revs = elsewhereRows(mail).map(({ rev }) => rev);
   if (revs.includes('gone')) return 'gone';
   const readBefore = mailIn.safeParse(mail.data).data?.read === true;
   return revs.includes('read') || readBefore ? 'read' : undefined;
@@ -201,7 +209,7 @@ type Plan =
 function planFor(n: Nudge, at: GateAt): Plan {
   if (!interrupts(n.channel)) return { do: 'wait' };
   const { w, choice, weighed, moment } = judged(n, at);
-  if (!interrupts(choice.channel)) return { do: 'demote', weighed };
+  if (!interrupts(choice.channel) || isBackWithSummary(n, at)) return { do: 'demote', weighed };
   const channel = rank(choice.channel) < rank(n.channel) ? choice.channel : n.channel;
   const asks: Asks = {
     what: 'nudge',
@@ -221,6 +229,16 @@ function planFor(n: Nudge, at: GateAt): Plan {
   }
   return { do: 'show', way, counts: counts(asks, way) };
 }
+
+/**
+ * Whether the owner pressed Later and the next summary came sooner than two hours: then the line is in that summary, and
+ * a notification beside it would say the same thing twice.
+ */
+const isBackWithSummary = (n: Nudge, at: GateAt): boolean =>
+  n.shown !== undefined &&
+  n.after !== undefined &&
+  at.now >= n.after &&
+  nextDigestAt(at.config, n.after - 1) === n.after;
 
 /** Takes away what is over before anything is said: too late, no longer so, answered, or a card that lay too long. */
 function tidy(now: number): void {
@@ -340,7 +358,8 @@ export function seen(config: Config, now: number): string {
   for (const { id } of open) {
     const n = readNudge(Number(id));
     const newest = n && mailsOf(n).at(-1);
-    const elsewhere = newest && elsewhereOf(newest);
+    // A mission that goes on answers its own mail, and its cards are its own to end.
+    const elsewhere = newest && !isMissions(newest) && elsewhereOf(newest);
     if (!n || !elsewhere) continue;
     if (n.shown !== undefined) {
       if (elsewhere === 'gone' && n.want === undefined && !hasCard(n.cause) && dropNudge(n.id, PUT_AWAY, now)) ended++;
@@ -368,11 +387,13 @@ const hasCard = (cause: string | undefined): boolean =>
 /** What the owner can press on a nudge's notification. Neither allows anything: both only make quail quieter. */
 export type NudgePress = 'later' | 'quiet';
 
-/** The person in the words of the owner's press: an address, or all of a domain. */
+/**
+ * The person a press of Not this kind is about: an address code can stand behind, else none, and then the press keeps
+ * the kind from anyone. A sender of whom only the domain is proven is never made into all of that domain, or one press
+ * on a mail from gmail.com would keep everybody there for the summary.
+ */
 function personSaid(person: Writer | undefined): string | undefined {
-  if (person?.startsWith('mail:')) return person.slice('mail:'.length);
-  if (person?.startsWith('domain:')) return `anyone at ${person.slice('domain:'.length)}`;
-  return undefined;
+  return person?.startsWith('mail:') ? person.slice('mail:'.length) : undefined;
 }
 
 /**

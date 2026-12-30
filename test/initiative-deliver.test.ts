@@ -6,11 +6,13 @@ import { type Label, OWNER_SAID } from '../src/autonomy/label';
 import { NUMBERS } from '../src/autonomy/numbers';
 import { readConfig } from '../src/config';
 import { nextDigestAt, pressNudge } from '../src/initiative/deliver';
+import { askNotice } from '../src/initiative/notices';
 import { DELIVER, NOTICES, nudgesRunner, SEEN } from '../src/initiative/nudges';
 import { whyWords } from '../src/initiative/why';
 import { noticeText } from '../src/interaction/assistant';
 import type { CalendarSeen, Meeting } from '../src/keeper/agenda';
-import type { AssistantNotice, Job, Presence } from '../src/keeper/types';
+import { createKeeper, withFeatures } from '../src/keeper/keeper';
+import type { AssistantNotice, Job, Keeper, Presence } from '../src/keeper/types';
 import type { MailIn } from '../src/mail/data';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/assistant';
@@ -26,7 +28,13 @@ import {
   toldSince,
   withdrawNudges,
 } from '../src/store/nudges';
+import { fakeParts } from './fakes/keeper-parts';
 import { realTempDir } from './helpers';
+
+vi.mock('../src/store/assistant', async (real) => {
+  const actual = await real<typeof store>();
+  return { ...actual, ofLiveMission: vi.fn(actual.ofLiveMission) };
+});
 
 /**
  * What quail says by itself, said at the right moment (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md,
@@ -552,8 +560,11 @@ describe('what the owner presses on a notification', () => {
     k.now = at(17);
     pressNudge(id, 'later', 'desktop', k.config, k.now);
     expect(nextDigestAt(k.config, k.now)).toBe(at(18));
-    expect(readNudge(id)).toMatchObject({ state: 'ready' });
     expect(getDb().prepare('SELECT after FROM nudges WHERE id = ?').get(id)).toEqual({ after: at(18) });
+    // The summary has it, so no notification comes beside it.
+    await k.until(at(19), cameBack);
+    expect(k.shown).toHaveLength(1);
+    expect(readNudge(id)).toMatchObject({ state: 'ready', channel: 'digest' });
   });
 
   it('ends it and its card with Not this kind, and keeps the next of its kind from Ana for the summary', async () => {
@@ -578,6 +589,24 @@ describe('what the owner presses on a notification', () => {
     expect(readNudge(again)).toMatchObject({ channel: 'digest', weighed: { because: 'tone' } });
     // Twice changes nothing.
     expect(pressNudge(id, 'quiet', 'desktop', k.config, k.now).ok).toBe(false);
+  });
+
+  it('keeps the kind for the summary, never a whole domain, for a sender only the domain is proven of', async () => {
+    const k = keeper();
+    k.now = at(12);
+    k.where = cameBack(at(12));
+    const mail = mailFrom('jo@gmail.com', { at: at(12), thread: 't7', title: 'Hi' });
+    const id = looked(
+      { key: 'gmail', topic: 'mail:t7', title: 'Jo asks', woke: [mail], at: at(12), person: 'domain:gmail.com' },
+      k.now,
+    );
+    const weighed = { glad: 0.8, most: 'now', least: 'silent', because: 'worth', worth: WORTH } as const;
+    chooseChannel(id, 'break', weighed, k.now);
+    showNudge(id, { now: k.now, way: 'silent', counts: true });
+    expect(pressNudge(id, 'quiet', 'desktop', k.config, k.now).text).toBe(
+      'Quail keeps mail that wants an answer for the summary.',
+    );
+    expect(liveTones()).toEqual([expect.objectContaining({ kind: 'reply', person: '', say: 'digest' })]);
   });
 
   it('keeps the kind for the summary from anyone, where code can’t stand behind who it is from', async () => {
@@ -608,5 +637,70 @@ describe('what the owner presses on a notification', () => {
     expect(pressNudge(id, 'quiet', 'desktop', k.config, at(12)).ok).toBe(false);
     expect(pressNudge(999, 'quiet', 'desktop', k.config, at(12)).ok).toBe(false);
     expect(liveTones()).toEqual([]);
+  });
+});
+
+describe('mail of a mission that goes on', () => {
+  afterEach(() => vi.mocked(store.ofLiveMission).mockReset());
+
+  it('is left to the mission when the owner puts it away elsewhere: no line ends, no card goes', async () => {
+    const k = keeper();
+    k.now = at(14, 40);
+    k.where = typing(at(14));
+    const mail = mailFrom(JONAS, { at: at(14, 40), thread: 't2', title: 'Slides' });
+    const id = looked({ key: 'mail:t2#1', topic: 'mail:t2', title: 'Jonas asks', woke: [mail], at: at(14, 40) }, k.now);
+    const card = cardOf('mail:t2#1', 'Here they are.', k.now);
+    await k.until(at(14, 42), () => typing(at(14)));
+    vi.mocked(store.ofLiveMission).mockImplementation((inbox) => inbox === mail);
+    elsewhere(mail, 'gone', at(14, 42));
+    expect(await k.pass()).toContain(SEEN);
+    expect(readNudge(id)?.state).not.toBe('ended');
+    expect(cardState(card)?.state).toBe('waiting');
+  });
+});
+
+describe('the first two minutes after the keeper starts', () => {
+  let running: Keeper | undefined;
+  afterEach(async () => {
+    await running?.stop();
+    running = undefined;
+  });
+
+  it('ends no card and shows no line while what came meanwhile may not be here yet; the gate still works', async () => {
+    store.startRunning(at(12));
+    const parts = fakeParts({ start: at(12) });
+    parts.where = cameBack(at(12));
+    parts.notify = (n) => askNotice(n, parts.now());
+    // A line the owner was told of three days ago, whose card nobody answered, and one that waits for a pause.
+    const old = mailFrom(ANA, { at: at(12) - 3 * 24 * HOUR, thread: 't5', title: 'Old' });
+    const told = looked(
+      { key: 'told', topic: 'mail:t5', title: 'Ana asked', woke: [old], at: at(12) - 3 * 24 * HOUR },
+      at(9),
+    );
+    const weighed = { glad: 0.8, most: 'now', least: 'silent', because: 'worth', worth: WORTH } as const;
+    chooseChannel(told, 'break', weighed, at(12) - 3 * 24 * HOUR);
+    showNudge(told, { now: at(12) - 3 * 24 * HOUR, way: 'silent', counts: true });
+    const card = cardOf('told', 'Yes.', at(12) - 3 * 24 * HOUR);
+    const mail = mailFrom(ANA, { at: at(12), thread: 't6', title: 'Lunch' });
+    const fresh = looked({ key: 'fresh', topic: 'mail:t6', title: 'Ana asks', woke: [mail], at: at(12) }, at(12));
+    askNotice({ what: 'mission', id: 3, came: 'done' }, at(12));
+
+    const config = readConfig(configPath());
+    running = createKeeper(config, { ...parts, sources: [], runners: withFeatures(config, parts).runners });
+    running.start();
+    await parts.clock.advance(0);
+    await parts.clock.advance(90_000);
+    expect(parts.shown.map((s) => s.notice)).toEqual([{ what: 'mission', id: 3, came: 'done' }]);
+    expect(cardState(card)?.state).toBe('waiting');
+    expect(readNudge(fresh)?.state).toBe('new');
+
+    // Past the two minutes, the owner just back again.
+    parts.where = cameBack(at(12) + 150_000);
+    await parts.clock.advance(60_000);
+    expect(cardState(card)?.state).toBe('expired');
+    expect(parts.shown.map((s) => s.notice)).toEqual([
+      { what: 'mission', id: 3, came: 'done' },
+      expect.objectContaining({ what: 'nudge', nudge: fresh }),
+    ]);
   });
 });

@@ -5,8 +5,9 @@ import type { EffectDraft } from '../src/autonomy/effect';
 import { OWNER_SAID } from '../src/autonomy/label';
 import { NUMBERS } from '../src/autonomy/numbers';
 import { type Config, DEFAULTS, readConfig } from '../src/config';
+import * as delivering from '../src/initiative/deliver';
 import { askNotice, noticeName, WAITING_AGAIN_MS } from '../src/initiative/notices';
-import { NOTICES, nudgesRunner } from '../src/initiative/nudges';
+import { DELIVER, NOTICES, nudgesRunner } from '../src/initiative/nudges';
 import { deleteOldNotices, trimOldNudges } from '../src/keeper/daily';
 import { createKeeper, DAILY, macParts, withFeatures } from '../src/keeper/keeper';
 import { RUNNERS } from '../src/keeper/runners';
@@ -20,6 +21,10 @@ import { fakeParts } from './fakes/keeper-parts';
 import { realTempDir } from './helpers';
 
 vi.mock('../src/schedule/notify', () => ({ showNotification: vi.fn(() => true) }));
+vi.mock('../src/initiative/deliver', async (real) => {
+  const actual = await real<typeof delivering>();
+  return { ...actual, deliverDue: vi.fn(actual.deliverDue), deliver: vi.fn(actual.deliver) };
+});
 vi.mock('../src/store/assistant', async (real) => {
   const actual = await real<typeof store>();
   return { ...actual, worldNow: vi.fn(actual.worldNow) };
@@ -475,6 +480,36 @@ describe('the gate', () => {
     g.runner.whilePaused?.(g.now);
     expect(g.said()).toEqual([expect.stringMatching(/^unknown:\d+ silent$/)]);
   });
+});
+
+describe('the gate when what quail says by itself fails', () => {
+  const broken = () => {
+    throw new Error('the nudges table is damaged');
+  };
+  beforeEach(() => {
+    vi.mocked(delivering.deliverDue).mockImplementation(broken);
+    vi.mocked(delivering.deliver).mockImplementation(broken);
+  });
+  afterEach(() => {
+    vi.mocked(delivering.deliverDue).mockReset();
+    vi.mocked(delivering.deliver).mockReset();
+  });
+
+  for (const used of [0, NUMBERS.nudges.day])
+    it(`still tells of a held act in the same pass, with ${used} of the day's interruptions used`, async () => {
+      const g = gate(settings({ initiative: true }));
+      toldAlready(used);
+      const held = heldAct();
+      g.ask(held);
+      const due = g.runner.due?.(g.now) ?? [];
+      expect(due).toEqual([NOTICES, DELIVER]);
+      // The failing job first, as the keeper may take them: the other is a job of its own.
+      for (const ref of [DELIVER, NOTICES]) {
+        const job: Job = { id: 1, runner: 'nudges', ref, woke: [], cause: ref, tries: 1, before: [] };
+        await g.runner.run(job, { signal: new AbortController().signal }).catch(() => undefined);
+      }
+      expect(g.said()).toEqual([`held:${(held as { effect: number }).effect} sound`]);
+    });
 });
 
 describe('the gate in the keeper', () => {

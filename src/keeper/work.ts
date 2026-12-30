@@ -49,6 +49,15 @@ function tellGivenUp(job: number, how: (about: string) => string, now: number): 
   forget(job);
 }
 
+/**
+ * Whether the inbox already says, from the last 24 hours, that another job a time woke for the same ref gave up the same
+ * way. A feature whose due() keeps finding work that keeps failing, such as a damaged table, would otherwise add the
+ * same line every hour or two. A job that something woke is about that thing, so it is always told.
+ */
+const TOLD_TODAY = `SELECT 1 FROM inbox i JOIN jobs j ON i.external = 'job:' || j.id
+WHERE i.source = 'quail' AND i.kind = 'job.failed' AND abs(:now - i.got) < ${24 * 3_600_000}
+  AND j.id != :job AND j.runner = :runner AND j.ref = :ref AND j.woke = '[]' AND j.said = :said`;
+
 const CUT_OFF_TOO_OFTEN = (about: string) =>
   `Quail was stopped ${NUMBERS.stops} times while it worked on this, so it gave up: ${about}.`;
 
@@ -84,13 +93,17 @@ export class Work {
     private readonly o: { troubles: Troubles; onEnded(): void },
   ) {}
 
-  /** Makes a job of everything whose time has come, by the features' own tables. */
-  wakeDue(runners: readonly Runner[], now: number): void {
+  /**
+   * Makes a job of everything whose time has come, by the features' own tables. `catchingUp`: what came while quail
+   * wasn't watching may not be here yet, as `Runner.due` says.
+   */
+  wakeDue(runners: readonly Runner[], now: number, catchingUp: boolean): void {
     getDb().prepare(CLOCK_SET_BACK).run({ now });
     for (const runner of runners) {
       const about = `The feature ${runner.name} could not say what is due`;
       try {
-        for (const ref of runner.due?.(now) ?? []) getDb().prepare(DUE_JOB).run({ runner: runner.name, ref, now });
+        for (const ref of runner.due?.(now, { catchingUp }) ?? [])
+          getDb().prepare(DUE_JOB).run({ runner: runner.name, ref, now });
         this.o.troubles.over(about);
       } catch (e) {
         this.o.troubles.note(about, e);
@@ -198,8 +211,10 @@ export class Work {
       return;
     }
     inTransaction(() => {
-      if (this.end(row, { state: 'failed', said }))
-        tellGivenUp(row.id, (about) => `Quail tried ${failures} times to work on this and gave up: ${about}.`, now);
+      if (!this.end(row, { state: 'failed', said })) return;
+      const { id: job, runner, ref } = row;
+      if (!row.woke.length && getDb().prepare(TOLD_TODAY).get({ now, job, runner, ref, said })) return forget(job);
+      tellGivenUp(job, (about) => `Quail tried ${failures} times to work on this and gave up: ${about}.`, now);
     });
   }
 
