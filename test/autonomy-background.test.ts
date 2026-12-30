@@ -53,6 +53,12 @@ afterEach(() => {
 function sessionFor(run: BackgroundRun): Session {
   const config = backgroundConfigFor(near);
   config.models.heavy = 'near/quokka';
+  config.mail = {
+    ...config.mail,
+    address: 'me@example.com',
+    imap: 'imap.example.com:993',
+    smtp: 'smtp.example.com:465',
+  };
   return createSession({ config, mode: 'chat', cwd, background: aHost(run) });
 }
 
@@ -101,6 +107,9 @@ const CALLS: [name: string, args: Record<string, unknown>, Outcome][] = [
   ['weather', { place: 'Penzance' }, 'looks up'],
   ['route', { to: 'Penzance', from: 'Truro' }, 'looks up'],
   ['calculate', { expression: '1 + 1' }, 'looks up'],
+  ['mail', { action: 'send', to: 'ana@example.com', subject: 'Bees', text: 'They swarmed.' }, 'effect'],
+  ['mail', { action: 'send', thread: 'none@example.com', text: 'Yes.' }, 'refused'],
+  ['mail', { action: 'draft', to: 'ana@example.com', subject: 'Bees', text: 'They swarmed.' }, 'effect'],
   ['reminders', { action: 'add', title: 'Call Ana', when: '2099-01-04 09:00' }, 'effect'],
   ['reminders', { action: 'list' }, 'looks up'],
   ['reminders', { action: 'done', id: 1 }, 'refused'],

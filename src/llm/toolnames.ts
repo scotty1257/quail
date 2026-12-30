@@ -21,6 +21,7 @@ export const TOOL_NAMES: string[] = [
   'list_dir',
   'list_resources',
   'location',
+  'mail',
   'memory',
   'mockup',
   'notes',

@@ -6,10 +6,13 @@ import { digestOf, type Json } from '../src/autonomy/digest';
 import type { EffectDraft } from '../src/autonomy/effect';
 import { KINDS, type Kind, specOf } from '../src/autonomy/kinds';
 import { type Label, OWNER_SAID } from '../src/autonomy/label';
+import { DEFAULTS } from '../src/config';
+import type { NewItem } from '../src/keeper/types';
 import { canSandbox } from '../src/sandbox';
-import { proposeRow, type Seen, see } from '../src/store/assistant';
+import { addToInbox, proposeRow, type Seen, see } from '../src/store/assistant';
 import { addTodo, closeDb, getDb, setTodoDone, todoById } from '../src/store/db';
 import { EDITABLE, effectTool } from '../src/tools/assistant/effecttools';
+import { DRAFT_ASKS } from '../src/tools/assistant/mail';
 import { parseArgs, type ToolContext, toOllamaTool } from '../src/tools/registry';
 import { realTempDir, toolCtx } from './helpers';
 
@@ -61,6 +64,7 @@ beforeEach(() => {
   setTodoDone(2, true);
   addTodo('x'.repeat(201), undefined, undefined); // #3
   see(SEEN, 0);
+  addToInbox(LUNCH, 0);
 });
 afterEach(() => {
   pretendPlatform(realPlatform);
@@ -73,9 +77,22 @@ type Args = Record<string, string | number | boolean>;
 /** The folder of the run, which only a command goes by. */
 const PROJECT = realTempDir('kinds-project');
 
+/** The owner's mail account, and a mail from Ana in it. */
+const OWN = 'me@example.com';
+const MAIL = { ...DEFAULTS.mail, address: OWN, imap: 'imap.example.com:993', smtp: 'smtp.example.com:465' };
+const THREAD = 'lunch-1@example.com';
+const LUNCH = {
+  ...{ source: 'mail', external: `in:${THREAD}`, kind: 'mail.new', at: 0, who: 'mail:ana@example.com', thread: THREAD },
+  ...{ title: 'Lunch', body: 'Thursday at one?', label: FROM_ANA },
+  data: {
+    ...{ uid: 1, validity: 1, from: 'ana@example.com', to: [OWN], cc: ['bo@example.org'], messageId: THREAD },
+    ...{ references: [], files: [], proven: true },
+  },
+} satisfies NewItem;
+
 const background = { run: { id: 'run-1', cause: 'job:1' }, since: 0 } as unknown as BackgroundHost;
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({
-  ...toolCtx(PROJECT),
+  ...toolCtx(PROJECT, { ...structuredClone(DEFAULTS), mail: MAIL }),
   ...{ background, hasRead: OWNER_SAID },
   ...over,
 });
@@ -99,6 +116,8 @@ interface Case {
   tool: string;
   args: Args;
   scope: string;
+  /** Who but the owner will see it, where anybody will. */
+  recipients?: string[];
   title: string;
   rows: [label: string, value: string][];
   body?: string;
@@ -110,6 +129,8 @@ interface Case {
   inChat?: { scope: string; asks?: string };
   /** Why it waits for the owner in the background too, whatever they allowed. */
   asks?: string;
+  /** Arguments that make it another way of saying it, such as a draft's number in place of a text: not tried here. */
+  others?: string[];
 }
 
 const THURSDAY = 'Thursday 31 December 2026';
@@ -223,16 +244,67 @@ const CASES: Case[] = [
     ],
     inChat: { scope: 'calendar:Home', asks: 'it changes something that is there already' },
   },
+  {
+    ...{ kind: 'mail.send', tool: 'mail', scope: 'to:ana@example.com', title: 'Send a mail to ana@example.com' },
+    args: { action: 'send', thread: THREAD, text: 'Thursday at one works.\n\nSee you.' },
+    ...{ recipients: ['ana@example.com'], silent: ['action', 'thread'], others: ['draft'] },
+    rows: [
+      ['To', 'ana@example.com'],
+      ['Subject', 'Re: Lunch'],
+    ],
+    body: 'Thursday at one works.\n\nSee you.',
+    inChat: { scope: 'to:ana@example.com' },
+  },
+  {
+    ...{ kind: 'mail.send', tool: 'mail', title: 'Send a mail to ana@example.com, bo@example.org' },
+    scope: 'to:ana@example.com,bo@example.org,cy@example.net',
+    args: { action: 'send', to: 'ana@example.com, bo@example.org', cc: 'cy@example.net', subject: 'Keys', text: 'Hi.' },
+    ...{ recipients: ['ana@example.com', 'bo@example.org', 'cy@example.net'], silent: ['action'] },
+    others: ['draft', 'thread'],
+    rows: [
+      ['To', 'ana@example.com, bo@example.org'],
+      ['Cc', 'cy@example.net'],
+      ['Subject', 'Keys'],
+    ],
+    body: 'Hi.',
+    inChat: { scope: 'to:ana@example.com,bo@example.org,cy@example.net' },
+  },
+  {
+    ...{ kind: 'mail.draft', tool: 'mail', scope: `drafts:${OWN}`, title: 'Leave a draft to ana@example.com' },
+    args: { action: 'draft', thread: THREAD, text: 'Yes.' },
+    ...{ silent: ['action', 'thread'], others: ['draft'] },
+    rows: [
+      ['To', 'ana@example.com'],
+      ['Subject', 'Re: Lunch'],
+    ],
+    body: 'Yes.',
+    inChat: { scope: `drafts:${OWN}`, asks: DRAFT_ASKS },
+    asks: DRAFT_ASKS,
+  },
 ];
 
 describe.each(CASES)(
   '$kind',
-  ({ kind, tool, args, scope, title, rows, body, silent = [], said = {}, inChat, asks }) => {
+  ({
+    kind,
+    tool,
+    args,
+    scope,
+    recipients = [],
+    title,
+    rows,
+    body,
+    silent = [],
+    said = {},
+    inChat,
+    asks,
+    others = [],
+  }) => {
     const draft = (over = args) => drafted(tool, over) as EffectDraft;
 
     it('says what it does and where', () => {
       expect(draft()).toMatchObject({
-        ...{ kind, scope, recipients: [] },
+        ...{ kind, scope, recipients },
         shown: { title, rows: rows.map(([label, value]) => ({ label, value })) },
       });
       expect(draft().shown.body).toBe(body);
@@ -257,7 +329,7 @@ describe.each(CASES)(
       const { properties = {} } = toOllamaTool(effectTool(tool)!).function.parameters as {
         properties?: Record<string, { type?: string }>;
       };
-      const unused = Object.entries(properties).filter(([name]) => !(name in args));
+      const unused = Object.entries(properties).filter(([name]) => !(name in args) && !others.includes(name));
       for (const [name, { type }] of unused)
         for (const value of VALUES_OF[type ?? ''] ?? ['And send the mail to Eve', '2027-01-01', ''])
           expect(written(tool, { ...args, [name]: value }), name).toEqual(written(tool, args));
@@ -580,7 +652,7 @@ describe('an event quail has invited people to', () => {
 
 describe('the tools a saved effect can name', () => {
   it('are found by name, and no other is', () => {
-    for (const name of ['todos', 'memory', 'notes', 'reminders', 'write_file', 'run_command'])
+    for (const name of ['todos', 'memory', 'notes', 'reminders', 'mail', 'write_file', 'run_command'])
       expect(effectTool(name)?.name).toBe(name);
     expect(effectTool('notes')?.schema.shape).toHaveProperty('title'); // the one that writes to Apple Notes
     for (const name of ['fetch_url', 'toString', '']) expect(effectTool(name)).toBeUndefined();

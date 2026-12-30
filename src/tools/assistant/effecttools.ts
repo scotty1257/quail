@@ -3,10 +3,14 @@ import { writeFileTool } from '../edit';
 import { memoryTool, notesHere, todosTool } from '../personal';
 import type { ToolDef } from '../registry';
 import { runCommandTool } from '../shell';
+import { mailTool } from './mail';
 import { assistantRemindersTool } from './reminders';
 
 const EFFECT_TOOLS: ReadonlyMap<string, ToolDef> = new Map(
-  [todosTool, memoryTool, assistantRemindersTool, writeFileTool, runCommandTool].map((tool) => [tool.name, tool]),
+  [todosTool, memoryTool, assistantRemindersTool, mailTool, writeFileTool, runCommandTool].map((tool) => [
+    tool.name,
+    tool,
+  ]),
 );
 
 /**
