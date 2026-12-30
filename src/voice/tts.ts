@@ -478,13 +478,22 @@ class VoiceHelper {
   }
 }
 
-/** One helper per model, voice and speed, created on first use. */
+/**
+ * The helper that is loaded, keyed by its model, voice and speed. There is only ever one: each holds its own copy of
+ * the model (about 4 GB), so asking for another, after a change in Settings, closes the one before.
+ */
 const clients = new Map<string, VoiceHelper>();
 
+const clientKey = (plan: SpeechPlan) => `${plan.model}|${plan.refAudio}|${plan.speed}`;
+
+/** The key of the helper making speech now, which `warmSpeech` must not close under it. */
+let speaking: string | undefined;
+
 function client(plan: SpeechPlan): VoiceHelper {
-  const key = `${plan.model}|${plan.refAudio}|${plan.speed}`;
+  const key = clientKey(plan);
   let c = clients.get(key);
   if (!c) {
+    closeSpeech();
     c = new VoiceHelper(plan);
     clients.set(key, c);
   }
@@ -493,6 +502,8 @@ function client(plan: SpeechPlan): VoiceHelper {
 
 /** Start loading the model in the background, so the first answer read aloud doesn't wait for it. */
 export function warmSpeech(plan: SpeechPlan): void {
+  // Loading another now would cut the sentence being made: the next one loads it instead.
+  if (speaking && speaking !== clientKey(plan)) return;
   client(plan)
     .start()
     .catch(() => {});
@@ -521,7 +532,12 @@ export function synthesize(
     o.signal?.throwIfAborted();
     const said = speechText(text).trim();
     if (!said) return { pcm: new Int16Array(0), sampleRate: QWEN_SAMPLE_RATE };
-    return client(plan).synthesize(plan, said, o.signal ?? new AbortController().signal, o.onPcm);
+    speaking = clientKey(plan);
+    try {
+      return await client(plan).synthesize(plan, said, o.signal ?? new AbortController().signal, o.onPcm);
+    } finally {
+      speaking = undefined;
+    }
   };
   const result = queue.then(run, run);
   queue = result.catch(() => {});

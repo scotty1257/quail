@@ -3,9 +3,9 @@ import { getEventListeners } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findExecutable } from '../src/voice/dictate';
-import { closeSpeech, type SpeechPlan, synthesize } from '../src/voice/tts';
+import { closeSpeech, type SpeechPlan, synthesize, warmSpeech } from '../src/voice/tts';
 
 /**
  * The voice engine talks to a persistent Python helper over a framed protocol (src/voice/quail_tts.py). These
@@ -188,6 +188,49 @@ for line in sys.stdin:
     await expect(synthesize(p, 'fail', { signal })).rejects.toThrow('boom');
     await expect(synthesize(p, 'quit', { signal })).rejects.toThrow('the voice helper stopped');
     expect(getEventListeners(signal, 'abort')).toEqual([]);
+  });
+
+  /** A helper that answers each request with its own process id, as the error. */
+  const PID_HELPER = `
+import os, struct, sys, time
+def send(kind, payload=b""):
+    sys.stdout.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)
+    sys.stdout.buffer.flush()
+send(b"R")
+for line in sys.stdin:
+    if "slow" in line:
+        time.sleep(0.5)
+    send(b"E", str(os.getpid()).encode())
+`;
+  const pidOf = (p: SpeechPlan, text = 'Hello.'): Promise<number> =>
+    synthesize(p, text).then(
+      () => Number.NaN,
+      (e: Error) => Number(e.message),
+    );
+  const isRunning = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+
+  it('closes the helper of another voice or speed before loading a second model', async () => {
+    const a = plan(fakePython(PID_HELPER));
+    const first = await pidOf(a);
+    const second = await pidOf({ ...a, speed: 1.2 });
+    expect(second).not.toBe(first);
+    await vi.waitFor(() => expect(isRunning(first)).toBe(false));
+    expect(isRunning(second)).toBe(true);
+  });
+
+  it('does not cut a sentence being made when another speed is warmed', async () => {
+    const a = plan(fakePython(PID_HELPER));
+    const first = await pidOf(a);
+    const slow = pidOf(a, 'slow');
+    await new Promise((r) => setTimeout(r, 100));
+    warmSpeech({ ...a, speed: 1.2 });
+    expect(await slow).toBe(first);
   });
 
   it('aborts a request with an AbortError and keeps the model loaded', async () => {
