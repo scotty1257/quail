@@ -205,12 +205,14 @@ describe("the shell's sidebar", () => {
     expect(drawer()).toMatch(/aria-expanded="false"[^>]*>Today<span class="sr-only">, recent conversations/);
   });
 
-  it('lists Assistant after Projects, with the number of what waits there in its name and on the row', () => {
+  it('lists Assistant after Projects and the app’s Money, with the number of what waits there in its name and on the row', () => {
     const html = (client: 'browser' | 'desktop') =>
       renderToStaticMarkup(createElement(Shell, { current: 'home', client } as Parameters<typeof Shell>[0], 'body'));
     const pages = (markup: string) => [...markup.matchAll(/data-page="([^"]*)"/g)].map((m) => m[1]);
     for (const client of ['browser', 'desktop'] as const) {
-      expect(pages(html(client)).slice(0, 5)).toEqual(['home', 'sessions', 'projects', 'assistant', 'extensions']);
+      const money = client === 'desktop' ? ['money'] : [];
+      const first = ['home', 'sessions', 'projects', ...money, 'assistant'];
+      expect(pages(html(client)).slice(0, first.length)).toEqual(first);
       expect(html(client)).not.toContain('data-count');
     }
     noteAssistant(3, 2, 1);

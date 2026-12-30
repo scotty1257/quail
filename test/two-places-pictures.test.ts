@@ -340,7 +340,6 @@ describe('a secret that was read in the other window', () => {
     expect(here.sendsOutTo('faraway')).toEqual({
       taint: expect.stringContaining('.env'),
       place: "in Ollama's cloud",
-      remedy: expect.stringContaining('askNetworkAfterSecrets'),
     });
     expect(here.sendsOutTo('small')).toBeUndefined();
   });

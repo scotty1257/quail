@@ -2702,10 +2702,12 @@ function secretReadBy(line: ShellLine, cwd: string, root: string): string | unde
   const words = new Set([...written].flatMap(filledIn).flatMap((word) => [word, ...attachedValues(word)]));
   const readers = line.commands.filter(({ argv }) => readsRecursively(argv));
   return (
-    firstReason([...words], (word) => writtenSecretReason(word, look) ?? wildcardSecretReason(word, look)) ??
+    firstReason([...words], (word) => writtenSecretReason(word, look)) ??
+    // Before the look by names, since it says which secret a pattern leads to where that one gives up.
+    walkedSecretReason(line, look, fillIn) ??
+    firstReason([...words], (word) => wildcardSecretReason(word, look)) ??
     firstReason(readers, ({ argv }) => searchedSecretReason(argv, filledIn, look)) ??
-    firstReason(line.commands, ({ argv }) => showsConversations(argv.flatMap((w) => fillIn(w) ?? [w]))) ??
-    walkedSecretReason(line, look, fillIn)
+    firstReason(line.commands, ({ argv }) => showsConversations(argv.flatMap((w) => fillIn(w) ?? [w])))
   );
 }
 
@@ -2742,8 +2744,7 @@ function walkedSecretReason(line: ShellLine, { cwd, root }: SecretLook, fillIn: 
   );
   if (linked) return `makes a link, and ${linked}`;
   const searched = line.commands
-    .filter(({ argv }) => readsRecursively(argv))
-    .flatMap(({ argv }) => argv.slice(1).flatMap(patterns))
+    .flatMap(({ argv }) => [...searchedWords(argv, line)].flatMap((i) => patterns(argv[i])))
     .flatMap((pattern) => matched.get(pattern) ?? []);
   return firstReason(searched, (path) => searchSecretReason(path, root));
 }

@@ -88,7 +88,7 @@ const SECRET_MARKERS = [
 ];
 
 /** The same for quail's own files. Apart, since a memory may name one: that gives nothing away (nameSecretReason). */
-const OWN_MARKERS = ['quail/browser', 'quail.db', 'money.db', 'money-backups', 'money-scratch'];
+const OWN_MARKERS = ['quail/browser', 'money.db', 'money-backups', 'money-scratch'];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

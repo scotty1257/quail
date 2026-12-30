@@ -424,8 +424,8 @@ it('asks for a wildcard with more folders than quail looks in only where they ca
     for (const many of [inHome, inProject]) mkdirSync(join(many, `${i}`), { recursive: true });
   expect(danger('cat many/*/*.txt', home)).toMatch(/may read a secret location/);
   expect(danger('cat many/*/*.txt')).toBeUndefined();
-  // Out of the project again, it can be anywhere.
-  expect(danger('cat many/*/../../../*/Mail/x.db')).toMatch(/may read a secret location/);
+  // Out of the project again, it can be anywhere: this one is followed to where it leads.
+  expect(danger('cat many/*/../../../*/Mail/x.db')).toContain('which holds your mail');
 }, 20_000);
 
 it('names what a search of the home folder would go through, each thing once', () => {
@@ -450,6 +450,13 @@ describe("quail's own records", () => {
       'quail.db-shm',
       'quail.db-journal',
       'quail.db.corrupt-',
+      'money.db',
+      'money.db-wal',
+      'money.db-shm',
+      'money.db-journal',
+      'money.db.corrupt-',
+      'money-backups',
+      'money-scratch',
       basename(epochPath()),
       'mail-password',
       '.mail-password.',
@@ -491,6 +498,13 @@ describe("quail's own records", () => {
     expectGuarded(`python3 -c "print(open('${outside}/mine.db').read())"`);
     vi.stubEnv('QUAIL_DB', ':memory:');
     expect(ownPrivatePaths().map(({ path }) => basename(path))).toEqual([
+      'money.db',
+      'money.db-wal',
+      'money.db-shm',
+      'money.db-journal',
+      'money.db.corrupt-',
+      'money-backups',
+      'money-scratch',
       basename(epochPath()),
       'mail-password',
       '.mail-password.',
