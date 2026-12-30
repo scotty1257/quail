@@ -84,6 +84,7 @@ describe('a quail command that prints saved conversations asks like a read of qu
     'node dist/quail.js sessions',
     './dist/quail.js sessions',
     'npx tsx src/cli.tsx sessions',
+    'npx tsx watch src/cli.tsx sessions',
     'node --import tsx src/cli.tsx sessions',
     'npx --yes quail sessions',
     'npm exec quail -- sessions',

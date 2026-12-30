@@ -252,7 +252,7 @@ function quailArgs([program = '', ...args]: string[]): string[] | undefined {
 }
 
 /** What may stand between such a program and the file or package it runs, besides options and their values. */
-const RUNS_NEXT = /^(?:run|exec|exe|x|dlx|start)$/;
+const RUNS_NEXT = /^(?:run|exec|exe|x|dlx|start|watch)$/;
 /** An option whose next word can be its value. */
 const TAKES_NEXT = /^-(?!-$|y$|-yes$)[^=]*$/;
 
