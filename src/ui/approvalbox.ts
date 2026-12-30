@@ -2,6 +2,7 @@ import wrapAnsi from 'wrap-ansi';
 import type { ApprovalRequest } from '../agent/session';
 import { argsJson } from '../interaction/approvalargs';
 import type { ApprovalChoice } from '../interaction/approvals';
+import { shownSaid, wrapped } from '../interaction/assistantcard';
 import { DIFF_TOOLS, shownPreview } from '../interaction/changepreview';
 import { colourDiffLine } from '../tools/edit';
 import { headText, inOneLine, tailText, writtenOut } from '../util/text';
@@ -16,11 +17,17 @@ import { listFit, PANEL_EDGE, textRows } from './viewport';
  * what they read here, so the question, the reason and the answers always show, and whatever doesn't fit says so.
  */
 
-/** How the box shows what would run: a plan or a change, a command, or the bare arguments of any other tool. */
-export type PreviewKind = 'preview' | 'command' | 'args';
+/**
+ * How the box shows what would run: a plan or a change, a command, what an act for the owner would do (`shown`, which
+ * takes the place of the arguments and the preview), or the bare arguments of any other tool.
+ */
+export type PreviewKind = 'preview' | 'command' | 'shown' | 'args';
 
-export const previewKind = (req: ApprovalRequest): PreviewKind =>
-  req.tool.name === 'run_command' ? 'command' : req.tool.name === 'exit_plan' || req.preview ? 'preview' : 'args';
+export function previewKind(req: ApprovalRequest): PreviewKind {
+  if (req.tool.name === 'run_command') return 'command';
+  if (req.shown) return 'shown';
+  return req.tool.name === 'exit_plan' || req.preview ? 'preview' : 'args';
+}
 
 /** The columns the padding of the preview's own background takes; bare arguments have none. */
 export const PREVIEW_PADDING = 2;
@@ -29,6 +36,8 @@ export const PREVIEW_PADDING = 2;
 export function previewRows(req: ApprovalRequest, width: number): string[] {
   const kind = previewKind(req);
   const inner = Math.max(1, width - PANEL_EDGE - (kind === 'args' ? 0 : PREVIEW_PADDING));
+  // Wrapped further in than each line began, as /assistant wraps a card: other people's words never start a row.
+  if (kind === 'shown' && req.shown) return wrapped(shownSaid(req.shown), inner).split('\n');
   const text =
     kind === 'command'
       ? `$ ${expandTabs(writtenOut(String(req.args.command)))}`

@@ -25,7 +25,10 @@ import { firstIssue } from './refused';
 import { RepeatedCalls } from './repeats';
 
 /** What a stored tool result keeps beside its text and pictures (see StoredMessage): never sent to the model. */
-export type ShownBeside = Pick<ToolResult, 'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card'> & {
+export type ShownBeside = Pick<
+  ToolResult,
+  'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card' | 'effect'
+> & {
   failed?: boolean;
   shareable?: boolean;
 };
@@ -385,7 +388,7 @@ export class CallAnswer {
    */
   defer({ output, summary, isError, effect }: Answered, ms = 0): AgentEvent {
     this.outcome({ ok: !isError, output, summary });
-    this.answer(output, undefined, isError ? { failed: true } : undefined);
+    this.answer(output, undefined, { ...(isError && { failed: true }), ...(effect !== undefined && { effect }) });
     const failed = isError ? { isError } : {};
     return this.end({ output, summary, ...failed, ...(effect === undefined ? {} : { effect }) }, ms);
   }

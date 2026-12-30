@@ -545,6 +545,25 @@ export function turnWeathers(steps: Step[]): TurnWeather[] {
   );
 }
 
+/** What one call did for the owner, by the id of its row in `effects`, keyed by the call's row like a map. */
+export interface TurnEffect {
+  id: string;
+  effect: number;
+}
+
+/**
+ * The acts a turn's calls did for the owner, in the order the calls returned: each has a line of its own with what came
+ * of it and its Undo, which a closed fold must not hide. Failed ones too, since their row says why. A running call has
+ * none yet.
+ */
+export function turnEffects(steps: Step[]): TurnEffect[] {
+  return steps.flatMap((step) =>
+    step.kind === 'tool' && step.state !== 'running' && step.effect !== undefined
+      ? [{ id: step.id, effect: step.effect }]
+      : [],
+  );
+}
+
 /** The prices or the company one finance call fetched, keyed by its row like a map. */
 export interface TurnFinance {
   id: string;

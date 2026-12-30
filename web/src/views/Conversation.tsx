@@ -37,6 +37,7 @@ import { BUSY_HOLD_MS, hatchOnScreen, type Shown, stopWorks } from '../phase';
 import { shownMode, showsProject } from '../pickers';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
 import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
+import { effectIdsIn, useReceipts } from '../receipts';
 import type { Route } from '../router';
 import { imagesShown } from '../sent';
 import { sentMessages } from '../senthistory';
@@ -368,6 +369,10 @@ function ConversationView({
     [connection, conversations, sessionId, setError],
   );
   const readImage = useCallback((path: string) => readToolImage(connection, sessionId, path), [connection, sessionId]);
+  const askEngine = useCallback<Connection['request']>(
+    (method, params) => connection.request(method, params),
+    [connection],
+  );
   const onTick = useMemo(() => tickTodo(connection), [connection]);
   const readSent = useCallback((id: string) => readSentImage(connection, sessionId, id), [connection, sessionId]);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
@@ -692,6 +697,7 @@ function ConversationView({
             <Followed attach={follow.attach}>
               <LiveTranscript
                 conversations={conversations}
+                request={askEngine}
                 docked={dock.ids}
                 onAnswer={answer}
                 folder={state.status.cwd}
@@ -807,10 +813,13 @@ function ConversationView({
 function LiveTranscript({
   conversations,
   session,
+  request,
   ...rest
-}: Omit<ComponentProps<typeof Transcript>, 'blocks' | 'sentImages'> & {
+}: Omit<ComponentProps<typeof Transcript>, 'blocks' | 'sentImages' | 'receipts'> & {
   conversations: Conversations;
   session: string;
+  /** What asks the engine what came of the acts the conversation's calls did (useReceipts). */
+  request?: Connection['request'];
 }): ReactNode {
   const now = () => {
     const state = conversations.get(session);
@@ -818,7 +827,8 @@ function LiveTranscript({
   };
   const shown = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now) ?? [];
   const images = imagesShown(session, conversations.get(session)?.transcript.blocks ?? [], shown);
-  return <Transcript {...rest} session={session} blocks={shown} sentImages={images} />;
+  const receipts = useReceipts(request, effectIdsIn(shown), session);
+  return <Transcript {...rest} session={session} blocks={shown} sentImages={images} receipts={receipts} />;
 }
 
 /**

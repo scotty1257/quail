@@ -12,7 +12,7 @@ import { EgressPolicy } from '../src/agent/egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/events';
 import { openFileHistory } from '../src/agent/filehistory';
 import { LabelGuard } from '../src/agent/labels';
-import type { StoredMessage } from '../src/agent/request';
+import { canonicalMessage, type StoredMessage } from '../src/agent/request';
 import { Session } from '../src/agent/session';
 import { wasDeclined } from '../src/agent/toolcall';
 import { ToolRunner, type ToolRunnerHost } from '../src/agent/toolrunner';
@@ -241,7 +241,7 @@ function harness(tools: ToolDef[], o: Setting = {}) {
     const told = events.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
     return { ...end?.result, stopped: next.value === 'stop', stored: messages.at(-1)?.content ?? '', told };
   };
-  return { run, asked, state, strikes, turn, labels, host };
+  return { run, asked, state, strikes, turn, labels, host, messages };
 }
 
 describe('an act in a chat', () => {
@@ -335,6 +335,24 @@ describe('an act in a chat', () => {
     expect(act.did).toHaveLength(1);
     expect(run).not.toHaveBeenCalled();
     expect(rows()).toMatchObject([{ state: 'done', decidedBy: 'owner', tool: 'post', args: { text: 'Yes.' } }]);
+  });
+
+  it('asks with what it would do, in place of the tool’s own preview', async () => {
+    standIn('mail.send');
+    const preview = vi.fn(async () => 'the tool’s own words');
+    const h = harness([mail({ preview } as Partial<ToolDef>).tool]);
+    await h.run({ text: 'Thursday works.' });
+    expect(h.asked).toMatchObject([{ shown: { title: 'Send a mail to Ana', rows: [], body: 'Thursday works.' } }]);
+    expect(h.asked[0].preview).toBeUndefined();
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it('keeps the row beside the result for the transcript, and never in what the model reads', async () => {
+    standIn('mail.send');
+    const h = harness([mail().tool]);
+    await h.run({ text: 'Yes.' });
+    expect(h.messages.at(-1)).toMatchObject({ role: 'tool', content: 'Done: Send a mail to Ana.', effect: 1 });
+    expect(JSON.stringify(canonicalMessage(h.messages.at(-1) as StoredMessage))).not.toContain('effect');
   });
 
   it('keeps all that led to it, and all that its answer holds', async () => {

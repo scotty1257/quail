@@ -84,6 +84,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  *
+ * `effect` is the id of the row in `effects` of what the call did for the owner (ToolResult.effect): a reopened
+ * transcript asks that row what came of it, and offers its Undo from there. The model never sees it.
+ *
  * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
  * write that failed. A reopened transcript goes by it once compaction has taken the words that said so.
  *
@@ -134,6 +137,7 @@ export type StoredMessage = Message & {
   weather?: WeatherDisplay;
   finance?: FinanceDisplay;
   card?: CardDisplay;
+  effect?: number;
   failed?: true;
   unstarted?: true;
   ownWords?: string;
@@ -269,6 +273,15 @@ export function shownFinance(m: Message): FinanceDisplay | undefined {
 /** The display card a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
 export function shownCard(m: Message): CardDisplay | undefined {
   return m.role === 'tool' ? readCardDisplay((m as StoredMessage).card) : undefined;
+}
+
+/**
+ * The id of the row a stored tool result names for what its call did for the owner, or undefined. Read as strictly as
+ * the protocol reads it: anything but a whole number above 0 names no row.
+ */
+export function shownEffect(m: Message): number | undefined {
+  const effect = m.role === 'tool' ? (m as StoredMessage).effect : undefined;
+  return typeof effect === 'number' && Number.isSafeInteger(effect) && effect > 0 ? effect : undefined;
 }
 
 /** What a model reads in place of `count` images quail no longer has. */

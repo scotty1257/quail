@@ -39,6 +39,35 @@ const plain = (out: string) =>
     .split('\n')
     .map((l) => l.replace(/^┃ ?/, '').trimEnd());
 
+describe('an act for the owner', () => {
+  const event: ApprovalRequest = {
+    tool: { name: 'reminders' } as ToolDef,
+    label: 'add_event Dentist',
+    args: { action: 'add_event', title: 'Dentist' },
+    risk: 'write',
+    rule: 'reminders',
+    shown: {
+      title: 'Add an event: Dentist\u202e',
+      rows: [
+        { label: 'Calendar', value: 'the first one that can be changed' },
+        { label: 'When', value: 'Thursday 31 December 2026, 14:00' },
+        { label: 'How long', value: '45 minutes' },
+      ],
+    },
+  };
+
+  it('is titled by what it would do, and shows its rows in place of the arguments', () => {
+    const box = drawn(event).join('\n');
+    expect(box.trimStart()).toMatch(/^Add an event: Dentist\\u202e\n/);
+    expect(box).toContain('Calendar   the first one that can be changed');
+    expect(box).toContain('When       Thursday 31 December 2026, 14:00');
+    expect(box).toContain('How long   45 minutes');
+    expect(box).not.toContain('add_event');
+    expect(box).toContain("Yes, and don't ask again for reminders and events this session");
+    expect(box).toContain('Yes, and always allow reminders in this project');
+  });
+});
+
 describe('text to approve', () => {
   it('says when a command keeps running in the background', () => {
     const dev = (background?: boolean) => command('npm run dev', { args: { command: 'npm run dev', background } });

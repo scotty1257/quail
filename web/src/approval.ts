@@ -8,6 +8,9 @@ import { inOneLine } from '../../src/util/text';
 import { toolRowVerb } from './activity';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
+/** What an act for the owner would do, as an approval carries it (EffectShown). */
+type EffectShown = NonNullable<Approval['shown']>;
+type FileShown = NonNullable<EffectShown['files']>[number];
 
 /** An answer a button sends; 'edit' and 'feedback' open a text box first. */
 export type ButtonAnswer = 'yes' | 'always' | 'project' | 'edit' | 'feedback' | 'no';
@@ -357,9 +360,11 @@ const QUESTION_VERB: Record<string, string> = {
  * tool the card has no words for is asked about by name, with its label in the code block (approvalCode).
  */
 export function approvalQuestion(
-  block: Pick<Approval, 'tool' | 'label' | 'background'>,
+  block: Pick<Approval, 'tool' | 'label' | 'background' | 'shown'>,
   folder: string | undefined,
 ): string {
+  // What an act for the owner would do names itself, as the terminal's box does: "Add an event: Dentist".
+  if (block.shown) return block.shown.title;
   if (block.tool === 'run_command')
     return `Run this ${folder ? `in ${folder}` : 'command'}${block.background ? ' and keep it running in the background' : ''}?`;
   if (block.tool === 'exit_plan') return 'Ready to implement this plan?';
@@ -375,12 +380,33 @@ export function approvalQuestion(
  * than protocol 1.25 sends no arguments), a tool the question doesn't name the target of shows its label. Undefined
  * when there is nothing to show beyond the question.
  */
-export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview' | 'args'>): string | undefined {
+export function approvalCode(
+  block: Pick<Approval, 'tool' | 'label' | 'preview' | 'args' | 'shown'>,
+): string | undefined {
   if (block.tool === 'run_command') return block.label;
+  if (block.shown) return shownText(block.shown);
   if (block.preview) return block.preview;
   const named = block.tool === 'exit_plan' || block.tool in QUESTION_VERB;
   if (block.args && !(named && isOnlyArgument(block.args, block.label))) return block.args;
   return named ? undefined : block.label || undefined;
+}
+
+/** A file's size as the owner reads it beside its name. */
+const sizeSaid = (bytes: number): string =>
+  bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+/** A file that goes along, on its row: "plan.pdf, 120 KB, in /Users/ana/Documents". */
+export const shownFile = ({ name, path, size }: FileShown): string =>
+  `${name}, ${sizeSaid(size)}, in ${path.slice(0, path.lastIndexOf('/')) || '/'}`;
+
+/**
+ * What an act would do as plain lines, for a screen reader and the copy of a card: each row as `label: value`, each file,
+ * then the text and how each text file begins. All of it: the engine wrote out what can't be seen already.
+ */
+export function shownText({ rows, body, files = [] }: EffectShown): string {
+  const lines = [...rows.map(({ label, value }) => `${label}: ${value}`), ...files.map((f) => `File: ${shownFile(f)}`)];
+  const starts = files.flatMap((f) => (f.start === undefined ? [] : [`The file ${f.name} begins:\n${f.start}`]));
+  return [lines.join('\n'), ...(body === undefined ? [] : [body]), ...starts].filter(Boolean).join('\n\n');
 }
 
 /** Whether the arguments (one to a line, `name: value`) are a single one, whose value is the label. */
@@ -401,19 +427,22 @@ export const askedBy = (block: Pick<Approval, 'agent'>): string | undefined =>
 
 /**
  * What a card shows under its question: a plan as Markdown, a change as a diff, a call's arguments each as a block,
- * anything else as plain code.
+ * what an act for the owner would do as its rows and its text (`shown`, with `text` the same in plain lines), anything
+ * else as plain code.
  */
 export interface ApprovalPreview {
-  kind: 'plan' | 'diff' | 'args' | 'code';
+  kind: 'plan' | 'diff' | 'args' | 'shown' | 'code';
   text: string;
+  shown?: EffectShown;
 }
 
 /** The card's preview (approvalCode), with how to draw it. Undefined when there is nothing to show. */
 export function approvalPreview(
-  block: Pick<Approval, 'tool' | 'label' | 'preview' | 'args'>,
+  block: Pick<Approval, 'tool' | 'label' | 'preview' | 'args' | 'shown'>,
 ): ApprovalPreview | undefined {
   const text = approvalCode(block);
   if (text === undefined) return undefined;
+  if (block.shown && block.tool !== 'run_command') return { kind: 'shown', text, shown: block.shown };
   if (block.tool === 'exit_plan') return { kind: 'plan', text };
   if (text === block.args) return { kind: 'args', text };
   return { kind: block.preview && DIFF_TOOLS.has(block.tool) ? 'diff' : 'code', text };

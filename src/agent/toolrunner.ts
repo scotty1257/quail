@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ToolCall } from 'ollama';
 import type { Actions, Answered, Proposed } from '../autonomy/actions';
 import type { BackgroundHost } from '../autonomy/background';
+import type { EffectShown } from '../autonomy/effect';
 import { join as joined, type Label, UNLABELLED } from '../autonomy/label';
 import { type Config, type HookEvent, type Mode, sharedKinds } from '../config';
 import { keptCard } from '../interaction/card';
@@ -268,6 +269,8 @@ export class ToolRunner {
       if (shown?.finance) message.finance = shown.finance;
       if (shown?.card) message.card = shown.card;
       if (shown?.failed) message.failed = true;
+      // The row of what the call did for the owner: a reopened conversation asks it what came of it, for its Undo.
+      if (shown?.effect !== undefined) message.effect = shown.effect;
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -393,7 +396,7 @@ export class ToolRunner {
     let shownSend: ToolContext['shownSend'];
     let { covers } = need;
     if (need.ask && !refused) {
-      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
+      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts, proposed?.shown);
       if ('declined' in asked) {
         const feedback =
           typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
@@ -673,6 +676,7 @@ export class ToolRunner {
       weather: result.weather,
       finance: result.finance,
       card: result.card,
+      effect: result.effect,
       failed: !!traits.writesPath && !!result.isError,
       // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
       shareable:
@@ -998,7 +1002,8 @@ export class ToolRunner {
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownSend` what their yes is about.
+   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownSend` what their yes is about. `shown` is what an
+   * act for the owner would do: it takes the place of the tool's preview, which would only say it again.
    */
   private async askToRun(
     tool: ToolDef,
@@ -1007,6 +1012,7 @@ export class ToolRunner {
     need: Approval,
     label: string,
     opts: CallOptions,
+    shown?: EffectShown,
   ): Promise<
     | { declined: ApprovalAnswer }
     | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownSend'>)
@@ -1019,9 +1025,18 @@ export class ToolRunner {
     const looking = this.host.ctx(opts.signal);
     const shownSend = await tool.sendShown?.(args as never, looking).catch(() => undefined);
     const ctx = { ...looking, askedAbout, shownSend };
-    const preview = await tool.preview?.(args as never, ctx).catch(() => undefined);
+    const preview = shown ? undefined : await tool.preview?.(args as never, ctx).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
-    const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
+    const answer = await opts.approve({
+      tool,
+      label,
+      args,
+      risk,
+      preview,
+      reason: need.reason,
+      rule,
+      ...(shown && { shown }),
+    });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.

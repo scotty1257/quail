@@ -540,13 +540,13 @@ describe('a reopened call that would leave something behind', () => {
     expect(await sameAgain(s, post('soon'))).toEqual(['too late']);
   });
 
-  it('was done: the row says no more than that of any other call', async () => {
+  it('was done: the row says no more than that of any other call, but for the row of what it did', async () => {
     standIn('mail.send');
     const s = await session({}, 'chat');
     s.tools.push(postTool);
     const [live] = await turn(s, [post('Yes.')]);
     expect(live).toMatchObject({ output: 'Done: Send a mail to ana@example.com.', summary: 'sent' });
-    expect(reopened(s.conversation.view.messages, s.tools)).toEqual([{ output: '', summary: 'earlier' }]);
+    expect(reopened(s.conversation.view.messages, s.tools)).toEqual([{ output: '', summary: 'earlier', effect: 1 }]);
   });
 
   it('is known by quail’s own acts alone: a page, a file or another server can hold the same words', async () => {
