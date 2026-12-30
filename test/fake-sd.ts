@@ -79,6 +79,10 @@ export class FakeSd {
   refusal?: { status: number; message: string };
   /** Never answers a request for a drawing. */
   isMute = false;
+  /** How long after its end a child is known to have ended: a starved system is slow to say so. */
+  closeDelayMs = 0;
+  /** What the child answers to a look at a job in place of how the job is, when this gives something. */
+  badLook?: (looks: number) => { status: number; text: string } | 'hangs up' | undefined;
   /** Called with each look at a job, before it is answered. */
   onLook?: (looks: number) => void;
 
@@ -144,10 +148,10 @@ export class FakeChild extends EventEmitter implements ServerProcess {
     this.http.closeAllConnections();
     this.stdout.end();
     this.stderr.end();
-    setImmediate(() => {
+    setTimeout(() => {
       this.emit('exit', code, signal);
       this.emit('close', code, signal);
-    });
+    }, this.sd.closeDelayMs);
   }
 
   private async answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -170,7 +174,11 @@ export class FakeChild extends EventEmitter implements ServerProcess {
     }
     job.looks += 1;
     this.sd.onLook?.(job.looks);
-    if (!this.isGone) say(200, shown(id ?? '', job));
+    if (this.isGone) return;
+    const bad = this.sd.badLook?.(job.looks);
+    if (bad === 'hangs up') res.destroy();
+    else if (bad) res.writeHead(bad.status).end(bad.text);
+    else say(200, shown(id ?? '', job));
   }
 
   private take(body: string, say: (status: number, body: unknown) => void): void {

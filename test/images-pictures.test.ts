@@ -6,6 +6,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -151,6 +152,28 @@ describe('the library', () => {
     expect(listPictures()).toEqual([good]);
   });
 
+  it('clears away what a quit in the middle of a save left, once it is an hour old', async () => {
+    const kept = await savePicture(drawn(), ask());
+    const broken = await savePicture(drawn(), ask());
+    writeFileSync(join(picturesDir(), `${broken.id}.json`), '{"id":');
+    const whole = files();
+    const write = (name: string, minutesOld: number) => {
+      const path = join(picturesDir(), name);
+      const at = Date.now() / 1000 - minutesOld * 60;
+      writeFileSync(path, DRAWN);
+      utimesSync(path, at, at);
+    };
+    for (const file of whole) utimesSync(join(picturesDir(), file), 1, 1);
+    for (const ending of ['.png', '.source.png', '.thumb.jpg.tmp']) write(`2026-12-29-0a1b2c3d${ending}`, 61);
+    write('.2026-12-29-0a1b2c3d.json.4711.0a1b2c3d.tmp', 61);
+    write('2026-12-29-11111111.png', 59);
+    write('my own.png', 600);
+    vi.resetModules(); // the library of a quail that was just started
+    const library = await import('../src/images/library');
+    expect(library.listPictures()).toEqual([kept]);
+    expect(files()).toEqual([...whole, '2026-12-29-11111111.png', 'my own.png'].sort());
+  });
+
   it('is empty before the first picture', () => {
     expect(listPictures()).toEqual([]);
     expect(existsSync(picturesDir())).toBe(false);
@@ -292,6 +315,13 @@ describe('the line', () => {
   it('fails when the picture to edit is none, and asks the server for nothing', async () => {
     const { done } = pictures.draw(wanted('a', { source: Buffer.from('a letter') }));
     await expect(done).rejects.toThrow('That file is not a picture quail can read.');
+    expect(sd.starts).toEqual([]);
+  });
+
+  it('takes no `from` that names no picture, before anything is drawn', () => {
+    const edit = wanted('a', { source: png(4, 4), from: '../other' });
+    expect(() => pictures.draw(edit)).toThrow('The picture to edit is not from the library. Choose it again.');
+    expect(pictures.jobs()).toEqual([]);
     expect(sd.starts).toEqual([]);
   });
 

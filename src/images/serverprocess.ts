@@ -3,8 +3,7 @@ import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { stripVTControlCharacters } from 'node:util';
-import { plainReason } from './quotes';
+import { lastReason, plainReason } from './quotes';
 
 /** One `sd-server` that was started: whether it listens yet, what it says, why it ended, and a request to it. */
 
@@ -38,8 +37,11 @@ export const spawnServer: SpawnServer = (command, args, options) => {
 /** What helps when a drawing fails for memory, which is the usual reason. */
 export const FREE_MEMORY = 'Close other models or programs that use a lot of memory, then try again.';
 
+/** Why there is no server when the system refused to start the program, for the reason `code`. */
+export const notStarted = (code: string) => `The picture server could not be started: ${code}. ${GUIDE}.`;
+
 /** Whether something takes connections at `socketPath`. */
-const takesConnections = (socketPath: string): Promise<boolean> =>
+export const takesConnections = (socketPath: string): Promise<boolean> =>
   new Promise((resolve) => {
     const socket = connect(socketPath);
     socket.once('error', () => resolve(false));
@@ -49,8 +51,8 @@ const takesConnections = (socketPath: string): Promise<boolean> =>
     });
   });
 
-/** The server listens before it loads the model, a second or two after its start. */
-const START_LIMIT_MS = 60_000;
+/** The server listens before it loads the model, a second or two after its start, but later on a Mac that is starved. */
+const START_LIMIT_MS = 2 * 60_000;
 const START_LOOK_MS = 50;
 
 /** How much of the server's output is kept, in characters, to say why it died. */
@@ -65,7 +67,7 @@ export class RunningServer {
   isClosed = false;
   /** Ended by quail, so its last words explain nothing. */
   isStopped = false;
-  /** The words of the last drawing it was asked for: no error may repeat them. */
+  /** The words of the last drawing it was asked for: no error may repeat them. `takesOn` sets them. */
   prompt = '';
   /** How many requests wait for an answer. */
   asked = 0;
@@ -96,6 +98,12 @@ export class RunningServer {
     this.ready.catch(() => {}); // whoever waits for it hears of it
   }
 
+  /** Notes that it is asked for a drawing of `prompt`. What it said before may quote an earlier one, and is dropped. */
+  takesOn(prompt: string): void {
+    this.prompt = prompt;
+    this.tail = '';
+  }
+
   /** Ends it now, whatever it does: it has nothing to save. */
   kill(): void {
     this.isStopped = true;
@@ -105,28 +113,19 @@ export class RunningServer {
   /** Why it gives no more answers, and what to do. */
   whyEnded(): string {
     if (this.isStopped) return 'The picture server was stopped. Try again.';
-    if (this.startError) return `The picture server could not be started: ${this.startError}. ${GUIDE}.`;
-    const words = this.lastWords();
+    if (this.startError) return notStarted(this.startError);
+    const words = lastReason(this.tail, this.prompt);
     const reason = words ? `: ${words}` : '';
     return this.isReady
       ? `The picture server stopped${reason}. ${FREE_MEMORY}`
       : `The picture server did not start${reason}. ${GUIDE}.`;
   }
 
-  /** The last thing it said that doesn't quote the prompt. */
-  private lastWords(): string | undefined {
-    const lines = stripVTControlCharacters(this.tail).split(/[\r\n]+/);
-    return lines
-      .reverse()
-      .map((line) => plainReason(line, this.prompt))
-      .find((line) => line !== undefined);
-  }
-
   private async untilListening(): Promise<void> {
     const limit = performance.now() + START_LIMIT_MS;
     while (!(await takesConnections(this.socketPath))) {
       if (this.isClosed || this.isStopped) throw new Error(this.whyEnded());
-      if (performance.now() > limit) throw new Error(`The picture server did not start within a minute. ${GUIDE}.`);
+      if (performance.now() > limit) throw new Error(`The picture server did not start within two minutes. ${GUIDE}.`);
       await delay(START_LOOK_MS);
     }
     this.isReady = true;
@@ -184,12 +183,15 @@ function refusalReason(answer: unknown): string {
   return [inError, message].find((text): text is string => typeof text === 'string') ?? '';
 }
 
+/** The server said no, so it did nothing. */
+export class Refusal extends Error {}
+
 /** What the server made of a request, or an error that says why it did nothing. */
 export function contentOf({ status, text }: Answer, prompt: string): unknown {
   const content = parsed(text);
   if (status >= 400) {
     const reason = plainReason(refusalReason(content), prompt);
-    throw new Error(`The picture server refused the drawing (${status})${reason ? `: ${reason}` : ''}.`);
+    throw new Refusal(`The picture server refused the drawing (${status})${reason ? `: ${reason}` : ''}.`);
   }
   if (content === undefined) throw new Error("The picture server gave an answer quail can't read. Try again.");
   return content;

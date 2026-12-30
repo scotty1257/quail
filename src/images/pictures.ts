@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Config } from '../config';
 import { drawPicture, type Progress, readySource } from './draw';
-import { findPicture, type Picture, readPicture, removePicture, savePicture } from './library';
+import { findPicture, isPictureId, type Picture, readPicture, removePicture, savePicture } from './library';
 import type { Ask, Quality, Shape } from './request';
 import { ImageServer, stopped } from './server';
 
@@ -68,8 +68,11 @@ export class Pictures {
 
   /** Puts a picture in the line. Throws a sentence when there is nothing to draw. */
   draw(wanted: Wanted): Asked {
-    const { prompt, quality, shape } = wanted;
+    const { prompt, quality, shape, from } = wanted;
     if (!prompt.trim()) throw new Error('Say what to draw.');
+    // The library would keep the picture and never list it.
+    if (from !== undefined && !isPictureId(from))
+      throw new Error('The picture to edit is not from the library. Choose it again.');
     const job: Job = { id: randomUUID(), prompt, quality, shape, state: 'waiting' };
     const done = new Promise<Picture>((resolve, reject) => {
       this.entries.push({ job, wanted, stop: new AbortController(), resolve, reject });

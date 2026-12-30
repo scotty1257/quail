@@ -6,7 +6,18 @@ import type { Config } from '../config';
 import { expandHome } from '../models/llamastart';
 import { unlessStopped } from '../util/unlessstopped';
 import { QUICK_ADDON } from './request';
-import { type Answer, contentOf, GUIDE, RunningServer, type SpawnServer, send, spawnServer } from './serverprocess';
+import {
+  type Answer,
+  contentOf,
+  GUIDE,
+  notStarted,
+  RunningServer,
+  type ServerProcess,
+  type SpawnServer,
+  send,
+  spawnServer,
+  takesConnections,
+} from './serverprocess';
 
 /**
  * stable-diffusion.cpp's `sd-server`, which draws the pictures: a child of the quail that draws, started with the first
@@ -137,7 +148,7 @@ export class ImageServer {
     if (signal?.aborted) throw stopped();
     const child = this.childFor(path);
     const { prompt } = (body ?? {}) as { prompt?: unknown };
-    if (typeof prompt === 'string') child.prompt = prompt;
+    if (typeof prompt === 'string') child.takesOn(prompt);
     clearTimeout(this.idle);
     child.asked += 1;
     try {
@@ -150,12 +161,14 @@ export class ImageServer {
     }
   }
 
+  /** Whether there is a server, as far as quail knows. */
+  get isRunning(): boolean {
+    return this.child !== undefined;
+  }
+
   /** Ends the server now, whatever it does, and removes its folder. The next request starts another. */
   stop(): void {
-    const { child } = this;
-    if (!child) return;
-    child.kill();
-    this.letGo(child);
+    if (this.child) this.drop(this.child);
   }
 
   /** The server for a request to `path`. A job is known only to the server that took it, so none is started for one. */
@@ -177,7 +190,14 @@ export class ImageServer {
     const socketPath = join(folder, SOCKET);
     const env = serverEnvironment();
     // It runs in its own folder: it makes some for its output where it is started.
-    const process = this.spawn(partsOf(images).server, serverArgs(images, socketPath), { env, cwd: folder });
+    let process: ServerProcess;
+    try {
+      process = this.spawn(partsOf(images).server, serverArgs(images, socketPath), { env, cwd: folder });
+    } catch (e) {
+      // Some reasons not to start a program are thrown at once, such as a file that is only half there.
+      removeFolder(folder);
+      throw new Error(notStarted((e as NodeJS.ErrnoException).code ?? (e as Error).message));
+    }
     const child: Started = Object.assign(new RunningServer(process, socketPath), {
       folder,
       startedWith: startKey(images),
@@ -186,8 +206,16 @@ export class ImageServer {
       this.lastEnd = child.whyEnded();
       this.letGo(child);
     });
+    // One that takes too long would otherwise stay, and every later drawing would wait for it.
+    child.ready.catch(() => this.drop(child));
     running.add(this);
     return child;
+  }
+
+  /** Ends `child`, unless it has ended, and forgets it. */
+  private drop(child: Started): void {
+    if (!child.isClosed) child.kill();
+    this.letGo(child);
   }
 
   private letGo(child: Started): void {
@@ -211,6 +239,8 @@ export class ImageServer {
       if (signal?.aborted) throw stopped();
       if (!child.isStopped) await Promise.race([child.closed, delay(END_NOTICE_MS)]);
       if (child.isStopped || child.isClosed) throw new Error(child.whyEnded());
+      // It may be dying, slowly: the next drawing must not go to it. One that still listens only lost a connection.
+      if (!(await takesConnections(child.socketPath))) this.drop(child);
       const reason = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
       throw new Error(`The picture server did not answer (${reason}). Try again.`);
     }

@@ -1,14 +1,16 @@
-import { existsSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS, readConfig } from '../src/config';
 import { CONFIG_FIELDS, parseFieldInput } from '../src/config/fields';
 import { drawPicture, type Progress, readySource } from '../src/images/draw';
+import { lastReason } from '../src/images/quotes';
 import { type Ask, pictureSize, requestBody, sizeFor } from '../src/images/request';
 import { drawsHere, ImageServer, missingParts } from '../src/images/server';
 import { MAX_TOOL_IMAGE_BYTES } from '../src/tools/toolimages';
 import { convertPictureAsync } from '../src/util/convertpicture';
 import { DRAWING, DRAWN, ENDLESS, FakeSd, type Frame, fakeImageServer, imageParts, PREVIEW } from './fake-sd';
+import { tempDir } from './helpers';
 import { greyJpeg, png, WEBP } from './picture-files';
 
 vi.mock('../src/util/convertpicture', () => ({ convertPictureAsync: vi.fn() }));
@@ -173,6 +175,27 @@ describe('the settings', () => {
   });
 });
 
+describe('lastReason', () => {
+  const START = 'ggml_metal_device_init: GPU name:   MTL0 (Apple M5 Pro)';
+  const NSLOG = '2026-12-29 18:30:57.388 sd-server[3265:787128746] sd.cpp Metal INT8: using TensorOps INT8 x INT8';
+  const INFO = '[I] sampling started: method=er_sde, steps=8 --- sampling.cpp:59';
+  const BAR = '  |======>           | 1/8 -  11.29s/it - ETA 01:19\u001b[K';
+
+  it.each([
+    ['an error', `${INFO}\n[E] ggml: out of memory --- ggml.cpp:12\n${INFO}\n`, 'ggml: out of memory'],
+    ['a warning', `[W] low memory\n${BAR}`, 'low memory'],
+    ['an error right behind a bar', `${INFO}\n\r${BAR}[E] no buffer --- a.cpp:1\n`, 'no buffer'],
+    ['an unmarked line at the end', `${INFO}\nlibc++abi: terminating\n`, 'libc++abi: terminating'],
+    ['no unmarked line that it went on after', `sd.cpp Metal INT8: using TensorOps\n${INFO}\n${BAR}`, undefined],
+    ['no line of how it starts', `${START}\n`, undefined],
+    ['no half of a line that the kept output begins with', `fa_aux' library in 0.016 sec\n${START}\n`, undefined],
+    ['no news of Metal in a line of the system log', `${INFO}\n${NSLOG}\n`, undefined],
+    ['nothing of nothing', '', undefined],
+  ])('gives %s', (_, output, reason) => {
+    expect(lastReason(output, 'a teapot')).toBe(reason);
+  });
+});
+
 describe('drawPicture', () => {
   let sd: FakeSd;
   let server: ImageServer;
@@ -280,8 +303,14 @@ describe('drawPicture', () => {
 
   it('stops while the server starts', async () => {
     sd.startDelayMs = 60_000;
-    await stopWhen((p) => p.stage === 'starting');
+    const stop = new AbortController();
+    const drawn = draw({}, stop.signal);
+    drawn.catch(() => {});
+    await vi.waitFor(() => expect(sd.starts).toHaveLength(1));
+    stop.abort();
+    await expect(drawn).rejects.toMatchObject({ name: 'AbortError' });
     expect(sd.rawBodies).toEqual([]);
+    expect(sd.child.isGone).toBe(true);
   });
 
   it('stops before it began, and starts nothing', async () => {
@@ -330,6 +359,91 @@ describe('drawPicture', () => {
   it('says why the server did not start', async () => {
     sd.failsToStart = '[E] unknown argument: --mmap';
     await expect(draw()).rejects.toThrow('unknown argument: --mmap');
+  });
+
+  it('ends a server that is too slow to start, and starts another for the next', async () => {
+    sd.startDelayMs = 60_000;
+    const failed = draw();
+    failed.catch(() => {});
+    await vi.waitFor(() => expect(sd.starts).toHaveLength(1));
+    const now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(now + 119_000);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(sd.child.isGone).toBe(false);
+    clock.mockReturnValue(now + 121_000);
+    await expect(failed).rejects.toThrow('did not start within two minutes');
+    clock.mockRestore();
+    expect(sd.child.isGone).toBe(true);
+    expect(existsSync(dirname(sd.child.socketPath))).toBe(false);
+    sd.startDelayMs = 0;
+    expect((await draw()).bytes.equals(DRAWN)).toBe(true);
+    expect(sd.starts).toHaveLength(2);
+  });
+
+  it('gives no reason when the server was killed without a word', async () => {
+    const bar = '\r  |============>                                     | 2/8 -   6.19s/it - ETA 00:52\u001b[K';
+    sd.onLook = (looks) => {
+      if (looks !== 4) return;
+      sd.child.stdout.write(`[I] sampling started: method=er_sde, steps=8 --- sampling.cpp:59\n${bar}`);
+      setImmediate(() => sd.child.kill());
+    };
+    const sentence =
+      'The picture server stopped. Close other models or programs that use a lot of memory, then try again.';
+    await expect(draw()).rejects.toThrow(new Error(sentence));
+  });
+
+  it('does not lose a drawing to a few looks that failed', async () => {
+    const answers = [
+      undefined,
+      { status: 500, text: '{}' },
+      { status: 200, text: '{"id":' },
+      { status: 200, text: 'null' },
+    ];
+    sd.badLook = (looks) => answers[looks % 5];
+    expect((await draw()).bytes.equals(DRAWN)).toBe(true);
+    expect(sd.starts).toHaveLength(1);
+  });
+
+  it('does not lose a drawing to a connection that broke, while the server still listens', async () => {
+    sd.badLook = (looks) => (looks === 5 ? 'hangs up' : undefined);
+    expect((await draw()).bytes.equals(DRAWN)).toBe(true);
+    expect(sd.starts).toHaveLength(1);
+  });
+
+  it('has the server end a job that it gives up on', async () => {
+    sd.drawings = [ENDLESS];
+    sd.badLook = (looks) => (looks > 2 && looks < 7 ? { status: 500, text: '{}' } : undefined);
+    await expect(draw()).rejects.toThrow('(500)');
+    expect(sd.requests).toContain('POST /sdcpp/v1/jobs/job_1/cancel');
+    expect(sd.child.isGone).toBe(false);
+  });
+
+  it('kills a server that may have taken a job without saying which', async () => {
+    sd.refusal = { status: 202, message: 'an answer without an id' };
+    await expect(draw()).rejects.toThrow('did not take the drawing');
+    expect(sd.child.isGone).toBe(true);
+  });
+
+  it('gives the next drawing to a new server when the end of the last one is slow to show', async () => {
+    sd.closeDelayMs = 5000;
+    sd.onLook = (looks) => looks === 4 && sd.children.length === 1 && sd.child.die('[E] out of memory');
+    await expect(draw()).rejects.toThrow('The picture server did not answer');
+    expect((await draw()).bytes.equals(DRAWN)).toBe(true);
+    expect(sd.starts).toHaveLength(2);
+  });
+
+  it("repeats neither an earlier drawing's words nor a short line of its own", async () => {
+    await draw({ prompt: 'my secret first drawing' });
+    sd.child.stderr.write('[E] prompt: my secret first drawing\n');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    sd.onLook = (looks) => looks === 2 && sd.child.kill();
+    const errors = [await draw({ prompt: 'zebra' }).catch((e: Error) => e.message)];
+    for (const quoted of ['nude', '"nude"', '[E] nude.']) {
+      sd.onLook = (looks) => looks === 2 && sd.child.die(quoted);
+      errors.push(await draw({ prompt: 'my wife in a red hat,\nnude' }).catch((e: Error) => e.message));
+    }
+    expect(errors).toHaveLength(4);
+    for (const error of errors) expect(error).toMatch(/^The picture server stopped\. Close/);
   });
 
   it('never repeats the words in an error, whoever quotes them', async () => {
@@ -422,6 +536,22 @@ describe('ImageServer', () => {
     expect(sd.starts.map(({ command }) => command)[1]).toBe(images.server);
     expect(sd.children.map((child) => child.isGone)).toEqual([true, false]);
     server.stop();
+  });
+
+  it('says so when the start itself throws, and leaves no folder', async () => {
+    const folder = tempDir('sd');
+    vi.stubEnv('TMPDIR', folder);
+    const spawn = () => {
+      throw Object.assign(new Error('spawn ENOEXEC'), { code: 'ENOEXEC' });
+    };
+    const images = imageParts();
+    const server = new ImageServer({ images: () => images, spawn });
+    const before = readdirSync(folder);
+    await expect(look(server)).rejects.toThrow(
+      'The picture server could not be started: ENOEXEC. docs/guide/pictures.md',
+    );
+    expect(readdirSync(folder)).toEqual(before);
+    vi.unstubAllEnvs();
   });
 
   it('says so when the program cannot be started', async () => {

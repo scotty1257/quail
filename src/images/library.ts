@@ -19,6 +19,9 @@ import type { Ask } from './request';
 
 const ID = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/;
 
+/** Whether `id` has the form of a picture's id. There may be no such picture. */
+export const isPictureId = (id: string): boolean => ID.test(id);
+
 const pictureSchema = z.object({
   id: z.string().regex(ID),
   /** The words it was drawn from, as they were typed. */
@@ -82,8 +85,34 @@ async function makeThumb(full: string, thumb: string): Promise<void> {
   }
 }
 
+/** Any file of a picture, one that is still being written too: `<id>.png`, `.<id>.json.<pid>.<hex>.tmp`. */
+const FILE_OF_PICTURE = /^\.?(\d{4}-\d{2}-\d{2}-[0-9a-f]{8})\./;
+/** Another quail may be saving a picture right now, and it writes the sidecar last. */
+const LEFTOVER_MS = 60 * 60_000;
+let isSwept = false;
+
+/** Once in a process: removes what a quail left that ended in the middle of a save. Nothing would ever list it. */
+function sweepOnce(): void {
+  if (isSwept) return;
+  isSwept = true;
+  try {
+    const names = readdirSync(picturesDir());
+    const all = new Set(names);
+    for (const name of names) {
+      const id = FILE_OF_PICTURE.exec(name)?.[1];
+      if (!id || all.has(`${id}${SIDECAR}`)) continue;
+      const path = join(picturesDir(), name);
+      const file = lstatSync(path);
+      if (file.isFile() && Date.now() - file.mtimeMs > LEFTOVER_MS) rmSync(path, { force: true });
+    }
+  } catch {
+    // There is no folder yet, or a file there can't be removed. Neither is a reason not to draw.
+  }
+}
+
 /** Keeps a picture and what it was made from. What was written of one that can't be kept whole is removed again. */
 export async function savePicture(drawn: Drawn, ask: Ask, from?: string): Promise<Picture> {
+  sweepOnce();
   const at = Date.now();
   const id = `${localDate(new Date(at))}-${randomBytes(4).toString('hex')}`;
   const { prompt, shape, quality, seed, source } = ask;
@@ -120,6 +149,7 @@ export function findPicture(id: string): Picture | undefined {
 
 /** Every picture in the library, the newest first. */
 export function listPictures(): Picture[] {
+  sweepOnce();
   let names: string[];
   try {
     names = readdirSync(picturesDir());

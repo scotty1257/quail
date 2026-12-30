@@ -6,7 +6,7 @@ import { isWholePicture } from '../util/wholepicture';
 import { plainReason } from './quotes';
 import { type Ask, pictureSize, requestBody, type Size, sizeFor } from './request';
 import { type ImageServer, stopped } from './server';
-import { FREE_MEMORY } from './serverprocess';
+import { FREE_MEMORY, Refusal } from './serverprocess';
 
 /** One drawing from its first step to its picture. */
 
@@ -130,9 +130,26 @@ async function submit(server: ImageServer, body: Record<string, unknown>, signal
     if (typeof id === 'string' && id) return id;
     throw new Error('The picture server did not take the drawing. Try again.');
   } catch (e) {
-    // It may have taken the job and not said so yet: nobody could stop that one.
-    if (signal.aborted) server.stop();
+    // It may have taken the job without quail knowing which: nobody could stop that one.
+    if (!(e instanceof Refusal)) server.stop();
     throw e;
+  }
+}
+
+/** How often in a row a look at a job may fail before the drawing is given up: it may be minutes of work. */
+const MAX_FAILED_LOOKS = 3;
+
+/** How job `id` is now. A look that fails is tried again as long as the server runs. */
+async function look(server: ImageServer, id: string, signal: AbortSignal): Promise<JobView> {
+  for (let failed = 0; ; failed++) {
+    try {
+      const job = (await server.request('GET', jobPath(id), undefined, signal)) as JobView | null;
+      if (typeof job?.status === 'string') return job;
+      throw new Error("The picture server gave an answer quail can't read. Try again.");
+    } catch (e) {
+      if (signal.aborted || !server.isRunning || failed === MAX_FAILED_LOOKS) throw e;
+    }
+    await delay(server.pollMs, undefined, { signal });
   }
 }
 
@@ -144,7 +161,7 @@ async function follow(
 ): Promise<JobView> {
   const progressOf = progressReader();
   for (;;) {
-    const job = (await server.request('GET', jobPath(id), undefined, signal)) as JobView;
+    const job = await look(server, id, signal);
     if (hasEnded(job)) return job;
     onProgress(progressOf(job));
     await delay(server.pollMs, undefined, { signal });
@@ -169,9 +186,9 @@ export async function drawPicture(
   try {
     job = await follow(server, id, o);
   } catch (e) {
-    if (!o.signal.aborted) throw e;
+    // Nobody waits for the job any more, and the next one would have to.
     await endJob(server, id);
-    throw stopped();
+    throw o.signal.aborted ? stopped() : e;
   }
   if (job.status !== 'completed') throw failure(job, ask.prompt);
   const bytes = pictureIn(job);
